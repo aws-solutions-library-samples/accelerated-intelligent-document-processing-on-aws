@@ -54,6 +54,11 @@ from idp_common.config.tenants import (
 )
 from idp_common.docs_service import create_document_service
 from idp_common.document_attributes import ISSUE_ATTRIBUTES_DROPPED, is_sidecar_key
+from idp_common.document_history import (
+    DocumentHistoryEntry,
+    carry_before_row_replaced,
+    history_store_from_env,
+)
 from idp_common.document_versions import delete_current_output_objects
 from idp_common.job_completion import finalize_job_file, parse_job_document_id
 from idp_common.job_service import create_job_service
@@ -905,6 +910,53 @@ def _purge_stale_outputs(output_bucket, object_key, input_bucket=None):
         _put_metric(METRIC_STALE_OUTPUT_PURGE_FAILED)
 
 
+# The document history (the tracking table), built on first use: None when neither
+# DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def _event_ms(event):
+    """The upload event's time in epoch ms (stable across redeliveries), or None."""
+    try:
+        at = datetime.fromisoformat(str(event.get("time")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(at.timestamp() * 1000)
+
+
+def _record_upload(event, object_key, reupload):
+    """Record ``uploaded`` (or ``reuploaded`` over an existing row), keyed on the
+    object's version (or the event's sequencer) and stamped with the event's
+    time, so a redelivered event records once. Best-effort."""
+    store = _history_store()
+    if store is None:
+        return
+    detail_object = (event.get("detail") or {}).get("object") or {}
+    source_id = object_version_of(detail_object) or detail_object.get("sequencer")
+    if not source_id:
+        logger.info("event=document_history_skipped reason=no_object_version")
+        return
+    details = {}
+    if detail_object.get("size") is not None:
+        details["size"] = detail_object.get("size")
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "reuploaded" if reupload else "uploaded",
+            source="doc",
+            source_id=str(source_id),
+            details=details,
+            now_ms=_event_ms(event),
+        )
+    )
+
+
 def _expiry_timestamp():
     return int((datetime.now(timezone.utc) + timedelta(days=retentionDays)).timestamp())
 
@@ -999,6 +1051,11 @@ def handle_object_created(event):
     resolved = assignment
     assignment = enforce_tenant_boundary(document, object_key, assignment)
 
+    # The row is about to be replaced (and, below, earlier outputs purged): the
+    # history the previous upload kept only on the row and in its section results
+    # is copied into the document history first.
+    reupload = carry_before_row_replaced(s3, _history_store(), object_key)
+
     if assignment is not None and assignment.rejected:
         # Record the refusal so it is visible in the UI, and stop. Deliberately NOT
         # a silent drop: an operator cannot act on a document that never appeared,
@@ -1013,6 +1070,7 @@ def handle_object_created(event):
             indexed_attribute_keys=_indexed_attribute_keys(),
             on_lookup_sync_failure=_lookup_sync_failed,
         )
+        _record_upload(event, object_key, reupload)
         logger.warning("Refused %s at ingest: %s", object_key, assignment.reason)
         return {
             "statusCode": 200,
@@ -1061,6 +1119,7 @@ def handle_object_created(event):
         on_lookup_sync_failure=_lookup_sync_failed,
     )
     logger.info(f"Document created with key: {created_key}")
+    _record_upload(event, object_key, reupload)
 
     if MALWARE_SCANNING_ENABLED:
         # Deliberately NOT sent to SQS. The GuardDuty verdict event is what

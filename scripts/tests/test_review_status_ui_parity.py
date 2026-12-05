@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """The review statuses the web UI mirrors must match the backend's, in both directions.
 
-``src/ui/src/components/common/review-status.ts`` mirrors four vocabularies of
+``src/ui/src/components/common/review-status.ts`` mirrors these vocabularies of
 ``lib/idp_common_pkg/idp_common/review_queues/statuses.py``:
 
 * ``QueueItemState``, the state of a review queue item. The UI labels each one
@@ -10,7 +10,10 @@
   it has no label for as stored, in every language;
 * ``HitlKind``, what a stored ``HITLStatus`` value means once normalised;
 * ``ReviewStatus`` and ``LegacyHitlStatus``, the stored ``HITLStatus`` spellings
-  the UI's normaliser reads. A spelling it does not know reads as "no review".
+  the UI's normaliser reads. A spelling it does not know reads as "no review"
+  (``not_reviewed``, a skipped review, included);
+* ``ReviewResult``, how a review ended (``review_result``). The UI labels each
+  one; a value it does not know is shown as stored.
 
 Each of those fallbacks is what makes a gap quiet. A state added to the backend
 reads in English exactly as a labelled one does, so no English test notices that
@@ -206,7 +209,14 @@ MIRRORS = (
         lambda: _backend_enum("ReviewStatus"),
         lambda: _ui_const("ReviewStatus"),
         "ReviewStatus object",
-        3,
+        4,
+    ),
+    Mirror(
+        "ReviewResult",
+        lambda: _backend_enum("ReviewResult"),
+        lambda: _ui_const("ReviewResult"),
+        "ReviewResult object",
+        7,
     ),
     Mirror(
         "LegacyHitlStatus",

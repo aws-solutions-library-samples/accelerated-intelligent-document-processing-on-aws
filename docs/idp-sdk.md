@@ -112,6 +112,7 @@ client.batch.stop_workflows()
 client.document.process(...)
 client.document.get_status(...)
 client.document.get_metadata(...)
+client.document.get_history(...)
 client.document.list(...)
 client.document.download_results(...)
 client.document.download_source(...)
@@ -342,11 +343,13 @@ Get processing status for a single document.
 - `document_id` (str, required): Document identifier (S3 key format: batch-id/filename)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete` or `rejected`), the queue (`queue`, `queue_name`), the reviewer, and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
+**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete`, `rejected` or `not_reviewed`), the queue (`queue`, `queue_name`), the reviewer, the latest [review result](review-queues.md#review-results) (`review_result`, a `ReviewResult`; `review_reason`, `review_reason_label`, `review_target` and `reviewed_at`), and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
 
 - `reason` (str or `None`): the routing rule's [reason](review-routing.md#the-reason) with the document's values filled in, or the generated reason when the routing rule has none. It can hold extracted values, so treat it as document content.
 - `policy_failures` (list of `ReviewPolicyFailure`): the first policy rules the document failed, whichever routing rule placed it. Each has `rule_id` (`<policy type>.<rule key>`), `policy`, `name`, `reason` (the explanation policy rule validation gave) and `pages`.
 - `policy_failure_count` (int): how many policy rules the document failed in all; `policy_failures` may list fewer. See [Failed policy rules](review-routing.md#failed-policy-rules).
+
+`document.get_status` also reads the document's review status object (`review/status.json`) with your credentials, and fills `review_note`, `review_queue` and `review_results` (a list of `ReviewResultEntry`, the earlier results, oldest first) from it. Those appear on single-document status only: `batch.get_status` and other listings carry the result, the reason and the target without the note. A review note is free text and may hold personal data. When the object can't be read, the fields from the tracking record are kept.
 
 ```python
 status = client.document.get_status(document_id="batch-123/invoice.pdf")
@@ -360,6 +363,12 @@ if status.review and status.review.reason:
     print(f"Reason: {status.review.reason}")
     for failure in status.review.policy_failures:
         print(f"  {failure.rule_id}: {failure.reason} (pages {failure.pages})")
+
+# How its reviews ended
+if status.review and status.review.review_result:
+    print(status.review.review_result.value, status.review.review_target, status.review.review_note)
+    for earlier in status.review.review_results:
+        print(f"  {earlier.reviewed_at} {earlier.review_result} {earlier.review_note}")
 ```
 
 ### document.download_results()
@@ -559,6 +568,65 @@ for field_name, field_value in metadata.fields.items():
 # Access specific fields
 invoice_number = metadata.fields.get("invoice_number")
 total_amount = metadata.fields.get("total_amount")
+```
+
+### document.get_history()
+
+Read one page of a document's [History](human-review.md#review-history), newest
+first: the same entries, event codes and English labels as **Reports › History** in
+the web UI. That is every upload, processing run, review event and review result
+(with its review note) and saved field edit the server recorded, then the history the
+document recorded before durable history existed, marked `legacy`.
+
+It reads the stack's tables and buckets with **your AWS credentials**, so it is not
+limited by a Cognito user's configuration-profile scope, as the web UI's read is.
+Entries can hold review notes and field values; treat the output as you treat the
+document's results.
+
+**Parameters:**
+- `document_id` (str, required): Document identifier (its S3 input key)
+- `kind` (str, optional): `all` (default), `field_edits`, `review` (every review
+  event, queue and outside the queues) or `review_results` (the events that ended a
+  review)
+- `limit` (int, optional): Entries read per page, 1 to 200 (default 50)
+- `next_token` (str, optional): The previous page's `next_token`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `DocumentHistoryResult` with `document_id`, `entries` (a list of
+`DocumentHistoryItem`) and `next_token` (`None` when there is nothing more). A page
+can hold fewer entries than `limit`, and even none, while `next_token` says there
+are more, because `limit` bounds the entries read before `kind` is applied; keep
+reading until `next_token` is `None`.
+
+Each `DocumentHistoryItem` carries `id` (stable), `at` (ISO-8601 UTC), `event` (the
+code, for example `completed` or `field_edited`), `label` (its English label, as the
+UI shows it), `actor`, `source` (`queue`, `doc`, `edit`, `run` or `legacy`),
+`cycle_id`, `run_id`, `legacy` and `details`. For an event that ended a review,
+`details["review"]` holds the review result (`review_result`, `review_reason`,
+`review_reason_label`, `review_target`, `review_note`, `reviewed_by`,
+`reviewed_at`, `review_queue`). For `field_edited`, `details` holds `section_id`,
+`changes` (each `{"field", "from", "to"}`), `change_count` and `baseline` (whether
+the evaluation baseline was edited too).
+
+On a stack with no review queues table (`StackResources.hitl_table` is empty, as on
+a headless stack) the queues' pre-upgrade history is not read; everything else is.
+
+**Raises:** `IDPValidationError` for an unknown `kind`, a `limit` that is not a
+number or a `next_token` that is not one this method returned;
+`IDPResourceNotFoundError` when the stack has no tracking table;
+`IDPProcessingError` when the read fails.
+
+```python
+page = client.document.get_history(document_id="batch-123/invoice.pdf", kind="review_results")
+while True:
+    for entry in page.entries:
+        review = entry.details.get("review", {})
+        print(entry.at, entry.label, entry.actor, review.get("review_reason_label"), review.get("review_note"))
+    if not page.next_token:
+        break
+    page = client.document.get_history(
+        document_id="batch-123/invoice.pdf", kind="review_results", next_token=page.next_token
+    )
 ```
 
 ---
@@ -2666,7 +2734,7 @@ operations from a direct invoke.
 |---|---|---|
 | `review_queues.list(limit=25, next_token=None)` | `ReviewQueuePage` | One page of queue definitions: `queues`, `count`, and `next_token` (`None` on the last page). |
 | `review_queues.create(definition)` | `ReviewQueueDefinition` | Create a queue. `definition` is a `ReviewQueueDefinition` or a dict; only `id` is required. |
-| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled`, `skip_reasons`, `questionnaire`, `extracted_data` and `document_pages`, which keep their stored values. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
+| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A reason list left out keeps its stored value, as do `enabled`, `questionnaire`, `extracted_data` and `document_pages`; other fields reset to their defaults. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
 | `review_queues.delete(queue_id)` | `int` | Delete a queue; returns how many documents moved to the Default queue. Routing rules that name it are not changed: documents they send there go to the Default queue. |
 | `review_queues.get_result(object_key, cycle_id)` | `dict` or `None` | What a reviewer submitted for one review of a document; `None` when that review saved no result. |
 | `review_queues.list_document_results(object_key)` | `list[dict]` | Every result of the document's current processing, oldest first; empty when there are none. |
@@ -2723,6 +2791,23 @@ for result in client.review_queues.list_document_results("claims/acme-0042.pdf")
     version = result["questionnaire"]
     questions = client.review_queues.get_questionnaire(version["id"], version["version"])
     print(result["outcome"], result["answers"])
+```
+
+A definition carries a reason list for each review result: `reject_reasons` and
+`release_reasons` (lists of strings, 1 to 20) and `accepted_reasons` and
+`rerouted_reasons` (lists of `ReviewReasonEntry`: `key`, `label`, and for a reroute
+reason a `target`; empty by default). An explicit empty list clears the accepted or
+rerouted reasons. See [Creating a queue](review-queues.md#creating-a-queue).
+
+```python
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "rerouted_reasons": [
+            {"key": "fraud_team", "label": "Reroute to Fraud team", "target": "Fraud team"}
+        ],
+    }
+)
 ```
 
 A queue receives documents once a routing rule of a configuration profile names it;

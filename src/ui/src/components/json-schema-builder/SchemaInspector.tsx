@@ -25,6 +25,7 @@ import MetadataFields from './constraints/MetadataFields';
 import ValueConstraints from './constraints/ValueConstraints';
 import ExamplesEditor from './constraints/ExamplesEditor';
 import PolicyUploadHistory from './PolicyUploadHistory';
+import { reviewedMark, specificityFlag, specificityMessages, type PolicyRuleFinding } from './utils/specificity';
 import PageTypesEditor, { PageTypeEntry } from './constraints/PageTypesEditor';
 import {
   TYPE_OPTIONS,
@@ -42,6 +43,7 @@ import {
   X_AWS_IDP_EXAMPLES,
   X_AWS_IDP_DOCUMENT_NAME_REGEX,
   X_AWS_IDP_POLICY_UPLOADS,
+  X_AWS_IDP_SPECIFICITY_REVIEWED,
   X_AWS_IDP_PAGE_CONTENT_REGEX,
   X_AWS_IDP_EXTRACTION_MODEL,
   X_AWS_IDP_EXTRACTION_ESCALATION_MODEL,
@@ -118,6 +120,8 @@ interface SchemaInspectorProps {
   onNavigateToClass?: ((classId: string) => void) | null;
   onNavigateToAttribute?: ((classId: string, attributeName: string | null) => void) | null;
   isRuleSchema?: boolean;
+  /** The server's finding that the selected rule may hold values from one document. */
+  specificityFinding?: PolicyRuleFinding | null;
 }
 
 // GraphQL mutation for generating RuleJSON
@@ -484,6 +488,7 @@ const SchemaInspector = ({
   onNavigateToClass = null,
   onNavigateToAttribute = null,
   isRuleSchema = false,
+  specificityFinding = null,
 }: SchemaInspectorProps): React.JSX.Element => {
   const intl = useIntl();
   // Dynamic labels based on schema type
@@ -1001,6 +1006,50 @@ const SchemaInspector = ({
             />
           </FormField>
         )}
+
+        {isRuleSchema &&
+          selectedAttributeName &&
+          (() => {
+            const flag = specificityFlag(
+              specificityFinding,
+              selectedAttributeName,
+              selectedAttribute.description,
+              selectedAttribute[X_AWS_IDP_SPECIFICITY_REVIEWED],
+            );
+            if (flag === 'reviewed') {
+              return <StatusIndicator type="success">{intl.formatMessage(specificityMessages.reviewed)}</StatusIndicator>;
+            }
+            if (flag !== 'flagged' || !specificityFinding) return null;
+            return (
+              <Alert
+                type="warning"
+                header={intl.formatMessage(specificityMessages.alertHeader)}
+                action={
+                  <Button
+                    onClick={() =>
+                      onUpdate({
+                        [X_AWS_IDP_SPECIFICITY_REVIEWED]: reviewedMark(selectedAttributeName, selectedAttribute.description),
+                      })
+                    }
+                  >
+                    {intl.formatMessage(specificityMessages.markReviewed)}
+                  </Button>
+                }
+              >
+                <SpaceBetween size="xs">
+                  <Box>{intl.formatMessage(specificityMessages.alertBody)}</Box>
+                  <Box>
+                    <strong>{intl.formatMessage(specificityMessages.triggerLabel)}</strong>
+                    <ul>
+                      {specificityFinding.triggers.map((trigger) => (
+                        <li key={`${trigger.kind}-${trigger.text}`}>{trigger.text}</li>
+                      ))}
+                    </ul>
+                  </Box>
+                </SpaceBetween>
+              </Alert>
+            );
+          })()}
 
         {isRuleSchema && (
           <FormField label="Validation Engine" description="Choose the engine for validating this rule">

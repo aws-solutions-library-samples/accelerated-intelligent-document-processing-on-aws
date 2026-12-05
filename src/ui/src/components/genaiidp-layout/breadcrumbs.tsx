@@ -141,6 +141,7 @@ const Breadcrumbs = (): React.JSX.Element => {
     <Routes>
       <Route index element={<DocumentListBreadCrumbs />} />
       <Route path="config" element={<ConfigurationBreadCrumbs />} />
+      <Route path="config/:profile" element={<ConfigurationBreadCrumbs />} />
       <Route path="upload" element={<UploadDocumentBreadCrumbs />} />
       <Route path="prefix-mappings" element={<ConfigPrefixMappingsBreadCrumbs />} />
       <Route path=":objectKey" element={<DocumentDetailsBreadCrumbs />} />

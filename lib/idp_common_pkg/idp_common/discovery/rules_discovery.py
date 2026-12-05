@@ -34,11 +34,13 @@ from idp_common.config.configuration_manager import (
     sleep_before_conflict_retry,
 )
 from idp_common.config.models import IDPConfig
+from idp_common.config.rule_specificity import RuleFinding, find_document_specific_rules
 from idp_common.config.schema_constants import (
     X_AWS_IDP_POLICY_GROUP,
     X_AWS_IDP_POLICY_UPLOADS,
 )
 from idp_common.discovery.discovered_text import clean_rule_classes
+from idp_common.discovery.models import DiscoveryWarning
 from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils import extract_json_from_text
 from idp_common.utils.s3util import S3Util
@@ -360,6 +362,61 @@ def to_policy_class(rule_class: Dict[str, Any], unique_type: str) -> Dict[str, A
     return reshaped_class
 
 
+#: The most document-specific rules a job lists one by one; the rest are counted.
+MAX_RULE_WARNINGS = 20
+
+SAMPLE_INPUT_MESSAGE = (
+    "The uploaded document looks like a sample, not a policy. The rules were "
+    "inferred for its document type; review them in the Policy Schema tab."
+)
+
+
+def _input_kind_of(rules: List[Dict[str, Any]]) -> str:
+    """The model's judgment of the upload, removed from every rule class.
+
+    ``sample`` when any class says so (after strip and lower-case), otherwise
+    ``policy``: a missing or non-string value reads as a policy. ``input_kind``
+    is popped so it is never persisted.
+    """
+    kind = "policy"
+    for rule_class in rules:
+        if not isinstance(rule_class, dict):
+            continue
+        value = rule_class.pop("input_kind", None)
+        if isinstance(value, str) and value.strip().lower() == "sample":
+            kind = "sample"
+    return kind
+
+
+def _discovery_warnings(
+    input_kind: str, findings: List[RuleFinding]
+) -> List[DiscoveryWarning]:
+    """The job's structured warnings: the sample notice, then flagged rules."""
+    warnings: List[DiscoveryWarning] = []
+    if input_kind == "sample":
+        warnings.append(
+            DiscoveryWarning(code="SAMPLE_INPUT", message=SAMPLE_INPUT_MESSAGE)
+        )
+    for finding in findings[:MAX_RULE_WARNINGS]:
+        warnings.append(
+            DiscoveryWarning(
+                code="DOCUMENT_SPECIFIC_RULE",
+                rule=finding.rule,
+                text=", ".join(t.text for t in finding.triggers),
+                message=finding.message(),
+            )
+        )
+    extra = len(findings) - MAX_RULE_WARNINGS
+    if extra > 0:
+        warnings.append(
+            DiscoveryWarning(
+                code="DOCUMENT_SPECIFIC_RULE",
+                message=f"…and {extra} more rules may hold values from one document.",
+            )
+        )
+    return warnings
+
+
 def _is_max_tokens_error(exc: Exception) -> bool:
     """Detect Strands' hard failure on a response truncated at max output tokens.
 
@@ -496,6 +553,8 @@ class RulesDiscovery:
         # True when the last save found this upload already recorded (a repeated
         # delivery of the job) and wrote nothing.
         self._already_saved = False
+        # The model's judgment of the last upload: ``policy`` or ``sample``.
+        self._input_kind = "policy"
 
         if config is not None:
             self.config = config
@@ -570,6 +629,7 @@ class RulesDiscovery:
             group, policy_group_mode, superseded_rules
         )
 
+        self._input_kind = "policy"
         try:
             # Before the model runs: a job already saved (a repeated delivery)
             # or a change the profile cannot take costs no extraction. The save
@@ -612,6 +672,29 @@ class RulesDiscovery:
                 for rc in extracted_rules:
                     rc["x-aws-idp-rule-type"] = derived_name
 
+            # The model's policy-or-sample judgment, and the rules that still
+            # look specific to one document, checked in the shape they are
+            # saved in. They are saved anyway and reported as warnings.
+            self._input_kind = _input_kind_of(extracted_rules)
+            findings = [
+                f
+                for f in find_document_specific_rules(
+                    [
+                        to_policy_class(rc, str(rc.get("x-aws-idp-rule-type") or ""))
+                        for rc in extracted_rules
+                        if isinstance(rc, dict)
+                    ]
+                )
+                if not f.reviewed
+            ]
+            discovery_warnings = _discovery_warnings(self._input_kind, findings)
+            # No rule text: a rule may quote a document's values.
+            logger.info(
+                "event=rules_discovery_specificity input_kind=%s flagged=%d",
+                self._input_kind,
+                len(findings),
+            )
+
             # Save to configuration if config_manager is available
             self._save_warnings = []
             self._group_change = {}
@@ -635,6 +718,10 @@ class RulesDiscovery:
                 "warnings": list(self._save_warnings),
                 "groupChange": dict(self._group_change),
                 "alreadySaved": self._already_saved,
+                "discoveryWarnings": [
+                    w.model_dump(exclude_none=True) for w in discovery_warnings
+                ],
+                "inputKind": self._input_kind,
             }
 
         except PolicyGroupChangeRefused as e:
@@ -695,6 +782,7 @@ class RulesDiscovery:
             "warnings": [message],
             "groupChange": dict(self._group_change),
             "alreadySaved": True,
+            "discoveryWarnings": [],
         }
 
     def discovery_rules_from_document_local(self, file_path: str) -> Dict[str, Any]:
@@ -735,6 +823,8 @@ class RulesDiscovery:
             # Rule text is saved into the profile, shown in the UI and later read
             # by rule validation, so it is kept to plain text before either.
             clean_rule_classes(extracted_rules)
+            # Removed so it never reaches the persisted shape.
+            self._input_kind = _input_kind_of(extracted_rules)
 
             # Reshape to the persisted contract. Names are de-duplicated within
             # this batch only; there is no existing config to collide with here.
@@ -1761,29 +1851,43 @@ class RulesDiscovery:
         return content
 
     def _prompt_rules_discovery(self) -> str:
-        """Default prompt for extracting rules from a policy document."""
+        """Default prompt for extracting rules from a document.
+
+        The same wording as ``discovery.rules.task_prompt`` in
+        ``system_defaults/base-rule-discovery.yaml``, which is what a deployment
+        sends; this copy is used only when no task prompt is configured.
+        """
         sample_output = self._sample_rule_output_format()
         return f"""
-Analyze this policy document thoroughly, page by page. Extract ALL business rules,
-regulations, compliance requirements, and validation criteria contained in the document.
+Analyze the attached document thoroughly, page by page. It is either a policy (it
+states rules) or a sample (one example of the documents to check). Extract ALL
+business rules, regulations, compliance requirements, and validation criteria.
 
 For each category of rules found:
 1. Identify the rule category/type (e.g., "bundling_rules", "modifier_usage",
    "billing_requirements", "eligibility_criteria", etc.)
 2. Extract each individual rule as a clear, actionable statement
-3. Include specific codes, numbers, thresholds, or conditions mentioned
+3. Keep the limits, thresholds and codes the policy itself states (for example
+   'over $10,000.00', CPT code ranges)
 4. Note any exceptions or special cases for each rule
 5. Reference the page number where each rule was found
 
 IMPORTANT GUIDELINES:
-- Extract rules VERBATIM from the document where possible
+- State each rule as a general requirement that any document of this type can be checked against
+- Never copy values that describe one document: amounts, balances, dates, names, account, card, invoice or reference numbers
 - Each rule should be a self-contained, evaluable statement
-- Rules should be specific enough to validate a transaction against
+- Rules should be specific enough to validate a document, using its fields rather than its values
 - Group related rules under meaningful category names
 - Use snake_case for category names (x-aws-idp-rule-type)
+- Use descriptive snake_case names as rule identifiers (NOT generic "rule_1", "rule_2")
 - Each rule's description should be phrased as a validation question or checkable statement
-- Do NOT interpret or infer rules not explicitly stated in the document
+- When the document is a policy, do not invent rules it does not state. When it is a sample, infer the general rules its document type is expected to satisfy
 - Process ALL pages of the document
+
+INPUT KIND:
+Set input_kind to policy when the document states rules, regulations or
+requirements, and to sample when it is an example of the documents to check (a
+statement, invoice, claim or form). For a sample, write general rules for its type.
 
 The output must be a JSON array of rule class objects.
 Each rule class represents a category of rules with individual rules as properties.
@@ -1805,16 +1909,17 @@ Return the extracted rules in the exact JSON format below:
     {
         "x-aws-idp-rule-type": "billing_rules",
         "description": "Rules governing billing and coding procedures",
+        "input_kind": "policy",
         "rule_properties": {
-            "rule_1": {
+            "cpt_code_in_respiratory_range": {
                 "description": "Is the CPT code within the valid range (30000-39999) for respiratory procedures?",
                 "page": "V-3"
             },
-            "rule_2": {
+            "bundled_services_not_separate": {
                 "description": "Are bundled services (exploration, closure, anesthesia) NOT reported separately from the primary procedure?",
                 "page": "V-5"
             },
-            "rule_3": {
+            "modifier_59_distinct_sites": {
                 "description": "Is modifier 59 used only when procedures are performed at distinctly different anatomic sites?",
                 "page": "V-8"
             }
@@ -1823,12 +1928,13 @@ Return the extracted rules in the exact JSON format below:
     {
         "x-aws-idp-rule-type": "eligibility_rules",
         "description": "Rules for determining patient or service eligibility",
+        "input_kind": "policy",
         "rule_properties": {
-            "rule_1": {
+            "minimum_age_met": {
                 "description": "Does the patient meet the minimum age requirement of 18 years for this procedure?",
                 "page": "III-2"
             },
-            "rule_2": {
+            "prior_auth_obtained": {
                 "description": "Has prior authorization been obtained for procedures requiring pre-approval?",
                 "page": "III-4"
             }
@@ -1837,8 +1943,9 @@ Return the extracted rules in the exact JSON format below:
     {
         "x-aws-idp-rule-type": "documentation_requirements",
         "description": "Required documentation for compliance",
+        "input_kind": "policy",
         "rule_properties": {
-            "rule_1": {
+            "medical_necessity_documented": {
                 "description": "Is medical necessity documentation included to support the procedure performed?",
                 "page": "IV-1"
             }

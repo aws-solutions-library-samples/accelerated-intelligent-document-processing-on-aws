@@ -19,6 +19,7 @@ import {
 } from '@cloudscape-design/components';
 import { useCollection } from '@cloudscape-design/collection-hooks';
 import { useFormatters } from '../../i18n/format';
+import { configurationProfileHref } from '../../routes/constants';
 
 interface ConfigVersion {
   versionName: string;
@@ -36,9 +37,7 @@ interface ConfigVersion {
 interface ConfigurationVersionsTableProps {
   versions?: ConfigVersion[];
   loading?: boolean;
-  onVersionSelect?: (versionName: string) => void;
   selectedVersionsForCompare?: string[];
-  currentlyOpenVersion?: string | null;
   onVersionSelectForCompare?: (versionName: string, selected: boolean) => void;
   onCompareVersions?: () => void;
   onActivateVersion?: (versionName: string) => void;
@@ -89,9 +88,7 @@ const DEFAULT_PREFERENCES = {
 const ConfigurationVersionsTable = ({
   versions = [],
   loading = false,
-  onVersionSelect,
   selectedVersionsForCompare = [],
-  currentlyOpenVersion = null,
   onVersionSelectForCompare,
   onCompareVersions,
   onActivateVersion,
@@ -127,19 +124,9 @@ const ConfigurationVersionsTable = ({
       id: 'versionName',
       header: 'Profile Name',
       cell: (item: ConfigVersion) => (
-        <Box
-          fontWeight={item.versionName === currentlyOpenVersion ? 'bold' : 'normal'}
-          color={item.isActive ? 'text-status-success' : item.versionName === currentlyOpenVersion ? 'text-status-info' : 'inherit'}
-        >
-          <Link
-            href="#"
-            onFollow={(event) => {
-              event.preventDefault();
-              onVersionSelect?.(item.versionName);
-            }}
-          >
-            {item.versionName}
-          </Link>
+        <Box color={item.isActive ? 'text-status-success' : 'inherit'}>
+          {/* A real link, so the profile's page opens in a new tab on a modifier-click. */}
+          <Link href={configurationProfileHref(item.versionName)}>{item.versionName}</Link>
         </Box>
       ),
       sortingField: 'versionName',
@@ -302,7 +289,7 @@ const ConfigurationVersionsTable = ({
         }
         header={
           <SpaceBetween size="s">
-            <Header {...({ variant: 'h4' } as Record<string, unknown>)}>Configuration Profiles ({filteredItemsCount})</Header>
+            <Header variant="h1">Configuration Profiles ({filteredItemsCount})</Header>
             {/* Action buttons row */}
             <SpaceBetween direction="horizontal" size="xs">
               {/* "profiles" is explicit because the revision-history panel has its

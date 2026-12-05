@@ -112,7 +112,7 @@ document-page review flow (see
    it, or a generated one when the routing rule has none), the policy rules the
    document failed, and, when the routing rule's own queue was missing or
    disabled, why the document is in the Default queue instead. The reviewer reads
-   all of it in the item's **Review Reason** panel (see the
+   all of it in the item's **Review information** panel (see the
    [Annotator guide](#annotator-guide)). Admins
    see the item waiting in Review Studio › Review Management.
 3. An Annotator listed on the queue claims it, or an Admin assigns it to one (or
@@ -125,9 +125,60 @@ document-page review flow (see
 |---|---|---|
 | **Process Changes** › **Complete review** | The item's holder, or an Admin | The corrections are kept and processing continues with them. The system decides where the run starts (see the table of runs below): policy rule validation runs again on the corrected values, the routing table is evaluated again, then summarization and evaluation run. The document ends `COMPLETED`, unless a routing rule sends it to a queue again (see [Reviewed documents and the placement limit](./review-routing.md#reviewed-documents-and-the-placement-limit)) |
 | **Process Changes** › **Send back** | The item's holder, or an Admin | The review is withdrawn, and its corrections and any page regrouping are discarded. The document is processed again from classification (from the beginning in BDA mode), and is routed again when that run reaches the Review Routing step, so it can return to a queue |
+| **Process Changes** › **Reroute** | The item's holder, or an Admin, on a queue with reroute reasons | Completes the review like **Complete review**, with a reroute reason chosen from the queue's list. The routing table is evaluated again and can read the reroute (`review_result` and `review_reason`, see [Inputs](./review-routing.md#inputs)), so a routing rule can place the document in another queue. When no routing rule holds it, it ends `COMPLETED` like an accepted document, with the reroute's target published for downstream systems |
 | **Reject** | The item's holder, or an Admin | The document ends `REJECTED` with the machine output unchanged. A reason from the queue's reject reasons is required. Nothing runs afterwards: no summarization, no evaluation, no hook |
-| **Skip** | The item's holder | The item goes back to its queue, unassigned and not finished, with a reason from the queue's skip list |
-| **Remove from queue…** | An Admin | The document continues with the machine output, as if it had not been held: policy rule validation, summarization and evaluation run, and it ends `COMPLETED` |
+| **Release** | The item's holder | The item goes back to its queue, unassigned and not finished, with a reason from the queue's release reasons |
+| **Skip review** | An Admin | The document continues with the machine output, as if it had not been held: policy rule validation, summarization and evaluation run, and it ends `COMPLETED`. A reason from the Skip All Reviews reasons is required. Its review status object says `not_reviewed` |
+
+### Review results
+
+Every way a review ends, and an Admin's **Move**, records one **review result**.
+It holds:
+
+| Attribute | What it is |
+|---|---|
+| `review_result` | How the review ended (the table below) |
+| `review_reason` | The key of the reason chosen from the queue's list for that result; empty when the list is empty |
+| `review_reason_label` | The reason as the reviewer read it |
+| `review_target` | For a reroute, the reason's target: another queue or a named external team or system |
+| `review_note` | The reviewer's free-text review note, up to 1,000 characters |
+| `reviewed_by`, `reviewed_at` | Who ended the review, and when |
+| `review_queue` | The queue the review ended in (for `moved`, the queue the item left) |
+
+| `review_result` | Recorded by |
+|---|---|
+| `accepted` | **Complete review** |
+| `rerouted` | **Reroute** (Complete with a reroute reason) |
+| `rejected` | **Reject** |
+| `released` | **Release** |
+| `skipped` | **Skip review** and **Skip All Reviews** |
+| `sent_back` | **Send back** |
+| `moved` | An Admin's **Move** |
+
+A reason is required when the queue's list for that result has entries, and
+none is asked when it is empty. A reason that is not in the queue's list is
+refused. A reroute needs the queue to have reroute reasons.
+
+**Earlier results follow the document.** The results of the document's current
+processing are carried forward, oldest first, across the cycles a reroute, a
+send-back or a routing hold starts, and the last 20 are kept. The next reviewer
+reads them in **Reports › History › Review Results**, and they reach the
+[review status object](#review-status-for-downstream-consumers), the section
+results' `review` record, the SDK, the CLI and MCP. A Reprocess or a new upload of
+the document starts the carried-forward list again with no earlier results; the
+document's [History](./human-review.md#review-history) keeps every result.
+
+**Each review event is also a history entry.** Every claim, release, completion,
+reject, reroute, send-back, move and routing placement is written to the item's own
+history and, in the same write, to the document's History, so the two always agree.
+An entry that ends a review carries its review result. The entry is kept for the
+document's data retention, not for the time the queue keeps a finished item.
+
+Review notes are free text and may hold personal data. They reach the review
+status object, the section results' `review` record and single-document views
+(the review screen, the document's SDK and CLI status). Listings (the document
+list, MCP `batch_status`) carry the result, the reason and the target, without
+the note. Notes never go into events, Inbox messages, metrics or logs.
 
 **The dialog that finishes a review.** **Process Changes** saves your latest
 edits and opens the **Finish the review** dialog. It asks one question, **How
@@ -148,9 +199,11 @@ before you confirm it:
 
 With **Send back for reprocessing** chosen, the dialog warns that the corrections
 and any page regrouping are discarded and that the document is processed again
-from classification (from the beginning in BDA mode), and takes an optional note,
-which is kept in the review history. The button is **Complete review** or **Send
-back**, for the ending chosen.
+from classification (from the beginning in BDA mode). Every ending takes an
+optional **Review note**, kept with the review result. **Complete the review**
+and **Reroute** also ask for a reason when the queue's list for them has entries;
+**Reroute** is offered only on a queue with reroute reasons, and each reroute
+reason shows its target. The button names the ending chosen.
 
 The list is read when the dialog opens. If it cannot be read, the dialog says so
 and offers **Retry**, and the review can still be finished. If the document's
@@ -165,7 +218,7 @@ reprocessed the document), a send-back is refused and the dialog says so.
 | After **Complete review**, when no section has to be extracted again | Apply Review Changes | Apply Review Changes, policy rule validation, Review Routing, summarization, evaluation |
 | After **Complete review**, when a section has to be extracted again (Pipeline mode; see [Regrouping pages in a review](#regrouping-pages-in-a-review)) | Extraction, for those sections | Extraction and assessment of those sections, then Apply Review Changes, policy rule validation, Review Routing, summarization, evaluation |
 | After **Reject** | — | None. The document is recorded as `REJECTED` |
-| After **Remove from queue…** or **Skip All Reviews** | Policy rule validation | Policy rule validation, Review Routing (which does not hold the document again), summarization, evaluation |
+| After **Skip review** or **Skip All Reviews** | Policy rule validation | Policy rule validation, Review Routing (which does not hold the document again), summarization, evaluation |
 | After **Send back** | Classification in Pipeline mode, the beginning in BDA mode. A document whose page text or images are missing starts at the beginning | That step and every step after it |
 
 In BDA mode a completed review always starts at Apply Review Changes: one Bedrock
@@ -278,7 +331,7 @@ can no longer be loaded and offers **Load from the start**.
   - The actions are in one bar at the top, left to right: **Edit | View**, the
     **Reports** menu (**History**, **Summary**, **Policy Rule Validation Summary**,
     **Processing Report**), the **More
-    Actions** menu (**Use As Evaluation Baseline**), then **Skip**, **Reject** (on a
+    Actions** menu (**Use As Evaluation Baseline**), then **Release**, **Reject** (on a
     Production item), **Cancel**, **Save** and **Process Changes** last (or **Reports** and **Claim**, for
     an Annotator viewing an unassigned item). A button that doesn't apply is left out.
     A menu item that doesn't apply yet stays in its menu, disabled, with the reason on
@@ -297,31 +350,36 @@ can no longer be loaded and offers **Load from the start**.
     fields, with a **Section** dropdown at its top left (for a document with more
     than one section) listing each section with its class, for example
     **Section 1 (Letter)** and **Section 2 (Form)**.
-  - **History** has two tabs. **Field Edits** and **Review Activity** are tables
-    of the same shape, newest first. **Field Edits** has a row for every field a
-    save changed in the open section: **When**, **By**, **Field**, **From** and
-    **To**, plus **Applies to** (prediction or baseline) when a baseline was edited.
-    Every save that changes a field records it, including a Production draft
-    autosave and a Test Studio label save. **Review Activity** lists who claimed,
-    was assigned, skipped or completed the item, with any skip reason and note. For
-    a Production item it also lists the routing rule that placed it and its reason
-    (**Routing rule: …**, **Routing reason: …**), for a completed review the step
+  - **History**, on a Production item, is the document's
+    [History](./human-review.md#review-history), with three tabs. **Timeline** lists
+    every entry of every review cycle and run, newest first: who claimed, was
+    assigned, released, rejected or completed the item, with the result, the reason
+    and the review note of each; the routing rule that placed it and its reason
+    (**Routing rule: …**, **Routing reason: …**); for a completed review the step
     the run after it starts at and the sections it extracts again (**Run starts
-    at: …**, **Sections extracted again: …**), a send-back with its start step and
-    note, and a document that reached the placement limit. The document's own
-    records, such as a reprocess that replaced a finished review (**Finished review
-    superseded by reprocessing**; see [Review History](./human-review.md#review-history)),
-    are listed in the same table, in time order with the item's own entries.
+    at: …**, **Sections extracted again: …**); a send-back with its start step and
+    note; a document that reached the placement limit; and the document's own
+    records, such as uploads, runs and a reprocess that replaced a finished review
+    (**Finished review superseded by reprocessing**). **Field Edits** has a row for
+    every field a save changed, in every section: **When**, **By**, **Section**,
+    **Field**, **From** and **To**. A queue review's edits are recorded once, when
+    the review is completed. **Review Results** lists how each review of the
+    document ended, with its reason and review note, so a document rerouted to your
+    queue shows the first reviewer's result and note there. On a Test Studio item,
+    **History** has **Field Edits** for the open label (with **Applies to**,
+    prediction or baseline) and **Review Activity**.
   - **Policy Rule Validation Summary** shows the policy rules the document passed
-    and failed, with the reason for each. It is the whole report; the Review Reason
-    panel lists the failed policy rules only.
+    and failed, with the reason for each. It is the whole report; the Review
+    information panel lists the failed policy rules only.
   - **Processing Report** shows how the open section was extracted.
   - **Cancel** leaves the item without finishing it. If the open section has
     unsaved edits, it asks before discarding them; anything already saved, such as
     a Production draft, is kept.
-  - **Production item**: above the editor, the **Review Reason** panel says why
-    the document is in review. Its header counts what it lists: the routing notice,
-    the alerts and the failed policy rules.
+  - **Production item**: above the editor, the **Review information** panel says why
+    the document is in review. The routing notice and any **Sent to review** note
+    come first; the failed policy rules and the alerts are under **Show details
+    (n)**, where n counts both. For an item no routing rule placed and nobody sent
+    to review, Show details opens expanded.
     - **The routing notice** comes first. Its heading names the routing rule that
       placed the document, **Routed by rule: …**, or reads **Routed by the default
       outcome**. Under it is the **reason**: what the routing rule's author wrote
@@ -331,7 +389,7 @@ can no longer be loaded and offers **Load from the start**.
       beginning, with **Show more** and **Show less**. When the document is in the
       Default queue because the routing rule's own queue was missing or disabled,
       the notice says so.
-    - **Failed policy rules (n)** follows, when policy rule validation gave the
+    - **Failed policy rules (n)**, the first part of Show details, is there when policy rule validation gave the
       document failed policy rules, whichever routing rule placed it. The first
       three are listed, each as the policy rule's name, its policy and the reason
       policy rule validation gave. A long reason is shortened: choose it to read
@@ -344,11 +402,15 @@ can no longer be loaded and offers **Load from the start**.
     - **The alerts** are listed worst first, each as its own yellow chip: the
       confidence alerts, the required fields that have no value and the sections
       whose extraction failed (**Extraction failed**). The five
-      lowest-confidence alerts are shown; **+N more alerts** lists the rest and
-      **Show fewer** collapses them again. Hover a chip to see the field, the score
+      lowest-confidence alerts are shown; **Show n more alerts** lists the rest and
+      **Show fewer alerts** collapses them again. Hover a chip to see the field, the score
       and the threshold; choose it (or press Enter on it) to move to that field.
-      **Next alert**, in the Review Reason header, steps through the alerts' fields
+      **Next alert**, in the Review information header, steps through the alerts' fields
       in turn.
+    - The document's earlier reviews, with their results and review notes, are in
+      **Reports › History › Review Results**.
+    - The item is read again every 60 seconds while it is open, so a release, a
+      takeover or an Admin's move made elsewhere shows without a reload.
 
     Your edits are saved as a draft as
     you type, or straight away with **Save**. **Process Changes** saves
@@ -356,8 +418,7 @@ can no longer be loaded and offers **Load from the start**.
     review** or **Send back** and see the steps each ending runs (see
     [How a review ends](#how-a-review-ends)).
     **Reject** asks for a reason from the queue's reject reasons and an optional
-    note, and ends the document as rejected; it is disabled, with the reason on
-    hover, when the queue lists no reject reasons. The editor opens with **Show
+    review note, and ends the document as rejected. The editor opens with **Show
     Fields** set to **Confidence alerts only** when the item has alerts. **Edit
     Page Grouping**, on the **Document Editor** panel, corrects
     how the document is split into sections as part of the review: the board shows every section of
@@ -373,7 +434,7 @@ can no longer be loaded and offers **Load from the start**.
     changing anything, which confirms the labels as correct. Editing is
     draft-first: the fields are editable with no step to start, and **Save** keeps
     the open section's changes as a draft, which is not reviewed and opens no
-    version: any later session, and the next assignee after a **Skip**, opens the
+    version: any later session, and the next assignee after a **Release**, opens the
     document with it. **Process Changes** applies the drafts and marks the
     sections reviewed, and leaves once the server counts the document reviewed.
     When no draft version of the set is open, it first asks **Open a new version
@@ -387,17 +448,17 @@ can no longer be loaded and offers **Load from the start**.
     change, the section offers **Re-extract**, so its fields match the new class; on a document with several sections it re-extracts
     that section only and leaves the others as they are. Versioning works exactly
     as in Test Studio.
-  - **Skip**, on either kind of item assigned to you, gives it back: it leaves your
-    Tasks and goes back to its queue unassigned, where another Annotator can claim
-    it. It isn't finished, and a Production item's draft is kept. Choose a reason
-    from the queue's skip list and optionally add a note; both are recorded with the
-    skip (in a Production item's review history).
+  - **Release**, on either kind of item assigned to you, gives it back: it leaves
+    your Tasks and goes back to its queue unassigned, where another Annotator can
+    claim it. It isn't finished, and a Production item's draft is kept. Choose a
+    reason from the queue's release reasons and optionally add a review note; both
+    are recorded with the release (in a Production item's review result and history).
   - The breadcrumbs read **Home**, then the item's queue or test set (linking to its
     page), then the document, for every role, and **Home** alone while the item is
     loading. An item that can't be read shows an error with **Retry**; one whose
     queue doesn't list you says so, with a link to **Home › Queues**.
 - When you complete an item, it leaves your Tasks and the queue's progress counts it
-  as completed. The server takes a draft save or a skip only from the item's
+  as completed. The server takes a draft save or a release only from the item's
   assignee, and a complete, a reject or a send-back from the assignee or an Admin.
 - An assignment doesn't expire. If the queue's time limit passes while the item is
   still open, you get one **still to complete** reminder in the Inbox.
@@ -477,8 +538,29 @@ has:
 | Time limit | Minutes after which an Annotator with an open assigned item gets a reminder (1–10080). For information: one reminder is sent, and the item stays assigned | `60` |
 | Eligible Annotators | The Annotators who work this queue: they see it, claim its items and can be assigned them. Reviewers work every Production queue without being listed, and claim their own items. Empty means no Annotators (Admins and Reviewers only). Taking an Annotator off the list stops them seeing the queue and claiming from it; items they already hold stay assigned to them until they finish or release them, or you unassign them. A change can take up to 30 seconds to apply everywhere | empty |
 | Enabled | When off, no documents are added to the queue: a document a routing rule sends to it goes to the Default queue instead. While the Default queue is off, no document is held for review at all | on |
-| Skip reasons | The reasons an Annotator chooses from to give an item back unfinished, one per line (up to 20) | Needs expert review; Document unclear or incomplete; Conflict of interest; Out of time; Other (see note) |
-| Reject reasons | The reasons a reviewer must choose one of to **Reject** an item; a queue with none listed offers no Reject. Not edited in the web UI's queue dialog, which keeps an existing queue's list and gives a new queue the defaults; set it with `--reject-reason` (repeatable) on `idp-cli review-queues create` or `update`, or with the SDK | Illegible or poor-quality document; Wrong document type; Pages missing or out of order; Duplicate document; Other (see note) |
+| Accepted reasons | Reasons a reviewer may give on **Complete review**, each with a key and a label (up to 20). When the list has entries, one is required; when it is empty, none is asked | empty |
+| Reroute reasons | Reasons a reviewer may give to **Reroute**, each with a key, a label and a target: another queue or a named external team or system (up to 20). When the list is empty, the queue offers no reroute | empty |
+| Reject reasons | The reasons a reviewer must choose one of to **Reject** an item (1 to 20). A queue saved without a list gets the defaults | Illegible or poor-quality document; Wrong document type; Pages missing or out of order; Duplicate document; Other (see note) |
+| Release reasons | The reasons an Annotator chooses from to give an item back unfinished (1 to 20) | Needs expert review; Document unclear or incomplete; Conflict of interest; Out of time; Other (see note) |
+
+The queue dialog edits every reason list with the same list editor. The info icon
+beside each list says when a reviewer is asked for one of its reasons and what
+happens to it: an accepted reason is asked on **Complete review** when the list has
+entries, a reroute reason lets the reviewer reroute on Complete and a routing rule
+decides the queue (the target is data for downstream systems and does not choose the
+queue), and a reject or release reason is asked on **Reject** or **Release** and kept
+with the review result. The accepted and reroute popovers also say that routing rules
+test the key as `review_reason`, and how a key is written (see
+[Routing on a review's result](./review-routing.md#routing-on-a-reviews-result)).
+A key is the
+stable name routing rules test as `review_reason` (see
+[Inputs](./review-routing.md#inputs)): lowercase letters, digits and `_`, up to 64
+characters, unique in its list. The editor fills it in from the label when you add
+a reason, and it can be changed only until the queue is saved. Reject and release
+reasons are plain text, and each reason is its own key. An update that leaves a
+list out keeps the stored list; it never resets one to the defaults. The CLI and
+the SDK set the same lists (`idp-cli review-queues create` and `update`,
+`client.review_queues`).
 
 A saved change shows at once on the queue's page, including its name in the title and the breadcrumb, and in Review Management.
 
@@ -537,7 +619,7 @@ the choice is kept in the browser. The info icon opens a panel describing the pa
 
 To work a queue, open its page, select items, and choose **Assign to…** or **Unassign**
 above the **Documents** table, or one of the actions in its **More actions** menu, grouped
-as **Queue** (**Move…**, **Remove from queue…**) and **Skip reviews** (**Skip All Reviews
+as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All Reviews
 (N)**, **Skip All Reviews by profile…**):
 
 - **Assign to…** picks one of the queue's Annotators. The item appears in their Tasks and
@@ -545,20 +627,22 @@ as **Queue** (**Move…**, **Remove from queue…**) and **Skip reviews** (**Ski
   reassigns it.
 - **Unassign** returns the item to the queue. Its draft is kept, and the former
   assignee is told.
-- **Move…** sends the item to another queue. It is unavailable when there is no
-  other queue.
-- **Remove from queue…** (for items waiting or assigned) asks for confirmation and
-  an optional note, then takes the item out of review: the document ends `COMPLETED`
-  with its machine output, no draft is applied, and the review status object is
-  deleted. An assignee is told. The note is optional and is kept in the item's
-  history.
+- **Move…** sends the item to another queue, with an optional review note. It is
+  recorded as a `moved` review result. It is unavailable when there is no other
+  queue.
+- **Skip review…** (for items waiting or assigned) asks for a reason from the Skip
+  All Reviews reasons and an optional review note, then takes the item out of
+  review: the document ends `COMPLETED` with its machine output, no draft is
+  applied, and the review status object says `not_reviewed`. An assignee is told.
+  It is recorded as a `skipped` review result and as **Review skipped** in the
+  item's history.
 - **Skip All Reviews (N)** and **Skip All Reviews by profile…** finish items with their
-  machine output, like Remove, but with a required reason, and are recorded as
-  **Skipped (Skip All Reviews)** in each item's history. Reviewers have them too, for
+  machine output, like Skip review, and are recorded as `skipped` review results and
+  as **Review skipped (Skip All Reviews)** in each item's history. Reviewers have them too, for
   items waiting for review and their own claims; an Admin can skip any waiting or
   assigned item. See [bulk Skip All Reviews](human-review.md#skip-all-reviews-for-many-documents).
 - An item that someone created with **Send to review** shows **Sent to review** with
-  its reason in the item's **Review Reason** panel; it is worked like any other item.
+  its reason in the item's **Review information** panel; it is worked like any other item.
   See [Send to review](human-review.md#send-to-review).
 
 **Test Studio queues** come from test sets: each test set is a queue, created and
@@ -617,7 +701,7 @@ name, then the document, and the queue links back to its page.
   assigns the item to you, keeps its draft so you carry on from the Annotator's
   edits, and tells the former assignee in their Inbox. Then you can edit and
   reprocess it.
-- **An item assigned to you** has **Process Changes** and **Skip**, as for an Annotator.
+- **An item assigned to you** has **Process Changes** and **Release**, as for an Annotator.
 
 ## Reviewing from the document page
 
@@ -778,7 +862,7 @@ new list. Every
 [pipeline hook](feature-platform-developer-guide.md#optional-pipeline-hooks) in
 the run after a review and the
 [post-processing Lambda](post-processing-lambda-hook.md#review-results) receive
-the results themselves, and `review/status.json` carries them as version 1.2 (see
+the results themselves, and `review/status.json` carries them in `results` (see
 below). Nothing after the review point runs on a held document until the item is
 submitted. Routing rules do not read answers.
 
@@ -845,19 +929,37 @@ queues work the same.
 ## Review status for downstream consumers
 
 Each routed document has one status object,
-`s3://<OutputBucket>/<documentKey>/review/status.json` (schema version `1.1`, or
-`1.2` when the document has questionnaire results in its current processing: 1.2
-adds `results`, the same list hooks receive, oldest first, and removes nothing).
-Its `status` is `in_review` at first, then `complete` or `rejected`, and its
+`s3://<OutputBucket>/<documentKey>/review/status.json` (schema version `1.2`).
+When the document has questionnaire results in its current processing, it also has
+`results`, the same list hooks receive, oldest first.
+Its `status` is `in_review` at first, then `complete`, `rejected` or
+`not_reviewed` (the review was skipped: Skip review or Skip All Reviews; the
+document completes with its machine output and nobody checked it). Its
 `routed_by` names the routing rule that placed the document (`table_id`,
 `rule_id`, `rule_label`, `placed_queue`, `fallback_reason`) and says what its
 reviewer is told: `reason` and `reason_source`, and the policy rules the document
 failed (`policy_failures`, `policy_failure_count`). The reason can hold extracted
-values. When an Admin removes the
-document from review, or its review is withdrawn, the object is deleted. It is written **last**, after
+values.
+
+The latest [review result](#review-results) is in flat fields: `review_result`,
+`review_reason`, `review_reason_label`, `review_target`, `review_note`,
+`reviewed_by`, `reviewed_at` and `review_queue`. The earlier ones are in
+`review_results`, oldest first. `disposition` (`complete` or `rejected`, null
+while in review and for `not_reviewed`), `reviewer`, and `reject_reason` and
+`reject_note` (set when the latest result is `rejected`) are kept for readers of
+earlier versions. Review notes may hold personal data, so treat the object as
+you treat the document's output. The object is republished whenever a review
+result is recorded, a release or a move included, with a higher `sequence`.
+
+When a document's review is withdrawn (Send back, Reprocess, abort, delete), the
+object is deleted: absence means withdrawn. A `sent_back` result is carried into
+the next `in_review` object if the new run holds the document again; if it does
+not, no object records the send-back. A rerouted document keeps its object until
+the next cycle publishes one. It is written **last**, after
 the tracking status, the reporting rows and the final manifest. The OutputBucket
 sends S3 events to EventBridge, so a consumer can trigger on that key instead of
-polling for `COMPLETED`. The SDK and CLI report the same value as `review_status`.
+polling for `COMPLETED`. The SDK and CLI report the same value as `review_status`,
+and the latest result as `review_result`.
 The full contract, including the schema, the ordering, `sequence` and an
 EventBridge rule pattern, is in the
 [review queues module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/review_queues/README.md#review-status-contract).
@@ -880,7 +982,8 @@ See [IDP CLI](./idp-cli.md#process--run-inference) and
   `postExtraction` fires for each section that run extracts again;
   `postRuleValidation` fires on the first run and again after a completed review.
 - Reprocessing, aborting or deleting a document in review withdraws its review and
-  deletes the status object. So does sending it back.
+  deletes the status object. So does sending it back. A skipped review keeps it,
+  with the status `not_reviewed`.
 - Documents processed by a Test Studio run are never held in a production review
   queue, whatever the Default queue's settings. Test runs are scored on the machine's output,
   and their documents are reviewed in the test set's own queue instead.

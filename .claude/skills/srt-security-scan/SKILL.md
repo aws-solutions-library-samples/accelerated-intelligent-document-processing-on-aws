@@ -37,16 +37,36 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   `scripts/security/dep_audit_allowlist.json`, with a real justification
   (`{"id": "GHSA-…", "package": "…", "reason": "…"}`). Prefer bumping the pin;
   allowlist only when the advisory is genuinely unreachable, and say why.
-- **Exit 2 means the audit could not run** (OSV unreachable) — that is not a
-  pass. Exit 1 is findings, 0 is clean.
+- **Exit 2 means the audit could not run** (OSV unreachable, a missing tool, an
+  empty manifest, or an allowlist `expires` that is not `YYYY-MM-DD`) — that is
+  not a pass. Exit 1 is findings, 0 is clean.
 - **An allowlist entry that matched no finding is exit 1 too.** Delete it, and its
   twin in `.ash/.ash.yaml`; it would otherwise pre-approve the id if it came back.
+- **Give a holding-position entry an `expires` date** (`"expires": "YYYY-MM-DD"`):
+  a fix that exists but is still inside `src/ui/.npmrc`'s release-age window, or
+  any reason that promises a revisit. The entry suppresses through that date and
+  its advisory gates again the day after (at or above the threshold); every run
+  lists entries due within three days. Pick a working day with room to act, mirror
+  the date as `expiration` on the `.ash/.ash.yaml` twin, and when it expires do what
+  the reason says and delete the entry rather than moving the date. Leave it off an entry whose reason is a lasting judgement (unreachable code,
+  an OSV range artifact).
 - **Read the `UNMAPPED ADVISORIES` section; it never fails the build.** It lists
   unreviewed GitHub advisories with no package mapping whose summary names a pinned
   package and a range including its version — the class a commercial scanner
   reports and OSV cannot. Confirm each one by hand before acting. "not checked"
   means no GitHub token was available. Do not allowlist an unmapped advisory: with
   no OSV finding to suppress, the entry would fail the audit as stale.
+- **The dependency steward usually gets there first.** The daily
+  `.github/workflows/dep-steward.yml` runs `scripts/security/dep_steward.py` over
+  the audit report, unmapped advisories included: it merges transitive npm bumps
+  within the current major once their checks pass, opens direct-dependency bumps
+  for review, and posts the rest to Slack. It never writes the allowlist; an entry
+  it proposes there is yours to judge. Read its open `dep-steward/*` pull requests
+  before bumping by hand. It does nothing until its one-time setup is done (a
+  GitHub App and three secrets in the `dep-steward` environment, listed at the top
+  of the workflow); until then its publish job prints `SKIPPED`, so no
+  `dep-steward/*` pull request means nothing has run, not that nothing needed
+  fixing.
 - Two gotchas worth knowing before you chase a finding:
   - An advisory with **no `fixed` event** and an open-ended range matches *every*
     version. Check the reported `last known affected range` — the fix may have

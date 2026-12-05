@@ -16,9 +16,10 @@ Write order (D17):
 * **Finalize** (SUCCEEDED): document status (with the phase-1 metering merged) →
   reporting (finalize-only metering) → run record (``review_final``; none for
   rejected) → tracking review attributes → status object **last** → item
-  terminal (only for this token). An item an Admin removed from review completes
-  like ``complete`` with the machine results, and its status object is deleted
-  rather than written, so consumers read it as withdrawn rather than reviewed.
+  terminal (only for this token). An item whose review was skipped (Skip review,
+  Skip All Reviews) completes like ``complete`` with the machine results, and its
+  status object is written as ``not_reviewed``, so consumers never read the skip
+  as an approval.
 
 An item whose queue was deleted while it was HOLDING is activated in the Default
 queue.
@@ -40,6 +41,7 @@ from .finalize import is_finalize_token
 from .models import ReviewReportingInfo, RunRef, TrackerReviewContext
 from .queue_defs import DEFAULT_QUEUE_ID
 from .results import document_results
+from .review_results import latest_and_earlier
 from .statuses import MACHINE_RESULT_DISPOSITIONS, QueueItemState, ReviewStatus
 
 logger = logging.getLogger(__name__)
@@ -168,8 +170,36 @@ def _top_reason_kind(item: Any) -> Optional[str]:
     return None
 
 
+#: The tracking-row attributes of the latest review result (listings read them;
+#: no note is ever written to the row).
+RESULT_ATTRIBUTES = (
+    "ReviewResult",
+    "ReviewReason",
+    "ReviewReasonLabel",
+    "ReviewTarget",
+)
+
+
+def result_attributes(item: Any) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The latest result's attributes to SET, and the absent ones to REMOVE."""
+    latest, _ = latest_and_earlier(item)
+    values = (
+        {
+            "ReviewResult": latest.review_result,
+            "ReviewReason": latest.review_reason,
+            "ReviewReasonLabel": latest.review_reason_label,
+            "ReviewTarget": latest.review_target,
+        }
+        if latest is not None
+        else {}
+    )
+    present = {k: v for k, v in values.items() if v}
+    return present, tuple(a for a in RESULT_ATTRIBUTES if a not in present)
+
+
 def reporting_info(ctx: TrackerReviewContext) -> ReviewReportingInfo:
     item = ctx.item
+    latest, _ = latest_and_earlier(item)
     if ctx.kind == "hold":
         status = ReviewStatus.IN_REVIEW.value
     else:
@@ -189,7 +219,13 @@ def reporting_info(ctx: TrackerReviewContext) -> ReviewReportingInfo:
         enqueued_at=item.enqueued_at,
         reason_count=item.reason_count,
         top_reason_kind=_top_reason_kind(item),
-        reject_reason=item.reject_reason if ctx.outcome == "rejected" else None,
+        reject_reason=(
+            latest.review_reason_label
+            if ctx.outcome == "rejected"
+            and latest is not None
+            and latest.review_result == "rejected"
+            else None
+        ),
         escalated=item.escalated,
         machine_run_id=item.phase1_run_id,
         final_run_id=None,
@@ -236,9 +272,13 @@ def after_completion(
         if target is not None:
             item = item.model_copy(update=target)
         routed_by = item.routed_by
+        # The results carried into this cycle (a reroute, a send-back): the latest
+        # is shown on the row; none when the cycle carries none.
+        result_set, result_remove = result_attributes(item)
         document_service.update_review_attributes(
             doc_key,
             {
+                **result_set,
                 "ReviewQueue": item.queue,
                 "ReviewQueueName": _queue_name(store, item.queue),
                 "ReviewCycleId": item.cycle_id,
@@ -276,6 +316,7 @@ def after_completion(
                 "ReviewRejectReason",
                 # An item no rule placed must not show the rule of an earlier one.
                 *(() if routed_by is not None else ("ReviewRoutedBy",)),
+                *result_remove,
             ),
         )
         machine_ref = run_ref
@@ -318,6 +359,8 @@ def after_completion(
             metering_json = None
         active.phase1_metering_json = metering_json
         active.expires_after = calculate_ttl(retention_days, now=now)
+        if active.history_expires_after is None:
+            active.history_expires_after = active.expires_after
         active.version = fresh.version + 1
         try:
             store.replace_item(
@@ -377,9 +420,11 @@ def after_completion(
         logger.info("event=review_finalize_run_failed status=%s", workflow_status)
         return
     rejected = ctx.outcome == "rejected"
-    # Removed from review or skipped: completes with the machine results, and the
-    # review status object is deleted.
-    removed = item.disposition in MACHINE_RESULT_DISPOSITIONS
+    # Skipped (Skip review, Skip All Reviews; or removed, before Skip review
+    # replaced Remove from queue): completes with the machine results, and the
+    # review status object says not_reviewed.
+    skipped = item.disposition in MACHINE_RESULT_DISPOSITIONS
+    result_set, result_remove = result_attributes(item)
     document_service.update_review_attributes(
         doc_key,
         {
@@ -388,20 +433,12 @@ def after_completion(
             "HITLReviewedBy": item.disposed_by or "",
             "HITLReviewedByEmail": item.disposed_by or "",
             "ReviewDisposedAt": item.disposed_at or _iso(now),
-            **(
-                {}
-                if removed
-                else {"ReviewStatusUri": _status_uri(output_bucket, doc_key)}
-            ),
-            **({"ReviewRejectReason": item.reject_reason or ""} if rejected else {}),
+            "ReviewStatusUri": _status_uri(output_bucket, doc_key),
+            **result_set,
         },
-        remove_attrs=(
-            ()
-            if rejected
-            else ("ReviewRejectReason", "ReviewStatusUri")
-            if removed
-            else ("ReviewRejectReason",)
-        ),
+        # No longer written (the latest result replaced it); removed so a row
+        # written before review results loses it.
+        remove_attrs=("ReviewRejectReason", *result_remove),
     )
     machine_ref = (
         RunRef(run_id=item.phase1_run_id, manifest_uri=item.machine_manifest_uri)
@@ -409,21 +446,22 @@ def after_completion(
         else None
     )
     final_ref = None if rejected else run_ref
-    if removed:
-        status_object.delete(s3, output_bucket, doc_key)
-    else:
-        status_object.publish(
-            store,
-            s3,
-            output_bucket,
-            item,
-            ReviewStatus.REJECTED if rejected else ReviewStatus.COMPLETE,
-            run_id=run_ref.run_id if run_ref else None,
-            machine_ref=machine_ref,
-            final_ref=final_ref,
-            now=now,
-            results=document_results(document, store),
-        )
+    status_object.publish(
+        store,
+        s3,
+        output_bucket,
+        item,
+        ReviewStatus.REJECTED
+        if rejected
+        else ReviewStatus.NOT_REVIEWED
+        if skipped
+        else ReviewStatus.COMPLETE,
+        run_id=run_ref.run_id if run_ref else None,
+        machine_ref=machine_ref,
+        final_ref=final_ref,
+        now=now,
+        results=document_results(document, store),
+    )
     fresh = store.get_item(doc_key)
     if (
         fresh is None

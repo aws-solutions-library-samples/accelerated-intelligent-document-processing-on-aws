@@ -225,7 +225,7 @@ JSON Schema is extended with custom AWS IDP fields:
 The web UI provides two ways to create/edit document schemas:
 
 1. **Schema Builder** - Visual editor with drag-and-drop interface
-   - Navigate to Configuration → Document Schema tab
+   - Open the profile's page from **Configuration › View/Edit Configuration** → Document Schema tab
    - Click "Schema Builder" view
    - Click "Add Class" to choose between:
      - **Custom Class** — define your own class with custom fields
@@ -235,7 +235,7 @@ The web UI provides two ways to create/edit document schemas:
    - **Export** offers **Export all** (every document type) or **Export "&lt;class&gt;"** (the selected document type plus only the shared classes it references) as downloaded JSON. See the [Schema Builder Guide](web-ui.md#document-schema-builder).
 
 2. **JSON View** - Direct JSON editing with validation
-   - Navigate to Configuration → JSON View
+   - Open the profile's page from **Configuration › View/Edit Configuration** and choose **View › JSON View**
    - Edit the `classes` array directly
    - Validation happens in real-time
 
