@@ -136,7 +136,16 @@ def _jsonata(text: str) -> str:
 
 
 def _literal(value: str) -> str:
-    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    """A JSONata string literal for ``value``.
+
+    Single-quoted when it can be, and a JSON string (double quotes, JSON escapes) when the
+    value holds a single quote or a backslash: Step Functions' JSONata refuses ``\\'``
+    inside a single-quoted string ("Unsupported escape sequence"), so a title such as
+    "Wait for the vet's notes" cannot be single-quoted.
+    """
+    if "'" in value or "\\" in value:
+        return json.dumps(value, ensure_ascii=False)
+    return "'" + value + "'"
 
 
 def _list(values: list[str]) -> str:

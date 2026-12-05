@@ -304,3 +304,16 @@ def test_a_switch_export_cannot_read_output():
 )
 def test_static_export_keys(expression, keys):
     assert static_export_keys(expression) == keys
+
+
+def test_a_title_with_an_apostrophe_compiles_without_a_single_quote_escape():
+    """Step Functions' JSONata refuses \\' in a single-quoted string; such a literal is a
+    JSON string instead, so the approval of a revision titled with an apostrophe works."""
+    import json as _json
+
+    from idp_common.workflows.compiler import _literal
+
+    assert _literal("plain") == "'plain'"
+    assert _literal("the claim's document") == '"the claim\'s document"'
+    assert _literal("a\\b") == '"a\\\\b"'
+    assert "\\'" not in _json.dumps(_literal("it's"))
