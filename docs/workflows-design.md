@@ -239,6 +239,10 @@ an export, in both the execution and the case store:
 * `ruleSet` after a policy lookup, binding the case to the policy's rule set. The case
   summary (`getCase`) shows the same `{id, revision}`.
 
+A `run_profile` step that succeeds also writes `facts.<stepId>` and appends its entry to
+`documents`, which is what the case store's fold does with the step's `document_result`
+event (see [Running a profile on a document](#running-a-profile-on-a-document)).
+
 **Recording exports.** Exports are evaluated in Step Functions, so the step function
 records them. Before each step it folds the case's events, compares the result with the
 context it was given, and appends one `context_exported` event holding every top-level
@@ -268,6 +272,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
 | `fork` | `Parallel` | None. See the merge rule below |
 | `verdict` | `Task`, then `Succeed` | Records `verdict` and closes the case with its verdict summary |
+| `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token once the host has processed the document. See below |
 
 A policy lookup's output is the policy record itself, with `ruleSet` resolved to
 `{id, revision}` and a `terms` object (`{name: value}`) added, so a definition reads
@@ -319,9 +324,158 @@ decimal text (`"486"`, `"150.00"`), including every number a DMN decision return
 definition never needs arithmetic on one. A verdict amount that is a binary float with a
 fraction is refused rather than rounded.
 
+### Running a profile on a document
+
+A `run_profile` step runs one document through the host's existing pipeline under a
+named configuration profile, and waits for its result. It adds nothing to the host: it
+uses the host's supported submission path, an object in the InputBucket with
+`config-version` metadata, and the objects the host already writes when a document has
+been processed.
+
+**Submission.** The step compiles to a `Task` on
+`arn:<partition>:states:::lambda:invoke.waitForTaskToken`, with `TimeoutSeconds` set to
+the step's `timeoutSeconds` (a day by default). The payload is the one every step
+receives, and its `args` carry the evaluated `document` expression, the task token and
+the time the state was entered. The step function:
+
+1. resolves `document`, which is an `s3://` URI in the stack's InputBucket or
+   OutputBucket, or a key in the InputBucket. It refuses a source in any other bucket,
+   a profile that is not a configuration profile of the stack (it reads the profile's
+   head item in the configuration table, `Configuration = Config#<profile>`, as the
+   host's ingest does), an empty object, and an object over 5 GiB, which is both the
+   host's own upload limit and the largest object one `CopyObject` call copies. A
+   missing `document`, or an object that does not exist, ends the case in
+   `info_not_found`, naming `document`;
+2. stores the task token under the case (`TOKEN#<stepId>`), and a
+   `DOCWAIT#<objectKey>` item holding the case id, the step id, the token, the
+   submission time and the deadline (`expiresAt`, the submission time plus
+   `timeoutSeconds`, which is also the case table's time-to-live attribute), plus the
+   step's output schema when it has one;
+3. copies the object to `InputBucket/workflows/<caseId>/<stepId>/<name>`, where `<name>`
+   is the source's last path segment with any character outside `[A-Za-z0-9._-]`
+   replaced by `_` (the extension, from which the host reads the file type, is kept).
+   The copy carries `config-version=<profile>`, `config-revision=<n>` when the step
+   pins a revision, and the case id, the step id and the case's identifiers as
+   [document attributes](document-attributes.md) (`idp-attr-case-id`,
+   `idp-attr-step-id`, `idp-attr-claim-number`, …, which the host reads as `case_id`,
+   `step_id`, `claim_number`). When those attributes cannot be inline metadata, they
+   go in the document's `.idp-attributes.json` sidecar, which is written first. A
+   source already in the InputBucket is copied all the same, because S3 metadata
+   cannot be changed in place. It never sets `submission-source`, so the document is an
+   ordinary upload to the host, and every rule the host applies to uploads applies;
+4. records `document_submitted`, sets the case `waiting` with `waitingOn` naming the
+   step, and returns. The task waits.
+
+A refused document does not wait: the step function records an `error` event
+(`DocumentRefused`, with the reason) and resolves the token at once with the refusal,
+so the route sends it to the step's `onError` or the workflow's refer step. A retried
+invoke of the same state (the same entry time) renews the token without copying the
+document again; a second visit to the step (a new entry time) submits it again.
+
+**The signal.** `DocumentSignalFunction` resolves the token. An EventBridge rule on the
+OutputBucket's Object Created events invokes it for two keys the host writes, which
+for a submitted document are under `workflows/`, because the host's output key is the
+document's input key:
+
+* `<key>/runs/<run_id>/manifest.json`, written by the workflow tracker when a
+  document's execution succeeds (`record_document_run` in
+  `src/lambda/workflow_tracker/index.py`; the key is built in
+  `idp_common.document_versions.snapshot_output_versions`). It is written on every
+  successful execution, including phase 1 of a document held for review, and not when
+  a review rejected the document;
+* `<key>/review/status.json`, the [review status object](../lib/idp_common_pkg/idp_common/review_queues/README.md#review-status-contract),
+  written as the document's review moves.
+
+On either event the function reads the `DOCWAIT` item for the document, then the
+document's tracking row (`PK = doc#<key>`, `SK = none`) through the host's document
+service, `DocumentDynamoDBService.get_document`, with a consistent read, and decides
+on `ObjectStatus` and `HITLStatus`:
+
+| Tracking row | Outcome |
+|---|---|
+| `ObjectStatus` `COMPLETED`, no open review | `document_result`, then the token succeeds with the document's facts |
+| `FAILED`, `ABORTED`, `REJECTED`, `QUARANTINED`, `MALWARE_SCAN_FAILED`, `REDACTED_SUPERSEDED`, or a review status object saying `rejected` | `document_result` with that status, then the token fails with `DocumentFailed` and the status as the cause |
+| `HITL_IN_PROGRESS`, or `HITLStatus` `in_review` (or a legacy pending review) | Nothing is recorded; the step keeps waiting |
+| Any status the pipeline is still in | Nothing; the step keeps waiting |
+
+A review status object saying `complete` or `not_reviewed` is treated as success after
+review: by the time the host writes it, the tracking row and the reviewed results are
+final, so the facts read then are the reviewed values. A failed document goes through
+the step's error recorder like any failed task: an `error` event (`DocumentFailed`,
+with the status) and then the step's `onError`, or refer.
+
+**The sweeper.** A schedule invokes the same function every 15 minutes. It pages through
+every `DOCWAIT` item and resolves each from its tracking row as above, which covers the
+documents that end with no manifest at all (one that failed, or one refused at ingest,
+which the host records as `FAILED`), a signal that was missed, and a stack with
+document versioning turned off. It fails, with `DocumentTimedOut`, an item past its
+`expiresAt`, and with `DocumentFailed` (cause `NOT_TRACKED`) one that still has no
+tracking row an hour after it was submitted (a preprocessing hook that replaces a
+document by a redacted copy deletes the original's row). A tracking row recorded more
+than 5 seconds before the submission belongs to an earlier document at the same key and
+is ignored.
+
+**Timeouts.** A timeout, Step Functions' own (`States.Timeout`) or the sweeper's
+`DocumentTimedOut`, is recorded as an `error` event and goes to the step's `onTimeout`,
+or else to the workflow's refer step or the built-in refer verdict.
+
+**Idempotency.** The signal claims the `DOCWAIT` item with a conditional write before
+it records anything, so an event and the sweeper resolving the same document do not
+both act. A `document_result` already recorded for the same submission is not recorded
+again, and the waiting items are deleted only when their token is the one resolved. A
+claim older than five minutes belongs to a signal that stopped part-way and may be
+taken again. Step Functions' answer for a token it no longer holds (`TaskTimedOut`,
+`InvalidToken`, `TaskDoesNotExist`) is logged at warning, without the token, and
+swallowed. Neither function logs a token, an identifier value, an object key or a fact.
+Once no step of the case waits any more, the case returns to `running`.
+
+**The result.** A run_profile step's `$output` is:
+
+```json
+{"status": "COMPLETED", "class": "Invoice",
+ "facts": {"invoice_number": "INV-7", "total_amount": "486.10",
+           "line_items": [{"amount": "400.00", "description": "Exam"}]},
+ "documentKey": "workflows/c-01JF…/read/invoice.pdf"}
+```
+
+* `facts` maps each top-level field of the document's extraction results to its value,
+  across its sections in page order; a field two sections both extract keeps the first
+  section's value. The results are read from each section's `extraction_result_uri`
+  (`OutputJSONUri` on the tracking row) with every JSON number parsed as a `Decimal`,
+  and every number is returned as decimal text, so an amount is never a binary float.
+* `class` is the first section's class.
+* The `document_result` event also records, per section, its id, class, pages, the
+  fields it contributed, and the confidence and the pages the host recorded for each
+  field in its `explainability_info`. Those are in the case store, not in `$output`.
+
+When the step has an `output` schema, the facts are validated against it (JSON Schema
+2020-12) before the token is resolved. Facts that do not match refer the case, with a
+reason naming the first failing path and rule and never a value; remember that amounts
+are decimal text, so an amount field is `"type": "string"` in that schema. Facts whose
+result would be larger than a step result can hold (about 240 KB) also refer.
+
+**Limitations.**
+
+* **BDA and pipeline profiles.** The section results are at the same place in both
+  modes, `<key>/sections/<sectionId>/result.json` in the OutputBucket (the pipeline's
+  extraction service and the BDA results function both write there), with the fields
+  under `inference_result`, so `facts` has the same shape. The confidence and page
+  evidence come from `explainability_info`, whose contents differ between the two:
+  pipeline mode records them only when assessment runs, and BDA mode records what BDA
+  returns. A field with no recorded confidence simply has none in the event.
+* **The host's routing still applies.** A prefix mapping whose conflict mode is
+  `mapping` and that governs `workflows/` assigns its own profile over the step's, and a
+  scope or tenant rule can refuse the document at ingest, which fails the step.
+* **A document referenced in the InputBucket is processed twice**: once when it was
+  uploaded, and once under the step's profile at its workflow key.
+* **Order of `documents` across fork branches.** The join appends the branches'
+  documents in branch order, while the case store appends them in the order they were
+  submitted. When the two differ, the next step records `documents` in branch order
+  with a `context_exported` event.
+
 ### Steps that do not run yet
 
-`run_profile`, `human_task`, `wait_document`, `collect_set`, `action` and `agent` steps,
+`human_task`, `wait_document`, `collect_set`, `action` and `agent` steps,
 a `lookup` of `cases`, and a decision with `forEach` validate, so a definition can be
 written ahead of them, but this release does not run them. The compiler turns each into a
 `Pass` state that refers with the reason, and approval refuses a revision that uses one.
@@ -369,7 +523,23 @@ The workflows stack adds:
   `arn:<partition>:states:<region>:<account>:stateMachine:<StackName>-wf-*` only, and
   `iam:PassRole` on the execution role only, conditioned on `iam:PassedToService` being
   Step Functions;
-* `WorkflowExecutionEndedRule`, the EventBridge rule described above.
+* `WorkflowExecutionEndedRule`, the EventBridge rule described above;
+* for `run_profile` steps, `WorkflowStepsDocumentsPolicy` on the step function's role:
+  `s3:GetObject` and `s3:ListBucket` on the InputBucket and the OutputBucket, from which
+  sources are read; `s3:PutObject` on `InputBucket/workflows/*` only; `dynamodb:GetItem`
+  on the configuration table; and `states:SendTaskSuccess` and `SendTaskFailure` on this
+  stack's workflow state machines, to resolve a refused document's token;
+* `DocumentSignalFunction`, with its own KMS-encrypted log group
+  `/<StackName>/lambda/DocumentSignalFunction`. Its role reads the tracking table
+  (`GetItem`) and `OutputBucket/workflows/*`, reads and writes the cases table, uses the
+  stack's key, and may send task success and failure on
+  `arn:<partition>:states:<region>:<account>:stateMachine:<StackName>-wf-*` only;
+* `DocumentResultRule`, the EventBridge rule on the OutputBucket's Object Created events
+  for `workflows/*/runs/*/manifest.json` and `workflows/*/review/status.json`, and
+  `DocumentSweepRule`, its 15-minute schedule.
+
+The main stack passes the InputBucket, the OutputBucket, the tracking table and the
+configuration table to the workflows stack as parameters.
 
 State machines are created by the Workflow API at approval, not by CloudFormation, so
 deleting the stack does not delete them.
@@ -380,6 +550,8 @@ deleting the stack does not delete them.
 |---|---|---|
 | A-26 | A document with `evaluate.language: jsonata` is valid DSL | Verified for documents; a runtime that cannot evaluate jq is not conformant, which is why the format is our own |
 | A-29 | KIE cold start with SnapStart and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
+| A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
+| — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
 | — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
 | — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at approval |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |

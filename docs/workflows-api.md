@@ -251,8 +251,14 @@ The case pins its workflow revision and its rule set revision for its whole life
 A case's `status` is `running` while its execution runs, `closed` once it has a verdict
 (every path of a state machine ends in one, including the built-in `refer` and
 `info_not_found` verdicts), and `failed` when its execution could not start, or failed,
-timed out or was aborted without reaching a verdict. `waiting` is reserved for the steps
-that wait for a person or a document, which ship later.
+timed out or was aborted without reaching a verdict. It is `waiting` while a
+`run_profile` step waits for its document, and `waitingOn` then names the step:
+`{"kind": "document", "stepId", "since", "expiresAt"}`, where `expiresAt` is the step's
+deadline in epoch seconds. It returns to `running` when no step of the case waits any
+more. A run_profile step records `document_submitted` when it sends the document and
+`document_result` (`{"key", "status", "class", "facts", "sections"}`) when the document
+has been processed; the step's result, `{"status", "class", "facts", "documentKey"}`, is
+described in [Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
 
 ### `getCase`
 
@@ -388,9 +394,9 @@ revision stays approved, because running cases pin it.
 It answers `Conflict` when:
 
 * the revision is not a draft, or has problems;
-* the revision uses a step this release does not run (`run_profile`, `human_task`,
-  `wait_document`, `collect_set`, `action`, `agent`, a `cases` lookup, or a decision
-  with `forEach`). There is no flag that approves such a revision;
+* the revision uses a step this release does not run (`human_task`, `wait_document`,
+  `collect_set`, `action`, `agent`, a `cases` lookup, or a decision with `forEach`).
+  There is no flag that approves such a revision. A `run_profile` step runs;
 * the revision's `source` is `designer`. Such a revision needs a passing calibration run
   newer than the revision, and calibration is not available yet, so it cannot be
   approved in this release. A `manual` revision is not subject to this rule;
