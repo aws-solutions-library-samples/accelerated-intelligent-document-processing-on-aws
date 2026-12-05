@@ -204,7 +204,7 @@ _bedrock_pricing_map: Optional[Dict[str, Dict[str, float]]] = None
 # hit a real failure (empty result or exception) vs was never attempted /
 # succeeded. When True AND control-plane rows have bedrock activity, the
 # rollup MUST raise so Lambda async-retry replays; otherwise S3
-# idempotency locks est_bedrock_cost=0 for the hour forever.
+# idempotency locks an unpriced (NULL) est_bedrock_cost for the hour forever.
 _bedrock_pricing_unavailable: bool = False
 CONFIGURATION_TABLE_NAME = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 
@@ -595,9 +595,9 @@ def _run_hourly(anchor: Optional[datetime] = None) -> Dict[str, Any]:
         ("metering_docs_hourly", _rollup_metering_docs_hourly),
         ("control_plane_hourly", _rollup_control_plane_hourly),
         # Round-22 sibling of control_plane_hourly for consistency —
-        # data-plane Lambdas' compute cost had no home in the reporting
-        # layer (metering_hourly captures per-doc API service costs but
-        # not the Lambda compute time hosting those calls).
+        # data-plane Lambda compute measured from CloudWatch. metering_hourly
+        # also carries that compute, per doc, as ``*/lambda/*`` rows, so an
+        # all-in total adding this table excludes those rows from metering.
         ("data_plane_lambda_hourly", _rollup_data_plane_lambda_hourly),
     ):
         try:
@@ -1334,7 +1334,7 @@ def _rollup_control_plane_hourly(target_date: str, target_hour: str) -> Dict[str
 
     # Round-20 review fix (#1720): if pricing was unavailable this
     # invocation AND any row has bedrock activity, DO NOT write a
-    # parquet with zero est_bedrock_cost — the S3 idempotency skip
+    # parquet with an unpriced (NULL) est_bedrock_cost — the S3 idempotency skip
     # would then permanently lock the wrong cost for the hour. Raise
     # so Lambda's async retry replays with a fresh pricing-load attempt
     # instead. If no row has bedrock activity, empty pricing is fine
@@ -1365,10 +1365,14 @@ def _rollup_data_plane_lambda_hourly(
     Sibling of ``_rollup_control_plane_hourly`` — same Duration/
     Invocations math, but scoped to Lambdas tagged ``idp:plane=data``
     and with a minimal Lambda-only schema (no Bedrock/Athena columns).
-    Data-plane Bedrock/Textract API costs already flow through
-    ``metering_hourly`` via ``save_metering_data``'s per-doc metering
-    counters — this table closes the gap for the Lambda compute cost
-    hosting those API calls.
+    ``metering_hourly`` holds more than Bedrock/Textract API cost: the
+    pipeline's processing Lambdas also meter their own invocation per document as
+    ``<context>/lambda/requests`` and ``<context>/lambda/duration`` rows,
+    priced from the ``lambda/*`` pricing entries. This table measures the
+    same compute from CloudWatch instead. An all-in total that adds
+    this table to the metering cost must exclude
+    ``service_api LIKE '%/lambda/%'`` from the metering side, or the
+    data-plane Lambda compute is counted twice.
 
     Idempotency: partition-write skip identical to control_plane_hourly.
     Isolation: per-function try/except (same round-13 pattern) so a
@@ -3370,11 +3374,13 @@ def _discover_data_plane_lambdas() -> List[str]:
     from ``_discover_control_plane_lambdas``. Same tag-based query,
     inverted: everything with ``idp:plane=data`` in the stack tree.
 
-    Data-plane Bedrock/Textract API COSTS already flow through the raw
-    ``metering`` table (per-doc). What's missing is the Lambda compute
-    cost of the OCR/Classification/Extraction/etc. Lambdas themselves —
-    that's what ``data_plane_lambda_hourly`` closes. No Bedrock/Athena
-    metric read here; only Duration/Invocations.
+    Data-plane Bedrock/Textract API costs flow through the raw
+    ``metering`` table (per-doc), and so does the per-doc Lambda compute
+    of the OCR/Classification/Extraction/etc. Lambdas (``*/lambda/*``
+    rows). ``data_plane_lambda_hourly`` measures that compute from
+    CloudWatch; see ``_rollup_data_plane_lambda_hourly`` for the
+    double-count rule. No Bedrock/Athena metric read here; only
+    Duration/Invocations.
     """
     if not STACK_NAME:
         logger.warning("STACK_NAME env var not set; cannot discover Lambdas")
@@ -4238,7 +4244,14 @@ def _build_control_plane_rows(
         price = _bedrock_price_for_model(model)
         # Prices are per-TOKEN USD (matches config_library/pricing.yaml scale,
         # e.g. 3.0E-7 for Nova-2 Lite input = $0.30/M). No divisor needed.
-        est_bedrock_cost = tokens_in * price["in"] + tokens_out * price["out"]
+        # A side with no rate is unpriced, and so is the row's Bedrock cost:
+        # NULL, not 0.0, the way the ``metering`` table records an unpriced row
+        # (#1964). A side with no tokens costs nothing at any rate.
+        in_cost = _bedrock_side_cost(tokens_in, price["in"])
+        out_cost = _bedrock_side_cost(tokens_out, price["out"])
+        est_bedrock_cost = (
+            None if in_cost is None or out_cost is None else in_cost + out_cost
+        )
         usage = athena_by_component.get(component) or {}
         athena_bytes = int(usage.get("bytes", 0.0))
         athena_queries = int(usage.get("queries", 0.0))
@@ -4353,20 +4366,31 @@ def _build_control_plane_rows(
     return rows
 
 
-def _bedrock_price_for_model(model: Optional[str]) -> Dict[str, float]:
+def _bedrock_side_cost(tokens: int, rate: Optional[float]) -> Optional[float]:
+    """One side's Bedrock cost: ``tokens * rate``, ``0.0`` for no tokens, and
+    ``None`` (unpriced) for tokens with no rate."""
+    if rate is not None:
+        return tokens * rate
+    return 0.0 if tokens == 0 else None
+
+
+def _bedrock_price_for_model(model: Optional[str]) -> Dict[str, Optional[float]]:
     """Return per-TOKEN USD pricing for a Bedrock model, loaded from the
     ConfigurationTable (same source as data-plane cost math).
 
     Lookup key is ``bedrock/<model>`` — matches the ``pricing[].name`` shape
     in ``config_library/pricing.yaml`` and the ``service_api`` written by
-    ``save_reporting_data.save_metering_data``. If the model is missing
-    from the config, returns ``{in: 0.0, out: 0.0}`` and emits an ERROR
-    log — round-7 review fix (previously fell back to Sonnet defaults
-    3e-6 / 15e-6, which silently OVER-counted Nova-Lite by ~50× and
-    UNDER-counted Opus by ~5×). 0.0 is a deliberate under-count so the
-    dashboard's cost KPI is never inflated by an unknown model — the
-    ERROR log + zero-cost row surfaces the config gap without misleading
-    the dashboard.
+    ``save_reporting_data.save_metering_data``. A rate is ``None`` when the
+    model has no pricing entry, or its entry has no usable price for that
+    side (the unit is not listed, or its price cannot be read), and an ERROR
+    is logged. ``None`` is unpriced, not free: the row's ``est_bedrock_cost``
+    is then NULL rather than 0.0 (#1964), the same distinction the
+    ``metering`` table draws, so the gap can be queried with
+    ``WHERE est_bedrock_cost IS NULL AND bedrock_tokens_in + bedrock_tokens_out > 0``
+    instead of reading as a model that cost nothing. ``SUM()`` ignores the
+    NULL, so totals are what a 0.0 gave. An unknown model never gets another
+    model's rates: a Sonnet fallback once over-counted Nova Lite by ~50x and
+    under-counted Opus by ~5x.
     """
     # Return a fresh dict each time — the module-level default is mutable,
     # and a callee accidentally mutating `price["in"] = ...` would poison
@@ -4392,7 +4416,7 @@ def _bedrock_price_for_model(model: Optional[str]) -> Dict[str, float]:
         # ``input-tokens``, ``inputToken`` singular, etc.). Match any
         # case- and separator-insensitive variant so a config-side
         # rename doesn't silently produce zero cost.
-        def _pick(entry: Dict[str, float], *candidates: str) -> float:
+        def _pick(entry: Dict[str, float], *candidates: str) -> Optional[float]:
             # Try exact match first (fast path for the current standard).
             for c in candidates:
                 if c in entry:
@@ -4404,19 +4428,29 @@ def _bedrock_price_for_model(model: Optional[str]) -> Dict[str, float]:
                 v = normalized_entry.get(norm(c))
                 if v is not None:
                     return v
-            return 0.0
+            return None
 
-        return {
+        rates = {
             "in": _pick(entry, "inputTokens", "input_tokens", "inputToken"),
             "out": _pick(entry, "outputTokens", "output_tokens", "outputToken"),
         }
+        missing = [side for side, rate in rates.items() if rate is None]
+        if missing:
+            logger.error(
+                f"Pricing entry {key!r} has no usable "
+                f"{' or '.join('input' if m == 'in' else 'output' for m in missing)} "
+                f"token price. control_plane_hourly records this model's "
+                f"Bedrock cost as NULL (unpriced) for any hour that used those "
+                f"tokens. Add or correct the price on the Pricing page."
+            )
+        return rates
     logger.error(
         f"No pricing entry for {key!r} in ConfigurationTable. "
-        f"control_plane_hourly will under-count this model's cost by the "
-        f"actual per-token rate. Add an entry to config_library/pricing.yaml "
-        f"and redeploy to fix."
+        f"control_plane_hourly records this model's Bedrock cost as NULL "
+        f"(unpriced). Add an entry to config_library/pricing.yaml or the "
+        f"Pricing page to price it."
     )
-    return {"in": 0.0, "out": 0.0}
+    return {"in": None, "out": None}
 
 
 def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
@@ -4445,8 +4479,8 @@ def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
         # Round-23 review fix (#1889): the round-20 pricing-unavailable
         # flag was set on the empty-result and exception paths but NOT
         # here — a stack with the env var missing would write
-        # est_bedrock_cost=0 for rows with real bedrock activity and
-        # let S3 idempotency lock those zeros forever. Set the flag
+        # an unpriced (NULL) est_bedrock_cost for rows with real bedrock
+        # activity and let S3 idempotency lock it forever. Set the flag
         # so ``_rollup_control_plane_hourly`` raises on bedrock rows
         # instead of writing zeros.
         _bedrock_pricing_unavailable = True
@@ -4460,14 +4494,22 @@ def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
         merged = manager.get_merged_pricing()
         loaded: Dict[str, Dict[str, float]] = {}
         for service in getattr(merged, "pricing", None) or []:
-            units: Dict[str, float] = {}
+            # Entries sharing a name are combined, a later one winning for a
+            # unit both list — the rule idp_common.reporting.pricing's
+            # build_pricing_map and the web UI's toPricingLookup apply, so a
+            # repeated name prices the same everywhere (#1964).
+            units = loaded.setdefault(service.name, {})
             for unit in getattr(service, "units", None) or []:
                 # The rule every cost reader shares; see idp_common read_price.
                 price = read_price(getattr(unit, "price", None))
                 if price is not None:
                     units[unit.name] = price
-            if units:
-                loaded[service.name] = units
+                else:
+                    # A later invalid price unprices the unit, as it does in
+                    # the other readers, rather than leaving an earlier one.
+                    units.pop(unit.name, None)
+        # A model with no valid price at all is left out, as before.
+        loaded = {name: units for name, units in loaded.items() if units}
         # ONLY cache on success WITH content — if the DynamoDB read
         # returned zero entries (eventual consistency, empty custom
         # config), don't lock the container into $0/undefined pricing.
@@ -4491,7 +4533,7 @@ def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
         # "pricing unavailable" (not merely "no entries known") so the
         # caller can distinguish and raise if bedrock activity is
         # present — prevents the S3 idempotency skip from locking
-        # est_bedrock_cost=0 for the hour when pricing was transiently
+        # an unpriced (NULL) est_bedrock_cost for the hour when pricing was transiently
         # broken. Round-23 (#1889): ``global _bedrock_pricing_unavailable``
         # now declared at the top of the function alongside
         # ``_bedrock_pricing_map`` so all three assignments (env-var-unset,
@@ -5715,10 +5757,11 @@ def _write_parquet(
         )
     elif schema_name == "data_plane_lambda":
         # Data-plane Lambda cost: minimal Lambda-only columns. Bedrock
-        # and Textract costs already live in metering_hourly via
-        # save_metering_data's per-doc counters, so this table
-        # deliberately omits them to avoid double-counting and to keep
-        # the schema focused on the gap it closes.
+        # and Textract costs live in metering_hourly via
+        # save_metering_data's per-doc counters, so this table omits
+        # them. metering_hourly also holds the per-doc ``*/lambda/*``
+        # rows for these Lambdas, which an all-in total must exclude
+        # when it adds this table.
         schema = pa.schema(
             [
                 ("hour_ts", pa.timestamp("ms", tz="UTC")),

@@ -1023,15 +1023,45 @@ The BedrockClient automatically handles common failure scenarios:
 
 - Exponential backoff with jitter for rate limits and transient errors
 - Intelligent classification of retryable vs. non-retryable errors
-- A read or connect timeout, a failed connection (`EndpointConnectionError`) and a
-  connection dropped before the response arrived (`ConnectionClosedError`, botocore's
-  rewrap of urllib3's `ProtocolError`) are retried by `_invoke_with_retry` and counted
-  as `BedrockTimeouts`. botocore's own retries are pinned to one attempt, so this
-  ladder is the only one that sees them; a dropped connection used to fall to the
-  unexpected-error branch and fail the call on its first attempt.
-  `tests/unit/bedrock/test_retry_ladder_bounds.py` drives a real `bedrock-runtime`
-  client with only urllib3's `urlopen` replaced, so the exception is the one botocore
-  itself raises (#1706).
+- Every transport failure botocore's own `standard` retry mode treats as transient
+  is retried: its two base classes `ConnectionError` (a failed or timed-out
+  connection, a proxy failure, and a TLS session that broke, `SSLError`) and
+  `HTTPClientError` (a read timeout, a connection dropped before the response arrived,
+  a broken response stream). botocore's own retries are pinned to one attempt, so each
+  ladder is the only layer that sees them, and each catches the same tuple,
+  `model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS`: `_invoke_with_retry` (counted as
+  `BedrockTimeouts`), `_generate_embedding_with_retry` (`BedrockEmbeddingTimeouts`),
+  the bedrock-mantle ladder and the agentic retry decorators in
+  `utils/bedrock_utils.py`. The ladders used to list subclasses, so a broken TLS
+  session and, earlier, a dropped connection failed the call on its
+  first attempt, and the embedding ladder retried no transport failure at all
+  (#1706, #2386).
+- What arrives under those bases and fails identically on every attempt is not
+  retried, and the call counts as a non-retryable error (`BedrockNonRetryableErrors`,
+  `BedrockEmbeddingNonRetryableErrors`) on its first attempt:
+  - a TLS **certificate that failed verification**, which botocore reports with the
+    same `SSLError` class as a broken session
+    (`model_utils.is_certificate_verification_failure`);
+  - a TLS negotiation the server refused — an OpenSSL reason such as
+    `WRONG_VERSION_NUMBER` (an `https` client on a plaintext port),
+    `NO_SHARED_CIPHER` or a `*_ALERT_HANDSHAKE_FAILURE` alert;
+  - a CA bundle path (`verify=` or `AWS_CA_BUNDLE`) that names no file;
+  - an `HTTPClientError` wrapping a `ValueError` or `TypeError`, which is how botocore
+    reports a request it could not build (an invalid header value, a malformed proxy
+    URL).
+
+  `model_utils.is_deterministic_transport_failure` is that rule, and it is the one
+  `utils.transient_errors` applies at the task level, so a failure the processing
+  step will not retry is not retried inside the call first. It finds the botocore
+  exception through `__cause__` too, so the agentic decorator judges an error Strands
+  raised `from` it the same way. It lives in `model_utils` because `utils` imports
+  `bedrock.model_utils` and `model_utils` imports nothing else from `idp_common` at
+  import time.
+  `tests/unit/bedrock/test_transport_retry_vocabulary.py` pins the tuple to botocore's
+  checker, builds the `SSLError`s through a real `bedrock-runtime` client, and runs
+  every ladder over the deterministic shapes in `tests/unit/_transport_errors.py`;
+  `tests/unit/bedrock/test_retry_ladder_bounds.py` does the same for a dropped
+  connection.
 - An HTTP 500, 502, 503 or 504 reply is retried whatever error code it carries, on
   both `_invoke_with_retry` and `_generate_embedding_with_retry`. That includes the
   bare status botocore uses as the code when a reply names no error type (`"500"`,

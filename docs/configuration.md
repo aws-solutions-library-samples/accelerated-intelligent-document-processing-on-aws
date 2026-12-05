@@ -915,7 +915,14 @@ states (`ExtractionStep`, `ExtractionPlanStep`, `ShardExtractionStep`,
 definition, search `patterns/unified/statemachine/workflow.asl.json` for the
 retriers that name `TransientError`. That is the one name their handlers re-raise a
 transient cause under when it arrives as an ordinary Python exception (a botocore
-read or connect timeout, a dropped connection, a Strands wrapper around one). This
+read or connect timeout, a dropped connection, a TLS session that broke, a Strands
+wrapper around one). The transport failures it recognises are the ones the Bedrock
+client's own retries catch, so one that outlasts those retries is retried by the
+task as well. A failure that repeats on every attempt is not retried by the task:
+a TLS certificate that fails verification, a TLS connection the server refuses to
+negotiate (such as an `https` endpoint that serves plain HTTP), a CA bundle path that
+names no file, or a request that cannot be sent as built (an invalid header value or
+proxy URL). This
 includes a failure the service records instead of raising: an OCR page whose
 Textract or Bedrock call failed transiently, and a summarization section whose
 model call did, now fail their step with `TransientError` and are retried, where
@@ -1088,12 +1095,19 @@ Inside one shard, several durations draw on the same invocation:
 | Lambda `Timeout` | 900 s | The whole invocation — Lambda's maximum, so it cannot be widened |
 
 With botocore held to one attempt, `BedrockClient`'s own ladder is what retries a
-transient network failure on the non-streamed `converse`: a read or connect timeout, a
-failed connection, and a connection dropped before the response arrived
+transient network failure on the non-streamed `converse` and on an embedding request:
+every transport failure botocore's own retries treat as transient. That is a read or
+connect timeout, a failed connection, a proxy failure, a TLS session that broke (an
+`SSLError` such as an unexpected EOF), and a connection dropped before the response arrived
 (`ConnectionClosedError`), including a connection reset or cut short while the
-response body is being read, which botocore reports the same way. The last of these
-used to fail the call on its first attempt.
-The retry ladder around the agentic extraction call retries the same four failures
+response body is being read, which botocore reports the same way. What fails the same
+way every time is not retried, and fails the call on its first attempt: a TLS
+certificate that fails verification, a TLS connection the server refuses to negotiate,
+a CA bundle path that names no file, or a request that cannot be sent as built. These
+are the failures the processing step does not retry either (see
+[Step Functions retry configuration](#step-functions-retry-configuration)), and every
+Bedrock retry ladder, including the agentic one below, applies the same rule.
+The retry ladder around the agentic extraction call retries the same failures
 when they happen before the response arrives, including when the Strands agent reports
 one wrapped in its own exception, which it does for every model call after the first
 tool use. Before, that ladder did not retry a dropped or failed connection at all, and

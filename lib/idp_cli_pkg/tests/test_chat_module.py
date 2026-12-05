@@ -35,11 +35,12 @@ named tests around it pin the two shapes that used to fail: a split inside the
 opening tag and a split inside the closing tag.
 
 Nothing here touches AWS or the network. `idp_sdk.IDPClient` is replaced on the
-source module, since `run_chat` imports it inside the function body, and
-`idp_common.agents.factory` is replaced in `sys.modules` for the same reason and
-one more: importing the real module registers every agent and reaches Secrets
-Manager for the external-MCP credentials, which is both slow and exactly the kind
-of call the `no_outbound_http` fixture exists to refuse.
+source module, since `run_chat` imports it inside the function body.
+`idp_common.agents.factory` is replaced in `sys.modules` by a registry that
+refuses to be read: `run_chat` prints the agents the processor's orchestrator was
+built with, and importing the real module would register every agent and reach
+Secrets Manager for the external-MCP credentials, which is both slow and exactly
+the kind of call the `no_outbound_http` fixture exists to refuse.
 """
 
 import asyncio
@@ -193,24 +194,28 @@ def recording_console(monkeypatch):
     return _install
 
 
+def _registry_must_not_be_read():
+    raise AssertionError(
+        "run_chat read the agent registry; it lists the agents the processor's "
+        "orchestrator was built with (processor.agent_names)"
+    )
+
+
 @pytest.fixture
 def stub_agent_factory(monkeypatch):
     """
-    Put a stub `idp_common.agents.factory` in `sys.modules`.
+    Put a stub `idp_common.agents.factory` in `sys.modules` that refuses to list.
 
-    `run_chat` does `from idp_common.agents.factory import agent_factory` inside
-    its body, and an entry already in `sys.modules` short-circuits the import
-    machinery, so the real module is never loaded and never registers an agent or
-    fetches a secret.
+    `run_chat` takes the names it prints from the processor, which selected the
+    session's agents, so it has no reason to read the registry; a registry read
+    would list agents the session does not have, such as Quick Start. An entry
+    already in `sys.modules` short-circuits the import machinery, so a change that
+    imports the module again gets this stub rather than the real module (which
+    registers every agent and fetches a secret), and fails on the read.
     """
     module = types.ModuleType("idp_common.agents.factory")
     module.agent_factory = SimpleNamespace(
-        list_available_agents=lambda: [
-            {"agent_id": "Analytics-Agent", "agent_name": "Analytics Agent"},
-            {"agent_id": "Error-Analyzer-Agent", "agent_name": "Error Analyzer Agent"},
-            # Registered but not in this session's orchestrator, so not listed.
-            {"agent_id": "Quick-Start-Agent", "agent_name": "Quick Start Agent"},
-        ]
+        list_available_agents=_registry_must_not_be_read
     )
     monkeypatch.setitem(sys.modules, "idp_common.agents.factory", module)
     return module.agent_factory
@@ -959,15 +964,23 @@ def test_the_external_mcp_flag_reaches_the_orchestrator(
 def test_the_available_agents_are_listed_before_the_first_prompt(
     recording_console, fake_idp_client, stub_agent_factory
 ):
+    """The `Agents:` line is the processor's agent names, in its order."""
     console = recording_console()
-    fake_idp_client()
+    processor = FakeProcessor()
+    # Not in alphabetical order, so a sorted or reordered list is visible.
+    processor.agent_names = [
+        "Error Analyzer Agent",
+        "Analytics Agent",
+        "Code Intelligence Agent",
+    ]
+    fake_idp_client(processor)
 
     chat.run_chat(stack_name="s", prompt="hi")
 
-    assert "Analytics Agent" in console.text
-    assert "Error Analyzer Agent" in console.text
-    # Listed from the orchestrator's own agents, not the whole registry.
-    assert "Quick Start Agent" not in console.text
+    assert (
+        "[green]✓ Ready[/green]  [dim]Agents: Error Analyzer Agent · Analytics Agent"
+        " · Code Intelligence Agent[/dim]"
+    ) in console.printed
     assert "Type /quit to exit" in console.text
 
 

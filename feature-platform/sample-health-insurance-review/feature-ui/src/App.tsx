@@ -20,7 +20,8 @@ import RulesDiscoveryView from './RulesDiscoveryView';
  *   1. Claims Dashboard — lists processed claims with deterministic status
  *      and per-rule results (its own HTTP API over the ClaimsStatus table).
  *   2. Rules Discovery — drives the host's Rules Discovery flow to extract
- *      validation rules from a payer policy document (host AppSync mutations).
+ *      validation rules from a payer policy document (host operations, called
+ *      through the host REST client).
  */
 const App: React.FC<FeatureContext> = ({
   featureApiEndpoint,
