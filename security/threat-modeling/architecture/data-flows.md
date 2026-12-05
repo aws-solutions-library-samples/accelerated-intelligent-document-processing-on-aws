@@ -827,9 +827,9 @@ sequenceDiagram
     participant Label as Label stack (CloudFormation)
     participant SDK as idp-cli / SDK (later calls)
 
-    Op->>Art: Read pointer + module zip (idp-cli checks sha256 against the pointer)
-    Op->>Dir: Write main.tf, terraform.tfvars, idp-cli-parameters.json (owner-only)
-    Op->>TF: init (downloads the module again) + plan
+    Op->>Art: Read pointer + module zip (signed, retried unsigned on refusal; sha256 checked against the pointer)
+    Op->>Dir: Extract the checked module to .idp-module/; write main.tf (local source), terraform.tfvars, idp-cli-parameters.json (owner-only)
+    Op->>TF: init (no download: the module is local) + plan
     TF-->>Op: Plan
     Op->>Op: Refuse delete/replace of a stateful or retained resource unless --terraform-allow-replace-stateful
     Op->>TF: apply (deploying credentials, or --terraform-assume-role-arn)
@@ -850,8 +850,9 @@ sequenceDiagram
 - There is no CloudFormation service role and no rollback: calls are made with the
   credentials Terraform runs with, and a failed apply leaves what it created.
 - The module checksum check in `idp-cli` covers the bytes `idp-cli` reads, against
-  a pointer in the same bucket; `terraform init` fetches the module again without a
-  check unless the module source is a local directory the operator verified.
+  a pointer in the same bucket, and those are the bytes Terraform deploys:
+  `idp-cli` extracts them into `.idp-module/` and `terraform init` downloads
+  nothing.
 - `idp-cli` and the SDK resolve a Terraform deployment's resources through the
   resource directory object, so its integrity rests on write access to the bridge
   bucket.
