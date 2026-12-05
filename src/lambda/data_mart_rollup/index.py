@@ -204,7 +204,7 @@ _bedrock_pricing_map: Optional[Dict[str, Dict[str, float]]] = None
 # hit a real failure (empty result or exception) vs was never attempted /
 # succeeded. When True AND control-plane rows have bedrock activity, the
 # rollup MUST raise so Lambda async-retry replays; otherwise S3
-# idempotency locks est_bedrock_cost=0 for the hour forever.
+# idempotency locks an unpriced (NULL) est_bedrock_cost for the hour forever.
 _bedrock_pricing_unavailable: bool = False
 CONFIGURATION_TABLE_NAME = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 
@@ -1334,7 +1334,7 @@ def _rollup_control_plane_hourly(target_date: str, target_hour: str) -> Dict[str
 
     # Round-20 review fix (#1720): if pricing was unavailable this
     # invocation AND any row has bedrock activity, DO NOT write a
-    # parquet with zero est_bedrock_cost — the S3 idempotency skip
+    # parquet with an unpriced (NULL) est_bedrock_cost — the S3 idempotency skip
     # would then permanently lock the wrong cost for the hour. Raise
     # so Lambda's async retry replays with a fresh pricing-load attempt
     # instead. If no row has bedrock activity, empty pricing is fine
@@ -4473,8 +4473,8 @@ def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
         # Round-23 review fix (#1889): the round-20 pricing-unavailable
         # flag was set on the empty-result and exception paths but NOT
         # here — a stack with the env var missing would write
-        # est_bedrock_cost=0 for rows with real bedrock activity and
-        # let S3 idempotency lock those zeros forever. Set the flag
+        # an unpriced (NULL) est_bedrock_cost for rows with real bedrock
+        # activity and let S3 idempotency lock it forever. Set the flag
         # so ``_rollup_control_plane_hourly`` raises on bedrock rows
         # instead of writing zeros.
         _bedrock_pricing_unavailable = True
@@ -4527,7 +4527,7 @@ def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
         # "pricing unavailable" (not merely "no entries known") so the
         # caller can distinguish and raise if bedrock activity is
         # present — prevents the S3 idempotency skip from locking
-        # est_bedrock_cost=0 for the hour when pricing was transiently
+        # an unpriced (NULL) est_bedrock_cost for the hour when pricing was transiently
         # broken. Round-23 (#1889): ``global _bedrock_pricing_unavailable``
         # now declared at the top of the function alongside
         # ``_bedrock_pricing_map`` so all three assignments (env-var-unset,
