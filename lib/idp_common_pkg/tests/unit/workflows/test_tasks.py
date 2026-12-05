@@ -34,6 +34,8 @@ from idp_common.workflows.tasks import (
     task_id,
 )
 
+from .workflow_fixtures import emitted, recorded_metrics
+
 pytestmark = pytest.mark.unit
 
 ADMIN = wf.Principal("user", "sub-admin", frozenset({"Admin"}), email="a@example.com")
@@ -757,3 +759,139 @@ def test_a_stack_without_tasks_says_so(world):
     bare = wf.Api(cases=api.cases, definitions=api.definitions)
     with pytest.raises(wf.UnknownOperation):
         bare.call(REVIEWER, "listTasks", {})
+
+
+# --- metrics ---------------------------------------------------------------------------
+
+APPROVAL = {"WorkflowId": "review", "TaskType": "approval"}
+
+
+def _metered(world):
+    runner, api, _ = world
+    metrics, lines = recorded_metrics()
+    runner.metrics = metrics
+    api.metrics = metrics
+    return lines
+
+
+def test_a_created_task_is_counted_once_and_its_answer_counts_the_wait(world):
+    lines = _metered(world)
+    runner, api, _ = world
+    case_id = _start(runner)
+    tid = _create(runner, case_id)["output"]["taskId"]
+    _create(runner, case_id, token="tok-2")  # a retried invoke creates nothing
+    api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    found = emitted(lines)
+    assert [(n, d) for n, d, _ in found] == [
+        ("TasksCreated", APPROVAL),
+        ("TaskWaitSeconds", APPROVAL),
+    ]
+    assert 0 <= found[1][2] < 60
+    for secret in (case_id, tid, "Dental", "640.00", "a@example.com"):
+        assert secret not in json.dumps(lines)
+
+
+def test_a_timeout_counts_the_expiry_and_refers_by_default_only_without_on_timeout(
+    world,
+):
+    lines = _metered(world)
+    runner, _, _ = world
+    case_id = _start(runner)
+    _create(runner, case_id)
+    timeout = {
+        "caseId": case_id,
+        "stepId": "ask",
+        "kind": "task_timeout",
+        "step": {"type": "human_task"},
+        "args": {"error": {"Error": "States.Timeout"}},
+        "context": fold(runner.cases.events(case_id)),
+    }
+    runner.run(timeout)
+    # The step names onTimeout ("late"): not a default refer.
+    assert emitted(lines)[1:] == [
+        ("TasksExpired", APPROVAL, 1),
+        ("StepTimeouts", {"WorkflowId": "review", "StepKind": "human_task"}, 1),
+    ]
+
+
+def test_a_failed_task_state_counts_an_error_an_expiry_and_a_default_refer(world):
+    lines = _metered(world)
+    runner, _, _ = world
+    case_id = _start(runner)
+    _create(runner, case_id)
+    runner.run(
+        {
+            "caseId": case_id,
+            "stepId": "ask",
+            "kind": "error",
+            "step": {"type": "human_task"},
+            "args": {"error": {"Error": "Lambda.Unknown", "Cause": "{}"}},
+            "context": fold(runner.cases.events(case_id)),
+        }
+    )
+    assert emitted(lines)[1:] == [
+        (
+            "StepErrors",
+            {
+                "WorkflowId": "review",
+                "StepKind": "human_task",
+                "ErrorCode": "Lambda.Unknown",
+            },
+            1,
+        ),
+        # "ask" names no onError.
+        ("DefaultRefer", {"WorkflowId": "review"}, 1),
+        ("TasksExpired", APPROVAL, 1),
+    ]
+
+
+def test_an_ended_execution_counts_its_error_its_expired_tasks_and_its_cost(world):
+    lines = _metered(world)
+    runner, _, _ = world
+    case_id = _start(runner)
+    _create(runner, case_id)
+    runner.execution_ended({"name": case_id, "status": "TIMED_OUT"})
+    assert emitted(lines)[1:] == [
+        ("TasksExpired", APPROVAL, 1),
+        (
+            "StepErrors",
+            {
+                "WorkflowId": "review",
+                "StepKind": "execution",
+                "ErrorCode": "ExecutionTimedOut",
+            },
+            1,
+        ),
+        ("CaseCostUsd", {"WorkflowId": "review"}, 0.0),
+    ]
+
+
+def test_an_answer_the_execution_no_longer_waits_for_counts_an_expiry(world):
+    lines = _metered(world)
+    _, api, callbacks = world
+    _, tid = _task(world)
+    callbacks.fail_with = "TaskTimedOut"
+    with pytest.raises(wf.Conflict):
+        api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    assert emitted(lines)[1:] == [("TasksExpired", APPROVAL, 1)]
+
+
+def test_a_test_case_on_a_draft_is_not_counted_as_started(world):
+    lines = _metered(world)
+    _, api, _ = world
+    draft = api.call(
+        ADMIN,
+        "putWorkflowDraft",
+        {"definition": dict(task_definition(), name="Review again")},
+    )
+    api.call(
+        ADMIN,
+        "startCase",
+        {
+            "workflowId": "review",
+            "revision": draft["revision"],
+            "inputs": {"items": ITEMS},
+            "test": True,
+        },
+    )
+    assert lines == []

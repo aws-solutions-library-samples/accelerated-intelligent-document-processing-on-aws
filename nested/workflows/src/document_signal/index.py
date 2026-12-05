@@ -14,16 +14,17 @@ Two events reach it:
   object (failed, refused at ingest), fails those past their deadline, and fails or
   removes expired and stale waiters.
 
-``idp_common.workflows.documents.DocumentSignal`` does the work. Nothing here logs a
-task token, an object key, an identifier value or a fact.
+``idp_common.workflows.documents.DocumentSignal`` does the work. Workflow metrics
+(``DocumentWaitSeconds``, ``DefaultRefer``, ``WorkflowCorrelationAmbiguous``) are printed
+to stdout in the embedded metric format (``idp_common.workflows.metrics``), so the
+function needs no ``cloudwatch:PutMetricData`` grant. Nothing here logs a task token, an
+object key, an identifier value or a fact.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import time
 from typing import Any
 
 import boto3
@@ -33,6 +34,7 @@ from idp_common.utils.transient_errors import raise_if_transient
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.correlation import DocumentCorrelator
 from idp_common.workflows.documents import DocumentSignal, TaskTokens, s3_json_reader
+from idp_common.workflows.metrics import WorkflowMetrics
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -43,28 +45,7 @@ _tokens = TaskTokens(boto3.client("stepfunctions"))
 _read_json = s3_json_reader(boto3.client("s3"))
 
 
-def _metric(name: str, value: int) -> None:
-    """Publish a count in CloudWatch's embedded metric format: one JSON line on
-    stdout, which CloudWatch Logs turns into the metric, so the function needs no
-    ``cloudwatch:PutMetricData`` grant (an action with no resource-level scope)."""
-    print(
-        json.dumps(
-            {
-                "_aws": {
-                    "Timestamp": int(time.time() * 1000),
-                    "CloudWatchMetrics": [
-                        {
-                            "Namespace": os.environ.get("METRIC_NAMESPACE", ""),
-                            "Dimensions": [[]],
-                            "Metrics": [{"Name": name, "Unit": "Count"}],
-                        }
-                    ],
-                },
-                name: value,
-            }
-        ),
-        flush=True,
-    )
+_METRICS = WorkflowMetrics.for_stack(os.environ.get("STACK_NAME", ""))
 
 
 def _tracked(key: str) -> Any:
@@ -77,13 +58,14 @@ _SIGNAL = DocumentSignal(
     tracking=_tracked,
     read_json=_read_json,
     output_bucket=os.environ["OUTPUT_BUCKET"],
+    metrics=_METRICS,
     waits=DocumentCorrelator(
         cases=_cases,
         tokens=_tokens,
         tracking=_tracked,
         read_json=_read_json,
         output_bucket=os.environ["OUTPUT_BUCKET"],
-        metric=_metric,
+        metrics=_METRICS,
     ),
 )
 

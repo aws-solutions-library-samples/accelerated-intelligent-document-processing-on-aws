@@ -16,6 +16,10 @@
 
 An event with neither identity is refused: a direct invoke is not a route.
 
+Workflow metrics (``CasesStarted``, ``TaskWaitSeconds``, ``TasksExpired`` and
+``StepErrors`` for a case whose execution cannot start) are printed to stdout in the
+embedded metric format (``idp_common.workflows.metrics``).
+
 Nothing here logs arguments, identifiers or results: only the operation name, the
 caller kind and the outcome.
 """
@@ -33,6 +37,7 @@ from idp_common.api_adapter import ReportedServerError
 from idp_common.workflows import api as wf_api
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.definitions import DefinitionStore
+from idp_common.workflows.metrics import WorkflowMetrics
 from idp_common.workflows.policies import PolicyStore
 from idp_common.workflows.service_roles import ServiceRoleStore
 
@@ -53,6 +58,7 @@ _API = wf_api.Api(
         if os.environ.get("INSTALLED_FEATURES_TABLE")
         else None,
     ),
+    metrics=WorkflowMetrics.for_stack(os.environ.get("STACK_NAME", "")),
 )
 
 

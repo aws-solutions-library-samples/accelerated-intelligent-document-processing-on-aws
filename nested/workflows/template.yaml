@@ -855,6 +855,10 @@ Resources:
           WORKFLOWS_TABLE: !Ref WorkflowsTable
           POLICIES_TABLE: !Ref PoliciesTable
           DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
+          # The StackName dimension of the workflow metrics (IDP/Workflows), which
+          # are written in the embedded metric format to the function's own log
+          # group: no metric grant.
+          STACK_NAME: !Ref StackName
           STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-"
           # run_profile steps (WorkflowStepsDocumentsPolicy below).
           INPUT_BUCKET: !Ref InputBucketName
@@ -1189,9 +1193,10 @@ Resources:
           CASES_TABLE: !Ref CasesTable
           TRACKING_TABLE: !Ref TrackingTableName
           OUTPUT_BUCKET: !Ref OutputBucketName
-          # WorkflowCorrelationAmbiguous is published in the embedded metric
-          # format, through the function's own log group: no metric grant.
-          METRIC_NAMESPACE: !Ref StackName
+          # The workflow metrics (IDP/Workflows, StackName dimension) are written in
+          # the embedded metric format to the function's own log group: no metric
+          # grant.
+          STACK_NAME: !Ref StackName
       LoggingConfig:
         LogGroup: !Ref DocumentSignalFunctionLogGroup
 

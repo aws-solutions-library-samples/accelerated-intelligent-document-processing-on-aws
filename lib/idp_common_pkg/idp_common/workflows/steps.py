@@ -30,6 +30,12 @@ script, and a step the script does not answer fails the case; a draft revision's
 policy rule set may be a draft; and its verdict, or its failed execution, records the
 case's result in its run.
 
+Each step emits the workflow metrics of what it did (``metrics``): a case closed (and
+whether a person took part, and what the runtime's model calls cost), a task created or
+expired, a step that failed, timed out or referred with no target the definition names,
+and an answer the task type's ``override`` condition counts. A calibration case emits
+none, and a metric that cannot be emitted never fails the step.
+
 Nothing here logs a value from a case: only the step id, the kind and the outcome.
 """
 
@@ -38,7 +44,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
@@ -46,6 +52,13 @@ from typing import Any, Optional
 from .cases import CaseStore, fold, now_iso
 from .decision import evaluate_decision_step
 from .definitions import DefinitionNotFound, DefinitionStore
+from .metrics import (
+    WorkflowMetrics,
+    case_cost_usd,
+    case_metering,
+    error_code,
+    is_straight_through,
+)
 from .models import RESERVED_CONTEXT_KEYS, RULESET_REF, RuleSet
 from .policies import (
     AccumulatorConflict,
@@ -69,6 +82,23 @@ SYSTEM = {"kind": "system", "id": "workflow-runtime"}
 _DECIMAL_TEXT = re.compile(r"^-?\d+(\.\d+)?$")
 _DECIMAL_TERMS = ("money", "percent", "number")
 _MISSING = object()
+#: Kinds whose result the state machine routes on, so a ``refer`` result goes to the
+#: step's ``onRefer`` or ``onError``, or by default to the refer.
+_ROUTED_KINDS = frozenset(
+    {
+        "decision",
+        "lookup",
+        "accumulate",
+        "run_profile",
+        "wait_document",
+        "action",
+        "agent",
+    }
+)
+#: The ``error`` event a refused document or wait records, by kind.
+_REFUSAL_CODES = {"run_profile": "DocumentRefused", "wait_document": "WaitRefused"}
+#: Error names that mean a step's time passed (``StepTimeouts``, not ``StepErrors``).
+TIMEOUT_CODES = frozenset({"States.Timeout", "DocumentTimedOut"})
 
 
 class VerdictRefused(Exception):
@@ -242,6 +272,10 @@ class StepRunner:
     #: A ``documents.TaskTokens``: a calibration case's human task or awaited document
     #: resolves its own task token with the scripted answer.
     callbacks: Any = None
+    #: The workflow metrics (``metrics.WorkflowMetrics``); disabled unless given.
+    metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
+    #: The stack's pricing map for ``CaseCostUsd`` (``metrics.PricingCache``), or None.
+    pricing: Optional[Callable[[], Optional[Mapping[str, Any]]]] = None
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -255,6 +289,8 @@ class StepRunner:
         step = dict(event.get("step") or {})
         args = event.get("args")
         context = event.get("context") or {}
+        if kind == "task_override":
+            return self._task_override(case_id, step_id, step, args)
         handler = _KINDS.get(kind)
         if handler is None:
             raise ValueError(f"unknown step kind {kind!r}")
@@ -299,6 +335,10 @@ class StepRunner:
                 title=str(step.get("title") or ""),
                 output={"kind": kind},
             )
+        if kind in ("run_profile", "wait_document") and self._script is None:
+            # Kept with the waiting document, so the document signal function can say
+            # whether a refer its result causes is one the definition routes.
+            step["referDefault"] = self._refers_by_default(case, step_id, "refer")
         try:
             result = handler(self, case, step_id, step, args)
         except StepRefusal as refusal:
@@ -307,10 +347,110 @@ class StepRunner:
             result = refusal.result()
             if kind == "decision":
                 self._record_decision(case_id, step_id, step, {}, {}, result)
+        if result.get("status") == "refer" and kind in _ROUTED_KINDS:
+            self._count_refer(case, step_id, kind)
         logger.info(
             "workflow step %s (%s): %s", step_id or kind, kind, result["status"]
         )
         return result
+
+    # --- metrics -------------------------------------------------------------------
+
+    def _definition(self, case: Mapping[str, Any]) -> Any:
+        from .models import WorkflowDefinition
+
+        workflow = case["workflow"]
+        rev = self._revision("workflow", workflow["id"], int(workflow["revision"]))
+        return WorkflowDefinition.model_validate(rev["definition"])
+
+    def _refers_by_default(
+        self, case: Mapping[str, Any], step_id: str, path: str
+    ) -> bool:
+        """Whether ``step_id`` reaches a refer its definition does not name
+        (``compiler.refers_by_default``). False when that cannot be read."""
+        from .compiler import refers_by_default
+
+        try:
+            return refers_by_default(self._definition(case), step_id, path)
+        except Exception:  # noqa: BLE001 - a metric question must not fail the step
+            logger.warning(
+                "workflow step %s: could not tell whether it refers by default",
+                step_id,
+                exc_info=True,
+            )
+            return False
+
+    def _count_refer(self, case: Mapping[str, Any], step_id: str, kind: str) -> None:
+        """A routed step's result was ``refer``: a refused document or wait records
+        an error, and a step that names no target refers by default."""
+        if kind in _REFUSAL_CODES:
+            self.metrics.case_metric(
+                case,
+                "StepErrors",
+                1,
+                StepKind=kind,
+                ErrorCode=_REFUSAL_CODES[kind],
+            )
+        if self.metrics.for_case(case).enabled and self._refers_by_default(
+            case, step_id, "refer"
+        ):
+            self.metrics.case_metric(case, "DefaultRefer", 1)
+
+    def _count_ended(
+        self, case: Mapping[str, Any], events: list[dict[str, Any]]
+    ) -> None:
+        """What the runtime's own model calls for the case cost (``CaseCostUsd``)."""
+        if not self.metrics.for_case(case).enabled:
+            return
+        try:
+            # Pricing is read only for a case that made a model call.
+            pricing = (
+                self.pricing()
+                if self.pricing is not None and case_metering(events)
+                else None
+            )
+            cost = case_cost_usd(events, pricing)
+        except Exception:  # noqa: BLE001 - cost is best effort
+            logger.warning("workflow case cost was not computed", exc_info=True)
+            return
+        if cost is not None:
+            self.metrics.case_metric(case, "CaseCostUsd", cost)
+
+    def _task_override(
+        self, case_id: str, step_id: str, step: Mapping[str, Any], args: Any
+    ) -> dict[str, Any]:
+        """An answered task's ``override.when``, as the state machine evaluated it
+        (``compiler._Compiler._override``). True counts ``ReviewerOverride``. Records
+        nothing in the case and never fails: the state machine passes the task's result
+        on whatever this returns."""
+        task_type = str(step.get("taskType") or "")
+        args = args if isinstance(args, Mapping) else {}
+        try:
+            if "error" in args:
+                logger.warning(
+                    "workflow step %s: the override condition of task type %s could "
+                    "not be evaluated (%s); no override is counted",
+                    step_id,
+                    task_type,
+                    error_code(args.get("error")),
+                )
+            elif args.get("override") is True:
+                case = self.cases.get_case(case_id)
+                self.metrics.case_metric(
+                    case, "ReviewerOverride", 1, TaskType=task_type
+                )
+            elif args.get("override") is not False:
+                logger.warning(
+                    "workflow step %s: the override condition of task type %s is not "
+                    "a boolean; no override is counted",
+                    step_id,
+                    task_type,
+                )
+        except Exception:  # noqa: BLE001 - the answer has already moved the case on
+            logger.warning(
+                "workflow step %s: the override was not counted", step_id, exc_info=True
+            )
+        return {"status": "ok", "output": {}}
 
     # --- exports -------------------------------------------------------------------
 
@@ -768,7 +908,8 @@ class StepRunner:
         self, case: Mapping[str, Any], step_id: str, verdict: dict[str, Any]
     ) -> dict[str, Any]:
         case_id = case["caseId"]
-        existing = fold(self.cases.events(case_id))["verdict"]
+        events = self.cases.events(case_id)
+        existing = fold(events)["verdict"]
         if existing:
             # A retried invoke: the case's calibration result may still be missing.
             self._finish_calibration(case)
@@ -799,6 +940,10 @@ class StepRunner:
             },
         )
         self._finish_calibration(case)
+        self.metrics.case_metric(case, "CasesClosed", 1, Verdict=verdict["verdict"])
+        if is_straight_through(events):
+            self.metrics.case_metric(case, "StraightThrough", 1)
+        self._count_ended(case, events)
         return {"status": "ok", "output": plain(verdict)}
 
     def _calibration_store(self) -> Any:
@@ -956,6 +1101,7 @@ class StepRunner:
             tasks.put_token(case_id, step_id, int(live["seq"]), token)
             return {"status": "waiting", "output": {"taskId": live["taskId"]}}
         self.cases.set_status(case_id, "waiting", waitingOn=waiting_on_task(task))
+        self.metrics.case_metric(case, "TasksCreated", 1, TaskType=model.task_type)
         return {"status": "waiting", "output": {"taskId": task["taskId"]}}
 
     def _scripted_task(self, case, step_id, step, token) -> dict[str, Any]:
@@ -1089,10 +1235,20 @@ class StepRunner:
         self._resolve_token(token, {"status": "ok", "output": output})
         return {"status": "ok", "output": output}
 
-    def _expire_task(self, case_id: str, step_id: str, title: str, reason: str) -> None:
+    def _expire_task(
+        self,
+        case_id: str,
+        step_id: str,
+        title: str,
+        reason: str,
+        case: Optional[Mapping[str, Any]] = None,
+    ) -> None:
         expired = self._tasks().expire(case_id, step_id, reason=reason)
         if expired is None:
             return
+        self.metrics.case_metric(
+            case, "TasksExpired", 1, TaskType=str(expired.get("taskType") or "")
+        )
         self.cases.append_event(
             case_id,
             "task_expired",
@@ -1107,8 +1263,13 @@ class StepRunner:
         """The step's ``timeoutSeconds`` passed with no answer."""
         title = str(step.get("title") or "")
         self._expire_task(
-            case["caseId"], step_id, title, "the step's timeoutSeconds passed"
+            case["caseId"], step_id, title, "the step's timeoutSeconds passed", case
         )
+        self.metrics.case_metric(case, "StepTimeouts", 1, StepKind="human_task")
+        if self.metrics.for_case(case).enabled and self._refers_by_default(
+            case, step_id, "timeout"
+        ):
+            self.metrics.case_metric(case, "DefaultRefer", 1)
         return {
             "status": "refer",
             "output": {},
@@ -1137,8 +1298,11 @@ class StepRunner:
                 "stepType": step.get("type", ""),
             },
         )
+        self._count_error(case, step_id, str(step.get("type") or ""), code)
         if step.get("type") == "human_task":
-            self._expire_task(case["caseId"], step_id, "", f"the step failed ({code})")
+            self._expire_task(
+                case["caseId"], step_id, "", f"the step failed ({code})", case
+            )
         if step.get("type") == "wait_document" and self.waits is not None:
             # Timed out or failed: no document may resolve this wait afterwards.
             self.waits.cancel(case["caseId"], step_id)
@@ -1147,6 +1311,25 @@ class StepRunner:
             "output": {},
             "reason": f"step {step_id} failed ({code})",
         }
+
+    def _count_error(
+        self, case: Mapping[str, Any], step_id: str, step_kind: str, code: str
+    ) -> None:
+        """An error the state machine caught: a timeout or an error, and a refer the
+        definition does not name when the step names no target for it."""
+        if not self.metrics.for_case(case).enabled:
+            return
+        timeout = code in TIMEOUT_CODES
+        if timeout:
+            self.metrics.case_metric(case, "StepTimeouts", 1, StepKind=step_kind)
+        else:
+            self.metrics.case_metric(
+                case, "StepErrors", 1, StepKind=step_kind, ErrorCode=error_code(code)
+            )
+        if step_id and self._refers_by_default(
+            case, step_id, "timeout" if timeout else "error"
+        ):
+            self.metrics.case_metric(case, "DefaultRefer", 1)
 
     # --- execution status -------------------------------------------------------------
 
@@ -1164,9 +1347,16 @@ class StepRunner:
             return None
         for task in self._tasks().case_tasks(case_id):
             if task["status"] in LIVE_STATUSES:
-                self._tasks().expire(
+                expired = self._tasks().expire(
                     case_id, task["stepId"], reason=f"the execution {status.lower()}"
                 )
+                if expired is not None:
+                    self.metrics.case_metric(
+                        case,
+                        "TasksExpired",
+                        1,
+                        TaskType=str(expired.get("taskType") or ""),
+                    )
         self.cases.append_event(
             case_id,
             "error",
@@ -1177,6 +1367,12 @@ class StepRunner:
             },
         )
         self.cases.set_status(case_id, "failed", closedAt=now_iso())
+        code = f"Execution{status.title().replace('_', '')}"
+        self.metrics.case_metric(
+            case, "StepErrors", 1, StepKind="execution", ErrorCode=error_code(code)
+        )
+        if self.metrics.for_case(case).enabled:
+            self._count_ended(case, self.cases.events(case_id))
         calibration = case.get("calibration") or {}
         if calibration.get("runId"):
             self._calibration_store().record_result(

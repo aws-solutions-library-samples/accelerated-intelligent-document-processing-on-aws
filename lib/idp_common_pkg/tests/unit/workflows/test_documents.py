@@ -49,7 +49,9 @@ from .workflow_fixtures import (
     ARN_PREFIX,
     GoldenEngine,
     StubStepFunctions,
+    emitted,
     make_table,
+    recorded_metrics,
 )
 
 pytestmark = pytest.mark.unit
@@ -864,3 +866,168 @@ def test_a_refused_document_refers_without_waiting(world):
     assert output["output"]["verdict"] == "refer"
     reason = output["output"]["reasons"][0]["text"]
     assert "bucket this stack does not own" in reason
+
+
+# --- metrics ---------------------------------------------------------------------------
+
+
+def test_a_document_result_counts_its_wait_once_and_a_timeout_counts_none(
+    aws, monkeypatch
+):
+    metrics, lines = recorded_metrics()
+    aws["signal"].metrics = metrics
+    done, late = _case(aws["cases"]), _case(aws["cases"])
+    _submit(aws, done)
+    _submit(aws, late, args={"taskToken": "tok-late"})
+    key = f"workflows/{done['caseId']}/read/claim_A.pdf"
+    aws["host"].process(key, sections=[("Invoice", INVOICE)])
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "completed"
+    late_key = f"workflows/{late['caseId']}/read/claim_A.pdf"
+    aws["cases"].table.update_item(
+        Key=docwait_key(late_key),
+        UpdateExpression="SET expiresAt = :e",
+        ExpressionAttributeValues={":e": 1},
+    )
+    assert aws["signal"].sweep() == {"timed-out": 1}
+    ((name, dims, waited),) = emitted(lines)
+    assert (name, dims) == ("DocumentWaitSeconds", {"WorkflowId": "wf"})
+    assert 0 <= waited < 60
+    for secret in (key, late_key, done["caseId"], "INV-7", "CLM-1", TOKEN):
+        assert secret not in json.dumps(lines)
+
+
+@pytest.mark.parametrize("default", [True, False])
+def test_facts_that_refer_count_a_default_refer_only_when_the_step_routes_none(
+    aws, default
+):
+    metrics, lines = recorded_metrics()
+    aws["signal"].metrics = metrics
+    case = _case(aws["cases"])
+    aws["s3"].put_object(Bucket=INPUT, Key="staging/claim A.pdf", Body=b"x")
+    aws["submitter"].submit(
+        case,
+        "read",
+        {**STEP, "referDefault": default},
+        {"document": "staging/claim A.pdf", "taskToken": TOKEN, "enteredTime": "t"},
+        output_schema={"type": "object", "required": ["policy_number"]},
+    )
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    waiting = aws["cases"].table.get_item(Key=docwait_key(key))["Item"]
+    assert waiting["referDefault"] is default
+    aws["host"].process(key, sections=[("Invoice", INVOICE)])
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "referred"
+    names = [name for name, _, _ in emitted(lines)]
+    assert names == ["DocumentWaitSeconds"] + (["DefaultRefer"] if default else [])
+
+
+def _metered(world):
+    metrics, lines = recorded_metrics()
+    for part in ("runner", "signal", "api"):
+        world[part].metrics = metrics
+    return lines
+
+
+def test_a_run_profile_step_tells_its_waiting_document_whether_it_routes_a_refer(
+    world,
+):
+    lines = _metered(world)
+    _upload(world, "invoice.pdf")
+    seen = []
+
+    def process(key):
+        seen.append(world["cases"].table.get_item(Key=docwait_key(key))["Item"])
+        world["host"].process(key, sections=[("Invoice", INVOICE)])
+
+    started, output, _, _ = _run_case(
+        world,
+        document_definition(),
+        {"invoice": f"s3://{INPUT}/staging/invoice.pdf"},
+        process,
+    )
+    assert output["output"]["verdict"] == "approve"
+    # The step names no onRefer or onError.
+    assert [item["referDefault"] for item in seen] == [True]
+    names = [name for name, _, _ in emitted(lines)]
+    assert names == [
+        "CasesStarted",
+        "DocumentWaitSeconds",
+        "CasesClosed",
+        "StraightThrough",
+        "CaseCostUsd",
+    ]
+    for secret in (started["caseId"], "C-1", "INV-7", "486.10"):
+        assert secret not in json.dumps(lines)
+
+
+def test_a_failed_document_counts_a_step_error_and_a_default_refer(world):
+    lines = _metered(world)
+    _upload(world, "invoice.pdf")
+    _run_case(
+        world,
+        document_definition(),
+        {"invoice": f"s3://{INPUT}/staging/invoice.pdf"},
+        lambda key: world["host"].process(key, status="FAILED"),
+    )
+    found = emitted(lines)
+    assert ("DocumentWaitSeconds", {"WorkflowId": "doc"}) in [
+        (n, d) for n, d, _ in found
+    ]
+    assert (
+        "StepErrors",
+        {"WorkflowId": "doc", "StepKind": "run_profile", "ErrorCode": "DocumentFailed"},
+        1,
+    ) in found
+    assert ("DefaultRefer", {"WorkflowId": "doc"}, 1) in found
+    assert ("CasesClosed", {"WorkflowId": "doc", "Verdict": "refer"}, 1) in found
+
+
+def test_a_refused_document_counts_its_refusal_and_a_default_refer(world):
+    lines = _metered(world)
+    _run_case(
+        world,
+        document_definition(),
+        {"invoice": "s3://someone-else/invoice.pdf"},
+        lambda key: pytest.fail("nothing is submitted"),
+    )
+    found = emitted(lines)
+    assert (
+        "StepErrors",
+        {
+            "WorkflowId": "doc",
+            "StepKind": "run_profile",
+            "ErrorCode": "DocumentRefused",
+        },
+        1,
+    ) in found
+    assert [n for n, _, _ in found].count("DefaultRefer") == 1
+    assert "DocumentWaitSeconds" not in [n for n, _, _ in found]
+
+
+def test_a_document_that_did_not_arrive_in_time_counts_a_timeout(world):
+    lines = _metered(world)
+    runner = world["runner"]
+    case = _case(world["cases"])
+    world["api"].call(AUTHOR, "putWorkflowDraft", {"definition": document_definition()})
+    world["api"].call(ADMIN, "approveRevision", {"workflowId": "doc", "revision": 1})
+    case = dict(case, workflow={"id": "doc", "revision": 1})
+    world["cases"].table.update_item(
+        Key={"PK": f"CASE#{case['caseId']}", "SK": "META"},
+        UpdateExpression="SET workflow = :w",
+        ExpressionAttributeValues={":w": {"id": "doc", "revision": 1}},
+    )
+    result = runner.run(
+        {
+            "caseId": case["caseId"],
+            "stepId": "read",
+            "kind": "error",
+            "step": {"type": "run_profile"},
+            "args": {"error": {"Error": DOCUMENT_TIMED_OUT, "Cause": "TIMED_OUT"}},
+            "context": fold(world["cases"].events(case["caseId"])),
+        }
+    )
+    assert result["status"] == "refer"
+    assert emitted(lines) == [
+        ("StepTimeouts", {"WorkflowId": "doc", "StepKind": "run_profile"}, 1),
+        # The step names no onTimeout.
+        ("DefaultRefer", {"WorkflowId": "doc"}, 1),
+    ]

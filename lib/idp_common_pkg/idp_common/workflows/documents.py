@@ -55,6 +55,7 @@ from typing import Any, Optional
 
 from .cases import CaseStore, now_iso
 from .compiler import DOCUMENT_FAILED, DOCUMENT_TIMED_OUT
+from .metrics import WorkflowMetrics, seconds_between
 from .steps import SYSTEM, StepRefusal, decimal_text, storable, wire
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,9 @@ OPEN_REVIEW_STATUSES = frozenset(
 #: which review routing never holds in a queue.
 CALIBRATION_SUBMISSION_SOURCE = "test-studio"
 #: ``status`` values of the review status object.
+#: ``document_result`` statuses the signal writes itself, for a document the host never
+#: finished: no ``DocumentWaitSeconds`` is counted for them.
+UNPRODUCED_STATUSES = frozenset({"TIMED_OUT", "NOT_TRACKED"})
 REVIEW_SUCCESS = frozenset({"complete", "not_reviewed"})
 REVIEW_REJECTED = "rejected"
 
@@ -408,6 +412,9 @@ class DocumentSubmitter:
             "submittedAt": submitted_at,
             "expiresAt": expires_at,
             "profile": profile,
+            # Whether a refer this document's result causes is one the definition
+            # does not route (the DefaultRefer metric), as the step function judged it.
+            "referDefault": bool(step.get("referDefault")),
         }
         waiting: dict[str, Any] = {**docwait_key(target), **common}
         if calibration:
@@ -630,6 +637,9 @@ class DocumentSignal:
     #: it, and the sweeper hands it the waiters of ``wait_document`` steps. None
     #: where the stack does not correlate documents.
     waits: Any = None
+    #: The workflow metrics (``DocumentWaitSeconds``, ``DefaultRefer``); disabled
+    #: unless given.
+    metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
 
     # --- entry points -------------------------------------------------------------
 
@@ -775,27 +785,37 @@ class DocumentSignal:
             for e in self.cases.events(case_id)
         )
 
-    def _record(self, item: Mapping[str, Any], output: dict[str, Any]) -> bool:
-        """Append ``document_result`` once per submission. False when the case has
-        already ended, in which case nothing is recorded."""
+    def _record(
+        self, item: Mapping[str, Any], output: dict[str, Any]
+    ) -> Optional[dict[str, Any]]:
+        """Append ``document_result`` once per submission. Returns the case, or None
+        when it has already ended, in which case nothing is recorded.
+
+        A result the host produced (not a timeout, and not a document it never
+        tracked) counts ``DocumentWaitSeconds``, from the submission to now, the first
+        time it is recorded."""
         case_id, step_id = str(item["caseId"]), str(item["stepId"])
         try:
             case = self.cases.get_case(case_id)
         except LookupError:
-            return False
+            return None
         if case.get("status") in ("closed", "failed"):
-            return False
+            return None
         submission = str(item.get("submittedAt") or "")
         if self._recorded(case_id, step_id, submission):
-            return True
-        self.cases.append_event(
+            return case
+        recorded = self.cases.append_event(
             case_id,
             "document_result",
             actor=SYSTEM,
             step_id=step_id,
             output=storable({**output, "key": item["key"], "submission": submission}),
         )
-        return True
+        if output.get("status") not in UNPRODUCED_STATUSES:
+            waited = seconds_between(submission, recorded.get("at"))
+            if waited is not None:
+                self.metrics.case_metric(case, "DocumentWaitSeconds", waited)
+        return case
 
     def _done(self, item: Mapping[str, Any]) -> None:
         """Remove the waiting items, and the case's waiting status when no other step
@@ -889,7 +909,7 @@ class DocumentSignal:
                         f"the facts of {step_id} do not match its output schema: "
                         f"{problem}"
                     )
-        self._record(
+        case = self._record(
             claimed,
             {
                 "status": status,
@@ -900,6 +920,8 @@ class DocumentSignal:
             },
         )
         if reason:
+            if case is not None and claimed.get("referDefault"):
+                self.metrics.case_metric(case, "DefaultRefer", 1)
             result: dict[str, Any] = {"status": "refer", "output": {}, "reason": reason}
         else:
             result = {"status": "ok", "output": output}

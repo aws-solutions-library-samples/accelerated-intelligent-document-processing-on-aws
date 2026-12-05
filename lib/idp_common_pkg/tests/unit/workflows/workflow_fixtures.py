@@ -8,11 +8,13 @@ engine's recorded responses, and a stub Step Functions client."""
 from __future__ import annotations
 
 import copy
+import json
 from typing import Any, Optional
 
 from botocore.exceptions import ClientError
 
 from idp_common.decision_tables.kie import KieEngine
+from idp_common.workflows.metrics import METRICS, WorkflowMetrics
 
 from .conftest import golden, model
 
@@ -257,3 +259,28 @@ class StubStepFunctions:
             + ":"
             + kwargs["name"]
         }
+
+
+def recorded_metrics(stack: str = "idp-test") -> tuple[WorkflowMetrics, list[dict]]:
+    """An enabled metrics recorder whose EMF lines are parsed into the returned list."""
+    lines: list[dict] = []
+    return (
+        WorkflowMetrics(
+            stack_name=stack,
+            enabled=True,
+            write=lambda line: lines.append(json.loads(line)),
+        ),
+        lines,
+    )
+
+
+def emitted(lines: list[dict]) -> list[tuple[str, dict[str, str], Any]]:
+    """Each EMF line as (metric name, its dimensions besides StackName, value)."""
+    out = []
+    for line in lines:
+        (directive,) = line["_aws"]["CloudWatchMetrics"]
+        ((metric,),) = [directive["Metrics"]]
+        name = metric["Name"]
+        dims = {k: line[k] for k in METRICS[name][0]}
+        out.append((name, dims, line[name]))
+    return out

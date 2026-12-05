@@ -51,6 +51,7 @@ from .workflow_fixtures import (
     StubStepFunctions,
     claim_definition,
     policy,
+    recorded_metrics,
     rule_set,
 )
 
@@ -1081,3 +1082,52 @@ def test_a_service_cannot_approve_even_with_a_passing_run(world):
         world["api"].call(
             DESIGNER, "approveRevision", {"workflowId": "claim", "revision": 1}
         )
+
+
+# --- metrics ---------------------------------------------------------------------------
+
+
+def test_a_calibration_run_emits_no_production_metric(world):
+    """A run's cases are sandboxed from the metrics as from the live services: a
+    passing case with a task, a model call, an action and an override that matches,
+    a case that fails, and an execution that times out emit nothing."""
+    metrics, lines = recorded_metrics()
+    world["runner"].metrics = metrics
+    world["api"].metrics = metrics
+    api = world["api"]
+    definition = rfi_definition()
+    definition["taskTypes"]["approve_letter"]["override"] = {"when": "{% true %}"}
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": definition})
+    world["bedrock"].answers = [{"text": "Dear Elm."}]
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {"workflowId": "rfi", "case": _rfi_case(agentOutputs={})},
+    )
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {
+            "workflowId": "rfi",
+            "case": _rfi_case(name="unscripted", answers={}, expected={"verdict": "x"}),
+        },
+    )
+    run = api.call(AUTHOR, "startCalibrationRun", {"workflowId": "rfi", "revision": 1})
+    _run_executions(world, check_replay=False)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert sorted(c["status"] for c in done["cases"]) == ["failed", "passed"]
+    events = api.cases.events(
+        next(c for c in done["cases"] if c["status"] == "passed")["caseId"]
+    )
+    # The model was called and its usage recorded, and still no cost was emitted.
+    assert any(e["type"] == "agent_output" for e in events)
+    _claim_setup(world)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
+    (execution,) = world["sfn"].executions
+    world["runner"].execution_ended(
+        {"name": execution["name"], "status": "TIMED_OUT", "error": ""}
+    )
+    assert lines == []

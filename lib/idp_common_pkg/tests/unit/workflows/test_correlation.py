@@ -55,7 +55,9 @@ from .workflow_fixtures import (
     ARN_PREFIX,
     GoldenEngine,
     StubStepFunctions,
+    emitted,
     make_table,
+    recorded_metrics,
 )
 
 pytestmark = pytest.mark.unit
@@ -92,7 +94,7 @@ def aws(monkeypatch):
         cases = CaseStore(make_table(resource, "cases", gsi=True))
         tracking = make_table(resource, "tracking")
         sfn = FakeStepFunctions()
-        metrics: list[tuple[str, int]] = []
+        metrics, metric_lines = recorded_metrics()
         service = DocumentDynamoDBService(table_name="tracking")
 
         def tracked(key):
@@ -104,7 +106,7 @@ def aws(monkeypatch):
             tracking=tracked,
             read_json=s3_json_reader(s3),
             output_bucket=OUTPUT,
-            metric=lambda name, value: metrics.append((name, value)),
+            metrics=metrics,
         )
         signal = DocumentSignal(
             cases=cases,
@@ -113,6 +115,7 @@ def aws(monkeypatch):
             read_json=s3_json_reader(s3),
             output_bucket=OUTPUT,
             waits=correlator,
+            metrics=metrics,
         )
         yield {
             "s3": s3,
@@ -124,7 +127,7 @@ def aws(monkeypatch):
             "host": Host(s3, tracking),
             "tracking": tracking,
             "resource": resource,
-            "metrics": metrics,
+            "metrics": metric_lines,
         }
 
 
@@ -359,7 +362,8 @@ def test_two_waiting_steps_attach_to_none_and_count_the_ambiguity(aws, caplog):
         "ambiguous"
     )
     assert aws["sfn"].sent == {}
-    assert aws["metrics"] == [(AMBIGUOUS_METRIC, 1)]
+    assert emitted(aws["metrics"]) == [(AMBIGUOUS_METRIC, {}, 1)]
+    assert aws["metrics"][0]["StackName"] == "idp-test"
     for case in (first, second):
         types = [e["type"] for e in aws["cases"].events(case["caseId"])]
         assert "wait_resolved" not in types and "document_result" not in types
@@ -705,3 +709,28 @@ def test_a_wait_that_times_out_refers_and_cancels_its_waiter(world):
     assert any(
         e["type"] == "error" and e["output"]["code"] == "States.Timeout" for e in events
     )
+
+
+# --- metrics ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("default", [True, False])
+def test_facts_too_large_for_a_result_count_a_default_refer_only_when_unrouted(
+    aws, monkeypatch, default
+):
+    """The step function judges at registration whether the step routes a refer
+    (``referDefault`` on the waiter); the correlator counts DefaultRefer by it when the
+    document's facts refer the step."""
+    monkeypatch.setattr("idp_common.workflows.correlation.MAX_OUTPUT_BYTES", 10)
+    case = _case(aws["cases"])
+    _register(aws, case, referDefault=default)
+    (waiter,) = [
+        item
+        for item in aws["cases"].table.scan()["Items"]
+        if str(item["PK"]).startswith("WAIT#")
+    ]
+    assert waiter["referDefault"] is default
+    assert _arrive(aws, "inbox/a.pdf", attributes={"claim_number": CLAIM}) == "referred"
+    expected = [("DefaultRefer", {"WorkflowId": "wf"}, 1)] if default else []
+    assert emitted(aws["metrics"]) == expected
+    assert CLAIM not in json.dumps(aws["metrics"])

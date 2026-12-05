@@ -71,6 +71,7 @@ from .documents import (
     document_facts,
     token_key,
 )
+from .metrics import WorkflowMetrics
 from .steps import SYSTEM, StepRefusal, storable
 
 logger = logging.getLogger(__name__)
@@ -282,6 +283,8 @@ class WaitRegistrar:
             "matchFact": match_fact,
             "documentClass": document_class,
             "title": str(step.get("title") or ""),
+            # As a run_profile step's (documents): for the DefaultRefer metric.
+            "referDefault": bool(step.get("referDefault")),
         }
         table.put_item(Item={**key, **common})
         table.put_item(
@@ -379,10 +382,6 @@ class WaitRegistrar:
 # ---------------------------------------------------------------------------
 
 
-def _no_metric(name: str, value: int) -> None:
-    return None
-
-
 @dataclass
 class DocumentCorrelator:
     cases: CaseStore
@@ -394,8 +393,9 @@ class DocumentCorrelator:
     #: Reads an ``s3://`` URI as JSON with every number a ``Decimal``.
     read_json: Callable[[str], Any]
     output_bucket: str
-    #: Counts a named event (``metric(name, 1)``); fire and forget.
-    metric: Callable[[str, int], None] = field(default=_no_metric, repr=False)
+    #: The workflow metrics (``WorkflowCorrelationAmbiguous``, ``DefaultRefer``);
+    #: disabled unless given.
+    metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics, repr=False)
     clock: Callable[[], float] = field(default=time.time, repr=False)
 
     # --- entry points -------------------------------------------------------------
@@ -503,7 +503,7 @@ class DocumentCorrelator:
             logger.info("workflow correlation: no step waits for this document")
             return "unmatched"
         if len(candidates) > 1:
-            self.metric(AMBIGUOUS_METRIC, 1)
+            self.metrics.emit(AMBIGUOUS_METRIC, 1)
             logger.warning(
                 "workflow correlation: %d waiting steps match one document; it was "
                 "attached to none",
@@ -617,10 +617,10 @@ class DocumentCorrelator:
             return "already-resolved"
         case_id, step_id = str(claimed["caseId"]), str(claimed["stepId"])
         try:
-            ended = self.cases.get_case(case_id).get("status") in ("closed", "failed")
+            case: Optional[dict[str, Any]] = self.cases.get_case(case_id)
         except LookupError:
-            ended = True
-        if ended:
+            case = None
+        if case is None or case.get("status") in ("closed", "failed"):
             self._done(claimed)
             return "case-ended"
         document_class, values, sections = facts
@@ -672,6 +672,8 @@ class DocumentCorrelator:
                 ),
             )
         if reason:
+            if claimed.get("referDefault"):
+                self.metrics.case_metric(case, "DefaultRefer", 1)
             result: dict[str, Any] = {"status": "refer", "output": {}, "reason": reason}
         else:
             result = {"status": "ok", "output": output}

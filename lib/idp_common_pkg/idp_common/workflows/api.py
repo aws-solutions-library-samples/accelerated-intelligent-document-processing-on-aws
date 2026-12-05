@@ -46,6 +46,7 @@ from .definitions import (
     DefinitionStore,
     validate_document,
 )
+from .metrics import WorkflowMetrics, error_code, seconds_between
 from .policies import AccumulatorConflict, PolicyError, PolicyNotFound, PolicyStore
 from .service_roles import (
     SERVICE_ROLES,
@@ -290,6 +291,9 @@ class Api:
     agent_model_id: str = ""
     #: A ``KieEngine``: a rule-set calibration run evaluates the rule set with it.
     engine: Optional[Any] = None
+    #: The workflow metrics (``CasesStarted``, ``TaskWaitSeconds``, …); disabled unless
+    #: given.
+    metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -412,6 +416,7 @@ class Api:
         except CaseError as error:
             raise BadRequest(str(error)) from error
         if created and rev["status"] == "approved":
+            self.metrics.case_metric(case, "CasesStarted", 1)
             case = self._execute(case, rev)
         return {**_case_summary(case), "created": created}
 
@@ -434,16 +439,20 @@ class Api:
             payload = fold(self.cases.events(case_id))
             execution = self.state_machines.start(arn, case_id, payload)
         except StateMachineError as error:
+            code = str(error).split(":", 1)[0] or "StartExecution"
             self.cases.append_event(
                 case_id,
                 "error",
                 actor={"kind": "system", "id": "workflow-runtime"},
                 output={
-                    "code": str(error).split(":", 1)[0] or "StartExecution",
+                    "code": code,
                     "message": str(error)[:500],
                 },
             )
             self.cases.set_status(case_id, "failed")
+            self.metrics.case_metric(
+                case, "StepErrors", 1, StepKind="execution", ErrorCode=error_code(code)
+            )
             return self.cases.get_case(case_id)
         self.cases.update_meta(case_id, executionArn=execution)
         return self.cases.get_case(case_id)
@@ -1418,6 +1427,7 @@ class Api:
             self._send_task_success(token, output)
         except _TaskGone as error:
             store.expire_answered(answered, reason=str(error))
+            self._task_metric(task, "TasksExpired", 1)
             self.cases.append_event(
                 task["caseId"],
                 "task_expired",
@@ -1455,7 +1465,20 @@ class Api:
                 }
             ),
         )
+        waited = seconds_between(task.get("createdAt"), answered_at)
+        if waited is not None:
+            self._task_metric(task, "TaskWaitSeconds", waited)
         return task_view(answered)
+
+    def _task_metric(self, task: Mapping[str, Any], name: str, value: float) -> None:
+        """A metric of a task's workflow and task type. A calibration case creates no
+        tasks, so every task here is a production (or test) case's."""
+        self.metrics.case_metric(
+            {"workflow": task.get("workflow") or {}},
+            name,
+            value,
+            TaskType=str(task.get("taskType") or ""),
+        )
 
     def _send_task_success(self, token: str, output: Mapping[str, Any]) -> None:
         if self.task_callbacks is None:

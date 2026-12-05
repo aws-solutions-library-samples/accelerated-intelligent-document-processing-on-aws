@@ -29,6 +29,11 @@ resolving its own task token, and records its result in its run
 (``idp_common.workflows.calibration``). Its source documents may also be in the stack's
 TestSetBucket.
 
+Workflow metrics (``idp_common.workflows.metrics``) are printed to stdout in the
+embedded metric format, under ``IDP/Workflows`` with this stack's ``STACK_NAME``, so the
+role holds no metric grant. ``CaseCostUsd`` prices the case's agent-step usage with the
+stack's merged pricing, read from the configuration table.
+
 A transient cause is re-raised as ``TransientError``, the name the compiled Retry lists.
 Nothing here logs a value from a case.
 """
@@ -47,6 +52,7 @@ from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.correlation import WaitRegistrar
 from idp_common.workflows.definitions import DefinitionStore
 from idp_common.workflows.documents import DocumentSubmitter, TaskTokens
+from idp_common.workflows.metrics import PricingCache, WorkflowMetrics
 from idp_common.workflows.policies import PolicyStore
 from idp_common.workflows.steps import StepRunner
 
@@ -123,6 +129,10 @@ _RUNNER = StepRunner(
     actions=_actions(),
     agents=_agents(),
     callbacks=TaskTokens(boto3.client("stepfunctions")),
+    metrics=WorkflowMetrics.for_stack(os.environ.get("STACK_NAME", "")),
+    pricing=PricingCache(os.environ["CONFIGURATION_TABLE"])
+    if os.environ.get("CONFIGURATION_TABLE")
+    else None,
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

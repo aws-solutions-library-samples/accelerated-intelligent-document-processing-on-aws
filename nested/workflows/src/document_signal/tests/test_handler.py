@@ -41,7 +41,7 @@ def handler(monkeypatch):
         "CASES_TABLE": "cases",
         "TRACKING_TABLE": "tracking",
         "OUTPUT_BUCKET": "out",
-        "METRIC_NAMESPACE": "idp",
+        "STACK_NAME": "idp",
     }.items():
         monkeypatch.setenv(name, value)
     with mock_aws():
@@ -76,14 +76,18 @@ def test_a_manifest_outside_workflows_goes_to_the_correlator(handler):
     assert out == {"outcome": "not-tracked"}
 
 
-def test_the_ambiguity_metric_is_an_embedded_metric_line(handler, capsys):
-    handler._metric("WorkflowCorrelationAmbiguous", 1)
+def test_the_workflow_metrics_are_embedded_metric_lines_of_the_stack(handler, capsys):
+    # The signal and the correlator share one recorder, named for the stack.
+    assert handler._SIGNAL.metrics is handler._SIGNAL.waits.metrics
+    handler._SIGNAL.waits.metrics.emit("WorkflowCorrelationAmbiguous", 1)
     line = json.loads(capsys.readouterr().out)
     (directive,) = line["_aws"]["CloudWatchMetrics"]
-    assert directive["Namespace"] == "idp"
+    assert directive["Namespace"] == "IDP/Workflows"
+    assert directive["Dimensions"] == [["StackName"]]
     assert directive["Metrics"] == [
         {"Name": "WorkflowCorrelationAmbiguous", "Unit": "Count"}
     ]
+    assert line["StackName"] == "idp"
     assert line["WorkflowCorrelationAmbiguous"] == 1
 
 
@@ -182,7 +186,7 @@ def test_the_signal_function_has_narrow_grants(template):
     assert by_action["s3:GetObject"] == [
         {"Sub": "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"}
     ]
-    # The ambiguity metric goes through the log group (embedded metric format).
+    # The workflow metrics go through the log group (embedded metric format).
     assert "cloudwatch:PutMetricData" not in by_action
     assert "s3:PutObject" not in by_action
     assert by_action["states:SendTaskSuccess"] == [STATE_MACHINES]
@@ -226,3 +230,31 @@ def test_the_main_stack_passes_every_new_parameter():
         "HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint",
     ):
         assert line in block
+
+
+@pytest.mark.parametrize(
+    "function",
+    ["WorkflowStepsFunction", "WorkflowsApiFunction", "DocumentSignalFunction"],
+)
+def test_each_metric_emitter_names_the_stack_and_logs_to_its_own_group(
+    template, function
+):
+    """The workflow metrics are EMF lines on stdout: they need the stack name for their
+    StackName dimension, and a log group of the stack's for CloudWatch to read them
+    from, and no metric grant."""
+    resources = template["Resources"]
+    properties = resources[function]["Properties"]
+    assert properties["Environment"]["Variables"]["STACK_NAME"] == {"Ref": "StackName"}
+    group = properties["LoggingConfig"]["LogGroup"]["Ref"]
+    assert resources[group]["Type"] == "AWS::Logs::LogGroup"
+    role = resources[properties["Role"]["GetAtt"].split(".")[0]]
+    granted = json.dumps(role) + json.dumps(
+        [
+            r
+            for r in resources.values()
+            if r["Type"] == "AWS::IAM::Policy"
+            and {"Ref": properties["Role"]["GetAtt"].split(".")[0]}
+            in r["Properties"].get("Roles", [])
+        ]
+    )
+    assert "cloudwatch:PutMetricData" not in granted
