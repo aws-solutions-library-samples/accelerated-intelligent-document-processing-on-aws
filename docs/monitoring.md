@@ -783,7 +783,8 @@ only at `DEBUG`, so `INFO` shows each request's model, inference settings, durat
 and token usage but not the document. When a model's output cannot be parsed, the
 error line no longer carries a preview of that output; the preview is logged at
 `DEBUG`. A function's `BEDROCK_LOG_LEVEL` environment variable, when set, still
-overrides the Bedrock client's level for that function.
+overrides the Bedrock client's level for that function. No stack parameter sets it,
+so to use it, add it to the function's environment variables in the Lambda console.
 
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:

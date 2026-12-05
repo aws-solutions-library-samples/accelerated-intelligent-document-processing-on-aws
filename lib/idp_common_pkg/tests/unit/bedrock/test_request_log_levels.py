@@ -63,27 +63,69 @@ def test_debug_still_logs_the_content(client, caplog):
     assert SECRET_SYSTEM in caplog.text
 
 
+# A handler the sweep must find. It calls Bedrock on document text, so if the
+# discovery below stops seeing it, the sweep is examining nothing that matters.
+KNOWN_CALL_SITE = "patterns/unified/src/extraction_function/index.py"
+
+# Floors, not counts: below either one, discovery is broken rather than the tree
+# smaller. The call-site floor sits under the number of handlers that read
+# BEDROCK_LOG_LEVEL today, so removing a few of them does not trip it.
+MIN_TRACKED_PY_FILES = 1000
+MIN_CALL_SITES = 15
+
+
+def _tracked_python_files() -> list[str]:
+    """Every tracked .py file, as repo-relative paths that exist on disk."""
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "*.py"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [p for p in listing.split("\0") if p and (REPO_ROOT / p).is_file()]
+
+
+def _bedrock_log_level_call_sites(tracked: list[str]) -> dict[str, str]:
+    """Non-test files that read BEDROCK_LOG_LEVEL, mapped to their source."""
+    sites = {}
+    for path in tracked:
+        if "/tests/" in path:
+            continue
+        text = (REPO_ROOT / path).read_text("utf-8")
+        if "BEDROCK_LOG_LEVEL" in text:
+            sites[path] = text
+    return sites
+
+
 def test_no_handler_pins_the_bedrock_logger_to_a_fixed_default():
     """Each handler's Bedrock logger defaults to its LOG_LEVEL, not to a literal.
 
     A literal default (it was "INFO") logs every prompt even when the stack's
     LogLevel is WARN, because nothing in the templates sets BEDROCK_LOG_LEVEL.
+
+    The sweep sees the spelling os.environ.get("BEDROCK_LOG_LEVEL", "<literal>").
+    It does not see os.environ.get("BEDROCK_LOG_LEVEL") or "INFO", nor a default
+    held in a module constant.
     """
-    tracked = subprocess.run(
-        ["git", "ls-files", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    tracked = _tracked_python_files()
+    sites = _bedrock_log_level_call_sites(tracked)
+    # Non-vacuity: an empty or truncated discovery would otherwise pass below.
+    assert len(tracked) >= MIN_TRACKED_PY_FILES, (
+        f"git ls-files found {len(tracked)} .py files under {REPO_ROOT}; "
+        "discovery is broken, so this sweep proves nothing"
+    )
+    assert KNOWN_CALL_SITE in sites, (
+        f"{KNOWN_CALL_SITE} was not among the BEDROCK_LOG_LEVEL call sites found; "
+        "discovery is broken, or the known call site moved and this test needs it"
+    )
+    assert len(sites) >= MIN_CALL_SITES, (
+        f"found {len(sites)} BEDROCK_LOG_LEVEL call sites, expected at least "
+        f"{MIN_CALL_SITES}; discovery is broken, so this sweep proves nothing"
+    )
+
     pinned = re.compile(r"""BEDROCK_LOG_LEVEL["'],\s*["']""")
-    offenders = [
-        path
-        for path in tracked
-        if "BEDROCK_LOG_LEVEL" in (text := (REPO_ROOT / path).read_text("utf-8"))
-        and pinned.search(text)
-        and "/tests/" not in path
-    ]
+    offenders = sorted(path for path, text in sites.items() if pinned.search(text))
     assert not offenders, (
         "default BEDROCK_LOG_LEVEL to the function's LOG_LEVEL: "
         f"os.environ.get('BEDROCK_LOG_LEVEL', os.environ.get('LOG_LEVEL', 'INFO')) "
