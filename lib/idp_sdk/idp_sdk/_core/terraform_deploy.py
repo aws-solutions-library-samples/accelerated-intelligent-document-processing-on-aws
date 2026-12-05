@@ -797,9 +797,44 @@ def upload_module(
 # ---------------------------------------------------------------------------
 
 
+#: S3 error codes that mean the caller's own identity may not read the object.
+#: A public object in another account answers a signed request this way when
+#: the caller's identity policy grants no ``s3:GetObject`` on it.
+_S3_ACCESS_DENIED_CODES = frozenset({"AccessDenied", "403", "Forbidden"})
+
+
+def _is_s3_access_denied(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return False
+    code = str(response.get("Error", {}).get("Code", ""))
+    status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return code in _S3_ACCESS_DENIED_CODES or status == 403
+
+
+def unsigned_s3_read(region: str, bucket: str, key: str) -> bytes:
+    """Read an S3 object with an unsigned (anonymous) request, so a public
+    object is readable whatever the caller's own identity policy says."""
+    import boto3
+    from botocore import UNSIGNED
+    from botocore.config import Config
+
+    s3 = boto3.client(
+        "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+    )
+    return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+
+
 def fetch_url(url: str, s3_factory: Optional[Callable[[str], Any]] = None) -> bytes:
     """Read an S3 HTTPS URL through the S3 API (so a private bucket works), or
-    any other HTTPS URL with a plain GET."""
+    any other HTTPS URL with a plain GET.
+
+    The S3 read is signed with the caller's credentials first. If S3 refuses it
+    (``AccessDenied`` or a 403), the same object is read again unsigned: a
+    signed request to another account's public object needs the caller's own
+    identity policy to allow it, and an unsigned one does not. Any other error
+    is raised as it is.
+    """
     parsed = parse_s3_https_url(url.removeprefix("s3::"))
     if parsed:
         region, bucket, key = parsed
@@ -809,7 +844,27 @@ def fetch_url(url: str, s3_factory: Optional[Callable[[str], Any]] = None) -> by
             import boto3
 
             s3 = boto3.client("s3", region_name=region)
-        return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        try:
+            return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        except Exception as signed_error:  # noqa: BLE001 - re-raised unless denied
+            if not _is_s3_access_denied(signed_error):
+                raise
+            logger.info(
+                "S3 refused a signed read of s3://%s/%s (%s); reading it unsigned, "
+                "as a public object",
+                bucket,
+                key,
+                signed_error,
+            )
+            try:
+                return unsigned_s3_read(region, bucket, key)
+            except Exception as unsigned_error:  # noqa: BLE001 - reported below
+                raise IDPConfigurationError(
+                    f"cannot read {url}: the signed S3 read with your AWS "
+                    f"credentials failed ({signed_error}), and the unsigned read "
+                    f"failed too ({unsigned_error}). The object is neither readable "
+                    "by your identity nor public."
+                ) from unsigned_error
     if not url.startswith("https://"):
         raise IDPConfigurationError(f"module URL must be HTTPS: {url}")
     import urllib.request
@@ -1192,8 +1247,15 @@ def render_main_tf(
     specs: Dict[str, Dict[str, Any]],
     assume_role_arn: Optional[str] = None,
     tags: Optional[Dict[str, str]] = None,
+    module_source: Optional[str] = None,
 ) -> str:
     """Root configuration: providers in the region and ``module "idp"``.
+
+    The module's ``source`` is ``module_source`` when given (the deploy passes
+    :data:`LOCAL_MODULE_SOURCE`, the module it already fetched and checked, see
+    :func:`install_module`), and :func:`terraform_module_source` of
+    ``module_url`` otherwise. With ``module_source``, a comment names
+    ``module_url``, so the file still says which module it deploys.
 
     Only variables with a value are declared and passed; every other module
     variable keeps its default. No backend block is written, so state is local
@@ -1206,11 +1268,18 @@ def render_main_tf(
     provider's ``default_tags``, which covers the rest. Without, the file is
     what it was before the module had a tags input.
     """
-    source = terraform_module_source(module_url)
+    source = module_source or terraform_module_source(module_url)
     blocks = [
         ROOT_MARKER,
         "# Rewritten on every deploy; put your own configuration (a backend block,",
         "# for example) in another .tf file in this directory.",
+    ]
+    if module_source:
+        blocks += [
+            f"# The idp module is {module_url},",
+            f"# checked and extracted into {module_source} by idp-cli.",
+        ]
+    blocks += [
         "",
         "terraform {",
         "  required_providers {",
@@ -1351,10 +1420,12 @@ def write_root_config(
     assume_role_arn: Optional[str] = None,
     recorded: Optional[Dict[str, str]] = None,
     tags: Optional[Dict[str, str]] = None,
+    module_source: Optional[str] = None,
 ) -> RootConfigValues:
     """Write ``main.tf`` and ``terraform.tfvars`` into ``directory``.
 
     ``assume_role_arn`` puts ``assume_role`` in both provider blocks.
+    ``module_source`` is passed to :func:`render_main_tf`.
 
     ``tags`` replaces the deployment's tags, as a CloudFormation update given
     tags replaces the stack's. An empty dict stops passing any: the ``aws``
@@ -1538,6 +1609,7 @@ def write_root_config(
             specs,
             check_assume_role_arn(assume_role_arn),
             tags=values.tags,
+            module_source=module_source,
         )
     )
     # The values can include NoEcho parameters.
@@ -1816,6 +1888,48 @@ def record_effective_parameters(
 # ---------------------------------------------------------------------------
 # Init and the plan guard (deploy)
 # ---------------------------------------------------------------------------
+
+
+#: Where a deploy extracts the module zip, inside the root directory.
+LOCAL_MODULE_DIR = ".idp-module"
+#: The ``source`` ``main.tf`` gives the extracted module. Terraform reads a local
+#: path in place and downloads nothing, so ``init`` needs no access to the
+#: module's bucket and the module it runs is the bytes the deploy checked.
+LOCAL_MODULE_SOURCE = f"./{LOCAL_MODULE_DIR}"
+
+
+def install_module(directory: Path, data: bytes) -> Path:
+    """Extract the module zip ``data`` into ``directory``/:data:`LOCAL_MODULE_DIR`.
+
+    ``data`` is what :func:`load_module_zip` read and checked, so Terraform runs
+    exactly those bytes rather than downloading the module a second time. The
+    previous extraction is replaced whole, so a file the new module dropped does
+    not linger. An entry naming a path outside the module directory is refused.
+    """
+    target = Path(directory) / LOCAL_MODULE_DIR
+    staging = Path(directory) / f"{LOCAL_MODULE_DIR}.partial"
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            root = staging.resolve()
+            for info in zf.infolist():
+                dest = (staging / info.filename).resolve()
+                if dest != root and root not in dest.parents:
+                    raise IDPConfigurationError(
+                        f"the Terraform module zip has an entry outside the module "
+                        f"directory: {info.filename}"
+                    )
+            staging.mkdir(parents=True)
+            zf.extractall(staging)
+    except zipfile.BadZipFile as e:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise IDPConfigurationError("the Terraform module is not a zip file") from e
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    shutil.rmtree(target, ignore_errors=True)
+    staging.rename(target)
+    return target
 
 
 def needs_upgrade(directory: Path, module_url: str) -> bool:

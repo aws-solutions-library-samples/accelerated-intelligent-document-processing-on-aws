@@ -387,11 +387,12 @@ class StackOperation:
         module_url, sha = tf.resolve_module_source(
             module_url, pointer_url, module_version
         )
-        manifest = tf.load_module_manifest(
+        module_zip = tf.load_module_zip(
             module_url,
             sha,
             checksum_source="the versions index" if module_version else "its pointer",
         )
+        manifest = tf.manifest_from_zip(module_zip)
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
         try:
@@ -420,7 +421,11 @@ class StackOperation:
             assume_role_arn=assume_role_arn,
             recorded=tf.label_parameter_values(stack),
             tags=tags,
+            module_source=tf.LOCAL_MODULE_SOURCE,
         )
+        # Terraform reads the module from here instead of downloading it again,
+        # so init needs no access to the module's bucket.
+        tf.install_module(directory, module_zip)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
             operation = "UPDATE" if backend["state_exists"] else "CREATE"

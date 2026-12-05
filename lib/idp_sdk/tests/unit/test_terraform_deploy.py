@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import zipfile
 from pathlib import Path
@@ -2249,6 +2250,228 @@ class TestFetch:
     def test_a_non_https_url_is_refused(self):
         with pytest.raises(IDPConfigurationError, match="HTTPS"):
             tf.fetch_url("http://example.com/m.zip")
+
+
+PUBLIC_URL = (
+    "https://s3.us-east-1.amazonaws.com/public-bucket/artifacts/0.6.16/"
+    "terraform/idp-terraform-0.6.16.zip"
+)
+
+
+def _stubbed_s3(region, *, error_code=None, status=None, body=None):
+    """A real botocore S3 client whose one ``get_object`` call is answered by a
+    Stubber, so a refusal arrives as the ``ClientError`` botocore itself builds."""
+    import boto3
+    from botocore.response import StreamingBody
+    from botocore.stub import Stubber
+
+    s3 = boto3.client(
+        "s3",
+        region_name=region,
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    )
+    stubber = Stubber(s3)
+    if error_code is not None:
+        stubber.add_client_error(
+            "get_object", service_error_code=error_code, http_status_code=status
+        )
+    else:
+        stubber.add_response(
+            "get_object", {"Body": StreamingBody(io.BytesIO(body), len(body))}
+        )
+    stubber.activate()
+    return s3, stubber
+
+
+class TestPublicObjectFallback:
+    """A signed read S3 refuses is retried unsigned, as a public object."""
+
+    def _unsigned(self, monkeypatch, result):
+        calls = []
+
+        def unsigned(region, bucket, key):
+            calls.append((region, bucket, key))
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        monkeypatch.setattr(tf, "unsigned_s3_read", unsigned)
+        return calls
+
+    def test_a_signed_read_that_succeeds_makes_no_unsigned_attempt(self, monkeypatch):
+        s3, stubber = _stubbed_s3("us-east-1", body=b"signed")
+        calls = self._unsigned(monkeypatch, AssertionError("not called"))
+        assert tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3) == b"signed"
+        assert calls == []
+        stubber.assert_no_pending_responses()
+
+    @pytest.mark.parametrize(
+        "code,status", [("AccessDenied", 403), ("Forbidden", 403), ("403", 403)]
+    )
+    def test_an_access_denied_signed_read_is_retried_unsigned(
+        self, monkeypatch, code, status
+    ):
+        s3, _ = _stubbed_s3("us-east-1", error_code=code, status=status)
+        calls = self._unsigned(monkeypatch, b"public")
+        assert tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3) == b"public"
+        assert calls == [
+            (
+                "us-east-1",
+                "public-bucket",
+                "artifacts/0.6.16/terraform/idp-terraform-0.6.16.zip",
+            )
+        ]
+
+    def test_both_reads_failing_names_both_attempts(self, monkeypatch):
+        from botocore.exceptions import ClientError
+
+        s3, _ = _stubbed_s3("us-east-1", error_code="AccessDenied", status=403)
+        unsigned_error = ClientError(
+            {
+                "Error": {"Code": "AccessDenied", "Message": "Access Denied"},
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            },
+            "GetObject",
+        )
+        self._unsigned(monkeypatch, unsigned_error)
+        with pytest.raises(IDPConfigurationError) as info:
+            tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3)
+        message = str(info.value)
+        assert "signed S3 read" in message and "unsigned read" in message
+        assert "neither readable by your identity nor public" in message
+        assert PUBLIC_URL in message
+        assert info.value.__cause__ is unsigned_error
+
+    @pytest.mark.parametrize(
+        "code,status", [("NoSuchKey", 404), ("InternalError", 500)]
+    )
+    def test_any_other_error_is_raised_as_is_with_no_retry(
+        self, monkeypatch, code, status
+    ):
+        from botocore.exceptions import ClientError
+
+        s3, _ = _stubbed_s3("us-east-1", error_code=code, status=status)
+        calls = self._unsigned(monkeypatch, b"public")
+        with pytest.raises(ClientError) as info:
+            tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3)
+        assert info.value.response["Error"]["Code"] == code
+        assert calls == []
+
+    def test_the_sha256_is_checked_on_the_unsigned_bytes(self, monkeypatch):
+        s3, _ = _stubbed_s3("us-east-1", error_code="AccessDenied", status=403)
+        self._unsigned(monkeypatch, b"tampered")
+        expected = hashlib.sha256(b"genuine").hexdigest()
+        with pytest.raises(IDPConfigurationError, match="sha256"):
+            tf.load_module_zip(PUBLIC_URL, expected, s3_factory=lambda r: s3)
+
+    def test_the_unsigned_bytes_pass_a_matching_sha256(self, monkeypatch):
+        s3, _ = _stubbed_s3("us-east-1", error_code="AccessDenied", status=403)
+        self._unsigned(monkeypatch, b"genuine")
+        expected = hashlib.sha256(b"genuine").hexdigest()
+        data = tf.load_module_zip(PUBLIC_URL, expected, s3_factory=lambda r: s3)
+        assert data == b"genuine"
+
+    def test_the_unsigned_read_sends_no_signature(self, monkeypatch):
+        import boto3
+        from botocore import UNSIGNED
+
+        seen = {}
+        client = MagicMock()
+        client.get_object.return_value = {"Body": io.BytesIO(b"public")}
+
+        def fake_client(service, region_name=None, config=None):
+            seen.update(service=service, region=region_name, config=config)
+            return client
+
+        monkeypatch.setattr(boto3, "client", fake_client)
+        assert tf.unsigned_s3_read("eu-west-1", "b", "k/m.zip") == b"public"
+        assert seen["service"] == "s3" and seen["region"] == "eu-west-1"
+        assert seen["config"].signature_version is UNSIGNED
+        client.get_object.assert_called_once_with(Bucket="b", Key="k/m.zip")
+
+
+class TestLocalModuleSource:
+    """``terraform init`` reads the module the deploy checked, not a download."""
+
+    def _deploy(self, monkeypatch, tmp_path, data, module_url=MODULE_URL):
+        fetched = []
+
+        def fetch(url, s3_factory=None):
+            fetched.append(url)
+            return data
+
+        monkeypatch.setattr(tf, "fetch_url", fetch)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        calls = _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=module_url,
+            terraform_dir=str(tmp_path),
+        )
+        return fetched
+
+    def test_main_tf_sources_the_extracted_module_and_names_its_url(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        data = _module_zip()
+        fetched = self._deploy(monkeypatch, tmp_path, data)
+        main_tf = (tmp_path / "main.tf").read_text()
+        assert re.search(rf'source +=? *"{re.escape(tf.LOCAL_MODULE_SOURCE)}"', main_tf)
+        assert "s3::" not in main_tf
+        assert MODULE_URL in main_tf
+        # The zip is read once; Terraform has nothing to download.
+        assert fetched == [MODULE_URL]
+        installed = tmp_path / tf.LOCAL_MODULE_DIR
+        assert (installed / "main.tf").read_text() == "# module\n"
+        assert json.loads((installed / tf.MANIFEST_NAME).read_text()) == MANIFEST
+
+    def test_a_redeploy_replaces_the_extracted_module_whole(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(monkeypatch, tmp_path, _module_zip())
+        stale = tmp_path / tf.LOCAL_MODULE_DIR / "dropped.tf"
+        stale.write_text("# gone in the new module\n")
+        self._deploy(monkeypatch, tmp_path, _module_zip())
+        assert not stale.exists()
+        assert not (tmp_path / f"{tf.LOCAL_MODULE_DIR}.partial").exists()
+
+    def test_the_installed_module_is_what_read_manifest_from_dir_finds(self, tmp_path):
+        tf.install_module(tmp_path, _module_zip())
+        modules = tmp_path / ".terraform" / "modules"
+        modules.mkdir(parents=True)
+        # The modules.json shape terraform init writes for a local source,
+        # measured with Terraform 1.17.1 and OpenTofu 1.13.9.
+        (modules / "modules.json").write_text(
+            json.dumps(
+                {
+                    "Modules": [
+                        {"Key": "", "Source": "", "Dir": "."},
+                        {
+                            "Key": "idp",
+                            "Source": tf.LOCAL_MODULE_SOURCE,
+                            "Dir": tf.LOCAL_MODULE_DIR,
+                        },
+                    ]
+                }
+            )
+        )
+        assert tf.read_manifest_from_dir(tmp_path) == MANIFEST
+
+    def test_an_entry_outside_the_module_directory_is_refused(self, tmp_path):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("../escape.tf", "# no\n")
+        with pytest.raises(IDPConfigurationError, match="outside the module"):
+            tf.install_module(tmp_path, buf.getvalue())
+        assert not (tmp_path.parent / "escape.tf").exists()
+        assert not (tmp_path / tf.LOCAL_MODULE_DIR).exists()
+
+    def test_render_main_tf_without_a_module_source_keeps_the_s3_getter(self):
+        text = tf.render_main_tf(REGION, MODULE_URL, {}, {})
+        source = re.escape(tf.terraform_module_source(MODULE_URL))
+        assert re.search(rf'source += "{source}"', text)
 
 
 def test_a_retained_buckets_settings_are_reported_with_the_bucket_not_as_other():

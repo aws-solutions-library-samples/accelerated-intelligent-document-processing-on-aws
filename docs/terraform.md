@@ -81,7 +81,8 @@ You need the following before you deploy:
   model your own configuration names.
 - Read access to the S3 bucket the module was published to. The module refers to the
   Lambda code and other artifacts that the CloudFormation publish uploaded beside it,
-  exactly as the CloudFormation template does.
+  exactly as the CloudFormation template does. The published release buckets are
+  public, so an anonymous read is enough for them.
 - For the `idp-cli` route, `idp-cli` installed from a checkout of this repository, as
   described in [IDP CLI](./idp-cli.md#installation).
 
@@ -184,8 +185,12 @@ an object that is publicly readable. For a module you published to a private buc
 prefix the URL with `s3::` and use the dash form of the S3 host
 (`s3::https://s3-<region>.amazonaws.com/<bucket>/<key>`), which makes Terraform fetch
 it with your AWS credentials. Terraform's S3 getter reads the dotted form
-(`s3.<region>.amazonaws.com`) as a bucket named `s3`; `idp-cli deploy --terraform`
-writes the dash form for you.
+(`s3.<region>.amazonaws.com`) as a bucket named `s3`. The `s3::` getter signs every
+request, so for an object in another account's public bucket it needs your own
+identity policy to allow `s3:GetObject` on it; use the plain HTTPS URL for a public
+module. `idp-cli deploy --terraform` needs neither: it downloads the module itself
+and points Terraform at the extracted copy (see
+[With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
 ### Verifying the archive
 
@@ -662,8 +667,21 @@ The command writes a directory, `./idp-terraform/<stack-name>` by default, conta
 a `main.tf` with the `aws` and `awscc` providers configured for the Region and a
 `module "idp"` block, plus a `terraform.tfvars` holding your settings and an
 `idp-cli-parameters.json` recording them by CloudFormation parameter name. Both files
-can hold sensitive values and are created readable by their owner only. It then runs,
-in that directory:
+can hold sensitive values and are created readable by their owner only.
+
+The module zip is downloaded once, by `idp-cli`, and extracted into `.idp-module/` in
+that directory, which `main.tf` names as the module's `source`. Terraform reads a
+local module in place, so `terraform init` downloads nothing, needs no access to the
+module's bucket, and runs exactly the bytes `idp-cli` checked against the pointer's or
+the versions index's `sha256`. An S3 module URL is read with your AWS credentials
+first, so a module in a private bucket works; if S3 refuses that read (`AccessDenied`
+or 403), the same object is read again unsigned, so a public module works even when
+your identity policy grants no `s3:GetObject` on another account's bucket. If both
+reads fail, the error names both. A redeploy replaces `.idp-module/` whole. A
+directory an earlier `idp-cli` initialised from an `s3::` source switches to the local
+copy on its next deploy, and `terraform init` makes that switch without `-upgrade`.
+
+It then runs, in that directory:
 
 1. `terraform init`, with `-upgrade` only when the module source differs from the one
    the directory was last initialised with. Otherwise the providers stay at the

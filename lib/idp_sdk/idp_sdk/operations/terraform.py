@@ -238,7 +238,8 @@ class GenaiIdpTerraformMigration:
                     "no Terraform module URL: pass module_url or pointer_url"
                 )
             module_url, sha = tf.resolve_pointer(json.loads(tf.fetch_url(pointer_url)))
-        manifest = tf.load_module_manifest(module_url, sha)
+        module_zip = tf.load_module_zip(module_url, sha)
+        manifest = tf.manifest_from_zip(module_zip)
 
         def write_config(values: Dict[str, str]) -> None:
             tf.write_root_config(
@@ -250,11 +251,13 @@ class GenaiIdpTerraformMigration:
                 parameters=values,
                 manifest=manifest,
                 assume_role_arn=assume_role_arn,
+                module_source=tf.LOCAL_MODULE_SOURCE,
             )
 
         # init needs a configuration; the parameters the old state requires are
         # known only once the module is installed, so the config is written twice.
         write_config(dict(parameters or {}))
+        tf.install_module(directory, module_zip)
         runner.init(upgrade=tf.needs_upgrade(directory, module_url))
         tf.record_module_source(directory, module_url)
         module = tm.ModuleSource.read(tm.module_dir_from_root(directory))
