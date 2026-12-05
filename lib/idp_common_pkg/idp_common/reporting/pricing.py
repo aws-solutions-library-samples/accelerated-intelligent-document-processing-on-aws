@@ -30,7 +30,10 @@ from idp_common.metering_units import (
 
 logger = logging.getLogger(__name__)
 
-PricingMap = Dict[str, Dict[str, float]]
+#: ``{pricing key: {unit: price}}``. A price of ``None`` records a unit the entry
+#: lists with a price that cannot be read: it is unpriced, whatever else is true
+#: of the unit, and is kept apart from a unit the entry does not list at all.
+PricingMap = Dict[str, Dict[str, Optional[float]]]
 
 
 def build_pricing_map(pricing_entries: Optional[Iterable[Any]]) -> PricingMap:
@@ -44,6 +47,12 @@ def build_pricing_map(pricing_entries: Optional[Iterable[Any]]) -> PricingMap:
     the suffix walk go on to a shorter key and price the unit from a different
     entry, while the web UI's cost panel (``toPricingLookup``) keeps the entry and
     shows the unit unpriced.
+
+    A unit whose price is invalid is recorded too, as ``None``, rather than left
+    out. Left out, it read as a unit the entry does not list, and that case is
+    $0.00 whenever the unit is declared non-chargeable or its count is zero — so a
+    price the user wrote and the readers could not value was reported as a
+    measured $0.00. Recorded, it is unpriced in every case.
     """
     pricing_map: PricingMap = {}
     try:
@@ -64,8 +73,11 @@ def build_pricing_map(pricing_entries: Optional[Iterable[Any]]) -> PricingMap:
                     price = read_price(unit_info.price)
                     if price is None:
                         logger.warning(
-                            f"Invalid price value for {service_name}/{unit_name}: {unit_info.price!r}. Skipping entry."
+                            f"Invalid price value for {service_name}/{unit_name}: "
+                            f"{unit_info.price!r}. The unit is unpriced until the "
+                            f"price is corrected."
                         )
+                        pricing_map[service_name][unit_name] = None
                         continue
                     pricing_map[service_name][unit_name] = price
                     config_loaded_count += 1
@@ -86,7 +98,7 @@ def build_pricing_map(pricing_entries: Optional[Iterable[Any]]) -> PricingMap:
 
 
 def unit_cost(
-    pricing_map: Mapping[str, Mapping[str, float]],
+    pricing_map: Mapping[str, Mapping[str, Optional[float]]],
     service_api: str,
     unit: str,
     value: Any = 1,
@@ -132,11 +144,17 @@ def unit_cost(
     means such a caller gets the strict answer instead, so the omission shows up as
     a NULL to investigate rather than as a zero nobody sees.
 
+    A unit the matched entry lists with a price that cannot be read (``None`` in
+    the map, see :func:`build_pricing_map`) is ``None`` whatever its count and
+    whatever is declared about it: the entry claims a rate, nobody can tell what
+    it is, and $0.00 would present a configuration error as a measurement.
+
     Returns:
         The unit cost in USD; ``0.0`` when a pricing entry exists and either lists
         this unit or legitimately omits it; or ``None`` when no pricing entry exists
-        for ``service_api`` at all, or when one exists and omits a unit that is
-        neither zero nor declared free. ``None`` is an explicit "unpriced" result,
+        for ``service_api`` at all, when one exists and omits a unit that is
+        neither zero nor declared free, or when one lists the unit with a price
+        that cannot be read. ``None`` is an explicit "unpriced" result,
         not a price — a caller records it as NULL so a pricing gap stays
         distinguishable from something that is genuinely free. Never silently
         substitutes a related model's price.
@@ -148,7 +166,16 @@ def unit_cost(
         if service_costs is None:
             continue
         if unit in service_costs:
-            return service_costs[unit]
+            price = service_costs[unit]
+            if price is None:
+                logger.warning(
+                    f"UNPRICED UNIT: pricing entry '{candidate}' lists unit "
+                    f"'{unit}' with a price that cannot be read. Recording this "
+                    f"metering row (value={value}) with a NULL cost rather than "
+                    f"$0.00. Correct the '{unit}' price on the '{candidate}' "
+                    f"pricing entry."
+                )
+            return price
         # The entry exists but does not list this unit. Whether that means "not
         # chargeable" or "nobody has priced this yet" is the one question
         # classify_absent_unit answers, from a declaration sourced to AWS's
@@ -233,7 +260,7 @@ class MeteringCost:
 
 def estimate_metering_cost(
     metering: Mapping[str, Mapping[str, Any]],
-    pricing_map: Mapping[str, Mapping[str, float]],
+    pricing_map: Mapping[str, Mapping[str, Optional[float]]],
 ) -> MeteringCost:
     """Sum ``value * unit_cost`` over a document's metering rows.
 

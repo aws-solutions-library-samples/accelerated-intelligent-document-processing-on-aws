@@ -192,7 +192,10 @@ backend refuses to store one.
 A custom table saved by an earlier release can still hold such a value. It still
 loads, and the page lists the value for correction. A value whose only problem is
 surrounding spaces is still priced, because the reports and the web UI both read it.
-Any other invalid value is reported as unpriced until it is corrected.
+Any other invalid value is reported as unpriced until it is corrected, in the cost
+reports and in the document's Estimated Cost table alike. That holds even for a unit
+that would cost nothing if the table did not list it (one the solution treats as
+non-chargeable, such as Bedrock `totalTokens`) and for a row whose count is 0.
 
 The Pricing page saves the whole table, and the stack prices with the shipped
 defaults with your saved table laid over them, model by model and unit by unit:

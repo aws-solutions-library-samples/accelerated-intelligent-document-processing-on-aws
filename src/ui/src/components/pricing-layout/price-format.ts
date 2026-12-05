@@ -67,12 +67,13 @@ export const toPricingLookup = (pricing: unknown): PricingLookup | null => {
   const lookup: PricingLookup = {};
   for (const item of rows as (EntryShape | null)[]) {
     if (!item || typeof item.name !== 'string' || !item.name || !Array.isArray(item.units)) continue;
-    const units: Record<string, number> = {};
+    const units: Record<string, number | null> = {};
     for (const unit of item.units as (UnitShape | null)[]) {
       if (!unit || typeof unit.name !== 'string' || !unit.name) continue;
-      // Not valued the way the cost reports value it: left out, so it is unpriced.
-      const price = readPrice(unit.price);
-      if (price !== null) units[unit.name] = price;
+      // A price the cost reports cannot value is kept as `null`, not left out: a
+      // unit the entry does not list is free when it is declared non-chargeable
+      // or metered as 0, and a price the user wrote must not read as either.
+      units[unit.name] = readPrice(unit.price);
     }
     lookup[item.name] = units;
   }

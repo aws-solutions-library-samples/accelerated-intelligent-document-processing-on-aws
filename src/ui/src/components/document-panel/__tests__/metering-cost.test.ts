@@ -1,6 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import yaml from 'js-yaml';
 import { describe, it, expect } from 'vitest';
 
 import { toPricingLookup } from '../../pricing-layout/price-format';
@@ -278,6 +281,49 @@ describe('an entry whose every price is invalid', () => {
       ['lambda_hook/GENAIIDP-hook', null],
       // Non-vacuity: the shorter key is live.
       ['GENAIIDP-hook', 0.01],
+    ]);
+  });
+});
+
+describe('a unit listed with an invalid price', () => {
+  // The same two cases as lib/idp_common_pkg/tests/unit/reporting/
+  // test_invalid_price_is_unpriced.py (#1964). Left out of the lookup, the unit
+  // read as unlisted, and an unlisted unit is 0 when the backend declares it free
+  // or its count is 0 — so a price the user wrote and nobody could read showed
+  // as $0.00. The entry is a shipped one from config_library/pricing.yaml.
+  const shipped = (
+    yaml.load(readFileSync(resolve(__dirname, '../../../../../../config_library/pricing.yaml'), 'utf-8')) as {
+      pricing: { name: string; units: { name: string; price: string }[] }[];
+    }
+  ).pricing;
+  const entry = shipped.find((e) => e.name.startsWith('bedrock/') && e.units.length > 1);
+  if (!entry) throw new Error('no shipped bedrock entry with two units');
+  const withPrice = (unit: string, price: string) => ({
+    pricing: [{ name: entry.name, units: [...entry.units.filter((u) => u.name !== unit), { name: unit, price }] }],
+  });
+  const meteringKey = `Extraction/${entry.name}`;
+
+  it.each(['0x10', 'nan', '1_000', ''])('is unpriced on a unit the backend declares free, for %j', (invalidPrice) => {
+    // `totalTokens` is what the getPricing response declares free for a bedrock key.
+    const declared: NonChargeableUnits = { [entry.name]: ['totalTokens'] };
+    const unlisted = toPricingLookup({ pricing: [entry] }) ?? {};
+    expect(priceMetering({ [meteringKey]: { totalTokens: 5 } }, unlisted, declared).rows[0].unitPrice).toBe(0);
+
+    const lookup = toPricingLookup(withPrice('totalTokens', invalidPrice)) ?? {};
+    expect(priceMetering({ [meteringKey]: { totalTokens: 5 } }, lookup, declared).rows[0].unitPrice).toBeNull();
+  });
+
+  it.each(['0x10', 'nan', '1_000', ''])('is unpriced with a count of 0, for %j', (invalidPrice) => {
+    const unit = entry.units[0].name;
+    const unlisted = toPricingLookup({ pricing: [{ name: entry.name, units: entry.units.slice(1) }] }) ?? {};
+    expect(priceMetering({ [meteringKey]: { [unit]: 0 } }, unlisted).rows[0].unitPrice).toBe(0);
+
+    const lookup = toPricingLookup(withPrice(unit, invalidPrice)) ?? {};
+    const { rows } = priceMetering({ [meteringKey]: { [unit]: 0, [entry.units[1].name]: 10 } }, lookup);
+    expect(rows.map((r) => [r.unit, r.unitPrice])).toEqual([
+      [unit, null],
+      // Non-vacuity: the entry's other unit still prices.
+      [entry.units[1].name, Number(entry.units[1].price)],
     ]);
   });
 });

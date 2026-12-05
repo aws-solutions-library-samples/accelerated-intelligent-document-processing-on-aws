@@ -166,9 +166,11 @@ def test_an_invalid_price_is_skipped_but_its_entry_is_kept():
             )
         ]
     )
-    assert pricing_map == {"bedrock/m": {"outputTokens": 0.5}}
+    # The invalid price is recorded as None, so the unit stays listed and unpriced
+    # rather than reading as an unlisted unit a declaration or a zero could free.
+    assert pricing_map == {"bedrock/m": {"inputTokens": None, "outputTokens": 0.5}}
     only_invalid = pricing.build_pricing_map([_Entry("bedrock/x", [_Unit("u", "-1")])])
-    assert only_invalid == {"bedrock/x": {}}
+    assert only_invalid == {"bedrock/x": {"u": None}}
     # The entry stays, so the unit is reported unpriced rather than priced elsewhere.
     assert pricing.unit_cost(only_invalid, "bedrock/x", "u", 3) is None
 
