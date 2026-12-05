@@ -15179,6 +15179,18 @@
     "defaultMessage": "Deleted {deleted} of {total, plural, one {# test set} other {# test sets}}. {reason}",
     "description": "Error shown on the Test Sets page when a delete of several test sets removed some and not others. {reason} is the server’s message naming each test set that was refused (busy) or failed, and why."
   },
+  "testStudio.testSets.generation.generating": {
+    "defaultMessage": "Generating…",
+    "description": "Status of a test set row on the Test Sets page while synthetic documents are being generated for it and the generator has not yet reported its progress."
+  },
+  "testStudio.testSets.generation.started": {
+    "defaultMessage": "Synthetic data generation started for \"{label}\". The test set is listed with its progress until generation completes.",
+    "description": "Success message on the Test Sets page after a synthetic-document generation job is submitted. {label} is the test set name or generation label the user chose. The set is listed straight away with a Generating status."
+  },
+  "testStudio.testSets.generation.starting": {
+    "defaultMessage": "Starting generation",
+    "description": "Status of a test set row on the Test Sets page in the moment after a synthetic-document generation job is submitted, before the generator reports its progress."
+  },
   "topNavigation.feedback.ariaLabel": {
     "defaultMessage": "Feedback and issue reporting",
     "description": "Screen-reader label of the feedback menu button in the top navigation."

@@ -15179,6 +15179,18 @@
     "message": "Suppression de {deleted} sur {total, plural, one {# jeu de tests} other {# jeux de tests}}. {reason}",
     "sourceHash": "29b94ac1d12a0d5d"
   },
+  "testStudio.testSets.generation.generating": {
+    "message": "Génération en cours…",
+    "sourceHash": "d20a4476a0a85978"
+  },
+  "testStudio.testSets.generation.started": {
+    "message": "La génération de données synthétiques a commencé pour « {label} ». Le jeu de tests figure dans la liste avec sa progression jusqu’à la fin de la génération.",
+    "sourceHash": "17a828c2e2877cc3"
+  },
+  "testStudio.testSets.generation.starting": {
+    "message": "Démarrage de la génération",
+    "sourceHash": "aedb625a1afa7c5b"
+  },
   "topNavigation.feedback.ariaLabel": {
     "message": "Commentaires et signalement des problèmes",
     "sourceHash": "2312a457a0a4bc92"
