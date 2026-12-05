@@ -58,7 +58,7 @@ deployment; two CloudWatch dashboards; AWS
 X-Ray tracing on the document-processing Lambda functions and both state machines, which
 `EnableXRayTracing` turns off in one place if you do not want it; Step Functions retry and catch
 blocks with dead-letter queues behind every SQS consumer; a customer-managed KMS key
-encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 35 TLS-only
+encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 36 TLS-only
 resource policies on buckets and queues; S3 versioning and DynamoDB point-in-time recovery;
 Cognito authentication with a REST API authorizer; concurrency admission control; and
 per-invocation token and cost metering written to a queryable ledger.
@@ -225,7 +225,7 @@ Protection verdict, before any execution starts; it is `DISABLED` by default, an
 its detection is signature, YARA and ML based with no behavioural analysis. See
 [malware-scanning.md](./malware-scanning.md).
 
-**Data protection in transit.** 35 resource policies deny requests where
+**Data protection in transit.** 36 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
 thirteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
 further queue policy in `patterns/unified/template.yaml` and two in the optional
@@ -267,7 +267,7 @@ token until the app has loaded. Those routes serve static files only; see
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-201 operations. 191 of them require Cognito group membership and 2
+231 operations. 221 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
 principals, rejecting every Cognito caller. 28 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
@@ -468,7 +468,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 381 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 382 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
@@ -482,8 +482,9 @@ ephemeral state: `ConcurrencyTable` holds a single admission counter that is rec
 from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
-optional `feature-platform/` extensions raises the total to twenty-three tables; all seven
-extension tables have point-in-time recovery enabled.
+optional stacks, the `feature-platform/` extensions and the workflows stack
+(`EnableWorkflows`), raises the total to twenty-six tables; all ten optional tables have
+point-in-time recovery enabled.
 
 ### Review checklist
 

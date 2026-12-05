@@ -431,6 +431,39 @@ FIELD_ALIASES: Dict[str, str] = {
     "listDocumentReviewResults": "getMyReviewQueues",
     # reprocessDocument (ReprocessDocumentResolverFunction)
     "getReprocessOptions": "reprocessDocument",
+    # listWorkflows (WorkflowsApiFunction, nested/workflows). The Workflow API
+    # dispatches on fieldName and repeats each operation's group check itself
+    # (idp_common.workflows.api.build_operations). Not routable when
+    # EnableWorkflows=false: the map entry is then an empty ARN (404 NotFound).
+    "getWorkflow": "listWorkflows",
+    "getWorkflowRevision": "listWorkflows",
+    "putWorkflowDraft": "listWorkflows",
+    "putRuleSetDraft": "listWorkflows",
+    "validateDraft": "listWorkflows",
+    "approveRevision": "listWorkflows",
+    "retireRevision": "listWorkflows",
+    "startCase": "listWorkflows",
+    "getCase": "listWorkflows",
+    "getCaseState": "listWorkflows",
+    "listCases": "listWorkflows",
+    "searchCases": "listWorkflows",
+    "confirmCaseVerdict": "listWorkflows",
+    "reverseCaseVerdict": "listWorkflows",
+    "evaluateDecision": "listWorkflows",
+    "getPolicy": "listWorkflows",
+    "listPolicies": "listWorkflows",
+    "getAccumulators": "listWorkflows",
+    "putPolicy": "listWorkflows",
+    "listTasks": "listWorkflows",
+    "getTask": "listWorkflows",
+    "claimTask": "listWorkflows",
+    "releaseTask": "listWorkflows",
+    "answerTask": "listWorkflows",
+    "startCalibrationRun": "listWorkflows",
+    "getCalibrationRun": "listWorkflows",
+    "listCalibrationRuns": "listWorkflows",
+    "listCalibrationCases": "listWorkflows",
+    "approveFeatureServiceRoles": "listWorkflows",
 }
 
 
@@ -551,6 +584,11 @@ def _invoke_resolver(function_arn: str, appsync_event: Dict[str, Any]) -> Any:
         # "NotFound" (that one means "operation not routable here").
         if err_type == "ResourceNotFound":
             raise ResourceNotFound(msg)
+        # Errors a resolver names for the client by class: the status is fixed per
+        # name and the name is reported as errorType, so a client can tell them
+        # apart (the Workflow API, docs/workflows-api.md).
+        if err_type in CLIENT_ERROR_TYPES:
+            raise ClientReportedError(err_type, msg)
         # Client input errors -> 400.
         if err_type in ("ValueError", "KeyError"):
             raise ValueError(msg)
@@ -569,6 +607,25 @@ def _invoke_resolver(function_arn: str, appsync_event: Dict[str, Any]) -> Any:
         )
         raise RuntimeError(msg)
     return data
+
+
+#: Resolver exception class names passed to the client as their own errorType, with the
+#: status each one means. Matched by NAME, like ResourceNotFound above, because only
+#: the class name crosses the invoke boundary.
+CLIENT_ERROR_TYPES: Dict[str, int] = {
+    "Conflict": 409,
+    "ModelRefused": 400,
+    "UnknownOperation": 404,
+}
+
+
+class ClientReportedError(Exception):
+    """A resolver error in CLIENT_ERROR_TYPES, reported with its own errorType."""
+
+    def __init__(self, error_type: str, message: str) -> None:
+        super().__init__(message)
+        self.error_type = error_type
+        self.status = CLIENT_ERROR_TYPES[error_type]
 
 
 def handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
@@ -708,6 +765,11 @@ def handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
         return _http_response(
             404,
             {"errors": [{"message": str(e), "errorType": "ResourceNotFound"}]},
+        )
+    except ClientReportedError as e:
+        logger.warning("%s for %s: %s", e.error_type, field, e)
+        return _http_response(
+            e.status, {"errors": [{"message": str(e), "errorType": e.error_type}]}
         )
     except (ValueError, KeyError) as e:
         logger.warning("Bad request for %s: %s", field, e)

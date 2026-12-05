@@ -55,10 +55,25 @@ Parameters:
     Default: arm64
     AllowedValues: [arm64, x86_64]
     Description: CPU architecture of the engine function
+  IDPCommonBaseLayerArn:
+    Type: String
+    Description: The idp_common base layer, which the Workflow API function imports
+  EnableXRayTracing:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Trace the Workflow API function and the IAM API stage with X-Ray
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
+  EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
+  # As the host REST API: access logs at DEBUG and INFO only. A REST API stage
+  # refuses an access log setting until the Region's API Gateway CloudWatch role
+  # is set, which the host's API resolver stack does under the same condition;
+  # the main stack creates that stack first (WORKFLOWSSTACK DependsOn it).
+  EnableApiAccessLogs:
+    !Or [!Equals [!Ref LogLevel, "DEBUG"], !Equals [!Ref LogLevel, "INFO"]]
 
 Resources:
   ###########################################################################
@@ -124,7 +139,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Delete
     Properties:
-      LogGroupName: !Sub "/${AWS::StackName}/codebuild/DmnEngineBuildProject"
+      LogGroupName: !Sub "/${AWS::StackName}/codebuild/EngineBuildProject"
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
 
@@ -149,9 +164,7 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource:
-                  - !GetAtt EngineBuildLogGroup.Arn
-                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EngineBuildLogGroup}:*"
+                Resource: !GetAtt EngineBuildLogGroup.Arn
               - Effect: Allow
                 Action:
                   - s3:GetObject
@@ -413,7 +426,299 @@ Resources:
       FunctionVersion: !GetAtt DmnEngineFunctionVersion.Version
       Name: live
 
+  ###########################################################################
+  # Definitions and cases (docs/workflows-design.md). Both hold customer data:
+  # encrypted with the stack's key, recoverable, and kept when the stack goes.
+  ###########################################################################
+  WorkflowsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  CasesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: wfIndexPk
+          AttributeType: S
+        - AttributeName: wfIndexSk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        # Cases of a workflow, newest first. Keys only: listCases reads each case.
+        - IndexName: WorkflowCases
+          KeySchema:
+            - AttributeName: wfIndexPk
+              KeyType: HASH
+            - AttributeName: wfIndexSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  # Policy records and their running totals (the accelerator provider).
+  PoliciesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  ###########################################################################
+  # The Workflow API function, behind the host REST API (Cognito) and the
+  # workflows IAM API below.
+  ###########################################################################
+  WorkflowsApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${StackName}/lambda/WorkflowsApiFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  WorkflowsApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Write-only, for the function's active tracing.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: WorkflowsApi
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt WorkflowsTable.Arn
+                  - !GetAtt CasesTable.Arn
+                  - !Sub "${CasesTable.Arn}/index/WorkflowCases"
+                  - !GetAtt PoliciesTable.Arn
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:Encrypt
+                  - kms:GenerateDataKey*
+                  - kms:DescribeKey
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Ref DmnEngineFunctionAlias
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowsApiFunctionLogGroup}:*"
+
+  WorkflowsApiFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_116: "Invoked synchronously by the dispatcher and API Gateway, which return errors to the caller"
+    # checkov:skip=CKV_AWS_117: "Calls DynamoDB and the DMN engine only; VPC isolation is planned with deployment hardening"
+    # checkov:skip=CKV_AWS_115: "Scales with API requests"
+    # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name and the log level"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      # Named, so the main stack can give the host dispatcher this ARN without
+      # depending on this stack; that is what lets this stack depend on the
+      # dispatcher's stack instead (see EnableApiAccessLogs).
+      FunctionName: !Sub "${StackName}-workflows-api"
+      Description: Workflow API (docs/workflows-api.md)
+      Handler: index.handler
+      Runtime: python3.12
+      CodeUri: src/workflows_api/
+      Architectures:
+        - !Ref LambdaArchitecture
+      MemorySize: 512
+      Timeout: 30
+      Role: !GetAtt WorkflowsApiFunctionRole.Arn
+      Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          CASES_TABLE: !Ref CasesTable
+          WORKFLOWS_TABLE: !Ref WorkflowsTable
+          POLICIES_TABLE: !Ref PoliciesTable
+          DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
+      LoggingConfig:
+        LogGroup: !Ref WorkflowsApiFunctionLogGroup
+
+  ###########################################################################
+  # The IAM route: a REST API that admits only SigV4-signed requests from
+  # principals in this account. Which operations a principal may run is the
+  # function's decision (its registered service roles); this API only
+  # authenticates.
+  ###########################################################################
+  WorkflowsIamApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "${StackName}-workflows-iam"
+      Description: Workflow API for services (SigV4 only)
+      EndpointConfiguration:
+        Types: [REGIONAL]
+      Policy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: execute-api:Invoke
+            Resource: execute-api:/*/POST/op/*
+
+  WorkflowsIamApiOpResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref WorkflowsIamApi
+      ParentId: !GetAtt WorkflowsIamApi.RootResourceId
+      PathPart: op
+
+  WorkflowsIamApiFieldResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref WorkflowsIamApi
+      ParentId: !Ref WorkflowsIamApiOpResource
+      PathPart: "{field}"
+
+  WorkflowsIamApiFieldMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref WorkflowsIamApi
+      ResourceId: !Ref WorkflowsIamApiFieldResource
+      HttpMethod: POST
+      AuthorizationType: AWS_IAM
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WorkflowsApiFunction.Arn}/invocations"
+
+  WorkflowsIamApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WorkflowsApiFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "apigateway.${AWS::URLSuffix}"
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WorkflowsIamApi}/*/POST/op/*"
+
+  WorkflowsIamApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: EnableApiAccessLogs
+    Properties:
+      LogGroupName: !Sub "/${StackName}/apigateway/WorkflowsIamApi"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  WorkflowsIamApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - WorkflowsIamApiFieldMethod
+    Properties:
+      RestApiId: !Ref WorkflowsIamApi
+
+  WorkflowsIamApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref WorkflowsIamApi
+      DeploymentId: !Ref WorkflowsIamApiDeployment
+      StageName: v1
+      TracingEnabled: !If [EnableXRayTracingCondition, true, false]
+      AccessLogSetting: !If
+        - EnableApiAccessLogs
+        # Caller ARN, operation and status only: never a body.
+        - DestinationArn: !GetAtt WorkflowsIamApiAccessLogGroup.Arn
+          Format: '{"requestId":"$context.requestId","caller":"$context.identity.userArn","resourcePath":"$context.resourcePath","field":"$context.path","status":"$context.status","latencyMs":"$context.responseLatency"}'
+        - !Ref AWS::NoValue
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingBurstLimit: 50
+          ThrottlingRateLimit: 25
+
 Outputs:
+  WorkflowsApiFunctionArn:
+    Description: The Workflow API function, which the host dispatcher routes the workflow operations to
+    Value: !GetAtt WorkflowsApiFunction.Arn
+  WorkflowsIamApiUrl:
+    Description: Base URL of the Workflow API's IAM route; POST {url}/op/{operation}
+    Value: !Sub "https://${WorkflowsIamApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
+  WorkflowsIamApiId:
+    Description: REST API id of the IAM route, for execute-api:Invoke grants
+    Value: !Ref WorkflowsIamApi
+  WorkflowsTableName:
+    Description: Workflow definitions and rule sets
+    Value: !Ref WorkflowsTable
+  CasesTableName:
+    Description: Case store
+    Value: !Ref CasesTable
+  PoliciesTableName:
+    Description: Policy records and accumulators
+    Value: !Ref PoliciesTable
   DmnEngineFunctionArn:
     Description: ARN of the DMN engine's live alias; invoke this, not the function
     Value: !Ref DmnEngineFunctionAlias

@@ -3367,6 +3367,7 @@ STDERR:
             # separately (WORKFLOWS_DMN_ENGINE_INPUTS_DEP), as multi-doc's image is.
             "nested/workflows": [
                 "nested/workflows/src/engine_build",
+                "nested/workflows/src/workflows_api",
                 "nested/workflows/template.yaml",
             ],
             # Unified pattern (combines BDA + Pipeline)

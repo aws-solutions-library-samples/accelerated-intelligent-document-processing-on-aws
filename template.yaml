@@ -3914,6 +3914,15 @@ Resources:
           - IsFeaturePlatformEnabled
           - !GetAtt FeaturePlatformStack.Outputs.UnsubscribeFeatureFunctionArn
           - ""
+        # Workflow API Lambda (EnableWorkflows). Empty when workflows are off,
+        # which leaves the workflow operations unroutable (404 NotFound). Built
+        # from the function's fixed name rather than WORKFLOWSSTACK's output, so
+        # this stack does not depend on WORKFLOWSSTACK: WORKFLOWSSTACK depends on
+        # this one, which sets the Region's API Gateway logging role first.
+        WorkflowsApiFunctionArn: !If
+          - IsWorkflowsEnabled
+          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflows-api"
+          - ""
 
   ##########################################################################
   # === Feature Platform (optional) — BEGIN ===============================
@@ -16722,6 +16731,7 @@ Resources:
     Condition: IsWorkflowsEnabled
     DependsOn:
       - IsStacknameLengthOK
+      - APIRESOLVERSTACK
     Properties:
       TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
       Parameters:
@@ -16735,6 +16745,8 @@ Resources:
         DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
         DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
         LambdaArchitecture: !Ref LambdaArchitecture
+        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
+        EnableXRayTracing: !Ref EnableXRayTracing
 
   # --- Step Functions State Machine ---
 

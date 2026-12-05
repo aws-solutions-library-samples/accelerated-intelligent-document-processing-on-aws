@@ -1,0 +1,160 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Workflow API Lambda: one function behind both routes (docs/workflows-api.md).
+
+* **Cognito route.** The host dispatcher authenticates the user, applies its group
+  floor, and invokes this function with a resolver-shaped event (``arguments``,
+  ``identity.claims``, ``info.fieldName``). Errors are raised as exceptions whose class
+  NAME the dispatcher maps to a status: ``PermissionError`` 403, ``ResourceNotFound``
+  404, ``ValueError`` 400, and ``Conflict``/``ModelRefused``/``UnknownOperation``.
+* **IAM route.** The workflows stack's REST API authenticates the caller with SigV4 and
+  sends an API Gateway proxy event; the caller is ``requestContext.identity.userArn``.
+  Errors are returned as HTTP responses with the same ``errorType`` values.
+
+An event with neither identity is refused: a direct invoke is not a route.
+
+Nothing here logs arguments, identifiers or results: only the operation name, the
+caller kind and the outcome.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any
+
+import boto3
+
+from idp_common.workflows import api as wf_api
+from idp_common.workflows.cases import CaseStore
+from idp_common.workflows.definitions import DefinitionStore
+from idp_common.workflows.policies import PolicyStore
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+_resource = boto3.resource("dynamodb")
+_API = wf_api.Api(
+    cases=CaseStore(_resource.Table(os.environ["CASES_TABLE"])),
+    definitions=DefinitionStore(_resource.Table(os.environ["WORKFLOWS_TABLE"])),
+    policies=PolicyStore(_resource.Table(os.environ["POLICIES_TABLE"])),
+)
+
+
+def _kie_evaluate(models, context, decisions=None):
+    from idp_common.decision_tables.kie import KieEngine
+
+    return KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"]).evaluate_model(
+        models, context, decisions=decisions
+    )
+
+
+if os.environ.get("DMN_ENGINE_FUNCTION"):
+    _API.evaluate = _kie_evaluate
+
+
+def _service_roles(role_key: str) -> frozenset[str]:
+    """Service roles registered for an IAM role. Registration ships in a later slice;
+    until then no role has any, so the IAM route admits nobody (fail closed)."""
+    return frozenset()
+
+
+# Exceptions named for the dispatcher's mapping (only the class name crosses the invoke).
+class ResourceNotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+class ModelRefused(Exception):
+    pass
+
+
+class UnknownOperation(Exception):
+    pass
+
+
+_RAISE_AS = {
+    "Unauthorized": PermissionError,
+    "BadRequest": ValueError,
+    "ResourceNotFound": ResourceNotFound,
+    "Conflict": Conflict,
+    "ModelRefused": ModelRefused,
+    "UnknownOperation": UnknownOperation,
+}
+
+
+def _input_of(arguments: Any) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise wf_api.BadRequest("arguments must be an object")
+    value = arguments.get("input", {})
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError as error:
+            raise wf_api.BadRequest("input is not valid JSON") from error
+    if not isinstance(value, dict):
+        raise wf_api.BadRequest("input must be an object")
+    return value
+
+
+def _run(principal: wf_api.Principal, field: str, arguments: Any) -> Any:
+    try:
+        return _API.call(principal, field, _input_of(arguments))
+    except wf_api.WorkflowApiError:
+        raise
+    except Exception as error:  # noqa: BLE001 - store errors become API errors, others re-raise
+        raise wf_api.map_store_error(error) from error
+
+
+def _http(status: int, body: Any) -> dict[str, Any]:
+    return {
+        "statusCode": status,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(body, default=str),
+    }
+
+
+def handler(event: dict[str, Any], context: Any = None) -> Any:
+    request_context = event.get("requestContext") or {}
+    caller_arn = (request_context.get("identity") or {}).get("userArn")
+    if caller_arn and "httpMethod" in event:
+        field = (event.get("pathParameters") or {}).get("field", "")
+        try:
+            body = json.loads(event.get("body") or "{}")
+            principal = wf_api.principal_from_iam(caller_arn, _service_roles)
+            result = _run(
+                principal,
+                field,
+                body.get("arguments") if isinstance(body, dict) else None,
+            )
+        except ValueError as error:
+            if not isinstance(error, wf_api.WorkflowApiError):
+                error = wf_api.BadRequest("the body is not valid JSON")
+            logger.warning("workflows %s (service): %s", field, error.error_type)
+            return _http(error.status, wf_api.error_body(error))
+        except wf_api.WorkflowApiError as error:
+            logger.warning("workflows %s (service): %s", field, error.error_type)
+            return _http(error.status, wf_api.error_body(error))
+        logger.info("workflows %s (service): ok", field)
+        return _http(200, result)
+
+    claims = (event.get("identity") or {}).get("claims")
+    field = (event.get("info") or {}).get("fieldName", "")
+    if not claims:
+        logger.warning("workflows %s: refused an event with no identity", field)
+        raise PermissionError(
+            "Unauthorized: the Workflow API is reached through its routes only"
+        )
+    try:
+        principal = wf_api.principal_from_claims(claims)
+        result = _run(principal, field, event.get("arguments"))
+    except wf_api.WorkflowApiError as error:
+        logger.warning("workflows %s (user): %s", field, error.error_type)
+        raise _RAISE_AS.get(error.error_type, RuntimeError)(str(error)) from None
+    logger.info("workflows %s (user): ok", field)
+    return json.loads(json.dumps(result, default=str))

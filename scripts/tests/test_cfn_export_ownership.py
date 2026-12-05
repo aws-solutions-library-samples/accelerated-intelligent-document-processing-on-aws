@@ -105,6 +105,8 @@ EXPECTED_HOST_SOURCES = {
     "nested/api-resolvers/template.yaml",
     "nested/bedrockkb/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
+    # Created only when EnableWorkflows is true; discovered either way.
+    "nested/workflows/template.yaml",
     NESTED_PLATFORM_TEMPLATE,
 }
 

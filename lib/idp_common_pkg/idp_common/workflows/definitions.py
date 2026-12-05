@@ -1,0 +1,372 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The definition store: workflows and rule sets, each with numbered revisions.
+
+``WorkflowsTable`` holds, per workflow (``WF#<id>``) and per rule set (``RS#<id>``):
+
+* ``META``: name, description, the live (approved) revision and the open draft, if any;
+* ``REV#<n:08d>``: one revision. A draft is replaced in place until it is approved;
+  an approved or retired revision is never changed again.
+
+Every write validates the document with ``models.parse_definition`` or
+``models.parse_rule_set`` first. A draft with problems is still stored, with its
+problems, so an author can save work in progress; approval refuses it until it has none.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Any, Optional
+
+from pydantic import ValidationError
+
+from .cases import now_iso
+from .models import (
+    ID_PATTERN,
+    RuleSet,
+    WorkflowDefinition,
+    WorkflowFormatError,
+    validate_definition,
+    validate_rule_set,
+)
+
+KINDS = {"workflow": "WF", "ruleSet": "RS"}
+MAX_DOCUMENT_CHARS = 350 * 1024
+SOURCES = ("manual", "designer", "import")
+
+
+class DefinitionError(ValueError):
+    """A request the definition store cannot carry out as given."""
+
+
+class DefinitionNotFound(LookupError):
+    pass
+
+
+class DefinitionConflict(RuntimeError):
+    """A concurrent change, or a revision that is not in the state the request needs."""
+
+
+def rev_sk(revision: int) -> str:
+    return f"REV#{revision:08d}"
+
+
+def problems_of(
+    kind: str, document: Mapping[str, Any]
+) -> tuple[Optional[str], list[str]]:
+    """(id, problems) for a document of ``kind``. The id is None when it cannot be read."""
+    model = WorkflowDefinition if kind == "workflow" else RuleSet
+    try:
+        parsed = model.model_validate(document)
+    except ValidationError as error:
+        problems = [
+            f"{'/'.join(str(p) for p in item['loc']) or '(document)'}: {item['msg']}"
+            for item in error.errors()
+        ]
+        raw_id = document.get("id") if isinstance(document, Mapping) else None
+        import re
+
+        ok_id = (
+            raw_id if isinstance(raw_id, str) and re.match(ID_PATTERN, raw_id) else None
+        )
+        return ok_id, problems
+    if kind == "workflow":
+        return parsed.id, validate_definition(parsed)  # type: ignore[arg-type]
+    return parsed.id, validate_rule_set(parsed)  # type: ignore[arg-type]
+
+
+def flatten_steps(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The steps of a definition as one list for a flow diagram.
+
+    ``next`` holds every step a step can transfer to (its successor in the list when it
+    names none), ``cases`` a switch's branches, and fork branches are listed after their
+    fork with ``parent`` set.
+    """
+    out: list[dict[str, Any]] = []
+
+    def walk(
+        steps: list[Mapping[str, Any]], parent: str = "", branch: str = ""
+    ) -> None:
+        for index, step in enumerate(steps):
+            successor = steps[index + 1]["id"] if index + 1 < len(steps) else ""
+            nexts = []
+            if step.get("type") not in ("verdict", "switch"):
+                nexts.append(step.get("next") or successor)
+            for field in ("onError", "onTimeout", "onRefer", "onNotFound"):
+                if step.get(field):
+                    nexts.append(step[field])
+            cases = [
+                {"name": c["name"], "then": c["then"]} for c in step.get("cases") or []
+            ]
+            if step.get("type") == "switch":
+                nexts.extend(c["then"] for c in cases)
+                if step.get("default"):
+                    nexts.append(step["default"])
+            out.append(
+                {
+                    "id": step["id"],
+                    "kind": step.get("type", ""),
+                    "title": step.get("title") or step["id"],
+                    "next": [n for n in dict.fromkeys(nexts) if n],
+                    "cases": cases,
+                    "default": step.get("default", ""),
+                    "cite": list(step.get("cite") or []),
+                    "parent": parent,
+                    "branch": branch,
+                }
+            )
+            for fork_branch in step.get("branches") or []:
+                walk(
+                    fork_branch.get("steps") or [],
+                    step["id"],
+                    fork_branch.get("name", ""),
+                )
+
+    walk(list(definition.get("steps") or []))
+    return out
+
+
+class DefinitionStore:
+    def __init__(self, table: Any) -> None:
+        self.table = table
+
+    def _meta(self, kind: str, item_id: str) -> Optional[dict[str, Any]]:
+        return self.table.get_item(
+            Key={"PK": f"{KINDS[kind]}#{item_id}", "SK": "META"}
+        ).get("Item")
+
+    def put_draft(
+        self,
+        kind: str,
+        document: Mapping[str, Any],
+        *,
+        author: Mapping[str, str],
+        source: str = "manual",
+        report: Optional[Mapping[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Store ``document`` as the open draft of its workflow or rule set."""
+        if kind not in KINDS:
+            raise DefinitionError(f"unknown kind {kind!r}")
+        if source not in SOURCES:
+            raise DefinitionError(f"source must be one of {', '.join(SOURCES)}")
+        if not isinstance(document, Mapping):
+            raise DefinitionError(f"the {kind} must be a JSON object")
+        text = json.dumps(document, separators=(",", ":"), ensure_ascii=False)
+        report_text = json.dumps(
+            report or {}, separators=(",", ":"), ensure_ascii=False
+        )
+        if len(text) + len(report_text) > MAX_DOCUMENT_CHARS:
+            raise DefinitionError(
+                f"the {kind} and its report exceed {MAX_DOCUMENT_CHARS} characters"
+            )
+        item_id, problems = problems_of(kind, document)
+        if item_id is None:
+            raise DefinitionError(
+                f"the {kind} has no usable id: " + "; ".join(problems[:5])
+            )
+        pk = f"{KINDS[kind]}#{item_id}"
+        now = now_iso()
+        meta = self._meta(kind, item_id)
+        if meta and meta.get("draftRevision"):
+            revision = int(meta["draftRevision"])
+        else:
+            revision = int((meta or {}).get("lastRevision") or 0) + 1
+        from botocore.exceptions import ClientError
+
+        try:
+            self.table.update_item(
+                Key={"PK": pk, "SK": "META"},
+                UpdateExpression=(
+                    "SET #id = :id, #kind = :kind, draftRevision = :rev, lastRevision = :rev, "
+                    "updatedAt = :now, #name = :name, description = :desc, "
+                    "createdAt = if_not_exists(createdAt, :now)"
+                ),
+                ConditionExpression=(
+                    "attribute_not_exists(PK) OR attribute_not_exists(draftRevision) "
+                    "OR draftRevision = :rev"
+                ),
+                ExpressionAttributeNames={
+                    "#id": "id",
+                    "#kind": "kind",
+                    "#name": "name",
+                },
+                ExpressionAttributeValues={
+                    ":id": item_id,
+                    ":kind": kind,
+                    ":rev": revision,
+                    ":now": now,
+                    ":name": str(
+                        document.get("name") or document.get("policyForm") or item_id
+                    ),
+                    ":desc": str(document.get("description") or ""),
+                },
+            )
+        except ClientError as error:
+            if (
+                error.response.get("Error", {}).get("Code")
+                == "ConditionalCheckFailedException"
+            ):
+                raise DefinitionConflict(
+                    f"the draft of {item_id!r} changed concurrently"
+                ) from error
+            raise
+        item = {
+            "PK": pk,
+            "SK": rev_sk(revision),
+            "id": item_id,
+            "kind": kind,
+            "revision": revision,
+            "status": "draft",
+            "source": source,
+            "author": dict(author),
+            "document": text,
+            "report": report_text,
+            "problems": problems,
+            "updatedAt": now,
+            "parentRevision": int((meta or {}).get("liveRevision") or 0),
+        }
+        try:
+            self.table.put_item(
+                Item=item,
+                ConditionExpression="attribute_not_exists(PK) OR #s = :draft",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":draft": "draft"},
+            )
+        except ClientError as error:
+            if (
+                error.response.get("Error", {}).get("Code")
+                == "ConditionalCheckFailedException"
+            ):
+                raise DefinitionConflict(
+                    f"revision {revision} of {item_id!r} is no longer a draft"
+                ) from error
+            raise
+        return self._revision_out(item)
+
+    def get(self, kind: str, item_id: str) -> dict[str, Any]:
+        meta = self._meta(kind, item_id)
+        if not meta:
+            raise DefinitionNotFound(f"{kind} {item_id!r}")
+        from boto3.dynamodb.conditions import Key
+
+        page = self.table.query(
+            KeyConditionExpression=Key("PK").eq(f"{KINDS[kind]}#{item_id}")
+            & Key("SK").begins_with("REV#"),
+            ProjectionExpression="revision, #s, #src, updatedAt, author",
+            ExpressionAttributeNames={"#s": "status", "#src": "source"},
+        )
+        return {
+            "id": item_id,
+            "kind": kind,
+            "name": meta.get("name", item_id),
+            "description": meta.get("description", ""),
+            "liveRevision": int(meta.get("liveRevision") or 0) or None,
+            "draftRevision": int(meta.get("draftRevision") or 0) or None,
+            "updatedAt": meta.get("updatedAt", ""),
+            "revisions": [
+                {
+                    "revision": int(r["revision"]),
+                    "status": r["status"],
+                    "source": r.get("source", ""),
+                    "updatedAt": r.get("updatedAt", ""),
+                }
+                for r in page.get("Items", [])
+            ],
+        }
+
+    def get_revision(
+        self, kind: str, item_id: str, revision: Optional[int] = None
+    ) -> dict[str, Any]:
+        if revision is None:
+            meta = self._meta(kind, item_id) or {}
+            revision = int(meta.get("liveRevision") or meta.get("draftRevision") or 0)
+        item = (
+            self.table.get_item(
+                Key={"PK": f"{KINDS[kind]}#{item_id}", "SK": rev_sk(int(revision))}
+            ).get("Item")
+            if revision
+            else None
+        )
+        if not item:
+            raise DefinitionNotFound(f"{kind} {item_id!r} revision {revision}")
+        return self._revision_out(item, with_document=True)
+
+    def list(self, kind: str) -> list[dict[str, Any]]:
+        from boto3.dynamodb.conditions import Attr
+
+        items: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "FilterExpression": Attr("SK").eq("META") & Attr("kind").eq(kind)
+        }
+        while True:
+            page = self.table.scan(**kwargs)
+            items.extend(page.get("Items", []))
+            if "LastEvaluatedKey" not in page:
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return sorted(
+            (
+                {
+                    "id": m["id"],
+                    "kind": kind,
+                    "name": m.get("name", m["id"]),
+                    "description": m.get("description", ""),
+                    "liveRevision": int(m.get("liveRevision") or 0) or None,
+                    "draftRevision": int(m.get("draftRevision") or 0) or None,
+                    "updatedAt": m.get("updatedAt", ""),
+                }
+                for m in items
+            ),
+            key=lambda m: m["id"],
+        )
+
+    @staticmethod
+    def _revision_out(
+        item: Mapping[str, Any], with_document: bool = True
+    ) -> dict[str, Any]:
+        document = (
+            json.loads(item["document"])
+            if with_document and item.get("document")
+            else None
+        )
+        out = {
+            "id": item["id"],
+            "kind": item["kind"],
+            "revision": int(item["revision"]),
+            "status": item["status"],
+            "source": item.get("source", ""),
+            "author": item.get("author") or {},
+            "approver": item.get("approver"),
+            "approvedAt": item.get("approvedAt"),
+            "updatedAt": item.get("updatedAt", ""),
+            "parentRevision": int(item.get("parentRevision") or 0) or None,
+            "stateMachineArn": item.get("stateMachineArn"),
+            "problems": list(item.get("problems") or []),
+            "report": json.loads(item["report"]) if item.get("report") else {},
+        }
+        if document is not None:
+            out["definition" if item["kind"] == "workflow" else "ruleSet"] = document
+            if item["kind"] == "workflow":
+                out["steps"] = flatten_steps(document)
+        return out
+
+
+def validate_document(kind: str, document: Mapping[str, Any]) -> list[str]:
+    """Problems with a document, without storing it."""
+    if kind not in KINDS:
+        raise DefinitionError(f"unknown kind {kind!r}")
+    _, problems = problems_of(kind, document)
+    return problems
+
+
+__all__ = [
+    "DefinitionConflict",
+    "DefinitionError",
+    "DefinitionNotFound",
+    "DefinitionStore",
+    "WorkflowFormatError",
+    "flatten_steps",
+    "validate_document",
+]

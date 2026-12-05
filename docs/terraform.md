@@ -1303,6 +1303,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | ReservedConcurrentExecutions=12 pins concurrency (was 1, bumped to accommodate the migration state machine's Map MaxConcurrency=8 + 3 scheduled crons + 1 headroom); the setting is present, not absent | `DataMartRollupFunction` |
 | checkov `CKV_AWS_173` | Env vars are non-sensitive (table names, ARNs) | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
 | checkov `CKV_AWS_173` | Environment holds only the log level | `WORKFLOWSSTACK/EngineBuildFunction` |
+| checkov `CKV_AWS_173` | Environment holds table names, the engine function name and the log level | `WORKFLOWSSTACK/WorkflowsApiFunction` |
 | checkov `CKV_AWS_173` | Environment variables contain non-sensitive configuration | `FinetuningDeploymentHandlerFunction`, `FinetuningJobCreatorFunction`, `FinetuningJobStatusCheckerFunction`, `FinetuningJobsResolverFunction`, `FinetuningListDocumentsFunction`, `FinetuningMergeDataFunction`, `FinetuningProcessDocumentFunction` |
 | checkov `CKV_AWS_173` | Environment variables contain non-sensitive configuration values | `APIRESOLVERSTACK/AbortTestRunsResolverFunction`, `APIRESOLVERSTACK/DeleteTestsResolverFunction`, `APIRESOLVERSTACK/TestResultsResolverFunction`, `APIRESOLVERSTACK/TestSetResolverFunction`, `MeteringHourMigrationFunction`, `TestSetZipExtractorFunction` |
 | checkov `CKV_AWS_173` | Environment variables contain non-sensitive configuration values (Cognito pool and group IDs) | `UserManagementFunction`, `UserSyncFunction` |

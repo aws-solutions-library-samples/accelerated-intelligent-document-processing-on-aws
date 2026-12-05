@@ -3297,6 +3297,42 @@ type Mutation {
   EnableFeaturePlatform=false (no resolver attached)."""
   unsubscribeFeature(featureId: String!): FeatureEntitlement
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
+  # -----------------------------------------------------------------------
+  # Workflows (optional) — mutations. Served by the Workflow API Lambda
+  # (nested/workflows) only when EnableWorkflows=true; otherwise the dispatcher
+  # answers 404 NotFound. Request and response shapes are the contract in
+  # docs/workflows-api.md: `input` is the operation's request object (a JSON
+  # object or a JSON-encoded string) and the result is the operation's response
+  # object. The groups mirror idp_common.workflows.api.build_operations, which
+  # repeats the check in the Lambda.
+  # -----------------------------------------------------------------------
+  putWorkflowDraft(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  putRuleSetDraft(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  approveRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  retireRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  startCase(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  confirmCaseVerdict(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  reverseCaseVerdict(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  putPolicy(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  claimTask(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
+  releaseTask(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
+  answerTask(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Reviewer"])
+  startCalibrationRun(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  approveFeatureServiceRoles(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
 }
 
 # Documents are partitioned by who submitted them; the views are mutually
@@ -3834,6 +3870,50 @@ type Query @aws_cognito_user_pools @aws_iam {
   """Admin-only: get a CloudFormation Console quick-create URL for installing or updating a feature.
   Returns null when EnableFeaturePlatform=false (no resolver attached)."""
   getFeatureLaunchUrl(featureId: String!, version: String): FeatureLaunchUrl @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
+  # -----------------------------------------------------------------------
+  # Workflows (optional) — queries. Served by the Workflow API Lambda
+  # (nested/workflows) only when EnableWorkflows=true; otherwise the dispatcher
+  # answers 404 NotFound. Request and response shapes are the contract in
+  # docs/workflows-api.md: `input` is the operation's request object (a JSON
+  # object or a JSON-encoded string) and the result is the operation's response
+  # object. The groups mirror idp_common.workflows.api.build_operations, which
+  # repeats the check in the Lambda.
+  # -----------------------------------------------------------------------
+  listWorkflows(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  getWorkflow(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  getWorkflowRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  validateDraft(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  getCase(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  getCaseState(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listCases(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  searchCases(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  evaluateDecision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  getPolicy(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listPolicies(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  getAccumulators(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+  listTasks(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Reviewer"])
+  getTask(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Reviewer"])
+  getCalibrationRun(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  listCalibrationRuns(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  listCalibrationCases(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 }
 
 type Subscription @aws_cognito_user_pools @aws_iam {

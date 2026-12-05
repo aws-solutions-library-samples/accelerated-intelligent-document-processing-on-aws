@@ -2,6 +2,9 @@
 title: "Workflows design"
 ---
 
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: MIT-0
+
 # Workflows design
 
 Workflows let a business process run on the IDP Accelerator as a **case**. A case runs the

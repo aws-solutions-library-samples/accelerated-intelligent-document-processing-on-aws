@@ -101,7 +101,7 @@ def poll_build(event, _context):
     if status != "SUCCEEDED":
         raise RuntimeError(
             f"the DMN engine build ended {status} (build {build_id}); the cause is in "
-            "that build's log in the stack's DmnEngineBuildProject log group"
+            "that build's log in the stack's EngineBuildProject log group"
         )
     if not jar_exists(properties["BucketName"], key):
         raise RuntimeError(f"the build {build_id} succeeded but stored no jar at {key}")

@@ -38,4 +38,10 @@ def __getattr__(name: str):
     return getattr(importlib.import_module(f"{__name__}.{module}"), name)
 
 
-__all__ = sorted(_LAZY)
+__all__ = [
+    "RuleSet",
+    "WorkflowDefinition",
+    "evaluate_decision_step",
+    "parse_definition",
+    "parse_rule_set",
+]

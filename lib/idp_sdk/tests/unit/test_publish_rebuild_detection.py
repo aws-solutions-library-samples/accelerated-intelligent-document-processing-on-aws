@@ -200,6 +200,7 @@ def _build_repo_tree(root):
         "src/lambda/start_codebuild/index.py": "def h(): pass\n",
         "nested/workflows/template.yaml": "Resources: {}\n",
         "nested/workflows/src/engine_build/index.py": "def handler(e, c): pass\n",
+        "nested/workflows/src/workflows_api/index.py": "def handler(e, c): pass\n",
         "nested/workflows/src/dmn_engine/pom.xml": "<project/>\n",
         "patterns/unified/template.yaml": "Resources: {}\n",
         "patterns/unified/src/ocr/index.py": "def handler(): pass\n",

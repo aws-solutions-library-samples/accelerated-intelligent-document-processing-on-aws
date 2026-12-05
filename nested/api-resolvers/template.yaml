@@ -388,6 +388,14 @@ Parameters:
     Type: String
     Default: ""
     Description: ARN of the unsubscribeFeature resolver (feature platform).
+  # The Workflow API Lambda (WorkflowsApiFunction in nested/workflows), passed
+  # from the main template. Empty when EnableWorkflows=false: the workflow
+  # operations are then mapped to an empty ARN, which the dispatcher treats as
+  # unroutable and answers 404 NotFound after the group floor admits the caller.
+  WorkflowsApiFunctionArn:
+    Type: String
+    Default: ""
+    Description: ARN of the Workflow API Lambda (empty when workflows are disabled).
 
 Metadata:
   cfn-lint:
@@ -441,6 +449,8 @@ Conditions:
   IsWafEnabled: !Not [!Equals [!Join [",", !Ref WAFAllowedIPv4Ranges], "0.0.0.0/0"]]
   HasMLflowLoggerFunction: !Not [!Equals [!Ref MLflowLoggerFunctionArn, ""]]
   CircuitBreakerEnabledCondition: !Equals [!Ref CircuitBreakerEnabled, "true"]
+  # True when the main stack passed a Workflow API Lambda (EnableWorkflows=true).
+  HasWorkflowsApiFunction: !Not [!Equals [!Ref WorkflowsApiFunctionArn, ""]]
   # True when this REST API should also serve the Web UI SPA via S3 proxy
   # (WebUIHosting=APIGateway).
   ServeWebUICondition: !Equals [!Ref ServeWebUI, "true"]
@@ -4463,7 +4473,8 @@ Resources:
             "checkFeatureEntitlement": "${CheckFeatureEntitlementFunctionArn}",
             "getFeatureLaunchUrl": "${GetFeatureLaunchUrlFunctionArn}",
             "subscribeFeature": "${SubscribeFeatureFunctionArn}",
-            "unsubscribeFeature": "${UnsubscribeFeatureFunctionArn}"
+            "unsubscribeFeature": "${UnsubscribeFeatureFunctionArn}",
+            "listWorkflows": "${WorkflowsApiFunctionArn}"
           }
         # CircuitBreakerResolverFunction is conditional (only created when the
         # circuit breaker is enabled). Resolve its ARN via a substitution
@@ -4563,6 +4574,16 @@ Resources:
                 - !Ref FinetuningJobsResolverFunctionArn
                 - !Ref CalculateCapacityResolverFunctionArn
                 - !Ref VersionCheckResolverFunctionArn
+        # The Workflow API Lambda, granted by its own ARN rather than relied on
+        # to match the "${StackName}-*" prefix above, and only when workflows are
+        # enabled (an empty ARN is not a valid Resource).
+        - !If
+          - HasWorkflowsApiFunction
+          - Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Ref WorkflowsApiFunctionArn
+          - !Ref AWS::NoValue
         # Read the field->ARN map from SSM at cold start.
         - Statement:
             - Effect: Allow

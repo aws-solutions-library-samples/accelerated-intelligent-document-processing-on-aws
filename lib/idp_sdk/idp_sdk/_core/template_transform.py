@@ -344,6 +344,14 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "FeaturePlatformStack",
         }
 
+        # Workflows nested stack — gated on EnableWorkflows=true. Its people reach
+        # it through the UI REST API (APIRESOLVERSTACK) and it DependsOn that
+        # stack, which headless mode removes, so it goes with it; EnableWorkflows
+        # defaults to 'false' in _remove_parameters.
+        self.workflows_resources: Set[str] = {
+            "WORKFLOWSSTACK",
+        }
+
         self.discovery_resources: Set[str] = {
             "DiscoveryBucket",
             "DiscoveryBucketPolicy",
@@ -453,6 +461,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ---- Outputs to remove ----
 
         self.outputs_to_remove: Set[str] = {
+            # The workflows stack's engine (WORKFLOWSSTACK is removed above).
+            "DmnEngineFunctionArn",
             "HITLTableName",
             "ApplicationWebURL",
             "WebUIBucketName",
@@ -558,6 +568,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             | self.kb_resources
             | self.discovery_resources
             | self.feature_platform_resources
+            | self.workflows_resources
             | self.inbox_resources
             | self.review_queue_resources
         )
@@ -762,6 +773,11 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         if "EnableFeaturePlatform" in parameters:
             parameters["EnableFeaturePlatform"]["Default"] = "false"
             logger.info("Modified EnableFeaturePlatform parameter default to 'false'")
+
+        # Workflows likewise: its nested stack is removed above.
+        if "EnableWorkflows" in parameters:
+            parameters["EnableWorkflows"]["Default"] = "false"
+            logger.info("Modified EnableWorkflows parameter default to 'false'")
 
         logger.info(
             f"Removed {len(removed)} parameters ({original_count} → {len(parameters)})"

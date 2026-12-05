@@ -2,6 +2,9 @@
 title: "Workflow API"
 ---
 
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: MIT-0
+
 # Workflow API
 
 The Workflow API is how people, the web UI, extensions and customer systems define
@@ -23,8 +26,8 @@ authenticated and which caller roles are admitted.
 
 | Route | Caller | Authentication | Status |
 |---|---|---|---|
-| `POST {ApiEndpoint}/op/{operation}` | A signed-in person: the web UI, or a feature UI through `IdpFeatureHost.generateClient` | Cognito user pool JWT (the host API's existing authorizer) | Planned (S2) |
-| `POST {WorkflowsIamApiUrl}/op/{operation}` | A service: an extension's backend, a customer system | AWS Signature Version 4 (`execute-api`), on a separate REST API with `AWS_IAM` authorization | Planned (S2) |
+| `POST {ApiEndpoint}/op/{operation}` | A signed-in person: the web UI, or a feature UI through `IdpFeatureHost.generateClient` | Cognito user pool JWT (the host API's existing authorizer) | S2 |
+| `POST {WorkflowsIamApiUrl}/op/{operation}` | A service: an extension's backend, a customer system | AWS Signature Version 4 (`execute-api`), on a separate REST API with `AWS_IAM` authorization | S2; admits no caller until service-role registration ships |
 
 The request body is the host API's existing shape on both routes:
 
@@ -40,7 +43,10 @@ error body: an HTTP status, and `{"errors": [{"errorType": "…", "message": "�
 ### Who the caller is
 
 On the Cognito route the caller is the signed-in person and their Cognito groups. The
-host's default-deny group check applies before the operation runs.
+host's default-deny group check applies before the operation runs. In this release a
+person's access is by group only: workflows and cases are not narrowed by the
+configuration-version scope (`allowedConfigVersions`) that limits document operations,
+and scoping by workflow is deferred. A Viewer does not see test cases.
 
 On the IAM route the caller is the IAM principal that signed the request. API Gateway
 reports it as `requestContext.identity.userArn`; for an assumed role this is the
@@ -49,19 +55,37 @@ operation only when its role is registered with a **service role**:
 
 | Service role | Granted operations | Typical principal |
 |---|---|---|
-| `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, the read operations, `startCalibrationRun`, `getCalibrationRun` | The Policy Workflow Designer extension's backend role |
-| `case-starter` | `startCase`, `getCase`, `getCaseState` | A customer system that submits claims |
+| `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, `evaluateDecision`, the workflow and policy reads, the calibration operations | The Policy Workflow Designer extension's backend role |
+| `policy-librarian` | `putPolicy`, `getPolicy`, `listPolicies`, `getAccumulators` | An extension's policy library |
+| `case-starter` | `startCase`, and `getCase` and `getCaseState` for the cases it started | A customer system that submits claims |
 | `verdict-confirmer` | `confirmCaseVerdict`, `reverseCaseVerdict`, `getCase` | The customer's claim system of record |
 
-The mapping from role ARN to service role is configuration of the workflows stack: the
-`WorkflowServicePrincipals` parameter, a JSON object such as
-`{"arn:aws:iam::111122223333:role/designer-backend": ["designer"]}`. No service role
-grants `approveRevision` or `retireRevision`, so a service can never approve a revision.
+No service role grants `approveRevision`, `retireRevision`, the task operations or
+`approveFeatureServiceRoles`: only a signed-in person can approve, answer or register.
+A service cannot start a test case either.
+
+A role is registered with service roles in one of two ways. Neither is an IAM policy, a
+role name pattern or a tag, because anyone who can create or tag a role could then grant
+themselves a service role:
+
+* **An extension declares them.** Its manifest lists `workflowServiceRoles`, and its
+  `registerFeature` call passes `workflowServicePrincipals`, a map from role ARN to the
+  service roles that role needs. The host accepts a role only when it is a resource of
+  the registering stack, and only roles the extension declared. The registration takes
+  effect when an Admin approves it with `approveFeatureServiceRoles`; an install from the
+  catalog is checked against the catalog entry. `unregisterFeature` removes it.
+* **An Admin registers a principal directly**, for a caller that is not an extension,
+  such as a customer system.
+
+Registration ships in a later slice. Until then no role has a service role, and the IAM
+route refuses every caller.
 
 To call the IAM route, a principal needs both of the following:
 
-* `execute-api:Invoke` on `arn:${Partition}:execute-api:${Region}:${Account}:${WorkflowsIamApiId}/*/POST/op/*`;
-* an entry in `WorkflowServicePrincipals`.
+* `execute-api:Invoke` on `arn:${Partition}:execute-api:${Region}:${Account}:${WorkflowsIamApiId}/*/POST/op/*`,
+  granted by its own identity policy. The API's resource policy admits only principals of
+  the stack's own account;
+* a registered service role for the operation.
 
 An IAM policy alone is not enough. A principal that is allowed by IAM but has no
 registered service role is refused with `Unauthorized`.
@@ -74,10 +98,13 @@ exist only when workflows are enabled:
 
 | Export | Value | Status |
 |---|---|---|
-| `WorkflowsIamApiUrl` | Base URL of the IAM route | Planned (S2) |
-| `WorkflowsIamApiId` | REST API id, for the `execute-api:Invoke` grant | Planned (S2) |
-| `WorkflowsTableName`, `CasesTableName` | The definition and case tables, for read-only use | Planned (S2) |
-| `DmnEngineFunctionArn` | The KIE DMN engine Lambda | S1 |
+| `WorkflowsIamApiUrl` | Base URL of the IAM route | Planned (S2c) |
+| `WorkflowsIamApiId` | REST API id, for the `execute-api:Invoke` grant | Planned (S2c) |
+| `WorkflowsTableName`, `CasesTableName` | The definition and case tables, for read-only use | Planned (S2c) |
+| `DmnEngineFunctionArn` | The KIE DMN engine Lambda | Planned (S2c) |
+
+Until the exports exist, the same values are outputs of the workflows nested stack and,
+for the engine, of the main stack (`DmnEngineFunctionArn`).
 
 ## Common shapes
 
@@ -101,23 +128,28 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 
 | Operation | Purpose | Cognito groups | Service roles | Status |
 |---|---|---|---|---|
-| `listWorkflows` | Workflows with their live revision and draft | Admin, Author, Viewer | `designer` | Planned (S3) |
-| `getWorkflow` | One workflow's metadata and revision list | Admin, Author, Viewer | `designer` | Planned (S3) |
-| `getWorkflowRevision` | One revision of a workflow or rule set | Admin, Author, Viewer | `designer` | Planned (S3) |
-| `putWorkflowDraft` | Create or replace the draft of a workflow | Admin, Author | `designer` | Planned (S3) |
-| `putRuleSetDraft` | Create or replace the draft of a rule set | Admin, Author | `designer` | Planned (S3) |
-| `validateDraft` | Validate a draft without storing it | Admin, Author | `designer` | Planned (S3) |
+| `listWorkflows` | Workflows with their live revision and draft | Admin, Author, Viewer | `designer` | S2 |
+| `getWorkflow` | One workflow's metadata and revision list | Admin, Author, Viewer | `designer` | S2 |
+| `getWorkflowRevision` | One revision of a workflow or rule set | Admin, Author, Viewer | `designer` | S2 |
+| `putWorkflowDraft` | Create or replace the draft of a workflow | Admin, Author | `designer` | S2 |
+| `putRuleSetDraft` | Create or replace the draft of a rule set | Admin, Author | `designer` | S2 |
+| `validateDraft` | Validate a draft without storing it | Admin, Author | `designer` | S2 |
 | `approveRevision` | Approve a draft: compile, create its state machine, make it live | Admin, workflow owner | none | Planned (S3) |
 | `retireRevision` | Stop new cases on a revision | Admin | none | Planned (S3) |
-| `startCase` | Start a case | Admin, Author | `case-starter` | Planned (S2) |
-| `getCase` | A case's summary | Admin, Author, Viewer | `case-starter`, `verdict-confirmer` | Planned (S2) |
-| `getCaseState` | A case's state at an event, by replay | Admin, Author, Viewer | `case-starter` | Planned (S2) |
-| `listCases` | Cases of a workflow, newest first | Admin, Author, Viewer | none | Planned (S2) |
-| `searchCases` | Cases by identifier | Admin, Author, Viewer | none | Planned (S2) |
+| `startCase` | Start a case | Admin, Author | `case-starter` | S2 |
+| `getCase` | A case's summary | Admin, Author, Viewer | `case-starter`, `verdict-confirmer` | S2 |
+| `getCaseState` | A case's state at an event, by replay | Admin, Author, Viewer | `case-starter` | S2 |
+| `listCases` | Cases of a workflow, newest first | Admin, Author, Viewer | none | S2 |
+| `searchCases` | Cases by identifier | Admin, Author, Viewer | none | S2 |
 | `confirmCaseVerdict` | Confirm a provisional verdict's accumulator deltas | Admin | `verdict-confirmer` | Planned (S2) |
 | `reverseCaseVerdict` | Reverse them | Admin | `verdict-confirmer` | Planned (S2) |
-| `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | Planned (S2) |
-| `startCalibrationRun`, `getCalibrationRun` | Run a calibration set against a revision | Admin, Author | `designer` | Planned (M3) |
+| `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | S2 |
+| `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | Planned (S2b) |
+| `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | Planned (S2b) |
+| `listTasks`, `getTask` | Case-level review tasks | Admin, Author, Reviewer | none | Planned (M2) |
+| `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | Planned (M2) |
+| `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns`, `listCalibrationCases` | Calibration sets and runs against a revision | Admin, Author | `designer` | Planned (M3) |
+| `approveFeatureServiceRoles` | Approve an extension's service-role registration | Admin | none | Planned (S2c) |
 | `importBpmn`, `exportBpmn`, `exportDmn` | Not API operations: the UI converts files and stores JSON through the operations above | — | — | Planned (M5) |
 
 ### `startCase`
@@ -227,8 +259,13 @@ person can call it.
 | `errorType` | HTTP | Meaning |
 |---|---|---|
 | `Unauthorized` | 403 | The caller's groups or service roles do not admit the operation |
-| `ValidationError` | 400 | `input` does not match the operation's shape, or the definition fails validation |
-| `NotFound` | 404 | The workflow, revision or case does not exist, or is outside the caller's scope |
+| `BadRequest` | 400 | `input` does not match the operation's shape, or the definition fails validation |
+| `ResourceNotFound` | 404 | The workflow, revision or case does not exist, or is outside the caller's scope |
 | `Conflict` | 409 | A concurrent change, such as approving a revision that is no longer the draft |
 | `ModelRefused` | 400 | A DMN model names code; the findings say where |
-| `UnknownOperation` | 404 | The operation is not deployed on this stack |
+| `UnknownOperation` | 404 | The operation is declared in the contract but its slice is not deployed on this stack; returned only to a caller whose groups or service roles admit it |
+| `NotFound` | 404 | Cognito route only: workflows are not enabled on this stack (`EnableWorkflows=false`) |
+
+A caller whose groups do not admit an operation gets `Unauthorized` whether or not the
+operation is deployed, so the error type cannot be used to learn which operations a
+stack has.

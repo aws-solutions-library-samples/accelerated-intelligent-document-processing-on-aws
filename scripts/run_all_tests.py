@@ -154,6 +154,7 @@ RUN_ROOTS = [
     # importable outside Lambda.
     "nested/bedrockkb/src/s3_vectors_manager",
     "nested/workflows/src/engine_build/tests",
+    "nested/workflows/src/workflows_api/tests",
     # Configuration Profile revision operations: group gate + profile-level scope.
     "nested/api-resolvers/src/lambda/configuration_resolver",
     "nested/api-resolvers/src/lambda/get_file_contents_resolver",

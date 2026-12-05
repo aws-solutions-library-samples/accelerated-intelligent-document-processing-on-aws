@@ -1,0 +1,765 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The Workflow API: who may call each operation, and what each one does.
+
+Two routes reach it, and both end here (see ``docs/workflows-api.md``):
+
+* the host REST API's ``POST /op/{field}``, Cognito-authenticated, which the host
+  dispatcher forwards as a resolver-shaped event carrying the verified claims;
+* the workflows stack's own REST API, ``AWS_IAM``-authenticated, whose proxy event
+  carries the SigV4 caller's ARN.
+
+Authorization is in two layers (D-16). The operation layer admits a person by Cognito
+group and a service by the service roles registered for its IAM role; nothing else is
+admitted, and a request with no identity at all is refused. The resource layer then
+compares the case or revision a caller names with its owner where an owner applies: a
+``case-starter`` service reads only the cases it started. People in v1 read every
+workflow and case their group admits (role scoping across workflows is deferred, A-16),
+and a Viewer does not see test cases.
+
+Every operation the contract names is declared here. One whose slice has not shipped
+answers ``UnknownOperation`` to a caller its groups admit, so a client can tell "not
+switched on yet" from "not allowed".
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from .cases import CaseError, CaseNotFound, CaseStore
+from .definitions import (
+    DefinitionConflict,
+    DefinitionError,
+    DefinitionNotFound,
+    DefinitionStore,
+    validate_document,
+)
+from .policies import AccumulatorConflict, PolicyError, PolicyNotFound, PolicyStore
+
+ADMIN, AUTHOR, VIEWER = "Admin", "Author", "Viewer"
+PEOPLE_ALL = frozenset({ADMIN, AUTHOR, VIEWER})
+PEOPLE_WRITE = frozenset({ADMIN, AUTHOR})
+SERVICE_ROLES = frozenset(
+    {"designer", "case-starter", "verdict-confirmer", "policy-librarian"}
+)
+
+
+class WorkflowApiError(Exception):
+    """An error with the ``errorType`` the API reports for it."""
+
+    error_type = "InternalError"
+    status = 500
+
+
+class Unauthorized(WorkflowApiError, PermissionError):
+    error_type, status = "Unauthorized", 403
+
+
+class BadRequest(WorkflowApiError, ValueError):
+    error_type, status = "BadRequest", 400
+
+
+class NotFound(WorkflowApiError, LookupError):
+    error_type, status = "ResourceNotFound", 404
+
+
+class Conflict(WorkflowApiError):
+    error_type, status = "Conflict", 409
+
+
+class ModelRefused(WorkflowApiError, ValueError):
+    error_type, status = "ModelRefused", 400
+
+
+class UnknownOperation(WorkflowApiError):
+    error_type, status = "UnknownOperation", 404
+
+
+@dataclass(frozen=True)
+class Principal:
+    """Who is calling. ``id`` is the Cognito sub or the IAM role ARN."""
+
+    kind: str  # "user" or "service"
+    id: str
+    groups: frozenset[str] = frozenset()
+    roles: frozenset[str] = frozenset()
+    email: str = ""
+
+    def actor(self) -> dict[str, str]:
+        return {"kind": self.kind, "id": self.id}
+
+
+@dataclass(frozen=True)
+class Operation:
+    name: str
+    groups: frozenset[str]
+    roles: frozenset[str] = frozenset()
+    handler: Optional[Callable[["Api", Principal, Mapping[str, Any]], Any]] = None
+    #: True when only a signed-in person may call it, whatever service roles exist.
+    people_only: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Identity
+# ---------------------------------------------------------------------------
+
+_ASSUMED_ROLE = re.compile(
+    r"^arn:(aws[a-z-]*):sts::(\d{12}):assumed-role/([\w+=,.@-]+)/[\w+=,.@-]+$"
+)
+_ROLE = re.compile(
+    r"^arn:(aws[a-z-]*):iam::(\d{12}):role/(?:[\w+=,.@/-]*/)?([\w+=,.@-]+)$"
+)
+
+
+def role_key(arn: str) -> Optional[str]:
+    """``<partition>:<account>:<role name>`` for a role ARN or an assumed-role session ARN.
+
+    An assumed-role ARN omits the role's path, so roles are matched by account and name;
+    IAM role names are unique per account, so the match is exact.
+    """
+    for pattern in (_ASSUMED_ROLE, _ROLE):
+        match = pattern.match(arn or "")
+        if match:
+            return ":".join(match.groups())
+    return None
+
+
+def principal_from_claims(claims: Mapping[str, Any]) -> Principal:
+    groups = claims.get("cognito:groups") or []
+    if isinstance(groups, str):
+        groups = [
+            g.strip() for g in groups.strip("[]").replace(",", " ").split() if g.strip()
+        ]
+    sub = str(claims.get("sub") or "")
+    if not sub:
+        raise Unauthorized("Unauthorized: the request has no verified user")
+    return Principal(
+        kind="user",
+        id=sub,
+        groups=frozenset(groups),
+        email=str(claims.get("email") or ""),
+    )
+
+
+ServiceRoleLookup = Callable[[str], frozenset[str]]
+
+
+def principal_from_iam(caller_arn: str, lookup: ServiceRoleLookup) -> Principal:
+    key = role_key(caller_arn)
+    if key is None:
+        raise Unauthorized(
+            "Unauthorized: only an IAM role may call the workflows IAM API"
+        )
+    roles = frozenset(lookup(key)) & SERVICE_ROLES
+    if not roles:
+        raise Unauthorized(
+            "Unauthorized: this IAM role has no registered workflow service role"
+        )
+    return Principal(kind="service", id=key, roles=roles)
+
+
+# ---------------------------------------------------------------------------
+# Paging tokens: opaque, and bound to the caller and operation that issued them
+# ---------------------------------------------------------------------------
+
+
+def _encode_token(principal: Principal, op: str, key: Optional[dict]) -> Optional[str]:
+    if not key:
+        return None
+    raw = json.dumps(
+        {"p": principal.id, "o": op, "k": key}, default=str, separators=(",", ":")
+    )
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def _decode_token(
+    principal: Principal, op: str, token: Optional[str]
+) -> Optional[dict]:
+    if not token:
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(token.encode()).decode())
+    except (ValueError, UnicodeDecodeError) as error:
+        raise BadRequest("nextToken is not one this API issued") from error
+    if data.get("p") != principal.id or data.get("o") != op:
+        raise BadRequest("nextToken was issued to another caller or operation")
+    return data.get("k")
+
+
+# ---------------------------------------------------------------------------
+# The API
+# ---------------------------------------------------------------------------
+
+
+def _str(
+    args: Mapping[str, Any], name: str, *, required: bool = True, max_len: int = 128
+) -> str:
+    value = args.get(name)
+    if value is None or value == "":
+        if required:
+            raise BadRequest(f"{name} is required")
+        return ""
+    if not isinstance(value, str) or len(value) > max_len:
+        raise BadRequest(f"{name} must be text of at most {max_len} characters")
+    return value
+
+
+def _int(
+    args: Mapping[str, Any], name: str, *, required: bool = False
+) -> Optional[int]:
+    value = args.get(name)
+    if value is None:
+        if required:
+            raise BadRequest(f"{name} is required")
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise BadRequest(f"{name} must be a positive integer")
+    return value
+
+
+@dataclass
+class Api:
+    cases: CaseStore
+    definitions: DefinitionStore
+    #: Evaluates DMN for ``evaluateDecision``; None until the engine is wired.
+    evaluate: Optional[Callable[..., Any]] = None
+    #: The accelerator policy provider; None on a stack without the policies table.
+    policies: Optional[PolicyStore] = None
+    operations: dict[str, Operation] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.operations:
+            self.operations = build_operations()
+
+    # --- entry ------------------------------------------------------------------
+
+    def call(self, principal: Principal, op_name: str, args: Mapping[str, Any]) -> Any:
+        op = self.operations.get(op_name)
+        if op is None:
+            # Not a Workflow API operation at all. The host dispatcher refuses these
+            # before routing, so this is reachable only on the IAM route.
+            raise Unauthorized(
+                f"Unauthorized: {op_name} is not a Workflow API operation"
+            )
+        self._authorize(principal, op)
+        if op.handler is None:
+            raise UnknownOperation(f"{op_name} is not available on this stack yet")
+        return op.handler(self, principal, args)
+
+    @staticmethod
+    def _authorize(principal: Principal, op: Operation) -> None:
+        if principal.kind == "user":
+            if not principal.groups & op.groups:
+                raise Unauthorized(f"Unauthorized: your groups do not admit {op.name}")
+        elif principal.kind == "service":
+            if op.people_only or not principal.roles & op.roles:
+                raise Unauthorized(
+                    f"Unauthorized: this service role does not admit {op.name}"
+                )
+        else:  # pragma: no cover - Principal is built only by the two functions above
+            raise Unauthorized("Unauthorized")
+
+    # --- resource checks ------------------------------------------------------------
+
+    def _readable_case(self, principal: Principal, case_id: str) -> dict[str, Any]:
+        try:
+            case = self.cases.get_case(case_id)
+        except CaseNotFound as error:
+            raise NotFound(f"case {case_id} not found") from error
+        if principal.kind == "service":
+            # A case-starter reads only what it started; a verdict-confirmer reads any
+            # case, because confirming is its purpose and the claim system holds the
+            # case number. Not-found and not-yours answer alike.
+            if (
+                "verdict-confirmer" not in principal.roles
+                and case["startedBy"] != principal.actor()
+            ):
+                raise NotFound(f"case {case_id} not found")
+        elif case["test"] and principal.groups <= {VIEWER}:
+            raise NotFound(f"case {case_id} not found")
+        return case
+
+    # --- handlers ---------------------------------------------------------------------
+
+    def start_case(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        workflow_id = _str(args, "workflowId")
+        revision = _int(args, "revision")
+        test = bool(args.get("test"))
+        inputs = args.get("inputs") or {}
+        if not isinstance(inputs, Mapping):
+            raise BadRequest("inputs must be an object")
+        if principal.kind == "service" and test:
+            raise Unauthorized("Unauthorized: test cases are started by people")
+        try:
+            workflow = self.definitions.get("workflow", workflow_id)
+        except DefinitionNotFound as error:
+            raise NotFound(f"workflow {workflow_id} not found") from error
+        revision = (
+            revision
+            or workflow["liveRevision"]
+            or (workflow["draftRevision"] if test else None)
+        )
+        if revision is None:
+            raise Conflict(
+                f"workflow {workflow_id} has no approved revision; start a test case on its draft"
+            )
+        rev = self.definitions.get_revision("workflow", workflow_id, revision)
+        if rev["status"] != "approved" and not test:
+            raise Conflict(
+                f"revision {revision} of {workflow_id} is {rev['status']}; only a test case may run it"
+            )
+        if rev["status"] == "retired":
+            raise Conflict(f"revision {revision} of {workflow_id} is retired")
+        if rev["problems"]:
+            raise Conflict(
+                f"revision {revision} of {workflow_id} has problems and cannot run"
+            )
+        schema = (rev["definition"].get("input") or {}).get("schema")
+        if schema:
+            _validate_json(inputs, schema, rev["definition"].get("schemas") or {})
+        try:
+            case, created = self.cases.start_case(
+                workflow={"id": workflow_id, "revision": revision},
+                rule_set=None,
+                inputs=inputs,
+                identifiers=args.get("identifiers"),
+                started_by=principal.actor(),
+                idempotency_key=_str(
+                    args, "idempotencyKey", required=False, max_len=256
+                ),
+                test=test,
+            )
+        except CaseError as error:
+            raise BadRequest(str(error)) from error
+        return {**_case_summary(case), "created": created}
+
+    def get_case(self, principal: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        case = self._readable_case(principal, _str(args, "caseId"))
+        state = self.cases.case_state(case["caseId"])
+        return {
+            **_case_summary(case),
+            "events": state["events"],
+            "documents": state["context"]["documents"],
+            "lastSeq": state["atSeq"],
+        }
+
+    def get_case_state(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        case = self._readable_case(principal, _str(args, "caseId"))
+        at_seq = _int(args, "atSeq")
+        state = self.cases.case_state(case["caseId"], at_seq=at_seq)
+        return state
+
+    def list_cases(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        workflow_id = _str(args, "workflowId")
+        status = _str(args, "status", required=False, max_len=16)
+        identifier = _str(args, "identifier", required=False, max_len=64)
+        value = _str(args, "value", required=False, max_len=256)
+        if identifier or value:
+            if not (identifier and value):
+                raise BadRequest("identifier and value go together")
+            cases = [
+                c
+                for c in self.cases.search(identifier, value)
+                if c["workflow"].get("id") == workflow_id
+            ]
+            next_key = None
+        else:
+            start = _decode_token(principal, "listCases", args.get("nextToken"))
+            cases, next_key = self.cases.list_cases(
+                workflow_id,
+                limit=_int(args, "limit") or 50,
+                start_key=start,
+                status=status,
+            )
+        if status:
+            cases = [c for c in cases if c["status"] == status]
+        if principal.groups <= {VIEWER}:
+            cases = [c for c in cases if not c["test"]]
+        return {
+            "items": [_case_summary(c) for c in cases],
+            "nextToken": _encode_token(principal, "listCases", next_key),
+        }
+
+    def search_cases(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            cases = self.cases.search(
+                _str(args, "identifier", max_len=64), _str(args, "value", max_len=256)
+            )
+        except CaseError as error:
+            raise BadRequest(str(error)) from error
+        workflow_id = _str(args, "workflowId", required=False)
+        if workflow_id:
+            cases = [c for c in cases if c["workflow"].get("id") == workflow_id]
+        if principal.groups <= {VIEWER}:
+            cases = [c for c in cases if not c["test"]]
+        return {"items": [_case_summary(c) for c in cases]}
+
+    def list_workflows(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return {"items": self.definitions.list("workflow")}
+
+    def get_workflow(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind = "ruleSet" if args.get("ruleSetId") else "workflow"
+        item_id = _str(args, "ruleSetId" if kind == "ruleSet" else "workflowId")
+        try:
+            return self.definitions.get(kind, item_id)
+        except DefinitionNotFound as error:
+            raise NotFound(str(error)) from error
+
+    def get_revision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind = "ruleSet" if args.get("ruleSetId") else "workflow"
+        item_id = _str(args, "ruleSetId" if kind == "ruleSet" else "workflowId")
+        try:
+            return self.definitions.get_revision(kind, item_id, _int(args, "revision"))
+        except DefinitionNotFound as error:
+            raise NotFound(str(error)) from error
+
+    def _put_draft(
+        self, kind: str, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        document = args.get("definition" if kind == "workflow" else "ruleSet")
+        if not isinstance(document, Mapping):
+            raise BadRequest(
+                f"{'definition' if kind == 'workflow' else 'ruleSet'} must be an object"
+            )
+        source = _str(args, "source", required=False, max_len=16) or (
+            "designer" if principal.kind == "service" else "manual"
+        )
+        if principal.kind == "service" and source != "designer":
+            raise BadRequest("a service stores drafts with source designer")
+        report = args.get("report") or {}
+        if not isinstance(report, Mapping):
+            raise BadRequest("report must be an object")
+        try:
+            return self.definitions.put_draft(
+                kind, document, author=principal.actor(), source=source, report=report
+            )
+        except DefinitionError as error:
+            raise BadRequest(str(error)) from error
+        except DefinitionConflict as error:
+            raise Conflict(str(error)) from error
+
+    def put_workflow_draft(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return self._put_draft("workflow", principal, args)
+
+    def put_rule_set_draft(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return self._put_draft("ruleSet", principal, args)
+
+    def validate_draft(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        if isinstance(args.get("definition"), Mapping):
+            return {"problems": validate_document("workflow", args["definition"])}
+        if isinstance(args.get("ruleSet"), Mapping):
+            return {"problems": validate_document("ruleSet", args["ruleSet"])}
+        raise BadRequest("give a definition or a ruleSet")
+
+    def _policy_store(self) -> PolicyStore:
+        if self.policies is None:
+            raise UnknownOperation("the policy service is not available on this stack")
+        return self.policies
+
+    def get_policy(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            return self._policy_store().get_policy(
+                _str(args, "policyNumber", max_len=64),
+                _str(args, "asOf", required=False, max_len=10) or None,
+            )
+        except PolicyNotFound as error:
+            raise NotFound(f"policy {error} not found") from error
+
+    def list_policies(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        start = _decode_token(principal, "listPolicies", args.get("nextToken"))
+        items, next_key = self._policy_store().list_policies(
+            limit=_int(args, "limit") or 100, start_key=start
+        )
+        return {
+            "items": items,
+            "nextToken": _encode_token(principal, "listPolicies", next_key),
+        }
+
+    def put_policy(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        record = args.get("policy")
+        if not isinstance(record, Mapping):
+            raise BadRequest("policy must be an object")
+        try:
+            return self._policy_store().put_policy(record, by=principal.actor())
+        except PolicyError as error:
+            raise BadRequest(str(error)) from error
+
+    def get_accumulators(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        names = args.get("names") or []
+        if (
+            not isinstance(names, list)
+            or not names
+            or not all(isinstance(n, str) for n in names)
+        ):
+            raise BadRequest("names must be a non-empty list of accumulator names")
+        try:
+            read = self._policy_store().read(
+                _str(args, "policyNumber", max_len=64),
+                _str(args, "on", max_len=10),
+                names[:50],
+            )
+        except PolicyNotFound as error:
+            raise NotFound(f"policy {error} not found") from error
+        except (PolicyError, AccumulatorConflict) as error:
+            raise BadRequest(str(error)) from error
+        return {"periodStart": read["periodStart"], "values": read["values"]}
+
+    def evaluate_decision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..decision_tables.kie import EngineRefusal
+        from .dmn_guard import check_models
+
+        models = args.get("models")
+        if (
+            not isinstance(models, Mapping)
+            or not models
+            or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in models.items()
+            )
+        ):
+            raise BadRequest("models must map model names to DMN XML text")
+        findings = check_models(models)
+        if findings:
+            raise ModelRefused("; ".join(f.message for f in findings))
+        context = args.get("context") or {}
+        if not isinstance(context, Mapping):
+            raise BadRequest("context must be an object")
+        decisions = args.get("decisions") or []
+        if not isinstance(decisions, list) or not all(
+            isinstance(d, str) for d in decisions
+        ):
+            raise BadRequest("decisions must be a list of names")
+        if self.evaluate is None:
+            raise UnknownOperation(
+                "evaluateDecision is not available on this stack yet"
+            )
+        try:
+            evaluation = self.evaluate(models, _decimals(context), decisions=decisions)
+        except EngineRefusal as error:
+            raise ModelRefused(str(error)) from error
+        return {
+            "decisions": [
+                {
+                    "name": d.name,
+                    "status": d.status,
+                    "result": _amounts(d.result),
+                    "messages": d.messages,
+                }
+                for d in evaluation.decisions.values()
+            ],
+            "trace": _amounts(evaluation.trace),
+            "messages": evaluation.messages,
+        }
+
+
+def _decimals(value: Any) -> Any:
+    """Decimal text in a decision context becomes a Decimal; floats are refused."""
+    from decimal import Decimal, InvalidOperation
+
+    if isinstance(value, float):
+        raise BadRequest(
+            "send amounts as decimal text, not as JSON numbers with a fraction"
+        )
+    if isinstance(value, str) and re.fullmatch(r"-?\d+(\.\d+)?", value):
+        try:
+            return Decimal(value)
+        except InvalidOperation:  # pragma: no cover - the pattern admits only decimals
+            return value
+    if isinstance(value, Mapping):
+        return {k: _decimals(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decimals(v) for v in value]
+    return value
+
+
+def _amounts(value: Any) -> Any:
+    """Decimals out as decimal text, so no client turns an amount into a float."""
+    from decimal import Decimal
+
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, Mapping):
+        return {k: _amounts(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_amounts(v) for v in value]
+    return value
+
+
+def _validate_json(
+    instance: Any, schema: Mapping[str, Any], resources: Mapping[str, Any]
+) -> None:
+    try:
+        import jsonschema
+    except ImportError as error:  # pragma: no cover - a deployment dependency
+        raise BadRequest(
+            "the stack cannot validate inputs: jsonschema is not installed"
+        ) from error
+    validator = jsonschema.Draft202012Validator(schema)
+    errors = sorted(validator.iter_errors(instance), key=lambda e: list(e.path))
+    if errors:
+        raise BadRequest(
+            "inputs do not match the workflow's input schema: "
+            + "; ".join(
+                f"{'/'.join(str(p) for p in e.path) or '(inputs)'}: {e.message}"
+                for e in errors[:5]
+            )
+        )
+
+
+def _case_summary(case: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "caseId": case["caseId"],
+        "workflow": case["workflow"],
+        "ruleSet": case.get("ruleSet"),
+        "status": case["status"],
+        "identifiers": case.get("identifiers") or {},
+        "startedAt": case.get("startedAt", ""),
+        "closedAt": case.get("closedAt"),
+        "test": bool(case.get("test")),
+        "verdict": case.get("verdict"),
+        "waitingOn": case.get("waitingOn"),
+    }
+
+
+def build_operations() -> dict[str, Operation]:
+    """Every operation the contract names, with its groups, service roles and handler."""
+    ops = [
+        Operation(
+            "listWorkflows", PEOPLE_ALL, frozenset({"designer"}), Api.list_workflows
+        ),
+        Operation("getWorkflow", PEOPLE_ALL, frozenset({"designer"}), Api.get_workflow),
+        Operation(
+            "getWorkflowRevision", PEOPLE_ALL, frozenset({"designer"}), Api.get_revision
+        ),
+        Operation(
+            "putWorkflowDraft",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.put_workflow_draft,
+        ),
+        Operation(
+            "putRuleSetDraft",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.put_rule_set_draft,
+        ),
+        Operation(
+            "validateDraft", PEOPLE_WRITE, frozenset({"designer"}), Api.validate_draft
+        ),
+        Operation("approveRevision", frozenset({ADMIN}), people_only=True),
+        Operation("retireRevision", frozenset({ADMIN}), people_only=True),
+        Operation(
+            "startCase", PEOPLE_WRITE, frozenset({"case-starter"}), Api.start_case
+        ),
+        Operation(
+            "getCase",
+            PEOPLE_ALL,
+            frozenset({"case-starter", "verdict-confirmer"}),
+            Api.get_case,
+        ),
+        Operation(
+            "getCaseState", PEOPLE_ALL, frozenset({"case-starter"}), Api.get_case_state
+        ),
+        Operation("listCases", PEOPLE_ALL, frozenset(), Api.list_cases),
+        Operation("searchCases", PEOPLE_ALL, frozenset(), Api.search_cases),
+        Operation(
+            "confirmCaseVerdict", frozenset({ADMIN}), frozenset({"verdict-confirmer"})
+        ),
+        Operation(
+            "reverseCaseVerdict", frozenset({ADMIN}), frozenset({"verdict-confirmer"})
+        ),
+        Operation(
+            "evaluateDecision",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.evaluate_decision,
+        ),
+        Operation(
+            "getPolicy",
+            PEOPLE_ALL,
+            frozenset({"designer", "policy-librarian"}),
+            Api.get_policy,
+        ),
+        Operation(
+            "listPolicies",
+            PEOPLE_ALL,
+            frozenset({"designer", "policy-librarian"}),
+            Api.list_policies,
+        ),
+        Operation(
+            "putPolicy", PEOPLE_WRITE, frozenset({"policy-librarian"}), Api.put_policy
+        ),
+        Operation(
+            "getAccumulators",
+            PEOPLE_ALL,
+            frozenset({"designer", "policy-librarian"}),
+            Api.get_accumulators,
+        ),
+        Operation(
+            "listTasks", frozenset({ADMIN, AUTHOR, "Reviewer"}), people_only=True
+        ),
+        Operation("getTask", frozenset({ADMIN, AUTHOR, "Reviewer"}), people_only=True),
+        Operation("claimTask", frozenset({ADMIN, "Reviewer"}), people_only=True),
+        Operation("releaseTask", frozenset({ADMIN, "Reviewer"}), people_only=True),
+        Operation("answerTask", frozenset({ADMIN, "Reviewer"}), people_only=True),
+        Operation("startCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
+        Operation("getCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
+        Operation("listCalibrationRuns", PEOPLE_WRITE, frozenset({"designer"})),
+        Operation("listCalibrationCases", PEOPLE_WRITE, frozenset({"designer"})),
+        Operation("approveFeatureServiceRoles", frozenset({ADMIN}), people_only=True),
+    ]
+    return {op.name: op for op in ops}
+
+
+def error_body(error: WorkflowApiError) -> dict[str, Any]:
+    return {"errors": [{"errorType": error.error_type, "message": str(error)}]}
+
+
+def map_store_error(error: Exception) -> WorkflowApiError:
+    """A store exception as the API error it means."""
+    if isinstance(error, WorkflowApiError):
+        return error
+    if isinstance(error, (CaseNotFound, DefinitionNotFound)):
+        return NotFound(str(error))
+    if isinstance(error, DefinitionConflict):
+        return Conflict(str(error))
+    if isinstance(error, PolicyNotFound):
+        return NotFound(str(error))
+    if isinstance(error, (CaseError, DefinitionError, PolicyError)):
+        return BadRequest(str(error))
+    raise error

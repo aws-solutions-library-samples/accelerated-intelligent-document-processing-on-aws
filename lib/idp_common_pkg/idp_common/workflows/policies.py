@@ -1,0 +1,376 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Policies and accumulators: the ``accelerator`` provider (SPEC sections 6.4 and 6.5).
+
+``PoliciesTable`` holds:
+
+* ``POLICY#<policyNumber>`` / ``META``: one policy record, as an owner confirmed it;
+* ``ACC#<policyNumber>#<insuredId>#<periodStart>`` / ``<name>``: one running total.
+
+A running total is a decimal string with a ``version``, and ``entries`` mapping each case
+that changed it to its delta. ``apply`` writes every delta of one case in one
+transaction, conditional on each total's version and on the case not having applied
+already, so two cases racing on the same total cannot both read the old value, and a
+retried case cannot apply twice. ``reverse`` removes a case's deltas the same way.
+
+Periods are policy years: the period containing a date starts on the anniversary of the
+policy start date on or before it. A policy that starts on 29 February has its
+anniversary on 28 February in years that have none.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+from typing import Any, Optional
+
+from .cases import now_iso
+
+POLICY_STATUSES = ("active", "lapsed", "cancelled", "pending")
+MAX_TRANSACTION_ITEMS = 100
+
+
+class PolicyError(ValueError):
+    pass
+
+
+class PolicyNotFound(LookupError):
+    pass
+
+
+class AccumulatorConflict(RuntimeError):
+    """A total changed between the read and the write; recompute and retry once."""
+
+
+def _decimal(value: Any, name: str) -> Decimal:
+    if isinstance(value, float) or isinstance(value, bool):
+        raise PolicyError(f"{name} must be decimal text, not {value!r}")
+    try:
+        out = Decimal(str(value))
+    except InvalidOperation as error:
+        raise PolicyError(f"{name} is not a decimal: {value!r}") from error
+    if not out.is_finite():
+        raise PolicyError(f"{name} is not a finite decimal")
+    return out
+
+
+def _date(value: Any, name: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(str(value))
+    except ValueError as error:
+        raise PolicyError(
+            f"{name} must be a date (YYYY-MM-DD), got {value!r}"
+        ) from error
+
+
+def period_start(policy_start: str, on: str) -> str:
+    """The start of the policy year containing ``on``."""
+    start, day = _date(policy_start, "startDate"), _date(on, "date")
+    if day < start:
+        raise PolicyError("the date is before the policy started")
+    year = day.year
+    while True:
+        try:
+            anniversary = start.replace(year=year)
+        except ValueError:  # 29 February in a year without one
+            anniversary = dt.date(year, 2, 28)
+        if anniversary <= day:
+            return anniversary.isoformat()
+        year -= 1
+
+
+def validate_policy(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A policy record as stored, or PolicyError naming what is wrong."""
+    if not isinstance(record, Mapping):
+        raise PolicyError("the policy must be an object")
+    number = record.get("policyNumber")
+    if (
+        not isinstance(number, str)
+        or not number.strip()
+        or "#" in number
+        or len(number) > 64
+    ):
+        raise PolicyError("policyNumber must be 1 to 64 characters with no '#'")
+    insured = record.get("insured") or {}
+    if not isinstance(insured, Mapping) or not str(insured.get("id") or "").strip():
+        raise PolicyError("insured.id is required")
+    if "#" in str(insured["id"]):
+        raise PolicyError("insured.id must not contain '#'")
+    start, end = (
+        _date(record.get("startDate"), "startDate"),
+        _date(record.get("endDate"), "endDate"),
+    )
+    if end < start:
+        raise PolicyError("endDate is before startDate")
+    status = record.get("status", "active")
+    if status not in POLICY_STATUSES:
+        raise PolicyError(f"status must be one of {', '.join(POLICY_STATUSES)}")
+    form = record.get("policyFormId")
+    if not isinstance(form, str) or not form.strip():
+        raise PolicyError("policyFormId is required")
+    declarations = record.get("declarations") or {}
+    if not isinstance(declarations, Mapping):
+        raise PolicyError("declarations must be an object")
+    for key, value in declarations.items():
+        if isinstance(value, float):
+            raise PolicyError(f"declaration {key!r} must be decimal text, not a float")
+    rule_set = record.get("ruleSet")
+    if rule_set is not None and (
+        not isinstance(rule_set, Mapping) or not isinstance(rule_set.get("id"), str)
+    ):
+        raise PolicyError("ruleSet must be {id, revision?}")
+    return {
+        "policyNumber": number.strip(),
+        "insured": {
+            "id": str(insured["id"]).strip(),
+            "name": str(insured.get("name") or ""),
+        },
+        "startDate": start.isoformat(),
+        "endDate": end.isoformat(),
+        "status": status,
+        "policyFormId": form.strip(),
+        "declarations": dict(declarations),
+        "ruleSet": dict(rule_set) if rule_set else None,
+        "source": str(record.get("source") or ""),
+    }
+
+
+def _low_level(entry: Mapping[str, Any], table_name: str) -> dict[str, Any]:
+    """A transaction entry for the table's own client.
+
+    A resource's ``meta.client`` serialises Python values itself, so values stay Python
+    values here; only the table name is added.
+    """
+    ((op, body),) = entry.items()
+    return {op: {**body, "TableName": table_name}}
+
+
+class PolicyStore:
+    def __init__(self, table: Any) -> None:
+        self.table = table
+
+    # --- policies -------------------------------------------------------------
+
+    def put_policy(
+        self, record: Mapping[str, Any], *, by: Mapping[str, str]
+    ) -> dict[str, Any]:
+        policy = validate_policy(record)
+        item = {
+            "PK": f"POLICY#{policy['policyNumber']}",
+            "SK": "META",
+            **policy,
+            "updatedAt": now_iso(),
+            "updatedBy": dict(by),
+        }
+        self.table.put_item(Item=item)
+        return self._policy_out(item)
+
+    def get_policy(
+        self, policy_number: str, as_of: Optional[str] = None
+    ) -> dict[str, Any]:
+        """The policy. ``as_of`` is accepted and ignored: one version per policy (A-8)."""
+        del as_of
+        item = self.table.get_item(
+            Key={"PK": f"POLICY#{policy_number}", "SK": "META"}
+        ).get("Item")
+        if not item:
+            raise PolicyNotFound(policy_number)
+        return self._policy_out(item)
+
+    def list_policies(self, *, limit: int = 100, start_key: Optional[dict] = None):
+        from boto3.dynamodb.conditions import Attr
+
+        kwargs: dict[str, Any] = {
+            "FilterExpression": Attr("SK").eq("META")
+            & Attr("PK").begins_with("POLICY#"),
+            "Limit": max(1, min(limit, 500)),
+        }
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        page = self.table.scan(**kwargs)
+        return [self._policy_out(i) for i in page.get("Items", [])], page.get(
+            "LastEvaluatedKey"
+        )
+
+    @staticmethod
+    def _policy_out(item: Mapping[str, Any]) -> dict[str, Any]:
+        keys = (
+            "policyNumber",
+            "insured",
+            "startDate",
+            "endDate",
+            "status",
+            "policyFormId",
+            "declarations",
+            "ruleSet",
+            "source",
+            "updatedAt",
+        )
+        return {k: item.get(k) for k in keys}
+
+    # --- accumulators ---------------------------------------------------------
+
+    @staticmethod
+    def _acc_key(policy: Mapping[str, Any], period: str, name: str) -> dict[str, str]:
+        if not name or "#" in name:
+            raise PolicyError(f"accumulator name {name!r} is not usable")
+        return {
+            "PK": f"ACC#{policy['policyNumber']}#{policy['insured']['id']}#{period}",
+            "SK": name,
+        }
+
+    def read(self, policy_number: str, on: str, names: list[str]) -> dict[str, Any]:
+        """The totals named, for the policy year containing ``on``. A total never written
+        is ``"0"`` with version 0."""
+        policy = self.get_policy(policy_number)
+        period = period_start(policy["startDate"], on)
+        out: dict[str, Any] = {"periodStart": period, "values": {}, "versions": {}}
+        for name in names:
+            item = self.table.get_item(
+                Key=self._acc_key(policy, period, name), ConsistentRead=True
+            ).get("Item")
+            out["values"][name] = str(item["value"]) if item else "0"
+            out["versions"][name] = int(item["version"]) if item else 0
+        return out
+
+    def apply(
+        self,
+        policy_number: str,
+        on: str,
+        case_id: str,
+        deltas: Mapping[str, Any],
+        *,
+        expected_versions: Mapping[str, int],
+    ) -> dict[str, Any]:
+        """Add a case's deltas, all or none. Idempotent per case: a case that applied
+        already returns the totals without changing them."""
+        from botocore.exceptions import ClientError
+
+        policy = self.get_policy(policy_number)
+        period = period_start(policy["startDate"], on)
+        if not deltas:
+            return {"periodStart": period, "after": {}, "applied": False}
+        if len(deltas) > MAX_TRANSACTION_ITEMS:
+            raise PolicyError(f"at most {MAX_TRANSACTION_ITEMS} accumulators per case")
+        current = {}
+        for name in deltas:
+            item = self.table.get_item(
+                Key=self._acc_key(policy, period, name), ConsistentRead=True
+            ).get("Item")
+            if item and case_id in (item.get("entries") or {}):
+                return {
+                    "periodStart": period,
+                    "after": self.read(policy_number, on, list(deltas))["values"],
+                    "applied": False,
+                }
+            current[name] = item
+        transact = []
+        after: dict[str, str] = {}
+        for name, delta in deltas.items():
+            amount = _decimal(delta, f"delta {name}")
+            item = current[name]
+            version = int(item["version"]) if item else 0
+            if version != int(expected_versions.get(name, 0)):
+                raise AccumulatorConflict(f"{name} changed since it was read")
+            value = (_decimal(item["value"], name) if item else Decimal(0)) + amount
+            after[name] = format(value, "f")
+            key = self._acc_key(policy, period, name)
+            if item:
+                transact.append(
+                    {
+                        "Update": {
+                            "Key": key,
+                            "UpdateExpression": "SET #v = :value, version = :next, entries.#c = :delta",
+                            "ConditionExpression": "version = :version AND attribute_not_exists(entries.#c)",
+                            "ExpressionAttributeNames": {"#v": "value", "#c": case_id},
+                            "ExpressionAttributeValues": {
+                                ":value": after[name],
+                                ":next": version + 1,
+                                ":version": version,
+                                ":delta": format(amount, "f"),
+                            },
+                        }
+                    }
+                )
+            else:
+                transact.append(
+                    {
+                        "Put": {
+                            "Item": {
+                                **key,
+                                "value": after[name],
+                                "version": 1,
+                                "entries": {case_id: format(amount, "f")},
+                            },
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    }
+                )
+        client = self.table.meta.client
+        try:
+            client.transact_write_items(
+                TransactItems=[_low_level(entry, self.table.name) for entry in transact]
+            )
+        except ClientError as error:
+            if (
+                error.response.get("Error", {}).get("Code")
+                == "TransactionCanceledException"
+            ):
+                raise AccumulatorConflict(
+                    "an accumulator changed concurrently"
+                ) from error
+            raise
+        return {"periodStart": period, "after": after, "applied": True}
+
+    def reverse(
+        self, policy_number: str, on: str, case_id: str, names: list[str]
+    ) -> dict[str, Any]:
+        """Remove a case's deltas from the named totals. Idempotent."""
+        from botocore.exceptions import ClientError
+
+        policy = self.get_policy(policy_number)
+        period = period_start(policy["startDate"], on)
+        transact = []
+        for name in names:
+            key = self._acc_key(policy, period, name)
+            item = self.table.get_item(Key=key, ConsistentRead=True).get("Item")
+            if not item or case_id not in (item.get("entries") or {}):
+                continue
+            version = int(item["version"])
+            value = _decimal(item["value"], name) - _decimal(
+                item["entries"][case_id], name
+            )
+            transact.append(
+                {
+                    "Update": {
+                        "Key": key,
+                        "UpdateExpression": "SET #v = :value, version = :next REMOVE entries.#c",
+                        "ConditionExpression": "version = :version AND attribute_exists(entries.#c)",
+                        "ExpressionAttributeNames": {"#v": "value", "#c": case_id},
+                        "ExpressionAttributeValues": {
+                            ":value": format(value, "f"),
+                            ":next": version + 1,
+                            ":version": version,
+                        },
+                    }
+                }
+            )
+        if transact:
+            try:
+                self.table.meta.client.transact_write_items(
+                    TransactItems=[
+                        _low_level(entry, self.table.name) for entry in transact
+                    ]
+                )
+            except ClientError as error:
+                if (
+                    error.response.get("Error", {}).get("Code")
+                    == "TransactionCanceledException"
+                ):
+                    raise AccumulatorConflict(
+                        "an accumulator changed concurrently"
+                    ) from error
+                raise
+        return {"periodStart": period, "reversed": bool(transact)}

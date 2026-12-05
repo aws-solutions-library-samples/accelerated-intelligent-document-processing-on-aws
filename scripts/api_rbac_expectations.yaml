@@ -99,7 +99,7 @@
 #                  (chat sessions, agent jobs).
 #   schema_groups: set only when the code INTENTIONALLY enforces different
 #                  groups than the schema.graphql directive (documented drift).
-#   conditional:   circuit_breaker | feature_platform | mcp — op is only routable
+#   conditional:   circuit_breaker | feature_platform | mcp | workflows — op is only routable
 #                  when that stack feature is enabled; dynamic test skips on
 #                  404-for-admin instead of failing.
 #   args:          safe arguments for the dynamic test. Mutations use
@@ -2213,6 +2213,289 @@ operations:
     args: { featureId: "__nope__" }
     note: schema directive switched from the silently-ignored @aws_auth to
       @aws_cognito_user_pools(cognito_groups:[Admin]). Formerly GAP-06.
+  # ==========================================================================
+  # Workflows (optional; EnableWorkflows=true) — docs/workflows-api.md
+  # ==========================================================================
+  # Every operation is served by one Lambda, WorkflowsApiFunction in
+  # nested/workflows, routed through FIELD_ALIASES to the single `listWorkflows`
+  # map entry. The groups below are copied from
+  # idp_common.workflows.api.build_operations, which repeats the check in the
+  # Lambda. The same Lambda is also reached by IAM service roles through the
+  # workflows stack's own SigV4 REST API, which is outside this dispatcher and is
+  # authorized in that module by service role (docs/workflows-api.md, "Who the
+  # caller is"). None of these operations is narrowed by allowedConfigVersions
+  # in this release, so none declares scope_checked or scope_filtered: the
+  # group check is the whole of their authorization on this route.
+  listWorkflows:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listWorkflows lists every workflow with its live revision and draft. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getWorkflow:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getWorkflow returns one workflow's metadata and revision list. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getWorkflowRevision:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getWorkflowRevision returns one workflow or rule-set revision body. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putWorkflowDraft:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putWorkflowDraft creates or replaces a workflow draft. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putRuleSetDraft:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putRuleSetDraft creates or replaces a rule-set draft. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  validateDraft:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      validateDraft validates a draft without storing it. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  approveRevision:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      approveRevision approves a draft and makes it live; no service role may call it. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  retireRevision:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      retireRevision stops new cases on a revision; no service role may call it. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  startCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      startCase starts a case of a workflow. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getCase:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getCase returns one case's summary. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getCaseState:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getCaseState returns a case's state at an event, by replay. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCases:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCases lists the cases of one workflow. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  searchCases:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      searchCases finds cases by their indexed identifiers. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  confirmCaseVerdict:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      confirmCaseVerdict confirms a provisional verdict's accumulator deltas. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  reverseCaseVerdict:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      reverseCaseVerdict reverses a confirmed verdict's accumulator deltas. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  evaluateDecision:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      evaluateDecision evaluates DMN models against a caller-supplied context. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getPolicy:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getPolicy returns one policy record. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listPolicies:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listPolicies lists policy records. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getAccumulators:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getAccumulators returns a policy's accumulator balances. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putPolicy:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putPolicy creates or replaces a policy record. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listTasks:
+    groups: [Admin, Author, Reviewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listTasks lists human tasks; Reviewer is admitted to work them. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getTask:
+    groups: [Admin, Author, Reviewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getTask returns one human task. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  claimTask:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      claimTask claims a human task for the caller. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  releaseTask:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      releaseTask releases a claimed human task. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  answerTask:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      answerTask submits the answer to a claimed human task. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  startCalibrationRun:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      startCalibrationRun runs a calibration set against a revision. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getCalibrationRun:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getCalibrationRun returns one calibration run. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCalibrationRuns:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCalibrationRuns lists calibration runs. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCalibrationCases:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCalibrationCases lists the cases of a calibration run. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  approveFeatureServiceRoles:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      approveFeatureServiceRoles approves an extension's requested workflow service roles. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
 
 # ============================================================================
 # Lambda Function URL endpoints — the OTHER way into the backend
