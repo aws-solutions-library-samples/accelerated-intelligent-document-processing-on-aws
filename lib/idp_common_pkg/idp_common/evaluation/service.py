@@ -1137,9 +1137,13 @@ class EvaluationService:
                             else int(float(value))
                         )
                     except ValueError:
+                        # The value is an extracted one, so only its length is
+                        # logged above DEBUG.
                         logger.warning(
-                            f"Could not convert '{value}' to {expected_type} for field {field_name}"
+                            f"Could not convert a {len(value)}-character string to "
+                            f"{expected_type} for field {field_name}"
                         )
+                        logger.debug(f"Unconvertible value for {field_name}: {value!r}")
                         # Return None instead of original string to prevent Pydantic crash
                         # The field will be treated as missing/empty during comparison
                         return None
@@ -1189,9 +1193,13 @@ class EvaluationService:
                 return value
 
         except Exception as e:
+            # The exception text can quote the value, so only its type is logged
+            # above DEBUG.
             logger.warning(
-                f"Error coercing value for field {field_name}: {str(e)}. Returning original value."
+                f"Error coercing value for field {field_name}: {type(e).__name__}. "
+                "Returning original value."
             )
+            logger.debug(f"Coercion error for {field_name}: {e}")
             return value
 
     def _drop_field_at_path(

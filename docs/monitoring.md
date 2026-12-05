@@ -782,11 +782,18 @@ prompt, the messages with the page's OCR text, and the tool configuration) is lo
 only at `DEBUG`, so `INFO` shows each request's model, inference settings, duration
 and token usage but not the document. When a model's output cannot be parsed, the
 error line no longer carries a preview of that output; the preview is logged at
-`DEBUG`. Most pipeline, API-resolver and backend handlers also read a
-`BEDROCK_LOG_LEVEL` environment variable, which overrides the Bedrock client's level
-for that function; no stack parameter sets it, so add it to the function's
-environment variables in the Lambda console. A function that does not read it, such
-as the evaluation function or the agent chat processor, follows `LOG_LEVEL` only.
+`DEBUG`. The same holds for the other places a model's output used to reach the logs
+above `DEBUG`: the LLM comparator's reason, class discovery's responses, the
+assessment and Z3 value-extraction errors, Z3's extracted values, the agents' message
+and tool content, and the BDA human-review item.
+
+Some functions also read a `BEDROCK_LOG_LEVEL` environment variable, which overrides
+the Bedrock client's level for that function: 26 of the 109 handlers, namely 10 of
+the 16 pipeline functions, 6 of the 36 API resolvers and 10 of the 57 backend
+functions. A function reads it only if its `index.py` names `BEDROCK_LOG_LEVEL`; any
+other function, such as the evaluation function or the agent chat processor, follows
+`LOG_LEVEL` only. No stack parameter sets the variable, so add it to the function's
+environment variables in the Lambda console.
 
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:

@@ -706,3 +706,50 @@ class TestAgentMonitorToolInvocationLogging:
         )
         monitor.on_before_tool_invocation(event)
         assert monitor.monitor_logger.debug.called
+
+
+DOCUMENT_TEXT = "Claimant Jane Example earns 91,000 a year"
+
+
+def _levels_quoting(caplog, quoted: str) -> set[str]:
+    return {r.levelname for r in caplog.records if quoted in r.getMessage()}
+
+
+@pytest.mark.unit
+class TestAgentMonitorLogsContentAtDebugOnly:
+    """Message content, tool input and tool results reach the logs at DEBUG only.
+
+    The monitor's own logger is set to its log_level, so DEBUG records exist only
+    when the monitor is built with log_level=DEBUG; caplog alone would miss them
+    and the assertions below would pass vacuously.
+    """
+
+    def test_message_content(self, caplog):
+        monitor = AgentMonitor(log_level=logging.DEBUG)
+        with caplog.at_level(logging.DEBUG):
+            monitor.on_message_added(
+                _event(
+                    message={"role": "assistant", "content": [{"text": DOCUMENT_TEXT}]}
+                )
+            )
+        assert _levels_quoting(caplog, DOCUMENT_TEXT) == {"DEBUG"}
+
+    def test_tool_input(self, caplog):
+        monitor = AgentMonitor(log_level=logging.DEBUG)
+        event = _event(tool_use={"name": "lookup", "input": {"q": DOCUMENT_TEXT}})
+        with caplog.at_level(logging.DEBUG):
+            monitor.on_before_tool_invocation(event)
+        assert any("Invoking tool: lookup" in r.getMessage() for r in caplog.records)
+        assert "DEBUG" in _levels_quoting(caplog, DOCUMENT_TEXT)
+        assert _levels_quoting(caplog, DOCUMENT_TEXT) <= {"DEBUG"}
+
+    def test_tool_result(self, caplog):
+        monitor = AgentMonitor(log_level=logging.DEBUG)
+        event = _event(
+            tool_use={"name": "lookup"},
+            result={"content": [{"text": DOCUMENT_TEXT}]},
+        )
+        with caplog.at_level(logging.DEBUG):
+            monitor.on_after_tool_invocation(event)
+        assert any("Tool completed: lookup" in r.getMessage() for r in caplog.records)
+        assert _levels_quoting(caplog, DOCUMENT_TEXT) == {"DEBUG"}

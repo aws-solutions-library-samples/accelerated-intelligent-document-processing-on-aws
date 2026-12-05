@@ -654,8 +654,11 @@ def compare_llm(
             )
         except Exception as e:
             error_msg = f"Task prompt formatting error: {str(e)}"
+            # The placeholders hold the expected and actual values, which come
+            # from the document, so they are logged at DEBUG only.
             logger.error(f"Prompt template: '{task_prompt_template}'")
-            logger.error(f"Placeholders: '{task_placeholders}'")
+            logger.error(f"Placeholder names: {sorted(task_placeholders)}")
+            logger.debug(f"Placeholders: '{task_placeholders}'")
             logger.error(error_msg)
             return False, 0.0, error_msg
 
@@ -708,8 +711,9 @@ def compare_llm(
                         score_value = result_json.get("score", 0.0)
                         reason = result_json.get("reason", "No reason provided")
                         logger.info(
-                            f"LLM evaluation for {name} (from code block): match={match_value}, score={score_value}, reason={reason}"
+                            f"LLM evaluation for {name} (from code block): match={match_value}, score={float(score_value)}"
                         )
+                        logger.debug(f"LLM evaluation reason for {name}: {reason}")
                         return _is_match_true(match_value), float(score_value), reason
                 except json.JSONDecodeError:
                     # This code block wasn't valid JSON, try next one
@@ -727,8 +731,9 @@ def compare_llm(
                             score_value = result_json.get("score", 0.0)
                             reason = result_json.get("reason", "No reason provided")
                             logger.info(
-                                f"LLM evaluation for {name}: match={match_value}, score={score_value}, reason={reason}"
+                                f"LLM evaluation for {name}: match={match_value}, score={float(score_value)}"
                             )
+                            logger.debug(f"LLM evaluation reason for {name}: {reason}")
                             return (
                                 _is_match_true(match_value),
                                 float(score_value),
@@ -745,8 +750,9 @@ def compare_llm(
             score_value = result_json.get("score", 0.0)
             reason = result_json.get("reason", "No reason provided")
             logger.info(
-                f"LLM evaluation for {name}: match={match_value}, score={score_value}, reason={reason}"
+                f"LLM evaluation for {name}: match={match_value}, score={float(score_value)}"
             )
+            logger.debug(f"LLM evaluation reason for {name}: {reason}")
             return _is_match_true(match_value), float(score_value), reason
         except json.JSONDecodeError as e:
             error_msg = f"Error parsing LLM response as JSON: {str(e)}"
@@ -774,7 +780,7 @@ def compare_llm(
                     )
 
                     logger.info(
-                        f"LLM evaluation for {name} (extracted from text): match={match_value}, score={score_value}"
+                        f"LLM evaluation for {name} (extracted from text): match={match_value}, score={float(score_value)}"
                     )
                     return _is_match_true(match_value), float(score_value), reason
             except Exception as extract_error:
@@ -788,7 +794,12 @@ def compare_llm(
             return False, 0.0, error_msg
         except Exception as e:
             error_msg = f"Unexpected error processing LLM response: {str(e)}"
-            logger.error(error_msg)
+            # The exception text can quote a value the model wrote (float() on a
+            # non-numeric score does), so only its type is logged above DEBUG.
+            logger.error(
+                f"Unexpected error processing LLM response: {type(e).__name__}"
+            )
+            logger.debug(error_msg)
             logger.debug(f"Raw response was: {result_text}")
             return False, 0.0, error_msg
 

@@ -1509,7 +1509,9 @@ def process_segments(
         document.hitl_metadata.append(hitl_metadata)
 
         if table_name:
-            logger.info(f"Saving to DynamoDB: {json.dumps(item, default=str)}")
+            # The item carries BDA's extracted values: DEBUG only.
+            logger.info(f"Saving the HITL item to DynamoDB ({len(item)} attributes)")
+            logger.debug(f"HITL item: {json.dumps(item, default=str)}")
             try:
                 table.put_item(Item=item)
             except Exception as e:
