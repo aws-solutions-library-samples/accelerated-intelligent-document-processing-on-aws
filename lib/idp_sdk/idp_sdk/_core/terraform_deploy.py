@@ -1928,6 +1928,23 @@ def recover_module_dir(directory: Path) -> None:
         shutil.rmtree(staging)
 
 
+def check_local_module_present(directory: Path) -> None:
+    """Refuse, naming ``.idp-module``, a directory whose ``main.tf`` sources the
+    local module when that module is gone, rather than let ``terraform init``
+    fail on it. A ``main.tf`` with any other source is left to ``init``."""
+    main_tf = Path(directory) / "main.tf"
+    if not main_tf.is_file() or f'"{LOCAL_MODULE_SOURCE}"' not in main_tf.read_text():
+        return
+    if not (Path(directory) / LOCAL_MODULE_DIR / MANIFEST_NAME).is_file():
+        raise IDPConfigurationError(
+            f"{directory}/{LOCAL_MODULE_DIR} is missing or incomplete, and main.tf "
+            "names it as the module source. It holds the module this deployment "
+            "was applied with; restore it from a copy of the directory, or run "
+            "`idp-cli deploy --terraform` again from this directory with the same "
+            "module, which re-extracts it"
+        )
+
+
 def install_module(directory: Path, data: bytes) -> Path:
     """Extract the module zip ``data`` into ``directory``/:data:`LOCAL_MODULE_DIR`.
 

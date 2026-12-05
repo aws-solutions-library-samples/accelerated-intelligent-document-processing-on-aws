@@ -691,8 +691,7 @@ unchanged.
 
 This changes only how the module zip is read. The S3 objects the module refers to,
 such as the Lambda code published beside it, are read during `apply` by the AWS
-services that use them, as for a CloudFormation deployment, so the prerequisite
-above still applies to them.
+services that use them, as for a CloudFormation deployment, so the [prerequisite](#prerequisites) about reading the module's bucket still applies to them.
 
 It then runs, in that directory:
 

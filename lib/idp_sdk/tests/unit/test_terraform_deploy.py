@@ -1185,6 +1185,10 @@ class _LocalInit(_Calls):
 
     def __call__(self, cmd, **kwargs):
         if cmd[1:2] == ["init"]:
+            if not (self.directory / tf.LOCAL_MODULE_DIR).is_dir():
+                # Terraform's init fails on a local source that does not exist.
+                self.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 1, "", "Unreadable module")
             modules = self.directory / ".terraform" / "modules"
             modules.mkdir(parents=True, exist_ok=True)
             (modules / "modules.json").write_text(
@@ -2011,11 +2015,12 @@ class TestDeleteOperation:
         calls = _LocalInit(tmp_path)
         monkeypatch.setattr(tf.subprocess, "run", calls)
         monkeypatch.setattr(StackDeployer, "_empty_buckets", lambda self, info: None)
-        with pytest.raises(IDPConfigurationError, match=tf.MANIFEST_NAME):
+        with pytest.raises(IDPConfigurationError, match=r"\.idp-module is missing"):
             IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
                 terraform_dir=str(tmp_path)
             )
-        assert ["destroy", "-auto-approve", "-input=false"] not in calls.cmds
+        # Refused before init, so nothing ran at all.
+        assert calls.cmds == []
 
     def test_a_role_is_written_into_main_tf_before_init(self, monkeypatch, tmp_path):
         from idp_sdk._core.stack import StackDeployer

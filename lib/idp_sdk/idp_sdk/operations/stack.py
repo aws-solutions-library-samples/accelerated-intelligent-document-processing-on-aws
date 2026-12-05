@@ -527,6 +527,7 @@ class StackOperation:
         # A module swap an interrupted deploy left half done is finished or
         # undone first, so init finds a whole module.
         tf.recover_module_dir(directory)
+        tf.check_local_module_present(directory)
         # Plain init: the module and providers are the ones the deployment was
         # applied with, recorded in the lock file; nothing should float here.
         runner.init()
