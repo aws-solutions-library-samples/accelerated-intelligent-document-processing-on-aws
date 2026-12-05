@@ -945,8 +945,8 @@ class Run(tmt.Run):
             clashes = tmt.Sweeper(self, {}).inventory()
             if clashes:
                 raise PhaseFailed(
-                    "resources already carrying this run's name exist, so the sweep "
-                    "could reach something this run did not create: "
+                    "resources already carrying this run's name exist or could not be "
+                    "listed, so the sweep could reach something this run did not create: "
                     + ", ".join(clashes[:10])
                 )
         self.preflight_passed = True
@@ -1414,7 +1414,8 @@ class Run(tmt.Run):
         self.ctx["leftovers"] = left
         if left:
             raise PhaseFailed(
-                f"{len(left)} resources still stand: " + ", ".join(left[:15])
+                f"{len(left)} resources still stand or could not be listed: "
+                + ", ".join(left[:15])
             )
         return "nothing left"
 

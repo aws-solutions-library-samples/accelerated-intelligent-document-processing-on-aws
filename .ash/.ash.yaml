@@ -115,6 +115,7 @@ global_settings:
         extra in lib/idp_common_pkg/pyproject.toml.
     - rule_id: 'GHSA-ghv9-86vm-4v8m'
       path: 'src/ui/**'
+      expiration: '2026-12-08'
       reason: >-
         cross-spawn: Windows-only, and a development-time dependency of eslint that
         is not in the built Web UI bundle. Every fixed version was published on
@@ -122,6 +123,7 @@ global_settings:
         and override cross-spawn to ^7.1.2 after 2026-12-06.
     - rule_id: 'GHSA-m6qr-m48x-3xhh'
       path: 'src/ui/**'
+      expiration: '2026-12-08'
       reason: >-
         cross-spawn: Windows-only argument injection, and a development-time
         dependency of eslint that is not in the built Web UI bundle. The fixed 7.x
