@@ -5448,11 +5448,16 @@ def terraform_deploy_role_template(
                         ],
                     },
                     {
-                        # The upgrade test deploys the newest published release
-                        # first, and the module is read as this role. The object
-                        # is public, but a signed read of another account's object
-                        # still needs the caller's own policy to allow it. Read
-                        # only, and only the published Terraform modules.
+                        # A published release's module creates its Lambda
+                        # functions from code in the release bucket
+                        # (s3_bucket = "aws-ml-blog-<region>"), and Lambda reads
+                        # that code as the role creating the function: this one,
+                        # which the providers assume. The objects are public, but
+                        # a signed read of another account's object still needs
+                        # the caller's own policy to allow it. Read only, and only
+                        # the published release artifacts. (The module zip itself
+                        # is fetched by idp-cli with the build's own credentials,
+                        # not this role.)
                         "Sid": "TerraformPublishedReleaseModules",
                         "Effect": "Allow",
                         "Action": ["s3:GetObject"],

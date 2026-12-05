@@ -2041,10 +2041,12 @@ def test_retained_iam_roles_of_the_run_are_swept_and_no_others(cbd):
 
 
 def test_the_deploy_role_can_read_published_release_modules(role_template):
-    """The weekly upgrade test deploys the newest published release first, and
-    reads its module as this role. A signed read of another account's public
-    object still needs the caller's own policy to allow it, so without this the
-    upgrade run stops at the first module fetch with AccessDenied."""
+    """The weekly upgrade test deploys the newest published release first, whose
+    Lambda functions take their code from the release bucket. Lambda reads that
+    code as the role creating the function, which is this deploy role (the role
+    the providers assume), so a signed read of the public object needs this
+    role's own policy to allow it. The test pins the grant on this role, which
+    is the only one the providers act as."""
     import fnmatch
 
     derived, _ = role_template
