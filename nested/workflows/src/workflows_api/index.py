@@ -31,6 +31,7 @@ from idp_common.workflows import api as wf_api
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.definitions import DefinitionStore
 from idp_common.workflows.policies import PolicyStore
+from idp_common.workflows.service_roles import ServiceRoleStore
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -40,6 +41,15 @@ _API = wf_api.Api(
     cases=CaseStore(_resource.Table(os.environ["CASES_TABLE"])),
     definitions=DefinitionStore(_resource.Table(os.environ["WORKFLOWS_TABLE"])),
     policies=PolicyStore(_resource.Table(os.environ["POLICIES_TABLE"])),
+    # The feature platform's InstalledFeatures table holds extensions'
+    # registrations; with the platform off the name is empty and only the
+    # Admin-registered principals in WORKFLOWS_TABLE count.
+    service_roles=ServiceRoleStore(
+        _resource.Table(os.environ["WORKFLOWS_TABLE"]),
+        _resource.Table(os.environ["INSTALLED_FEATURES_TABLE"])
+        if os.environ.get("INSTALLED_FEATURES_TABLE")
+        else None,
+    ),
 )
 
 
@@ -56,9 +66,20 @@ if os.environ.get("DMN_ENGINE_FUNCTION"):
 
 
 def _service_roles(role_key: str) -> frozenset[str]:
-    """Service roles registered for an IAM role. Registration ships in a later slice;
-    until then no role has any, so the IAM route admits nobody (fail closed)."""
-    return frozenset()
+    """Service roles registered for an IAM role: approved extension registrations and
+    Admin-registered principals, read at most 60 seconds ago in this execution
+    environment. No roles on any read error (fail closed)."""
+    store = _API.service_roles
+    return store.roles_for(role_key) if store is not None else frozenset()
+
+
+def _learn_account(context: Any) -> None:
+    """Record this function's account, so a direct registration elsewhere is refused."""
+    store = _API.service_roles
+    arn = getattr(context, "invoked_function_arn", "") or ""
+    parts = arn.split(":")
+    if store is not None and not store.account and len(parts) > 4:
+        store.account = parts[4]
 
 
 # Exceptions named for the dispatcher's mapping (only the class name crosses the invoke).
@@ -120,6 +141,7 @@ def _http(status: int, body: Any) -> dict[str, Any]:
 
 
 def handler(event: dict[str, Any], context: Any = None) -> Any:
+    _learn_account(context)
     request_context = event.get("requestContext") or {}
     caller_arn = (request_context.get("identity") or {}).get("userArn")
     if caller_arn and "httpMethod" in event:

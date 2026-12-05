@@ -39,6 +39,7 @@ def _table(resource, name, gsi=False):
         attrs += [
             {"AttributeName": "wfIndexPk", "AttributeType": "S"},
             {"AttributeName": "wfIndexSk", "AttributeType": "S"},
+            {"AttributeName": "allIndexPk", "AttributeType": "S"},
         ]
         kwargs["GlobalSecondaryIndexes"] = [
             {
@@ -48,7 +49,15 @@ def _table(resource, name, gsi=False):
                     {"AttributeName": "wfIndexSk", "KeyType": "RANGE"},
                 ],
                 "Projection": {"ProjectionType": "KEYS_ONLY"},
-            }
+            },
+            {
+                "IndexName": "AllCases",
+                "KeySchema": [
+                    {"AttributeName": "allIndexPk", "KeyType": "HASH"},
+                    {"AttributeName": "wfIndexSk", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "KEYS_ONLY"},
+            },
         ]
     resource.create_table(**kwargs)
 
@@ -59,12 +68,19 @@ def handler(monkeypatch):
     monkeypatch.setenv("CASES_TABLE", "cases")
     monkeypatch.setenv("WORKFLOWS_TABLE", "workflows")
     monkeypatch.setenv("POLICIES_TABLE", "policies")
+    monkeypatch.setenv("INSTALLED_FEATURES_TABLE", "installed")
     monkeypatch.delenv("DMN_ENGINE_FUNCTION", raising=False)
     with mock_aws():
         resource = boto3.resource("dynamodb")
         _table(resource, "cases", gsi=True)
         _table(resource, "workflows")
         _table(resource, "policies")
+        resource.create_table(
+            TableName="installed",
+            KeySchema=[{"AttributeName": "featureId", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "featureId", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
         spec = importlib.util.spec_from_file_location("workflows_api_index", HANDLER)
         module = importlib.util.module_from_spec(spec)
         sys.modules["workflows_api_index"] = module
@@ -206,3 +222,136 @@ def test_a_policy_round_trips_through_the_cognito_route(handler):
         )
     )
     assert acc == {"periodStart": "2026-01-15", "values": {"limit_used": "0"}}
+
+
+def _install(status, roles=("designer",), role="pack"):
+    boto3.resource("dynamodb").Table("installed").put_item(
+        Item={
+            "featureId": "designer-ext",
+            "workflowServicePrincipals": {
+                f"arn:aws:iam::111122223333:role/{role}": list(roles)
+            },
+            "workflowServiceRolesStatus": status,
+        }
+    )
+
+
+def test_the_iam_route_admits_an_approved_feature_registration_only(handler):
+    _install("pending")
+    assert (
+        handler.handler(_iam_event("listWorkflows", {"input": {}}))["statusCode"] == 403
+    )
+    # A pending registration is approved by an Admin on the Cognito route.
+    with pytest.raises(PermissionError):
+        handler.handler(
+            _user_event(
+                "approveFeatureServiceRoles", {"input": {"featureId": "designer-ext"}}
+            )
+        )
+    approved = handler.handler(
+        _user_event(
+            "approveFeatureServiceRoles",
+            {"input": {"featureId": "designer-ext"}},
+            ("Admin",),
+        )
+    )
+    assert approved["status"] == "approved"
+    ok = handler.handler(_iam_event("listWorkflows", {"input": {}}))
+    assert ok["statusCode"] == 200
+    # Its service role admits its own operations only.
+    assert handler.handler(_iam_event("startCase", {"input": {}}))["statusCode"] == 403
+    # Approving a registration is never a service's operation.
+    refused = handler.handler(
+        _iam_event("approveFeatureServiceRoles", {"input": {"featureId": "x"}})
+    )
+    assert refused["statusCode"] == 403
+
+
+def test_the_iam_route_admits_an_admin_registered_principal(handler):
+    class Context:
+        invoked_function_arn = (
+            "arn:aws:lambda:us-east-1:111122223333:function:stack-workflows-api"
+        )
+
+    handler.handler(
+        _user_event(
+            "putServicePrincipal",
+            {
+                "input": {
+                    "roleArn": "arn:aws:iam::111122223333:role/pack",
+                    "roles": ["case-starter"],
+                }
+            },
+            ("Admin",),
+        ),
+        Context(),
+    )
+    # The account is learned from the context: another account's role is refused.
+    with pytest.raises(ValueError):
+        handler.handler(
+            _user_event(
+                "putServicePrincipal",
+                {
+                    "input": {
+                        "roleArn": "arn:aws:iam::999999999999:role/pack",
+                        "roles": ["case-starter"],
+                    }
+                },
+                ("Admin",),
+            ),
+            Context(),
+        )
+    listed = handler.handler(
+        _user_event("listServicePrincipals", {"input": {}}, ("Admin",))
+    )
+    assert [e["roleKey"] for e in listed["items"]] == ["aws:111122223333:pack"]
+    assert (
+        handler.handler(_iam_event("getCase", {"input": {"caseId": "c-x"}}))[
+            "statusCode"
+        ]
+        == 404
+    )
+
+
+def test_approving_with_nothing_pending_is_a_conflict(handler):
+    with pytest.raises(Exception) as caught:
+        handler.handler(
+            _user_event(
+                "approveFeatureServiceRoles",
+                {"input": {"featureId": "nothing"}},
+                ("Admin",),
+            )
+        )
+    assert type(caught.value).__name__ == "Conflict"
+
+
+def test_a_case_summary_names_the_claim_and_is_never_logged(handler, caplog):
+    import logging
+
+    handler.handler(
+        _user_event("putWorkflowDraft", {"input": {"definition": DEFINITION}})
+    )
+    with caplog.at_level(logging.DEBUG):
+        case = handler.handler(
+            _user_event(
+                "startCase",
+                {
+                    "input": {
+                        "workflowId": "wf",
+                        "test": True,
+                        "identifiers": {"claim_number": "CLM-SECRET-4"},
+                    }
+                },
+            )
+        )
+        got = handler.handler(
+            _user_event("getCase", {"input": {"caseId": case["caseId"]}})
+        )
+    assert got["events"][0]["summary"] == "Claim CLM-SECRET-4 received"
+    ours = [
+        r.getMessage()
+        for r in caplog.records
+        if not r.name.startswith(("botocore", "boto3", "urllib3", "moto"))
+    ]
+    assert any("getCase" in m for m in ours)
+    assert not any("CLM-SECRET-4" in m for m in ours)

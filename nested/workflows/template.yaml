@@ -63,11 +63,19 @@ Parameters:
     Default: "true"
     AllowedValues: ["true", "false"]
     Description: Trace the Workflow API function and the IAM API stage with X-Ray
+  InstalledFeaturesTableName:
+    Type: String
+    Default: ""
+    Description: >-
+      The feature platform's InstalledFeatures table, where extensions' Workflow API
+      service-role registrations are kept. Empty when the feature platform is off;
+      only Admin-registered principals then hold service roles
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
+  HasInstalledFeaturesTable: !Not [!Equals [!Ref InstalledFeaturesTableName, ""]]
   # As the host REST API: access logs at DEBUG and INFO only. A REST API stage
   # refuses an access log setting until the Region's API Gateway CloudWatch role
   # is set, which the host's API resolver stack does under the same condition;
@@ -470,6 +478,8 @@ Resources:
           AttributeType: S
         - AttributeName: wfIndexSk
           AttributeType: S
+        - AttributeName: allIndexPk
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -480,6 +490,17 @@ Resources:
         - IndexName: WorkflowCases
           KeySchema:
             - AttributeName: wfIndexPk
+              KeyType: HASH
+            - AttributeName: wfIndexSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
+        # Every case, newest first (listCases without a workflow). One partition
+        # (allIndexPk is the constant CASES): it suits this preview's volumes and
+        # caps the index's write rate, a known limit.
+        - IndexName: AllCases
+          KeySchema:
+            - AttributeName: allIndexPk
               KeyType: HASH
             - AttributeName: wfIndexSk
               KeyType: RANGE
@@ -559,7 +580,45 @@ Resources:
                   - !GetAtt WorkflowsTable.Arn
                   - !GetAtt CasesTable.Arn
                   - !Sub "${CasesTable.Arn}/index/WorkflowCases"
+                  - !Sub "${CasesTable.Arn}/index/AllCases"
                   - !GetAtt PoliciesTable.Arn
+              # deleteServicePrincipal removes an Admin-registered principal
+              # (SVC#<role key>); no other item of any table is deleted.
+              - Effect: Allow
+                Action: dynamodb:DeleteItem
+                Resource: !GetAtt WorkflowsTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys:
+                      - "SVC#*"
+              # Extensions' service-role registrations on the feature platform's
+              # InstalledFeatures table: read to decide what a role may call, and
+              # written only to approve one (approveFeatureServiceRoles), which
+              # names the approval attributes alone and returns nothing.
+              - !If
+                - HasInstalledFeaturesTable
+                - Effect: Allow
+                  Action:
+                    - dynamodb:Scan
+                    - dynamodb:GetItem
+                  Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${InstalledFeaturesTableName}"
+                - !Ref AWS::NoValue
+              - !If
+                - HasInstalledFeaturesTable
+                - Effect: Allow
+                  Action: dynamodb:UpdateItem
+                  Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${InstalledFeaturesTableName}"
+                  Condition:
+                    ForAllValues:StringEquals:
+                      dynamodb:Attributes:
+                        - featureId
+                        - workflowServicePrincipals
+                        - workflowServiceRolesStatus
+                        - workflowServiceRolesApprovedBy
+                        - workflowServiceRolesApprovedAt
+                    StringEqualsIfExists:
+                      dynamodb:ReturnValues: NONE
+                - !Ref AWS::NoValue
               - Effect: Allow
                 Action:
                   - kms:Decrypt
@@ -607,6 +666,7 @@ Resources:
           CASES_TABLE: !Ref CasesTable
           WORKFLOWS_TABLE: !Ref WorkflowsTable
           POLICIES_TABLE: !Ref PoliciesTable
+          INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTableName
           DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
       LoggingConfig:
         LogGroup: !Ref WorkflowsApiFunctionLogGroup
@@ -705,24 +765,42 @@ Outputs:
   WorkflowsApiFunctionArn:
     Description: The Workflow API function, which the host dispatcher routes the workflow operations to
     Value: !GetAtt WorkflowsApiFunction.Arn
+  # The six values below are also host exports, `<StackName>-<Name>`, for
+  # extensions (docs/workflows-api.md, "Exports"). This stack produces them
+  # itself rather than the feature platform's stack because the platform stack
+  # cannot depend on this one: this stack deploys after the API stack, which
+  # reads the platform stack's outputs, so the reverse edge would be a cycle.
+  # They exist exactly when workflows are enabled, because this stack does.
   WorkflowsIamApiUrl:
     Description: Base URL of the Workflow API's IAM route; POST {url}/op/{operation}
     Value: !Sub "https://${WorkflowsIamApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
+    Export:
+      Name: !Sub "${StackName}-WorkflowsIamApiUrl"
   WorkflowsIamApiId:
     Description: REST API id of the IAM route, for execute-api:Invoke grants
     Value: !Ref WorkflowsIamApi
+    Export:
+      Name: !Sub "${StackName}-WorkflowsIamApiId"
   WorkflowsTableName:
     Description: Workflow definitions and rule sets
     Value: !Ref WorkflowsTable
+    Export:
+      Name: !Sub "${StackName}-WorkflowsTableName"
   CasesTableName:
     Description: Case store
     Value: !Ref CasesTable
+    Export:
+      Name: !Sub "${StackName}-CasesTableName"
   PoliciesTableName:
     Description: Policy records and accumulators
     Value: !Ref PoliciesTable
+    Export:
+      Name: !Sub "${StackName}-PoliciesTableName"
   DmnEngineFunctionArn:
     Description: ARN of the DMN engine's live alias; invoke this, not the function
     Value: !Ref DmnEngineFunctionAlias
+    Export:
+      Name: !Sub "${StackName}-DmnEngineFunctionArn"
   DmnEngineFunctionName:
     Description: Name of the DMN engine function
     Value: !Ref DmnEngineFunction

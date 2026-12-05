@@ -136,11 +136,26 @@ EXPECTED_EXTENSION_SOURCES = {
 # current producer to withdraw an export that is in use, so a producer change
 # fails the HOST stack's update for every customer who has that stack installed.
 #
-# All 23 names are produced by the nested platform stack. The main template
-# deliberately declares no export at all: it cannot claim a name the nested stack
-# claims, and it is the parent whose declaration can safely be withdrawn, because
-# an extension can only exist on a platform-ON host.
+# The nested platform stack produces every name but the workflows ones. The main
+# template deliberately declares no export at all: it cannot claim a name the
+# nested stack claims, and it is the parent whose declaration can safely be
+# withdrawn, because an extension can only exist on a platform-ON host.
+#
+# The workflows names (WORKFLOWS_EXPORTS) are produced by the workflows nested
+# stack itself, which exists exactly when EnableWorkflows is true. The platform
+# stack cannot produce them: it would have to read the workflows stack's outputs,
+# and the workflows stack deploys after the API stack, which reads the platform
+# stack's outputs, so that edge would close a dependency cycle.
 # ---------------------------------------------------------------------------
+WORKFLOWS_TEMPLATE = "nested/workflows/template.yaml"
+WORKFLOWS_EXPORTS = (
+    "CasesTableName",
+    "DmnEngineFunctionArn",
+    "PoliciesTableName",
+    "WorkflowsIamApiId",
+    "WorkflowsIamApiUrl",
+    "WorkflowsTableName",
+)
 PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
     (
         "ApplyFeatureConfigPresetFunctionArn",
@@ -170,6 +185,7 @@ PINNED_PRODUCERS: dict[str, str] = dict.fromkeys(
     ),
     NESTED_PLATFORM_TEMPLATE,
 )
+PINNED_PRODUCERS.update(dict.fromkeys(WORKFLOWS_EXPORTS, WORKFLOWS_TEMPLATE))
 
 # Sentinels for pseudo-parameters that are constant across a deployment.
 PSEUDO = {

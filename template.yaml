@@ -16747,6 +16747,12 @@ Resources:
         LambdaArchitecture: !Ref LambdaArchitecture
         IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
         EnableXRayTracing: !Ref EnableXRayTracing
+        # Where extensions' service-role registrations live. Empty with the
+        # feature platform off, leaving only Admin-registered principals.
+        InstalledFeaturesTableName: !If
+          - IsFeaturePlatformEnabled
+          - !GetAtt FeaturePlatformStack.Outputs.InstalledFeaturesTableName
+          - ""
 
   # --- Step Functions State Machine ---
 
