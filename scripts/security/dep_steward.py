@@ -169,7 +169,9 @@ def candidates(report: Dict[str, Any]) -> List[Dict[str, Any]]:
         sev = f.get("severity", "")
         if dep_audit.RANK.get(sev, 0) > dep_audit.RANK.get(c["severity"], 0):
             c["severity"] = sev
-        c["advisories"].append({"id": f["id"], "severity": sev, "floors": floors})
+        c["advisories"].append(
+            {"id": f["id"], "severity": sev, "floors": floors, "source": source}
+        )
 
     # A package@version a person has already triaged is theirs to revisit; an
     # alias of the same advisory below the threshold (a PYSEC twin of an
@@ -305,17 +307,54 @@ def fetch_registry(name: str) -> Dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _proposal(c: Dict[str, Any], expires: dt.date, why: str) -> List[Dict[str, Any]]:
-    return [
-        {
-            "id": adv_id,
-            "package": c["package"],
-            "severity": c["severity"] or "UNSPECIFIED",
-            "reason": f"REVIEW: state why this is not reachable here. {why}",
-            "expires": expires.isoformat(),
-        }
-        for adv_id in c["ids"]
-    ]
+def _proposal(
+    c: Dict[str, Any],
+    expires: dt.date,
+    why: str,
+    lockfile: str,
+    today: dt.date,
+) -> List[Dict[str, Any]]:
+    """Both halves of an allowlist entry for each advisory OSV reports.
+
+    An unmapped advisory gets none: it has no OSV finding for an entry to
+    suppress, so the audit would fail the entry as stale (see the
+    ``srt-security-scan`` skill). Each proposal carries its ``.ash/.ash.yaml``
+    twin, with ``expiration`` mirroring ``expires``, because the two are added
+    and removed together and a test checks both directions.
+    """
+    reason = f"REVIEW: state why this is not reachable here. {why}"
+    tree = str(Path(lockfile).parent)
+    seen: List[str] = []
+    out = []
+    for adv in c["advisories"]:
+        if adv.get("source") == "unmapped" or adv["id"] in seen:
+            continue
+        seen.append(adv["id"])
+        out.append(
+            {
+                "allowlist": {
+                    "id": adv["id"],
+                    "package": c["package"],
+                    "severity": c["severity"] or "UNSPECIFIED",
+                    "reason": reason,
+                    "triagedOn": today.isoformat(),
+                    "expires": expires.isoformat(),
+                },
+                "ash": {
+                    "rule_id": adv["id"],
+                    "path": f"{tree}/**" if tree != "." else "**",
+                    "reason": reason,
+                    "expiration": expires.isoformat(),
+                },
+            }
+        )
+    return out
+
+
+UNMAPPED_ONLY = (
+    "it is known only from an unmapped advisory, which is never allowlisted; "
+    "bump it by hand once a fix is installable, or wait for GitHub to map it"
+)
 
 
 def plan_items(
@@ -393,18 +432,23 @@ def plan_items(
                     )
                 else:
                     revisit = (now + dt.timedelta(days=REVISIT_DAYS)).date()
+                    proposal = _proposal(
+                        c,
+                        revisit,
+                        "No fixed release is published; look again "
+                        f"by {revisit.isoformat()}.",
+                        rel,
+                        now.date(),
+                    )
                     item.update(
                         {
                             "class": "human",
-                            "reason": "no fixed release is published",
-                            "allowlist_proposal": _proposal(
-                                c,
-                                revisit,
-                                "No fixed release is published; look again "
-                                f"by {revisit.isoformat()}.",
-                            ),
+                            "reason": "no fixed release is published"
+                            + ("" if proposal else f"; {UNMAPPED_ONLY}"),
                         }
                     )
+                    if proposal:
+                        item["allowlist_proposal"] = proposal
                 items.append(item)
                 continue
             if c["package"] not in meta_cache:
@@ -413,21 +457,26 @@ def plan_items(
                 meta_cache[c["package"]], current, floor, age, now
             )
             if to is None and installable is not None:
+                proposal = _proposal(
+                    c,
+                    installable,
+                    f"Fixed in {'.'.join(map(str, floor))} or later, which "
+                    f"cannot be installed before {installable.isoformat()} "
+                    f"(min-release-age={age}).",
+                    rel,
+                    now.date(),
+                )
                 item.update(
                     {
                         "class": "human",
                         "reason": f"every fixed release is younger than the "
                         f"{age}-day release age; installable from "
-                        f"{installable.isoformat()}",
-                        "allowlist_proposal": _proposal(
-                            c,
-                            installable,
-                            f"Fixed in {'.'.join(map(str, floor))} or later, which "
-                            f"cannot be installed before {installable.isoformat()} "
-                            f"(min-release-age={age}).",
-                        ),
+                        f"{installable.isoformat()}"
+                        + ("" if proposal else f"; {UNMAPPED_ONLY}"),
                     }
                 )
+                if proposal:
+                    item["allowlist_proposal"] = proposal
             elif to is None:
                 item.update(
                     {
@@ -475,7 +524,9 @@ def apply_override(pkg_json: Dict[str, Any], item: Dict[str, Any]) -> bool:
     if isinstance(plain, dict):
         return False
     key = item["package"] if isinstance(plain, str) else item["override_key"]
-    overrides[key] = f"^{item['to']}"
+    # Exact, so what lands is the release chosen against the release age,
+    # whatever the npm on the runner does with min-release-age.
+    overrides[key] = item["to"]
     return True
 
 
@@ -517,13 +568,24 @@ def lock_snapshot(lock: Dict[str, Any]) -> Dict[str, set]:
     return out
 
 
+def landed(lock: Dict[str, Any], item: Dict[str, Any]) -> bool:
+    """Every copy of the package on the planned line is exactly ``to``."""
+    current = parse_version(item["from"])
+    on_line = [
+        x
+        for x in lock_versions(lock, item["package"])
+        if (v := parse_version(x)) and current and line_of(v) == line_of(current)
+    ]
+    return bool(on_line) and set(on_line) == {item["to"]}
+
+
 def unplanned_moves(
     before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
 ) -> List[str]:
     """``package@version`` the relock brought in that the plan did not name.
 
-    A planned package may land on any release of its line at or above its
-    floor; every other package may only stay as it was or drop out.
+    A planned package may land only on its planned ``to``; every other package
+    may only stay as it was or drop out.
     """
     old, new = lock_snapshot(before), lock_snapshot(after)
     names = {it["package"]: it for it in planned}
@@ -531,17 +593,7 @@ def unplanned_moves(
     for name, versions in sorted(new.items()):
         for version in sorted(versions - old.get(name, set())):
             it = names.get(name)
-            v = parse_version(version)
-            floor = parse_version(it.get("floor") or it["to"]) if it else None
-            current = parse_version(it["from"]) if it else None
-            if (
-                it is None
-                or v is None
-                or floor is None
-                or current is None
-                or v < floor
-                or line_of(v) != line_of(current)
-            ):
+            if it is None or version != it.get("to"):
                 moved.append(f"{name}@{version}")
     return moved
 
@@ -592,7 +644,9 @@ def apply_items(
         stuck = [
             it
             for it in placed
-            if relocked is None or it["from"] in lock_versions(relocked, it["package"])
+            if relocked is None
+            or it["from"] in lock_versions(relocked, it["package"])
+            or (it.get("override_key") and not landed(relocked, it))
         ]
         if stuck:
             # All or nothing per lockfile: a partial relock is not what was tested.
@@ -651,19 +705,36 @@ def markdown(items: List[Dict[str, Any]]) -> str:
                 f"{', '.join(it['ids'])}; {', '.join(it['sources'])}){reason}"
             )
             if it.get("allowlist_proposal"):
+                halves = [p["allowlist"] for p in it["allowlist_proposal"]]
+                ash = [p["ash"] for p in it["allowlist_proposal"]]
                 out.append(
                     "  <details><summary>Proposed allowlist entry (not written)"
-                    "</summary>\n\n  ```json\n"
+                    "</summary>\n\n  `scripts/security/dep_audit_allowlist.json`:\n\n"
+                    "  ```json\n"
                     + "\n".join(
                         "  " + line
-                        for line in json.dumps(
-                            it["allowlist_proposal"], indent=2
-                        ).splitlines()
+                        for line in json.dumps(halves, indent=2).splitlines()
                     )
+                    + "\n  ```\n\n  and its twin under `suppressions:` in "
+                    "`.ash/.ash.yaml`:\n\n  ```yaml\n"
+                    + "\n".join("  " + line for line in ash_yaml(ash).splitlines())
                     + "\n  ```\n  </details>"
                 )
         out.append("")
     return "\n".join(out) if out else "Nothing to do.\n"
+
+
+def ash_yaml(entries: List[Dict[str, str]]) -> str:
+    """The ``.ash/.ash.yaml`` suppression shape, quoted as that file quotes it."""
+    lines = []
+    for e in entries:
+        lines += [
+            f"- rule_id: '{e['rule_id']}'",
+            f"  path: '{e['path']}'",
+            f"  reason: >-\n    {e['reason']}",
+            f"  expiration: '{e['expiration']}'",
+        ]
+    return "\n".join(lines)
 
 
 def verify(
@@ -950,9 +1021,29 @@ def merge_when_green(
     return 0
 
 
+#: Dependabot's title, with or without a conventional-commit prefix
+#: (``chore(deps):``, ``build(deps-dev):``) and for a grouped bump ("bump a and b
+#: in /dir"), which only the default single-package form states versions for.
+_DEPENDABOT_TITLE = re.compile(
+    r"\bbump\s+(?P<names>.+?)\s+(?:from\s+\S+\s+to\s+\S+\s+)?in\s+(?P<dir>/\S*)",
+    re.IGNORECASE,
+)
+
+
+def dependabot_bump(title: str) -> Optional[Tuple[List[str], str]]:
+    """(package names, directory) a Dependabot pull request title bumps."""
+    m = _DEPENDABOT_TITLE.search(title)
+    if not m:
+        return None
+    names = [n for n in re.split(r",\s*|\s+and\s+", m.group("names")) if n]
+    return names, m.group("dir").rstrip("/") or "/"
+
+
 def close_superseded_dependabot(number: str, items: List[Dict[str, Any]]) -> None:
+    # A grouped pull request is closed only when every package it bumps is
+    # covered, so a bump this run did not make is not thrown away with it.
     merged = {
-        (it["package"], "/" + str(Path(it["lockfile"]).parent))
+        (it["package"], ("/" + str(Path(it["lockfile"]).parent)).rstrip("/.") or "/")
         for it in items
         if it["class"] == "auto"
     }
@@ -963,8 +1054,8 @@ def close_superseded_dependabot(number: str, items: List[Dict[str, Any]]) -> Non
         )
     )  # fmt: skip
     for pr in open_prs:
-        m = re.match(r"Bump (\S+) from \S+ to \S+ in (\S+)", pr["title"])
-        if m and (m.group(1), m.group(2)) in merged:
+        bumped = dependabot_bump(pr["title"])
+        if bumped and all((name, bumped[1]) in merged for name in bumped[0]):
             _run(
                 "gh", "pr", "close", str(pr["number"]), "--comment",
                 f"Superseded by #{number}, which the dependency steward merged.",

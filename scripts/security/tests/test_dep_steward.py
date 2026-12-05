@@ -198,10 +198,12 @@ class TestClassification:
             tmp_path, _finding("cross-spawn", "7.0.6", ["7.1.0"]), lock, meta
         )
         assert item["class"] == "human"
-        [entry] = item["allowlist_proposal"]
+        [proposal] = item["allowlist_proposal"]
+        entry = proposal["allowlist"]
         assert entry["expires"] == "2026-12-05"
         assert entry["id"] == "GHSA-aaaa" and entry["package"] == "cross-spawn"
         assert entry["reason"].startswith("REVIEW:")
+        assert entry["triagedOn"] == "2026-12-04"
 
     def test_the_age_comes_from_the_trees_npmrc(self, tmp_path):
         lock = _tree(tmp_path, "cross-spawn", "7.0.6", npmrc_age=2)
@@ -215,8 +217,8 @@ class TestClassification:
         lock = _tree(tmp_path, "xlsx", "0.20.2")
         [item] = _plan(tmp_path, _finding("xlsx", "0.20.2", []), lock, _meta())
         assert item["class"] == "human"
-        [entry] = item["allowlist_proposal"]
-        assert entry["expires"] == "2027-01-03"
+        [proposal] = item["allowlist_proposal"]
+        assert proposal["allowlist"]["expires"] == "2027-01-03"
 
     def test_python_is_always_human(self, tmp_path):
         lock = _tree(tmp_path, "parent", "1.0.0")
@@ -247,12 +249,12 @@ class TestApplying:
     def test_a_scoped_override_is_added(self):
         pkg = {"overrides": {"ws": "^8.23.0"}}
         assert dep_steward.apply_override(pkg, dict(self.ITEM))
-        assert pkg["overrides"] == {"ws": "^8.23.0", "cross-spawn@^7.0.0": "^7.1.0"}
+        assert pkg["overrides"] == {"ws": "^8.23.0", "cross-spawn@^7.0.0": "7.1.0"}
 
     def test_an_existing_plain_override_is_raised_not_shadowed(self):
         pkg = {"overrides": {"cross-spawn": ">=7.0.5"}}
         assert dep_steward.apply_override(pkg, dict(self.ITEM))
-        assert pkg["overrides"] == {"cross-spawn": "^7.1.0"}
+        assert pkg["overrides"] == {"cross-spawn": "7.1.0"}
 
     def test_a_nested_override_is_left_to_a_person(self):
         pkg = {"overrides": {"cross-spawn": {"which": "^2"}}}
@@ -313,17 +315,27 @@ class TestApplying:
         assert "left-pad@9.9.9" in items[0]["reason"]
         assert ((lock.parent / "package.json").read_text(), lock.read_text()) == before
 
-    def test_a_planned_package_landing_above_its_floor_is_not_unplanned(self):
+    def test_a_planned_package_must_land_exactly_on_its_version(self):
         before = {"packages": {"node_modules/cross-spawn": {"version": "7.0.6"}}}
-        after = {
-            "packages": {"node_modules/cross-spawn": {"version": "7.1.3"}},
-        }
+        after = {"packages": {"node_modules/cross-spawn": {"version": "7.1.0"}}}
         planned = [{**self.ITEM, "floor": "7.1.0"}]
         assert dep_steward.unplanned_moves(before, after, planned) == []
-        after["packages"]["node_modules/cross-spawn"]["version"] = "8.0.0"
+        after["packages"]["node_modules/cross-spawn"]["version"] = "7.1.3"
         assert dep_steward.unplanned_moves(before, after, planned) == [
-            "cross-spawn@8.0.0"
+            "cross-spawn@7.1.3"
         ]
+
+    def test_a_relock_that_lands_above_the_planned_version_is_not_kept(self, tmp_path):
+        """The override is exact, and the lockfile is checked against it, so
+        a newer release than the one chosen against the release age never lands."""
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        before = lock.read_text()
+        items = [{**self.ITEM, "lockfile": "ui/package-lock.json"}]
+        dep_steward.apply_items(
+            items, "auto", root=tmp_path, lock=self._relock("7.1.3")
+        )
+        assert items[0]["class"] == "human"
+        assert lock.read_text() == before
 
     def test_a_dropped_dependency_is_not_unplanned(self):
         before = {
@@ -342,7 +354,7 @@ class TestApplying:
             items, "review", root=tmp_path, lock=self._relock("7.1.0")
         )
         pkg = json.loads((lock.parent / "package.json").read_text())
-        assert pkg["overrides"] == {"cross-spawn@^7.0.0": "^7.1.0"}
+        assert pkg["overrides"] == {"cross-spawn@^7.0.0": "7.1.0"}
 
     def test_a_relock_that_takes_keeps_the_change(self, tmp_path):
         lock = _tree(tmp_path, "cross-spawn", "7.0.6")
@@ -352,7 +364,7 @@ class TestApplying:
         )
         assert items[0]["class"] == "auto"
         pkg = json.loads((lock.parent / "package.json").read_text())
-        assert pkg["overrides"] == {"cross-spawn@^7.0.0": "^7.1.0"}
+        assert pkg["overrides"] == {"cross-spawn@^7.0.0": "7.1.0"}
 
     def test_a_relock_that_does_not_take_is_reverted_and_demoted(self, tmp_path):
         lock = _tree(tmp_path, "cross-spawn", "7.0.6")
@@ -740,3 +752,121 @@ class TestTheTokenStaysOutOfArgvAndLogs:
         assert "exit 128" in text
         assert all(s not in text for s in secrets)
         assert err.value.__suppress_context__
+
+
+@pytest.mark.unit
+class TestAllowlistProposals:
+    def _unmapped(self, summary):
+        return {
+            "unmapped": {
+                "findings": [
+                    {
+                        "id": "GHSA-u",
+                        "ecosystem": "npm",
+                        "package": "cross-spawn",
+                        "version": "7.0.6",
+                        "severity": "HIGH",
+                        "summary": summary,
+                    }
+                ]
+            }
+        }
+
+    def test_an_unmapped_advisory_with_no_fix_gets_no_proposal(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        report = self._unmapped("cross-spawn through 7.0.6 allows injection")
+        [item] = _plan(tmp_path, report, lock, _meta())
+        assert item["class"] == "human"
+        assert "allowlist_proposal" not in item
+        assert "never allowlisted" in item["reason"]
+
+    def test_an_unmapped_advisory_inside_the_age_window_gets_no_proposal(
+        self, tmp_path
+    ):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        report = self._unmapped("cross-spawn before 7.1.0 allows injection")
+        [item] = _plan(tmp_path, report, lock, _meta(**{"7.1.0": "2026-12-01"}))
+        assert "allowlist_proposal" not in item
+
+    def test_a_mapped_id_beside_an_unmapped_one_is_proposed_alone(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        report = {
+            **self._unmapped("cross-spawn before 7.1.0 allows injection"),
+            **_finding("cross-spawn", "7.0.6", ["7.1.0"]),
+        }
+        [item] = _plan(tmp_path, report, lock, _meta(**{"7.1.0": "2026-12-01"}))
+        assert [p["allowlist"]["id"] for p in item["allowlist_proposal"]] == [
+            "GHSA-aaaa"
+        ]
+
+    def test_every_proposal_carries_its_ash_twin(self, tmp_path):
+        lock = _tree(tmp_path, "cross-spawn", "7.0.6")
+        meta = _meta(**{"7.1.0": "2026-11-28"})
+        [item] = _plan(
+            tmp_path, _finding("cross-spawn", "7.0.6", ["7.1.0"]), lock, meta
+        )
+        [proposal] = item["allowlist_proposal"]
+        ash = proposal["ash"]
+        assert ash["rule_id"] == proposal["allowlist"]["id"]
+        assert ash["expiration"] == proposal["allowlist"]["expires"]
+        assert ash["path"] == "ui/**"
+        text = dep_steward.markdown([item])
+        assert ".ash/.ash.yaml" in text and "expiration: '2026-12-05'" in text
+
+
+@pytest.mark.unit
+class TestDependabotTitles:
+    @pytest.mark.parametrize(
+        "title,expected",
+        [
+            (
+                "Bump cross-spawn from 7.0.6 to 7.1.2 in /src/ui",
+                (["cross-spawn"], "/src/ui"),
+            ),
+            (
+                "chore(deps): bump follow-redirects from 1.16.0 to 1.16.2 in /src/ui",
+                (["follow-redirects"], "/src/ui"),
+            ),
+            (
+                "build(deps-dev): bump fast-xml-parser from 5.10.1 to 5.12.0 in /docs-site",
+                (["fast-xml-parser"], "/docs-site"),
+            ),
+            (
+                "Bump react-router and react-router-dom in /src/ui",
+                (["react-router", "react-router-dom"], "/src/ui"),
+            ),
+            ("Update the README", None),
+        ],
+    )
+    def test_the_shapes_this_repo_produces(self, title, expected):
+        assert dep_steward.dependabot_bump(title) == expected
+
+    def test_a_grouped_bump_closes_only_when_every_package_is_covered(
+        self, monkeypatch
+    ):
+        gh = _FakeGh(
+            existing=[
+                {
+                    "number": 5,
+                    "title": "chore(deps): bump cross-spawn from 7.0.6 to 7.1.2 in /src/ui",
+                },
+                {"number": 6, "title": "Bump cross-spawn and which in /src/ui"},
+            ]
+        )
+        monkeypatch.setattr(dep_steward, "_run", gh)
+        items = [
+            {
+                "class": "auto",
+                "package": "cross-spawn",
+                "lockfile": "src/ui/package-lock.json",
+            }
+        ]
+        dep_steward.close_superseded_dependabot("9", items)
+        assert [c[3] for c in gh.ran("gh", "pr", "close")] == ["5"]
+
+
+@pytest.mark.unit
+def test_both_documents_name_the_steward_as_the_github_unmapped_consumer():
+    repo = SCRIPT_DIR.parents[1]
+    for rel in ("docs/testing.md", ".github/workflows/security-checks.yml"):
+        assert "dep-steward.yml" in (repo / rel).read_text(encoding="utf-8"), rel
