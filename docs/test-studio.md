@@ -24,18 +24,21 @@ https://github.com/user-attachments/assets/9dfe2aac-f69e-4354-a44e-1fa2cf38fc6a
 ## Generating synthetic test sets
 
 When the [Test Set Generator](extensions/idp-data-generator.md) extension is
-installed, the **Test Sets** tab shows a **Generate Test Set** button. It
-opens a modal to generate labeled synthetic documents (PDF + ground-truth JSON)
-— either from a plain-language description of a document type, or from an
-existing configuration profile's document class. You can add an optional
+installed, you can generate labeled synthetic documents (PDF + ground-truth JSON)
+in two places: choose **Generate synthetic documents** in the
+[Create test set](#creating-test-sets) wizard, or open a test set and choose
+**Add documents → Generate synthetic documents** to generate into that set.
+Either way you generate from a plain-language description of a document type or
+from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
-Generation runs as a background job; the resulting test set appears in the list
-when it completes. A new set's name whose id is already taken is refused when
-the job is submitted, with the same message Test Studio gives. Click a test set's
-name to preview its generated documents without running a test execution. See the
-[Test Set Generator extension](extensions/idp-data-generator.md) for details and
-installation.
+Generation runs as a background job. A new set is listed straight away with a
+**Generating** status, and that status shows the job's progress until it
+completes. A new set's name whose id is already taken is refused when the job is
+submitted, with the same message Test Studio gives. Once generation completes,
+click a test set's name to preview its generated documents without running a test
+execution. See the [Test Set Generator extension](extensions/idp-data-generator.md)
+for details and installation.
 
 
 ## Deploying the ConfBench benchmark on demand
