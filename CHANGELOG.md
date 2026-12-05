@@ -84,6 +84,10 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly cross-feature edge sweep keeps an unfixed finding in view without paying to find it again.** It now remembers each edge's last review, so an edge none of whose sides changed since is not reviewed again, and its earlier findings are listed in that night's report as still open. Edges never reviewed, or changed since, are reviewed first, so none waits behind the nightly cap. See `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
+- **The PII Anonymizer's documentation and Config Pairing wizard say which documents are redacted.** Redaction follows the profile a document is processed under, so a document that upload metadata, a prefix mapping, an attribute mapping, a Test Studio run or a reprocess routes to a profile other than the initiating one is not redacted, whichever profile is active. The page lists those routes and says how to redact everything under a prefix, and the wizard's success message says so in one sentence. See [Which documents are redacted](docs/extensions/pii-anonymizer.md#which-documents-are-redacted).
+
+- **The Test Sets page's generation outcome messages are in French (Canada).** The messages shown when a synthetic-data generation job completes or fails, and the name of a generating set started elsewhere without one, were English in both languages.
+
 ### Fixed
 
 - **A pricing table that lists a model more than once is priced the same way everywhere.** The cost reports combined the units of same-named entries, while the document's Estimated Cost table and the hourly control-plane cost table kept only the last entry, so a unit that only an earlier entry listed was priced in one place and unpriced in the others. All three now combine the entries, the last row winning for a unit more than one of them lists. The shipped price list repeats no name, so this affects only a table that does. See [Cost calculator](docs/cost-calculator.md).
