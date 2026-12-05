@@ -151,9 +151,6 @@ def create_analytics_agent(
     - Control-plane Lambdas (dashboards, agents, resolvers) → `control_plane_hourly`.
     - Data-plane pipeline Lambdas (OCR/Classification/Extraction/etc.) compute → `data_plane_lambda_hourly`.
     - Total Lambda compute = `SUM(est_lambda_cost)` UNIONed across both.
-    - An all-in total adding these to `metering_*` cost excludes
-      `service_api LIKE '%/lambda/%'` from the metering side: those rows are the
-      same data-plane compute, metered per doc.
 
     Full detail, including tier-picker sample SQL: `get_table_info(['metering_hourly'])`.
     
