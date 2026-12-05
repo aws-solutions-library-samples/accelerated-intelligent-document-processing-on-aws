@@ -15179,6 +15179,14 @@
     "message": "Suppression de {deleted} sur {total, plural, one {# jeu de tests} other {# jeux de tests}}. {reason}",
     "sourceHash": "29b94ac1d12a0d5d"
   },
+  "testStudio.testSets.generation.completed": {
+    "message": "La génération de données synthétiques est terminée : « {name} ».",
+    "sourceHash": "d0dcec50d9b3e7eb"
+  },
+  "testStudio.testSets.generation.failed": {
+    "message": "La génération de données synthétiques a échoué pour « {name} » : {reason}",
+    "sourceHash": "be9fdfd92f250c22"
+  },
   "testStudio.testSets.generation.generating": {
     "message": "Génération en cours…",
     "sourceHash": "d20a4476a0a85978"
@@ -15190,6 +15198,14 @@
   "testStudio.testSets.generation.starting": {
     "message": "Démarrage de la génération",
     "sourceHash": "aedb625a1afa7c5b"
+  },
+  "testStudio.testSets.generation.unknownError": {
+    "message": "erreur inconnue",
+    "sourceHash": "3e4443e52275a9a0"
+  },
+  "testStudio.testSets.generation.unnamedJob": {
+    "message": "Documents synthétiques",
+    "sourceHash": "88f5e4f85d58533c"
   },
   "topNavigation.feedback.ariaLabel": {
     "message": "Commentaires et signalement des problèmes",

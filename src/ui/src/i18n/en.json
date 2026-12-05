@@ -15179,6 +15179,14 @@
     "defaultMessage": "Deleted {deleted} of {total, plural, one {# test set} other {# test sets}}. {reason}",
     "description": "Error shown on the Test Sets page when a delete of several test sets removed some and not others. {reason} is the server’s message naming each test set that was refused (busy) or failed, and why."
   },
+  "testStudio.testSets.generation.completed": {
+    "defaultMessage": "Synthetic data generation complete: \"{name}\".",
+    "description": "Success message on the Test Sets page when a synthetic-document generation job finishes. {name} is the test set name or generation label the job runs under."
+  },
+  "testStudio.testSets.generation.failed": {
+    "defaultMessage": "Synthetic data generation failed for \"{name}\": {reason}",
+    "description": "Error shown on the Test Sets page when a synthetic-document generation job fails. {name} is the test set name or generation label the job runs under; {reason} is the generator’s error message, untranslated, or the unknown-error text when it gave none."
+  },
   "testStudio.testSets.generation.generating": {
     "defaultMessage": "Generating…",
     "description": "Status of a test set row on the Test Sets page while synthetic documents are being generated for it and the generator has not yet reported its progress."
@@ -15190,6 +15198,14 @@
   "testStudio.testSets.generation.starting": {
     "defaultMessage": "Starting generation",
     "description": "Status of a test set row on the Test Sets page in the moment after a synthetic-document generation job is submitted, before the generator reports its progress."
+  },
+  "testStudio.testSets.generation.unknownError": {
+    "defaultMessage": "unknown error",
+    "description": "The reason given, in lower case after a colon, in the Test Sets page’s generation-failed message when the generator reported no error message."
+  },
+  "testStudio.testSets.generation.unnamedJob": {
+    "defaultMessage": "Synthetic documents",
+    "description": "Name a test set row on the Test Sets page is listed under while a synthetic-document generation job started elsewhere (for example from Quick Start) runs without a test set name or configuration version."
   },
   "topNavigation.feedback.ariaLabel": {
     "defaultMessage": "Feedback and issue reporting",

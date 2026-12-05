@@ -341,7 +341,9 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
                   <Box>
                     Activate the initiating profile to start redacting. Documents
                     uploaded under it are redacted first; the redacted copy is
-                    processed under the companion profile.
+                    processed under the companion profile. A document that upload
+                    metadata, a prefix mapping or an attribute mapping routes to
+                    another profile is not redacted.
                   </Box>
                   <Button onClick={activate} loading={busy}>
                     Activate {result.initiating}

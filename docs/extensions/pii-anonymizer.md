@@ -122,12 +122,47 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
    saves a profile but warns that part of its configuration will not take
    effect (for example a routing rule that can never match), the wizard lists
    those warnings under the created pair.
-4. Click **Activate** to make the initiating profile active.
+4. Click **Activate** to make the initiating profile active. Activation does not
+   reach every document; see [Which documents are redacted](#which-documents-are-redacted).
 
 The preprocessing step is **generic** — a Lambda ARN plus key/value args — so the
 `preprocessing` section in **View/Edit Configuration** works for any preprocessing
 job, not just PII. This feature's settings (mode, model, redaction, companion,
 store_mapping) live in that hook's `args`.
+
+### Which documents are redacted
+
+⚠️ **Redaction follows the profile a document is processed under, not the active
+profile.** The preprocessing hook belongs to the initiating profile, so a document is
+redacted only when it resolves to that profile. Activating it sets only the fallback,
+the profile a document gets when nothing else chooses one. Each of these chooses a
+profile ahead of the active one, and a document it routes to any other profile is
+**not redacted**:
+
+- its upload names a profile, for example with the profile selector in **Upload
+  Documents** or `--config-profile` in the CLI;
+- a [prefix mapping](../configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+  governs its key;
+- an [attribute mapping](../configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute)
+  matches its attributes;
+- a Test Studio run submits it under the profile the run selects; or
+- it is [reprocessed](../configuration-profiles.md#reprocessing) under another
+  profile.
+
+A route that chooses the initiating profile runs the redaction hook, subject to the
+[supported formats](#formats). So to redact everything that lands under a prefix, point
+that prefix's mapping at the initiating profile rather than relying on activation.
+
+⚠️ **A reprocess can move a document onto the initiating profile.** A reprocess
+from the beginning that names no profile resolves the profile again: a caller
+restricted to a set of profiles keeps the document's own profile, but for anyone else
+a matching prefix mapping applies, and otherwise the active profile. So a document
+that ran under another profile, and was not redacted, is redacted when it is
+reprocessed that way while the initiating profile is active. In **Redact copy and
+stop** mode its original is then deleted. Name the profile in the Reprocess dialog to
+keep a document where it is. A reprocess from a later step does not run
+preprocessing, so it neither redacts a document nor deletes one. A document's **Config source** shows which route chose its
+profile.
 
 ## RBAC — how access works
 

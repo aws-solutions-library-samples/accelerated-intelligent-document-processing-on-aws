@@ -84,6 +84,10 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly cross-feature edge sweep keeps an unfixed finding in view without paying to find it again.** It now remembers each edge's last review, so an edge none of whose sides changed since is not reviewed again, and its earlier findings are listed in that night's report as still open. Edges never reviewed, or changed since, are reviewed first, so none waits behind the nightly cap. See `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
+- **The PII Anonymizer's documentation and Config Pairing wizard say which documents are redacted.** Redaction follows the profile a document is processed under, so a document that upload metadata, a prefix mapping, an attribute mapping, a Test Studio run or a reprocess routes to a profile other than the initiating one is not redacted, whichever profile is active. The page lists those routes, says how to redact everything under a prefix, and warns that a reprocess naming no profile can move a document onto the initiating profile, which in *redact copy and stop* mode deletes its original. The wizard's success message gives the routing rule in one sentence. See [Which documents are redacted](docs/extensions/pii-anonymizer.md#which-documents-are-redacted).
+
+- **The Test Sets page's generation outcome messages are in French (Canada).** The messages shown when a synthetic-data generation job completes or fails, and the name of a generating set started elsewhere without one, were English in both languages.
+
 ### Fixed
 
 - **The document's cost tables no longer price a unit or pricing entry named after a built-in object property.** The Estimated Cost and metering tables looked prices up without checking that the pricing table itself held the name, so a unit called `constructor` or `toString` was shown with a cost of NaN instead of as unpriced, and a metering key ending in such a name with a count of 0 was shown as $0.00 instead of unpriced. Only names the pricing table and the backend's declarations actually hold are read now. **Action:** none. ([#2414](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2414))
