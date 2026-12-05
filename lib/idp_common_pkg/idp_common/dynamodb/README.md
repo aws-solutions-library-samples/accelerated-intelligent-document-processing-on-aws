@@ -28,7 +28,7 @@ the table is not the TrackingTable: the constructor falls back to the
 | `delete_item(key, *, condition_expression=None, expression_attribute_names=None, expression_attribute_values=None, return_values=None)` | Delete an item, optionally conditionally |
 | `batch_get_items(keys, *, consistent_read=False, projection_expression=None, expression_attribute_names=None, max_attempts=6)` | Get many items: de-duplicated, chunked at 100, `UnprocessedKeys` retried |
 | `batch_write_items(*, put_items=(), delete_keys=(), max_attempts=6)` | Put and/or delete many items: deletes de-duplicated, chunked at 25, `UnprocessedItems` retried |
-| `transact_write_items(transact_items)` | Execute a transaction (`Put`, `Update`, `Delete`, `ConditionCheck`) |
+| `transact_write_items(transact_items)` | Execute a transaction (`Put`, `Update`, `Delete`, `ConditionCheck`). An item without `TableName` gets the client's table; an item that names its own table keeps it, so one transaction can write a second table (a review queue's history item and its document history twin) |
 | `scan(...)` | One page of a scan, with optional filter |
 | `scan_all(...)` | Scan every page, following `LastEvaluatedKey` |
 | `query(key_condition_expression, expression_attribute_names=None, expression_attribute_values=None, limit=None, exclusive_start_key=None, *, index_name=None, scan_index_forward=None, filter_expression=None, projection_expression=None, select=None, consistent_read=None)` | One page of a query |
@@ -188,6 +188,17 @@ S3 object versions into a manifest):
 - `delete_document_run(object_key, run_id)` - Remove a run record and decrement
   `VersionCount` (S3 artifact cleanup is the caller's responsibility via
   `document_versions.delete_run_artifacts`).
+
+#### The document's partition
+
+`PK = doc#<key>` holds the document row (`SK = none`), its run records (`SK =
+run#…`) and its history entries (`SK = hist#…`, written by
+[`idp_common.document_history`](../document_history/README.md)). Only the
+`SK = none` item is the document: the row's Put replaces that item alone, so run
+records and history entries survive it, and the GSI attribute backfill
+(`src/lambda/backfill_gsi_attributes`) touches a `doc#` item only when its `SK` is
+`none`. `delete_documents.delete_single_document` deletes the run records and the
+history entries with the row, by `begins_with(SK, …)` queries of the partition.
 
 **Purging output before a re-run:**
 

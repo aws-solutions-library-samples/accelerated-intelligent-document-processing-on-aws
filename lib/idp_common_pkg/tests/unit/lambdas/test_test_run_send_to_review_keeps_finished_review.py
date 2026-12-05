@@ -89,6 +89,9 @@ KEPT = {
     "Review Skipped": ("legacy", LegacyHitlStatus.REVIEW_SKIPPED.value),
     "queue complete": ("queue", "complete"),
     "queue rejected": ("queue", "rejected"),
+    # A skipped review's status-object status: the tracker writes "complete" to
+    # the row instead, so it is seeded raw. Finished, so kept.
+    "not_reviewed (status object)": ("raw", "not_reviewed"),
     "COMPLETED (A2I)": ("raw", "COMPLETED"),
 }
 REOPENED = {

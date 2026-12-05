@@ -240,6 +240,21 @@ def test_discovery_terminal_sets_completedat(ddb_env):
     assert res["clustersFound"] == 3
 
 
+def test_discovery_status_writes_warnings(ddb_env):
+    mod, _ = ddb_env
+    warnings = '[{"code": "SAMPLE_INPUT", "message": "m"}]'
+    res = _seed_discovery(
+        mod, {"jobId": "j3", "status": "COMPLETED", "warnings": warnings}
+    )
+    assert res["warnings"] == warnings
+    [job] = [
+        j
+        for j in mod.dispatch("listDiscoveryJobs", _ev({}))["DiscoveryJobs"]
+        if j["jobId"] == "j3"
+    ]
+    assert job["warnings"] == warnings
+
+
 def test_discovery_invalid_status_raises(ddb_env):
     mod, _ = ddb_env
     with pytest.raises(ValueError):

@@ -43,6 +43,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [download-results](#download-results)
   - [use-as-baseline](#use-as-baseline)
   - [list-versions](#list-versions)
+  - [document-history](#document-history)
   - [delete-documents](#delete-documents)
   - [generate-manifest](#generate-manifest)
   - [validate-manifest](#validate-manifest)
@@ -1621,7 +1622,14 @@ FINAL STATUS: COMPLETED | Duration: 125.4s | Exit Code: 0
 
 `review_queue`, `routed_by`, `routing_reason`, `policy_failures` and
 `policy_failure_count` are present only for a document that was placed in a review
-queue and has that value. `policy_failures` lists the first failed policy rules and
+queue and has that value. Once a review has ended, the status also shows the latest
+[review result](./review-queues.md#review-results): the review result, the review
+reason (with a reroute's target), the review note, who reviewed it and when, and the
+earlier reviews. The note and the earlier reviews come from the document's review
+status object, so they appear for a single document only. In `--format json` these
+are `review_result`, `review_reason`, `review_reason_label`, `review_target`,
+`review_note`, `reviewed_by`, `reviewed_at` and `review_results` (each earlier
+result carries its own `review_queue`). `policy_failures` lists the first failed policy rules and
 `policy_failure_count` counts all of them.
 
 **Scripting Examples:**
@@ -1813,6 +1821,52 @@ Output is a table of `Run ID`, `Completed`, `Config Profile`, `Pages`, and `File
 
 ---
 
+### `document-history`
+
+Print a document's [History](human-review.md#review-history), newest first, a page at
+a time: every upload, processing run, review event, review result and saved field
+edit the server recorded, then the history the document recorded before durable
+history existed, marked `(legacy)`. The entries, event codes and labels are the ones
+**Reports › History** shows in the web UI, read through the SDK's
+[`document.get_history()`](idp-sdk.md#documentget_history).
+
+It runs with your AWS credentials, which a Cognito user's configuration-profile scope
+does not limit. Entries can hold review notes and field values.
+
+**Usage:**
+```bash
+idp-cli document-history [OPTIONS]
+```
+
+**Options:**
+- `--stack-name` (required): CloudFormation stack name
+- `--document-id` (required): Document ID (its S3 input key)
+- `--kind`: `all` (default), `field_edits`, `review` (every review event) or
+  `review_results` (the events that ended a review)
+- `--limit`: Entries read per page (default 50, at most 200). A page can list fewer,
+  because the limit bounds the entries read before `--kind` is applied
+- `--next-token`: Continue from the token a previous page printed
+- `--all`: Read every page
+- `--json`: Print the result (`document_id`, `entries`, `next_token`) as JSON to
+  stdout
+- `--region`: AWS region (optional)
+
+Without `--json` the entries are printed as a table (**Time**, **Event**, **By**,
+**Details**, **Run or cycle**) on stderr, followed by `More entries: --next-token …`
+when there are more. With `--json`, stdout holds only the JSON, so it can be piped;
+everything else goes to stderr. An unknown kind, a bad token or a failed read prints
+the error and exits 1.
+
+**Examples:**
+```bash
+# The latest entries of a document
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf
+
+# Every review result, with its reason and review note, as JSON
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf \
+    --kind review_results --all --json
+```
+
 ### `delete-documents`
 
 Delete documents and all associated data from the IDP system.
@@ -1843,8 +1897,11 @@ idp-cli delete-documents [OPTIONS]
   versioned, so the uploaded file is not kept as a recoverable noncurrent version; a
   deleted upload cannot be restored from the bucket afterwards.
 - Processed outputs from output bucket, including every version (document version history)
-- DynamoDB tracking records
+- DynamoDB tracking records, including the document's run records and its
+  [History](human-review.md#review-history) entries
 - List entries in tracking table
+- The document's review queue items (the item, its drafts and its history), on a
+  stack with review queues
 
 The input purge needs `s3:ListBucketVersions` on the input bucket and
 `s3:DeleteObjectVersion` on its objects, in addition to the unversioned permissions. With
@@ -3331,6 +3388,10 @@ idp-cli review-queues create --stack-name my-stack \
 # Replace a queue's definition from a file; options given with it override it
 idp-cli review-queues update --stack-name my-stack --file approvals.yaml --disabled
 
+# Give a queue a reroute reason, so a reviewer can hand a document to another team
+idp-cli review-queues update --stack-name my-stack --id approvals \
+    --rerouted-reason fraud_team "Reroute to Fraud team" "Fraud team"
+
 # Delete a queue; the documents in it move to the Default queue
 idp-cli review-queues delete --stack-name my-stack --id approvals --yes
 
@@ -3349,10 +3410,14 @@ idp-cli review-queues questionnaire --stack-name my-stack --queue approvals --ve
 
 `create` and `update` take the definition from `--file` (YAML or JSON), from options
 (`--id`, `--name`, `--description`, `--priority`, `--time-limit-minutes`, `--annotator`,
-`--checklist-item`, `--reject-reason`, `--skip-reason`, `--enabled` / `--disabled`), or
-both. Only the id is required to create a queue. An update replaces the definition: a
-setting left out is reset to its default, except Enabled, the skip reasons, the
-questionnaire, and the extracted-data and document-pages settings, which are kept.
+`--checklist-item`, `--reject-reason`, `--release-reason`, `--accepted-reason KEY LABEL`,
+`--rerouted-reason KEY LABEL TARGET`, `--no-accepted-reasons`, `--no-rerouted-reasons`,
+`--enabled` / `--disabled`), or both; the reason options repeat. Only the id is
+required to create a queue. An update replaces the definition: a setting left out is
+reset to its default, except Enabled, the reason lists, the questionnaire, and the
+extracted-data and document-pages settings, which keep their stored values.
+`--no-accepted-reasons` and `--no-rerouted-reasons` clear those lists. See
+[Creating a queue](./review-queues.md#creating-a-queue) for what each list does.
 `update --expected-version <n>` refuses the update if the queue has been written since
 it was at version `n` (the `version` that `review-queues list --json` shows), so two
 editors cannot overwrite each other unnoticed; without it the update replaces

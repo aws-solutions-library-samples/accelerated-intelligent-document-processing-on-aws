@@ -258,14 +258,14 @@ class ReviewSweeper:
                 )
             if new.history_count < 200:
                 new.history_count += 1
-                extra.append(
-                    self.store.history_txn_item(
+                extra.extend(
+                    self.store.history_txn_items(
                         item.doc_key,
                         item.cycle_id,
                         "lease_expired",
                         None,
                         {"owner": owner_email},
-                        item.expires_after,
+                        keys.history_ttl(item),
                         now_ms=now_ms,
                         now_iso=_iso(now),
                     )

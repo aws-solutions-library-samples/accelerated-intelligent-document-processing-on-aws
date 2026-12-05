@@ -198,6 +198,46 @@ either bound returns a tool error the agent can read, rather than an image.
 `version=`. With none it raises `ValueError` before the model runs; there is no
 fallback to the active profile.
 
+### Rules discovery writes general rules and flags document-specific ones
+
+The rule-discovery prompts (`discovery.rules` in `base-rule-discovery.yaml`, the
+fallback `_prompt_rules_discovery`, and the agentic task prompt, which is the same
+text) ask for rules that state a general requirement any document of the type can
+be checked against, keep the limits, thresholds and codes a policy states, and never
+copy the values of one document. They also ask the model to set `input_kind` on the
+rule-class object: `policy` when the document states rules, `sample` when it is one
+example of the documents to check (it then infers the rules for that type).
+
+`discovery_rules_from_document`, after `clean_rule_classes`:
+
+- reads `input_kind` (`_input_kind_of`: `sample` when any class says so, otherwise
+  `policy`, a non-string value included) and pops it from every class, so it is
+  never saved; the local path pops it too;
+- runs `idp_common.config.rule_specificity.find_document_specific_rules` over the
+  classes in the shape they are saved in. It is a deterministic, regex-only,
+  standard-library check of each rule's name and description for amounts with
+  cents, dates, account, card and long numbers, references and personal titles,
+  with exemptions for the limits and cut-off dates a policy states;
+- builds `DiscoveryWarning`s (`code`, `rule`, `text`, `message`): `SAMPLE_INPUT`
+  first for a sample, then one `DOCUMENT_SPECIFIC_RULE` per finding not marked as
+  reviewed, at most `MAX_RULE_WARNINGS`, then one "…and N more" warning;
+- logs `event=rules_discovery_specificity input_kind=<v> flagged=<n>`, with no
+  rule text;
+- saves as before, and returns `discoveryWarnings` (dumped without empty fields)
+  and `inputKind`. An already-saved job returns `discoveryWarnings: []`.
+
+The discovery processor writes the warnings to the job's `warnings` attribute as a
+JSON string, only when there are any; `statusMessage` keeps its text. Nothing is
+refused or rewritten.
+
+A rule property carrying `x-aws-idp-specificity-reviewed`
+(`X_AWS_IDP_SPECIFICITY_REVIEWED`), set by **Mark as reviewed** in the Policy Schema
+tab to `{"name": <rule key>, "description": <text>}`, is reported as reviewed while
+both still match the rule; an edit to either brings the flag back. The
+configuration resolver runs the same check on `getConfigVersion` and returns
+`policyRuleFindings` (not to Annotators), so the Policy Schema tab never
+reimplements it.
+
 ### Rules discovery can accumulate uploads into a policy group (#608)
 
 `discovery_rules_from_document(..., policy_group=...)` names an optional group,

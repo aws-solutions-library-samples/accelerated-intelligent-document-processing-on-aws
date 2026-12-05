@@ -11,6 +11,7 @@ Unit tests for the ExtractionService class.
 import pytest
 
 # Import standard library modules first
+import logging
 from textwrap import dedent
 from unittest.mock import patch
 
@@ -323,6 +324,7 @@ class TestExtractionService:
         mock_get_text_content,
         service,
         sample_document,
+        caplog,
     ):
         """Test processing a document section with invalid JSON response."""
         # Mock responses
@@ -342,7 +344,16 @@ class TestExtractionService:
         }
 
         # Process the document section
-        result = service.process_document_section(sample_document, "1")
+        with caplog.at_level(logging.DEBUG, logger="idp_common.extraction.service"):
+            result = service.process_document_section(sample_document, "1")
+
+        # The unparsed output is extracted values: the error line must not carry
+        # it, and only a DEBUG line may.
+        leaking = {
+            r.levelname for r in caplog.records if "This is not valid JSON" in r.message
+        }
+        assert any("JSON repair failed" in r.message for r in caplog.records)
+        assert leaking == {"DEBUG"}, leaking
 
         # Verify the document was updated
         assert (

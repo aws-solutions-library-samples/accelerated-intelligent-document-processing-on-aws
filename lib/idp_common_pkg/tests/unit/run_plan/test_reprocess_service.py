@@ -2103,7 +2103,9 @@ class TestASupersededReviewIsRecorded:
         assert history[0] == self.EARLIER
         (entry,) = self._superseding(history)
         assert history[-1] == entry
-        assert {k: v for k, v in entry.items() if k != "timestamp"} == {
+        assert {
+            k: v for k, v in entry.items() if k not in ("timestamp", "historyId")
+        } == {
             "action": "superseded_by_reprocess",
             "user": "author@example.com",
             "requestedVia": "api",
@@ -2113,6 +2115,8 @@ class TestASupersededReviewIsRecorded:
             "supersededReviewBy": "reviewer@example.com",
         }
         assert entry["timestamp"].startswith("20")
+        # The document history entry recording it has this id (IDP-0015).
+        assert len(entry["historyId"]) == 32
 
     def test_a_queue_review_names_its_cycle_and_queue(self, harness):
         harness.documents.add(_document(hitl_status="rejected"))

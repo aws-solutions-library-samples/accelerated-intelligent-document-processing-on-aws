@@ -11,7 +11,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
 type BuilderProps = Record<string, unknown> & { onRoutingChange: (routing: unknown) => void; formValues: Record<string, unknown> };
@@ -93,10 +93,12 @@ const settle = () =>
   });
 
 const renderPage = async (): Promise<void> => {
-  window.location.hash = '#/documents/config';
+  window.location.hash = '#/documents/config/default';
   renderWithIntl(
-    <MemoryRouter>
-      <ConfigurationLayout />
+    <MemoryRouter initialEntries={[window.location.hash.slice(1)]}>
+      <Routes>
+        <Route path="/documents/config/:profile" element={<ConfigurationLayout />} />
+      </Routes>
     </MemoryRouter>,
   );
   await settle();

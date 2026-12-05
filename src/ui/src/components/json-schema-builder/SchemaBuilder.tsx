@@ -18,13 +18,15 @@ import type { InputProps } from '@cloudscape-design/components';
 import { useSchemaDesigner } from '../../hooks/useSchemaDesigner';
 import { useSchemaValidation } from '../../hooks/useSchemaValidation';
 import { useDebounce } from '../../hooks/useDebounce';
-import { TYPE_OPTIONS, X_AWS_IDP_DOCUMENT_TYPE, X_AWS_IDP_RULE_ID } from '../../constants/schemaConstants';
+import { useIntl } from 'react-intl';
+import { TYPE_OPTIONS, X_AWS_IDP_DOCUMENT_TYPE, X_AWS_IDP_RULE_ID, X_AWS_IDP_SPECIFICITY_REVIEWED } from '../../constants/schemaConstants';
 import SchemaCanvas from './SchemaCanvas';
 import SchemaInspector from './SchemaInspector';
 import SchemaPreviewTabs from './SchemaPreviewTabs';
 import StandardClassCatalog from './StandardClassCatalog';
 import { formatTypeBadge, DocumentTypeBadge } from './utils/badgeHelpers';
 import { refAttributeUpdates, refNode } from './utils/schemaHelpers';
+import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings } from './utils/specificity';
 
 interface SchemaClass {
   id: string;
@@ -54,6 +56,8 @@ interface SchemaBuilderProps {
   onChange?: ((schema: unknown, isDirty: boolean) => void) | null;
   onValidate?: ((isValid: boolean, errors: ValidationError[]) => void) | null;
   isRuleSchema?: boolean;
+  /** The server's document-specific findings; read only on the Policy Schema tab. */
+  policyRuleFindings?: PolicyRuleFindings | null;
 }
 
 const SchemaBuilder = ({
@@ -62,6 +66,7 @@ const SchemaBuilder = ({
   onValidate = null,
   isRuleSchema = false,
   highlightClassName = null,
+  policyRuleFindings = null,
 }: SchemaBuilderProps & { highlightClassName?: string | null }): React.JSX.Element => {
   const {
     classes,
@@ -86,6 +91,7 @@ const SchemaBuilder = ({
   } = useSchemaDesigner(initialSchema || [], isRuleSchema);
 
   const { validateSchema } = useSchemaValidation();
+  const intl = useIntl();
 
   const [showPreview, setShowPreview] = useState(false);
   const [showAddClassModal, setShowAddClassModal] = useState(false);
@@ -119,6 +125,26 @@ const SchemaBuilder = ({
 
   // Memoize the exported schema to avoid recalculating on every render
   const currentSchema = useMemo(() => exportSchema(), [exportSchema]);
+
+  // Policy rules still flagged as they are now edited: a rule reworded or marked
+  // as reviewed drops out before the profile is saved.
+  const flaggedRuleCount = useMemo(() => {
+    if (!isRuleSchema || !policyRuleFindings?.findings.length) return 0;
+    return classes.reduce(
+      (count, cls) =>
+        count +
+        Object.entries((cls.attributes?.properties || {}) as Record<string, Record<string, unknown>>).filter(
+          ([name, rule]) =>
+            specificityFlag(
+              findingFor(policyRuleFindings, cls.name, name),
+              name,
+              rule?.description as string | undefined,
+              rule?.[X_AWS_IDP_SPECIFICITY_REVIEWED],
+            ) === 'flagged',
+        ).length,
+      0,
+    );
+  }, [classes, isRuleSchema, policyRuleFindings]);
 
   useEffect(() => {
     if (onChange) {
@@ -411,6 +437,12 @@ const SchemaBuilder = ({
       )}
 
       <SpaceBetween size="l">
+        {isRuleSchema && policyRuleFindings?.error && <Alert type="error">{intl.formatMessage(specificityMessages.checkFailed)}</Alert>}
+        {isRuleSchema && flaggedRuleCount > 0 && (
+          <Alert type="warning" header={intl.formatMessage(specificityMessages.summary, { count: flaggedRuleCount })}>
+            {intl.formatMessage(specificityMessages.summaryBody)}
+          </Alert>
+        )}
         {aggregatedValidationErrors.length > 0 && (
           <Alert type="error" dismissible onDismiss={() => setAggregatedValidationErrors([])} header="Schema Validation Errors">
             <ul>
@@ -669,6 +701,7 @@ const SchemaBuilder = ({
                     onAddAttribute={handleAddAttribute}
                     availableClasses={classes}
                     isRuleSchema={isRuleSchema}
+                    specificityFindings={isRuleSchema ? policyRuleFindings : null}
                   />
 
                   <SchemaInspector
@@ -690,6 +723,7 @@ const SchemaBuilder = ({
                       (selectedAttributeId ? getSelectedClass()?.attributes?.required?.includes(selectedAttributeId) : false) || false
                     }
                     isRuleSchema={isRuleSchema}
+                    specificityFinding={isRuleSchema ? findingFor(policyRuleFindings, getSelectedClass()?.name, selectedAttributeId) : null}
                     onToggleRequired={(checked) => {
                       const selectedClass = getSelectedClass();
                       if (!selectedClass || !selectedClass.attributes) return;

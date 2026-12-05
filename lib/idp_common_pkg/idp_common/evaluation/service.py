@@ -1137,9 +1137,13 @@ class EvaluationService:
                             else int(float(value))
                         )
                     except ValueError:
+                        # The value is an extracted one, so only its length is
+                        # logged above DEBUG.
                         logger.warning(
-                            f"Could not convert '{value}' to {expected_type} for field {field_name}"
+                            f"Could not convert a {len(value)}-character string to "
+                            f"{expected_type} for field {field_name}"
                         )
+                        logger.debug(f"Unconvertible value for {field_name}: {value!r}")
                         # Return None instead of original string to prevent Pydantic crash
                         # The field will be treated as missing/empty during comparison
                         return None
@@ -1189,9 +1193,13 @@ class EvaluationService:
                 return value
 
         except Exception as e:
+            # The exception text can quote the value, so only its type is logged
+            # above DEBUG.
             logger.warning(
-                f"Error coercing value for field {field_name}: {str(e)}. Returning original value."
+                f"Error coercing value for field {field_name}: {type(e).__name__}. "
+                "Returning original value."
             )
+            logger.debug(f"Coercion error for {field_name}: {e}")
             return value
 
     def _drop_field_at_path(
@@ -1458,11 +1466,13 @@ class EvaluationService:
                 and len(cleaned_actual) == 1
             ):
                 raw_output_preview = str(cleaned_actual.get("raw_output", ""))[:500]
+                # The raw output is model output about the document, so its preview
+                # is logged at DEBUG only.
                 logger.error(
                     f"Section {section.section_id}: Extraction produced unparsed raw_output. "
-                    f"This indicates the LLM output could not be parsed as valid JSON. "
-                    f"Raw output preview: {raw_output_preview}..."
+                    f"This indicates the LLM output could not be parsed as valid JSON."
                 )
+                logger.debug(f"Raw output preview: {raw_output_preview}...")
 
                 failure_reason = (
                     f"Extraction parsing failed for section {section.section_id}. "

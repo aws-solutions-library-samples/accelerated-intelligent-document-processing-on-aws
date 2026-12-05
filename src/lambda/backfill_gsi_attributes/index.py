@@ -144,7 +144,7 @@ def lambda_handler(event, context):
             pk = item.get("PK", "")
             
             # Determine what updates are needed
-            updates = _determine_updates(item, pk, run_exists)
+            updates = _determine_updates(item, pk, run_exists, sk=item.get("SK"))
             
             if not updates:
                 stats["skipped"] += 1
@@ -258,11 +258,18 @@ def _status_rules_out_pending(hitl_status):
     )
 
 
-def _determine_updates(item, pk, run_exists=None):
+def _determine_updates(item, pk, run_exists=None, sk="none"):
     """
     Determine which attributes need to be set on this item.
     Returns a dict of {attribute_name: value} or empty dict if no updates needed.
+
+    In a ``doc#`` partition only the document row (``SK = "none"``) is a document:
+    the run (``run#``), attribute lookup (``attr#``) and history (``hist#``) items
+    beside it must never gain ``ItemType`` or ``ConfidenceAlertCount``, which would
+    put them on the document-list GSI.
     """
+    if pk.startswith("doc#") and sk != "none":
+        return {}
     updates = {}
     
     # 1. Check if ItemType needs to be set

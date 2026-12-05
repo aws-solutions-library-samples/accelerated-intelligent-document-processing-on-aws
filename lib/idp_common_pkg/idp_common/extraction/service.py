@@ -7372,10 +7372,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                             )
                     else:
                         # Repair failed - store raw output
+                        # The raw output is extracted values: preview at DEBUG only.
                         logger.error(
-                            f"JSON repair failed: {repair_info.get('error', 'unknown error')}. "
-                            f"Raw output preview: {extracted_text[:500]}..."
+                            f"JSON repair failed: {repair_info.get('error', 'unknown error')}"
                         )
+                        logger.debug(f"Raw output preview: {extracted_text[:500]}...")
                         extracted_fields = {"raw_output": extracted_text}
                         parsing_succeeded = False
 

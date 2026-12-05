@@ -142,6 +142,12 @@ class FakeDocumentService:
         self.updated.append(document)
 
 
+def _content(result):
+    """A stored section result without the edit history the server adds to it
+    (IDP-0015; asserted in test_index_history.py)."""
+    return {k: v for k, v in result.items() if k != "_editHistory"}
+
+
 @pytest.fixture
 def aws(monkeypatch):
     """A moto-backed account with the tracking table, buckets and queue in place."""
@@ -1041,7 +1047,7 @@ def test_saving_edits_on_a_single_section_document_keeps_the_review_in_progress(
     )
     service, reprocess, result = run_save(mod, ["Reviewer"])
 
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
     stored = read_doc(table)
     assert stored["HITLStatus"] == "InProgress"
     assert stored["HITLSectionsPending"] == ["sec-1"]
@@ -1080,7 +1086,7 @@ def test_a_reviewer_who_does_not_own_the_review_may_not_save(mod, table, owner):
 def test_an_admin_may_save_edits_on_a_review_owned_by_someone_else(mod, table):
     put_doc(table, HITLStatus="InProgress", HITLReviewOwner="someone-else")
     run_save(mod, ["Admin"], email="admin@example.com")
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
     assert read_doc(table)["HITLReviewOwner"] == "someone-else"
 
 
@@ -1112,7 +1118,7 @@ def test_an_admin_may_not_save_edits_once_the_review_is_finished(mod, table, sta
 def test_the_owner_may_save_edits_while_the_review_is_open(mod, table, status):
     put_doc(table, HITLStatus=status, HITLReviewOwner="rev")
     run_save(mod, ["Reviewer"])
-    assert s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY) == EDITED_RESULT
+    assert _content(s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)) == EDITED_RESULT
 
 
 @pytest.mark.unit
@@ -1200,7 +1206,7 @@ def test_edited_data_is_written_to_the_section_output_uri_unchanged(mod, table):
         [FakeSection("sec-1", f"s3://{OUTPUT_BUCKET}/sections/sec-1/result.json")]
     )
     run_complete(mod, document, section_id="sec-1", edited_data=json.dumps(edited))
-    assert s3_json(mod, OUTPUT_BUCKET, "sections/sec-1/result.json") == edited
+    assert _content(s3_json(mod, OUTPUT_BUCKET, "sections/sec-1/result.json")) == edited
 
 
 @pytest.mark.unit
@@ -2567,3 +2573,32 @@ def test_a_legacy_review_run_starts_a_new_list_of_review_results(mod, queue):
 
     assert document.review_results == []
     assert service.removed == [["ReviewResults"]]
+
+
+@pytest.mark.unit
+def test_a_json_string_payload_is_written_as_the_object_it_holds(mod):
+    mod.save_edited_data_to_s3(
+        f"s3://{OUTPUT_BUCKET}/str.json", json.dumps({"inference_result": {"a": 1}})
+    )
+    assert s3_json(mod, OUTPUT_BUCKET, "str.json") == {"inference_result": {"a": 1}}
+
+
+@pytest.mark.unit
+def test_a_write_that_fails_raises_to_the_caller(mod):
+    """The section save reads the stored result first, so its own failure tests
+    stop before the write; the write's failure is asserted here directly."""
+    with pytest.raises(Exception):  # noqa: B017 - botocore ClientError subclass
+        mod.save_edited_data_to_s3("s3://no-such-bucket-anywhere/result.json", {"a": 1})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("edited_data", ["[1, 2]", ["a"], '"text"'])
+def test_edits_that_are_not_a_json_object_are_refused(mod, table, edited_data):
+    put_doc(table, HITLPendingReview="true")
+    document = FakeDocument([FakeSection("sec-1", f"s3://{OUTPUT_BUCKET}/1.json")])
+    service = FakeDocumentService(document)
+    with patch.object(mod, "create_document_service", return_value=service):
+        with pytest.raises(ValueError, match="editedData must be a JSON object"):
+            mod.complete_section_review(OBJECT_KEY, "sec-1", edited_data=edited_data)
+    assert "HITLCompleted" not in read_doc(table)
+    assert service.updated == []
