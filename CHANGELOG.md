@@ -51,6 +51,8 @@ SPDX-License-Identifier: MIT-0
 
 - **Each reason list in the queue dialog has an info popover.** Accepted, Reroute, Reject and Release reasons each say when a reviewer is asked for a reason and what happens to it, and the accepted and reroute popovers say that routing rules test the key as `review_reason`. See [Creating a queue](docs/review-queues.md#creating-a-queue).
 
+- **An extension's page can supply the web UI's help panel and be deep-linked.** The context the host passes to an extension's UI now includes `setToolsContent` and `openTools`, which put the extension's own content in the right-hand tools panel while its page is shown and open it, and `subPath` and `navigate`, so every URL below `#/features/<featureId>/` reaches the extension and can be bookmarked. Extensions that use none of these behave as before. See [Supply the help panel](docs/feature-platform-developer-guide.md#optional-supply-the-help-panel) and [Deep-linkable sub-paths](docs/feature-platform-developer-guide.md#optional-deep-linkable-sub-paths).
+
 ### Changed
 
 - **The Review information panel shows the routing rule and its reason first.** The failed policy rules and the confidence alerts are behind one **Show details (n)**, where n counts both and is the panel's only count; it opens expanded for an item no routing rule placed and nobody sent to review. A document's earlier reviews moved from the panel to **Reports › History › Review Results**. See the [Annotator guide](docs/review-queues.md#annotator-guide).
