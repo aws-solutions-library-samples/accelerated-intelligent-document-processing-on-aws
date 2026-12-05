@@ -112,6 +112,9 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
    - `<base>__pii_target` — the *companion*, which processes the redacted copy.
+
+   Both start as a copy of the base's configuration. If the base
+   cannot be read, the wizard shows the error and saves nothing.
 4. Click **Activate** to make the initiating profile active.
 
 The preprocessing step is **generic** — a Lambda ARN plus key/value args — so the
