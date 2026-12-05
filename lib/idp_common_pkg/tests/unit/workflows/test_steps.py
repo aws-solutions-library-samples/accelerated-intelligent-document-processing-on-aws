@@ -284,6 +284,11 @@ def test_accumulating_needs_a_prior_read_and_refers_on_stale_totals(world):
     assert _step(runner, other, "accumulate", {}, {"limit": "5"})["status"] == "ok"
     stale = _step(runner, case_id, "accumulate", {}, {"limit": "1"})
     assert stale["status"] == "refer" and "stale" in stale["reason"]
+    # The refusal is in the case history, not only in the routed result.
+    last = runner.cases.events(case_id)[-1]
+    assert last["type"] == "error"
+    assert last["output"]["code"] == "StepRefused"
+    assert "stale" in last["output"]["message"]
 
 
 def test_two_conflicts_refer(world, monkeypatch):

@@ -427,8 +427,8 @@ def script_item(
 
 
 def load_script(table: Any, case_id: str) -> Optional[dict[str, Any]]:
-    """A calibration case's script, ``{runId, name, expiresAt, answers, documents,
-    agentOutputs, policy, accumulatorsBefore}``, or None."""
+    """A calibration case's script, ``{runId, name, caseId, expiresAt, answers,
+    documents, agentOutputs, policy, accumulatorsBefore}``, or None."""
     item = table.get_item(
         Key={"PK": f"CASE#{case_id}", "SK": SCRIPT_SK}, ConsistentRead=True
     ).get("Item")
@@ -438,6 +438,7 @@ def load_script(table: Any, case_id: str) -> Optional[dict[str, Any]]:
     script.update(
         runId=str(item["runId"]),
         name=str(item["name"]),
+        caseId=case_id,
         expiresAt=int(item.get("expiresAt") or 0),
     )
     return script
@@ -468,8 +469,13 @@ def scripted_answers(
 class SandboxPolicyStore(PolicyStore):
     """The policy provider a calibration case reads. It serves exactly one policy, the
     case's fixture, and keeps its running totals in the **case** table under
-    ``CALRUN#<runId>#ACC#…``, each with the case's time to live, starting from the
-    case's ``accumulatorsBefore``. It never reads or writes the policies table."""
+    ``CALRUN#<runId>#CASE#<caseId>#ACC#…``, each with the case's time to live,
+    starting from the case's ``accumulatorsBefore``. It never reads or writes the
+    policies table.
+
+    The totals are scoped to the one case, not to the run: every case starts from its
+    own ``accumulatorsBefore``, so cases of one run that share a policy number must
+    neither see each other's deltas nor contend for the same items."""
 
     def __init__(
         self,
@@ -478,9 +484,13 @@ class SandboxPolicyStore(PolicyStore):
         policy: Optional[Mapping[str, Any]],
         before: Optional[Mapping[str, Any]],
         expires_at: int,
+        case_id: str,
     ) -> None:
         super().__init__(table)
+        if not case_id or "#" in case_id:
+            raise PolicyError(f"calibration case id {case_id!r} is not usable")
         self.run_id = run_id
+        self.case_id = case_id
         self.policy = dict(policy) if policy else None
         self.before = {str(k): Decimal(str(v)) for k, v in (before or {}).items()}
         self.expires_at = int(expires_at)
@@ -493,7 +503,7 @@ class SandboxPolicyStore(PolicyStore):
 
     def _acc_key(self, policy: Mapping[str, Any], period: str, name: str):
         key = super()._acc_key(policy, period, name)
-        return {**key, "PK": f"CALRUN#{self.run_id}#{key['PK']}"}
+        return {**key, "PK": f"CALRUN#{self.run_id}#CASE#{self.case_id}#{key['PK']}"}
 
     def get_policy(
         self, policy_number: str, as_of: Optional[str] = None

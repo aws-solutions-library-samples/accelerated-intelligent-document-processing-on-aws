@@ -30,7 +30,7 @@ from idp_common.workflows.calibration import (
 from idp_common.workflows.cases import CaseStore, fold
 from idp_common.workflows.definitions import DefinitionStore
 from idp_common.workflows.documents import TaskTokens
-from idp_common.workflows.policies import PolicyNotFound, PolicyStore
+from idp_common.workflows.policies import PolicyError, PolicyNotFound, PolicyStore
 from idp_common.workflows.runtime import StateMachines
 from idp_common.workflows.steps import StepRunner, _comparable
 
@@ -397,7 +397,7 @@ def test_a_draft_runs_on_its_own_state_machine_and_each_case_is_compared(world):
 
 def test_a_run_never_touches_the_live_policies_table(world):
     """The isolation guarantee: policy lookups read the case's fixture, and running
-    totals start from the case's accumulatorsBefore and are written under the run's own
+    totals start from the case's accumulatorsBefore and are written under the case's own
     CALRUN# namespace in the case table, never as live ACC# or POLICY# items."""
     api = world["api"]
     live = PolicyStore(world["policies"])
@@ -422,17 +422,16 @@ def test_a_run_never_touches_the_live_policies_table(world):
     items = _scan(api.cases.table)
     sandbox = [i for i in items if i["PK"].startswith("CALRUN#")]
     assert {i["SK"] for i in sandbox} == {"deductible", "limit"}
-    assert all(
-        i["PK"].startswith(f"CALRUN#{run['runId']}#ACC#HPM-1#pet-1#") for i in sandbox
-    )
+    (case_id,) = {
+        i["caseId"] for i in items if i.get("SK") == "META" and i.get("calibration")
+    }
+    scope = f"CALRUN#{run['runId']}#CASE#{case_id}#ACC#HPM-1#pet-1#"
+    assert all(i["PK"].startswith(scope) for i in sandbox)
     # accumulatorsBefore plus the case's deltas (100 deductible, 486 limit).
     values = {i["SK"]: i["value"] for i in sandbox}
     assert values == {"deductible": "100", "limit": "1486.00"}
     assert not [i for i in items if i["PK"].startswith(("ACC#", "POLICY#"))]
     # Every item of the case expires; none indexes an identifier.
-    (case_id,) = {
-        i["caseId"] for i in items if i.get("SK") == "META" and i.get("calibration")
-    }
     own = [i for i in items if i["PK"] == f"CASE#{case_id}"] + sandbox
     assert own and all(int(i["expiresAt"]) > 0 for i in own)
     assert not [i for i in items if i["PK"].startswith("IDENT#")]
@@ -442,11 +441,44 @@ def test_a_run_never_touches_the_live_policies_table(world):
     )
 
 
+def test_cases_of_one_run_that_share_a_policy_keep_their_own_totals(world):
+    """Each case starts from its own accumulatorsBefore. Two cases on the same policy
+    number in one run must neither see each other's deltas nor write the same items:
+    sharing them made a later case's stale-read check refuse, and the case refer."""
+    api = world["api"]
+    _claim_setup(world)
+    for name in ("first", "second"):
+        api.call(
+            AUTHOR,
+            "putCalibrationCase",
+            {"workflowId": "claim", "case": _claim_case(name)},
+        )
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    result = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert [c["status"] for c in result["cases"]] == ["passed", "passed"]
+    by_case: dict[str, dict[str, str]] = {}
+    for item in _scan(api.cases.table):
+        if item["PK"].startswith("CALRUN#") and "#ACC#" in item["PK"]:
+            scope = item["PK"].split("#ACC#")[0]
+            by_case.setdefault(scope, {})[item["SK"]] = item["value"]
+    assert len(by_case) == 2
+    assert all(v == {"deductible": "100", "limit": "1486.00"} for v in by_case.values())
+
+
+def test_a_sandbox_needs_a_usable_case_id(world):
+    for case_id in ("", "a#b"):
+        with pytest.raises(PolicyError):
+            SandboxPolicyStore(world["policies"], "cr-1", None, {}, 1, case_id)
+
+
 def test_a_case_without_a_fixture_policy_finds_no_policy(world):
-    store = SandboxPolicyStore(world["policies"], "cr-1", None, {}, 1)
+    store = SandboxPolicyStore(world["policies"], "cr-1", None, {}, 1, "c-1")
     with pytest.raises(PolicyNotFound):
         store.get_policy("HPM-1")
-    fixture = SandboxPolicyStore(world["policies"], "cr-1", policy(), {}, 1)
+    fixture = SandboxPolicyStore(world["policies"], "cr-1", policy(), {}, 1, "c-1")
     with pytest.raises(PolicyNotFound):
         fixture.get_policy("HPM-2")
     assert fixture.get_policy("HPM-1")["policyNumber"] == "HPM-1"
