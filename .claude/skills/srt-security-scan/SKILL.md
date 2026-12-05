@@ -37,10 +37,19 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   `scripts/security/dep_audit_allowlist.json`, with a real justification
   (`{"id": "GHSA-…", "package": "…", "reason": "…"}`). Prefer bumping the pin;
   allowlist only when the advisory is genuinely unreachable, and say why.
-- **Exit 2 means the audit could not run** (OSV unreachable) — that is not a
-  pass. Exit 1 is findings, 0 is clean.
+- **Exit 2 means the audit could not run** (OSV unreachable, a missing tool, an
+  empty manifest, or an allowlist `expires` that is not `YYYY-MM-DD`) — that is
+  not a pass. Exit 1 is findings, 0 is clean.
 - **An allowlist entry that matched no finding is exit 1 too.** Delete it, and its
   twin in `.ash/.ash.yaml`; it would otherwise pre-approve the id if it came back.
+- **Give a holding-position entry an `expires` date** (`"expires": "YYYY-MM-DD"`):
+  a fix that exists but is still inside `src/ui/.npmrc`'s release-age window, or
+  any reason that promises a revisit. The entry suppresses through that date and
+  its advisory gates again the day after (at or above the threshold); every run
+  lists entries due within three days. Pick a working day with room to act, mirror
+  the date as `expiration` on the `.ash/.ash.yaml` twin, and when it expires do what
+  the reason says and delete the entry rather than moving the date. Leave it off an entry whose reason is a lasting judgement (unreachable code,
+  an OSV range artifact).
 - **Read the `UNMAPPED ADVISORIES` section; it never fails the build.** It lists
   unreviewed GitHub advisories with no package mapping whose summary names a pinned
   package and a range including its version — the class a commercial scanner

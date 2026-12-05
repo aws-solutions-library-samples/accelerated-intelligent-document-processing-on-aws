@@ -25,13 +25,15 @@
     "package": "cross-spawn",
     "severity": "CRITICAL",
     "reason": "Not reachable in the shipped product, and the fixed releases are inside the repository's release-age window. The advisory affects Windows only: cross-spawn spawning a non-shim batch file with crafted arguments. Here cross-spawn is a development-time dependency of eslint in src/ui (npm ls: eslint -> cross-spawn); it is not part of the built Web UI bundle, and lint runs on Linux CI runners and developer machines. Every fixed version (7.1.0 through 8.0.0) was published on 2026-11-28/29, and src/ui/.npmrc sets min-release-age=7, so none can be installed before 2026-12-06. Remove this entry and add an override to cross-spawn ^7.1.2 in src/ui/package.json once that date has passed.",
-    "triagedOn": "2026-12-01"
+    "triagedOn": "2026-12-01",
+    "expires": "2026-12-08"
   },
   {
     "id": "GHSA-m6qr-m48x-3xhh",
     "package": "cross-spawn",
     "severity": "HIGH",
     "reason": "Not reachable in the shipped product, and the fixed releases are inside the repository's release-age window. The advisory affects Windows only: backslashes before a double quote in an argument let it split into extra arguments. Here cross-spawn is a development-time dependency of eslint in src/ui (npm ls: eslint -> cross-spawn); it is not part of the built Web UI bundle, and lint runs on Linux CI runners and developer machines. The fixed 7.x release (7.1.0) and every later one were published on 2026-11-28/29, and src/ui/.npmrc sets min-release-age=7, so none can be installed before 2026-12-06. Remove this entry together with GHSA-ghv9-86vm-4v8m when the cross-spawn ^7.1.2 override is added after that date.",
-    "triagedOn": "2026-12-04"
+    "triagedOn": "2026-12-04",
+    "expires": "2026-12-08"
   }
 ]
