@@ -220,6 +220,11 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 
 ### `startCase`
 
+`startCase` is the only way a case starts in this release, on either route. The S3-prefix
+and SQS triggers in the design are not built: a document uploaded to the InputBucket is
+processed as an ordinary document and starts no case. A calibration run starts its own
+sandboxed cases.
+
 ```json
 {"input": {
   "workflowId": "pet-reimbursement",
