@@ -732,6 +732,12 @@ class _Compiler:
             expression = getattr(step, name)
             if expression:
                 args[name] = _jsonata(_guarded(f"({rewrite(expression, scope.var)})"))
+        if step.verdict == "refer":
+            # The reason the step routed here gave, when it referred with one.
+            args["routedReason"] = _jsonata(
+                "($states.input.status = 'refer' and $exists($states.input.reason))"
+                " ? $states.input.reason : null"
+            )
         scope.states[step.id] = self._task(
             scope,
             step_id=step.id,

@@ -917,7 +917,18 @@ def test_facts_that_refer_count_a_default_refer_only_when_the_step_routes_none(
     aws["host"].process(key, sections=[("Invoice", INVOICE)])
     assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "referred"
     names = [name for name, _, _ in emitted(lines)]
-    assert names == ["DocumentWaitSeconds"] + (["DefaultRefer"] if default else [])
+    assert names == ["DocumentWaitSeconds", "StepErrors"] + (
+        ["DefaultRefer"] if default else []
+    )
+    # A schema refusal is in the case history: the path and the rule, never a value.
+    error = aws["cases"].events(case["caseId"])[-1]
+    assert error["type"] == "error"
+    assert error["output"] == {
+        "code": "StepRefused",
+        "message": "the facts of read do not match its output schema: "
+        "at (the facts): fails required",
+        "stepType": "run_profile",
+    }
 
 
 def _metered(world):
@@ -1031,3 +1042,67 @@ def test_a_document_that_did_not_arrive_in_time_counts_a_timeout(world):
         # The step names no onTimeout.
         ("DefaultRefer", {"WorkflowId": "doc"}, 1),
     ]
+
+
+def test_a_refer_verdict_the_refusal_routes_to_names_its_reason(world):
+    """A definition's own refer verdict, its default refer step, states the reason
+    the step referred with after the reasons it declares, so a schema mistake is not
+    hidden behind the definition's generic refer text."""
+    definition = document_definition()
+    read, approve = definition["steps"]
+    read["output"] = {"schema": {"type": "object", "required": ["policy_number"]}}
+    definition["refer"] = "manual"  # the workflow's default refer step
+    definition["steps"] = [
+        read,
+        approve,
+        {
+            "id": "manual",
+            "type": "verdict",
+            "verdict": "refer",
+            "reasons": "{% ['Referred to an adjuster'] %}",
+        },
+    ]
+    _upload(world, "invoice.pdf")
+    started, output, machine, _ = _run_case(
+        world,
+        definition,
+        {"invoice": f"s3://{INPUT}/staging/invoice.pdf"},
+        lambda key: world["host"].process(key, sections=[("Invoice", INVOICE)]),
+    )
+    assert "manual" in machine.visited
+    assert output["output"]["verdict"] == "refer"
+    events = world["api"].cases.events(started["caseId"])
+    (verdict,) = [e for e in events if e["type"] == "verdict"]
+    assert verdict["output"]["reasons"] == [
+        {"text": "Referred to an adjuster"},
+        {
+            "rule": "workflow/routed",
+            "text": "the facts of read do not match its output schema: "
+            "at (the facts): fails required",
+        },
+    ]
+    (error,) = [e for e in events if e["type"] == "error"]
+    assert error["output"]["code"] == "StepRefused"
+
+
+def test_a_refer_verdict_reached_without_a_refusal_adds_no_reason(world):
+    definition = document_definition()
+    definition["steps"][1] = {
+        "id": "approve",
+        "type": "verdict",
+        "verdict": "refer",
+        "reasons": "{% ['Always referred'] %}",
+    }
+    _upload(world, "invoice.pdf")
+    started, output, _, _ = _run_case(
+        world,
+        definition,
+        {"invoice": f"s3://{INPUT}/staging/invoice.pdf"},
+        lambda key: world["host"].process(key, sections=[("Invoice", INVOICE)]),
+    )
+    (verdict,) = [
+        e
+        for e in world["api"].cases.events(started["caseId"])
+        if e["type"] == "verdict"
+    ]
+    assert verdict["output"]["reasons"] == [{"text": "Always referred"}]

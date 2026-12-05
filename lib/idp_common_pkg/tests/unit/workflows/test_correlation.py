@@ -731,6 +731,18 @@ def test_facts_too_large_for_a_result_count_a_default_refer_only_when_unrouted(
     ]
     assert waiter["referDefault"] is default
     assert _arrive(aws, "inbox/a.pdf", attributes={"claim_number": CLAIM}) == "referred"
-    expected = [("DefaultRefer", {"WorkflowId": "wf"}, 1)] if default else []
+    refused = (
+        "StepErrors",
+        {"WorkflowId": "wf", "StepKind": "wait_document", "ErrorCode": "StepRefused"},
+        1,
+    )
+    expected = [refused] + (
+        [("DefaultRefer", {"WorkflowId": "wf"}, 1)] if default else []
+    )
     assert emitted(aws["metrics"]) == expected
     assert CLAIM not in json.dumps(aws["metrics"])
+    # The refusal is in the case history, with its reason and no value.
+    error = aws["cases"].events(case["caseId"])[-1]
+    assert error["type"] == "error" and error["output"]["code"] == "StepRefused"
+    assert error["output"]["stepType"] == "wait_document"
+    assert error["output"]["message"].startswith("the facts of")

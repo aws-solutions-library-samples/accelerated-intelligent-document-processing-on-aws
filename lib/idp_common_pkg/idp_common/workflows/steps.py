@@ -466,36 +466,15 @@ class StepRunner:
         step: Mapping[str, Any],
         refusal: StepRefusal,
     ) -> None:
-        case_id = str(case["caseId"])
-        code = "InfoNotFound" if refusal.missing else "StepRefused"
-        try:
-            last = (self.cases.events(case_id) or [{}])[-1]
-            if last.get("type") == "error" and last.get("stepId") == step_id:
-                return  # the step recorded its own, more specific, error
-            self.cases.append_event(
-                case_id,
-                "error",
-                actor=SYSTEM,
-                step_id=step_id,
-                title=str(step.get("title") or ""),
-                output={
-                    "code": code,
-                    "message": refusal.reason[:500],
-                    "stepType": step.get("type", ""),
-                },
-            )
-        except Exception:  # noqa: BLE001 - the refusal still routes the case
-            logger.error(
-                "workflow step %s: the refusal was not recorded", step_id, exc_info=True
-            )
-            return
-        # One StepErrors per error event; the refer it causes is counted by the caller.
-        self.metrics.case_metric(
+        record_refusal(
+            self.cases,
+            self.metrics,
             case,
-            "StepErrors",
-            1,
-            StepKind=kind,
-            ErrorCode=error_code(code),
+            step_id,
+            kind,
+            str(step.get("title") or ""),
+            refusal.reason,
+            code="InfoNotFound" if refusal.missing else "StepRefused",
         )
 
     # --- exports -------------------------------------------------------------------
@@ -1025,7 +1004,7 @@ class StepRunner:
                 "verdict": str(step.get("verdict") or ""),
                 "label": str(step.get("label") or ""),
                 "amount": money,
-                "reasons": _reasons(args.get("reasons")),
+                "reasons": _reasons(args.get("reasons")) + _routed(step, args),
                 "missing": [],
             },
         )
@@ -1430,6 +1409,57 @@ class StepRunner:
                 mismatches=[f"the execution {status.lower().replace('_', ' ')}"],
             )
         return case_id
+
+
+def _routed(step: Mapping[str, Any], args: Mapping[str, Any]) -> list[Any]:
+    """The reason a refer verdict was routed to, after the reasons it declares: a step
+    that refers with a reason (a refused document, a failed lookup) names it here, so
+    the verdict says why rather than only what the definition wrote for every refer."""
+    reason = args.get("routedReason")
+    if str(step.get("verdict") or "") != "refer" or not isinstance(reason, str):
+        return []
+    if not reason.strip():
+        return []
+    return [{"rule": "workflow/routed", "text": reason[:500]}]
+
+
+def record_refusal(
+    cases: Any,
+    metrics: Any,
+    case: Mapping[str, Any],
+    step_id: str,
+    kind: str,
+    title: str,
+    reason: str,
+    *,
+    code: str = "StepRefused",
+) -> None:
+    """Record that a step referred because it could not do its work: an ``error``
+    event with the code and the reason, and one ``StepErrors``. Skipped when the step
+    already recorded an error of its own. ``reason`` names paths and rules, never a
+    value. A failure here is logged: the refusal still routes the case."""
+    case_id = str(case["caseId"])
+    try:
+        last = (cases.events(case_id) or [{}])[-1]
+        if last.get("type") == "error" and last.get("stepId") == step_id:
+            return  # the step recorded its own, more specific, error
+        cases.append_event(
+            case_id,
+            "error",
+            actor=SYSTEM,
+            step_id=step_id,
+            title=title,
+            output={"code": code, "message": reason[:500], "stepType": kind},
+        )
+    except Exception:  # noqa: BLE001 - the refusal still routes the case
+        logger.error(
+            "workflow step %s: the refusal was not recorded", step_id, exc_info=True
+        )
+        return
+    # One StepErrors per error event; the refer it causes is counted where it is routed.
+    metrics.case_metric(
+        case, "StepErrors", 1, StepKind=kind, ErrorCode=error_code(code)
+    )
 
 
 def _reasons(value: Any) -> list[Any]:

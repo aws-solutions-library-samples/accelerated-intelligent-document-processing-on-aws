@@ -57,7 +57,14 @@ from ..review_queues.statuses import LegacyHitlStatus, ReviewStatus
 from .cases import CaseStore, now_iso
 from .compiler import DOCUMENT_FAILED, DOCUMENT_TIMED_OUT
 from .metrics import WorkflowMetrics, seconds_between
-from .steps import SYSTEM, StepRefusal, decimal_text, storable, wire
+from .steps import (
+    SYSTEM,
+    StepRefusal,
+    decimal_text,
+    record_refusal,
+    storable,
+    wire,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -928,8 +935,18 @@ class DocumentSignal:
             },
         )
         if reason:
-            if case is not None and claimed.get("referDefault"):
-                self.metrics.case_metric(case, "DefaultRefer", 1)
+            if case is not None:
+                record_refusal(
+                    self.cases,
+                    self.metrics,
+                    case,
+                    step_id,
+                    "run_profile",
+                    str(claimed.get("title") or ""),
+                    reason,
+                )
+                if claimed.get("referDefault"):
+                    self.metrics.case_metric(case, "DefaultRefer", 1)
             result: dict[str, Any] = {"status": "refer", "output": {}, "reason": reason}
         else:
             result = {"status": "ok", "output": output}

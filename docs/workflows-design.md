@@ -338,10 +338,13 @@ re-reads and tries once more, then refers. A retried invoke applies nothing twic
 the policy service records each case's delta in the total.
 
 Whenever a step refers because it cannot do its work (this refusal, or an unknown policy,
-an unusable delta, a refused model answer), the case history records an `error` event
-with the code `StepRefused` (or `InfoNotFound` when the step named what was missing) and
-the reason, unless the step recorded a more specific error of its own. A decision step's
-refusal is in its `decision_evaluated` event instead.
+an unusable delta, a refused model answer, a document whose facts do not match the step's
+output schema), the case history records an `error` event with the code `StepRefused`
+(or `InfoNotFound` when the step named what was missing) and the reason, unless the step
+recorded a more specific error of its own. A decision step's refusal is in its
+`decision_evaluated` event instead. When the refer reaches one of the definition's own
+`refer` verdicts, that verdict lists the reason last, as `{"rule": "workflow/routed",
+"text": …}`, after the reasons it declares.
 
 **Amounts are never computed in JSONata.** JSONata numbers in Step Functions are binary
 floating point, so arithmetic on money belongs in DMN decisions, whose FEEL numbers are
@@ -476,9 +479,13 @@ Once no step of the case waits any more, the case returns to `running`.
 
 When the step has an `output` schema, the facts are validated against it (JSON Schema
 2020-12) before the token is resolved. Facts that do not match refer the case, with a
-reason naming the first failing path and rule and never a value; remember that amounts
-are decimal text, so an amount field is `"type": "string"` in that schema. Facts whose
-result would be larger than a step result can hold (about 240 KB) also refer.
+reason naming the first failing path and rule and never a value, recorded as a
+`StepRefused` error event and carried onto the refer verdict. Remember that amounts are
+decimal text, so an amount field is `"type": "string"` in that schema, and that
+extraction returns `null` for a field the document does not have, so a field that may be
+absent needs `"type": ["string", "null"]` (or the matching pair) rather than `"string"`
+alone: otherwise every document missing it refers. Facts whose result would be larger
+than a step result can hold (about 240 KB) also refer.
 
 **Limitations.**
 

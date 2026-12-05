@@ -72,7 +72,7 @@ from .documents import (
     token_key,
 )
 from .metrics import WorkflowMetrics
-from .steps import SYSTEM, StepRefusal, storable
+from .steps import SYSTEM, StepRefusal, record_refusal, storable
 
 logger = logging.getLogger(__name__)
 
@@ -672,6 +672,15 @@ class DocumentCorrelator:
                 ),
             )
         if reason:
+            record_refusal(
+                self.cases,
+                self.metrics,
+                case,
+                step_id,
+                "wait_document",
+                str(claimed.get("title") or ""),
+                reason,
+            )
             if claimed.get("referDefault"):
                 self.metrics.case_metric(case, "DefaultRefer", 1)
             result: dict[str, Any] = {"status": "refer", "output": {}, "reason": reason}
