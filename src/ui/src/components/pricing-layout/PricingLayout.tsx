@@ -165,9 +165,7 @@ const PricingLayout = (): React.JSX.Element => {
   const getServiceDisplayName = (service: string): string => {
     // Own keys only: a service name is the user's, and `constructor` or `toString`
     // would otherwise read the inherited member as a display name.
-    return Object.hasOwn(serviceDisplayNames, service)
-      ? serviceDisplayNames[service]
-      : service.charAt(0).toUpperCase() + service.slice(1);
+    return Object.hasOwn(serviceDisplayNames, service) ? serviceDisplayNames[service] : service.charAt(0).toUpperCase() + service.slice(1);
   };
 
   // Group pricing entries by service (extracted from name before "/")
