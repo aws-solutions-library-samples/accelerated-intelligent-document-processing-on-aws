@@ -9,7 +9,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { DocumentsContext } from '../../contexts/documents';
 import { Document } from '../../types/documents';
 
-import useNotifications from '../../hooks/use-notifications';
+import useNotifications, { WELCOME_NOTIFICATION_ID } from '../../hooks/use-notifications';
 import { mapNotificationsToFlashbar } from '../common/notification-flashbar';
 import useGraphQlApi from '../../hooks/use-graphql-api';
 import useAppContext from '../../contexts/app';
@@ -53,6 +53,11 @@ interface GenAIIDPLayoutProps {
   setToolsOpen?: React.Dispatch<React.SetStateAction<boolean>>;
   /** Render no breadcrumb trail: the stack's landing feature is shown full-bleed. */
   hideBreadcrumbs?: boolean;
+  /**
+   * Leave out the host's "Welcome to GenAI IDP" banner, keeping every error and
+   * confirmation message: the landing feature is the application its users see.
+   */
+  hideWelcome?: boolean;
 }
 
 const GenAIIDPLayout = ({
@@ -61,11 +66,13 @@ const GenAIIDPLayout = ({
   toolsOpen: controlledToolsOpen,
   setToolsOpen: controlledSetToolsOpen,
   hideBreadcrumbs = false,
+  hideWelcome = false,
 }: GenAIIDPLayoutProps): React.JSX.Element => {
   const { navigationOpen, setNavigationOpen } = useAppContext();
   const appLayoutLabels = useAppLayoutLabels();
 
-  const notifications = useNotifications();
+  const allNotifications = useNotifications();
+  const notifications = hideWelcome ? allNotifications.filter((n) => n.id !== WELCOME_NOTIFICATION_ID) : allNotifications;
   const [ownToolsOpen, setOwnToolsOpen] = useState(false);
   const controlled = controlledToolsOpen !== undefined && controlledSetToolsOpen !== undefined;
   const toolsOpen = controlled ? controlledToolsOpen : ownToolsOpen;

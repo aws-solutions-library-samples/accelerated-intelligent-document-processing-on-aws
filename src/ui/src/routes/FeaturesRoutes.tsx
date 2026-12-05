@@ -62,7 +62,13 @@ const FeaturesLayoutShell = ({ children }: { children: React.ReactNode }): React
   return (
     <div>
       <GenAIIDPTopNavigation />
-      <GenAIIDPLayout tools={tools} toolsOpen={state?.toolsOpen} setToolsOpen={actions?.setToolsOpen} hideBreadcrumbs={landing}>
+      <GenAIIDPLayout
+        tools={tools}
+        toolsOpen={state?.toolsOpen}
+        setToolsOpen={actions?.setToolsOpen}
+        hideBreadcrumbs={landing}
+        hideWelcome={landing}
+      >
         {children}
       </GenAIIDPLayout>
     </div>

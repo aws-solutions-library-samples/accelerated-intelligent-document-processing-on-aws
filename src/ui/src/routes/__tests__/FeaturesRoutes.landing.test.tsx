@@ -31,7 +31,13 @@ vi.mock('../../contexts/settings', () => ({ default: () => ({ settings: state.se
 vi.mock('../../components/genai-idp-top-navigation', () => ({ default: () => null }));
 vi.mock('../../components/genaiidp-layout/navigation', () => ({ default: () => null }));
 vi.mock('../../contexts/app', () => ({ default: () => ({ navigationOpen: false, setNavigationOpen: vi.fn() }) }));
-vi.mock('../../hooks/use-notifications', () => ({ default: () => [] }));
+vi.mock('../../hooks/use-notifications', () => ({
+  WELCOME_NOTIFICATION_ID: 'welcome-1',
+  default: () => [
+    { id: 'welcome-1', type: 'info', content: 'Welcome to GenAI IDP (GenAIIDP)', dismissible: true },
+    { id: 7, type: 'error', content: 'Something failed', dismissible: true },
+  ],
+}));
 vi.mock('../../hooks/use-graphql-api', () => ({ default: () => ({}) }));
 // The page under the chrome is not what this file is about.
 vi.mock('../../components/feature-page', () => ({ FeaturePage: () => <div data-testid="feature-page" /> }));
@@ -103,5 +109,19 @@ describe('the breadcrumb on a feature page', () => {
     state.settings = { StackName: 'idp-main', DefaultFeatureId: '' };
     renderAt('/features/claims-home');
     expect(breadcrumb()).toBeInTheDocument();
+  });
+});
+
+describe('the welcome banner on a feature page', () => {
+  it('is not shown on the landing feature, while an error message still is', () => {
+    renderAt('/features/claims-home');
+    expect(screen.queryByText('Welcome to GenAI IDP (GenAIIDP)')).not.toBeInTheDocument();
+    expect(screen.getByText('Something failed')).toBeInTheDocument();
+  });
+
+  it('is shown, as before, on a feature that is not the landing feature', () => {
+    renderAt('/features/other-feature');
+    expect(screen.getByText('Welcome to GenAI IDP (GenAIIDP)')).toBeInTheDocument();
+    expect(screen.getByText('Something failed')).toBeInTheDocument();
   });
 });

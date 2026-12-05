@@ -246,9 +246,16 @@ def main(argv: list[str] | None = None) -> int:
         print("the second run did not fail", file=sys.stderr)
         return 1
     by_name = {case["name"]: case for case in second.get("cases") or []}
-    wanted = f"amount: expected {WRONG_AMOUNT}, got 486"
-    if by_name.get(APPROVE, {}).get("mismatches") != [wanted]:
-        print(f"expected the mismatch {wanted!r}", file=sys.stderr)
+    # The actual amount is reported at the scale the decision engine returned it,
+    # which is 486.00 from the deployed engine and 486 from a plain integer.
+    wanted = [
+        f"amount: expected {WRONG_AMOUNT}, got {got}" for got in ("486", "486.00")
+    ]
+    mismatches = by_name.get(APPROVE, {}).get("mismatches") or []
+    if len(mismatches) != 1 or mismatches[0] not in wanted:
+        print(
+            f"expected the mismatch {wanted[1]!r}, got {mismatches!r}", file=sys.stderr
+        )
         return 1
     if by_name.get(REFER, {}).get("status") != "passed":
         print("the refer case should still pass", file=sys.stderr)

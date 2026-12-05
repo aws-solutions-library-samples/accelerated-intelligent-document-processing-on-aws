@@ -337,6 +337,12 @@ would be wrong. The write is conditional on each total's version; on a conflict 
 re-reads and tries once more, then refers. A retried invoke applies nothing twice, since
 the policy service records each case's delta in the total.
 
+Whenever a step refers because it cannot do its work (this refusal, or an unknown policy,
+an unusable delta, a refused model answer), the case history records an `error` event
+with the code `StepRefused` (or `InfoNotFound` when the step named what was missing) and
+the reason, unless the step recorded a more specific error of its own. A decision step's
+refusal is in its `decision_evaluated` event instead.
+
 **Amounts are never computed in JSONata.** JSONata numbers in Step Functions are binary
 floating point, so arithmetic on money belongs in DMN decisions, whose FEEL numbers are
 decimals, and JSONata only moves values. Every amount the step function returns is
@@ -970,7 +976,7 @@ How each step behaves in a calibration case:
 | Step | In a calibration case |
 |---|---|
 | `lookup` (`policy`) | Reads the case's fixture policy, never the policies table. A policy number the fixture does not have is not found. The fixture's rule set may be a draft revision |
-| `lookup` (`accumulator`), `accumulate` | Read and write totals in the case table under `CALRUN#<runId>#ACC#<policy>#<insured>#<period>`, starting from the case's `accumulatorsBefore`, each with the case's expiry. The policies table is never read or written |
+| `lookup` (`accumulator`), `accumulate` | Read and write totals in the case table under `CALRUN#<runId>#CASE#<caseId>#ACC#<policy>#<insured>#<period>`, starting from the case's `accumulatorsBefore`, each with the case's expiry. The totals belong to the one case, so cases of a run that share a policy number neither see each other's deltas nor contend for the same items. The policies table is never read or written |
 | `decision`, `switch`, `fork`, `verdict` | As in any case |
 | `human_task` | No task is created and nobody is asked. The step checks the script's answers against the task's questionnaire with the host's `check_answers`, records `task_answered` with the actor `{kind: "calibration", id: <runId>}`, and resolves its own task token with `SendTaskSuccess` before it returns, so the execution goes on at once. A step the script does not answer, or answers with something the questionnaire refuses, fails (the error is `CalibrationScriptError`) and the case refers |
 | `wait_document` | Registers no waiter. The script's `{class, facts}` for the step is recorded as `wait_resolved` (`method: "calibration"`) and `document_result`, and resolves the token at once. A missing document, or one of another class than the step's `documentClass`, fails the step as above |

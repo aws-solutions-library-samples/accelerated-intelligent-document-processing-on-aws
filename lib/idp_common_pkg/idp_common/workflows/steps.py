@@ -346,7 +346,13 @@ class StepRunner:
                 raise VerdictRefused(refusal.reason) from refusal
             result = refusal.result()
             if kind == "decision":
+                # decision_evaluated carries the refusal's reason.
                 self._record_decision(case_id, step_id, step, {}, {}, result)
+            else:
+                # The case routes on to refer (or info_not_found); without this event
+                # its history would show the step starting and the case referring, and
+                # not why.
+                self._record_refusal(case, step_id, kind, step, refusal)
         if result.get("status") == "refer" and kind in _ROUTED_KINDS:
             self._count_refer(case, step_id, kind)
         logger.info(
@@ -452,6 +458,46 @@ class StepRunner:
             )
         return {"status": "ok", "output": {}}
 
+    def _record_refusal(
+        self,
+        case: Mapping[str, Any],
+        step_id: str,
+        kind: str,
+        step: Mapping[str, Any],
+        refusal: StepRefusal,
+    ) -> None:
+        case_id = str(case["caseId"])
+        code = "InfoNotFound" if refusal.missing else "StepRefused"
+        try:
+            last = (self.cases.events(case_id) or [{}])[-1]
+            if last.get("type") == "error" and last.get("stepId") == step_id:
+                return  # the step recorded its own, more specific, error
+            self.cases.append_event(
+                case_id,
+                "error",
+                actor=SYSTEM,
+                step_id=step_id,
+                title=str(step.get("title") or ""),
+                output={
+                    "code": code,
+                    "message": refusal.reason[:500],
+                    "stepType": step.get("type", ""),
+                },
+            )
+        except Exception:  # noqa: BLE001 - the refusal still routes the case
+            logger.error(
+                "workflow step %s: the refusal was not recorded", step_id, exc_info=True
+            )
+            return
+        # One StepErrors per error event; the refer it causes is counted by the caller.
+        self.metrics.case_metric(
+            case,
+            "StepErrors",
+            1,
+            StepKind=kind,
+            ErrorCode=error_code(code),
+        )
+
     # --- exports -------------------------------------------------------------------
 
     def _record_exports(
@@ -524,6 +570,7 @@ class StepRunner:
                 script.get("policy"),
                 script.get("accumulatorsBefore"),
                 script["expiresAt"],
+                str(script["caseId"]),
             )
         if self.policies is None:
             raise StepRefusal("the policy service is not available on this stack")
