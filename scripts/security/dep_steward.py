@@ -1057,42 +1057,51 @@ def dependabot_targets(title: str, body: str) -> Dict[str, str]:
     found = {
         m.group("name"): m.group("to").rstrip(".") for m in _BODY_TARGET.finditer(body)
     }
+    # The title is authoritative for a single bump: a quoted upstream changelog
+    # line of the body's shape must not replace its version.
     m = _TITLE_TARGET.search(title)
     if m:
-        found.setdefault(m.group("name"), m.group("to").rstrip("."))
+        found[m.group("name")] = m.group("to").rstrip(".")
     return found
 
 
-def superseded(title: str, body: str, merged: Dict[Tuple[str, str], str]) -> bool:
-    """Whether every package the pull request bumps was merged at a version at
-    least as high as the one it would install. An unreadable target, or one
-    higher than ours, leaves the pull request open: closing it would discard a
-    fix this run did not make."""
+def superseded(title: str, body: str, merged: Dict[Tuple[str, str], List[str]]) -> bool:
+    """Whether every package the pull request bumps was merged on the same
+    compatibility line as the version it would install, at that version or
+    higher. A bump on another line is a different copy of the package (a tree
+    can hold 6.x and 7.x at once), so it supersedes nothing. An unreadable
+    target, or one above ours, leaves the pull request open: closing it would
+    discard a fix this run did not make."""
     bumped = dependabot_bump(title)
     if not bumped:
         return False
     names, directory = bumped
     targets = dependabot_targets(title, body)
     for name in names:
-        ours = merged.get((name, directory))
         theirs = parse_version(targets.get(name, ""))
-        mine = parse_version(ours or "")
-        if mine is None or theirs is None or mine < theirs:
+        if theirs is None:
+            return False
+        ours = [parse_version(v) for v in merged.get((name, directory), [])]
+        if not any(
+            mine is not None and line_of(mine) == line_of(theirs) and mine >= theirs
+            for mine in ours
+        ):
             return False
     return True
 
 
 def close_superseded_dependabot(number: str, items: List[Dict[str, Any]]) -> None:
-    # A grouped pull request is closed only when every package it bumps is
-    # covered, so a bump this run did not make is not thrown away with it.
-    merged = {
-        (
-            it["package"],
-            ("/" + str(Path(it["lockfile"]).parent)).rstrip("/.") or "/",
-        ): it["to"]
-        for it in items
-        if it["class"] == "auto"
-    }
+    # Every version merged per package and directory: one lockfile can hold
+    # two copies of a package on different lines, each bumped separately.
+    # See `superseded` for when that covers a Dependabot pull request.
+    merged: Dict[Tuple[str, str], List[str]] = {}
+    for it in items:
+        if it["class"] == "auto":
+            key = (
+                it["package"],
+                ("/" + str(Path(it["lockfile"]).parent)).rstrip("/.") or "/",
+            )
+            merged.setdefault(key, []).append(it["to"])
     open_prs = json.loads(
         _run(
             "gh", "pr", "list", "--author", "app/dependabot", "--state", "open",

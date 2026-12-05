@@ -894,6 +894,48 @@ class TestDependabotTitles:
         ]
         assert self._close(monkeypatch, prs) == []
 
+    def test_a_bump_on_another_line_supersedes_nothing(self, monkeypatch):
+        """Ours is cross-spawn 7.1.2; Dependabot's 6.0.6 is the 6.x copy, a
+        different install the steward did not touch, even though 7.1.2 > 6.0.6."""
+        prs = [
+            {
+                "number": 11,
+                "title": "Bump cross-spawn from 6.0.5 to 6.0.6 in /src/ui",
+                "body": "",
+            }
+        ]
+        assert self._close(monkeypatch, prs, to="7.1.2") == []
+
+    def test_two_copies_of_one_package_are_both_remembered(self, monkeypatch):
+        """Both the 6.x and the 7.x copy were bumped in one lockfile; a
+        Dependabot pull request for either line is covered."""
+        prs = [
+            {
+                "number": 12,
+                "title": "Bump cross-spawn from 6.0.5 to 6.0.6 in /src/ui",
+                "body": "",
+            },
+            {
+                "number": 13,
+                "title": "Bump cross-spawn from 7.0.6 to 7.1.2 in /src/ui",
+                "body": "",
+            },
+        ]
+        gh = _FakeGh(existing=prs)
+        monkeypatch.setattr(dep_steward, "_run", gh)
+        items = [{**self.AUTO, "to": "6.0.6"}, {**self.AUTO, "to": "7.1.2"}]
+        dep_steward.close_superseded_dependabot("9", items)
+        assert sorted(c[3] for c in gh.ran("gh", "pr", "close")) == ["12", "13"]
+
+    def test_a_single_bump_with_no_readable_target_stays_open(self, monkeypatch):
+        prs = [{"number": 14, "title": "Bump cross-spawn in /src/ui", "body": ""}]
+        assert self._close(monkeypatch, prs) == []
+
+    def test_the_title_version_wins_over_a_quoted_body_line(self):
+        body = "Updates `cross-spawn` from 7.0.0 to 7.0.1 (quoted changelog)"
+        title = "Bump cross-spawn from 7.0.6 to 7.1.3 in /src/ui"
+        assert dep_steward.dependabot_targets(title, body) == {"cross-spawn": "7.1.3"}
+
     def test_a_grouped_target_is_read_from_the_body(self):
         body = "Updates `cross-spawn` from 7.0.6 to 7.1.2\nUpdates `which` from 2 to 3"
         assert dep_steward.dependabot_targets(
