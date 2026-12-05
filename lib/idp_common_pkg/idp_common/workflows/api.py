@@ -47,6 +47,16 @@ from .service_roles import (
     ServiceRoleError,
     ServiceRoleStore,
 )
+from .tasks import (
+    LIVE_STATUSES,
+    MAX_DRAFT_CHARS,
+    TASK_STATUSES,
+    TaskConflict,
+    TaskNotFound,
+    TaskStore,
+    editable_drafts,
+    task_view,
+)
 
 ADMIN, AUTHOR, VIEWER = "Admin", "Author", "Viewer"
 PEOPLE_ALL = frozenset({ADMIN, AUTHOR, VIEWER})
@@ -238,6 +248,11 @@ class Api:
     service_roles: Optional[ServiceRoleStore] = None
     #: Creates revisions' state machines and starts cases; None without the runtime.
     state_machines: Optional[Any] = None
+    #: Case-level human tasks; None where the stack has not wired them.
+    tasks: Optional[TaskStore] = None
+    #: A boto3 ``stepfunctions`` client: ``answerTask`` resumes the execution with
+    #: ``SendTaskSuccess``.
+    task_callbacks: Optional[Any] = None
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -399,12 +414,26 @@ class Api:
     def get_case(self, principal: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         case = self._readable_case(principal, _str(args, "caseId"))
         state = self.cases.case_state(case["caseId"])
-        return {
+        out = {
             **_case_summary(case),
             "events": state["events"],
             "documents": state["context"]["documents"],
             "lastSeq": state["atSeq"],
         }
+        if case["status"] == "waiting" and self.tasks is not None:
+            out["pendingSteps"] = [
+                {
+                    "stepId": task["stepId"],
+                    "kind": "human_task",
+                    "since": task["createdAt"],
+                    "expiresAt": task["expiresAt"],
+                    "dueAt": task["dueAt"],
+                    "taskId": task["taskId"],
+                }
+                for task in self.tasks.case_tasks(case["caseId"])
+                if task["status"] in LIVE_STATUSES
+            ]
+        return out
 
     def get_case_state(
         self, principal: Principal, args: Mapping[str, Any]
@@ -798,6 +827,240 @@ class Api:
             "messages": evaluation.messages,
         }
 
+    # --- human tasks --------------------------------------------------------------
+
+    def _task_store(self) -> TaskStore:
+        if self.tasks is None:
+            raise UnknownOperation("human tasks are not available on this stack")
+        return self.tasks
+
+    def _visible_task(self, principal: Principal, args: Mapping[str, Any]) -> dict:
+        """The task a caller names, if they may see it. Every caller the task
+        operations admit (Admin, Author, Reviewer) sees every workflow queue's tasks:
+        workflow queues have no membership of their own (docs/workflows-design.md).
+        Not found and not visible answer alike."""
+        value = _str(args, "taskId", max_len=300)
+        try:
+            return self._task_store().get(value)
+        except TaskNotFound as error:
+            raise NotFound("task not found") from error
+
+    @staticmethod
+    def _holder(task: Mapping[str, Any]) -> str:
+        return str((task.get("claimedBy") or {}).get("id") or "")
+
+    def list_tasks(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        status = _str(args, "status", required=False, max_len=16)
+        if status and status not in TASK_STATUSES:
+            raise BadRequest(f"status must be one of {', '.join(TASK_STATUSES)}")
+        queue = _str(args, "queue", required=False, max_len=64)
+        mine = args.get("mine")
+        if mine is not None and not isinstance(mine, bool):
+            raise BadRequest("mine must be true or false")
+        start = _decode_token(principal, "listTasks", args.get("nextToken"))
+        items, position = self._task_store().list(
+            statuses=(status,) if status else LIVE_STATUSES,
+            queue=queue,
+            claimed_by=principal.id if mine else "",
+            limit=_int(args, "limit") or 50,
+            start=start,
+        )
+        return {
+            "items": [task_view(task) for task in items],
+            "nextToken": _encode_token(principal, "listTasks", position),
+        }
+
+    def get_task(self, principal: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        return task_view(self._visible_task(principal, args))
+
+    def claim_task(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        task = self._visible_task(principal, args)
+        holder = self._holder(task)
+        if task["status"] == "claimed" and holder == principal.id:
+            return task_view(task)
+        if task["status"] == "claimed" and ADMIN not in principal.groups:
+            raise Conflict("another person has claimed this task")
+        if task["status"] not in LIVE_STATUSES:
+            raise Conflict(f"the task is {task['status']}")
+        who = {"kind": "user", "id": principal.id, "email": principal.email}
+        try:
+            return task_view(self._task_store().claim(task, who))
+        except TaskConflict as error:
+            raise Conflict(str(error)) from error
+
+    def release_task(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        task = self._visible_task(principal, args)
+        if task["status"] != "claimed":
+            raise Conflict(f"the task is {task['status']}, not claimed")
+        if self._holder(task) != principal.id and ADMIN not in principal.groups:
+            raise Unauthorized(
+                "Unauthorized: only the person holding a task, or an Admin, releases it"
+            )
+        try:
+            return task_view(self._task_store().release(task))
+        except TaskConflict as error:
+            raise Conflict(str(error)) from error
+
+    def answer_task(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from ..review_queues.exceptions import ReviewValidationError
+        from ..review_queues.questionnaire import Questionnaire, check_answers
+        from ..review_queues.results import (
+            CHANNELS,
+            DEFAULT_CHANNEL,
+            build_result,
+            result_json,
+        )
+        from .cases import now_iso
+        from .steps import storable
+
+        if principal.kind != "user" or not principal.email:
+            # The host's PERSON_REQUIRED rule: a result comes from a signed-in person.
+            raise Unauthorized(
+                "Unauthorized: PERSON_REQUIRED: only a signed-in person can answer a task"
+            )
+        task = self._visible_task(principal, args)
+        if task["status"] not in LIVE_STATUSES:
+            raise Conflict(f"the task is {task['status']}")
+        holder = self._holder(task)
+        if task["status"] == "claimed" and holder != principal.id:
+            raise Conflict(
+                "another person holds this task; an Admin claims it before answering"
+            )
+        if task["status"] == "open" and ADMIN not in principal.groups:
+            raise Conflict("claim the task before answering it")
+        channel = _str(args, "channel", required=False, max_len=16) or DEFAULT_CHANNEL
+        if channel not in CHANNELS:
+            raise BadRequest(f"channel must be one of {', '.join(CHANNELS)}")
+        questionnaire = Questionnaire.model_validate(task["questionnaire"])
+        try:
+            answers = check_answers(questionnaire, args.get("answers"), mode="submit")
+        except ReviewValidationError as error:
+            raise BadRequest(str(error)) from error
+        drafts = args.get("drafts") or {}
+        allowed = editable_drafts(task.get("content") or [])
+        if not isinstance(drafts, Mapping) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in drafts.items()
+        ):
+            raise BadRequest("drafts must map draft names to text")
+        unknown = sorted(set(drafts) - allowed)
+        if unknown:
+            raise BadRequest(
+                "drafts names no editable draft of this task: " + ", ".join(unknown)
+            )
+        if any(len(v) > MAX_DRAFT_CHARS for v in drafts.values()):
+            raise BadRequest(f"a draft is longer than {MAX_DRAFT_CHARS} characters")
+        answered_at = now_iso()
+        result = build_result(
+            queue=task["queue"],
+            cycle_id=task["taskId"],
+            content=task.get("content") or [],
+            questionnaire=questionnaire,
+            outcome="complete",
+            user=principal.email,
+            via=channel,
+            submitted_at=answered_at,
+            answers=answers,
+        )
+        try:
+            result_json(result)
+        except ReviewValidationError as error:
+            raise BadRequest(str(error)) from error
+        output = {
+            "answers": answers,
+            "answeredBy": {
+                "kind": "user",
+                "id": principal.id,
+                "email": principal.email,
+            },
+            "answeredAt": answered_at,
+            "questionnaireVersion": questionnaire.version,
+            "drafts": dict(drafts),
+        }
+        store = self._task_store()
+        previous = task["status"]
+        try:
+            answered = store.answer(task, result, output)
+        except TaskConflict as error:
+            raise Conflict(str(error)) from error
+        token = store.token(task["caseId"], task["stepId"], int(task["seq"]))
+        if not token:
+            store.expire_answered(answered, reason="the task has no live token")
+            raise Conflict("the task can no longer be answered")
+        self.cases.set_status(task["caseId"], "running", waitingOn=None)
+        try:
+            self._send_task_success(token, output)
+        except _TaskGone as error:
+            store.expire_answered(answered, reason=str(error))
+            self.cases.append_event(
+                task["caseId"],
+                "task_expired",
+                actor=principal.actor(),
+                step_id=task["stepId"],
+                title=task.get("title") or "",
+                output={"taskId": task["taskId"], "reason": str(error)},
+            )
+            raise Conflict(
+                "the task expired before it was answered; the case has moved on"
+            ) from error
+        except Exception:
+            store.reopen(answered, previous)
+            self.cases.set_status(task["caseId"], "waiting", waitingOn="human_task")
+            raise
+        self.cases.append_event(
+            task["caseId"],
+            "task_answered",
+            actor=principal.actor(),
+            step_id=task["stepId"],
+            title=task.get("title") or "",
+            output=storable(
+                {
+                    "taskId": task["taskId"],
+                    "answers": answers,
+                    "answeredBy": output["answeredBy"],
+                    "answeredAt": answered_at,
+                    "questionnaire": {
+                        "id": questionnaire.id,
+                        "version": questionnaire.version,
+                    },
+                    "drafts": dict(drafts),
+                }
+            ),
+        )
+        return task_view(answered)
+
+    def _send_task_success(self, token: str, output: Mapping[str, Any]) -> None:
+        if self.task_callbacks is None:
+            raise UnknownOperation(
+                "answering a task needs the workflow runtime, which this stack does "
+                "not have"
+            )
+        from botocore.exceptions import ClientError
+
+        try:
+            self.task_callbacks.send_task_success(
+                taskToken=token,
+                output=json.dumps(
+                    {"status": "ok", "output": dict(output)}, separators=(",", ":")
+                ),
+            )
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code", "")
+            if code in ("TaskTimedOut", "TaskDoesNotExist", "InvalidToken"):
+                raise _TaskGone(f"Step Functions answered {code}") from error
+            raise
+
+
+class _TaskGone(Exception):
+    """The execution no longer waits for this task (it timed out or ended)."""
+
 
 def _decimals(value: Any) -> Any:
     """Decimal text in a decision context becomes a Decimal; floats are refused."""
@@ -958,12 +1221,35 @@ def build_operations() -> dict[str, Operation]:
             Api.get_accumulators,
         ),
         Operation(
-            "listTasks", frozenset({ADMIN, AUTHOR, "Reviewer"}), people_only=True
+            "listTasks",
+            frozenset({ADMIN, AUTHOR, "Reviewer"}),
+            handler=Api.list_tasks,
+            people_only=True,
         ),
-        Operation("getTask", frozenset({ADMIN, AUTHOR, "Reviewer"}), people_only=True),
-        Operation("claimTask", frozenset({ADMIN, "Reviewer"}), people_only=True),
-        Operation("releaseTask", frozenset({ADMIN, "Reviewer"}), people_only=True),
-        Operation("answerTask", frozenset({ADMIN, "Reviewer"}), people_only=True),
+        Operation(
+            "getTask",
+            frozenset({ADMIN, AUTHOR, "Reviewer"}),
+            handler=Api.get_task,
+            people_only=True,
+        ),
+        Operation(
+            "claimTask",
+            frozenset({ADMIN, "Reviewer"}),
+            handler=Api.claim_task,
+            people_only=True,
+        ),
+        Operation(
+            "releaseTask",
+            frozenset({ADMIN, "Reviewer"}),
+            handler=Api.release_task,
+            people_only=True,
+        ),
+        Operation(
+            "answerTask",
+            frozenset({ADMIN, "Reviewer"}),
+            handler=Api.answer_task,
+            people_only=True,
+        ),
         Operation("startCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
         Operation("getCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
         Operation("listCalibrationRuns", PEOPLE_WRITE, frozenset({"designer"})),
@@ -1011,6 +1297,10 @@ def map_store_error(error: Exception) -> WorkflowApiError:
         return Conflict(str(error))
     if isinstance(error, PolicyNotFound):
         return NotFound(str(error))
+    if isinstance(error, TaskNotFound):
+        return NotFound("task not found")
+    if isinstance(error, TaskConflict):
+        return Conflict(str(error))
     if isinstance(error, NoPendingRegistration):
         return Conflict(f"feature {error} has no pending service-role registration")
     if isinstance(error, ServiceRoleError):

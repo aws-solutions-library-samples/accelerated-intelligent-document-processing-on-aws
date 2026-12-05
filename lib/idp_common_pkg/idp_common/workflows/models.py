@@ -277,10 +277,74 @@ ForkBranch.model_rebuild()
 #: be authored ahead of them, but approval refuses a revision that uses one, and the
 #: compiler turns one into a refer.
 EXECUTABLE_STEP_TYPES = frozenset(
-    {"decision", "switch", "fork", "lookup", "accumulate", "verdict"}
+    {"decision", "switch", "fork", "lookup", "accumulate", "verdict", "human_task"}
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
 EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator"})
+
+
+#: The content parts a task can show, as the consumer's task view names them.
+TaskPartType = Literal[
+    "reason",
+    "facts",
+    "line_items",
+    "policy_clause",
+    "prior_cases",
+    "accumulators",
+    "draft",
+    "document",
+]
+TASK_PART_TYPES: tuple[str, ...] = (
+    "reason",
+    "facts",
+    "line_items",
+    "policy_clause",
+    "prior_cases",
+    "accumulators",
+    "draft",
+    "document",
+)
+#: A task's queue: a review queue id, in the host review queues' id pattern.
+TASK_QUEUE_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
+
+
+def _questionnaire(value: Any) -> Any:
+    """The host questionnaire document format, checked by the host's own validator
+    (``review_queues.questionnaire.spec_from_input``: question types, keys generated
+    from labels, Show when rules, the 64 KB bound)."""
+    from ..review_queues.exceptions import ReviewValidationError
+    from ..review_queues.questionnaire import spec_from_input
+
+    try:
+        return spec_from_input(value)
+    except ReviewValidationError as error:
+        raise ValueError(error.message) from None
+
+
+class TaskType(_Strict):
+    """A kind of case-level human task: what it shows and what it asks (SPEC H-3)."""
+
+    title: str = Field(min_length=1, max_length=200)
+    #: The review queue its tasks wait in. Empty means the workflow's own queue,
+    #: ``wf-<workflowId>``.
+    queue: str = Field(default="", pattern=r"^$|" + TASK_QUEUE_PATTERN)
+    #: The host questionnaire format (snake_case, as review queues store it).
+    questionnaire: Any = Field(
+        json_schema_extra={
+            "type": "object",
+            "description": "A questionnaire in the host review queues' format: "
+            "{questions: [...]}, as docs/review-queues.md describes.",
+        }
+    )
+    #: The content part types its tasks show, in display order.
+    content: list[TaskPartType] = Field(default_factory=list, max_length=8)
+    #: When a task is due, in seconds after it is created. A due date only: a task
+    #: expires when its step's ``timeoutSeconds`` passes.
+    sla_seconds: Optional[int] = Field(default=None, ge=60, le=31536000)
+
+    _check_questionnaire = field_validator("questionnaire", mode="before")(
+        _questionnaire
+    )
 
 
 class Requirements(_Strict):
@@ -313,6 +377,10 @@ class WorkflowDefinition(_Strict):
     models: dict[str, str] = Field(default_factory=dict)
     #: Schema files referenced by ``SchemaRef.ref``, by path.
     schemas: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    #: Human task types by id; a ``human_task`` step names one as ``taskType``.
+    task_types: dict[Annotated[str, Field(pattern=ID_PATTERN)], TaskType] = Field(
+        default_factory=dict, alias="taskTypes"
+    )
     #: The step a refer goes to when a step names none. Empty means the runtime's built-in
     #: ``refer`` verdict.
     refer: str = ""
@@ -562,7 +630,17 @@ def sequence_writes(steps: list[Any]) -> tuple[set[str], list[str]]:
 def unshipped_steps(definition: WorkflowDefinition) -> dict[str, str]:
     """Step id to why that step cannot run in this release. Empty when every step can."""
     out: dict[str, str] = {}
+    for fork in _walk(definition.steps):
+        if isinstance(fork, ForkStep):
+            for branch in fork.branches:
+                for inner in _walk(branch.steps):
+                    if isinstance(inner, HumanTaskStep):
+                        out[inner.id] = (
+                            f"step {inner.id!r} is a human_task inside fork {fork.id!r}"
+                        )
     for step in _walk(definition.steps):
+        if step.id in out:
+            continue
         if step.type not in EXECUTABLE_STEP_TYPES:
             out[step.id] = f"step {step.id!r} is a {step.type} step"
         elif (
@@ -630,6 +708,36 @@ def _check_forks(steps: list[Any], problems: list[str]) -> None:
                 else:
                     owner[key] = branch.name
             _check_forks(branch.steps, problems)
+
+
+def _check_task_types(definition: WorkflowDefinition, problems: list[str]) -> None:
+    for type_id, task_type in definition.task_types.items():
+        if not task_type.questionnaire.questions:
+            problems.append(
+                f"task type {type_id!r} has no questions; a task is answered by its "
+                "questionnaire"
+            )
+    for step in _walk(definition.steps):
+        if not isinstance(step, HumanTaskStep):
+            continue
+        task_type = definition.task_types.get(step.task_type)
+        if task_type is None:
+            problems.append(
+                f"step {step.id!r} names taskType {step.task_type!r}, which is not "
+                "one of this definition's taskTypes"
+            )
+            continue
+        if step.queue and not re.match(TASK_QUEUE_PATTERN, step.queue):
+            problems.append(
+                f"step {step.id!r} queue {step.queue!r} is not a review queue id "
+                "(lowercase letters, digits, _ . -)"
+            )
+        if task_type.sla_seconds and task_type.sla_seconds > step.timeout_seconds:
+            problems.append(
+                f"step {step.id!r}: task type {step.task_type!r} is due after "
+                f"{task_type.sla_seconds}s, later than the step's timeoutSeconds "
+                f"({step.timeout_seconds}s), when the task expires"
+            )
 
 
 def validate_definition(definition: WorkflowDefinition) -> list[str]:
@@ -703,6 +811,8 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
     for ref in (definition.input, definition.output):
         if ref and ref.ref and ref.ref not in definition.schemas:
             problems.append(f"schema {ref.ref!r} is missing")
+
+    _check_task_types(definition, problems)
 
     _check_expressions(definition, problems)
     _check_forks(definition.steps, problems)

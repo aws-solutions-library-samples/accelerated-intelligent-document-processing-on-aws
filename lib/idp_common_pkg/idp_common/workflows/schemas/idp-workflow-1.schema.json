@@ -1028,6 +1028,67 @@
       "title": "SwitchStep",
       "type": "object"
     },
+    "TaskType": {
+      "additionalProperties": false,
+      "description": "A kind of case-level human task: what it shows and what it asks (SPEC H-3).",
+      "properties": {
+        "content": {
+          "items": {
+            "enum": [
+              "reason",
+              "facts",
+              "line_items",
+              "policy_clause",
+              "prior_cases",
+              "accumulators",
+              "draft",
+              "document"
+            ],
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Content",
+          "type": "array"
+        },
+        "questionnaire": {
+          "description": "A questionnaire in the host review queues' format: {questions: [...]}, as docs/review-queues.md describes.",
+          "title": "Questionnaire",
+          "type": "object"
+        },
+        "queue": {
+          "default": "",
+          "pattern": "^$|^[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Queue",
+          "type": "string"
+        },
+        "sla_seconds": {
+          "anyOf": [
+            {
+              "maximum": 31536000,
+              "minimum": 60,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sla Seconds"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "questionnaire"
+      ],
+      "title": "TaskType",
+      "type": "object"
+    },
     "VerdictStep": {
       "additionalProperties": false,
       "description": "Ends the case with a named verdict.",
@@ -1351,6 +1412,15 @@
       "minItems": 1,
       "title": "Steps",
       "type": "array"
+    },
+    "taskTypes": {
+      "patternProperties": {
+        "^[a-z][a-z0-9_-]{0,63}$": {
+          "$ref": "#/$defs/TaskType"
+        }
+      },
+      "title": "Tasktypes",
+      "type": "object"
     },
     "version": {
       "default": "1.0.0",

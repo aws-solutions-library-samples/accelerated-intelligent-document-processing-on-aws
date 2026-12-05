@@ -268,6 +268,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
 | `fork` | `Parallel` | None. See the merge rule below |
 | `verdict` | `Task`, then `Succeed` | Records `verdict` and closes the case with its verdict summary |
+| `human_task` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Creates the case's task and returns; the execution waits until `answerTask` resumes it. See [Human tasks](#human-tasks) |
 
 A policy lookup's output is the policy record itself, with `ruleSet` resolved to
 `{id, revision}` and a `terms` object (`{name: value}`) added, so a definition reads
@@ -321,11 +322,126 @@ fraction is refused rather than rounded.
 
 ### Steps that do not run yet
 
-`run_profile`, `human_task`, `wait_document`, `collect_set`, `action` and `agent` steps,
-a `lookup` of `cases`, and a decision with `forEach` validate, so a definition can be
-written ahead of them, but this release does not run them. The compiler turns each into a
-`Pass` state that refers with the reason, and approval refuses a revision that uses one.
-There is no override: no API flag approves such a revision.
+`run_profile`, `wait_document`, `collect_set`, `action` and `agent` steps, a `lookup` of
+`cases`, a decision with `forEach`, and a `human_task` inside a fork branch validate, so a
+definition can be written ahead of them, but this release does not run them. The
+compiler turns each into a `Pass` state that refers with the reason, and approval refuses
+a revision that uses one. There is no override: no API flag approves such a revision. A
+human task inside a fork waits because two branches would both write `answers`, and the
+join does not merge that key per step as it does `decisions`.
+
+### Human tasks
+
+A `human_task` step puts a judgment call in front of a person as a **task** of the case,
+and the case waits until the task is answered or its time runs out.
+
+**Task types.** A definition declares its kinds of task in a top-level `taskTypes` map,
+and a `human_task` step names one as `taskType`; validation refuses a step whose task
+type does not exist. A task type is:
+
+| Field | Meaning |
+|---|---|
+| `title` | What the task asks for, shown when the step has no `title` of its own |
+| `queue` | The queue its tasks wait in, in the review queues' id pattern (lowercase letters, digits, `_`, `.`, `-`). Empty means the workflow's own queue, `wf-<workflowId>`. A step's `queue` replaces it |
+| `questionnaire` | The questions, in the host review queues' questionnaire format (`{"questions": [...]}`, snake_case, as [Review queues](review-queues.md#questionnaires) describes). It is checked by the host's own validator, so the question types, keys generated from labels, **Show when** rules and the 64 KB bound are the review queues' own. A task type needs at least one question |
+| `content` | The content part types its tasks show, in order: `reason`, `facts`, `line_items`, `policy_clause`, `prior_cases`, `accumulators`, `draft`, `document` |
+| `sla_seconds` | When a task is due, in seconds after it is created. It is a due date (`dueAt`, and `overdue` once it has passed), not an expiry: a task expires when its step's `timeoutSeconds` passes. A due date later than the step's timeout is a validation problem |
+
+A task's questionnaire has the id `<workflowId>.<taskTypeId>` and the workflow revision
+as its version, because the questions are part of the revision and change only with it.
+
+**Content parts.** The step's `context` expression builds what the task shows. Its value
+is either a list of parts, each an object with a `type` (written `{type, data}`, or with
+the part's fields beside its `type`, as the insurance claims extension writes them), or an object
+keyed by part type. The task stores each part as `{type, data}`, keeps only the types its
+task type declares (the `task_created` event lists the ones left out), and refuses content
+over 200 KB. The content is computed once, when the task is created, so a task shows what
+the case knew at that moment.
+
+**The answer flow.**
+
+1. The step's state is a `lambda:invoke.waitForTaskToken` task with `TimeoutSeconds` set
+   to the step's `timeoutSeconds`. The step function writes the task and the task token
+   to the case table, records `task_created`, sets the case to `waiting`
+   (`waitingOn: human_task`) and returns. A retried invoke of the same state finds the
+   live task and gives it the newer token, and creates nothing.
+2. `listTasks`, `getTask`, `claimTask` and `releaseTask` work the task (see
+   [Workflow API](workflows-api.md#human-tasks)).
+3. `answerTask` checks the answers against the task's questionnaire with the host's
+   `check_answers` (required questions, types, choice keys, ranges, lengths, and `null`
+   for a hidden question), builds the result with the host's `build_result` and checks its
+   size with `result_json`, marks the task `answered` with one conditional write, sets the
+   case back to `running`, and calls `SendTaskSuccess` with
+   `{"status": "ok", "output": {"answers", "answeredBy", "answeredAt",
+   "questionnaireVersion", "drafts"}}`. It then records `task_answered`.
+4. The state's `Assign` writes the answers to `answers.<stepId>`, which is where replay of
+   `task_answered` puts them, and applies the step's export, in which `$output` is the
+   object above. A routing `Choice` continues to the next step.
+
+If Step Functions answers `TaskTimedOut`, `TaskDoesNotExist` or `InvalidToken`, the
+execution is no longer waiting: the task is marked `expired` with no result, a
+`task_expired` event is recorded, and the caller gets `Conflict`. Any other failure of
+`SendTaskSuccess` puts the task back as it was (open or claimed) and the case back to
+`waiting`, so the person can submit again. If recording `task_answered` fails after
+`SendTaskSuccess` succeeded, the answer is still on the task's result, and the next step's
+export recording records `answers` as `context_exported`, so replay still matches the
+execution.
+
+**Expiry.** Step Functions' own timeout drives the case: `States.Timeout` goes to a task
+that marks the task `expired`, records `task_expired`, sets the case back to `running`,
+and goes to the step's `onTimeout` (or refers, with "no answer … within its time"). Any
+other failure of the state goes through the error task, which also expires the task. A
+failed, timed-out or aborted execution expires every live task of its case. A task read
+after its `expiresAt` (by `listTasks` or `getTask`) is written `expired` then, so a task
+whose time has passed never reads as workable. There is no sweeper.
+
+**Who works a task.** The task operations are for signed-in people only: no service role
+admits them. Admins, Authors and Reviewers list and read tasks; Admins and Reviewers claim,
+release and answer them. A person claims a task before answering it, except an Admin, who
+may answer an open task directly; an Admin takes over a task someone else holds by
+claiming it, and then answers it. Only the holder or an Admin releases a claimed task.
+Answering needs a signed-in person with an email address, the host's `PERSON_REQUIRED`
+rule. Task ids are opaque, and a task a caller may not see answers `ResourceNotFound`
+exactly as an unknown id does.
+
+⚠️ **A Reviewer sees the tasks of every workflow queue.** Workflow queues have no
+membership of their own in this release, so the queue is a label for filtering, not a
+boundary. The host's review queues give Reviewers every queue as well, so this matches the
+host for Reviewers; what it does not have is the host's per-queue Annotator membership,
+and Annotators are not admitted to task operations at all.
+
+**Storage: the case table, not the host's review table.** SPEC H-3 proposes a task as a
+new kind of item in the host's review table, keyed `CASE#<caseId>#TASK#<stepId>`, beside
+the documents' queue items. Tasks are instead kept in the workflows stack's `CasesTable`,
+reusing the review queues' questionnaire and result code rather than their store. The
+host's queue item is a document's review cycle: its key is the document key, and the
+listing (`QueueIndex`, `OwnerIndex`), the claim counters, the five-minute sweeper (which
+withdraws an item whose tracking row is missing, and replays phase-1 and finalize events
+to the workflow tracker), the status object, the finalize run and Review Studio all read
+an item as a document. A document-less item there would be withdrawn by the sweeper or
+mis-rendered by Review Studio unless each of those paths learned to skip it, and a missed
+one would touch the document flow. The workflows stack also does not hold the review
+table's name or any grant on it. In the case table a task sits in its case's partition,
+is listed through the `Tasks` index, and shares the case's lifetime and encryption. The
+result shape is the host's (`results.build_result`), whose typed `content` parts were
+designed for items that show no document (issue #1980), so a later move of tasks into the
+host's queues changes where they are stored and not what a result looks like.
+
+**Items.** In `CasesTable`:
+
+* `CASE#<caseId>` / `TASK#<stepId>`: the task: `taskId`, `caseId`, `stepId`, `taskType`,
+  `title`, `queue`, `content`, `questionnaire` (the whole version), `status` (`open`,
+  `claimed`, `answered` or `expired`), `claimedBy`, `createdAt`, `dueAt`, `expiresAt`,
+  and once answered `result` and `output`. Every change is conditional on the task's
+  `version` and status. `taskIndexPk` (`TASKS#<status>`) and `taskIndexSk`
+  (`<createdAt>#<caseId>#<stepId>`) key the `Tasks` index;
+* `CASE#<caseId>` / `TASKTOKEN#<stepId>`: the task token, with the sequence number of the
+  `task_created` event it belongs to. It carries no index keys and no operation returns
+  it.
+
+A step that runs again replaces its task once the earlier one is answered or expired.
+The task id encodes the case, the step and the `task_created` sequence number, so an id
+issued for the earlier task no longer resolves.
 
 ### Retries, errors and failed executions
 
@@ -370,6 +486,13 @@ The workflows stack adds:
   `iam:PassRole` on the execution role only, conditioned on `iam:PassedToService` being
   Step Functions;
 * `WorkflowExecutionEndedRule`, the EventBridge rule described above.
+* the `Tasks` index on `CasesTable`, and a policy on the Workflow API function's role
+  allowing `dynamodb:Query` on that index and `states:SendTaskSuccess`. ⚠️ The second has
+  `Resource: "*"`: the Service Authorization Reference lists no resource type for
+  `SendTaskSuccess`, so a statement naming the workflow state machines would never match
+  and every answer would be denied. A task token is the capability, and the function
+  sends only tokens it reads from this stack's case table, where this stack's step
+  function wrote them.
 
 State machines are created by the Workflow API at approval, not by CloudFormation, so
 deleting the stack does not delete them.
@@ -384,4 +507,6 @@ deleting the stack does not delete them.
 | — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at approval |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |
+| — | A human task resumes its execution as the offline tests assume | Unverified. The compiled `.waitForTaskToken` state is checked structurally, and the task operations against moto and a stub `SendTaskSuccess`; `nested/workflows/scripts/e2e_task.py` exercises a deployed stack and has not been run. In particular, that a function error from the `.waitForTaskToken` invoke reaches the state's `Catch`, and that a retried invoke's new token replaces the first, are inferred from the Step Functions documentation |
+| — | Workflow queues have members | No. Every Reviewer sees every workflow queue's tasks (see [Human tasks](#human-tasks)) |
 | — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval; delete `<StackName>-wf-*` state machines by hand |

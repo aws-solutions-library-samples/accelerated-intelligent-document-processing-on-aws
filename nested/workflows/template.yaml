@@ -480,6 +480,10 @@ Resources:
           AttributeType: S
         - AttributeName: allIndexPk
           AttributeType: S
+        - AttributeName: taskIndexPk
+          AttributeType: S
+        - AttributeName: taskIndexSk
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -506,6 +510,17 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: KEYS_ONLY
+        # Human tasks by status (taskIndexPk is TASKS#<status>), newest first, for
+        # listTasks. Only task items carry these keys; the task token is a separate
+        # item with no index keys, so the index never holds one.
+        - IndexName: Tasks
+          KeySchema:
+            - AttributeName: taskIndexPk
+              KeyType: HASH
+            - AttributeName: taskIndexSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
@@ -890,6 +905,37 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: !Sub "events.${AWS::URLSuffix}"
       SourceArn: !GetAtt WorkflowExecutionEndedRule.Arn
+
+  ###########################################################################
+  # Case-level human tasks (docs/workflows-design.md, "Human tasks"). The step
+  # function writes tasks to the case table with the grants it already has; the
+  # Workflow API function lists them through the Tasks index and resumes the
+  # waiting execution with SendTaskSuccess.
+  ###########################################################################
+  WorkflowTasksApiPolicy:
+    Type: AWS::IAM::Policy
+    # checkov:skip=CKV_AWS_111: "states:SendTaskSuccess supports no resource type in the Service Authorization Reference, so it cannot be granted on a state machine ARN; the function sends only task tokens it reads from this stack's own case table"
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W12
+            reason: "states:SendTaskSuccess supports no resource type, so its Resource must be *; the function sends only task tokens it reads from this stack's case table, written there by this stack's step function"
+    Properties:
+      PolicyName: WorkflowTasks
+      Roles:
+        - !Ref WorkflowsApiFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:Query
+            Resource: !Sub "${CasesTable.Arn}/index/Tasks"
+          # No resource type exists for this action (it is authorized against
+          # "*" whatever a policy names), and a task token is the capability:
+          # this function holds only the tokens of this stack's tasks.
+          - Effect: Allow
+            Action: states:SendTaskSuccess
+            Resource: "*"
 
   ###########################################################################
   # The IAM route: a REST API that admits only SigV4-signed requests from

@@ -55,6 +55,7 @@ EVENT_TYPES = frozenset(
         "lookup_result",
         "task_created",
         "task_answered",
+        "task_expired",
         "wait_started",
         "wait_resolved",
         "action_sent",
@@ -218,7 +219,8 @@ def fold(
             context["verdict"] = dict(context["verdict"], status="reversed")
         elif kind == "verdict_confirmed" and context["verdict"] is not None:
             context["verdict"] = dict(context["verdict"], status="confirmed")
-        # step_started, wait_*, task_created, action_sent and error change no context.
+        # step_started, wait_*, task_created, task_expired, action_sent and error
+        # change no context.
     return context
 
 
@@ -277,6 +279,8 @@ def summarize(event: Mapping[str, Any]) -> str:
         return f"Waiting for a person: {title}"
     if kind == "task_answered":
         return f"{title} answered"
+    if kind == "task_expired":
+        return f"{title}: no answer in time"
     if kind == "wait_started":
         return f"Waiting for {data.get('waitingFor', 'a document')}"
     if kind == "wait_resolved":
