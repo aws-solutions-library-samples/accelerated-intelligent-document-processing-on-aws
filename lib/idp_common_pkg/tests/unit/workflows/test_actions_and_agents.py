@@ -852,6 +852,8 @@ def test_the_host_client_sends_no_tool_choice_or_temperature_and_logs_no_prompt(
     world["runner"].agents = AgentCaller(client, MODEL)
     _approve(world)
     case_id = _start(world)
+    client_logger = logging.getLogger("idp_common.bedrock.client")
+    level_before = client_logger.level
     with caplog.at_level(logging.INFO):
         result = world["runner"].run(_agent_event(case_id))
     assert result["output"] == {"text": "Dear clinic."}
@@ -872,8 +874,9 @@ def test_the_host_client_sends_no_tool_choice_or_temperature_and_logs_no_prompt(
     logged = _our_logs(caplog)
     assert SECRET not in logged and "Dear clinic" not in logged
     assert "carry out one step" not in logged
-    # The client's logger is back at its own level afterwards.
-    assert logging.getLogger("idp_common.bedrock.client").level == logging.NOTSET
+    # The client's logger is back at the level it had before the step, whatever an
+    # earlier test in the same process left it at.
+    assert client_logger.level == level_before
 
 
 def test_an_invalid_answer_is_retried_once_with_its_problems(world):

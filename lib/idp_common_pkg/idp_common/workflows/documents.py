@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Optional
 
+from ..review_queues.statuses import LegacyHitlStatus, ReviewStatus
 from .cases import CaseStore, now_iso
 from .compiler import DOCUMENT_FAILED, DOCUMENT_TIMED_OUT
 from .metrics import WorkflowMetrics, seconds_between
@@ -97,7 +98,13 @@ HOLD_STATUS = "HITL_IN_PROGRESS"
 #: ``HITLStatus`` values meaning a review is still open: the review queues'
 #: ``in_review`` and the legacy flow's pending spellings.
 OPEN_REVIEW_STATUSES = frozenset(
-    {"in_review", "PendingReview", "Review Pending", "InProgress", "ReviewInProgress"}
+    {
+        ReviewStatus.IN_REVIEW,
+        LegacyHitlStatus.PENDING_REVIEW,
+        LegacyHitlStatus.REVIEW_PENDING,
+        LegacyHitlStatus.IN_PROGRESS,
+        LegacyHitlStatus.REVIEW_IN_PROGRESS,
+    }
 )
 #: The ``submission-source`` a calibration document is submitted with: the host's Test
 #: Studio producer (``idp_common.config.prefix_mappings.SUBMISSION_SOURCE_TEST_STUDIO``),
@@ -107,8 +114,8 @@ CALIBRATION_SUBMISSION_SOURCE = "test-studio"
 #: ``document_result`` statuses the signal writes itself, for a document the host never
 #: finished: no ``DocumentWaitSeconds`` is counted for them.
 UNPRODUCED_STATUSES = frozenset({"TIMED_OUT", "NOT_TRACKED"})
-REVIEW_SUCCESS = frozenset({"complete", "not_reviewed"})
-REVIEW_REJECTED = "rejected"
+REVIEW_SUCCESS = frozenset({ReviewStatus.COMPLETE, ReviewStatus.NOT_REVIEWED})
+REVIEW_REJECTED = ReviewStatus.REJECTED
 
 #: Step Functions' answers for a token that is already resolved or timed out.
 _SPENT_TOKEN_CODES = frozenset({"TaskTimedOut", "InvalidToken", "TaskDoesNotExist"})
@@ -735,10 +742,11 @@ class DocumentSignal:
                 # mark on it is annotation work, not a hold, and the run measures the
                 # machine's output. A queue hold still holds.
                 and not (
-                    item.get("calibration") and document.hitl_status != "in_review"
+                    item.get("calibration")
+                    and document.hitl_status != ReviewStatus.IN_REVIEW
                 )
             )
-            or review_status == "in_review"
+            or review_status == ReviewStatus.IN_REVIEW
         )
         if status == SUCCESS_STATUS and not held:
             if review_status and review_status not in REVIEW_SUCCESS:
