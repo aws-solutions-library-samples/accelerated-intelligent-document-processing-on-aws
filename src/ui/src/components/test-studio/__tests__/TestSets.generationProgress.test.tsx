@@ -42,7 +42,14 @@ vi.mock('../../../hooks/use-synthetic-data-generator', () => {
   const listActiveJobs = async () => generator.activeJobs;
   return { default: () => ({ available: true, getJobStatus, listActiveJobs }) };
 });
-vi.mock('../GenerateSyntheticDataModal', () => ({ default: () => null }));
+// The deep-linked generation form stands in for a submitted job the same way.
+vi.mock('../GenerateSyntheticDataModal', () => ({
+  default: ({ onStarted }: { onStarted: (jobId: string, label: string, testSetId: string) => void }) => (
+    <button type="button" onClick={() => onStarted('job-form', 'w2-form', 'w2-form')}>
+      submit generation form
+    </button>
+  ),
+}));
 // The wizard stands in for a submitted generation job: one click reports it started.
 vi.mock('../CreateTestSetWizard', () => ({
   default: ({ onGenerationStarted }: { onGenerationStarted: (jobId: string, label: string, testSetId: string) => void }) => (
@@ -168,5 +175,37 @@ describe('the Status column of a generating test set', () => {
     ).toBeTruthy();
     expect(screen.queryByText(/appear in the list when it completes/)).toBeNull();
     expect(await within(await rowOf('w2-new')).findByText('Starting generation')).toBeTruthy();
+  });
+
+  it('says the same on submit from the generation form', async () => {
+    listing([]);
+
+    mount();
+    fireEvent.click(await screen.findByText('submit generation form'));
+
+    expect(
+      await screen.findByText(/Synthetic data generation started for "w2-form"\. The test set is listed with its progress/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/appear in the list when it completes/)).toBeNull();
+  });
+
+  it('captions the placeholder row of a job whose set is not listed yet', async () => {
+    listing([]);
+
+    mount();
+    fireEvent.click(await screen.findByText('submit generation'));
+
+    // No record lists w2-new, so the row is the page's own gen:<jobId> placeholder.
+    expect(await within(await rowOf('w2-new')).findByText('Starting generation')).toBeTruthy();
+  });
+
+  it('matches a listed set to its job by id when its name differs', async () => {
+    listing([generatingRow('w2-new', { name: 'W2 New' })]);
+    generator.activeJobs = [job({ testSetId: 'w2-new', statusMessage: 'Rendering document 1 of 4' })];
+
+    mount();
+
+    const tableRow = await rowOf('W2 New');
+    expect(await within(tableRow).findByText('Rendering document 1 of 4')).toBeTruthy();
   });
 });

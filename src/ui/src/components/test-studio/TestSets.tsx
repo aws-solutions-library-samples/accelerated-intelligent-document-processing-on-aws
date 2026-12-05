@@ -616,6 +616,7 @@ const TestSets = (): React.JSX.Element => {
    * receiving generated documents keeps its own description — neither says how far
    * the job has got. A row is matched to its job by the optimistic `gen:<jobId>` id
    * or by the job's test set id.
+   * When several jobs target one set, the first one found captions it.
    */
   const generationCaption = (item: TestSetItem): string => {
     const job = Object.entries(genJobs).find(([jobId, j]) => item.id === `gen:${jobId}` || item.id === (j.testSetId || j.name))?.[1];
