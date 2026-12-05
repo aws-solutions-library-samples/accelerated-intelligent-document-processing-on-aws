@@ -1191,8 +1191,9 @@ def check_circuit_breaker() -> tuple[bool, str]:
     (``botocore.exceptions.SSLError``), a bare botocore ``ConnectionError`` and an
     opaque ``HTTPClientError`` (#2386) — and botocore's throttling spellings
     (#1132), but a code it does not know, such as ``InternalFailure``, takes the
-    admitting branch, as does a certificate that failed verification, which no
-    retry fixes. Widening the shared vocabulary in
+    admitting branch, as does a transport failure no retry fixes (a certificate
+    that failed verification, a refused TLS negotiation, a CA bundle path naming
+    no file). Widening the shared vocabulary in
     ``idp_common.utils.transient_errors`` changes retry behaviour for every task
     handler that consults it, which is not this function's call to make. The
     bound below is what makes it tolerable: unless the fault is single-shot,

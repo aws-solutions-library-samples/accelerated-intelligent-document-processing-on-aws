@@ -64,6 +64,18 @@ export interface UnitPriceContext {
 }
 
 /**
+ * `record[key]` when `record` holds `key` itself, else `undefined`.
+ *
+ * Every key read in this module (a pricing key, a unit name, a declarations key)
+ * comes from parsed JSON or from text a user typed on the Pricing page, so an
+ * index without this check reads `Object.prototype` for a name such as
+ * `constructor`, `toString` or `__proto__`: a unit of that name priced at
+ * `Number(Function)`, NaN, and an unmatched key read as a matched entry.
+ */
+const ownValue = <T>(record: { [key: string]: T }, key: string): T | undefined =>
+  Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+
+/**
  * Resolve the unit price for a `serviceApi`/`unit` pair.
  *
  * Resolution is by EXACT pricing key: `serviceApi` is tried first, then
@@ -98,18 +110,6 @@ export interface UnitPriceContext {
  * an ARN-keyed metering row would be unpriceable. See
  * `bedrock.client.lambda_hook_metering_name`.
  */
-/**
- * `record[key]` when `record` holds `key` itself, else `undefined`.
- *
- * Every key read in this module (a pricing key, a unit name, a declarations key)
- * comes from parsed JSON or from text a user typed on the Pricing page, so an
- * index without this check reads `Object.prototype` for a name such as
- * `constructor`, `toString` or `__proto__`: a unit of that name priced at
- * `Number(Function)`, NaN, and an unmatched key read as a matched entry.
- */
-const ownValue = <T>(record: { [key: string]: T }, key: string): T | undefined =>
-  Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
-
 export const lookupUnitPrice = (
   pricingData: PricingLookup,
   serviceApi: string,
