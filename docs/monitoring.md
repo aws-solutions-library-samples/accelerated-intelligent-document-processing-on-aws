@@ -788,12 +788,14 @@ assessment and Z3 value-extraction errors, Z3's extracted values, the agents' me
 and tool content, and the BDA human-review item.
 
 Some functions also read a `BEDROCK_LOG_LEVEL` environment variable, which overrides
-the Bedrock client's level for that function: 26 of the 109 handlers, namely 10 of
-the 16 pipeline functions, 6 of the 36 API resolvers and 10 of the 57 backend
-functions. A function reads it only if its `index.py` names `BEDROCK_LOG_LEVEL`; any
-other function, such as the evaluation function or the agent chat processor, follows
-`LOG_LEVEL` only. No stack parameter sets the variable, so add it to the function's
-environment variables in the Lambda console.
+the Bedrock client's level for that function. A function reads it only if its
+`index.py` names `BEDROCK_LOG_LEVEL`, so
+`git grep -l BEDROCK_LOG_LEVEL -- '*/index.py'` lists them; any other function, such
+as the evaluation function or the agent chat processor, follows `LOG_LEVEL` only. No
+stack parameter sets the variable, so add it to the function's environment variables
+in the Lambda console. A value set there lasts only until the next stack update,
+which rewrites the function's environment from the template, so set it again after
+an update.
 
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
