@@ -2038,3 +2038,30 @@ def test_retained_iam_roles_of_the_run_are_swept_and_no_others(cbd):
     assert cbd.retained_iam_roles("idp-1113-051052", retained) == [
         "idp-1113-051052-DOCUMENTKB-StartIngestionJob-891d5ee"
     ]
+
+
+def test_the_deploy_role_can_read_published_release_modules(role_template):
+    """The weekly upgrade test deploys the newest published release first, and
+    reads its module as this role. A signed read of another account's public
+    object still needs the caller's own policy to allow it, so without this the
+    upgrade run stops at the first module fetch with AccessDenied."""
+    import fnmatch
+
+    derived, _ = role_template
+    policies = derived["Resources"]["TerraformDeployRole"]["Properties"]["Policies"]
+    additions = next(
+        p for p in policies if p["PolicyName"] == "TerraformDeployAdditions"
+    )
+    reads = [
+        st
+        for st in additions["PolicyDocument"]["Statement"]
+        if st.get("Effect") == "Allow" and "s3:GetObject" in st.get("Action", [])
+    ]
+    assert reads, "no s3:GetObject grant for published release modules"
+    pattern = reads[0]["Resource"]["Fn::Sub"].replace("${AWS::Partition}", "aws")
+    module = (
+        "arn:aws:s3:::aws-ml-blog-us-east-1/artifacts/genai-idp/"
+        "0.6.16/terraform/idp-terraform-0.6.16.zip"
+    )
+    assert fnmatch.fnmatchcase(module, pattern)
+    assert not fnmatch.fnmatchcase("arn:aws:s3:::some-other-bucket/x", pattern)

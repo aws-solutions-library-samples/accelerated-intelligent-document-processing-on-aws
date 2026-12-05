@@ -5447,6 +5447,20 @@ def terraform_deploy_role_template(
                             },
                         ],
                     },
+                    {
+                        # The upgrade test deploys the newest published release
+                        # first, and the module is read as this role. The object
+                        # is public, but a signed read of another account's object
+                        # still needs the caller's own policy to allow it. Read
+                        # only, and only the published Terraform modules.
+                        "Sid": "TerraformPublishedReleaseModules",
+                        "Effect": "Allow",
+                        "Action": ["s3:GetObject"],
+                        "Resource": {
+                            "Fn::Sub": "arn:${AWS::Partition}:s3:::"
+                            "aws-ml-blog-*/artifacts/genai-idp/*"
+                        },
+                    },
                     *(
                         copy.deepcopy(list(TERRAFORM_MIGRATION_ROLE_ADDITIONS))
                         if terraform_migration
