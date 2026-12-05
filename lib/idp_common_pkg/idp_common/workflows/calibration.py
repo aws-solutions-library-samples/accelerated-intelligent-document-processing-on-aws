@@ -6,8 +6,9 @@
 A **calibration set** belongs to a workflow or to a rule set. It is a list of named
 **cases**, each with the outcome it should reach (``expected``). A **run** checks one
 revision (a draft or an approved one) against every case of the set, and records per
-case what it actually reached and how that differs. Approving a designer-sourced revision
-needs a passing run of that revision (``evidence``).
+case what it actually reached and how that differs. Approving a revision of a workflow or
+rule set whose set holds a case (``has_cases``), or a designer-sourced revision, needs a
+passing run of that revision (``evidence``).
 
 ``WorkflowsTable`` holds:
 
@@ -563,6 +564,32 @@ class CalibrationStore:
             if "LastEvaluatedKey" not in page:
                 return out
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def has_cases(self, kind: str, item_id: str) -> bool:
+        """Whether the set holds at least one case: what makes a calibration run a
+        condition of approving any revision of the workflow or rule set."""
+        from boto3.dynamodb.conditions import Key
+
+        page = self.table.query(
+            KeyConditionExpression=Key("PK").eq(set_pk(kind, item_id))
+            & Key("SK").begins_with("CASE#"),
+            ConsistentRead=True,
+            Limit=1,
+        )
+        return bool(page.get("Items"))
+
+    def rule_sets_named(self, workflow_id: str) -> set[str]:
+        """The rule set ids a workflow's calibration cases bind through their fixture
+        policy (``policy.ruleSet.id``): the rule sets the workflow is recorded as used
+        with."""
+        out: set[str] = set()
+        for item in self._case_items("workflow", workflow_id):
+            reference = (json.loads(str(item["body"])).get("policy") or {}).get(
+                "ruleSet"
+            ) or {}
+            if isinstance(reference, Mapping) and reference.get("id"):
+                out.add(str(reference["id"]))
+        return out
 
     @staticmethod
     def _case_out(item: Mapping[str, Any]) -> dict[str, Any]:

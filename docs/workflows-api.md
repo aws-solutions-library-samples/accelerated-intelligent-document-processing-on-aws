@@ -438,12 +438,25 @@ It answers `Conflict` when:
   stack's;
 * an `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the
   one inference profile the step function's role may invoke;
-* the revision's `source` is `designer` and no calibration run of it satisfies decision
-  D-23: a run with `status: passed` of this revision, of every case of its calibration
-  set (not `partial`), with `startedAt` after the revision's `updatedAt`, and with
-  `setVersion` equal to the set's current version. The message says which of these is
-  missing. This applies to rule set revisions too. A `manual` revision is not subject to
-  this rule;
+* the workflow or rule set has a calibration set holding at least one case, whatever the
+  revision's `source`, or the revision's `source` is `designer`, and no calibration run
+  of it satisfies decision D-23: a run with `status: passed` of this revision, of every
+  case of its calibration set (not `partial`), with `startedAt` after the revision's
+  `updatedAt`, and with `setVersion` equal to the set's current version. The message
+  says whether the set or the `designer` source made the run necessary, and which of
+  these is missing (a designer-sourced revision of a workflow or rule set with no set is
+  refused as having no calibration set). This applies to rule set revisions too. A
+  `manual` or `import` revision of a workflow or rule set with no calibration set needs
+  no run;
+* a rule set does not meet a workflow template's `requires`, for a pairing the
+  workflow's calibration cases record through their fixture policy's `ruleSet.id`.
+  Approving a workflow revision checks its `requires` against the live revision of each
+  rule set its cases name; approving a rule set revision checks it against the live
+  revision of each workflow whose cases name it. The message names the workflow and rule
+  set revisions and each required term the rule set lacks or has as another type (with
+  both types), and each required decision no model of it defines, never a term's value.
+  `putWorkflowDraft` and `putRuleSetDraft` do not run this check (see
+  [Approval, retirement and naming](workflows-design.md#approval-retirement-and-naming));
 * the state machine's name would be longer than Step Functions' 80 characters;
 * Step Functions refuses the state machine, or another approval or an edit of the draft
   won the race. Approval is one conditional write, so two approvals cannot both succeed.

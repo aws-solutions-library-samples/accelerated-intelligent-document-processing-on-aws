@@ -1050,7 +1050,7 @@ def validate_rule_set(
     rule_set: RuleSet, requires: Optional[Requirements] = None
 ) -> list[str]:
     """Problems a schema cannot catch, including a template's requirements when given."""
-    from .dmn_guard import check_models, decision_names
+    from .dmn_guard import check_models
 
     problems = [finding.message for finding in check_models(rule_set.dmn)]
     for name in rule_set.declarations_override:
@@ -1068,25 +1068,35 @@ def validate_rule_set(
                 f"{term.type}; an accumulator's plan amount is a money term"
             )
     if requires is not None:
-        for name, type_ in requires.terms.items():
-            term = rule_set.terms.get(name)
-            if term is None:
-                problems.append(
-                    f"the template requires term {name!r}, which the rule set lacks"
-                )
-            elif term.type != type_:
-                problems.append(
-                    f"the template requires term {name!r} as {type_}; the rule set has {term.type}"
-                )
-        if not problems:
-            available = set()
-            for xml in rule_set.dmn.values():
-                available.update(decision_names(xml))
-            for name in requires.decisions:
-                if name not in available:
-                    problems.append(
-                        f"the template requires decision {name!r}, which no model in the rule set defines"
-                    )
+        problems.extend(unmet_requirements(rule_set, requires))
+    return problems
+
+
+def unmet_requirements(rule_set: RuleSet, requires: Requirements) -> list[str]:
+    """What a rule set lacks of a workflow template's ``requires``: each required term it
+    does not have or has as another type, and each required decision none of its models
+    defines. The messages name terms, types and decisions, never a term's value."""
+    from .dmn_guard import decision_names
+
+    problems = []
+    for name, type_ in requires.terms.items():
+        term = rule_set.terms.get(name)
+        if term is None:
+            problems.append(
+                f"the template requires term {name!r}, which the rule set lacks"
+            )
+        elif term.type != type_:
+            problems.append(
+                f"the template requires term {name!r} as {type_}; the rule set has {term.type}"
+            )
+    available: set[str] = set()
+    for xml in rule_set.dmn.values():
+        available.update(decision_names(xml))
+    for name in requires.decisions:
+        if name not in available:
+            problems.append(
+                f"the template requires decision {name!r}, which no model in the rule set defines"
+            )
     return problems
 
 

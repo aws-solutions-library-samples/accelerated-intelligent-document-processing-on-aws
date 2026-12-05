@@ -670,6 +670,85 @@ class Api:
     ) -> dict[str, Any]:
         return self._put_draft("ruleSet", principal, args)
 
+    def _unmet_requirements(
+        self, kind: str, item_id: str, revision: int, rev: Mapping[str, Any]
+    ) -> list[str]:
+        """What a pairing of a workflow's ``requires`` with a rule set lacks, for every
+        pairing approving this revision would make live.
+
+        A rule set reaches a case through a policy, so no definition names the rule sets
+        a workflow is used with. The pairings checked are the ones the workflow's
+        calibration cases record, through the rule set their fixture policy names:
+        approving a workflow revision checks its ``requires`` against the live revision
+        of each such rule set, and approving a rule set revision checks it against the
+        live revision of each workflow whose calibration cases name it."""
+        from .models import (
+            Requirements,
+            RuleSet,
+            WorkflowDefinition,
+            unmet_requirements,
+        )
+
+        calibration = self._calibration()
+        pairs: list[tuple[str, int, Requirements, str, int, RuleSet]] = []
+        if kind == "workflow":
+            requires = WorkflowDefinition.model_validate(rev["definition"]).requires
+            if not requires.terms and not requires.decisions:
+                return []
+            for rule_set_id in sorted(calibration.rule_sets_named(item_id)):
+                try:
+                    live = self.definitions.get_revision("ruleSet", rule_set_id)
+                except DefinitionNotFound:
+                    continue  # no rule set, or none approved: a case cannot bind it
+                if live["status"] != "approved":
+                    continue
+                pairs.append(
+                    (
+                        item_id,
+                        revision,
+                        requires,
+                        rule_set_id,
+                        int(live["revision"]),
+                        RuleSet.model_validate(live["ruleSet"]),
+                    )
+                )
+        else:
+            rule_set = RuleSet.model_validate(rev["ruleSet"])
+            for workflow in self.definitions.list("workflow"):
+                if not workflow["liveRevision"]:
+                    continue
+                if item_id not in calibration.rule_sets_named(workflow["id"]):
+                    continue
+                live = self.definitions.get_revision(
+                    "workflow", workflow["id"], int(workflow["liveRevision"])
+                )
+                requires = WorkflowDefinition.model_validate(
+                    live["definition"]
+                ).requires
+                pairs.append(
+                    (
+                        workflow["id"],
+                        int(workflow["liveRevision"]),
+                        requires,
+                        item_id,
+                        revision,
+                        rule_set,
+                    )
+                )
+        return [
+            f"rule set {rule_set_id} revision {rule_set_revision} does not meet what "
+            f"workflow {workflow_id} revision {workflow_revision} requires: {problem}"
+            for (
+                workflow_id,
+                workflow_revision,
+                requires,
+                rule_set_id,
+                rule_set_revision,
+                rule_set,
+            ) in pairs
+            for problem in unmet_requirements(rule_set, requires)
+        ]
+
     def approve_revision(
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -693,18 +772,33 @@ class Api:
                 f"revision {revision} of {item_id} has problems: "
                 + "; ".join(rev["problems"][:5])
             )
-        if rev["source"] == "designer":
-            # D-23: a designer-sourced revision is measured before it goes live.
-            missing = self._calibration().evidence(
+        # D-23: a revision of a workflow or rule set that has a calibration set is
+        # measured before it goes live, whatever its source (a re-save can change the
+        # source), and so is a designer-sourced one, which needs a set to be measured.
+        calibration = self._calibration()
+        has_set = calibration.has_cases(kind, item_id)
+        if has_set or rev["source"] == "designer":
+            missing = calibration.evidence(
                 kind, item_id, revision, str(rev["updatedAt"])
             )
             if missing:
-                raise Conflict(
-                    f"revision {revision} of {item_id} was written by the designer, so "
-                    "approving it needs a passing calibration run of this revision "
-                    "that ran every case of the current calibration set and started "
-                    f"after the revision last changed; {missing}"
+                reason = (
+                    f"{item_id} has a calibration set"
+                    if has_set
+                    else f"revision {revision} of {item_id} was written by the designer"
                 )
+                raise Conflict(
+                    f"{reason}, so approving revision {revision} needs a passing "
+                    "calibration run of it that ran every case of the current "
+                    f"calibration set and started after the revision last changed; "
+                    f"{missing}"
+                )
+        unmet = self._unmet_requirements(kind, item_id, revision, rev)
+        if unmet:
+            raise Conflict(
+                f"revision {revision} of {item_id} cannot be approved: "
+                + "; ".join(unmet[:10])
+            )
         arn = None
         if kind == "workflow":
             definition = WorkflowDefinition.model_validate(rev["definition"])

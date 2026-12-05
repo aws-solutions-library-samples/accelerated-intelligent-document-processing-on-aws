@@ -174,10 +174,27 @@ revision for their whole life. A rule set revision is approved the same way, wit
 state machine.
 
 Approval refuses a revision that has problems or is not a draft, and a revision that
-uses a step this release cannot run (see below). A revision whose `source` is `designer`
-is approved only with a passing calibration run of it (decision D-23, see
-[Calibration](#calibration)); this holds for workflow and rule set revisions alike. A
-revision stored with `source: manual` needs no run.
+uses a step this release cannot run (see below). A revision of a workflow or rule set
+whose calibration set holds at least one case is approved only with a passing calibration
+run of it, whatever its `source`, and so is a revision whose `source` is `designer`
+(decision D-23, see [Approval (D-23)](#approval-d-23)). A revision whose owner has no
+calibration set and whose `source` is `manual` or `import` needs no run.
+
+**A rule set against a template's `requires`.** A workflow definition's `requires`
+names the terms (each with its type) and the DMN decisions it needs from the rule set a
+case binds. A rule set reaches a case through a policy at the policy lookup, so no
+definition says which rule sets a workflow is used with; the pairings approval checks are
+the ones the workflow's calibration cases record, through the rule set each case's
+fixture policy names (`policy.ruleSet.id`). Approving a workflow revision checks its
+`requires` against the live revision of each rule set its calibration cases name, and
+approving a rule set revision checks the revision against the `requires` of the live
+revision of each workflow whose calibration cases name the rule set. Either way the
+approval answers `Conflict` naming each pairing and each required term the rule set
+lacks, each term it has as another type (both types are named), and each required
+decision no model of the rule set defines. The message names terms, types and decisions,
+never a term's value. Saving a draft does not run this check. A pairing no calibration
+case records is not checked at approval: such a case refers at the decision step that
+needs the missing term or decision.
 
 `retireRevision` marks an approved revision `retired`. If it was the live revision, the
 workflow or rule set has no live revision afterwards. `startCase` refuses a retired
@@ -1056,14 +1073,20 @@ does, so testing that mapping needs a workflow run.
 
 #### Approval (D-23)
 
-`approveRevision` of a revision whose `source` is `designer` needs a run of that revision
-that passed, ran every case of the set (not a subset named in `cases`), started after the
-revision was last changed (`startedAt` later than its `updatedAt`), and read the set at
-its current version. Otherwise it answers `Conflict` and says which of these is missing:
-no set, no run, the latest run still running or failed (with its counts), a run of only
-some cases, a run older than the revision, or a set changed since the run (with both
-versions). The rule applies to rule set revisions as well. A `manual` revision is not
-subject to it, and no service role can approve in any case.
+`approveRevision` needs a calibration run of the revision when the workflow or rule set
+has a calibration set (at least one case), whatever the revision's `source`, and when the
+revision's `source` is `designer`. The `source` alone does not decide it, because storing
+the draft again can change the `source`. The run must have passed, run every case of the
+set (not a subset named in `cases`), started after the revision was last changed
+(`startedAt` later than its `updatedAt`), and read the set at its current version.
+Otherwise approval answers `Conflict`, says whether the run is needed because of the set
+or because the designer wrote the revision, and says which of these is missing: no set
+(a designer-sourced revision whose owner has none), no run, the latest run still running
+or failed (with its counts), a run of only some cases, a run older than the revision, or
+a set changed since the run (with both versions). The rule applies to rule set revisions
+as well. A set whose cases were all deleted holds no case and does not count, whatever its
+version. A `manual` or `import` revision of a workflow or rule set with no calibration set
+needs no run, and no service role can approve in any case.
 
 #### What a run does not isolate
 

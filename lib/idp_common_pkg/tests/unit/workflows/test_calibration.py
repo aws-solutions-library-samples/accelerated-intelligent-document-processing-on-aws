@@ -4,8 +4,9 @@
 """Calibration (SPEC section 9, D-23): calibration sets and their versions, workflow runs
 executed through the ASL interpreter with the real step runner, the run's isolation from
 the live policy and accumulator tables, scripted human tasks, agent outputs and awaited
-documents, captured actions on a draft, rule-set runs, the comparison, and the approval
-rule for designer-sourced revisions."""
+documents, captured actions on a draft, rule-set runs, the comparison, the approval rule
+for revisions of a workflow or rule set with a calibration set and for designer-sourced
+revisions, and the check of a rule set against a workflow template's ``requires``."""
 
 from __future__ import annotations
 
@@ -991,7 +992,7 @@ def test_a_rule_set_run_needs_the_engine(world):
         api.call(AUTHOR, "startCalibrationRun", {"ruleSetId": "hpm", "revision": 1})
 
 
-# --- D-23: approving a designer-sourced revision -------------------------------------
+# --- D-23: approving a revision that a set or its source says is measured -----------
 
 
 def _approve(world, **target):
@@ -1107,6 +1108,239 @@ def test_a_designer_rule_set_is_approved_after_a_passing_rule_set_run(world):
         },
     )
     assert _approve(world, ruleSetId="hpm")["status"] == "approved"
+
+
+def test_a_manual_revision_of_a_workflow_with_a_set_needs_a_passing_complete_run(world):
+    api = world["api"]
+    _claim_setup(world)
+    assert api.call(AUTHOR, "getWorkflowRevision", {"workflowId": "claim"})[
+        "source"
+    ] == ("manual")
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    with pytest.raises(wf.Conflict) as refused:
+        _approve(world, workflowId="claim")
+    assert "claim has a calibration set" in str(refused.value)
+    assert "no calibration run of revision 1 exists" in str(refused.value)
+    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
+    _run_executions(world)
+    approved = _approve(world, workflowId="claim")
+    assert approved["status"] == "approved"
+    assert approved["stateMachineArn"] == ARN_PREFIX + "idp-wf-claim-r1"
+
+
+def test_re_saving_a_designer_draft_as_manual_does_not_skip_the_run(world):
+    api = world["api"]
+    _claim_setup(world, who=DESIGNER)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": claim_definition()})
+    rev = api.call(AUTHOR, "getWorkflowRevision", {"workflowId": "claim"})
+    assert (rev["revision"], rev["source"]) == (1, "manual")
+    with pytest.raises(wf.Conflict, match="no calibration run of revision 1"):
+        _approve(world, workflowId="claim")
+
+
+def test_a_run_of_a_manual_revision_started_before_its_last_change_is_refused(world):
+    api = world["api"]
+    _claim_setup(world)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
+    _run_executions(world)
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": claim_definition()})
+    with pytest.raises(wf.Conflict, match="started before the revision was last"):
+        _approve(world, workflowId="claim")
+
+
+def test_a_run_of_a_manual_revision_on_an_old_set_version_is_refused(world):
+    api = world["api"]
+    _claim_setup(world)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
+    _run_executions(world)
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {"workflowId": "claim", "case": _claim_case("another")},
+    )
+    with pytest.raises(wf.Conflict, match="set version 1; the set is at version 2"):
+        _approve(world, workflowId="claim")
+
+
+def test_a_failed_or_partial_run_of_a_manual_revision_is_refused(world):
+    api = world["api"]
+    _claim_setup(world)
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {"workflowId": "claim", "case": _claim_case("a", verdict="decline")},
+    )
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("b")}
+    )
+    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
+    _run_executions(world)
+    with pytest.raises(wf.Conflict, match="failed 1 of 2 cases"):
+        _approve(world, workflowId="claim")
+    api.call(
+        AUTHOR,
+        "startCalibrationRun",
+        {"workflowId": "claim", "revision": 1, "cases": ["b"]},
+    )
+    _run_executions(world)
+    with pytest.raises(wf.Conflict, match="ran only some"):
+        _approve(world, workflowId="claim")
+
+
+def test_a_manual_rule_set_with_a_set_needs_a_passing_rule_set_run(world):
+    from idp_common.decision_tables.kie import KieEngine
+
+    api = world["api"]
+    api.engine = KieEngine(invoke=OutcomeEngine())
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    case = {
+        "name": "covered",
+        "facts": {"Billed amount": "586.00"},
+        "expected": {"verdict": "approve", "amount": "486"},
+    }
+    api.call(AUTHOR, "putCalibrationCase", {"ruleSetId": "hpm", "case": case})
+    with pytest.raises(wf.Conflict, match="hpm has a calibration set"):
+        _approve(world, ruleSetId="hpm")
+    api.call(AUTHOR, "startCalibrationRun", {"ruleSetId": "hpm", "revision": 1})
+    assert _approve(world, ruleSetId="hpm")["status"] == "approved"
+
+
+def test_a_set_whose_cases_were_all_deleted_is_no_set(world):
+    """A set counts when it holds a case: its version alone (here 2) does not."""
+    api = world["api"]
+    _claim_setup(world)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    api.call(
+        AUTHOR, "deleteCalibrationCase", {"workflowId": "claim", "name": "covered"}
+    )
+    listed = api.call(AUTHOR, "listCalibrationCases", {"workflowId": "claim"})
+    assert (listed["items"], listed["setVersion"]) == ([], 2)
+    assert _approve(world, workflowId="claim")["status"] == "approved"
+
+
+# --- a rule set against a workflow template's requires --------------------------------
+
+
+def _with_requires(requires: dict[str, Any]) -> dict[str, Any]:
+    definition = claim_definition()
+    definition["requires"] = requires
+    return definition
+
+
+def _measured_workflow(world, requires: dict[str, Any]) -> None:
+    """Rule set hpm approved; the claim workflow's draft with ``requires``, one
+    calibration case whose fixture policy names hpm, and a passing run of it."""
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    _approve(world, ruleSetId="hpm")
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": _with_requires(requires)})
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
+    )
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    assert api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})["status"] == (
+        "passed"
+    )
+
+
+@pytest.mark.parametrize(
+    ("requires", "named"),
+    [
+        (
+            {"terms": {"wellness_allowance": "money"}},
+            "the template requires term 'wellness_allowance', which the rule set lacks",
+        ),
+        (
+            {"terms": {"reimbursement_rate": "money"}},
+            "the template requires term 'reimbursement_rate' as money; the rule set "
+            "has percent",
+        ),
+        (
+            {"decisions": ["Wellness allowance"]},
+            "the template requires decision 'Wellness allowance', which no model in "
+            "the rule set defines",
+        ),
+    ],
+)
+def test_a_workflow_is_refused_against_a_rule_set_its_cases_bind(
+    world, requires, named
+):
+    _measured_workflow(world, requires)
+    with pytest.raises(wf.Conflict) as refused:
+        _approve(world, workflowId="claim")
+    message = str(refused.value)
+    assert (
+        "rule set hpm revision 1 does not meet what workflow claim revision 1 "
+        "requires: " + named
+    ) in message
+    # Names and types only: no term's value.
+    assert not any(value in message for value in ("100.00", "15000.00", "90"))
+
+
+def test_a_workflow_whose_requires_the_rule_set_meets_is_approved(world):
+    _measured_workflow(
+        world,
+        {
+            "terms": {"deductible_annual": "money", "reimbursement_rate": "percent"},
+            "decisions": ["Payable amount"],
+        },
+    )
+    assert _approve(world, workflowId="claim")["status"] == "approved"
+
+
+def test_a_rule_set_is_refused_against_a_live_workflow_whose_cases_bind_it(world):
+    api = world["api"]
+    _measured_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
+    _approve(world, workflowId="claim")
+    lacking = rule_set()
+    del lacking["terms"]["reimbursement_rate"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": lacking})
+    approve = {"ruleSetId": "hpm", "revision": 2}
+    with pytest.raises(wf.Conflict) as refused:
+        api.call(ADMIN, "approveRevision", approve)
+    assert (
+        "rule set hpm revision 2 does not meet what workflow claim revision 1 "
+        "requires: the template requires term 'reimbursement_rate', which the rule "
+        "set lacks"
+    ) in str(refused.value)
+    mistyped = rule_set()
+    mistyped["terms"]["reimbursement_rate"]["type"] = "number"
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": mistyped})
+    with pytest.raises(wf.Conflict, match="'reimbursement_rate' as percent; the rule"):
+        api.call(ADMIN, "approveRevision", approve)
+    meeting = rule_set()
+    meeting["terms"]["annual_limit"]["value"] = "20000.00"
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": meeting})
+    assert api.call(ADMIN, "approveRevision", approve)["status"] == "approved"
+
+
+def test_a_rule_set_no_workflow_case_names_is_not_checked_against_requires(world):
+    """The pairings are the ones calibration cases record; a rule set the live
+    workflow's cases do not name is not paired with it."""
+    api = world["api"]
+    _measured_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
+    _approve(world, workflowId="claim")
+    other = rule_set()
+    other["id"] = "other"
+    del other["terms"]["reimbursement_rate"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": other})
+    assert _approve(world, ruleSetId="other")["status"] == "approved"
 
 
 def test_a_service_cannot_approve_even_with_a_passing_run(world):
