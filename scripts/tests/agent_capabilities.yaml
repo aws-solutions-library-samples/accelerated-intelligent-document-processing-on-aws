@@ -106,6 +106,12 @@ vocabulary:
     fixed_code:
       origin: none
       note: Code written into the harness; no model is involved.
+    workflow_case_values:
+      origin: document
+      note: >-
+        Values from a workflow case's context at the paths an agent step declares in
+        reads: workflow inputs a caller supplied, facts extracted from documents,
+        decisions, task answers and earlier steps' exports.
 
   reads:
     reporting_tables:
@@ -152,6 +158,11 @@ vocabulary:
     repository_checkout:
       private: false
       note: The public repository's own files.
+    workflow_case_paths:
+      private: true
+      note: >-
+        The paths of one workflow case's context that an agent step declares, which
+        the compiled state machine evaluates and passes to the step function.
     nothing:
       private: false
       note: The code around the model reads nothing on its behalf.
@@ -224,6 +235,16 @@ vocabulary:
         A pipeline run's summary as the team receives it: the copy in the CI
         account's bucket, the failure email, the GitLab job artifact and the
         nightly chat post.
+    workflow_case:
+      external: false
+      note: >-
+        The case store's agent_output event and, through the step's export, the case
+        context that the workflow's later steps read.
+    workflow_action_target:
+      external: true
+      note: >-
+        A message an action step sends, which a later step of the same workflow can
+        build from an agent step's output: an SQS queue outside the solution.
     none:
       external: false
       note: The output goes nowhere outside the harness.
@@ -1351,3 +1372,32 @@ entries:
     reads: [nothing]
     inputs: [fixed_code]
     outputs: [code_interpreter_sandbox]
+
+  workflow-agent-step:
+    declared:
+      - lib/idp_common_pkg/idp_common/workflows/agent_steps.py::run_agent_step
+    note: >-
+      One Converse call per attempt (at most two) through the host's BedrockClient,
+      offering a single answer tool whose input schema is the step's output schema; the
+      model holds no other tool and calls nothing. The values sent are exactly the
+      step's declared reads, evaluated by the compiled state machine
+      (compiler._context_path), with the instruction the approved revision holds and a
+      fixed system prompt that calls them data. Only the stack's WorkflowsAgentModelId
+      profile may be invoked (approval and AgentCaller.allowed refuse another). The
+      output is validated against the schema, recorded as agent_output and marked in
+      the context's agentOutputs. A later action step of the same definition can send
+      it to a bound queue; the v1 definitions put a human_task with an editable draft
+      between them (D-21), which the runtime does not require.
+    reads: [workflow_case_paths]
+    inputs: [workflow_case_values]
+    outputs: [workflow_case, workflow_action_target]
+    control:
+      - {symbol: lib/idp_common_pkg/idp_common/workflows/actions.py::check_target,
+         limits: workflow_action_target}
+      - {symbol: lib/idp_common_pkg/idp_common/workflows/compiler.py::_context_path,
+         limits: workflow_case_paths}
+    test:
+      - lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py::test_a_draft_revision_sends_nowhere
+      - lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py::test_a_target_missing_from_the_stored_allowlist_is_refused
+      - lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py::test_an_agent_sends_only_its_declared_reads_and_records_its_output
+

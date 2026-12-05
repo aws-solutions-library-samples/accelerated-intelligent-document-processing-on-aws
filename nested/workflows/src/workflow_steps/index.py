@@ -16,6 +16,11 @@ A ``run_profile`` step's task waits for a task token: this function submits the
 document (``idp_common.workflows.documents.DocumentSubmitter``) and returns, and
 ``DocumentSignalFunction`` resolves the token when the document is processed.
 
+An ``action`` step sends to an SQS queue its approved revision binds
+(``idp_common.workflows.actions``), and an ``agent`` step calls the stack's one agent
+model, ``WORKFLOWS_AGENT_MODEL_ID``, through the host's Bedrock client
+(``idp_common.workflows.agent_steps``).
+
 A transient cause is re-raised as ``TransientError``, the name the compiled Retry lists.
 Nothing here logs a value from a case.
 """
@@ -69,12 +74,39 @@ def _documents() -> Any:
     )
 
 
+def _actions() -> Any:
+    """The action sender. The client retries throttling itself (standard mode)."""
+    from botocore.config import Config
+
+    from idp_common.workflows.actions import ActionSender
+
+    return ActionSender(
+        boto3.client(
+            "sqs", config=Config(retries={"mode": "standard", "total_max_attempts": 5})
+        )
+    )
+
+
+def _agents() -> Any:
+    """The agent step caller, on the stack's one agent model; None without one."""
+    model_id = os.environ.get("WORKFLOWS_AGENT_MODEL_ID", "")
+    if not model_id:
+        return None
+    from idp_common.bedrock.client import BedrockClient
+    from idp_common.workflows.agent_steps import AgentCaller
+
+    # No CloudWatch metrics: usage is recorded on the case's agent_output event.
+    return AgentCaller(BedrockClient(metrics_enabled=False), model_id)
+
+
 _RUNNER = StepRunner(
     cases=_CASES,
     definitions=DefinitionStore(_resource.Table(os.environ["WORKFLOWS_TABLE"])),
     policies=PolicyStore(_resource.Table(os.environ["POLICIES_TABLE"])),
     engine=KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"]),
     documents=_documents(),
+    actions=_actions(),
+    agents=_agents(),
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

@@ -16758,6 +16758,9 @@ Resources:
         OutputBucketName: !Ref OutputBucket
         TrackingTableName: !Ref TrackingTable
         ConfigurationTableName: !Ref ConfigurationTable
+        # Applied to agent steps' model calls, as to the pipeline's.
+        BedrockGuardrailId: !Ref BedrockGuardrailId
+        BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
 
   # --- Step Functions State Machine ---
 

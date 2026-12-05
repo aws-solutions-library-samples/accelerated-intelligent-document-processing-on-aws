@@ -91,11 +91,35 @@ Parameters:
       The main stack's ConfigurationTable, read to check that a run_profile step's
       profile exists
 
+  # The model agent steps call (docs/workflows-design.md, "Agent steps").
+  WorkflowsAgentModelId:
+    Type: String
+    Default: us.anthropic.claude-sonnet-5
+    AllowedPattern: '^(us|eu|apac|jp|au|ca|us-gov|global)\.[a-z0-9-]+\.[a-z0-9.-]+(:[0-9]+)?$'
+    Description: >-
+      The Bedrock inference profile agent steps use when a step names no model, and
+      the only one the step function may invoke; approval refuses an agent step that
+      names another. The default is the solution's default extraction model
+
+  BedrockGuardrailId:
+    Type: String
+    Default: ""
+    Description: "(Optional) Id of an existing Bedrock Guardrail applied to agent steps' model calls."
+  BedrockGuardrailVersion:
+    Type: String
+    Default: ""
+    Description: "(Optional) Version of the Bedrock Guardrail named by BedrockGuardrailId."
+
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
   HasInstalledFeaturesTable: !Not [!Equals [!Ref InstalledFeaturesTableName, ""]]
+  HasGuardrailConfig:
+    !And [
+      !Not [!Equals [!Ref BedrockGuardrailId, ""]],
+      !Not [!Equals [!Ref BedrockGuardrailVersion, ""]],
+    ]
   # As the host REST API: access logs at DEBUG and INFO only. A REST API stage
   # refuses an access log setting until the Region's API Gateway CloudWatch role
   # is set, which the host's API resolver stack does under the same condition;
@@ -710,6 +734,8 @@ Resources:
           STATE_MACHINE_LOG_GROUP_ARN: !GetAtt WorkflowStateMachineLogGroup.Arn
           WORKFLOW_STEPS_FUNCTION_ARN: !GetAtt WorkflowStepsFunction.Arn
           WORKFLOW_TRACING: !Ref EnableXRayTracing
+          # Approval refuses an agent step naming any other model.
+          WORKFLOWS_AGENT_MODEL_ID: !Ref WorkflowsAgentModelId
       LoggingConfig:
         LogGroup: !Ref WorkflowsApiFunctionLogGroup
 
@@ -795,7 +821,8 @@ Resources:
       # No Architectures: the IDP common base layer is built for x86_64 (see
       # WorkflowsApiFunction).
       MemorySize: 512
-      Timeout: 60
+      # An agent step makes up to two model calls, each with the client's retries.
+      Timeout: 300
       Role: !GetAtt WorkflowStepsFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Layers:
@@ -812,6 +839,15 @@ Resources:
           INPUT_BUCKET: !Ref InputBucketName
           OUTPUT_BUCKET: !Ref OutputBucketName
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
+          # agent steps (WorkflowStepsActionsPolicy below).
+          WORKFLOWS_AGENT_MODEL_ID: !Ref WorkflowsAgentModelId
+          # The stack's guardrail, which the host's Bedrock client applies.
+          GUARDRAIL_ID_AND_VERSION:
+            !If [
+              HasGuardrailConfig,
+              !Sub "${BedrockGuardrailId}:${BedrockGuardrailVersion}",
+              "",
+            ]
       LoggingConfig:
         LogGroup: !Ref WorkflowStepsFunctionLogGroup
 
@@ -973,6 +1009,64 @@ Resources:
               - states:SendTaskSuccess
               - states:SendTaskFailure
             Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
+
+  ###########################################################################
+  # Actions and agents (docs/workflows-design.md, "Action steps" and "Agent
+  # steps"). An action sends only to a target its approved revision binds,
+  # which the step function checks against the allowlist approval stored; IAM
+  # adds that the queue is in this account and Region and carries the tag
+  # idp:workflow-target=true, which its owner sets. An agent step calls the one
+  # inference profile WorkflowsAgentModelId names.
+  ###########################################################################
+  WorkflowStepsActionsPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkflowActionsAndAgents
+      Roles:
+        - !Ref WorkflowStepsFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # Any queue name, because bindings are data; only queues their owner
+          # tagged as workflow targets.
+          - Sid: SendToTaggedQueues
+            Effect: Allow
+            Action: sqs:SendMessage
+            Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:*"
+            Condition:
+              StringEquals:
+                aws:ResourceTag/idp:workflow-target: "true"
+          # A queue encrypted with a customer managed key: data keys through SQS
+          # only.
+          - Sid: QueueKeysThroughSqs
+            Effect: Allow
+            Action:
+              - kms:GenerateDataKey
+              - kms:Decrypt
+            Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
+          # The one inference profile, and the foundation models only through it
+          # (a cross-Region profile routes to the model in any of its Regions).
+          - Sid: InvokeTheAgentProfile
+            Effect: Allow
+            Action: bedrock:InvokeModel
+            Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${WorkflowsAgentModelId}"
+          - Sid: InvokeModelsThroughTheProfile
+            Effect: Allow
+            Action: bedrock:InvokeModel
+            Resource: !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
+            Condition:
+              StringEquals:
+                bedrock:InferenceProfileArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${WorkflowsAgentModelId}"
+          - !If
+            - HasGuardrailConfig
+            - Sid: ApplyTheStackGuardrail
+              Effect: Allow
+              Action: bedrock:ApplyGuardrail
+              Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
+            - !Ref AWS::NoValue
 
   DocumentSignalFunctionLogGroup:
     Type: AWS::Logs::LogGroup

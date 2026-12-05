@@ -168,6 +168,12 @@
           "title": "Id",
           "type": "string"
         },
+        "model": {
+          "default": "",
+          "pattern": "^$|^(us|eu|apac|jp|au|ca|us-gov|global)\\.[a-z0-9-]+\\.[a-z0-9.-]+(:[0-9]+)?$",
+          "title": "Model",
+          "type": "string"
+        },
         "next": {
           "default": "",
           "title": "Next",
@@ -182,14 +188,17 @@
           "$ref": "#/$defs/SchemaRef"
         },
         "prompt": {
+          "maxLength": 20000,
           "minLength": 1,
           "title": "Prompt",
           "type": "string"
         },
         "reads": {
           "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}(\\.[A-Za-z0-9_-]{1,64}){0,9}$",
             "type": "string"
           },
+          "maxItems": 20,
           "minItems": 1,
           "title": "Reads",
           "type": "array"
@@ -600,6 +609,28 @@
       "title": "ForkStep",
       "type": "object"
     },
+    "HttpsBinding": {
+      "additionalProperties": false,
+      "description": "An HTTPS endpoint behind an EventBridge API destination. Validated; this release\ndoes not send to one, and approval refuses a revision whose action uses one.",
+      "properties": {
+        "apiDestinationArn": {
+          "pattern": "^arn:aws[a-z-]*:events:[a-z0-9-]+:\\d{12}:api-destination/[A-Za-z0-9._-]{1,64}(/[A-Za-z0-9-]{1,64})?$",
+          "title": "Apidestinationarn",
+          "type": "string"
+        },
+        "kind": {
+          "const": "https",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "apiDestinationArn"
+      ],
+      "title": "HttpsBinding",
+      "type": "object"
+    },
     "HumanTaskStep": {
       "additionalProperties": false,
       "description": "Creates a case-level review task and waits for its answer (M2).",
@@ -929,6 +960,28 @@
         }
       },
       "title": "SchemaRef",
+      "type": "object"
+    },
+    "SqsBinding": {
+      "additionalProperties": false,
+      "description": "An SQS queue an ``action`` step may send to.",
+      "properties": {
+        "kind": {
+          "const": "sqs",
+          "title": "Kind",
+          "type": "string"
+        },
+        "queueArn": {
+          "pattern": "^arn:aws[a-z-]*:sqs:[a-z0-9-]+:\\d{12}:([A-Za-z0-9_-]{1,75}\\.fifo|[A-Za-z0-9_-]{1,80})$",
+          "title": "Queuearn",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "queueArn"
+      ],
+      "title": "SqsBinding",
       "type": "object"
     },
     "SwitchCase": {
@@ -1278,6 +1331,30 @@
   "additionalProperties": false,
   "description": "One revision of a workflow.",
   "properties": {
+    "bindings": {
+      "maxProperties": 20,
+      "patternProperties": {
+        "^[a-z][a-z0-9_-]{0,63}$": {
+          "discriminator": {
+            "mapping": {
+              "https": "#/$defs/HttpsBinding",
+              "sqs": "#/$defs/SqsBinding"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SqsBinding"
+            },
+            {
+              "$ref": "#/$defs/HttpsBinding"
+            }
+          ]
+        }
+      },
+      "title": "Bindings",
+      "type": "object"
+    },
     "description": {
       "default": "",
       "title": "Description",

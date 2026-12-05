@@ -231,13 +231,16 @@ routes on the status:
 An export applies only when the status is `ok`. It is always merged as
 `$merge([$context, export])`, so an export can add or replace top-level keys but can
 never remove one, and the keys the runtime owns (`caseId`, `workflow`, `ruleSet`,
-`verdict`) are put back after it. Three keys are written by the runtime rather than by
+`verdict`) are put back after it. These keys are written by the runtime rather than by
 an export, in both the execution and the case store:
 
 * `decisions.<stepId>` after a decision step, whatever its outcome;
 * `accumulators.<name>` after an accumulate step, with the totals after the write;
 * `ruleSet` after a policy lookup, binding the case to the policy's rule set. The case
   summary (`getCase`) shows the same `{id, revision}`.
+* `agentOutputs` after an agent step that answered: the step's id is appended, so the
+  context says which of its values came from a model (see [Agent steps](#agent-steps)).
+  The key is absent until the first agent step runs, and an export may not write it.
 
 A `run_profile` step that succeeds also writes `facts.<stepId>` and appends its entry to
 `documents`, which is what the case store's fold does with the step's `document_result`
@@ -274,6 +277,8 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `verdict` | `Task`, then `Succeed` | Records `verdict` and closes the case with its verdict summary |
 | `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token once the host has processed the document. See below |
 | `human_task` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Creates the case's task and returns; the execution waits until `answerTask` resumes it. See [Human tasks](#human-tasks) |
+| `action` | `Task` and a routing `Choice` | Checks the target against the revision's approved bindings, validates the payload, sends the message to the bound SQS queue and records `action_sent`. See [Action steps](#action-steps) |
+| `agent` | `Task` and a routing `Choice` | Sends the step's declared context values and prompt to the stack's agent model, validates the answer against the output schema (retrying once), and records `agent_output`. See [Agent steps](#agent-steps) |
 
 A policy lookup's output is the policy record itself, with `ruleSet` resolved to
 `{id, revision}` and a `terms` object (`{name: value}`) added, so a definition reads
@@ -476,13 +481,15 @@ result would be larger than a step result can hold (about 240 KB) also refer.
 
 ### Steps that do not run yet
 
-`wait_document`, `collect_set`, `action` and `agent` steps, a `lookup` of
-`cases`, a decision with `forEach`, and a `human_task` inside a fork branch validate, so a
-definition can be written ahead of them, but this release does not run them. The
+`wait_document` and `collect_set` steps, an `action` whose target is an `https`
+binding, a `lookup` of `cases`, a decision with `forEach`, and a `human_task` or an
+`agent` step inside a fork branch validate, so a definition can be written ahead of them,
+but this release does not run them. The
 compiler turns each into a `Pass` state that refers with the reason, and approval refuses
 a revision that uses one. There is no override: no API flag approves such a revision. A
 human task inside a fork waits because two branches would both write `answers`, and the
-join does not merge that key per step as it does `decisions`.
+join does not merge that key per step as it does `decisions`. An agent step inside a fork waits
+for the same reason with `agentOutputs`.
 
 ### Human tasks
 
@@ -597,6 +604,167 @@ A step that runs again replaces its task once the earlier one is answered or exp
 The task id encodes the case, the step and the `task_created` sequence number, so an id
 issued for the earlier task no longer resolves.
 
+### Action steps
+
+An `action` step sends one message to a **target** the definition binds, at least once
+(SPEC section 6.7).
+
+**Bindings.** A definition declares its targets in a top-level `bindings` map, and an
+action step names one as `target`; validation refuses a step whose target is not bound.
+
+```json
+"bindings": {
+  "letters": {"kind": "sqs", "queueArn": "arn:aws:sqs:us-east-1:111122223333:rfi-out"},
+  "clinic":  {"kind": "https",
+              "apiDestinationArn": "arn:aws:events:us-east-1:111122223333:api-destination/clinic/…"}
+}
+```
+
+⚠️ **Only SQS targets are sent to in this release.** An `https` binding (an EventBridge
+API destination) validates, but approval refuses a revision with an action that sends to
+one, and the compiler turns such a step into a refer. Sending through an API destination
+needs a stack-owned event bus with one rule per approved target and a role that invokes
+the destination, created and removed with the revision; that is left to a later
+release rather than shipped half-built.
+
+**Why a draft cannot send anywhere.** Three checks stand between a definition and a
+send, and each is independent of the others:
+
+1. `approveRevision` refuses a binding whose queue is in another partition, Region or
+   account than the stack's, and writes the revision's `approvedBindings`
+   (`{targetId: {kind, arn}}`) in the same conditional write that approves it. An
+   approved revision is never changed again, and only a person in the Admin group
+   approves.
+2. The step function reads the case's revision from the definitions table and sends
+   only when the revision is approved (or retired, for the cases already running on
+   it) and the step's target has a binding equal to its `approvedBindings` entry.
+   Anything else refers the case with the reason. A test case on a draft revision does
+   not execute at all.
+3. The step function's role may call `sqs:SendMessage` only on queues in the stack's
+   account and Region that carry the tag `idp:workflow-target` = `true`. The queue's
+   owner sets that tag, so a binding to a queue nobody tagged fails with
+   `AccessDenied` even after approval.
+
+The definition supplies the ARN, so the role's resource is every queue name in the
+account and Region; the tag condition is what narrows it to the queues meant for
+workflows. A queue encrypted with a customer managed key also needs the role in the
+key's policy; the role holds `kms:GenerateDataKey` and `kms:Decrypt` only through SQS
+(`kms:ViaService`).
+
+**The message.** The step's `payload` expression is evaluated in the state machine and,
+when the step has a `payloadSchema`, validated against it with `jsonschema`; a payload
+that fails refers the case, naming the failing paths and keywords but no values. The
+body is:
+
+```json
+{"caseId": "c-…", "stepId": "send", "workflow": {"id": "rfi", "revision": 3},
+ "idempotencyKey": "c-…:send:1", "payload": { … }}
+```
+
+**Idempotency.** Delivery is at least once, so a consumer deduplicates on
+`idempotencyKey`, `<caseId>:<stepId>:<visit>`. `visit` counts the step's sends in the
+case. The compiler passes the state's entered time with the arguments, which a retried
+invoke shares and a second visit does not: a retried invoke finds the `action_sent`
+event of its own visit and returns it without sending again, and a definition that loops
+back to the step sends under the next key. If the send succeeded but recording it did
+not, the retry sends again under the same key. A FIFO queue (a name ending `.fifo`) also
+gets `MessageGroupId` (the case id) and `MessageDeduplicationId` (the SHA-256 of the key),
+so SQS drops that duplicate itself within its five-minute window.
+
+**Retries and failure.** The SQS client retries throttling (standard mode, five
+attempts); throttling that outlasts it is re-raised as `TransientError`, which the task
+retries. Any other refusal (`AccessDenied`, a missing queue, a KMS error) fails the
+invoke with `ActionDeliveryFailed` naming the error code, and the step's error task
+records an `error` event and refers the case. That error event is the record of the
+failed delivery, so there is no dead-letter queue.
+
+**What is recorded.** `action_sent` holds `{target, kind, messageId, idempotencyKey,
+captured, payloadSha256, payloadBytes}`, and the payload itself when it is at most
+64 KB; a larger one is recorded by its hash and size only. The step's output (`$output`
+in its export) is the same without the payload. No payload is logged.
+
+**Test cases.** A test case on an approved revision runs its action steps but sends
+nothing: the message is recorded as `captured` with no `messageId`, which is the capture
+sink SPEC section 9 describes for test runs.
+
+### Agent steps
+
+An `agent` step is one Bedrock Converse call with everything it sees and produces
+declared in the definition (SPEC section 6.7, decision D-21):
+
+| Field | Meaning |
+|---|---|
+| `prompt` | The instruction. `{{ path }}` places the value of one of `reads`; a placeholder naming anything else is a validation problem |
+| `reads` | Dotted paths into the case context (`inputs.clinic`, `decisions.assess`, `facts.readBill.total`), not JSONata. These values, and nothing else from the case, are sent to the model |
+| `output` | A JSON Schema of `"type": "object"`, inline or by `ref`. Its property names must be ones Bedrock tool use accepts (letters, digits, `_`, `.`, `-`) |
+| `model` | An inference profile id. Empty means the stack's `WorkflowsAgentModelId` parameter, whose default is the solution's default extraction model, `us.anthropic.claude-sonnet-5` |
+
+**What an agent sees.** The compiler evaluates exactly the declared paths in the state
+machine (`` {'reads': {'inputs.clinic': $context.`inputs`.`clinic`, …}} ``), so the values
+are visible in the compiled state and an approver reads the list in the definition; a
+missing path is sent as `null`. The step function sends the instruction with its
+placeholders filled, then the read values it did not place as a JSON block inside
+`<case-values>` tags, under a fixed system prompt that says case values are data and
+not instructions. Nothing else from the case reaches the model, and no tool other than
+the answer tool is offered.
+
+**The call.** It goes through the host's `BedrockClient` (`idp_common.bedrock`), so the
+retries, the per-model request rules and the metering are the host's. The model is
+offered one tool, `respond`, whose input schema is the step's output schema; the tool
+choice is left to the model and no temperature is sent, because the current Claude
+models refuse a forced tool choice or sampling parameters, and the client's own
+per-model rules decide the rest. Bedrock's strict structured-output mode is not used:
+the host client does not send it (see `lib/idp_common_pkg/idp_common/bedrock/README.md`),
+so the answer is validated instead. A prose answer, or a tool input that fails the
+schema, is retried once with the failing paths and keywords named. A second failure
+records an `error` event with the code `AgentOutputInvalid` and refers the case.
+
+**The model and its grant.** The step function's role may invoke only the inference
+profile `WorkflowsAgentModelId` names, and the foundation models only through that
+profile (`bedrock:InferenceProfileArn`). Approval therefore refuses an agent step whose
+`model` names another profile, and the step function refuses it again before calling
+Bedrock. The parameter is the workflows stack's, with a default; the main stack does not
+pass it. The stack's Bedrock guardrail (`BedrockGuardrailId` and `BedrockGuardrailVersion`)
+is passed and applied to the call as the pipeline's are; a guardrail intervention leaves
+no tool call, so it is retried once and then refers the case.
+
+**What is recorded.** `agent_output` holds `{model, inputTokens, outputTokens, output,
+readsUsed, attempts, metering}`. `metering` is the host's usage map, keyed
+`Workflows/bedrock/<model>`. The output reaches the context only through the step's
+export, as any step's does. The Bedrock client logs request text at INFO, so its logger
+is raised to WARNING for the call: no prompt, read value or output is logged.
+
+**Agent-derived values are marked.** After an agent step answers, the runtime appends its
+id to the context's `agentOutputs` (in the state machine and in the case store's fold).
+The compiler also works out, for each decision step, which agent steps' exports its
+`inputs` may read: an agent step whose export writes literal keys counts when the inputs
+read `$context.<key>`, and an agent step with a non-literal export, or inputs that read
+`$context` whole, counts always. When such a decision runs after one of those agent
+steps answered, its `decision_evaluated` event carries `agentValuesRead` with their ids,
+so the decision trace says that a rule read a value a model produced. The detection is
+static and by top-level key: it can mark a decision that read only another part of the
+same key, and it does not look at switch conditions or verdict amounts.
+
+### Requesting information: agent, task, action
+
+The v1 use of an agent step (D-21) is a request-for-information letter that a person
+approves before it is sent. The chain is three steps:
+
+1. An `agent` step drafts the letter, exported as `{'rfi': $output}`.
+2. A `human_task` shows it as an editable `draft` part, `{'type': 'draft', 'name':
+   'letter', 'label': 'Letter', 'text': $context.rfi.text, 'editable': true}`, and
+   exports its answer as `{'approval': $output}`. `answerTask` takes edited text as
+   `drafts: {"letter": "…"}`, and only for a draft part that is editable.
+3. An `action` step sends `$exists($context.approval.drafts.letter) ?
+   $context.approval.drafts.letter : $context.rfi.text`, the person's edit when there is
+   one and the model's draft otherwise, after a switch on the task's answer.
+
+`test_actions_and_agents.py` runs this chain in the ASL test interpreter with a stub
+model, moto SQS and the real `answerTask`, checking replay against the execution's
+context at every step, and `nested/workflows/scripts/e2e_rfi.py` runs it against a
+deployed stack. Nothing in the runtime requires the task between the agent and the
+action: the definition does, and the approver reads it.
+
 ### Retries, errors and failed executions
 
 Every task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`,
@@ -654,8 +822,16 @@ The workflows stack adds:
   for `workflows/*/runs/*/manifest.json` and `workflows/*/review/status.json`, and
   `DocumentSweepRule`, its 15-minute schedule.
 
-The main stack passes the InputBucket, the OutputBucket, the tracking table and the
-configuration table to the workflows stack as parameters.
+* for `action` and `agent` steps, `WorkflowStepsActionsPolicy` on the step function's
+  role: `sqs:SendMessage` on `arn:<partition>:sqs:<region>:<account>:*` conditioned on
+  the queue tag `idp:workflow-target` = `true`; `kms:GenerateDataKey` and `kms:Decrypt`
+  on the account's keys conditioned on `kms:ViaService` being SQS in the Region; and
+  `bedrock:InvokeModel` on the inference profile `WorkflowsAgentModelId` names and on
+  foundation models only through it, and `bedrock:ApplyGuardrail` on the stack's guardrail when one is configured. The function's timeout is 300 seconds, for an
+  agent step's two model calls. Both functions receive `WORKFLOWS_AGENT_MODEL_ID`.
+
+The main stack passes the InputBucket, the OutputBucket, the tracking table, the
+configuration table and the Bedrock guardrail to the workflows stack as parameters.
 * the `Tasks` index on `CasesTable`, and a policy on the Workflow API function's role
   allowing `dynamodb:Query` on that index and `states:SendTaskSuccess` on
   `arn:<partition>:states:<region>:<account>:stateMachine:<StackName>-wf-*`, the same
@@ -680,4 +856,6 @@ deleting the stack does not delete them.
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |
 | — | A human task resumes its execution as the offline tests assume | Unverified. The compiled `.waitForTaskToken` state is checked structurally, and the task operations against moto and a stub `SendTaskSuccess`; `nested/workflows/scripts/e2e_task.py` exercises a deployed stack and has not been run. In particular, that a function error from the `.waitForTaskToken` invoke reaches the state's `Catch`, and that a retried invoke's new token replaces the first, are inferred from the Step Functions documentation |
 | — | Workflow queues have members | No. Every Reviewer sees every workflow queue's tasks (see [Human tasks](#human-tasks)) |
+| — | An action step's send and an agent step's model call work on a deployed stack | Unverified. The sender is tested against moto SQS and the agent step against a stub model and the host client over a stub Converse client; no model was called and nothing was deployed. `nested/workflows/scripts/e2e_rfi.py` exercises a deployed stack and has not been run. In particular, that `aws:ResourceTag/idp:workflow-target` conditions `sqs:SendMessage` and that `bedrock:InferenceProfileArn` admits the profile's foundation-model calls are inferred from the AWS documentation |
+| — | Agent steps work outside the US geography | No. The default `WorkflowsAgentModelId` is a `us.` profile and the main stack does not pass the parameter, so a stack in another geography refers its agent steps (the profile does not exist there) until the main stack gains a parameter for it |
 | — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval; delete `<StackName>-wf-*` state machines by hand |

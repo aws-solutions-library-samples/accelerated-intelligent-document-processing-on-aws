@@ -111,8 +111,15 @@
       "template": "patterns/unified/template.yaml",
       "referenced": false,
       "reason": "Declared at patterns/unified/template.yaml:202 and read by nothing in that template -- it is the only entry here with referenced false, and the default therefore decides nothing. Vestigial rather than disabled: the extraction and classification model ids come from the configuration in DynamoDB. The parameter should be deleted, and until it is, `referenced: false` is what the gate re-checks -- wiring it to anything makes this a live default and fails."
+    },
+    "WORKFLOWSSTACK::WorkflowsAgentModelId": {
+      "template": "nested/workflows/template.yaml",
+      "referenced": true,
+      "reason": "The workflows stack's agent model has one sensible default, the solution's default extraction model (us.anthropic.claude-sonnet-5, asserted by test_actions_agents.py); a main-stack parameter is not added for a preview feature, and the cost is that a stack outside the US geography cannot run agent steps until one is, which docs/workflows-design.md records as an open item"
     }
   },
   "knownDefects": {},
-  "newEntryJustifications": []
+  "newEntryJustifications": [
+    "The workflows stack's agent model has one sensible default, the solution's default extraction model (us.anthropic.claude-sonnet-5, asserted by test_actions_agents.py); a main-stack parameter is not added for a preview feature, and the cost is that a stack outside the US geography cannot run agent steps until one is, which docs/workflows-design.md records as an open item"
+  ]
 }

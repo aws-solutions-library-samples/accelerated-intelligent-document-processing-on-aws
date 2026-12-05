@@ -78,6 +78,9 @@ if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
         tracing=os.environ.get("WORKFLOW_TRACING", "false") == "true",
     )
 
+# Approval refuses an agent step naming a model the step function may not invoke.
+_API.agent_model_id = os.environ.get("WORKFLOWS_AGENT_MODEL_ID", "")
+
 # Case-level human tasks: stored in the case table; answerTask resumes the waiting
 # execution with SendTaskSuccess.
 if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
