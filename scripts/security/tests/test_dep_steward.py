@@ -623,6 +623,7 @@ class TestPublishing:
             {
                 "class": "auto",
                 "package": "cross-spawn",
+                "to": "7.1.2",
                 "lockfile": "src/ui/package-lock.json",
             }
         ]
@@ -841,28 +842,66 @@ class TestDependabotTitles:
     def test_the_shapes_this_repo_produces(self, title, expected):
         assert dep_steward.dependabot_bump(title) == expected
 
+    AUTO = {
+        "class": "auto",
+        "package": "cross-spawn",
+        "to": "7.1.2",
+        "lockfile": "src/ui/package-lock.json",
+    }
+
+    def _close(self, monkeypatch, prs, to="7.1.2"):
+        gh = _FakeGh(existing=prs)
+        monkeypatch.setattr(dep_steward, "_run", gh)
+        dep_steward.close_superseded_dependabot("9", [{**self.AUTO, "to": to}])
+        return [c[3] for c in gh.ran("gh", "pr", "close")]
+
     def test_a_grouped_bump_closes_only_when_every_package_is_covered(
         self, monkeypatch
     ):
-        gh = _FakeGh(
-            existing=[
-                {
-                    "number": 5,
-                    "title": "chore(deps): bump cross-spawn from 7.0.6 to 7.1.2 in /src/ui",
-                },
-                {"number": 6, "title": "Bump cross-spawn and which in /src/ui"},
-            ]
-        )
-        monkeypatch.setattr(dep_steward, "_run", gh)
-        items = [
+        prs = [
             {
-                "class": "auto",
-                "package": "cross-spawn",
-                "lockfile": "src/ui/package-lock.json",
+                "number": 5,
+                "title": "chore(deps): bump cross-spawn from 7.0.6 to 7.1.2 in /src/ui",
+                "body": "",
+            },
+            {
+                "number": 6,
+                "title": "Bump cross-spawn and which in /src/ui",
+                "body": "Updates `cross-spawn` from 7.0.6 to 7.1.2\n"
+                "Updates `which` from 2.0.2 to 2.0.3",
+            },
+        ]
+        assert self._close(monkeypatch, prs) == ["5"]
+
+    def test_a_dependabot_bump_to_a_newer_version_than_ours_stays_open(
+        self, monkeypatch
+    ):
+        """Dependabot's 7.1.3 is a fix the steward did not make; closing it
+        because the package and directory match would throw that fix away."""
+        prs = [
+            {
+                "number": 7,
+                "title": "Bump cross-spawn from 7.0.6 to 7.1.3 in /src/ui",
+                "body": "",
             }
         ]
-        dep_steward.close_superseded_dependabot("9", items)
-        assert [c[3] for c in gh.ran("gh", "pr", "close")] == ["5"]
+        assert self._close(monkeypatch, prs, to="7.1.2") == []
+        assert self._close(monkeypatch, prs, to="7.1.3") == ["7"]
+
+    def test_a_target_that_cannot_be_read_stays_open(self, monkeypatch):
+        prs = [
+            {"number": 8, "title": "Bump cross-spawn and which in /src/ui", "body": ""}
+        ]
+        assert self._close(monkeypatch, prs) == []
+
+    def test_a_grouped_target_is_read_from_the_body(self):
+        body = "Updates `cross-spawn` from 7.0.6 to 7.1.2\nUpdates `which` from 2 to 3"
+        assert dep_steward.dependabot_targets(
+            "Bump cross-spawn and which in /x", body
+        ) == {
+            "cross-spawn": "7.1.2",
+            "which": "3",
+        }
 
 
 @pytest.mark.unit
