@@ -77,10 +77,26 @@ export interface FeatureContext {
   openTools?: () => void;
 }
 
+/** One entry of the host's side navigation for this extension. */
+export interface FeatureNavItem {
+  /** Link text, shown as given. */
+  label: string;
+  /** Below `/features/<featureId>/`: `''` is your root, `'cases'` opens `#/features/<featureId>/cases`. */
+  subPath: string;
+  /** A Cloudscape icon name, shown after the label. */
+  icon?: string;
+}
+
 export interface FeatureRegistration {
   Component: React.ComponentType<FeatureContext>;
   version: string;
   displayName: string;
+  /**
+   * Optional side-navigation entries: the host shows a section titled with your
+   * display name, first and expanded, linking to these sub-paths. Older hosts
+   * ignore it.
+   */
+  nav?: FeatureNavItem[];
 }
 
 declare global {
