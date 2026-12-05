@@ -1175,6 +1175,35 @@ class _Calls:
         return subprocess.CompletedProcess(cmd, 0, self.outputs.get(key, ""), "")
 
 
+class _LocalInit(_Calls):
+    """``_Calls`` whose ``init`` writes the modules.json Terraform writes for
+    ``source = "./.idp-module"``."""
+
+    def __init__(self, directory: Path, outputs=None):
+        super().__init__(outputs or {SHOW_PLAN: json.dumps({"resource_changes": []})})
+        self.directory = directory
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:2] == ["init"]:
+            modules = self.directory / ".terraform" / "modules"
+            modules.mkdir(parents=True, exist_ok=True)
+            (modules / "modules.json").write_text(
+                json.dumps(
+                    {
+                        "Modules": [
+                            {"Key": "", "Source": "", "Dir": "."},
+                            {
+                                "Key": "idp",
+                                "Source": tf.LOCAL_MODULE_SOURCE,
+                                "Dir": tf.LOCAL_MODULE_DIR,
+                            },
+                        ]
+                    }
+                )
+            )
+        return super().__call__(cmd, **kwargs)
+
+
 @pytest.fixture
 def no_cfn_stack(monkeypatch):
     from idp_sdk.operations.stack import StackOperation
@@ -1909,6 +1938,85 @@ class TestDeleteOperation:
             "tfidp-logging"
         ]
 
+    def _deployed(self, monkeypatch, directory: Path) -> None:
+        """A directory written by a real deploy: ``./.idp-module`` as the source
+        and the module extracted there, with ``init`` writing the modules.json a
+        local source gets (measured with Terraform 1.17.1 and OpenTofu 1.13.9)."""
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", _LocalInit(directory))
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+
+    def _delete(self, monkeypatch, directory: Path):
+        from idp_sdk._core.stack import StackDeployer
+
+        calls = _LocalInit(
+            directory,
+            {"show -json": json.dumps(STATE), "state list": "\n".join(STATE_LIST)},
+        )
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        monkeypatch.setattr(StackDeployer, "_empty_buckets", lambda self, info: None)
+        result = IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+            terraform_dir=str(directory)
+        )
+        return calls, result
+
+    def test_a_directory_the_deploy_wrote_is_deleted_from_its_local_module(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deployed(monkeypatch, tmp_path)
+        assert re.search(
+            rf'source +=? *"{re.escape(tf.LOCAL_MODULE_SOURCE)}"',
+            (tmp_path / "main.tf").read_text(),
+        )
+        assert not (tmp_path / ".terraform" / "modules" / "idp").exists()
+        calls, result = self._delete(monkeypatch, tmp_path)
+        # The retained addresses come from the manifest in .idp-module.
+        assert [
+            "state",
+            "rm",
+            "module.idp.aws_s3_bucket.logging_bucket",
+            'module.idp.module.patternstack.aws_dynamodb_table.tracking["a"]',
+            'module.idp.module.patternstack.aws_dynamodb_table.tracking["b"]',
+        ] in calls.cmds
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+        assert result.success
+
+    def test_delete_recovers_a_module_swap_a_deploy_left_half_done(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deployed(monkeypatch, tmp_path)
+        # Interrupted between moving the old module aside and the new one in.
+        module = tmp_path / tf.LOCAL_MODULE_DIR
+        module.rename(tmp_path / f"{tf.LOCAL_MODULE_DIR}.previous")
+        (tmp_path / f"{tf.LOCAL_MODULE_DIR}.partial").mkdir()
+        calls, result = self._delete(monkeypatch, tmp_path)
+        assert (module / tf.MANIFEST_NAME).is_file()
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+        assert result.success
+
+    def test_delete_without_the_local_module_is_refused_before_destroy(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        import shutil
+
+        self._deployed(monkeypatch, tmp_path)
+        shutil.rmtree(tmp_path / tf.LOCAL_MODULE_DIR)
+        from idp_sdk._core.stack import StackDeployer
+
+        calls = _LocalInit(tmp_path)
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        monkeypatch.setattr(StackDeployer, "_empty_buckets", lambda self, info: None)
+        with pytest.raises(IDPConfigurationError, match=tf.MANIFEST_NAME):
+            IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+                terraform_dir=str(tmp_path)
+            )
+        assert ["destroy", "-auto-approve", "-input=false"] not in calls.cmds
+
     def test_a_role_is_written_into_main_tf_before_init(self, monkeypatch, tmp_path):
         from idp_sdk._core.stack import StackDeployer
 
@@ -2469,6 +2577,84 @@ class TestLocalModuleSource:
             tf.install_module(tmp_path, buf.getvalue())
         assert not (tmp_path.parent / "escape.tf").exists()
         assert not (tmp_path / tf.LOCAL_MODULE_DIR).exists()
+
+    @staticmethod
+    def _zip_of(files):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, text in files.items():
+                zf.writestr(name, text)
+        return buf.getvalue()
+
+    #: The steps of a swap, in order, and how each is interrupted: the first two
+    #: renames, and the removal of the copy set aside.
+    SWAP_STEPS = ["extract", "move old aside", "move new in", "remove old"]
+
+    @pytest.mark.parametrize("step", SWAP_STEPS)
+    def test_a_swap_interrupted_at_any_step_leaves_a_whole_module_next_run(
+        self, monkeypatch, tmp_path, step
+    ):
+        old = self._zip_of({"main.tf": "# old\n", "old_only.tf": "# old\n"})
+        new = self._zip_of({"main.tf": "# new\n"})
+        tf.install_module(tmp_path, old)
+        target = tmp_path / tf.LOCAL_MODULE_DIR
+
+        class Interrupted(BaseException):
+            """Stands for a kill: no handler in install_module catches it."""
+
+        with monkeypatch.context() as m:
+            if step == "extract":
+                m.setattr(
+                    zipfile.ZipFile,
+                    "extractall",
+                    lambda self, path: (_ for _ in ()).throw(Interrupted()),
+                )
+            elif step == "remove old":
+                real_rmtree = tf.shutil.rmtree
+
+                def rmtree(path, *a, **kw):
+                    if Path(path).name.endswith(".previous"):
+                        raise Interrupted()
+                    return real_rmtree(path, *a, **kw)
+
+                m.setattr(tf.shutil, "rmtree", rmtree)
+            else:
+                nth = self.SWAP_STEPS.index(step)  # 1 or 2: which rename
+                real_rename = Path.rename
+                count = {"n": 0}
+
+                def rename(self, dst):
+                    count["n"] += 1
+                    if count["n"] == nth:
+                        raise Interrupted()
+                    return real_rename(self, dst)
+
+                m.setattr(Path, "rename", rename)
+            with pytest.raises(Interrupted):
+                tf.install_module(tmp_path, new)
+
+        # Before the next run, recovery alone leaves a whole module, old or new.
+        tf.recover_module_dir(tmp_path)
+        assert (target / "main.tf").read_text() in ("# old\n", "# new\n")
+        if (target / "main.tf").read_text() == "# old\n":
+            assert (target / "old_only.tf").exists()
+        else:
+            assert not (target / "old_only.tf").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == [tf.LOCAL_MODULE_DIR]
+        # And the next install ends with the new module and nothing left over.
+        tf.install_module(tmp_path, new)
+        assert (target / "main.tf").read_text() == "# new\n"
+        assert not (target / "old_only.tf").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == [tf.LOCAL_MODULE_DIR]
+
+    def test_a_staging_directory_a_killed_extraction_left_is_removed(self, tmp_path):
+        tf.install_module(tmp_path, self._zip_of({"main.tf": "# old\n"}))
+        partial = tmp_path / f"{tf.LOCAL_MODULE_DIR}.partial"
+        partial.mkdir()
+        (partial / "main.tf").write_text("# half\n")
+        tf.install_module(tmp_path, self._zip_of({"main.tf": "# new\n"}))
+        assert not partial.exists()
+        assert (tmp_path / tf.LOCAL_MODULE_DIR / "main.tf").read_text() == "# new\n"
 
     def test_render_main_tf_without_a_module_source_keeps_the_s3_getter(self):
         text = tf.render_main_tf(REGION, MODULE_URL, {}, {})

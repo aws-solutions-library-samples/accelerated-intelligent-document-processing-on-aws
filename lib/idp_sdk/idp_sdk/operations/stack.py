@@ -524,6 +524,9 @@ class StackOperation:
         role = tf.check_assume_role_arn(assume_role_arn)
         if role:
             tf.set_assume_role(directory / "main.tf", role, self._client._region)
+        # A module swap an interrupted deploy left half done is finished or
+        # undone first, so init finds a whole module.
+        tf.recover_module_dir(directory)
         # Plain init: the module and providers are the ones the deployment was
         # applied with, recorded in the lock file; nothing should float here.
         runner.init()

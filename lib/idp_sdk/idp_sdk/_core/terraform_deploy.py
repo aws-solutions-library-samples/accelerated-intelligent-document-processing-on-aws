@@ -1898,6 +1898,36 @@ LOCAL_MODULE_DIR = ".idp-module"
 LOCAL_MODULE_SOURCE = f"./{LOCAL_MODULE_DIR}"
 
 
+def _module_dirs(directory: Path) -> Tuple[Path, Path, Path]:
+    """``(module, staging, aside)``: the installed module, the new one being
+    extracted, and the previous one while it is being replaced."""
+    root = Path(directory)
+    return (
+        root / LOCAL_MODULE_DIR,
+        root / f"{LOCAL_MODULE_DIR}.partial",
+        root / f"{LOCAL_MODULE_DIR}.previous",
+    )
+
+
+def recover_module_dir(directory: Path) -> None:
+    """Finish or undo a module swap an interrupted run left in ``directory``.
+
+    :func:`install_module` moves the installed module aside, moves the new one
+    into place, then removes the old one. Interrupted between the two moves, the
+    directory has no module, so the copy set aside is moved back. Otherwise a
+    left-over aside or staging directory is removed. Either way the directory
+    ends with the module it held before the interrupted run, or the new one if
+    the swap completed.
+    """
+    target, staging, aside = _module_dirs(directory)
+    if aside.exists() and not target.exists():
+        aside.rename(target)
+    if aside.exists():
+        shutil.rmtree(aside)
+    if staging.exists():
+        shutil.rmtree(staging)
+
+
 def install_module(directory: Path, data: bytes) -> Path:
     """Extract the module zip ``data`` into ``directory``/:data:`LOCAL_MODULE_DIR`.
 
@@ -1905,10 +1935,15 @@ def install_module(directory: Path, data: bytes) -> Path:
     exactly those bytes rather than downloading the module a second time. The
     previous extraction is replaced whole, so a file the new module dropped does
     not linger. An entry naming a path outside the module directory is refused.
+
+    The new module is extracted beside the old one and swapped in by renames: the
+    old copy is moved aside, the new one moved into place, then the old one
+    removed. A run interrupted at any point leaves a state
+    :func:`recover_module_dir`, which this calls first, turns back into a
+    directory with a whole module.
     """
-    target = Path(directory) / LOCAL_MODULE_DIR
-    staging = Path(directory) / f"{LOCAL_MODULE_DIR}.partial"
-    shutil.rmtree(staging, ignore_errors=True)
+    recover_module_dir(directory)
+    target, staging, aside = _module_dirs(directory)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             root = staging.resolve()
@@ -1927,13 +1962,13 @@ def install_module(directory: Path, data: bytes) -> Path:
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    try:
-        if target.exists():
-            shutil.rmtree(target)
-        staging.rename(target)
-    except OSError:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    # No cleanup from here on: whatever an interruption leaves, the next run's
+    # recover_module_dir resolves.
+    if target.exists():
+        target.rename(aside)
+    staging.rename(target)
+    if aside.exists():
+        shutil.rmtree(aside)
     return target
 
 

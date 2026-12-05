@@ -680,7 +680,7 @@ checksum to check against). An S3 module URL is read with your AWS credentials
 first, so a module in a private bucket works; if S3 refuses that read (`AccessDenied`
 or 403), the same object is read again unsigned, so a public module works even when
 your identity policy grants no `s3:GetObject` on another account's bucket. If both
-reads fail, the error names both. A redeploy replaces `.idp-module/` whole. `.idp-module/` belongs to the deployment
+reads fail, the error names both. A redeploy replaces `.idp-module/` whole, by extracting the new module beside it and swapping the two with renames; if a deploy is interrupted mid-swap, the next deploy or `delete --terraform` restores a whole module before running `terraform init`. `.idp-module/` belongs to the deployment
 directory as `.terraform/` does: keep it with the directory, because
 `delete --terraform` runs `terraform init` against it. A directory an earlier
 `idp-cli` initialised from an `s3::` source switches to the local copy on its next
