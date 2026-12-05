@@ -28,6 +28,7 @@ vendored copy is covered by behaviour and not only by the byte-identity check in
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import itertools
 import os
@@ -109,6 +110,12 @@ def _stub_modules() -> dict[str, types.ModuleType]:
     mod(
         "idp_common.agents.common.bedrock_error_messages",
         BedrockErrorMessageHandler=_ErrorHandler,
+    )
+    # The turn's caller is recorded for the agents' tools; nothing here runs one.
+    mod(
+        "idp_common.agents.common.caller_context",
+        caller_scope=lambda claims: contextlib.nullcontext(),
+        caller_claims_from_identity=lambda identity: None,
     )
     mod("idp_common.agents.factory", agent_factory=types.SimpleNamespace())
     mod("idp_common.config_scope", unscoped_is_denied=lambda: False)

@@ -3949,7 +3949,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 
@@ -4180,7 +4180,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 

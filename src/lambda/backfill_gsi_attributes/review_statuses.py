@@ -8,7 +8,10 @@ resolvers; keep it standard-library only.
 
 * :class:`ReviewStatus` is the consumer-facing review status, written to the
   ``review/status.json`` status object and to the tracking row's ``HITLStatus``
-  for documents routed to a review queue.
+  for documents routed to a review queue. ``not_reviewed`` is written to the
+  status object only (a skipped review); the tracking row keeps ``complete``.
+* :class:`ReviewResult` is how one review ended: the ``review_result`` of a
+  review result, in the status object, the section record and every API.
 * :class:`QueueItemState` is the state of a queue item in ``HITLTable``.
 * :class:`LegacyHitlStatus` lists the spellings the legacy HITL flow stores in
   ``HITLStatus``. They are kept as they are (existing rows keep working); readers
@@ -28,6 +31,28 @@ class ReviewStatus(str, Enum):
     IN_REVIEW = "in_review"
     COMPLETE = "complete"
     REJECTED = "rejected"
+    #: The review was skipped (Skip review, Skip All Reviews): the document
+    #: completes with its machine results and nobody checked it.
+    NOT_REVIEWED = "not_reviewed"
+
+
+class ReviewResult(str, Enum):
+    """How a review ended (``review_result``)."""
+
+    #: Complete.
+    ACCEPTED = "accepted"
+    #: Reject.
+    REJECTED = "rejected"
+    #: Complete with a reroute reason: routing decides where the document goes.
+    REROUTED = "rerouted"
+    #: Release: the reviewer handed the item back to its queue unfinished.
+    RELEASED = "released"
+    #: Skip review (an Admin) or Skip All Reviews.
+    SKIPPED = "skipped"
+    #: Send back: the document is processed again.
+    SENT_BACK = "sent_back"
+    #: An Admin moved the item to another queue.
+    MOVED = "moved"
 
 
 class QueueItemState(str, Enum):
@@ -78,7 +103,9 @@ SEND_TO_REVIEW_REASONS = (
 )
 
 #: Queue dispositions that finish a document with its machine results (no draft is
-#: applied): an Admin's Remove from queue, and Skip All Reviews on a queue item.
+#: applied): an Admin's Skip review and Skip All Reviews on a queue item. ``removed``
+#: is what Remove from queue stored before Skip review replaced it; it stays for an
+#: item still finalizing at upgrade.
 MACHINE_RESULT_DISPOSITIONS = frozenset({"removed", "skipped"})
 
 #: The refusal, in the ``CODE: message`` shape the UI reads (``reviewErrorCode``).
@@ -135,7 +162,13 @@ TRACKING_REVIEW_ATTRIBUTES = (
     "ReviewCycleId",
     "ReviewStatusUri",
     "ReviewDisposedAt",
+    #: No longer written (the latest review result replaced it); still removed, so
+    #: a row written before review results loses it.
     "ReviewRejectReason",
+    "ReviewResult",
+    "ReviewReason",
+    "ReviewReasonLabel",
+    "ReviewTarget",
 )
 
 HitlKind = Literal[
@@ -171,6 +204,7 @@ _REVIEW_KINDS = {
     ReviewStatus.IN_REVIEW.value: "in_review",
     ReviewStatus.COMPLETE.value: "complete",
     ReviewStatus.REJECTED.value: "rejected",
+    ReviewStatus.NOT_REVIEWED.value: "skipped",
 }
 
 
@@ -178,7 +212,7 @@ def normalize_hitl_status(raw: Optional[str]) -> HitlView:
     """Normalise a stored ``HITLStatus`` value. The one reader normaliser.
 
     Matching is exact after ``strip()``. Legacy spellings are not queue-managed;
-    the three :class:`ReviewStatus` values are. Anything else reads as ``none``.
+    the :class:`ReviewStatus` values are. Anything else reads as ``none``.
     """
     if raw is None:
         return HitlView("none", False)

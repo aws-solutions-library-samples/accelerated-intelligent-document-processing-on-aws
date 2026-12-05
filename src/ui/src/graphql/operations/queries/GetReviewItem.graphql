@@ -27,11 +27,10 @@ query GetReviewItem($objectKey: String!) {
       draftUpdatedAt
       draftUpdatedBy
       escalated
-      escalationNote
-      disposition
-      disposedBy
-      disposedAt
-      rejectReason
+      reviewResult
+      reviewReason
+      reviewReasonLabel
+      reviewTarget
       version
       sentToReview {
         reason
@@ -81,7 +80,39 @@ query GetReviewItem($objectKey: String!) {
     }
     checklist
     rejectReasons
-    skipReasons
+    releaseReasons
+    acceptedReasons {
+      key
+      label
+      target
+    }
+    reroutedReasons {
+      key
+      label
+      target
+    }
+    reviewResult {
+      reviewResult
+      reviewReason
+      reviewReasonLabel
+      reviewTarget
+      reviewNote
+      reviewedBy
+      reviewedAt
+      reviewQueue
+      reviewQueueName
+    }
+    reviewResults {
+      reviewResult
+      reviewReason
+      reviewReasonLabel
+      reviewTarget
+      reviewNote
+      reviewedBy
+      reviewedAt
+      reviewQueue
+      reviewQueueName
+    }
     claimCap
     myClaimCount
     history {
@@ -93,5 +124,14 @@ query GetReviewItem($objectKey: String!) {
     machineOutputManifestUri
     canClaim
     claimBlockedReason
+    questionnaire
+    extractedData
+    documentPages
+    answers
+    answersRevision
+    answersUpdatedAt
+    answersUpdatedBy
+    result
+    earlierResults
   }
 }

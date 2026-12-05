@@ -3,12 +3,12 @@
 //
 // The edit screen, the same for a direct edit of a document, a production queue item
 // and a Test Studio item: one action bar, the title "<document> (<status>)", the
-// object key under it, the notices, the task context (a queue item's Review Reason)
+// object key under it, the notices, the task context (a queue item's Review information panel)
 // and the Document Editor panel.
 //
 // The bar is one row, left to right: Edit | View (the source document, where it can be
 // shown); the Reports menu (History, Summary, Policy Rule Validation Summary, Processing
-// Report); the More Actions menu (Use As Evaluation Baseline); Refresh; then Skip, Reject
+// Report); the More Actions menu (Use As Evaluation Baseline); Refresh; then Release, Reject
 // (a review item), Cancel, Save and
 // Process Changes, the primary action, last (or Claim, for an Annotator viewing an
 // unassigned item, with the view switch, Reports and Refresh only). A button that does not apply is left out;
@@ -19,7 +19,7 @@
 // messages: those only this file shows are declared here, the ones other files show too
 // in edit-messages.ts and common/labels.ts.
 import React, { useState } from 'react';
-import { Box, Container, Header, SpaceBetween } from '@cloudscape-design/components';
+import { Box, Container, Grid, Header, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import ActionBar from '../common/ActionBar';
@@ -125,14 +125,14 @@ const barMessages = defineMessages<{
   },
   skip: {
     id: 'editScreen.bar.skip',
-    defaultMessage: 'Skip',
+    defaultMessage: 'Release',
     description:
-      "Button of the edit page's action bar that gives the item back to its queue, and the confirm button of the dialog that asks why.",
+      "Button of the edit page's action bar that gives the item back to its queue, unfinished (Release), and the confirm button of the dialog that asks why.",
   },
   skipHint: {
     id: 'editScreen.bar.skipHint',
     defaultMessage: 'Give this item back to its queue, unassigned and not finished.',
-    description: 'Hover text of Skip while it is available.',
+    description: 'Hover text of Release while it is available.',
   },
   reject: {
     id: 'editScreen.bar.reject',
@@ -167,7 +167,7 @@ const barMessages = defineMessages<{
   },
 });
 
-/** Skip's label, which the edit page's skip reason dialog also uses for its confirm button. */
+/** Release's label, which the edit page's release reason dialog also uses for its confirm button. */
 export const skipMessage = barMessages.skip;
 
 /**
@@ -210,7 +210,7 @@ export interface EditActionsProps {
   /** Offer Refresh: re-read the document (asking first when there are unsaved edits). */
   showRefresh?: boolean;
   refreshDisabledReason?: string;
-  /** Offer Skip: give the item back to its queue, unassigned and not finished. */
+  /** Offer Release: give the item back to its queue, unassigned and not finished. */
   showSkip?: boolean;
   skipDisabledReason?: string;
   /** Offer Reject: end the review with the document rejected, for a reason from the queue's list. */
@@ -226,6 +226,8 @@ export interface EditActionsProps {
   primaryDisabledReason?: string;
   /** Hover text while the primary action is available. */
   primaryHint?: string;
+  /** The primary action's label; omitted, Process Changes. */
+  primaryLabel?: string;
   /**
    * Offer the Edit | View switch (the source document), first in the bar: `view` is the one
    * shown. Omitted where the source document cannot be shown.
@@ -258,6 +260,7 @@ const EditActions = ({
   saveDisabledReason,
   primaryDisabledReason,
   primaryHint,
+  primaryLabel,
   view,
   onViewChange,
 }: EditActionsProps): React.JSX.Element => {
@@ -410,7 +413,7 @@ const EditActions = ({
         {
           kind: 'button',
           id: 'process',
-          text: intl.formatMessage(sharedLabelMessages.processChanges),
+          text: primaryLabel ?? intl.formatMessage(sharedLabelMessages.processChanges),
           variant: 'primary',
           disabledReason: primaryReason,
           // A send-back is one of the two ways Process Changes ends a review.
@@ -451,8 +454,10 @@ interface EditScreenProps {
   actions: EditActionsProps;
   /** Alerts about the item's state (one EditorNotices). */
   notices?: React.ReactNode;
-  /** The task context: a queue item's Review Reason. */
+  /** The task context: a queue item's Review information panel. */
   context?: React.ReactNode;
+  /** Beside the Document Editor panel, or in its place when there is none: a review item's Questionnaire panel. */
+  aside?: React.ReactNode;
   /** Dialogs the actions open (the skip reason, History, page grouping). */
   dialogs?: React.ReactNode;
   /**
@@ -481,8 +486,8 @@ interface EditScreenProps {
    * such item.
    */
   ruleValidationUnavailableReason?: string;
-  /** The Document Editor panel. */
-  children: React.ReactNode;
+  /** The Document Editor panel; nothing where the item shows no content. */
+  children?: React.ReactNode;
 }
 
 const EditScreen = ({
@@ -493,6 +498,7 @@ const EditScreen = ({
   actions,
   notices,
   context,
+  aside,
   dialogs,
   reportSectionData,
   summaryReportUri,
@@ -531,7 +537,14 @@ const EditScreen = ({
       }
       context={context}
     >
-      {children}
+      {aside && children ? (
+        <Grid gridDefinition={[{ colspan: { default: 12, l: 8 } }, { colspan: { default: 12, l: 4 } }]}>
+          {children}
+          {aside}
+        </Grid>
+      ) : (
+        (children ?? aside)
+      )}
       {dialogs}
       {/* Mounted only while open, so their buttons are not on the screen otherwise. */}
       {showReport && offerReport && (

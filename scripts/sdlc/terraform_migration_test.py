@@ -1160,9 +1160,10 @@ def summarise(result: Dict[str, Any]) -> str:
         lines += ["", "Findings:"] + [f"  - {f}" for f in findings]
     leftovers = result.get("leftovers")
     if leftovers is not None:
-        lines += ["", f"Leftovers after teardown: {len(leftovers)}"] + [
-            f"  - {x}" for x in leftovers
-        ]
+        lines += [
+            "",
+            f"Leftovers after teardown (standing or unlistable): {len(leftovers)}",
+        ] + [f"  - {x}" for x in leftovers]
     lines += ["", "Phases:"]
     for p in result.get("phases", []):
         seconds = p.get("seconds")
@@ -1664,8 +1665,8 @@ class Run:
             clashes = self.existing_matches()
             if clashes:
                 raise PhaseFailed(
-                    "resources already carrying this run's names exist, so the sweep could "
-                    "reach something this run did not create: "
+                    "resources already carrying this run's names exist or could not be "
+                    "listed, so the sweep could reach something this run did not create: "
                     + ", ".join(clashes[:10])
                 )
         if "apiGatewayRoleAtStart" not in self.ctx:
@@ -3158,7 +3159,8 @@ class Run:
         # A KMS key cannot be deleted at once; pending deletion is the end state.
         if left:
             raise PhaseFailed(
-                f"{len(left)} resources still stand: " + ", ".join(left[:15])
+                f"{len(left)} resources still stand or could not be listed: "
+                + ", ".join(left[:15])
             )
         return "nothing left"
 
@@ -3502,6 +3504,17 @@ THROTTLE_CODES = frozenset(
 )
 
 
+def is_not_found(error: BaseException) -> bool:
+    """True only for the answer "that resource does not exist". A per-item probe
+    that treats any other error as absence reports a throttled or denied call
+    as a clean account, so everything else must propagate."""
+    err = (getattr(error, "response", None) or {}).get("Error", {})
+    code = err.get("Code")
+    if code in ("NotFoundException", "ResourceNotFoundException"):
+        return True
+    return code == "ValidationError" and "does not exist" in (err.get("Message") or "")
+
+
 def is_throttle(error: BaseException) -> bool:
     code = (getattr(error, "response", None) or {}).get("Error", {}).get("Code")
     return code in THROTTLE_CODES
@@ -3592,7 +3605,15 @@ class Sweeper:
                     for g in page["logGroups"]
                     if self.owned(g["logGroupName"], "log_groups")
                 )
+        # A recorded name under one of the prefixes was found by the scans above if
+        # it exists and owned() accepts it (it refuses only the CI's <new>-iam
+        # pre-stack, which never enters a Terraform state), so only the others need a call each. Describing every recorded
+        # name sent one unpaced call per log group in both states, hundreds in a
+        # run, and was throttled.
+        all_prefixes = tuple(prefixes)
         for name in self.recorded.get("log_groups", []):
+            if name.startswith(all_prefixes):
+                continue
             page = logs.describe_log_groups(logGroupNamePrefix=name)
             found.update(
                 g["logGroupName"]
@@ -3625,8 +3646,10 @@ class Sweeper:
         for key in self.recorded.get("kms_keys", []):
             try:
                 state = kms.describe_key(KeyId=key)["KeyMetadata"]["KeyState"]
-            except Exception:  # noqa: BLE001 - NotFound
-                continue
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
             if state not in KMS_KEY_DELETION_STATES:
                 out.append(key)
         return out
@@ -3638,8 +3661,10 @@ class Sweeper:
             try:
                 bda.get_data_automation_project(projectArn=arn)
                 out.append(arn)
-            except Exception:  # noqa: BLE001 - ResourceNotFound
-                continue
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
         return out
 
     def _stacks(self) -> List[str]:
@@ -3648,8 +3673,10 @@ class Sweeper:
         for name in (self.new,):
             try:
                 stack = cf.describe_stacks(StackName=name)["Stacks"][0]
-            except Exception:  # noqa: BLE001
-                continue
+            except Exception as e:  # noqa: BLE001 - only "does not exist" means absent
+                if is_not_found(e):
+                    continue
+                raise
             if stack["StackStatus"] != "DELETE_COMPLETE":
                 out.append(name)
         return out
@@ -3670,17 +3697,33 @@ class Sweeper:
         )
 
     def inventory(self) -> List[str]:
-        return (
-            [f"stack {n}" for n in self._stacks()]
-            + [f"bucket {n}" for n in self._buckets()]
-            + [f"table {n}" for n in self._tables()]
-            + [f"log group {n}" for n in self._log_groups()]
-            + [f"user pool {i} ({n})" for i, n in self._pools()]
-            + [f"role {n}" for n in self._roles()]
-            + [f"kms key {k}" for k in self._keys()]
-            + [f"bda project {a}" for a in self._bda()]
-            + [f"agentcore gateway {i} ({n})" for i, n in self._gateways()]
-        )
+        """Every in-scope resource still standing, one label each. A kind that
+        cannot be listed is reported as a label of its own rather than raised, so
+        one failed listing neither hides the other kinds nor reads as clean."""
+        out: List[str] = []
+        kinds: List[Tuple[str, Callable[[], List[str]]]] = [
+            ("stacks", lambda: [f"stack {n}" for n in self._stacks()]),
+            ("buckets", lambda: [f"bucket {n}" for n in self._buckets()]),
+            ("tables", lambda: [f"table {n}" for n in self._tables()]),
+            ("log groups", lambda: [f"log group {n}" for n in self._log_groups()]),
+            (
+                "user pools",
+                lambda: [f"user pool {i} ({n})" for i, n in self._pools()],
+            ),
+            ("roles", lambda: [f"role {n}" for n in self._roles()]),
+            ("kms keys", lambda: [f"kms key {k}" for k in self._keys()]),
+            ("bda projects", lambda: [f"bda project {a}" for a in self._bda()]),
+            (
+                "agentcore gateways",
+                lambda: [f"agentcore gateway {i} ({n})" for i, n in self._gateways()],
+            ),
+        ]
+        for kind, list_kind in kinds:
+            try:
+                out += list_kind()
+            except Exception as e:  # noqa: BLE001 - reported as a leftover
+                out.append(f"{kind} (cannot list: {e})")
+        return out
 
     def sweep(self) -> Tuple[List[str], List[str]]:
         deleted: List[str] = []
@@ -3693,13 +3736,23 @@ class Sweeper:
             except Exception as e:  # noqa: BLE001 - collected and reported
                 errors.append(f"{label}: {e}")
 
+        def listed(kind: str, list_kind: Callable[[], List[Any]]) -> List[Any]:
+            # A listing that fails is one error, and the sweep goes on to the next
+            # kind: raising here once ended the sweep at the log groups and left
+            # every retained bucket, pool, key and role standing.
+            try:
+                return list_kind()
+            except Exception as e:  # noqa: BLE001 - collected and reported
+                errors.append(f"cannot list {kind}: {e}")
+                return []
+
         s3 = self.owner.boto("s3")
         ddb = self.owner.boto("dynamodb")
         logs = self.owner.boto("logs")
         cognito = self.owner.boto("cognito-idp")
         kms = self.owner.boto("kms")
         bda = self.owner.boto("bedrock-data-automation")
-        for name in self._tables():
+        for name in listed("tables", self._tables):
 
             def drop_table(n=name):
                 ddb.update_table(TableName=n, DeletionProtectionEnabled=False)
@@ -3707,15 +3760,17 @@ class Sweeper:
                 ddb.delete_table(TableName=n)
 
             attempt(f"table {name}", drop_table)
-        for name in self._log_groups():
+        for name in listed("log groups", self._log_groups):
             attempt(
                 f"log group {name}",
                 lambda n=name: logs.delete_log_group(logGroupName=n),
             )
-        buckets = sorted(self._buckets(), key=lambda n: ("log" in n, n))
+        buckets = sorted(
+            listed("buckets", self._buckets), key=lambda n: ("log" in n, n)
+        )
         for name in buckets:
             attempt(f"bucket {name}", lambda n=name: empty_and_delete_bucket(s3, n))
-        for pool_id, name in self._pools():
+        for pool_id, name in listed("user pools", self._pools):
 
             def drop_pool(p=pool_id):
                 desc = cognito.describe_user_pool(UserPoolId=p)["UserPool"]
@@ -3730,24 +3785,24 @@ class Sweeper:
                 cognito.delete_user_pool(UserPoolId=p)
 
             attempt(f"user pool {pool_id} ({name})", drop_pool)
-        for arn in self._bda():
+        for arn in listed("bda projects", self._bda):
             attempt(
                 f"bda project {arn}",
                 lambda a=arn: bda.delete_data_automation_project(projectArn=a),
             )
-        for gateway_id, name in self._gateways():
+        for gateway_id, name in listed("agentcore gateways", self._gateways):
             attempt(
                 f"agentcore gateway {gateway_id} ({name})",
                 lambda g=gateway_id: delete_gateway(
                     self.owner.boto("bedrock-agentcore-control"), g
                 ),
             )
-        for key in self._keys():
+        for key in listed("kms keys", self._keys):
             attempt(
                 f"kms key {key} (scheduled)",
                 lambda k=key: schedule_key_deletion(kms, k),
             )
-        for role in self._roles():
+        for role in listed("roles", self._roles):
             attempt(
                 f"role {role}", lambda r=role: delete_role(self.owner.boto("iam"), r)
             )

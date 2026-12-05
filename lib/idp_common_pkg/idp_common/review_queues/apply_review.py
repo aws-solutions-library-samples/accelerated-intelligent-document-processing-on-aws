@@ -41,6 +41,7 @@ from .draft_diff import leaf_values
 from .exceptions import ReviewConflict
 from .finalize import apply_corrections
 from .models import REVIEW_KEY, DraftRecord, ReviewItemRecord
+from .review_results import latest_and_earlier
 from .routing import recognize_finalize
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ __all__ = [
 ]
 
 #: The record's format version.
-REVIEW_RECORD_VERSION = 1
+REVIEW_RECORD_VERSION = 2
 #: A record names at most this many changed paths, each at most this long.
 MAX_CHANGED_PATHS = 200
 MAX_CHANGED_PATH_BYTES = 256
@@ -89,6 +90,25 @@ def _bounded(paths: Sequence[str]) -> Tuple[List[str], bool]:
     return kept, len(kept) != len(paths)
 
 
+def _review_result_fields(item: ReviewItemRecord) -> Dict[str, Any]:
+    """The latest review result, flat, and the earlier ones (version 2).
+
+    ``reviewed_by`` and ``reviewed_at`` are the record's own (the disposition),
+    so they are not repeated here.
+    """
+    latest, earlier = latest_and_earlier(item)
+    flat = latest.model_dump(exclude_none=False) if latest is not None else {}
+    return {
+        "review_result": flat.get("review_result"),
+        "review_reason": flat.get("review_reason"),
+        "review_reason_label": flat.get("review_reason_label"),
+        "review_target": flat.get("review_target"),
+        "review_note": flat.get("review_note"),
+        "review_queue": flat.get("review_queue"),
+        "review_results": [e.model_dump(exclude_none=False) for e in earlier],
+    }
+
+
 def review_record(
     item: ReviewItemRecord, draft: Optional[DraftRecord] = None
 ) -> Dict[str, Any]:
@@ -112,6 +132,7 @@ def review_record(
         "changed_paths_truncated": bool(
             cut or (draft is not None and draft.changed_fields_truncated)
         ),
+        **_review_result_fields(item),
     }
 
 
@@ -141,6 +162,7 @@ def extracted_review_record(
         "changed_paths": changed,
         "changed_paths_truncated": changed_cut or left_cut,
         "unapplied_paths": left,
+        **_review_result_fields(item),
     }
 
 
@@ -247,6 +269,7 @@ def apply_review_changes(
     output_bucket: str,
     execution_arn: str,
     now: Optional[datetime] = None,
+    history: Any = None,
 ) -> ApplyReviewResult:
     """Apply the completed review this run follows.
 
@@ -274,6 +297,10 @@ def apply_review_changes(
     A processed section is one that is not excluded. An excluded section is not
     touched.
 
+    The reviewer's edits of each copied draft are recorded in the section's
+    ``_editHistory`` and as one ``field_edited`` document history entry, with the
+    review's cycle, in ``history`` (``finalize.apply_corrections``).
+
     Raises:
         ReviewConflict: ``NOT_A_COMPLETED_REVIEW`` when this execution is not
             the finalize run of a completed review of the document.
@@ -300,7 +327,10 @@ def apply_review_changes(
         )
     item = found[0]
     doc_key = document.input_key
-    drafts = store.list_drafts(doc_key, item.cycle_id)
+    # A queue whose extracted data is View only or Hidden applies no correction.
+    drafts = (
+        store.list_drafts(doc_key, item.cycle_id) if item.corrections_allowed else []
+    )
     sections = _processed(document)
     extracted = _extracted(item, sections)
     copied = apply_corrections(
@@ -308,6 +338,8 @@ def apply_review_changes(
         [draft for draft in drafts if draft.section_id not in extracted],
         s3,
         output_bucket,
+        item=item,
+        history=history,
     )
     draft_of = {draft.section_id: draft for draft in drafts}
     targets = [s for s in sections if getattr(s, "extraction_result_uri", None)]

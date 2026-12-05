@@ -82,6 +82,9 @@ participants:
   user-management:
     name: User Management
     docs: docs/rbac.md
+  agent-analysis:
+    name: Agent Analysis (Analytics agent)
+    docs: docs/agent-analysis.md
 
 contracts:
   registry-lookup: >-
@@ -566,7 +569,11 @@ edges:
     summary: >-
       The hourly rollup prices an installed extension's Lambdas. It finds them by
       the stack name the feature CLI computes by default, and labels their cost
-      from the idp:feature-id tag the extension's own template stamps.
+      by TWO paths that can disagree: Lambda compute from the idp:feature-id tag
+      the extension's own template stamps, giving feature:<id>, and Athena and
+      Bedrock spend from the Component dimension the extension's own code emits,
+      which is whatever label that code chose. So an extension's total is not
+      WHERE component LIKE 'feature:%' alone - that captures its compute only.
       On a Terraform deployment the feature stacks are queried under the
       CloudFormation key while the host's own functions are queried under
       idp:stack-name, so both halves hold there. An extension installed under a
@@ -576,6 +583,9 @@ edges:
         detail: the <host>-feature-<id> stack name idp-feature-cli defaults to
       - kind: metadata-value
         detail: the idp:feature-id tag a feature template applies to its resources
+      - kind: metadata-value
+        detail: the Component dimension an extension emits on its own cost metrics,
+          which outranks the tag for the Athena and Bedrock columns
     sides:
       feature-sdk:
         - lib/idp_feature_sdk/idp_feature_sdk/cli.py
@@ -636,3 +646,82 @@ edges:
       - take-the-guided-tour
     flows:
       - QS.1
+
+  analytics-queries-apply-profile-scope:
+    between: [agent-analysis, profile-scoping]
+    summary: >-
+      The Analytics agent's Athena tool limits every query to the reporting rows of
+      the profiles in the caller's allowedConfigVersions, resolved with the host's
+      scope rule and matched as the document APIs match it: exact names and */?
+      patterns, never a row with no profile, and a refusal when the scope cannot be
+      read.
+    contract:
+      - kind: shared-rule
+        detail: how the caller's scope is resolved and how a profile is matched against it
+      - kind: shared-record
+        detail: the users-table scope row the caller's limits are read from
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+        - lib/idp_common_pkg/idp_common/agents/common/caller_context.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+    docs:
+      - docs/rbac.md#analytics-queries-return-only-the-callers-rows
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+
+  analytics-queries-read-reporting-tables:
+    between: [agent-analysis, reporting]
+    summary: >-
+      The Analytics agent's query limiter names every reporting table and, per
+      table, the column holding the document's profile (config_version, or profile
+      on document_reviews) and the column holding its key (document_id). A table
+      the reporting layer adds or a column it renames must be reflected there, or
+      the table is refused to every limited caller. The rollups total many
+      documents per row, so they are refused to a caller without Test Studio.
+    contract:
+      - kind: shared-record
+        detail: the reporting tables' names and their profile and document-key columns
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+      reporting:
+        - lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py
+        - src/lambda/data_mart_rollup/index.py
+    docs:
+      - docs/rbac.md#analytics-queries-return-only-the-callers-rows
+      - docs/reporting-sql-layer.md#consumer-contract
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+
+  analytics-queries-hide-test-studio-runs:
+    between: [agent-analysis, test-studio]
+    summary: >-
+      For a caller without Test Studio the Analytics agent leaves out the rows of
+      every document a Test Studio run submitted. It reads the runs and the
+      test-run documents from the tracking table's TypeDateIndex (ItemType testrun
+      and test-document), so every row the shared test-run rule hides by its
+      markers (TestSetId, SubmissionSource) has to be written to the test-document
+      partition, and a document under a run's folder is recognised by the run's
+      testrun# record.
+    contract:
+      - kind: shared-rule
+        detail: which documents a Test Studio run submitted (testrun_documents)
+      - kind: shared-record
+        detail: the testrun# records and the ItemType of each tracking-table document row
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+        - lib/idp_common_pkg/idp_common/agents/common/caller_context.py
+      test-studio:
+        - lib/idp_common_pkg/idp_common/testrun_documents.py
+        - lib/idp_common_pkg/idp_common/dynamodb/service.py
+        - nested/api-resolvers/src/lambda/test_runner/index.py
+        - src/lambda/test_file_copier/index.py
+    docs:
+      - docs/rbac.md#analytics-queries-return-only-the-callers-rows
+      - docs/rbac.md#test-studio-run-documents
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+      - lib/idp_common_pkg/tests/unit/test_submission_provenance.py

@@ -117,8 +117,8 @@ const messages = defineMessages<{
   },
   note: {
     id: 'reviewBulk.jobDetailPage.note',
-    defaultMessage: 'Note',
-    description: 'Label of the requester note on the job detail page.',
+    defaultMessage: 'Review note',
+    description: 'Label of the review note the requester gave with the skipped reviews, on the job detail page.',
   },
   resubmit: {
     id: 'reviewBulk.jobDetailPage.resubmit',
@@ -297,7 +297,7 @@ const JobDetailPage = (): React.JSX.Element => {
                     : '-',
               },
               { label: intl.formatMessage(messages.reason), value: job.reason },
-              { label: intl.formatMessage(messages.note), value: job.note || '-' },
+              { label: intl.formatMessage(messages.note), value: job.reviewNote || '-' },
               {
                 label: intl.formatMessage(messages.resubmit),
                 value: intl.formatMessage(job.resubmit ? messages.yes : messages.no),

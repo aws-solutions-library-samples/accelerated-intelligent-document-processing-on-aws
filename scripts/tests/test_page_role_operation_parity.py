@@ -117,6 +117,16 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
     ),
     (
         "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
+        "syncBdaIdp",
+        ("Viewer",),
+    ): (
+        "/documents/config/:profile",
+        "The Sync from/to BDA actions on a profile's page depend on the profile using "
+        "BDA and not on role, so a Viewer's sync is sent and refused.",
+        2315,
+    ),
+    (
+        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
         "deleteConfigVersion",
         ("Author", "Viewer"),
     ): (
@@ -127,7 +137,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
         2315,
     ),
     (
-        "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
+        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
         "setActiveVersion",
         ("Viewer",),
     ): (
@@ -137,13 +147,13 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
         2315,
     ),
     (
-        "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
+        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
         "syncBdaIdp",
         ("Viewer",),
     ): (
         "/documents/config",
-        "The Sync from/to BDA actions, and Activate on a BDA profile, depend on the "
-        "profile using BDA and not on role, so a Viewer's sync is sent and refused.",
+        "Activate on a BDA profile syncs it to BDA first, which depends on the profile "
+        "using BDA and not on role, so a Viewer's sync is sent and refused.",
         2315,
     ),
     (
@@ -184,7 +194,7 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
         "generateRuleJson",
         ("Viewer",),
     ): (
-        "/documents/config",
+        "/documents/config/:profile",
         "The schema builder has no read-only mode, so a Viewer opening a Z3 policy "
         "rule is offered Generate RuleJSON, which is refused.",
         2315,
@@ -283,6 +293,14 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
         "document page's action gates (document-action-gates.ts) to Admin and Author."
     ),
     (
+        "components/config-routing/RoutingConditionsEditor.tsx::ConditionValidate",
+        "validateRoutingCondition",
+        ("Author", "Viewer"),
+    ): (
+        "Validate is rendered only while the condition editor is not read-only, and "
+        "the configuration page passes routingReadOnly={!isAdmin}."
+    ),
+    (
         "components/config-routing/RoutingLayout.tsx::RoutingLayout",
         "listReviewQueues",
         ("Author", "Viewer"),
@@ -328,7 +346,15 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
         ("Viewer",),
     ): (
         "Every save path is gated: Save changes and Restore default need write "
-        "access, and Save as default, Save as profile and Import are Admin only."
+        "access, and Save as default and Save as profile are Admin only."
+    ),
+    (
+        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
+        "updateConfiguration",
+        ("Viewer",),
+    ): (
+        "Saves only from Import as New Profile, which ConfigurationVersionsTable "
+        "renders only when its isAdmin prop is set."
     ),
     (
         "components/document-actions/EditPageTextDialog.tsx::EditPageTextDialog",
@@ -504,11 +530,12 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     ),
     (
         "components/edit-screen/DocumentEdit.tsx::DocumentEdit",
-        "uploadDocument",
+        "saveDocumentSectionEdits",
         ("Annotator", "Reviewer", "Viewer"),
     ): (
         "An Annotator's or Viewer's edit page is read-only, so Save is disabled; a "
-        "Reviewer's save goes through saveSectionReviewEdits and skips the upload."
+        "Reviewer's save goes through saveSectionReviewEdits instead "
+        "(document-edit-save.ts, reviewerOnly)."
     ),
     (
         "components/edit-screen/DocumentEditPage.tsx::DocumentEditPage",
@@ -561,6 +588,14 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     (
         "components/edit-screen/ProductionItemEdit.tsx::ProductionItemEdit",
         "releaseReviewItem",
+        ("Author", "Viewer"),
+    ): (
+        "Mounts only in queue mode, which decideEditMode (edit-mode.ts) gives only to "
+        "a role that works review queues (canWorkReviewQueues)."
+    ),
+    (
+        "components/edit-screen/ProductionItemEdit.tsx::ProductionItemEdit",
+        "saveReviewAnswers",
         ("Author", "Viewer"),
     ): (
         "Mounts only in queue mode, which decideEditMode (edit-mode.ts) gives only to "
@@ -791,7 +826,7 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     ),
     (
         "components/review-queues/ReviewQueuePage.tsx::ReviewQueuePage",
-        "removeReviewItem",
+        "skipReviewItem",
         ("Annotator", "Reviewer"),
     ): (
         "Sent only from the supervisor dialogs (use-supervisor-actions.tsx), which "
@@ -901,7 +936,13 @@ OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
         2316,
     ),
     ("/documents/config", "Reviewer"): (
-        "The configuration page reads the profile list on mount, refused to a Reviewer.",
+        "The Configuration Profiles list reads the profile list on mount, refused to a "
+        "Reviewer.",
+        2316,
+    ),
+    ("/documents/config/:profile", "Reviewer"): (
+        "A configuration profile's page reads the profile list on mount, refused to a "
+        "Reviewer.",
         2316,
     ),
     ("/documents/custom-models", "Reviewer"): (

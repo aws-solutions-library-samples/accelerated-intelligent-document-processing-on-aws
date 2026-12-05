@@ -37,7 +37,7 @@ let adapterLoadError: TestSetItemEditModel['loadError'] = null;
 
 vi.mock('../test-set-item-edit-adapter', () => ({
   useTestSetItemEdit: () => ({
-    queue: { testSetId: 'ts-1', name: 'Invoices', skipReasons: ['Out of time'], documents: [] },
+    queue: { testSetId: 'ts-1', name: 'Invoices', releaseReasons: ['Out of time'], documents: [] },
     doc: {
       objectKey: 'a.pdf',
       inputKey: 'ts-1/input/a.pdf',
@@ -62,7 +62,7 @@ vi.mock('../test-set-item-edit-adapter', () => ({
     loadSection: vi.fn(),
     reloadToken: 0,
     applyAndComplete: (...a: unknown[]) => applyAndComplete(...a),
-    skip: vi.fn(),
+    release: vi.fn(),
   }),
 }));
 // Mocked at stable seams (the shared editor and the board), so the suite holds whichever
@@ -200,7 +200,7 @@ describe('the primary action on a Test Studio document', () => {
     // Test Studio has no summary, and its labels already are the baseline, so More Actions
     // has nothing in it and is not shown; Edit Page Grouping is on the Document Editor panel.
     expect(menuNames()).toEqual(['Reports']);
-    expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Cancel', 'Save', 'Process Changes']);
     expect(menuItems('Reports').map((i) => i.text)).toEqual(['History', 'Processing Report']);
     expect(regroupItem()).toMatchObject({ disabled: false });
   });
@@ -208,7 +208,7 @@ describe('the primary action on a Test Studio document', () => {
   it('offers Reprocess for authored ground truth too, saying nothing is reprocessed', () => {
     docOver.reviewObjectKey = null;
     renderScreen();
-    expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Cancel', 'Save', 'Process Changes']);
     expect(button('Process Changes').getElement().closest('span[title]')?.getAttribute('title')).toContain('nothing is reprocessed');
   });
 

@@ -467,6 +467,26 @@ data are bounded in code rather than by the prompt:
   inline functions, table functions, session statements) anywhere outside string
   literals, quoted identifiers and comments. A refused query returns
   `{"success": False, "state": "NOT_RUN", "error": ...}` and is not sent.
+- **`run_athena_query` returns only the caller's rows.** After that check,
+  `analytics/query_scope.py` applies the limits `caller_context.reporting_limits()`
+  gives for the turn. For a caller with a configuration-profile scope, or without
+  Test Studio, it parses the statement with sqlglot's `athena` dialect, accepts only
+  one `SELECT` query, resolves each table reference lexically (a `WITH` name is not
+  a table), and replaces each reporting table with
+  `(SELECT * FROM <table> WHERE <limit>) AS <alias>`. The limit keeps rows whose
+  profile column the scope allows and, for a caller without Test Studio, drops rows
+  whose document a Test Studio run submitted (`caller_context.studio_run_submissions`,
+  read from the tracking table's `TypeDateIndex` once the newest execution of the
+  index backfill state machine has succeeded, and cached per container for
+  `STUDIO_RUNS_CACHE_TTL_SECONDS`; while the backfill runs or after it fails the
+  query is refused). The statement sent is the one
+  sqlglot generates from the rewritten tree, parsed once more to check that every
+  table reference carries its limit. `REPORTING_TABLES` names each table and its
+  profile and document columns, `REPORTING_TABLE_PREFIXES` the crawler's
+  `document_sections_*` tables; a table not listed, a table with no column for a
+  limit the caller needs, and a statement the rewrite cannot read are refused, and
+  nothing runs. An unrestricted caller's statement is sent as written. The result
+  reports the agent's own query, not the rewritten one.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
@@ -488,11 +508,73 @@ data are bounded in code rather than by the prompt:
   text checked is the text that runs.
 
 Tests: `tests/unit/agents/analytics/test_query_validation.py` (the accepted and
-refused statement corpus), `test_code_interpreter_tools.py` and
+refused statement corpus), `test_query_scope.py` (each query form run in SQLite
+against fixture rows, each refusal, and the tool's wiring), `test_code_interpreter_tools.py` and
 `test_sandbox_code_checks.py`. The repository gate
 `scripts/tests/test_tool_resource_arguments.py` requires a Strands tool parameter that
 names a resource (`query`, `*_uri`, `*_key`, `path`, ...) to be passed to a registered
 validator before any other use.
+
+### Agent tools answer as the caller
+
+An agent's tools run with the processor's role, which reads every document, log
+group and trace of the stack, so a tool that reads one of them on a user's behalf
+applies that user's limits itself. `agents/common/caller_context.py` holds them:
+
+- **`caller_scope(claims)`** records the verified claims of the user a turn answers.
+  `agent_chat_processor.handler` wraps the whole turn in it, and
+  `agent_processor` wraps each `process_agent_query`. The claims come from the
+  invoking transport's `identity` (groups, `email`, `sub`), never from the request
+  body or from model output. They live in a `ContextVar`: Strands runs each tool in
+  a worker thread with a copy of the invoking context, and a sub-agent runs inside
+  the orchestrator's tool call, so every tool of the turn sees that turn's caller.
+- **`authorize_document(key, item=...)`** applies the `getDocument` checks: the
+  document's profile is in the caller's `allowedConfigVersions`
+  (`document_scope.assert_document_in_scope`), and a Test Studio run's document is
+  refused to a caller with no Test Studio group
+  (`document_scope.assert_not_hidden_test_run_document`).
+- **`authorize_stack_wide_read(operation)`** applies the rule of
+  `listDocumentsDateHour`, for a read that returns rows for every document: Admin,
+  Author or Annotator, and no configuration scope.
+- **`authorize_profile(version)`** holds a named profile to the caller's scope.
+- **`reporting_limits()`** returns the caller's scope and whether Test Studio rows
+  are hidden from them, for the Analytics agent's Athena tool.
+
+Two callers are recorded differently. The MCP `search` tool records the caller the
+gateway interceptor verified with `caller_scope(claims, config_scope=...)`, passing
+the scope the interceptor resolved and signed. The SDK's chat and `idp-cli chat` record
+`operator_scope()`: they run with the operator's own AWS credentials, which can read
+everything the tools read, so no per-user limit applies. Nothing that serves a
+signed-in user uses `operator_scope`, and `test_query_scope.py` fails if anything
+other than the SDK's chat and `idp-cli chat` does.
+
+Each raises `PermissionError` with the standard `Unauthorized` refusal, and with no
+caller recorded each refuses. The Error Analyzer's tools call them before any AWS
+read:
+
+| Tool | Check |
+|------|-------|
+| `fetch_document_record`, `retrieve_document_context`, `analyze_workflow_execution`, `analyze_document_trace`, `search_cloudwatch_logs` with a `document_id` | `authorize_document` |
+| `fetch_recent_records`, `search_cloudwatch_logs` with no `document_id`, `search_performance_issues` | `authorize_stack_wide_read` |
+| `fetch_pipeline_configuration` | `authorize_profile` |
+
+Their AWS reads are this stack's own. A document's trace id comes from this stack's
+tracking row only; an `annotation.document_id` query matches every deployment in
+the account, so none is run. `analyze_system_performance` analyses the stack named
+by `AWS_STACK_NAME` and ignores a `stack_name` argument, refuses to run without it,
+and keeps only service-map nodes whose names start with that stack name
+(`_belongs_to_stack`), since CloudFormation names the stack's functions and state
+machines that way. A requested `hours_back`, `max_log_groups` or `max_log_events` is
+clamped to the advertised maximum (168, 50, 50), as the configured defaults are.
+
+A new tool that reads documents, logs or traces calls one of these before it reads.
+Its tests run under a caller: `tests/unit/agents/error_analyzer/conftest.py` records
+an Admin for the suites that test what a tool does with data it may read, and
+`test_caller_limits.py` sets each caller it tests.
+
+The processors that run agents need `USERS_TABLE_NAME` and read access to
+`UsersTable` and its `EmailIndex` for the scope lookup (`AgentChatProcessorFunction`,
+`ChatStreamProcessorFunction`, `AgentProcessorFunction`).
 
 ### Quick Start runs outside the orchestrator
 

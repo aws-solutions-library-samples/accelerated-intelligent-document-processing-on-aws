@@ -17,6 +17,7 @@ import uuid
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
+from idp_common import testrun_documents
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
     DynamoDBClient,
@@ -57,6 +58,22 @@ REVIEW_RECORD_ATTRIBUTES = (
 #: transiently and were retried, which ``Metering`` cannot keep (#2155). See
 #: ``DocumentDynamoDBService.record_failed_attempt_usage``.
 FAILED_ATTEMPT_METERING_ATTRIBUTE = "FailedAttemptMetering"
+#: The tracking row's references to the review results of the document's current
+#: processing: a list of ``{Queue, CycleId}``, oldest first (issue #1980).
+REVIEW_RESULTS_ATTRIBUTE = "ReviewResults"
+
+
+def review_results_from_item(item: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The review result references a tracking row holds, oldest first."""
+    refs = []
+    for entry in item.get(REVIEW_RESULTS_ATTRIBUTE) or []:
+        if isinstance(entry, dict) and entry.get("Queue") and entry.get("CycleId"):
+            refs.append(
+                {"queue": str(entry["Queue"]), "cycle_id": str(entry["CycleId"])}
+            )
+    return refs
+
+
 _FAILED_ATTEMPT_KEY_SEPARATOR = "|"
 
 
@@ -133,11 +150,18 @@ def summarize_failed_attempts(
     return FailedAttemptUsage(total, keys, stale_keys)
 
 
-# TypeDateIndex hash-key values. A document submitted by a non-production caller
-# (currently only Test Studio) gets its own ItemType so it never appears in the
-# production Document List, while staying efficiently queryable on its own.
+# TypeDateIndex hash-key values. A test-run document, by the shared rule
+# (``testrun_documents.has_test_run_marker``: a ``TestSetId``, or a
+# ``SubmissionSource`` of ``test-studio``), gets its own ItemType so it never
+# appears in the production Document List, while staying efficiently queryable on
+# its own; the readers that leave test-run documents out by partition (the
+# Analytics agent's run list) must see every such row. Any other submission source,
+# such as the PII anonymizer's redacted copies, is production work and is written
+# as ``document``.
+# ``testrun`` is the ItemType of the ``testrun#<id>`` record the test runner writes.
 ITEM_TYPE_DOCUMENT = "document"
 ITEM_TYPE_TEST_DOCUMENT = "test-document"
+ITEM_TYPE_TEST_RUN = "testrun"
 
 #: ``WorkflowStatus`` for each document status that ENDS a document's life.
 #: The document service derives ``WorkflowStatus`` from ``ObjectStatus``, and the
@@ -733,15 +757,18 @@ class DocumentDynamoDBService:
             # projected attribute: DynamoDB applies FilterExpression *after* Limit,
             # so where most documents are test artifacts a page of 50 can return 1
             # with no indication the rest were dropped.
-            "ItemType": ITEM_TYPE_TEST_DOCUMENT
-            if document.submission_source
-            else ITEM_TYPE_DOCUMENT,
+            "ItemType": ITEM_TYPE_DOCUMENT,
         }
 
         if document.submission_source:
             item["SubmissionSource"] = document.submission_source
         if document.test_set_id:
             item["TestSetId"] = document.test_set_id
+        # The partition follows the shared test-run rule, read from the markers just
+        # written, so the row is hidden by ItemType exactly when the document APIs
+        # hide it by its attributes.
+        if testrun_documents.has_test_run_marker(item):
+            item["ItemType"] = ITEM_TYPE_TEST_DOCUMENT
         # Caller-supplied attributes, snapshotted at intake (#1851). Written only
         # when present, so a document without any gets exactly the item it always
         # did. Floats go in as Decimal; a whole-valued float reads back as an int.
@@ -1095,6 +1122,16 @@ class DocumentDynamoDBService:
             set_expressions.append("#MalwareScanTime = :MalwareScanTime")
             expression_names["#MalwareScanTime"] = "MalwareScanTime"
             expression_values[":MalwareScanTime"] = document.malware_scan_time
+        # The review results of the current processing (#1980). Written only when
+        # there are any, so every other document's update is unchanged; a
+        # reprocess, which starts a new list, removes the attribute explicitly.
+        if document.review_results:
+            set_expressions.append("#ReviewResults = :ReviewResults")
+            expression_names["#ReviewResults"] = REVIEW_RESULTS_ATTRIBUTE
+            expression_values[":ReviewResults"] = [
+                {"Queue": r["queue"], "CycleId": r["cycle_id"]}
+                for r in document.review_results
+            ]
         if document.malware_scan_version_id:
             set_expressions.append("#MalwareScanVersionId = :MalwareScanVersionId")
             expression_names["#MalwareScanVersionId"] = "MalwareScanVersionId"
@@ -1426,6 +1463,7 @@ class DocumentDynamoDBService:
         doc.malware_scan_reasons = list(item.get("MalwareScanReasons") or [])
         doc.malware_scan_time = item.get("MalwareScanTime")
         doc.malware_scan_version_id = item.get("MalwareScanVersionId")
+        doc.review_results = review_results_from_item(item)
         doc.malware_aborted_before_verdict = bool(
             item.get("MalwareAbortedBeforeVerdict", False)
         )

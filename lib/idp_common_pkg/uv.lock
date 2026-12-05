@@ -869,6 +869,7 @@ agents = [
     { name = "bedrock-agentcore" },
     { name = "jsonschema" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "sqlglot" },
     { name = "strands-agents" },
 ]
 all = [
@@ -890,6 +891,7 @@ all = [
     { name = "requests" },
     { name = "scikit-learn" },
     { name = "scipy" },
+    { name = "sqlglot" },
     { name = "stickler-eval", extra = ["docsplit"] },
     { name = "strands-agents" },
     { name = "xlrd" },
@@ -1124,6 +1126,8 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'multi-document-discovery'", specifier = ">=1.14.0" },
     { name = "scipy", marker = "extra == 'test'", specifier = ">=1.14.0" },
     { name = "setuptools", marker = "extra == 'test'", specifier = ">=84.1.0" },
+    { name = "sqlglot", marker = "extra == 'agents'", specifier = "==30.37.0" },
+    { name = "sqlglot", marker = "extra == 'all'", specifier = "==30.37.0" },
     { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'all'", specifier = "==1.0.2" },
     { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'evaluation'", specifier = "==1.0.2" },
     { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'test'", specifier = "==1.0.2" },
@@ -1140,7 +1144,7 @@ requires-dist = [
     { name = "z3-solver", marker = "extra == 'rule-validation'", specifier = "==4.15.4.0" },
     { name = "z3-solver", marker = "extra == 'test'", specifier = "==4.15.4.0" },
 ]
-provides-extras = ["core", "notifications", "review-queues", "decision-model", "run-plan", "decision-tables", "dmn", "dev", "image", "ocr", "classification", "extraction", "assessment", "evaluation", "rule-validation", "reporting", "appsync", "agents", "multi-document-discovery", "synthesis", "code-intel", "docs-service", "test", "all", "agentic-extraction"]
+provides-extras = ["core", "notifications", "review-queues", "decision-model", "run-plan", "decision-tables", "document-history", "dmn", "dev", "image", "ocr", "classification", "extraction", "assessment", "evaluation", "rule-validation", "reporting", "appsync", "agents", "multi-document-discovery", "synthesis", "code-intel", "docs-service", "test", "all", "agentic-extraction"]
 
 [package.metadata.requires-dev]
 first-party-siblings = [
@@ -3238,6 +3242,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/01/7c/a64eedae0b7776cb9602d2da9cb8f8caae8e1b4c1da5e8e87bf1e68121ec/soupsieve-4.0.1.tar.gz", hash = "sha256:7621e3c5f6b371ed2c5eabaac5de300ac3d66d05e6d7f34783e31b63c4f90c75", size = 153302, upload-time = "2026-11-04T16:36:27.749Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2c/5c/4f68370847b561a389dd9a2d7eb3d19fd8cbb8acbae543a0c6b8d0d9700b/soupsieve-4.0.1-py3-none-any.whl", hash = "sha256:2e68cf7dd5a0f29d81f9d485275ccf294e6475f615e211895d91cb81f8614f04", size = 50688, upload-time = "2026-11-04T16:36:26.158Z" },
+]
+
+[[package]]
+name = "sqlglot"
+version = "30.37.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/3c/6257808aaf5d2fa1742b0d60343c5014307c37229e8ec2d718ca3f0e3191/sqlglot-30.37.0.tar.gz", hash = "sha256:dab5ec0a1d48b0cb1bcda132e7a5d2d5e85c0fe5104e405152a3f64d924e6131", size = 6327876, upload-time = "2026-12-02T14:52:56.381Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/73/52/d243f209cf1a1e4a0ff71676c75817ad74c4e25bc1e77f328e2af7cb95ff/sqlglot-30.37.0-py3-none-any.whl", hash = "sha256:0312d24e4776d03771c815f25c7570b848951afce5b5a2d81845f8960d9f1d6c", size = 863884, upload-time = "2026-12-02T14:52:54.393Z" },
 ]
 
 [[package]]

@@ -540,6 +540,84 @@ def test_the_final_summary_of_one_document_prints_its_queue_and_what_placed_it(c
 
 
 @pytest.mark.unit
+def test_the_final_summary_prints_the_review_result_note_and_earlier_reviews(capsys):
+    """Reasons and notes are a reviewer's text: printed as text, not markup."""
+    doc = _doc(
+        review_status="complete",
+        review_result="accepted",
+        review_reason="verified",
+        review_reason_label="Verified [bold]ok[/bold]",
+        review_note="Called [x] the customer",
+        reviewed_by="second@example.com",
+        reviewed_at="2026-12-01T10:00:00Z",
+        review_results=[
+            {
+                "review_result": "rerouted",
+                "review_reason": "fraud_team",
+                "review_reason_label": "Reroute to Fraud team",
+                "review_target": "Fraud team",
+                "review_note": "Signature looks altered",
+                "reviewed_by": "first@example.com",
+                "reviewed_at": "2026-12-01T09:00:00Z",
+                "review_queue": "default",
+            }
+        ],
+    )
+
+    display.show_final_status_summary(
+        _status_data(total=1, completed=[doc]), _stats(total=1, completed=1)
+    )
+
+    out = capsys.readouterr().out
+    assert "Review result: accepted" in out
+    assert "Review reason: Verified [bold]ok[/bold]" in out
+    assert "Review note: Called [x] the customer" in out
+    assert "Reviewed by: second@example.com at 2026-12-01T10:00:00Z" in out
+    assert "Earlier reviews: 1" in out
+    assert "rerouted" in out and "Reroute to Fraud team → Fraud team" in out
+    assert "Signature looks altered" in out
+    assert out.index("Review result") < out.index("FINAL STATUS")
+
+
+@pytest.mark.unit
+def test_the_json_of_one_document_carries_its_review_result():
+    import json
+
+    doc = _doc(
+        num_sections=1,
+        review_status="complete",
+        review_result="rerouted",
+        review_reason="fraud_team",
+        review_target="Fraud team",
+    )
+    payload = json.loads(
+        display.format_status_json(
+            _status_data(total=1, completed=[doc]), _stats(total=1, completed=1)
+        )
+    )
+    assert (
+        payload["review_result"],
+        payload["review_reason"],
+        payload["review_target"],
+    ) == ("rerouted", "fraud_team", "Fraud team")
+    assert "review_note" not in payload
+
+
+@pytest.mark.unit
+def test_the_review_cell_names_the_latest_result():
+    assert (
+        display.review_cell(
+            {
+                "review_status": "complete",
+                "review_queue": "Fraud",
+                "review_result": "rerouted",
+            }
+        )
+        == "complete (Fraud) · rerouted"
+    )
+
+
+@pytest.mark.unit
 def test_the_final_summary_prints_no_routing_line_when_nothing_is_recorded(capsys):
     display.show_final_status_summary(
         _status_data(total=1, completed=[_doc()]), _stats(total=1, completed=1)

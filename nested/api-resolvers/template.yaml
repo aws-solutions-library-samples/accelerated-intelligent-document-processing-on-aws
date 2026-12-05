@@ -525,6 +525,9 @@ Resources:
           # delete its review/status.json.
           HITL_TABLE_NAME: !Ref HITLTableName
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # The withdrawal's document history entry is written to the tracking
+          # table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref AbortWorkflowResolverFunctionLogGroup
       Policies:
@@ -747,9 +750,17 @@ Resources:
       Description: Lightweight AppSync resolver for Chat-with-Document mutation
       MemorySize: 256
       Timeout: 30
+      # idp_common.chat_models: the modelId of a turn is checked against the
+      # chat models the configuration offers before the processor is invoked.
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+          # The configuration schema's chat models, and the document's profile
+          # and its configured chat model, decide which modelId a turn may name.
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          TRACKING_TABLE_NAME: !Ref TrackingTableName
           # Read only: where this resolver recorded owners before
           # ChatSessionOwnersTable existed.
           CHAT_DOCUMENT_SESSIONS_TABLE: !Ref ChatDocumentSessionsTable
@@ -763,6 +774,12 @@ Resources:
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ChatDocumentSessionsTable
+        # Read only: the Schema record and the document's profile (model check).
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
+        # Read only: the document's tracking row, for its profile name.
+        - DynamoDBReadPolicy:
+            TableName: !Ref TrackingTableName
         - DynamoDBCrudPolicy:
             TableName: !Ref ChatSessionOwnersTableName
         - DynamoDBReadPolicy:
@@ -1062,6 +1079,8 @@ Resources:
           METRIC_NAMESPACE: !Ref StackName
           HITL_TABLE_NAME: !Ref HITLTableName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Document history entries are written to the tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTableName
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -1097,9 +1116,13 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}/index/*"
             # The tracking row (document loader, review attributes on withdraw),
             # the queue configuration and the caller's allowedConfigVersions.
+            # PutItem writes the document history entries (SK hist#...) in the
+            # queue's own transaction; a DynamoDB policy cannot restrict a sort-key
+            # prefix, so it is table-wide.
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:Query
                 - dynamodb:UpdateItem
               Resource:
@@ -1148,6 +1171,13 @@ Resources:
               Action:
                 - s3:GetObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+            # A questionnaire result records the S3 version of the document the
+            # item showed (HeadObject, which needs GetObject; nothing narrower
+            # exists). Read only, and only when a result is submitted.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/*"
             - Effect: Allow
               Action:
                 - s3:PutObject
@@ -1294,6 +1324,8 @@ Resources:
           METRIC_NAMESPACE: !Ref StackName
           HITL_TABLE_NAME: !Ref HITLTableName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Document history entries are written to the tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTableName
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -1326,10 +1358,13 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}/index/*"
             # Tracking rows (the skip itself, Send to review) and the by-profile
-            # selection on the production document index.
+            # selection on the production document index. PutItem writes the
+            # document history entries (SK hist#...); a DynamoDB policy cannot
+            # restrict a sort-key prefix, so it is table-wide.
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
                 - dynamodb:BatchGetItem
                 - dynamodb:Query
@@ -1457,6 +1492,8 @@ Resources:
           METRIC_NAMESPACE: !Ref StackName
           HITL_TABLE_NAME: !Ref HITLTableName
           TRACKING_TABLE: !Ref TrackingTableName
+          # Document history entries are written to the tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTableName
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -1511,10 +1548,13 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}/index/*"
             # Tracking rows (the skip itself, Send to review) and the by-profile
-            # selection on the production document index.
+            # selection on the production document index. PutItem writes the
+            # document history entries (SK hist#...); a DynamoDB policy cannot
+            # restrict a sort-key prefix, so it is table-wide.
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
                 - dynamodb:BatchGetItem
                 - dynamodb:Query
@@ -2001,13 +2041,31 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           DELETE_DOCUMENT_FUNCTION_NAME: !Ref DeleteDocumentResolverFunction
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           BASELINE_BUCKET: !If
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
+      # The idp_common base layer, for the shared test-run scope check
+      # (idp_common.document_scope.assert_test_runs_in_scope).
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on every test run it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - S3CrudPolicy:
@@ -2067,10 +2125,28 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTableName
           ABORT_WORKFLOW_FUNCTION_NAME: !Ref AbortWorkflowResolverFunction
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueueUrl
+      # The idp_common base layer, for the shared test-run scope check
+      # (idp_common.document_scope.assert_test_runs_in_scope).
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref AbortTestRunsResolverFunctionLogGroup
       Policies:
+        # Read-only UsersTable + EmailIndex: the caller's allowedConfigVersions,
+        # which this function enforces on every test run it acts on. The lookup
+        # fails closed, so without this every scoped caller is refused.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         - Statement:
@@ -2807,9 +2883,18 @@ Resources:
           # the Configuration bucket (read-only grant below), so the decision agrees
           # with the queue processor's routing of the requeued run.
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          # Document history entries (page edits, regrouping, field edits) are
+          # written to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTableName
+          # saveDocumentSectionEdits writes the edited section to the evaluation
+          # baseline at the same key when the editor saves the baseline too.
+          EVALUATION_BASELINE_BUCKET: !Ref EvaluationBaselineBucketName
       LoggingConfig:
         LogGroup: !Ref ProcessChangesResolverFunctionLogGroup
       Policies:
+        # The tracking table, including the document history entries
+        # (SK hist#...); a DynamoDB policy cannot restrict a sort-key prefix, so
+        # PutItem is table-wide.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         # Review queues: read the document's review item (its state and holder),
@@ -2830,6 +2915,12 @@ Resources:
             BucketName: !Ref OutputBucketName
         - S3CrudPolicy:
             BucketName: !Ref WorkingBucketName
+        # saveDocumentSectionEdits reads and conditionally rewrites the baseline
+        # copy of the section it saves. The SAM template, as the Copy-to-Baseline
+        # resolver holds it, so a missing baseline object answers 404 (ListBucket)
+        # rather than 403 and is written with IfNoneMatch.
+        - S3CrudPolicy:
+            BucketName: !Ref EvaluationBaselineBucketName
         # Read-only, on the configuration table alone: processChanges reads the
         # document's profile (`use_bda`) and its linked BDA project to decide whether
         # a requeued run goes down the BDA branch. GetItem covers those reads and the
@@ -3108,9 +3199,15 @@ Resources:
           # a reviewer holding its claim (Inbox).
           HITL_TABLE_NAME: !Ref HITLTableName
           NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTableName
+          # The reprocessed and superseded document history entries are written
+          # to the tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTableName
       LoggingConfig:
         LogGroup: !Ref ReprocessDocumentResolverFunctionLogGroup
       Policies:
+        # The tracking table, including the document history entries
+        # (SK hist#...); a DynamoDB policy cannot restrict a sort-key prefix, so
+        # PutItem is table-wide.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
         # Review queues: withdraw (abort, reprocess) or purge (delete) the
@@ -3277,9 +3374,13 @@ Resources:
           # Attribute lookups (#1851): the stack's indexed attribute keys are one
           # item in the Configuration table (grant below, that item only).
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
-          # Seals and opens the attribute lookup's page tokens
-          # (idp_common.page_tokens), under the key granted below.
+          # Seals and opens the attribute lookup's and listDocumentHistory's page
+          # tokens (idp_common.page_tokens), under the key granted below.
           PAGE_TOKEN_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
+          # listDocumentHistory reads the document's history entries from the
+          # tracking table, then (legacy phase) the review queue's history items
+          # from HITLTable (read-only grant below). Empty on a headless stack.
+          HITL_TABLE_NAME: !Ref HITLTableName
       LoggingConfig:
         LogGroup: !Ref DocumentVersionsResolverFunctionLogGroup
       Policies:
@@ -3307,6 +3408,18 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTableName
+        # listDocumentHistory's legacy phase: the document's review item and its
+        # queue history items, read only.
+        - !If
+          - HasHITLTable
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
+          - !Ref AWS::NoValue
         # Read manifest-pinned output object versions; delete a version's
         # pinned S3 objects + manifest on deleteDocumentVersion.
         - Statement:
@@ -4016,6 +4129,14 @@ Resources:
             BucketName: !Ref ConfigurationBucketName
         - S3WritePolicy:
             BucketName: !Ref OutputBucketName
+        # List only, on the Output bucket: a new document's key is refused when the
+        # Output bucket already holds another document's outputs at that path
+        # (_assert_new_document_placement). No read of any object.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
         - S3WritePolicy:
             BucketName: !If
               - ShouldCreateEvaluationBaselineBucket
@@ -5174,7 +5295,8 @@ Outputs:
     Description: ARN of the Reprocess Document Resolver Lambda function
     Value: !GetAtt ReprocessDocumentResolverFunction.Arn
 
-  # Invoked directly by the SDK and the CLI for review queue administration.
+  # Invoked directly by the SDK and the CLI for review queue administration and
+  # result reads.
   ReviewQueuesResolverFunctionArn:
     Description: ARN of the Review Queues Resolver Lambda function
     Value: !GetAtt ReviewQueuesResolverFunction.Arn

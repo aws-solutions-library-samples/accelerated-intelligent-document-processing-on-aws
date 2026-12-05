@@ -7,6 +7,7 @@ import dataclasses
 import json
 import os
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -49,6 +50,10 @@ sys.modules["idp_common.models"] = mock_models_module
 sys.modules["idp_common.docs_service"] = MagicMock()
 sys.modules["idp_common.document_versions"] = MagicMock()
 sys.modules["idp_common.job_service"] = MagicMock()
+# The document history is stubbed: the tests below swap in a store that keys on
+# what the real one keys on, and the store itself is covered in
+# lib/idp_common_pkg/tests/unit/document_history/.
+sys.modules["idp_common.document_history"] = MagicMock()
 
 # `parse_job_document_id` is pure, so the real one is used: a stub would make the
 # "is this a /Jobs document" question answer whatever the test says, and getting
@@ -4271,3 +4276,93 @@ class TestReuploadPurgeAgainstS3:
             f"{nested}/pages/1/rawText.json",
             f"{nested}/summary/fulltext.txt",
         ]
+
+
+# --- Document history (IDP-0015) ----------------------------------------------
+
+
+class _HistoryStore:
+    """Records entries once per key, as the conditional Put does."""
+
+    def __init__(self):
+        self.entries = {}
+
+    def record(self, entry):
+        key = (entry.object_key, entry.now_ms, entry.source, entry.source_id)
+        self.entries.setdefault(key, entry)
+        return True
+
+
+class _Entry:
+    @staticmethod
+    def new(object_key, event, **fields):
+        return SimpleNamespace(object_key=object_key, event=event, **fields)
+
+
+@pytest.mark.unit
+class TestDocumentHistory:
+    def _upload(self, reupload, *, order=None, store=None, event=None):
+        import index
+
+        store = store if store is not None else _HistoryStore()
+        order = order if order is not None else []
+        document = MagicMock()
+        document.config_version = "v1"
+        document.id = document.input_key = "doc.pdf"
+        document.to_json.return_value = "{}"
+
+        def carry(*args):
+            order.append("carry")
+            return reupload
+
+        def create(*args, **kwargs):
+            order.append("create_document")
+            return "doc.pdf"
+
+        event = event or {
+            **make_event("doc.pdf"),
+            "time": "2026-07-23T00:00:01Z",
+        }
+        event["detail"]["object"]["version-id"] = "ver-2"
+        with (
+            patch.object(index, "sqs"),
+            patch.object(index, "document_service") as service,
+            patch.object(index, "s3") as s3_client,
+            patch.object(
+                index,
+                "delete_current_output_objects",
+                side_effect=lambda *a, **k: order.append("purge") or 0,
+            ),
+            patch.object(index, "carry_before_row_replaced", side_effect=carry) as c,
+            patch.object(index, "_history_store", return_value=store),
+            patch.object(index, "DocumentHistoryEntry", _Entry),
+            patch.object(index.Document, "from_s3_event", return_value=document),
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            service.create_document.side_effect = create
+            index.handler(event, None)
+        c.assert_called_once_with(s3_client, store, "doc.pdf")
+        return store, order
+
+    def test_survives_reupload(self):
+        store, order = self._upload(True)
+        # The row's history and the section results' edits are copied before the
+        # row is replaced and the old outputs purged.
+        assert order == ["carry", "purge", "create_document"]
+        (entry,) = store.entries.values()
+        assert entry.event == "reuploaded"
+        assert entry.source == "doc" and entry.source_id == "v:ver-2"
+
+    def test_reupload_recorded_once_on_redelivery(self):
+        store = _HistoryStore()
+        event = {**make_event("doc.pdf"), "time": "2026-07-23T00:00:01Z"}
+        self._upload(True, store=store, event=event)
+        self._upload(True, store=store, event=json.loads(json.dumps(event)))
+        (entry,) = store.entries.values()
+        # Stamped with the event's time, not the clock, so the key repeats.
+        assert entry.now_ms == 1784764801000
+
+    def test_first_upload_recorded(self):
+        store, _ = self._upload(False)
+        (entry,) = store.entries.values()
+        assert entry.event == "uploaded"

@@ -43,6 +43,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [download-results](#download-results)
   - [use-as-baseline](#use-as-baseline)
   - [list-versions](#list-versions)
+  - [document-history](#document-history)
   - [delete-documents](#delete-documents)
   - [generate-manifest](#generate-manifest)
   - [validate-manifest](#validate-manifest)
@@ -1621,7 +1622,14 @@ FINAL STATUS: COMPLETED | Duration: 125.4s | Exit Code: 0
 
 `review_queue`, `routed_by`, `routing_reason`, `policy_failures` and
 `policy_failure_count` are present only for a document that was placed in a review
-queue and has that value. `policy_failures` lists the first failed policy rules and
+queue and has that value. Once a review has ended, the status also shows the latest
+[review result](./review-queues.md#review-results): the review result, the review
+reason (with a reroute's target), the review note, who reviewed it and when, and the
+earlier reviews. The note and the earlier reviews come from the document's review
+status object, so they appear for a single document only. In `--format json` these
+are `review_result`, `review_reason`, `review_reason_label`, `review_target`,
+`review_note`, `reviewed_by`, `reviewed_at` and `review_results` (each earlier
+result carries its own `review_queue`). `policy_failures` lists the first failed policy rules and
 `policy_failure_count` counts all of them.
 
 **Scripting Examples:**
@@ -1813,6 +1821,52 @@ Output is a table of `Run ID`, `Completed`, `Config Profile`, `Pages`, and `File
 
 ---
 
+### `document-history`
+
+Print a document's [History](human-review.md#review-history), newest first, a page at
+a time: every upload, processing run, review event, review result and saved field
+edit the server recorded, then the history the document recorded before durable
+history existed, marked `(legacy)`. The entries, event codes and labels are the ones
+**Reports › History** shows in the web UI, read through the SDK's
+[`document.get_history()`](idp-sdk.md#documentget_history).
+
+It runs with your AWS credentials, which a Cognito user's configuration-profile scope
+does not limit. Entries can hold review notes and field values.
+
+**Usage:**
+```bash
+idp-cli document-history [OPTIONS]
+```
+
+**Options:**
+- `--stack-name` (required): CloudFormation stack name
+- `--document-id` (required): Document ID (its S3 input key)
+- `--kind`: `all` (default), `field_edits`, `review` (every review event) or
+  `review_results` (the events that ended a review)
+- `--limit`: Entries read per page (default 50, at most 200). A page can list fewer,
+  because the limit bounds the entries read before `--kind` is applied
+- `--next-token`: Continue from the token a previous page printed
+- `--all`: Read every page
+- `--json`: Print the result (`document_id`, `entries`, `next_token`) as JSON to
+  stdout
+- `--region`: AWS region (optional)
+
+Without `--json` the entries are printed as a table (**Time**, **Event**, **By**,
+**Details**, **Run or cycle**) on stderr, followed by `More entries: --next-token …`
+when there are more. With `--json`, stdout holds only the JSON, so it can be piped;
+everything else goes to stderr. An unknown kind, a bad token or a failed read prints
+the error and exits 1.
+
+**Examples:**
+```bash
+# The latest entries of a document
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf
+
+# Every review result, with its reason and review note, as JSON
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf \
+    --kind review_results --all --json
+```
+
 ### `delete-documents`
 
 Delete documents and all associated data from the IDP system.
@@ -1843,8 +1897,11 @@ idp-cli delete-documents [OPTIONS]
   versioned, so the uploaded file is not kept as a recoverable noncurrent version; a
   deleted upload cannot be restored from the bucket afterwards.
 - Processed outputs from output bucket, including every version (document version history)
-- DynamoDB tracking records
+- DynamoDB tracking records, including the document's run records and its
+  [History](human-review.md#review-history) entries
 - List entries in tracking table
+- The document's review queue items (the item, its drafts and its history), on a
+  stack with review queues
 
 The input purge needs `s3:ListBucketVersions` on the input bucket and
 `s3:DeleteObjectVersion` on its objects, in addition to the unversioned permissions. With
@@ -3312,8 +3369,9 @@ refused with the construct it stopped at; see
 
 ### `review-queues`
 
-Administer the production [review queues](./review-queues.md): `list`, `create`,
-`update` and `delete`. The commands invoke the stack's review queues resolver function
+Administer the production [review queues](./review-queues.md) (`list`, `create`,
+`update` and `delete`) and read their [questionnaire](./review-queues.md#questionnaires)
+results (`result`, `results` and `questionnaire`). The commands invoke the stack's review queues resolver function
 with the caller's credentials, which need `lambda:InvokeFunction` on it and
 `cloudformation:DescribeStackResources` and `cloudformation:DescribeStacks` on the
 stack.
@@ -3330,19 +3388,72 @@ idp-cli review-queues create --stack-name my-stack \
 # Replace a queue's definition from a file; options given with it override it
 idp-cli review-queues update --stack-name my-stack --file approvals.yaml --disabled
 
+# Give a queue a reroute reason, so a reviewer can hand a document to another team
+idp-cli review-queues update --stack-name my-stack --id approvals \
+    --rerouted-reason fraud_team "Reroute to Fraud team" "Fraud team"
+
 # Delete a queue; the documents in it move to the Default queue
 idp-cli review-queues delete --stack-name my-stack --id approvals --yes
+
+# Give a queue a questionnaire, keep the extracted data read-only, hide the pages
+idp-cli review-queues update --stack-name my-stack --file approvals.yaml \
+    --questionnaire-file approvals-questions.yaml \
+    --extracted-data view_only --document-pages not_shown
+
+# A document's review results (a JSON list, oldest first), one review's result,
+# and the questionnaire version a result answers
+idp-cli review-queues results --stack-name my-stack --object-key claims/acme-0042.pdf
+idp-cli review-queues result --stack-name my-stack \
+    --object-key claims/acme-0042.pdf --cycle-id 1762944128000a3f9c2e1
+idp-cli review-queues questionnaire --stack-name my-stack --queue approvals --version 3
 ```
 
 `create` and `update` take the definition from `--file` (YAML or JSON), from options
 (`--id`, `--name`, `--description`, `--priority`, `--time-limit-minutes`, `--annotator`,
-`--checklist-item`, `--reject-reason`, `--skip-reason`, `--enabled` / `--disabled`), or
-both. Only the id is required to create a queue. An update replaces the definition: a
-setting left out is reset to its default, except Enabled and the skip reasons.
+`--checklist-item`, `--reject-reason`, `--release-reason`, `--accepted-reason KEY LABEL`,
+`--rerouted-reason KEY LABEL TARGET`, `--no-accepted-reasons`, `--no-rerouted-reasons`,
+`--enabled` / `--disabled`), or both; the reason options repeat. Only the id is
+required to create a queue. An update replaces the definition: a setting left out is
+reset to its default, except Enabled, the reason lists, the questionnaire, and the
+extracted-data and document-pages settings, which keep their stored values.
+`--no-accepted-reasons` and `--no-rerouted-reasons` clear those lists. See
+[Creating a queue](./review-queues.md#creating-a-queue) for what each list does.
 `update --expected-version <n>` refuses the update if the queue has been written since
 it was at version `n` (the `version` that `review-queues list --json` shows), so two
 editors cannot overwrite each other unnoticed; without it the update replaces
 whatever is stored.
+
+Three options set a queue's questionnaire. `--questionnaire-file` takes a YAML or
+JSON file holding a mapping with a `questions` list, each question in the shape
+[Questionnaires](./review-queues.md#questionnaires) describes (a question with no
+`key` gets one from its label). A changed set of questions is saved as the next
+version, and the server refuses an invalid one with `BAD_QUESTIONNAIRE`, naming what
+is wrong. `--extracted-data` is `edit`, `view_only` or `hidden`, and
+`--document-pages` is `shown` or `not_shown`. A definition file may carry the same
+three settings (`questionnaire`, `extracted_data` or `extractedData`,
+`document_pages` or `documentPages`); an option overrides the file.
+
+```yaml
+# approvals-questions.yaml
+questions:
+  - label: Approve this name change?
+    type: yes_no
+    required: true
+  - label: Why not?
+    type: choice
+    choices:
+      - label: Name doesn't match the account
+      - label: Document unreadable
+    show_when: {question: approve_this_name_change, operator: is, values: [false]}
+```
+
+`result`, `results` and `questionnaire` print JSON to stdout and nothing else there:
+a result (or `null` when that review saved no result), a list of results, or a
+questionnaire version. A result is the JSON object
+[The result](./review-queues.md#questionnaires) shows. Its answers are what a person
+typed or chose, so treat them as data. The CLI reads results but cannot submit
+answers, complete or reject a review: people do that in the web UI or through the
+REST API.
 
 A profile's routing rules name a queue by its id, and a save is refused when a
 routing rule names a queue the stack does not have, so create the queue first.
@@ -3908,6 +4019,8 @@ UI has no control for it.
 Interactive Agent Companion Chat from the terminal. Provides access to the multi-agent orchestrator with the Analytics and Error Analyzer agents, and, when you enable them, the Code Intelligence Agent and any configured External MCP Agents. The Quick Start agent is not included.
 
 The chat command runs the same orchestrator as the Web UI's Agent Companion Chat, but locally in your terminal — with real-time streaming and multi-turn conversation support.
+
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
 
 Agents wrap their private reasoning in `<thinking>...</thinking>` and only the answer is printed. Because the response arrives as a stream of small pieces whose boundaries the service chooses, a reasoning block can be split across two of them; the terminal output is the same either way, and if a response ends mid-thought the incomplete reasoning is discarded rather than shown.
 

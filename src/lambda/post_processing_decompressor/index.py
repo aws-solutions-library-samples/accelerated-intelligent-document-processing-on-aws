@@ -1,12 +1,15 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-import boto3
 import json
-import os
 import logging
+import os
+import uuid
+from typing import Any, Dict
+
+import boto3
+
 from idp_common.models import POST_PROCESSING_SUPPRESSED_STATUSES, Document, Status
-from typing import Dict, Any
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -39,6 +42,42 @@ WORKING_BUCKET = os.environ['WORKING_BUCKET']
 MAX_ASYNC_PAYLOAD_BYTES = 1_000_000
 
 
+#: Results above this, as compact JSON, are written to the working bucket and the
+#: event carries ``reviewResultsUri`` instead of ``reviewResults``.
+REVIEW_RESULTS_INLINE_BYTES = 64 * 1024
+
+
+def _review_result_fields(document_data: Any) -> Dict[str, Any]:
+    """``reviewResults`` (or ``reviewResultsUri``) for a document that references
+    review results; nothing for any other document.
+
+    Answers are user input: they are passed on as data and never logged. A
+    result that cannot be read raises, so the invocation is retried rather than
+    sent without results it is owed.
+    """
+    refs = (document_data or {}).get('review_results') if isinstance(document_data, dict) else None
+    if not refs:
+        return {}
+    doc_key = document_data.get('input_key') or document_data.get('document_id')
+    table_name = os.environ.get('HITL_TABLE_NAME', '')
+    if not doc_key or not table_name:
+        raise RuntimeError('review results are referenced but cannot be read')
+    from idp_common.review_queues.results import resolve_results
+    from idp_common.review_queues.store import ReviewStore
+
+    store = ReviewStore(table_name)
+    results = resolve_results(refs, store.get_result, str(doc_key))
+    body = json.dumps(results, separators=(',', ':'), ensure_ascii=False)
+    if len(body.encode('utf-8')) <= REVIEW_RESULTS_INLINE_BYTES:
+        return {'reviewResults': results}
+    key = f"review_results/{uuid.uuid4().hex}.json"
+    boto3.client('s3').put_object(
+        Bucket=WORKING_BUCKET, Key=key, Body=body.encode('utf-8'),
+        ContentType='application/json',
+    )
+    return {'reviewResultsUri': f"s3://{WORKING_BUCKET}/{key}"}
+
+
 def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     """
     Decompresses documents from StepFunction input and output, then invokes custom post-processor lambda.
@@ -53,7 +92,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     Returns:
         Response from custom post-processor lambda invocation
     """
-    logger.info(f"Processing event for custom post-processor invocation")
+    logger.info("Processing event for custom post-processor invocation")
 
     try:
         input_decompressed = False
@@ -173,6 +212,12 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         else:
             logger.info("Output document is not compressed, passing through as-is")
         
+        # The results of the document's current review processing (#1980): the
+        # run carries references only, read here from the review table each time
+        # an event is built. Added before the size check, so the compressed
+        # fallback below carries them too. Absent for any other document.
+        event.update(_review_result_fields(document_data))
+
         # Invoke custom post-processor lambda with decompressed payload.
         #
         # An async (Event) invoke caps the payload at 256KB, and a decompressed

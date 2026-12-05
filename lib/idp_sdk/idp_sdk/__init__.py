@@ -91,6 +91,8 @@ from .models import (
     # Document models
     DocumentDeletionResult,
     DocumentDownloadResult,
+    DocumentHistoryItem,
+    DocumentHistoryResult,
     DocumentInfo,
     DocumentListResult,
     DocumentMetadata,
@@ -131,6 +133,8 @@ from .models import (
     ReviewPolicyFailure,
     ReviewQueueDefinition,
     ReviewQueuePage,
+    ReviewReasonEntry,
+    ReviewResultEntry,
     # Search models
     SearchCitation,
     SearchDocumentReference,
@@ -170,7 +174,7 @@ from .models import (
 
 __version__ = "0.6.17.dev1"
 
-from idp_common.review_queues.statuses import ReviewStatus  # noqa: E402
+from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
 __all__ = [
     # Client
@@ -227,11 +231,16 @@ __all__ = [
     "DocumentStatus",
     "ReviewInfo",
     "ReviewPolicyFailure",
+    "ReviewReasonEntry",
+    "ReviewResult",
+    "ReviewResultEntry",
     "ReviewStatus",
     "ReviewQueueDefinition",
     "ReviewQueuePage",
     "DocumentUploadResult",
     "DocumentDownloadResult",
+    "DocumentHistoryItem",
+    "DocumentHistoryResult",
     "DocumentRerunResult",
     "DocumentReprocessResult",
     "ReprocessOption",

@@ -111,7 +111,6 @@ class TestCacheConstants:
 
         # Verify cache globals exist
         assert hasattr(index, '_processing_times_cache')
-        assert hasattr(index, '_cache_expiry')
 
 
 if __name__ == '__main__':

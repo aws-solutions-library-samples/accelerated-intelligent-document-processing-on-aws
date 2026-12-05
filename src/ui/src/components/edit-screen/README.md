@@ -126,6 +126,53 @@ none: the server decides where the run starts, and
   `unavailableReason`) gives the bar its Policy Rule Validation Summary item, in the
   direct edit and the Production item; `EditScreen` opens it in `DocumentReportDialog`.
 
+## History and saving field edits
+
+- **History.** `EditReady.history` (`EditHistory`) says what Reports › History shows.
+  The direct edit and the Production item give `{ objectKey }`, and
+  `EditorHistoryModal` shows the document's History report
+  (`../document-history/DocumentHistoryReport.tsx`), read from the server with
+  `listDocumentHistory`: **Timeline**, **Field Edits** (every section) and **Review
+  Results**, each tab read a page at a time with Load more. The Document Details page
+  opens the same report from its Reports menu, for every role. The Test Studio item
+  gives the open label's field edits and review activity instead, and the dialog shows
+  **Field Edits** and **Review Activity** from them.
+- **The direct save.** A direct edit's Save goes through `document-edit-save.ts`. An
+  Admin or Author saves with `saveDocumentSectionEdits`, sending the edited section
+  and `baseHash`, the sha256 of the section result's text as it was loaded or last
+  saved. The server refuses a stale base (`STALE_EDIT`), a document in a review queue
+  (`QUEUE_MANAGED`) and a document still processing; it builds the section's
+  `_editHistory`, writes the baseline at the same key when it changed, records the
+  edit in the document's history, and returns the saved text and its hash for the
+  next save. A reviewer-only caller saves the prediction with `saveSectionReviewEdits`
+  and no baseline.
+- **Reload.** A Production item is read again every 60 seconds
+  (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
+  saved as the reviewer types.
+
+## Questionnaires and what a queue shows
+
+A Production item's queue can have a questionnaire and can show less than the editor
+(its `extractedData` and `documentPages` settings). The model takes all of it from
+`production-item-questionnaire.tsx` (`productionQuestionnaireView`): View only keeps the
+editor read-only with no Save and no regrouping, Hidden puts the document in the
+editor's place (`EditReady.content`), and Not shown leaves the work area to the panel.
+The panel, earlier results and a submitted item's result go in `EditReady.aside`, which
+`EditScreen` lays out beside the editor. The finishing button's label is
+`EditBar.primaryLabel` (Submit), and `EditProcess.precheck` holds it, naming the
+required questions unanswered, before anything is saved or asked. The answers live in
+`use-review-answers.ts`: cleared when a Show when hides their question, autosaved with
+`saveReviewAnswers` and the revision they were edited from, and flushed before Release,
+Reject and Submit. A flush that finds newer answers (`STALE_ANSWERS`) stops Submit and
+Reject, so nothing the person has not seen is sent, and a failed one stops Release. The
+panel is disabled while an action runs, and once the review has ended (`settled`)
+nothing more is saved. Answers and channel are sent only for an item with a
+questionnaire, and the queue dialog sends the questionnaire settings only when they
+changed, so an API from before questionnaires, which refuses arguments it does not know,
+keeps working. The panel, the editor of a queue's questions and
+the rules both apply (`visibleKeys`, `unansweredRequired`, `keyFromLabel`) are in
+`../questionnaire/`.
+
 ## The breadcrumbs
 
 `EditNavigation.trail` is the whole breadcrumb trail. Each mode builds it with

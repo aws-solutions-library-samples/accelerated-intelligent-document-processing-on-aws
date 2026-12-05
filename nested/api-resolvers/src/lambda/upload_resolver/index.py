@@ -11,7 +11,8 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from idp_common import s3_targets
+from idp_common import s3_targets, testrun_documents
+from idp_common.api_adapter import caller_error_text
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
@@ -39,6 +40,7 @@ from idp_common.document_attributes import (
     validate_attributes,
 )
 from idp_common.document_scope import ABSENT, is_absent, tracked_config_version
+from idp_common.document_versions import output_namespace_in_use
 from idp_common.review_queues.section_writes import (
     assert_section_result_writable,
     section_result_document,
@@ -247,6 +249,62 @@ def _assert_document_artifact_target(event, bucket_name, object_key):
             "configuration profile is outside the caller's scope"
         )
         raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+
+
+_PLACEMENT_REFUSAL = "Unauthorized: that location is reserved and cannot be written to."
+
+
+def _assert_new_document_placement(object_key):
+    """Refuse an Input-bucket upload whose key belongs to something else already.
+
+    Two cases, each a key whose meaning another record already fixes:
+
+    * **Under a test run's folder.** A Test Studio run's documents are
+      ``<test_run_id>/<file>``, copied there by the run itself. A document an upload
+      put there would be read as one of the run's, and replacing one of the run's
+      own inputs would reprocess it under the finished run. So no upload may target
+      a key whose first folder names a run with a ``testrun#<id>`` record, existing
+      document or not.
+    * **Inside another document's outputs.** A new document's outputs go to
+      ``<key>/...`` in the Output bucket; when that path already holds objects (for
+      example ``<parent>/sections`` while the parent's section results are there),
+      the two documents would share one namespace and nothing downstream can tell
+      their objects apart (see ``output_namespace_in_use``). A re-upload of an
+      existing document is unaffected: its key has a tracking row, and the objects
+      there are its own.
+
+    Fails closed: with no tracking table, a key with a folder is refused, because
+    whether it is under a run cannot be answered.
+    """
+    if testrun_documents.candidate_run_id(object_key) is not None:
+        if _tracking_table is None:
+            logger.warning(
+                "Rejecting an upload into a folder: TRACKING_TABLE is not configured, "
+                "so whether the folder is a test run's cannot be checked"
+            )
+            raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
+        if testrun_documents.is_test_run_document(
+            object_key, None, testrun_documents.RunRecordLookup(_tracking_table)
+        ):
+            logger.warning("Rejecting an upload into a test run's folder")
+            raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
+
+    if _tracking_table is not None and not is_absent(
+        tracked_config_version(_tracking_table, object_key)
+    ):
+        return
+    output_bucket = os.environ.get("OUTPUT_BUCKET")
+    if not output_bucket:
+        logger.warning(
+            "Rejecting an upload: OUTPUT_BUCKET is not configured, so whether the "
+            "key is inside another document's outputs cannot be checked"
+        )
+        raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
+    if output_namespace_in_use(s3_client, output_bucket, object_key):
+        logger.warning(
+            "Rejecting an upload whose key already holds another document's outputs"
+        )
+        raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
 
 
 def _emit(metric_name):
@@ -694,6 +752,13 @@ def _handle_upload_document(event):
             content_type = "application/octet-stream"
         if s3_targets.media_type(content_type) is None:
             raise ValueError("contentType is not a valid media type")
+        # What is stored is not necessarily what was asked for: a type a browser
+        # renders as an active document (HTML, XML, SVG, script) is stored as
+        # `application/octet-stream`, so the object cannot be served as one by any
+        # path, including one that does not go through the read resolver's own
+        # header overrides. The pipeline decides a document's type from its name
+        # and content, never from this header.
+        content_type = s3_targets.safe_content_type(content_type)
 
         # Optional caller-supplied document attributes (#1851). Validated before
         # anything else is decided, so an invalid set costs no lookups.
@@ -808,6 +873,9 @@ def _handle_upload_document(event):
         _assert_section_result_writable(bucket_name, object_key)
 
         if bucket_name == input_bucket:
+            # A new document may not land in a test run's folder or inside
+            # another document's outputs (see _assert_new_document_placement).
+            _assert_new_document_placement(object_key)
             resolve_destination(
                 event, object_key, version, revision, attributes=attributes
             )
@@ -916,8 +984,11 @@ def _handle_list_sample_documents(event):
     except PermissionError:
         raise
     except Exception as e:
-        logger.error(f"Error listing sample documents: {str(e)}")
-        return {"success": False, "samples": None, "error": str(e)}
+        return {
+            "success": False,
+            "samples": None,
+            "error": caller_error_text(e, operation="listSampleDocuments", event=event),
+        }
 
 
 def _handle_upload_sample_document(event):
@@ -1009,6 +1080,9 @@ def _handle_upload_sample_document(event):
             s3_targets.assert_write_target_allowed(
                 input_bucket, target_key, ALLOWED_BUCKETS, logger=logger
             )
+            # The same placement rule as uploadDocument; this path performs the
+            # write itself, so it is the only check between the request and S3.
+            _assert_new_document_placement(target_key)
             resolve_destination(
                 event,
                 target_key,
@@ -1034,5 +1108,10 @@ def _handle_upload_sample_document(event):
     except PermissionError:
         raise
     except Exception as e:
-        logger.error(f"Error uploading sample document: {str(e)}")
-        return {"success": False, "objectKeys": None, "error": str(e)}
+        return {
+            "success": False,
+            "objectKeys": None,
+            "error": caller_error_text(
+                e, operation="uploadSampleDocument", event=event
+            ),
+        }

@@ -359,12 +359,15 @@ class TestCompare:
         monkeypatch.setattr(
             mod,
             "_load_section_results",
-            lambda ok, run, rid: {
-                "Invoice": {
-                    "class": "Invoice",
-                    "result": results[rid]["inference_result"],
-                }
-            },
+            lambda ok, run, rid: (
+                {
+                    "Invoice": {
+                        "class": "Invoice",
+                        "result": results[rid]["inference_result"],
+                    }
+                },
+                [],
+            ),
         )
 
         out = mod.handler(
@@ -386,7 +389,10 @@ class TestCompare:
         monkeypatch.setattr(
             mod,
             "_load_section_results",
-            lambda ok, r, rid: {"Invoice": {"class": "Invoice", "result": {"a": 1}}},
+            lambda ok, r, rid: (
+                {"Invoice": {"class": "Invoice", "result": {"a": 1}}},
+                [],
+            ),
         )
         out = mod.handler(
             _event("compareDocumentVersions", objectKey="k", runIdA="r1", runIdB="r2"),
@@ -702,3 +708,252 @@ class TestAttributeLookup:
         assert out == {"keys": ["account_id"]}
         with pytest.raises(PermissionError):
             stack.handler(self._ev("listIndexedAttributeKeys", st.SCOPED_EMAIL), None)
+
+
+@pytest.mark.unit
+class TestDocumentHistory:
+    """listDocumentHistory (IDP-0015): the version fields' scope and Test Studio
+    rule, any group in scope, a sealed token bound to caller, document and kind."""
+
+    @pytest.fixture()
+    def stack(self, mod, monkeypatch):
+        from idp_common import page_tokens
+        from idp_common.document_history import DocumentHistoryEntry, to_item
+
+        monkeypatch.setenv("USERS_TABLE_NAME", st.USERS)
+        monkeypatch.setenv("TRACKING_TABLE", st.TRACKING)
+        monkeypatch.setenv("HITL_TABLE_NAME", "scope-hitl")
+        monkeypatch.delenv("TENANT_ISOLATION_MODE", raising=False)
+        with mock_aws():
+            ddb = boto3.resource("dynamodb", region_name="us-east-1")
+            _, tracking = st.make_tables(ddb)
+            hitl = ddb.create_table(
+                TableName="scope-hitl",
+                KeySchema=[
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": "PK", "AttributeType": "S"},
+                    {"AttributeName": "SK", "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            for key in (st.IN_SCOPE_KEY, st.OUT_OF_SCOPE_KEY):
+                for i, event in enumerate(("uploaded", "rejected", "field_edited")):
+                    tracking.put_item(
+                        Item=to_item(
+                            DocumentHistoryEntry.new(
+                                key,
+                                event,
+                                source="doc",
+                                source_id=f"s{i}",
+                                actor="rev@example.com",
+                                details={"note": "private note"},
+                                now_ms=1_000 + i,
+                            ),
+                            None,
+                        )
+                    )
+            hitl.put_item(
+                Item={
+                    "PK": f"DOC#{st.IN_SCOPE_KEY}",
+                    "SK": f"H#{'0' * 21}#{500:013d}#ab12",
+                    "At": "1970-01-01T00:00:00.500Z",
+                    "Event": "claimed",
+                    "Actor": "rev@example.com",
+                    "Details": {},
+                }
+            )
+            kms = boto3.client("kms", region_name="us-east-1")
+            monkeypatch.setenv(
+                "PAGE_TOKEN_KMS_KEY_ARN", kms.create_key()["KeyMetadata"]["Arn"]
+            )
+            page_tokens.clear_client_cache()
+            mod._dynamodb = ddb
+            mod._user_scope_cache.clear()
+            mod._history_clients.clear()
+            mod.s3_client = boto3.client("s3", region_name="us-east-1")
+            yield mod
+            mod._history_clients.clear()
+            page_tokens.clear_client_cache()
+
+    @staticmethod
+    def _ev(email, *groups, **args):
+        claims = st.claims(email, *groups)
+        claims["sub"] = f"sub-{email}"
+        return {
+            "info": {"fieldName": "listDocumentHistory"},
+            "arguments": args,
+            "identity": {"claims": claims},
+        }
+
+    def _read(self, stack, email, *groups, **args):
+        args.setdefault("objectKey", st.IN_SCOPE_KEY)
+        return stack.handler(self._ev(email, *groups, **args), None)
+
+    def test_history_scope_refused(self, stack):
+        with pytest.raises(PermissionError, match="^Unauthorized"):
+            self._read(stack, st.SCOPED_EMAIL, "Viewer", objectKey=st.OUT_OF_SCOPE_KEY)
+        # In scope, the same caller reads it.
+        out = self._read(stack, st.SCOPED_EMAIL, "Viewer")
+        assert [e["event"] for e in out["entries"]] == [
+            "field_edited",
+            "rejected",
+            "uploaded",
+            "claimed",
+        ]
+        assert out["entries"][-1]["legacy"] is True
+
+    def test_history_hidden_test_run_refused(self, stack):
+        key = "run-7/inv.pdf"
+        stack._dynamodb.Table(st.TRACKING).put_item(
+            Item={"PK": f"doc#{key}", "SK": "none", "TestSetId": "set-1"}
+        )
+        for group in ("Viewer", "Reviewer"):
+            with pytest.raises(PermissionError, match="^Unauthorized"):
+                self._read(stack, st.OPEN_EMAIL, group, objectKey=key)
+        assert self._read(stack, st.OPEN_EMAIL, "Author", objectKey=key) == {
+            "entries": [],
+            "nextToken": None,
+        }
+
+    @pytest.mark.parametrize(
+        "groups", [("Admin",), ("Author",), ("Viewer",), ("Reviewer",), ("Annotator",)]
+    )
+    def test_history_any_group_in_scope_reads_notes(self, stack, groups):
+        out = self._read(stack, st.OPEN_EMAIL, *groups, kind="REVIEW_RESULTS")
+        assert [e["event"] for e in out["entries"]] == ["rejected"]
+        assert json.loads(out["entries"][0]["details"]) == {"note": "private note"}
+        assert out["entries"][0]["actor"] == "rev@example.com"
+
+    def test_history_token_sealed_and_bound(self, stack):
+        first = self._read(stack, st.SCOPED_EMAIL, "Viewer", limit=1)
+        token = first["nextToken"]
+        assert token and token.startswith("pt1.") and "hist" not in token
+        seen = [e["id"] for e in first["entries"]]
+        while token:
+            page = self._read(
+                stack, st.SCOPED_EMAIL, "Viewer", limit=1, nextToken=token
+            )
+            seen += [e["id"] for e in page["entries"]]
+            token = page["nextToken"]
+        assert len(seen) == 4 and len(set(seen)) == 4
+        for other in (
+            {"email": st.OPEN_EMAIL},
+            {"kind": "FIELD_EDITS"},
+            {"objectKey": "up/other.pdf"},
+        ):
+            args = {"limit": 1, "nextToken": first["nextToken"]}
+            email = other.pop("email", st.SCOPED_EMAIL)
+            if "objectKey" in other:
+                email = "admin@example.com"
+            with pytest.raises(ValueError, match="^BAD_CURSOR"):
+                self._read(
+                    stack,
+                    email,
+                    "Admin" if email == "admin@example.com" else "Viewer",
+                    **args,
+                    **other,
+                )
+
+    def test_history_limit_and_kind_are_validated(self, stack):
+        assert (
+            len(self._read(stack, "admin@example.com", "Admin", limit=500)["entries"])
+            == 4
+        )
+        with pytest.raises(ValueError, match="^BAD_ARGUMENT"):
+            self._read(stack, "admin@example.com", "Admin", kind="EVERYTHING")
+
+    def test_history_without_a_hitl_table_skips_the_queue_history(
+        self, stack, monkeypatch
+    ):
+        monkeypatch.delenv("HITL_TABLE_NAME")
+        out = self._read(stack, "admin@example.com", "Admin")
+        assert "claimed" not in [e["event"] for e in out["entries"]]
+
+
+class TestAPastRunIsReadOnlyFromItsPinnedVersions:
+    """A past run's section result is the object version its manifest pins. A
+    section the manifest does not pin is reported unavailable for that run; the
+    current object at the key is never read in its place, because it holds
+    whatever was written last."""
+
+    RUN = {
+        "SK": "run#r",
+        "Sections": [
+            {
+                "Id": "1",
+                "Class": "Invoice",
+                "OutputJSONUri": "s3://out-bucket/k/sections/1/result.json",
+            }
+        ],
+    }
+
+    def _bucket(self):
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="out-bucket")
+        s3.put_bucket_versioning(
+            Bucket="out-bucket", VersioningConfiguration={"Status": "Enabled"}
+        )
+        first = s3.put_object(
+            Bucket="out-bucket",
+            Key="k/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "1"}}).encode(),
+        )["VersionId"]
+        s3.put_object(
+            Bucket="out-bucket",
+            Key="k/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "rewritten"}}).encode(),
+        )
+        return s3, first
+
+    def test_an_unpinned_section_is_unavailable_and_the_current_object_unread(
+        self, mod, monkeypatch
+    ):
+        with mock_aws():
+            s3, _first = self._bucket()
+            mod.s3_client = s3
+            monkeypatch.setattr(mod, "load_run_manifest", lambda *a, **k: {"files": []})
+            results, unavailable = mod._load_section_results("k", self.RUN, "r")
+        assert results == {}
+        assert unavailable == [{"id": "1", "class": "Invoice"}]
+
+    def test_a_pinned_section_reads_its_own_version(self, mod, monkeypatch):
+        with mock_aws():
+            s3, first = self._bucket()
+            mod.s3_client = s3
+            monkeypatch.setattr(
+                mod,
+                "load_run_manifest",
+                lambda *a, **k: {
+                    "files": [{"key": "k/sections/1/result.json", "version_id": first}]
+                },
+            )
+            results, unavailable = mod._load_section_results("k", self.RUN, "r")
+        assert results["1"]["result"] == {"total": "1"}
+        assert unavailable == []
+
+    def test_compare_leaves_out_a_section_either_run_cannot_account_for(
+        self, mod, monkeypatch
+    ):
+        mod.document_service = MagicMock()
+        mod.document_service.get_document_run.return_value = self.RUN
+        answers = {
+            "rA": ({"1": {"class": "Invoice", "result": {"total": "1"}}}, []),
+            "rB": ({}, [{"id": "1", "class": "Invoice"}]),
+        }
+        monkeypatch.setattr(
+            mod, "_load_section_results", lambda ok, run, rid: answers[rid]
+        )
+        out = json.loads(
+            mod.handler(
+                _event(
+                    "compareDocumentVersions", objectKey="k", runIdA="rA", runIdB="rB"
+                ),
+                None,
+            )
+        )
+        assert out["sections"] == []
+        assert out["identical"] is False
+        assert out["unavailableSections"]["b"] == [{"id": "1", "class": "Invoice"}]

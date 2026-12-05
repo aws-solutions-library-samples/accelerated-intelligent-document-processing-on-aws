@@ -21,6 +21,15 @@ table and apply the same configuration scope:
   (``idp_common.attribute_lookup.lookup_documents``)
 - ``listIndexedAttributeKeys`` — the attribute keys the stack indexes
 
+and the document's durable history (IDP-0015), under the same document scope and
+Test Studio rule as the version fields:
+
+- ``listDocumentHistory(objectKey, kind, limit, nextToken)`` — history entries,
+  newest first, then the pre-upgrade (legacy) history
+  (``idp_common.document_history.list_history``). ``HITL_TABLE_NAME`` names the
+  review queues' table the legacy phase reads; without it (a headless stack) that
+  part is skipped.
+
 A "version" is an immutable record of one successful processing run: the
 workflow tracker snapshots the S3 VersionId of every output object into a
 per-run manifest (``<key>/runs/<run_id>/manifest.json``) and writes a run item
@@ -32,12 +41,13 @@ bytes even after later runs overwrite the objects.
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 
 from idp_common import (
     attribute_lookup,
+    document_history,
     document_scope,
     page_tokens,
     testrun_documents,
@@ -212,22 +222,39 @@ def get_document_version(object_key: str, run_id: str) -> Optional[Dict[str, Any
 
 def _load_section_results(
     object_key: str, run: Dict[str, Any], run_id: str
-) -> Dict[str, Dict[str, Any]]:
+) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Load each section's extraction result for a run, pinned to the run's
     manifest VersionIds. Keyed by section id.
+
+    Returns ``(results, unavailable)``. A section whose result object the run's
+    manifest does not pin is UNAVAILABLE for that run and is never read: the
+    current object at that key is whatever was written last, by a later run or an
+    edit, so reading it would report another write as this run's output. An
+    unversioned bucket's ``"null"`` VersionId is a pin like any other.
     """
     manifest = load_run_manifest(s3_client, output_bucket, object_key, run_id)
     version_map = manifest_version_map(manifest) if manifest else {}
     results: Dict[str, Dict[str, Any]] = {}
+    unavailable: List[Dict[str, Any]] = []
     for section in run.get("Sections", []) or []:
         uri = section.get("OutputJSONUri") or ""
         if not uri.startswith("s3://"):
             continue
         bucket, _, key = uri[5:].partition("/")
-        get_kwargs: Dict[str, Any] = {"Bucket": bucket, "Key": key}
         version_id = version_map.get(key)
-        if version_id and version_id != "null":
+        if not version_id:
+            logger.warning(
+                f"Section {section.get('Id')} of run {run_id} has no pinned result "
+                f"version; reporting it unavailable rather than reading the current "
+                f"object"
+            )
+            unavailable.append(
+                {"id": str(section.get("Id")), "class": section.get("Class")}
+            )
+            continue
+        get_kwargs: Dict[str, Any] = {"Bucket": bucket, "Key": key}
+        if version_id != "null":
             get_kwargs["VersionId"] = version_id
         try:
             response = s3_client.get_object(**get_kwargs)
@@ -239,7 +266,7 @@ def _load_section_results(
             "class": section.get("Class"),
             "result": data.get("inference_result", data),
         }
-    return results
+    return results, unavailable
 
 
 def _diff_values(path: str, a: Any, b: Any, changes: List[Dict[str, Any]]) -> None:
@@ -283,8 +310,14 @@ def compare_document_versions(
         missing = run_id_a if not run_a else run_id_b
         raise ValueError(f"Version not found: {missing}")
 
-    results_a = _load_section_results(object_key, run_a, run_id_a)
-    results_b = _load_section_results(object_key, run_b, run_id_b)
+    results_a, unavailable_a = _load_section_results(object_key, run_a, run_id_a)
+    results_b, unavailable_b = _load_section_results(object_key, run_b, run_id_b)
+    # A section either run cannot account for is left out of the comparison, by its
+    # match key, instead of being reported "only in" the other run or diffed
+    # against bytes that are not that run's.
+    unavailable_keys = {
+        entry.get("class") or entry["id"] for entry in unavailable_a + unavailable_b
+    }
 
     def by_match_key(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         keyed = {}
@@ -301,6 +334,10 @@ def compare_document_versions(
 
     sections = []
     for match_key in sorted(set(keyed_a) | set(keyed_b)):
+        if match_key in unavailable_keys or match_key.split("#", 1)[0] in (
+            unavailable_keys
+        ):
+            continue
         entry_a = keyed_a.get(match_key)
         entry_b = keyed_b.get(match_key)
         if entry_a and not entry_b:
@@ -330,8 +367,11 @@ def compare_document_versions(
         "configVersionB": run_b.get("ConfigVersion"),
         "completionTimeA": run_a.get("CompletionTime"),
         "completionTimeB": run_b.get("CompletionTime"),
-        "identical": all(s["status"] == "identical" for s in sections),
+        "identical": not unavailable_keys
+        and all(s["status"] == "identical" for s in sections),
         "sections": sections,
+        # Sections left out because a run's manifest does not pin their result.
+        "unavailableSections": {"a": unavailable_a, "b": unavailable_b},
     }
 
 
@@ -469,6 +509,66 @@ def _lookup_documents_by_attribute(event, args: Dict[str, Any]) -> Dict[str, Any
     return {"documents": page.documents, "nextToken": next_token}
 
 
+_HISTORY_PAGING_OPERATION = "listDocumentHistory"
+# Per-container DynamoDB wrappers of the history read, by table name.
+_history_clients: Dict[str, Any] = {}
+
+
+def _history_client(table_name: str):
+    client = _history_clients.get(table_name)
+    if client is None:
+        from idp_common.dynamodb.client import DynamoDBClient
+
+        client = DynamoDBClient(table_name=table_name)
+        _history_clients[table_name] = client
+    return client
+
+
+def list_document_history(event, object_key: str, args: Dict[str, Any]):
+    """One page of the document's history. The caller's scope was checked first.
+
+    Every group in scope reads every entry, review notes included. The token is
+    sealed and bound to the caller, the document and the kind.
+    """
+    kind = document_history.HistoryKind.parse(args.get("kind"))
+    principal = page_tokens.principal_from_claims(document_scope.caller_claims(event))
+    listing = {"objectKey": object_key, "kind": kind.value}
+    position = None
+    if args.get("nextToken"):
+        try:
+            position = page_tokens.unseal(
+                args["nextToken"],
+                operation=_HISTORY_PAGING_OPERATION,
+                principal=principal,
+                listing=listing,
+            )
+        except page_tokens.PageTokenRefused:
+            raise ValueError("BAD_CURSOR: nextToken is not valid") from None
+    hitl_table = os.environ.get("HITL_TABLE_NAME")
+    read = document_history.list_history(
+        _history_client(os.environ["TRACKING_TABLE"]),
+        object_key,
+        kind,
+        # Default 50, at most 200 (``reader.clamp_limit``).
+        args.get("limit"),
+        position,
+        hitl=_history_client(hitl_table) if hitl_table else None,
+        s3=s3_client,
+    )
+    next_token = None
+    if read.next_position is not None:
+        next_token = page_tokens.seal(
+            read.next_position,
+            operation=_HISTORY_PAGING_OPERATION,
+            principal=principal,
+            listing=listing,
+        )
+    return {
+        "entries": [entry.to_api() for entry in read.entries],
+        "nextToken": next_token,
+    }
+
+
 def handler(event, context):
     logger.info(
         "Document versions resolver invoked: %s",
@@ -507,6 +607,8 @@ def handler(event, context):
         tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
     )
 
+    if field == "listDocumentHistory":
+        return list_document_history(event, object_key, args)
     if field == "listDocumentVersions":
         return list_document_versions(object_key)
     if field == "getDocumentVersion":

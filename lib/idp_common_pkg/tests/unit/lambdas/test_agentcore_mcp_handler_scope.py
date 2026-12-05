@@ -580,7 +580,14 @@ def test_reprocess_reports_a_request_the_resolver_refuses_or_fails_on(
         step="extraction", document_ids="a.pdf", caller=AUTHOR
     )
 
-    assert out == {"success": False, "error": error[1], "step": "extraction"}
+    assert set(out) == {"success", "error", "step"}
+    assert out["success"] is False and out["step"] == "extraction"
+    if error[0] == "PermissionError":
+        # A refusal keeps the resolver's message.
+        assert out["error"] == error[1]
+    else:
+        # A failure is answered with a request id, not the function's own text.
+        assert error[1] not in out["error"] and "Request ID:" in out["error"]
 
 
 def test_reprocess_sends_many_documents_in_bounded_requests_each_for_the_caller(
@@ -839,6 +846,74 @@ def test_status_without_documents_in_review_carries_no_review_message(sdk, looku
     assert "message" not in out
 
 
+def test_detailed_status_carries_the_latest_review_result_without_a_note(
+    sdk, lookup, monkeypatch
+):
+    """A listing names how each document's latest review ended (result, reason,
+    target) and never its note: notes may hold personal data (D24)."""
+    from idp_sdk.models import ReviewInfo
+
+    def get_status(batch_id):
+        def one(document_id, review):
+            return SimpleNamespace(
+                document_id=document_id,
+                status=SimpleNamespace(value="COMPLETED"),
+                duration_seconds=1,
+                review_status=review.status if review else None,
+                review=review,
+                bucket=SimpleNamespace(value="completed"),
+            )
+
+        docs = [
+            one(
+                "a.pdf",
+                ReviewInfo(
+                    status="complete",
+                    review_result="rerouted",
+                    review_reason="fraud_team",
+                    review_reason_label="Reroute to Fraud team",
+                    review_target="Fraud team",
+                    review_note="Signature looks altered",
+                ),
+            ),
+            one("b.pdf", None),
+        ]
+        return SimpleNamespace(
+            documents=docs,
+            total=2,
+            completed=2,
+            in_progress=0,
+            failed=0,
+            queued=0,
+            awaiting_review=0,
+            all_complete=True,
+        )
+
+    monkeypatch.setattr(sdk, "get_status", get_status)
+    tool = tool_module("batch_status").BatchStatusTool()
+
+    out = tool.execute(batch_id="x", options={"detailed": True}, caller=caller())
+
+    reviewed, unreviewed = out["documents"]
+    assert {
+        key: reviewed[key]
+        for key in (
+            "review_result",
+            "review_reason",
+            "review_reason_label",
+            "review_target",
+        )
+    } == {
+        "review_result": "rerouted",
+        "review_reason": "fraud_team",
+        "review_reason_label": "Reroute to Fraud team",
+        "review_target": "Fraud team",
+    }
+    assert unreviewed["review_result"] is None
+    assert "Signature looks altered" not in json.dumps(out)
+    assert not any("note" in key for doc in out["documents"] for key in doc)
+
+
 # --- the lookup_documents tool (#1851) ------------------------------------------
 
 
@@ -968,3 +1043,48 @@ def test_lookup_documents_is_admitted_for_the_document_list_groups_only():
     assert set(policy.roles) == {"Admin", "Author", "Viewer"}
     assert policy.write is False
     assert ma.DOCUMENT_DERIVED_FIELDS["lookup_documents"] == ("documents",)
+
+
+def test_search_runs_the_analytics_agent_as_the_verified_caller(monkeypatch):
+    """The search tool records the interceptor's caller for the agent run, so the
+    Athena tool limits its queries to that caller (caller_context).
+
+    The handler refuses ``search`` to a scoped caller before the tool runs
+    (``unscoped_only``; ``test_mcp_access``), so in production the limit that
+    applies here is the Test Studio one. The scoped call below checks that a
+    resolved scope reaches the agent unchanged if that policy is relaxed.
+    """
+    from idp_common.agents.analytics import agent as analytics_agent
+    from idp_common.agents.analytics import config as analytics_config
+    from idp_common.agents.common import caller_context
+
+    seen = {}
+
+    def fake_agent(_query):
+        seen["limits"] = caller_context.reporting_limits()
+        seen["claims"] = dict(caller_context.current_claims())
+        return "answer"
+
+    monkeypatch.setattr(
+        analytics_agent, "create_analytics_agent", lambda **_k: fake_agent
+    )
+    monkeypatch.setattr(analytics_config, "get_analytics_config", lambda: {})
+    monkeypatch.setattr(
+        tool_module("search").boto3, "Session", lambda *a, **k: MagicMock()
+    )
+    search = tool_module("search").SearchTool()
+
+    result = search.execute(query="how many documents?", caller=caller(("Viewer",)))
+
+    assert result["success"] is True
+    assert seen["limits"].hide_test_runs is True
+    assert seen["limits"].config_scope is None
+    assert seen["claims"]["cognito:groups"] == ["Viewer"]
+
+    search.execute(query="q", caller=caller(("Author",), scope=["lending"]))
+    assert seen["limits"].config_scope == ["lending"]
+    assert seen["limits"].hide_test_runs is False
+
+    # Nothing outlives the call.
+    with pytest.raises(PermissionError):
+        caller_context.current_claims()

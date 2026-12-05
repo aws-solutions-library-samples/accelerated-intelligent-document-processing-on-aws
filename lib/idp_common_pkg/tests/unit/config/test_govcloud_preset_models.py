@@ -58,9 +58,8 @@ _PRICING_PATH = _CONFIG_LIBRARY / "pricing.yaml"
 #: (key ``...test_govcloud_preset_models.py::GOVCLOUD_ALLOWED_MODELS``).
 GOVCLOUD_ALLOWED_MODELS = frozenset(
     {
-        "amazon.nova-pro-v1:0",
-        "amazon.nova-lite-v1:0",
-        "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "us-gov.anthropic.claude-sonnet-5-5",
+        "us-gov.anthropic.claude-haiku-5-5",
     }
 )
 
