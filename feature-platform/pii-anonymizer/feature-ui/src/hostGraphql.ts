@@ -85,6 +85,7 @@ const UPDATE_CONFIGURATION = /* GraphQL */ `
     ) {
       success
       message
+      warnings
       error { message }
     }
   }
@@ -206,25 +207,33 @@ export async function getConfig(versionName: string): Promise<Record<string, unk
 /**
  * Create (or overwrite) a configuration profile with the given full config object.
  * Sets saveAsVersion:true so the host writes it as a NEW non-active version.
+ *
+ * Returns the host's warnings: what the saved configuration will not do although
+ * the save was accepted (empty when there are none).
  */
 export async function saveConfigVersion(
   versionName: string,
   config: Record<string, unknown>,
   description: string,
-): Promise<void> {
+): Promise<string[]> {
   const customConfig = JSON.stringify({ ...config, saveAsVersion: true });
   const result = await getClient().graphql({
     query: UPDATE_CONFIGURATION,
     variables: { versionName, customConfig, description },
   });
   const data = unwrap<{
-    updateConfiguration?: { success: boolean; error?: { message?: string } };
+    updateConfiguration?: {
+      success: boolean;
+      warnings?: string[] | null;
+      error?: { message?: string };
+    };
   }>(result);
   if (!data.updateConfiguration?.success) {
     throw new Error(
       data.updateConfiguration?.error?.message || `Could not save ${versionName}`,
     );
   }
+  return data.updateConfiguration.warnings ?? [];
 }
 
 export async function activateVersion(versionName: string): Promise<void> {
