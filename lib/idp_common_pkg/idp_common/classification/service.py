@@ -5858,8 +5858,16 @@ class ClassificationService:
         it now holds for an unwindowed one too. A model can return segments that
         share pages — a 1-5 segment followed by 2-2, 3-3, … — and each one used
         to become a section, so a page was extracted once per section it landed
-        in. One rule for both paths: a page belongs to exactly one segment, and
-        which one does not depend on whether the packet happened to be windowed.
+        in. One rule for both paths: a page belongs to exactly one segment.
+
+        **Except that a segment nested inside another of the same call keeps
+        the pages they share.** A reply can list a wide segment and, after it, the documents
+        inside it (1-6 then 2-6, 3-6, ...; or 1-9 then 2-2, 3-3, ...). Walked in
+        reply order the wide segment took every page, the nested ones kept none,
+        and the boundaries they reported were dropped, so the documents became
+        one section, while the same segments listed the other way round were
+        split. See :meth:`_page_owners`, which decides each page on its own.
+        Across windows the earlier window still wins.
         """
         if len(window_segments) == 1:
             overlapping = self._pages_claimed_twice(window_segments[0])
@@ -5880,7 +5888,8 @@ class ClassificationService:
                 )
             logger.warning(
                 "The model returned overlapping segments: %d page(s) appear in "
-                "more than one segment (%s). Each page is kept in the first "
+                "more than one segment (%s). A segment lying wholly inside another "
+                "keeps its pages; otherwise each page is kept in the first "
                 "segment that reported it.",
                 len(overlapping),
                 overlapping[:20],
@@ -5890,19 +5899,23 @@ class ClassificationService:
         claimed_by: Dict[str, int] = {}
         source: Dict[str, Segment] = {}
         for window_index, segments in enumerate(window_segments):
-            for segment in segments:
+            owners = self._page_owners(segments)
+            for segment_index, segment in enumerate(segments):
                 # Whether the next page this segment keeps opens a document.
                 # True for its first page, as always. After a page lost to an
                 # EARLIER WINDOW it is False: that is the leading overlap, and
                 # the pages after it continue the document the earlier window
-                # already opened. After a page lost to an earlier segment of the
+                # already opened. After a page lost to another segment of the
                 # SAME call it is True again: the model reported a boundary
                 # here, and dropping it would fold two documents of one class
                 # into one section without any signal.
                 opens_document = True
                 for page_id in segment.page_ids:
-                    if page_id in verdicts:
-                        opens_document = claimed_by[page_id] == window_index
+                    if page_id in verdicts and claimed_by[page_id] != window_index:
+                        opens_document = False
+                        continue
+                    if page_id in verdicts or owners[page_id] != segment_index:
+                        opens_document = True
                         continue
                     claimed_by[page_id] = window_index
                     source[page_id] = segment
@@ -5974,6 +5987,39 @@ class ClassificationService:
         cap = max(1, (mid - 1) // 2) if mid >= 2 else 0
         overlap = max(0, min(packet_cfg.overlap_pages, cap))
         return window_page_ids[:mid], window_page_ids[mid - overlap :]
+
+    @staticmethod
+    def _page_owners(segments: List[Segment]) -> Dict[str, int]:
+        """Which of one call's segments keeps each page, by index into ``segments``.
+
+        Among the segments covering a page, one that strictly encloses another
+        of them is set aside: the segment inside it is the finer verdict about
+        that page. Of those left, the one reported first keeps the page. So a
+        reply listing a whole-packet segment with the documents inside it keeps
+        those documents wherever it listed them, and two segments that only
+        share some pages, or cover the same pages, still give a shared page to
+        the one reported first, unless that one also encloses another segment
+        covering the page.
+
+        Decided per page because no order of whole segments satisfies both rules
+        at once: in 1-5, 5-7, 4-5 the third must claim before the first, the
+        first was reported before the second, and the second before the third.
+        """
+        page_sets = [frozenset(segment.page_ids) for segment in segments]
+        covering: Dict[str, List[int]] = {}
+        for index, segment in enumerate(segments):
+            for page_id in segment.page_ids:
+                indices = covering.setdefault(page_id, [])
+                if not indices or indices[-1] != index:
+                    indices.append(index)
+        owners: Dict[str, int] = {}
+        for page_id, indices in covering.items():
+            owners[page_id] = next(
+                index
+                for index in indices
+                if not any(page_sets[other] < page_sets[index] for other in indices)
+            )
+        return owners
 
     @staticmethod
     def _pages_claimed_twice(segments: List[Segment]) -> List[str]:
