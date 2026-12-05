@@ -1251,6 +1251,19 @@ Parameters:
       string preserves the standard /documents landing. Surfaced to the
       UI via the SSM Settings parameter — no UI rebuild required to change.
 
+  LandingFeatureGroups:
+    Type: String
+    Default: ''
+    Description: >-
+      (Optional) Comma-separated Cognito group names whose members use the
+      DefaultFeatureId feature as their home. A user all of whose groups are
+      listed here, and who is not an Admin, sees a reduced side navigation:
+      the default feature's own entries first, then a collapsed "Document
+      processing" group holding the usual items. Navigation only — it changes
+      no route or API permission. Has no effect while DefaultFeatureId is
+      empty. Surfaced to the UI via the SSM Settings parameter — no UI
+      rebuild required to change.
+
   ConsoleTitle:
     Type: String
     Default: ''
@@ -1766,6 +1779,7 @@ Metadata:
           - FeaturePlatformSubscriptionMode
           - FeaturePlatformDefaultCustomerIdentifier
           - DefaultFeatureId
+          - LandingFeatureGroups
           - ConsoleTitle
       - Label:
           default: "General Configuration"
@@ -1794,6 +1808,8 @@ Metadata:
         default: "Marketplace Customer Identifier (optional)"
       DefaultFeatureId:
         default: "Default Feature Landing Page (optional)"
+      LandingFeatureGroups:
+        default: "Landing Feature Groups (optional)"
       ConsoleTitle:
         default: "Console Title (optional)"
       AdminEmail:
@@ -8997,6 +9013,10 @@ Resources:
         # Vertical-product packs: redirects post-login navigation to
         # /features/<id> instead of /documents when set. Read by AuthRoutes.
         DefaultFeatureId: !Ref DefaultFeatureId
+        # Cognito groups whose members get the reduced landing navigation
+        # (navigation only; routes and API authorization are unchanged).
+        # Read by the side navigation.
+        LandingFeatureGroups: !Ref LandingFeatureGroups
         # Vertical-product packs: customise the top-navigation banner.
         # Read by GenAIIDPTopNavigation; defaults to "IDP Accelerator Console".
         ConsoleTitle: !Ref ConsoleTitle
