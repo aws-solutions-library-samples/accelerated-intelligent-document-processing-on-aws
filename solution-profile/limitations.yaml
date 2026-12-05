@@ -234,6 +234,55 @@ limitations:
       - capability:fine-tuning
 
   # ------------------------------------------------------- regions, partitions
+  - id: log-groups-without-retention
+    title: Some log groups keep their logs indefinitely
+    description: >-
+      Declared log groups take LogRetentionDays, but eleven Lambdas that run only as
+      CloudFormation custom resources keep Lambda's automatically created
+      /aws/lambda/<function name> group, which has no retention: three in the main stack
+      (InitializeConcurrencyTableLambda, DashboardMergerFunction,
+      TestSetBucketNotificationFunction), five in the knowledge-base stack when it is
+      created (GetAdjustedStackNameFunction, GetSeedUrlsFunction,
+      S3VectorManagerFunction, CreateOSSIndexLambdaFunction, StartIngestionJobFunction,
+      of which the two vector-store functions are alternatives), and three in the
+      feature-platform stack (RegisterFeatureFunction, RegisterFeatureHooksFunction,
+      ApplyFeatureConfigPresetFunction). The reporting crawler also writes to the shared,
+      service-created /aws-glue/crawlers group. Each group appears once its function
+      first runs. To bound them, list the stack's groups with aws logs
+      describe-log-groups --log-group-name-prefix /aws/lambda/<StackName>- and run aws
+      logs put-retention-policy on each, and on /aws-glue/crawlers, after every stack
+      create or update that adds one.
+    evidence:
+      - scripts/tests/test_lambda_log_groups.py
+      - template.yaml
+      - nested/bedrockkb/template.yaml
+      - feature-platform/main-stack-extensions/template.yaml
+    impact: low
+    detect_with: [question:retention]
+    mitigations:
+      - none
+
+  - id: cli-monitor-no-deadline
+    title: idp-cli process --monitor has no deadline and exits 0 whatever the documents did
+    description: >-
+      The monitor loop runs until every document settles (completed, failed or awaiting
+      review) and has no timeout, so a document stuck in progress blocks it until it is
+      interrupted, and process and run-inference exit 0 even when documents failed. Take
+      the verdict from idp-cli status instead: idp-cli status --stack-name <stack>
+      --batch-id <id> --format json reports exit_code 0 when every document completed, 1
+      when one failed and 2 while any is still processing or awaiting review, and
+      status --wait polls until the batch settles; wrap either in a timeout for a
+      deadline. Early NOT_FOUND results right after upload are treated as queued for 60
+      seconds, and documents held for review count as settled, from v0.6.16.
+    evidence:
+      - docs/idp-cli.md#status
+      - lib/idp_sdk/idp_sdk/_core/progress_monitor.py
+      - lib/idp_cli_pkg/idp_cli/cli.py
+      - CHANGELOG.md
+    impact: low
+    mitigations:
+      - capability:idp-cli
+
   - id: deployment-regions
     title: Published templates exist for four commercial Regions
     description: >-

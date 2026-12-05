@@ -39,6 +39,7 @@ FILES: dict[str, tuple[str, str | None, str | None]] = {
     "sizing": ("sizingFile", None, None),
     "deployment": ("deploymentFile", "options", "deployment"),
     "delivery": ("deliveryFile", None, None),
+    "evaluation": ("evaluationFile", "metrics", "metric"),
     "changes": ("changesFile", None, None),
 }
 
@@ -52,7 +53,7 @@ _StringDateLoader.yaml_implicit_resolvers = {
     for key, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
 
-REF = re.compile(r"^(capability|extension|limitation|question|deployment|prerequisite|delivery):(.+)$")
+REF = re.compile(r"^(capability|extension|limitation|question|deployment|prerequisite|delivery|metric|decision):(.+)$")
 
 
 def load_yaml(path: Path, problems: list[str]) -> Any:
@@ -119,7 +120,17 @@ def main(argv: list[str]) -> int:
 
     ids: dict[str, set[str]] = {
         kind: set()
-        for kind in ("capability", "extension", "limitation", "question", "deployment", "prerequisite", "delivery")
+        for kind in (
+            "capability",
+            "extension",
+            "limitation",
+            "question",
+            "deployment",
+            "prerequisite",
+            "delivery",
+            "metric",
+            "decision",
+        )
     }
     docs: dict[str, Any] = {}
     for key, (defname, list_key, kind) in FILES.items():
@@ -135,8 +146,35 @@ def main(argv: list[str]) -> int:
             collect_ids(data.get(list_key) or [], kind, name, ids, problems)
         if key == "deployment" and isinstance(data, dict):
             collect_ids(data.get("prerequisites") or [], "prerequisite", name, ids, problems)
+            services: set[str] = set()
+            for service in data.get("aws_services") or []:
+                if isinstance(service, dict) and "id" in service:
+                    if service["id"] in services:
+                        problems.append(f"{name}: duplicate aws_services id {service['id']}")
+                    services.add(service["id"])
+            commands: set[str] = set()
+            for listed in ("live_commands", "offline_commands"):
+                for command in data.get(listed) or []:
+                    if not isinstance(command, dict) or "id" not in command:
+                        continue
+                    if command["id"] in commands:
+                        problems.append(f"{name}: duplicate command id {command['id']}")
+                    commands.add(command["id"])
+                    try:
+                        re.compile(str(command.get("pattern", "")))
+                    except re.error as exc:
+                        problems.append(f"{name}: {listed}: {command['id']}: pattern does not compile: {exc}")
         if key == "delivery" and isinstance(data, dict):
             collect_ids((data.get("day_one") or []) + (data.get("typical_work") or []), "delivery", name, ids, problems)
+            collect_ids(data.get("decisions") or [], "decision", name, ids, problems)
+            for decision in data.get("decisions") or []:
+                if not isinstance(decision, dict):
+                    continue
+                options = [o.get("id") for o in decision.get("options") or [] if isinstance(o, dict)]
+                if len(options) != len(set(options)):
+                    problems.append(f"{name}: {decision.get('id')}: duplicate option id")
+                if "default" in decision and decision["default"] not in options:
+                    problems.append(f"{name}: {decision.get('id')}: default is not one of its options: {decision['default']}")
 
     for name, data in docs.items():
         for key, value in walk(data):
@@ -154,6 +192,8 @@ def main(argv: list[str]) -> int:
                     "affects",
                     "applies_to",
                     "question",
+                    "needed_by",
+                    "measured_by",
                 }:
                     if match.group(2) not in ids[match.group(1)]:
                         problems.append(f"{name}: unresolved reference {item}")
