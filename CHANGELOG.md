@@ -85,6 +85,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **parse5 is 8.1.1 in the Web UI and the docs site**, which fixes an uncaught exception in its preprocessor (GHSA-wp8c-jm64-5g84). It arrives through newer `hast-util-raw` and `hast-util-from-html` releases, with no override.
+
 - **The Web UI uses axios 1.21.1**, which fixes a prototype-pollution gadget in its fetch adapter (GHSA-32c9-gh73-v4mq). ([#2398](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2398))
 
 - **Control-plane Athena cost now includes Athena's 10 MB-per-query minimum.** `est_athena_cost` in `control_plane_hourly` was priced on bytes scanned alone, which understates by the ratio of the floor to the real scan — largest where the queries are small and frequent, which is the usual shape here. On a live stack, 264 queries scanning 4.79 MiB over 24 h priced at $0.0000251 against a true $0.0138, over 500x under. Cost is now `max(bytes_scanned, 10 MiB × query_count)`, and the new `athena_queries` column records the divisor so the figure can be checked from the row; `athena_bytes_sum` still reports the bytes actually scanned. Hours already written keep their earlier price, as rollup partitions are immutable. See [Cost observability](docs/reporting-sql-layer.md#10-cost-observability--data-plane-vs-control-plane).
