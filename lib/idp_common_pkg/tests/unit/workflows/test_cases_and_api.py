@@ -3,8 +3,8 @@
 
 """The case store, replay, the definition store and the Workflow API's authorization."""
 
-import json
 from decimal import Decimal
+from typing import Any
 
 import boto3
 import pytest
@@ -32,7 +32,7 @@ DESIGNER = wf.Principal(
 
 
 def _table(resource, name, gsi=False):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         TableName=name,
         KeySchema=[
             {"AttributeName": "PK", "KeyType": "HASH"},
@@ -48,6 +48,7 @@ def _table(resource, name, gsi=False):
         kwargs["AttributeDefinitions"] += [
             {"AttributeName": "wfIndexPk", "AttributeType": "S"},
             {"AttributeName": "wfIndexSk", "AttributeType": "S"},
+            {"AttributeName": "allIndexPk", "AttributeType": "S"},
         ]
         kwargs["GlobalSecondaryIndexes"] = [
             {
@@ -57,7 +58,15 @@ def _table(resource, name, gsi=False):
                     {"AttributeName": "wfIndexSk", "KeyType": "RANGE"},
                 ],
                 "Projection": {"ProjectionType": "KEYS_ONLY"},
-            }
+            },
+            {
+                "IndexName": "AllCases",
+                "KeySchema": [
+                    {"AttributeName": "allIndexPk", "KeyType": "HASH"},
+                    {"AttributeName": "wfIndexSk", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "KEYS_ONLY"},
+            },
         ]
     return resource.create_table(**kwargs)
 
@@ -237,21 +246,57 @@ def test_a_float_never_reaches_the_store(api):
         )
 
 
-def test_the_timeline_summary_names_no_identifier_value(api):
+@pytest.mark.parametrize(
+    ("identifiers", "summary"),
+    [
+        (
+            {"claim_number": "CLM-SECRET-9", "policy_number": "HPM-SECRET-1"},
+            "Claim CLM-SECRET-9 received for policy HPM-SECRET-1",
+        ),
+        ({"claim_number": "CLM-SECRET-9"}, "Claim CLM-SECRET-9 received"),
+        ({"policy_number": "HPM-SECRET-1"}, "Case for policy HPM-SECRET-1 started"),
+        ({"order": "ORD-SECRET-3"}, "Pet reimbursement case started"),
+    ],
+)
+def test_the_case_started_summary_is_plain_language_and_never_logged(
+    api, caplog, identifiers, summary
+):
+    """A summary may name the claim and policy, because it is shown only to callers who
+    may read the case; it must still never reach a log record."""
+    import logging
+
     _draft(api)
-    case = api.call(
-        AUTHOR,
-        "startCase",
-        {
-            "workflowId": "pet-reimbursement",
-            "test": True,
-            "inputs": {"policy_number": "HPM-1"},
-            "identifiers": {"claim_number": "CLM-SECRET-9"},
-        },
+    with caplog.at_level(logging.DEBUG):
+        case = api.call(
+            AUTHOR,
+            "startCase",
+            {
+                "workflowId": "pet-reimbursement",
+                "test": True,
+                "inputs": {"policy_number": "x"},
+                "identifiers": identifiers,
+            },
+        )
+        got = api.call(AUTHOR, "getCase", {"caseId": case["caseId"]})
+    assert got["events"][0]["summary"] == summary
+    assert got["events"][0]["output"]["workflow"]["name"] == "Pet reimbursement"
+    # The SDK's own wire logging (botocore at DEBUG) is not this code's; every other
+    # record is.
+    logged = "\n".join(
+        r.getMessage()
+        for r in caplog.records
+        if not r.name.startswith(("botocore", "boto3", "urllib3", "moto"))
     )
-    got = api.call(AUTHOR, "getCase", {"caseId": case["caseId"]})
-    assert got["events"][0]["summary"].startswith("Case started on pet-reimbursement")
-    assert "CLM-SECRET-9" not in json.dumps([e["summary"] for e in got["events"]])
+    assert caplog.records
+    for value in identifiers.values():
+        assert value not in logged
+
+
+def test_a_case_started_summary_falls_back_to_the_workflow_id():
+    from idp_common.workflows.cases import summarize
+
+    event = {"type": "case_started", "output": {"workflow": {"id": "wf-1"}}}
+    assert summarize(event) == "wf-1 case started"
 
 
 # --- definitions ---------------------------------------------------------------------
@@ -590,3 +635,89 @@ def test_identifiers_the_definition_declares_are_indexed_from_inputs(api):
         AUTHOR, "searchCases", {"identifier": "policy_number", "value": "HPM-9"}
     )
     assert [c["caseId"] for c in found["items"]] == [case["caseId"]]
+
+
+# --- rule-set reads ---------------------------------------------------------------------
+
+
+def _rule_set(rule_set_id="hpm-complete", form="HPM-COMPLETE-2026"):
+    return {"schema": "idp-ruleset/1", "id": rule_set_id, "policyForm": form}
+
+
+def test_rule_sets_are_listed_and_read_with_their_policy_form(api):
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": _rule_set()})
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": _rule_set("hpm-basic", "HPM-B")})
+    _draft(api)
+    listed = api.call(VIEWER, "listRuleSets", {})["items"]
+    assert [(r["id"], r["policyForm"]) for r in listed] == [
+        ("hpm-basic", "HPM-B"),
+        ("hpm-complete", "HPM-COMPLETE-2026"),
+    ]
+    got = api.call(DESIGNER, "getRuleSet", {"ruleSetId": "hpm-complete"})
+    assert (got["kind"], got["policyForm"], got["draftRevision"]) == (
+        "ruleSet",
+        "HPM-COMPLETE-2026",
+        1,
+    )
+    assert [r["revision"] for r in got["revisions"]] == [1]
+    # A workflow's metadata carries no policyForm.
+    assert "policyForm" not in api.call(VIEWER, "listWorkflows", {})["items"][0]
+    with pytest.raises(wf.NotFound):
+        api.call(VIEWER, "getRuleSet", {"ruleSetId": "missing"})
+    with pytest.raises(wf.BadRequest):
+        api.call(VIEWER, "getRuleSet", {})
+    with pytest.raises(wf.Unauthorized):
+        api.call(REVIEWER, "listRuleSets", {})
+
+
+def test_a_redrafted_rule_set_reports_its_latest_policy_form(api):
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": _rule_set(form="OLD")})
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": _rule_set(form="NEW")})
+    assert api.call(AUTHOR, "getRuleSet", {"ruleSetId": "hpm-complete"})[
+        "policyForm"
+    ] == ("NEW")
+
+
+# --- listCases across workflows --------------------------------------------------------
+
+
+def test_list_cases_without_a_workflow_lists_every_readable_case_newest_first(api):
+    _draft(api)
+    _approve(api)
+    _draft(api, id="other-flow", name="Other")
+    live = api.call(
+        AUTHOR,
+        "startCase",
+        {"workflowId": "pet-reimbursement", "inputs": {"policy_number": "x"}},
+    )["caseId"]
+    test_case = api.call(
+        AUTHOR,
+        "startCase",
+        {"workflowId": "other-flow", "test": True, "inputs": {"policy_number": "x"}},
+    )["caseId"]
+    latest = api.call(
+        AUTHOR,
+        "startCase",
+        {"workflowId": "pet-reimbursement", "inputs": {"policy_number": "y"}},
+    )["caseId"]
+    everything = api.call(AUTHOR, "listCases", {})["items"]
+    assert [c["caseId"] for c in everything] == [latest, test_case, live]
+    # A Viewer does not see the test case.
+    assert [c["caseId"] for c in api.call(VIEWER, "listCases", {})["items"]] == [
+        latest,
+        live,
+    ]
+    # Paged, and the token is bound to the caller.
+    page = api.call(AUTHOR, "listCases", {"limit": 2})
+    assert len(page["items"]) == 2 and page["nextToken"]
+    rest = api.call(AUTHOR, "listCases", {"nextToken": page["nextToken"]})
+    assert [c["caseId"] for c in page["items"] + rest["items"]] == [
+        latest,
+        test_case,
+        live,
+    ]
+    with pytest.raises(wf.BadRequest, match="another caller"):
+        api.call(ADMIN, "listCases", {"nextToken": page["nextToken"]})
+    # A service with no case-listing role is still refused.
+    with pytest.raises(wf.Unauthorized):
+        api.call(STARTER, "listCases", {})

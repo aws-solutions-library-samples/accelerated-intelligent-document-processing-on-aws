@@ -41,13 +41,16 @@ from .definitions import (
     validate_document,
 )
 from .policies import AccumulatorConflict, PolicyError, PolicyNotFound, PolicyStore
+from .service_roles import (
+    SERVICE_ROLES,
+    NoPendingRegistration,
+    ServiceRoleError,
+    ServiceRoleStore,
+)
 
 ADMIN, AUTHOR, VIEWER = "Admin", "Author", "Viewer"
 PEOPLE_ALL = frozenset({ADMIN, AUTHOR, VIEWER})
 PEOPLE_WRITE = frozenset({ADMIN, AUTHOR})
-SERVICE_ROLES = frozenset(
-    {"designer", "case-starter", "verdict-confirmer", "policy-librarian"}
-)
 
 
 class WorkflowApiError(Exception):
@@ -231,6 +234,8 @@ class Api:
     evaluate: Optional[Callable[..., Any]] = None
     #: The accelerator policy provider; None on a stack without the policies table.
     policies: Optional[PolicyStore] = None
+    #: Service-role registrations; None where the stack has not wired them.
+    service_roles: Optional[ServiceRoleStore] = None
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -342,6 +347,9 @@ class Api:
                 inputs=inputs,
                 identifiers=identifiers,
                 started_by=principal.actor(),
+                workflow_name=str(
+                    rev["definition"].get("name") or workflow.get("name") or ""
+                ),
                 idempotency_key=_str(
                     args, "idempotencyKey", required=False, max_len=256
                 ),
@@ -372,17 +380,22 @@ class Api:
     def list_cases(
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
-        workflow_id = _str(args, "workflowId")
+        # Without workflowId: every case the caller may read, newest first.
+        workflow_id = _str(args, "workflowId", required=False) or None
         status = _str(args, "status", required=False, max_len=16)
         identifier = _str(args, "identifier", required=False, max_len=64)
         value = _str(args, "value", required=False, max_len=256)
         if identifier or value:
             if not (identifier and value):
                 raise BadRequest("identifier and value go together")
+            try:
+                found = self.cases.search(identifier, value)
+            except CaseError as error:
+                raise BadRequest(str(error)) from error
             cases = [
                 c
-                for c in self.cases.search(identifier, value)
-                if c["workflow"].get("id") == workflow_id
+                for c in found
+                if workflow_id is None or c["workflow"].get("id") == workflow_id
             ]
             next_key = None
         else:
@@ -442,6 +455,67 @@ class Api:
             return self.definitions.get_revision(kind, item_id, _int(args, "revision"))
         except DefinitionNotFound as error:
             raise NotFound(str(error)) from error
+
+    def list_rule_sets(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return {"items": self.definitions.list("ruleSet")}
+
+    def get_rule_set(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        rule_set_id = _str(args, "ruleSetId")
+        try:
+            return self.definitions.get("ruleSet", rule_set_id)
+        except DefinitionNotFound as error:
+            raise NotFound(str(error)) from error
+
+    def _service_role_store(self) -> ServiceRoleStore:
+        if self.service_roles is None:
+            raise UnknownOperation(
+                "service-role registration is not available on this stack"
+            )
+        return self.service_roles
+
+    def approve_feature_service_roles(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        feature_id = _str(args, "featureId", max_len=63)
+        try:
+            return self._service_role_store().approve_feature(
+                feature_id, by=principal.actor()
+            )
+        except NoPendingRegistration as error:
+            raise Conflict(
+                f"feature {feature_id} has no pending service-role registration"
+            ) from error
+
+    def put_service_principal(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            return self._service_role_store().put_principal(
+                _str(args, "roleArn", max_len=2048),
+                args.get("roles"),
+                by=principal.actor(),
+            )
+        except ServiceRoleError as error:
+            raise BadRequest(str(error)) from error
+
+    def delete_service_principal(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            return self._service_role_store().delete_principal(
+                _str(args, "roleArn", max_len=2048)
+            )
+        except ServiceRoleError as error:
+            raise BadRequest(str(error)) from error
+
+    def list_service_principals(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return {"items": self._service_role_store().list_principals()}
 
     def _put_draft(
         self, kind: str, principal: Principal, args: Mapping[str, Any]
@@ -677,6 +751,10 @@ def build_operations() -> dict[str, Operation]:
             "getWorkflowRevision", PEOPLE_ALL, frozenset({"designer"}), Api.get_revision
         ),
         Operation(
+            "listRuleSets", PEOPLE_ALL, frozenset({"designer"}), Api.list_rule_sets
+        ),
+        Operation("getRuleSet", PEOPLE_ALL, frozenset({"designer"}), Api.get_rule_set),
+        Operation(
             "putWorkflowDraft",
             PEOPLE_WRITE,
             frozenset({"designer"}),
@@ -751,7 +829,31 @@ def build_operations() -> dict[str, Operation]:
         Operation("getCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
         Operation("listCalibrationRuns", PEOPLE_WRITE, frozenset({"designer"})),
         Operation("listCalibrationCases", PEOPLE_WRITE, frozenset({"designer"})),
-        Operation("approveFeatureServiceRoles", frozenset({ADMIN}), people_only=True),
+        Operation("updateCalibrationCase", PEOPLE_WRITE, frozenset({"designer"})),
+        Operation(
+            "approveFeatureServiceRoles",
+            frozenset({ADMIN}),
+            handler=Api.approve_feature_service_roles,
+            people_only=True,
+        ),
+        Operation(
+            "putServicePrincipal",
+            frozenset({ADMIN}),
+            handler=Api.put_service_principal,
+            people_only=True,
+        ),
+        Operation(
+            "deleteServicePrincipal",
+            frozenset({ADMIN}),
+            handler=Api.delete_service_principal,
+            people_only=True,
+        ),
+        Operation(
+            "listServicePrincipals",
+            frozenset({ADMIN}),
+            handler=Api.list_service_principals,
+            people_only=True,
+        ),
     ]
     return {op.name: op for op in ops}
 
@@ -770,6 +872,10 @@ def map_store_error(error: Exception) -> WorkflowApiError:
         return Conflict(str(error))
     if isinstance(error, PolicyNotFound):
         return NotFound(str(error))
+    if isinstance(error, NoPendingRegistration):
+        return Conflict(f"feature {error} has no pending service-role registration")
+    if isinstance(error, ServiceRoleError):
+        return BadRequest(str(error))
     if isinstance(error, (CaseError, DefinitionError, PolicyError)):
         return BadRequest(str(error))
     raise error

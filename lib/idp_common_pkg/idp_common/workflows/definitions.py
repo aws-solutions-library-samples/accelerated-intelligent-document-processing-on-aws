@@ -5,7 +5,8 @@
 
 ``WorkflowsTable`` holds, per workflow (``WF#<id>``) and per rule set (``RS#<id>``):
 
-* ``META``: name, description, the live (approved) revision and the open draft, if any;
+* ``META``: name, description, the live (approved) revision and the open draft, if any,
+  and for a rule set the ``policyForm`` its latest draft names;
 * ``REV#<n:08d>``: one revision. A draft is replaced in place until it is approved;
   an approved or retired revision is never changed again.
 
@@ -175,13 +176,17 @@ class DefinitionStore:
             revision = int((meta or {}).get("lastRevision") or 0) + 1
         from botocore.exceptions import ClientError
 
+        extra_set, extra_values = "", {}
+        if kind == "ruleSet":
+            extra_set = ", policyForm = :form"
+            extra_values = {":form": str(document.get("policyForm") or "")}
         try:
             self.table.update_item(
                 Key={"PK": pk, "SK": "META"},
                 UpdateExpression=(
                     "SET #id = :id, #kind = :kind, draftRevision = :rev, lastRevision = :rev, "
                     "updatedAt = :now, #name = :name, description = :desc, "
-                    "createdAt = if_not_exists(createdAt, :now)"
+                    "createdAt = if_not_exists(createdAt, :now)" + extra_set
                 ),
                 ConditionExpression=(
                     "attribute_not_exists(PK) OR attribute_not_exists(draftRevision) "
@@ -201,6 +206,7 @@ class DefinitionStore:
                         document.get("name") or document.get("policyForm") or item_id
                     ),
                     ":desc": str(document.get("description") or ""),
+                    **extra_values,
                 },
             )
         except ClientError as error:
@@ -258,13 +264,7 @@ class DefinitionStore:
             ExpressionAttributeNames={"#s": "status", "#src": "source"},
         )
         return {
-            "id": item_id,
-            "kind": kind,
-            "name": meta.get("name", item_id),
-            "description": meta.get("description", ""),
-            "liveRevision": int(meta.get("liveRevision") or 0) or None,
-            "draftRevision": int(meta.get("draftRevision") or 0) or None,
-            "updatedAt": meta.get("updatedAt", ""),
+            **self._meta_out(kind, meta),
             "revisions": [
                 {
                     "revision": int(r["revision"]),
@@ -306,21 +306,22 @@ class DefinitionStore:
             if "LastEvaluatedKey" not in page:
                 break
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-        return sorted(
-            (
-                {
-                    "id": m["id"],
-                    "kind": kind,
-                    "name": m.get("name", m["id"]),
-                    "description": m.get("description", ""),
-                    "liveRevision": int(m.get("liveRevision") or 0) or None,
-                    "draftRevision": int(m.get("draftRevision") or 0) or None,
-                    "updatedAt": m.get("updatedAt", ""),
-                }
-                for m in items
-            ),
-            key=lambda m: m["id"],
-        )
+        return sorted((self._meta_out(kind, m) for m in items), key=lambda m: m["id"])
+
+    @staticmethod
+    def _meta_out(kind: str, meta: Mapping[str, Any]) -> dict[str, Any]:
+        out = {
+            "id": meta["id"],
+            "kind": kind,
+            "name": meta.get("name", meta["id"]),
+            "description": meta.get("description", ""),
+            "liveRevision": int(meta.get("liveRevision") or 0) or None,
+            "draftRevision": int(meta.get("draftRevision") or 0) or None,
+            "updatedAt": meta.get("updatedAt", ""),
+        }
+        if kind == "ruleSet":
+            out["policyForm"] = meta.get("policyForm", "")
+        return out
 
     @staticmethod
     def _revision_out(

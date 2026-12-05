@@ -11,7 +11,10 @@ One DynamoDB table (``CasesTable``) holds, per case:
 * ``IDEMP#<key>`` / ``IDEMP``: an idempotency key, mapping to the case it started.
 
 ``META`` also carries ``wfIndexPk`` / ``wfIndexSk`` (``WF#<workflowId>`` and
-``<startedAt>#<caseId>``), the keys of the ``WorkflowCases`` index ``listCases`` reads.
+``<startedAt>#<caseId>``), the keys of the ``WorkflowCases`` index ``listCases`` reads
+for one workflow, and ``allIndexPk`` (the constant ``CASES``), which with ``wfIndexSk``
+keys the ``AllCases`` index it reads for every workflow. ``AllCases`` is one partition:
+that suits the volumes of this preview and is a known limit on its write rate.
 
 The case context a decision reads (``inputs``, ``policy``, ``facts``, ``decisions``,
 ``answers``, ``accumulators``, ``documents``, plus whatever steps export) is never stored.
@@ -19,7 +22,9 @@ It is folded from the events by ``fold``. Replay is therefore exact: the state a
 event is the fold of the events up to it, and it needs no Step Functions history.
 
 Identifier values are data: they are stored, and shown to callers who may read the case,
-but never logged. Nothing in this module logs a value it was given.
+including in the plain-language summary of ``case_started`` ("Claim CLM-1 received for
+policy HPM-1"), but never logged. Nothing in this module logs a value it was given, or a
+summary.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ from typing import Any, Optional
 META = "META"
 EVENT_PREFIX = "EV#"
 WF_INDEX = "WorkflowCases"
+ALL_INDEX = "AllCases"
+ALL_INDEX_PK = "CASES"
 
 #: Event types the runtime writes. ``fold`` refuses an event of another type, so a new
 #: type cannot be written without being given a meaning in replay.
@@ -210,14 +217,30 @@ def fold(
 
 
 def summarize(event: Mapping[str, Any]) -> str:
-    """One plain-language line for the case timeline. Never includes identifier values."""
+    """One plain-language line for the case timeline.
+
+    The ``case_started`` line names the claim and policy numbers when the case has them:
+    a summary is shown only to callers who may read the case, as its identifiers are.
+    Never log one.
+    """
     kind = event.get("type", "")
     data = event.get("output") or {}
     step = event.get("stepId") or ""
     title = event.get("title") or step
     if kind == "case_started":
+        identifiers = data.get("identifiers") or {}
+        claim = identifiers.get("claim_number")
+        policy = identifiers.get("policy_number")
+        if claim and policy:
+            return f"Claim {claim} received for policy {policy}"
+        if claim:
+            return f"Claim {claim} received"
+        if policy:
+            return f"Case for policy {policy} started"
         workflow = data.get("workflow") or {}
-        return f"Case started on {workflow.get('id', 'a workflow')} revision {workflow.get('revision', '?')}"
+        return (
+            f"{workflow.get('name') or workflow.get('id') or 'Workflow'} case started"
+        )
     if kind == "step_started":
         return f"Started {title}"
     if kind == "document_submitted":
@@ -315,8 +338,11 @@ class CaseStore:
         started_by: Mapping[str, str],
         idempotency_key: str = "",
         test: bool = False,
+        workflow_name: str = "",
     ) -> tuple[dict[str, Any], bool]:
         """Create a case and its ``case_started`` event. Returns (case, created).
+
+        ``workflow_name`` is recorded in the event's ``workflow`` for its summary only.
 
         A repeated ``idempotency_key`` returns the case it started first, with created
         False, provided the same principal started it; another principal's key is
@@ -359,6 +385,7 @@ class CaseStore:
                         started_by=started_by,
                         idempotency_key=idempotency_key,
                         test=test,
+                        workflow_name=workflow_name,
                     )
                 raise
         meta = {
@@ -375,6 +402,7 @@ class CaseStore:
             "seq": 0,
             "wfIndexPk": f"WF#{workflow['id']}",
             "wfIndexSk": f"{started_at}#{case_id}",
+            "allIndexPk": ALL_INDEX_PK,
         }
         self.table.put_item(
             Item=_dynamo(meta), ConditionExpression="attribute_not_exists(PK)"
@@ -395,7 +423,10 @@ class CaseStore:
             actor=started_by,
             output={
                 "caseId": case_id,
-                "workflow": dict(workflow),
+                "workflow": {
+                    **dict(workflow),
+                    **({"name": workflow_name} if workflow_name else {}),
+                },
                 "ruleSet": dict(rule_set) if rule_set else None,
                 "inputs": dict(inputs),
                 "identifiers": idents,
@@ -530,7 +561,7 @@ class CaseStore:
 
     def list_cases(
         self,
-        workflow_id: str,
+        workflow_id: Optional[str],
         *,
         limit: int = 50,
         start_key: Optional[dict] = None,
@@ -538,9 +569,14 @@ class CaseStore:
     ) -> tuple[list[dict[str, Any]], Optional[dict]]:
         from boto3.dynamodb.conditions import Attr, Key
 
+        # One workflow's cases, or every case when workflow_id is None.
         kwargs: dict[str, Any] = {
-            "IndexName": WF_INDEX,
-            "KeyConditionExpression": Key("wfIndexPk").eq(f"WF#{workflow_id}"),
+            "IndexName": WF_INDEX if workflow_id else ALL_INDEX,
+            "KeyConditionExpression": (
+                Key("wfIndexPk").eq(f"WF#{workflow_id}")
+                if workflow_id
+                else Key("allIndexPk").eq(ALL_INDEX_PK)
+            ),
             "ScanIndexForward": False,
             "Limit": max(1, min(limit, 100)),
         }
