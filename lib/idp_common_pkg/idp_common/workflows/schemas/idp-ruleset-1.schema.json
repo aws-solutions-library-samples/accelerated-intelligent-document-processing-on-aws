@@ -1,5 +1,21 @@
 {
   "$defs": {
+    "AccumulatorDeclaration": {
+      "additionalProperties": false,
+      "description": "A running total a policy keeps per policy year, whose plan amount is a money term.",
+      "properties": {
+        "term": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Term",
+          "type": "string"
+        }
+      },
+      "required": [
+        "term"
+      ],
+      "title": "AccumulatorDeclaration",
+      "type": "object"
+    },
     "Citation": {
       "additionalProperties": false,
       "description": "Where in a source document a term, row or step comes from.",
@@ -113,6 +129,15 @@
   "additionalProperties": false,
   "description": "One revision of a policy form's rules: terms, DMN models and unmapped clauses.",
   "properties": {
+    "accumulators": {
+      "patternProperties": {
+        "^[a-z][a-z0-9_]{0,63}$": {
+          "$ref": "#/$defs/AccumulatorDeclaration"
+        }
+      },
+      "title": "Accumulators",
+      "type": "object"
+    },
     "declarationsOverride": {
       "items": {
         "type": "string"

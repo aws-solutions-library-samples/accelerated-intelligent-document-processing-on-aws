@@ -34,9 +34,9 @@
     },
     "CKV_AWS_272": {
       "name": "Ensure AWS Lambda function is configured to validate code-signing",
-      "reason": "Accepted. No function in the templates has a CodeSigningConfigArn (the solution publishes no signing profile), and the generated functions match; code signing is a deployment choice that needs a signing profile and a signed artifact pipeline. Includes the four bridge functions of the custom-resource bridge the translator adds to every module with custom resources (terraform/translator/idp_tf/static_files.py). The workflows stack adds four: the DMN engine function, its build custom-resource function, the Workflow API function and its bridge function.",
+      "reason": "Accepted. No function in the templates has a CodeSigningConfigArn (the solution publishes no signing profile), and the generated functions match; code signing is a deployment choice that needs a signing profile and a signed artifact pipeline. Includes the four bridge functions of the custom-resource bridge the translator adds to every module with custom resources (terraform/translator/idp_tf/static_files.py). The workflows stack adds four: the DMN engine function, its build custom-resource function, the Workflow API function and its bridge function. The workflow runtime adds one more: the workflow steps function every workflow state machine invokes.",
       "counts": {
-        "aws_lambda_function": 149
+        "aws_lambda_function": 150
       }
     },
     "CKV_AWS_310": {

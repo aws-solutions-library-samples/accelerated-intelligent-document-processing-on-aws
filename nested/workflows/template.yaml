@@ -668,8 +668,228 @@ Resources:
           POLICIES_TABLE: !Ref PoliciesTable
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTableName
           DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
+          # The workflow runtime (approveRevision, startCase): see the section below.
+          STACK_NAME: !Ref StackName
+          STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:"
+          STATE_MACHINE_ROLE_ARN: !GetAtt WorkflowStateMachineRole.Arn
+          STATE_MACHINE_LOG_GROUP_ARN: !GetAtt WorkflowStateMachineLogGroup.Arn
+          WORKFLOW_STEPS_FUNCTION_ARN: !GetAtt WorkflowStepsFunction.Arn
+          WORKFLOW_TRACING: !Ref EnableXRayTracing
       LoggingConfig:
         LogGroup: !Ref WorkflowsApiFunctionLogGroup
+
+  ###########################################################################
+  # The workflow runtime (docs/workflows-design.md, "Compilation"). Each
+  # approved revision is a STANDARD state machine named
+  # <StackName>-wf-<workflowId>-r<n>, created by the Workflow API function at
+  # approval rather than by this template; every Lambda-backed state invokes
+  # the one step function below, as the one execution role below.
+  ###########################################################################
+  WorkflowStepsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${StackName}/lambda/WorkflowStepsFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  WorkflowStepsFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Write-only, for the function's active tracing.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: WorkflowSteps
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Cases and policies are written (events, case summary, running
+              # totals in a transaction); definitions and rule sets are only read.
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - !GetAtt CasesTable.Arn
+                  - !GetAtt PoliciesTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource: !GetAtt WorkflowsTable.Arn
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:Encrypt
+                  - kms:GenerateDataKey*
+                  - kms:DescribeKey
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Ref DmnEngineFunctionAlias
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowStepsFunctionLogGroup}:*"
+
+  WorkflowStepsFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_116: "Invoked synchronously by Step Functions, whose Retry and Catch handle failures, and by an EventBridge rule whose events are status records only"
+    # checkov:skip=CKV_AWS_117: "Calls DynamoDB and the DMN engine only; VPC isolation is planned with deployment hardening"
+    # checkov:skip=CKV_AWS_115: "Scales with workflow steps"
+    # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name, an ARN prefix and the log level"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      Description: Workflow steps - every Lambda-backed state of the workflow state machines
+      Handler: index.handler
+      Runtime: python3.12
+      CodeUri: src/workflow_steps/
+      # No Architectures: the IDP common base layer is built for x86_64 (see
+      # WorkflowsApiFunction).
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt WorkflowStepsFunctionRole.Arn
+      Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          CASES_TABLE: !Ref CasesTable
+          WORKFLOWS_TABLE: !Ref WorkflowsTable
+          POLICIES_TABLE: !Ref PoliciesTable
+          DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
+          STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-"
+      LoggingConfig:
+        LogGroup: !Ref WorkflowStepsFunctionLogGroup
+
+  # Errors of every workflow execution, without execution data (inputs and
+  # outputs carry case values).
+  WorkflowStateMachineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/vendedlogs/states/${StackName}-workflows"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  WorkflowStateMachineRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W11
+            reason: "CloudWatch Logs log-delivery actions (CreateLogDelivery, GetLogDelivery, UpdateLogDelivery, DeleteLogDelivery, ListLogDeliveries, PutResourcePolicy, DescribeResourcePolicies, DescribeLogGroups) accept no resource ARN; Step Functions needs them to deliver execution logs to the stack's log group"
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "states.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns:
+        # Write-only, for the state machines' X-Ray tracing.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: InvokeWorkflowSteps
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt WorkflowStepsFunction.Arn
+                  - !Sub "${WorkflowStepsFunction.Arn}:*"
+        - PolicyName: StateMachineLogging
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:UpdateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:PutResourcePolicy
+                  - logs:DescribeResourcePolicies
+                  - logs:DescribeLogGroups
+                Resource: "*"
+
+  # The Workflow API function creates, updates, tags and starts only this
+  # stack's workflow state machines, and passes only the role above.
+  WorkflowsApiRuntimePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkflowRuntime
+      Roles:
+        - !Ref WorkflowsApiFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - states:CreateStateMachine
+              - states:DescribeStateMachine
+              - states:UpdateStateMachine
+              - states:TagResource
+              - states:StartExecution
+            Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt WorkflowStateMachineRole.Arn
+            Condition:
+              StringEquals:
+                iam:PassedToService: !Sub "states.${AWS::URLSuffix}"
+
+  # A failed, timed-out or aborted execution marks its case failed, so no case
+  # stays running with nothing running it.
+  WorkflowExecutionEndedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Mark a workflow case failed when its execution fails, times out or is aborted
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.states
+        detail-type:
+          - Step Functions Execution Status Change
+        detail:
+          status:
+            - FAILED
+            - TIMED_OUT
+            - ABORTED
+          stateMachineArn:
+            - prefix: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-"
+      Targets:
+        - Id: WorkflowSteps
+          Arn: !GetAtt WorkflowStepsFunction.Arn
+
+  WorkflowExecutionEndedPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WorkflowStepsFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt WorkflowExecutionEndedRule.Arn
 
   ###########################################################################
   # The IAM route: a REST API that admits only SigV4-signed requests from

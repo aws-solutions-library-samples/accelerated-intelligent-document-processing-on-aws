@@ -236,6 +236,8 @@ class Api:
     policies: Optional[PolicyStore] = None
     #: Service-role registrations; None where the stack has not wired them.
     service_roles: Optional[ServiceRoleStore] = None
+    #: Creates revisions' state machines and starts cases; None without the runtime.
+    state_machines: Optional[Any] = None
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -357,7 +359,42 @@ class Api:
             )
         except CaseError as error:
             raise BadRequest(str(error)) from error
+        if created and rev["status"] == "approved":
+            case = self._execute(case, rev)
         return {**_case_summary(case), "created": created}
+
+    def _execute(
+        self, case: Mapping[str, Any], rev: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Start the case's execution on its revision's state machine. A case whose
+        execution cannot start is marked failed with an ``error`` event, so no case is
+        left running with nothing running it."""
+        from .cases import fold
+        from .runtime import StateMachineError
+
+        case_id = case["caseId"]
+        arn = rev.get("stateMachineArn")
+        try:
+            if self.state_machines is None or not arn:
+                raise StateMachineError(
+                    "NoStateMachine: the revision has no state machine on this stack"
+                )
+            payload = fold(self.cases.events(case_id))
+            execution = self.state_machines.start(arn, case_id, payload)
+        except StateMachineError as error:
+            self.cases.append_event(
+                case_id,
+                "error",
+                actor={"kind": "system", "id": "workflow-runtime"},
+                output={
+                    "code": str(error).split(":", 1)[0] or "StartExecution",
+                    "message": str(error)[:500],
+                },
+            )
+            self.cases.set_status(case_id, "failed")
+            return self.cases.get_case(case_id)
+        self.cases.update_meta(case_id, executionArn=execution)
+        return self.cases.get_case(case_id)
 
     def get_case(self, principal: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         case = self._readable_case(principal, _str(args, "caseId"))
@@ -552,6 +589,97 @@ class Api:
     ) -> dict[str, Any]:
         return self._put_draft("ruleSet", principal, args)
 
+    def approve_revision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from .compiler import CompileError
+        from .models import WorkflowDefinition, unshipped_steps
+        from .runtime import StateMachineError
+
+        kind = "ruleSet" if args.get("ruleSetId") else "workflow"
+        item_id = _str(args, "ruleSetId" if kind == "ruleSet" else "workflowId")
+        revision = _int(args, "revision", required=True) or 0
+        try:
+            rev = self.definitions.get_revision(kind, item_id, revision)
+        except DefinitionNotFound as error:
+            raise NotFound(str(error)) from error
+        if rev["status"] != "draft":
+            raise Conflict(
+                f"revision {revision} of {item_id} is {rev['status']}; only a draft is approved"
+            )
+        if rev["problems"]:
+            raise Conflict(
+                f"revision {revision} of {item_id} has problems: "
+                + "; ".join(rev["problems"][:5])
+            )
+        arn = None
+        if kind == "workflow":
+            definition = WorkflowDefinition.model_validate(rev["definition"])
+            unshipped = unshipped_steps(definition)
+            if unshipped:
+                raise Conflict(
+                    "this release cannot run "
+                    + "; ".join(list(unshipped.values())[:5])
+                    + ". A revision that uses them cannot be approved yet"
+                )
+            if rev["source"] == "designer":
+                raise Conflict(
+                    "a designer-sourced revision is approved only after a passing "
+                    "calibration run newer than the revision, and calibration is not "
+                    "available on this stack yet"
+                )
+            if self.state_machines is None:
+                raise UnknownOperation(
+                    "approving a workflow needs the workflow runtime, which this stack "
+                    "does not have"
+                )
+            try:
+                name, asl = self.state_machines.compile(definition, item_id, revision)
+                arn = self.state_machines.ensure(
+                    name,
+                    asl,
+                    {"idp:workflow": item_id, "idp:revision": str(revision)},
+                )
+            except CompileError as error:
+                raise Conflict(str(error)) from error
+            except StateMachineError as error:
+                raise Conflict(
+                    f"Step Functions refused the state machine: {error}"
+                ) from error
+        try:
+            return self.definitions.approve(
+                kind,
+                item_id,
+                revision,
+                approver=principal.actor(),
+                expected_updated_at=rev["updatedAt"],
+                state_machine_arn=arn,
+            )
+        except DefinitionConflict as error:
+            raise Conflict(str(error)) from error
+
+    def retire_revision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind = "ruleSet" if args.get("ruleSetId") else "workflow"
+        item_id = _str(args, "ruleSetId" if kind == "ruleSet" else "workflowId")
+        revision = _int(args, "revision", required=True) or 0
+        try:
+            rev = self.definitions.get_revision(kind, item_id, revision)
+        except DefinitionNotFound as error:
+            raise NotFound(str(error)) from error
+        if rev["status"] != "approved":
+            raise Conflict(
+                f"revision {revision} of {item_id} is {rev['status']}; only an approved "
+                "revision is retired"
+            )
+        try:
+            return self.definitions.retire(
+                kind, item_id, revision, by=principal.actor()
+            )
+        except DefinitionConflict as error:
+            raise Conflict(str(error)) from error
+
     def validate_draft(
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -737,6 +865,7 @@ def _case_summary(case: Mapping[str, Any]) -> dict[str, Any]:
         "test": bool(case.get("test")),
         "verdict": case.get("verdict"),
         "waitingOn": case.get("waitingOn"),
+        "executionArn": case.get("executionArn"),
     }
 
 
@@ -769,8 +898,18 @@ def build_operations() -> dict[str, Operation]:
         Operation(
             "validateDraft", PEOPLE_WRITE, frozenset({"designer"}), Api.validate_draft
         ),
-        Operation("approveRevision", frozenset({ADMIN}), people_only=True),
-        Operation("retireRevision", frozenset({ADMIN}), people_only=True),
+        Operation(
+            "approveRevision",
+            frozenset({ADMIN}),
+            handler=Api.approve_revision,
+            people_only=True,
+        ),
+        Operation(
+            "retireRevision",
+            frozenset({ADMIN}),
+            handler=Api.retire_revision,
+            people_only=True,
+        ),
         Operation(
             "startCase", PEOPLE_WRITE, frozenset({"case-starter"}), Api.start_case
         ),

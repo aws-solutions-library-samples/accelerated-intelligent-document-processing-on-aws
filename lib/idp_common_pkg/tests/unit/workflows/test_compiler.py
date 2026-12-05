@@ -1,0 +1,286 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The compiler: golden ASL, structure, bindings, and the checks approval relies on.
+
+The golden file is the compiled claim workflow. After a deliberate compiler change,
+regenerate it and review the diff::
+
+    IDP_WORKFLOWS_REGENERATE_GOLDEN=1 pytest tests/unit/workflows/test_compiler.py
+"""
+
+import copy
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from idp_common.workflows.compiler import (
+    BRANCH_REFER,
+    INFO_NOT_FOUND,
+    REFER,
+    RETRY,
+    CompileError,
+    compile,
+    rewrite,
+    state_machine_name,
+    structural_problems,
+)
+from idp_common.workflows.models import (
+    WorkflowDefinition,
+    parse_definition,
+    static_export_keys,
+    unshipped_steps,
+    validate_definition,
+)
+
+from .workflow_fixtures import STEP_FUNCTION_ARN, claim_definition
+
+pytestmark = pytest.mark.unit
+
+GOLDEN = Path(__file__).resolve().parent / "golden" / "claim.asl.json"
+
+
+def _compile(definition=None):
+    return compile(
+        parse_definition(definition or claim_definition()),
+        step_function_arn=STEP_FUNCTION_ARN,
+        state_machine_name="idp-wf-claim-r1",
+    )
+
+
+def _all_states(asl):
+    for name, state in asl["States"].items():
+        yield name, state
+        for branch in state.get("Branches") or []:
+            yield from _all_states(branch)
+
+
+def test_the_claim_workflow_compiles_to_the_golden_asl():
+    asl = _compile()
+    text = json.dumps(asl, indent=2, ensure_ascii=False) + "\n"
+    if os.environ.get("IDP_WORKFLOWS_REGENERATE_GOLDEN"):
+        GOLDEN.parent.mkdir(exist_ok=True)
+        GOLDEN.write_text(text, encoding="utf-8")
+    assert json.loads(GOLDEN.read_text(encoding="utf-8")) == asl, (
+        "the compiled ASL changed; regenerate the golden file and review the diff"
+    )
+
+
+def test_compiling_is_pure():
+    assert _compile() == _compile()
+
+
+def test_the_asl_is_structurally_sound():
+    asl = _compile()
+    assert asl["QueryLanguage"] == "JSONata" and asl["StartAt"] == "Start"
+    assert structural_problems(asl) == []
+
+
+def test_the_structural_check_can_fail():
+    asl = _compile()
+    broken = copy.deepcopy(asl)
+    broken["States"]["route"]["Default"] = "nowhere"
+    broken["States"]["orphan"] = {"Type": "Succeed"}
+    problems = structural_problems(broken)
+    assert any("'nowhere'" in p for p in problems)
+    assert any("'orphan' is unreachable" in p for p in problems)
+    inner = copy.deepcopy(asl)
+    branch = inner["States"]["gather"]["Branches"][0]["States"]
+    branch["totals.route"]["Default"] = "Refer"  # a top-level state, out of scope
+    assert any("not in its scope" in p for p in structural_problems(inner))
+
+
+def test_every_task_retries_transient_lambda_errors_and_catches_everything():
+    for name, state in _all_states(_compile()):
+        if state["Type"] != "Task":
+            continue
+        assert state["Retry"] == RETRY, name
+        (retry,) = state["Retry"]
+        assert retry["MaxAttempts"] >= 3
+        assert "States.ALL" not in retry["ErrorEquals"]
+        assert "States.TaskFailed" not in retry["ErrorEquals"]
+        assert [c["ErrorEquals"] for c in state["Catch"]] == [["States.ALL"]], name
+        assert state["Resource"] == STEP_FUNCTION_ARN
+
+
+def test_a_step_task_sends_the_case_the_step_and_its_evaluated_expressions():
+    states = _compile()["States"]
+    task = states["assess"]
+    arguments = task["Arguments"]
+    assert arguments["caseId"] == "{% $context.caseId %}"
+    assert arguments["context"] == "{% $context %}"
+    assert arguments["kind"] == "decision" and arguments["stepId"] == "assess"
+    # The static step carries no expression: Step Functions would evaluate it.
+    assert "inputs" not in arguments["step"] and "export" not in arguments["step"]
+    assert arguments["step"]["required"] == ["Payable amount"]
+    assert "$context.inputs.billed" in arguments["args"]
+    assert task["Next"] == "assess.route"
+    assert task["Catch"][0]["Next"] == "assess.error"
+    route = states["assess.route"]
+    assert [c["Next"] for c in route["Choices"]] == ["apply", INFO_NOT_FOUND]
+    assert route["Default"] == REFER
+
+
+def test_an_export_merges_over_the_context_and_cannot_touch_runtime_keys():
+    assign = _compile()["States"]["policy"]["Assign"]["context"]
+    assert assign.startswith("{% $states.result.status = 'ok' ? $merge([$context, (")
+    assert "{'policy': $states.result.output}" in assign
+    assert "'caseId': $context.caseId" in assign
+    assert "{'ruleSet': $states.result.output.ruleSet}" in assign
+    assert assign.endswith(": $context %}")
+
+
+def test_a_fork_gives_each_branch_its_own_variable_and_joins_their_writes():
+    states = _compile()["States"]
+    fork = states["gather"]
+    assert fork["Type"] == "Parallel"
+    variables = [
+        branch["States"][branch["StartAt"]]["Assign"] for branch in fork["Branches"]
+    ]
+    assert variables == [{"ctx_1": "{% $context %}"}, {"ctx_2": "{% $context %}"}]
+    totals = fork["Branches"][0]["States"]["totals"]
+    assert totals["Arguments"]["exportKeys"] == ["totals"]
+    assert totals["Arguments"]["context"] == "{% $ctx_1 %}"
+    join = fork["Assign"]["context"]
+    assert "$states.result[0].exports, $states.result[1].exports" in join
+    catches = [(c["ErrorEquals"], c["Next"]) for c in fork["Catch"]]
+    assert catches == [
+        (["Workflow.InfoNotFound"], INFO_NOT_FOUND),
+        ([BRANCH_REFER], REFER),
+        (["States.ALL"], "gather.error"),
+    ]
+
+
+def test_a_switch_applies_its_export_on_every_path():
+    route = _compile()["States"]["route"]
+    assert route["Type"] == "Choice"
+    assert route["Choices"][0]["Condition"] == (
+        "{% $boolean($context.coverage.covered = true) %}"
+    )
+    assert route["Choices"][0]["Assign"] == route["Assign"]
+    assert "{'routed': true}" in route["Assign"]["context"]
+
+
+def test_a_switch_with_no_default_refers_with_a_reason():
+    definition = claim_definition()
+    del definition["steps"][2]["default"]
+    states = _compile(definition)["States"]
+    assert states["route"]["Default"] == "route.nomatch"
+    assert states["route.nomatch"]["Output"]["status"] == "refer"
+    assert states["route.nomatch"]["Next"] == REFER
+
+
+def test_the_workflow_refer_step_receives_refers_but_not_its_own_errors():
+    definition = claim_definition()
+    definition["refer"] = "decline"
+    states = _compile(definition)["States"]
+    assert states["assess.route"]["Default"] == "decline"
+    assert states["assess.error"]["Next"] == "decline"
+    assert states["decline"]["Catch"][0]["Next"] == "decline.error"
+    assert states["decline.error"]["Next"] == REFER
+
+
+@pytest.mark.parametrize(
+    ("expression", "variable", "expected"),
+    [
+        ("{% $context.a %}", "context", "$context.a"),
+        ("{% $input.policy_number %}", "context", "$context.inputs.policy_number"),
+        (
+            "{% $merge([$context, {'x': $output}]) %}",
+            "ctx_3",
+            "$merge([$ctx_3, {'x': $states.result.output}])",
+        ),
+        ("{% '$context' & $contexts %}", "ctx_1", "'$context' & $contexts"),
+        ("{% $inputs %}", "context", "$inputs"),
+    ],
+)
+def test_only_the_three_bindings_are_rewritten(expression, variable, expected):
+    assert rewrite(expression, variable) == expected
+
+
+def test_a_name_longer_than_step_functions_allows_is_refused():
+    assert state_machine_name("idp", "claim", 3) == "idp-wf-claim-r3"
+    with pytest.raises(CompileError, match="80"):
+        state_machine_name("s" * 40, "w" * 40, 1)
+
+
+def test_an_unshipped_step_compiles_to_a_refer():
+    definition = claim_definition()
+    definition["steps"].insert(
+        1,
+        {
+            "id": "read-bill",
+            "type": "run_profile",
+            "profile": "insurance-claims",
+            "document": "{% $input.claim_packet %}",
+        },
+    )
+    parsed = parse_definition(definition)
+    assert list(unshipped_steps(parsed)) == ["read-bill"]
+    states = compile(
+        parsed, step_function_arn=STEP_FUNCTION_ARN, state_machine_name="x"
+    )["States"]
+    assert states["read-bill"]["Type"] == "Pass"
+    assert states["read-bill"]["Output"]["status"] == "refer"
+    assert states["read-bill"]["Next"] == REFER
+    assert (
+        "policy.route" in states
+        and states["policy.route"]["Choices"][0]["Next"] == "read-bill"
+    )
+
+
+# --- validation the compiler relies on ----------------------------------------------
+
+
+def test_two_branches_writing_one_key_is_a_problem():
+    definition = claim_definition()
+    branch = definition["steps"][1]["branches"][1]["steps"][0]
+    branch["export"]["as"] = "{% $merge([$context, {'totals': $output}]) %}"
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert any("both write 'totals'" in p for p in problems)
+
+
+def test_a_branch_export_with_computed_keys_is_a_problem():
+    definition = claim_definition()
+    branch = definition["steps"][1]["branches"][0]["steps"][0]
+    branch["export"]["as"] = "{% $merge([$context, $output]) %}"
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert any("keys are not literal" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "needle"),
+    [
+        ("args", "{% {'policyNumber': $states.input.x} %}", "reads $states"),
+        ("args", "{% {'policyNumber': $output.x} %}", "reads $output"),
+        ("export", {"as": "{% $merge([$context, {'caseId': 'x'}]) %}"}, "runtime owns"),
+    ],
+)
+def test_bindings_outside_the_language_are_problems(field, value, needle):
+    definition = claim_definition()
+    definition["steps"][0][field] = value
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert any(needle in p for p in problems), problems
+
+
+def test_a_switch_export_cannot_read_output():
+    definition = claim_definition()
+    definition["steps"][2]["export"]["as"] = "{% $merge([$context, {'x': $output}]) %}"
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert any("reads $output" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("expression", "keys"),
+    [
+        ("{% $merge([$context, {'a': 1, \"b\": {'c': 2}}]) %}", ["a", "b"]),
+        ("{% $merge([ $context , { 'a' : [1, {'z': 2}] } ]) %}", ["a"]),
+        ("{% $merge([$context, {}]) %}", []),
+        ("{% $merge([$context, $output]) %}", None),
+        ("{% $x ? $merge([$context, {'a': 1}]) : $context %}", None),
+    ],
+)
+def test_static_export_keys(expression, keys):
+    assert static_export_keys(expression) == keys

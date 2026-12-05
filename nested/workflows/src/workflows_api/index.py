@@ -64,6 +64,20 @@ def _kie_evaluate(models, context, decisions=None):
 if os.environ.get("DMN_ENGINE_FUNCTION"):
     _API.evaluate = _kie_evaluate
 
+# The workflow runtime: approveRevision creates state machines, startCase starts them.
+if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
+    from idp_common.workflows.runtime import StateMachines
+
+    _API.state_machines = StateMachines(
+        client=boto3.client("stepfunctions"),
+        stack_name=os.environ["STACK_NAME"],
+        arn_prefix=os.environ["STATE_MACHINE_ARN_PREFIX"],
+        role_arn=os.environ["STATE_MACHINE_ROLE_ARN"],
+        step_function_arn=os.environ["WORKFLOW_STEPS_FUNCTION_ARN"],
+        log_group_arn=os.environ.get("STATE_MACHINE_LOG_GROUP_ARN", ""),
+        tracing=os.environ.get("WORKFLOW_TRACING", "false") == "true",
+    )
+
 
 def _service_roles(role_key: str) -> frozenset[str]:
     """Service roles registered for an IAM role: approved extension registrations and

@@ -52,6 +52,7 @@ EVENT_TYPES = frozenset(
         "document_result",
         "decision_evaluated",
         "context_exported",
+        "lookup_result",
         "task_created",
         "task_answered",
         "wait_started",
@@ -202,6 +203,11 @@ def fold(
                 if key in ("caseId", "workflow", "ruleSet"):
                     raise CaseError(f"event {seq} exports reserved context key {key!r}")
                 context[key] = copy.deepcopy(value)
+        elif kind == "lookup_result":
+            # A policy lookup binds the case to the policy's rule set; the state machine
+            # makes the same assignment, so replay and the execution agree.
+            if data.get("service") == "policy" and "ruleSet" in data:
+                context["ruleSet"] = copy.deepcopy(data["ruleSet"])
         elif kind == "task_answered":
             context["answers"][step] = copy.deepcopy(data.get("answers") or {})
         elif kind == "accumulator_applied":
@@ -260,6 +266,13 @@ def summarize(event: Mapping[str, Any]) -> str:
         return f"Referred: {data.get('reason', 'the decision could not be made')}"
     if kind == "context_exported":
         return f"Recorded {', '.join(sorted((data.get('values') or {}).keys()))}"
+    if kind == "lookup_result":
+        service = data.get("service", "")
+        if not data.get("found", True):
+            return f"Looked up the {service}: not found"
+        if service == "accumulator":
+            return "Read the policy's running totals"
+        return f"Looked up the {service}"
     if kind == "task_created":
         return f"Waiting for a person: {title}"
     if kind == "task_answered":
@@ -514,6 +527,23 @@ class CaseStore:
             ExpressionAttributeValues=values,
         )
 
+    def update_meta(self, case_id: str, **fields: Any) -> None:
+        """Set summary fields on META without touching its status."""
+        if not fields:
+            return
+        names, values, sets = {}, {}, []
+        for index, (key, value) in enumerate(fields.items()):
+            names[f"#f{index}"] = key
+            values[f":f{index}"] = _dynamo(value)
+            sets.append(f"#f{index} = :f{index}")
+        self.table.update_item(
+            Key={"PK": f"CASE#{case_id}", "SK": META},
+            UpdateExpression="SET " + ", ".join(sets),
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+        )
+
     # --- reads ----------------------------------------------------------------
 
     def get_case(self, case_id: str) -> dict[str, Any]:
@@ -619,6 +649,7 @@ class CaseStore:
             "test": bool(item.get("test")),
             "verdict": item.get("verdict"),
             "waitingOn": item.get("waitingOn"),
+            "executionArn": item.get("executionArn"),
             "lastSeq": int(item.get("seq") or 0),
         }
 

@@ -235,18 +235,26 @@ class PolicyStore:
             "SK": name,
         }
 
-    def read(self, policy_number: str, on: str, names: list[str]) -> dict[str, Any]:
+    def read(
+        self, policy_number: str, on: str, names: list[str], *, case_id: str = ""
+    ) -> dict[str, Any]:
         """The totals named, for the policy year containing ``on``. A total never written
-        is ``"0"`` with version 0."""
+        is ``"0"`` with version 0. With ``case_id``, ``entries`` gives that case's delta in
+        each total (None where it has none), so a caller can tell its own write apart."""
         policy = self.get_policy(policy_number)
         period = period_start(policy["startDate"], on)
         out: dict[str, Any] = {"periodStart": period, "values": {}, "versions": {}}
+        if case_id:
+            out["entries"] = {}
         for name in names:
             item = self.table.get_item(
                 Key=self._acc_key(policy, period, name), ConsistentRead=True
             ).get("Item")
             out["values"][name] = str(item["value"]) if item else "0"
             out["versions"][name] = int(item["version"]) if item else 0
+            if case_id:
+                entry = ((item or {}).get("entries") or {}).get(case_id)
+                out["entries"][name] = str(entry) if entry is not None else None
         return out
 
     def apply(

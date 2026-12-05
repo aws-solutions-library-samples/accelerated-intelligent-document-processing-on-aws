@@ -574,9 +574,9 @@ def test_a_declared_operation_not_shipped_answers_unknown_operation_only_when_ad
     api,
 ):
     with pytest.raises(wf.UnknownOperation):
-        api.call(ADMIN, "approveRevision", {})
+        api.call(ADMIN, "listTasks", {})
     with pytest.raises(wf.Unauthorized):
-        api.call(VIEWER, "approveRevision", {})
+        api.call(VIEWER, "listTasks", {})
     with pytest.raises(wf.Unauthorized):
         api.call(ADMIN, "dropAllTables", {})
 

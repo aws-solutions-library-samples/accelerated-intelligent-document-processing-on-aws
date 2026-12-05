@@ -41,13 +41,13 @@ def _definition():
                 "id": "policy",
                 "type": "lookup",
                 "service": "policy",
-                "args": "{% {'policyNumber': $states.input.inputs.policy_number} %}",
+                "args": "{% {'policyNumber': $input.policy_number} %}",
             },
             {
                 "id": "read-bill",
                 "type": "run_profile",
                 "profile": "pet-vet-bill",
-                "document": "{% $states.input.inputs.claim_packet %}",
+                "document": "{% $input.claim_packet %}",
                 "export": {"as": "{% $merge([$context, {'bill': $output}]) %}"},
             },
             {

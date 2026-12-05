@@ -1,0 +1,232 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Replaying the case store gives the execution's context, step by step.
+
+A claim workflow is approved through the API (with a stub Step Functions client), a case
+is started, and the state machine the compiler produced is run by ``asl_sim.Machine``,
+whose Task states call the real ``StepRunner`` against moto tables and an engine that
+answers with the DMN engine's recorded responses. At every Lambda-backed state the test
+compares the fold of the case's events (as ``getCaseState`` computes it) with the
+``$context`` the state machine passed in.
+
+What this proves: the compiled data flow, the export recording and the fold agree, for
+this definition, under the JSONata semantics ``asl_sim`` implements. What it does not
+prove: that Step Functions evaluates the same JSONata text the same way. That is
+exercised only by a deployed stack (``nested/workflows/scripts/e2e_live.py``).
+"""
+
+import json
+from decimal import Decimal
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from idp_common.workflows import api as wf
+from idp_common.workflows.cases import CaseStore, fold
+from idp_common.workflows.definitions import DefinitionStore
+from idp_common.workflows.policies import PolicyStore
+from idp_common.workflows.runtime import StateMachines
+from idp_common.workflows.steps import StepRunner, _comparable
+
+from .asl_sim import Machine
+from .workflow_fixtures import (
+    ARN_PREFIX,
+    CLAIM_INPUTS,
+    STEP_FUNCTION_ARN,
+    GoldenEngine,
+    StubStepFunctions,
+    claim_definition,
+    make_table,
+    policy,
+    rule_set,
+)
+
+pytestmark = pytest.mark.unit
+
+ADMIN = wf.Principal("user", "sub-admin", frozenset({"Admin"}))
+AUTHOR = wf.Principal("user", "sub-author", frozenset({"Author"}))
+
+
+@pytest.fixture
+def world(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        resource = boto3.resource("dynamodb")
+        cases = CaseStore(make_table(resource, "cases", gsi=True))
+        definitions = DefinitionStore(make_table(resource, "workflows"))
+        policies = PolicyStore(make_table(resource, "policies"))
+        sfn = StubStepFunctions()
+        api = wf.Api(
+            cases=cases,
+            definitions=definitions,
+            policies=policies,
+            state_machines=StateMachines(
+                client=sfn,
+                stack_name="idp",
+                arn_prefix=ARN_PREFIX,
+                role_arn="arn:aws-test:iam::111122223333:role/wf",
+                step_function_arn=STEP_FUNCTION_ARN,
+            ),
+        )
+        engine = GoldenEngine()
+        runner = StepRunner(cases, definitions, policies, engine.engine())
+        yield api, sfn, runner, engine
+
+
+def _setup(api, definition=None, record=None):
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    api.call(ADMIN, "approveRevision", {"ruleSetId": "hpm", "revision": 1})
+    api.policies.put_policy(record or policy(), by={"kind": "user", "id": "x"})
+    api.call(
+        AUTHOR, "putWorkflowDraft", {"definition": definition or claim_definition()}
+    )
+    approved = api.call(
+        ADMIN, "approveRevision", {"workflowId": "claim", "revision": 1}
+    )
+    return approved
+
+
+def _run(api, sfn, runner, inputs=None):
+    started = api.call(
+        AUTHOR, "startCase", {"workflowId": "claim", "inputs": inputs or CLAIM_INPUTS}
+    )
+    execution = sfn.executions[-1]
+    asl = json.loads(sfn.machines[execution["stateMachineArn"]]["definition"])
+    checks: list[str] = []
+
+    def invoke(resource, arguments):
+        assert resource == STEP_FUNCTION_ARN
+        case_id = arguments["caseId"]
+        before = len(api.cases.events(case_id))
+        result = runner.run(arguments)
+        events = api.cases.events(case_id)
+        new = events[before:]
+        # The step's first own event: everything before it is the state it started from.
+        own = next(
+            (e for e in new if e["type"] != "context_exported"),
+            new[-1] if new else None,
+        )
+        at = own["seq"] - 1 if own else events[-1]["seq"]
+        replayed = fold(events, at_seq=at)
+        context = arguments["context"]
+        keys = arguments.get("exportKeys")
+        names = (
+            [k for k in keys if k in context]
+            if keys is not None
+            else sorted(set(context) | set(replayed))
+        )
+        for name in names:
+            assert _comparable(replayed.get(name)) == _comparable(context.get(name)), (
+                f"{arguments['kind']} {arguments['stepId']}: replay differs on {name}"
+            )
+        checks.append(f"{arguments['kind']}:{arguments['stepId']}")
+        return result
+
+    machine = Machine(asl, invoke)
+    output = machine.run(json.loads(execution["input"]))
+    return started, output, machine, checks
+
+
+def test_the_fold_equals_the_execution_context_at_every_step(world):
+    api, sfn, runner, engine = world
+    approved = _setup(api)
+    assert approved["status"] == "approved" and approved["stateMachineArn"]
+    started, output, machine, checks = _run(api, sfn, runner)
+
+    assert checks == [
+        "lookup:policy",
+        "lookup:totals",
+        "decision:cover",
+        "decision:assess",
+        "accumulate:apply",
+        "verdict:approve",
+    ]
+    assert output["status"] == "ok"
+    verdict = output["output"]
+    assert verdict["verdict"] == "approve"
+    assert verdict["amount"] == {"value": "486", "currency": "USD"}
+    assert verdict["ruleSet"] == "hpm@1" and verdict["workflow"] == "claim@1"
+
+    case = api.call(AUTHOR, "getCase", {"caseId": started["caseId"]})
+    assert case["status"] == "closed"
+    assert case["ruleSet"] == {"id": "hpm", "revision": 1}
+    assert case["verdict"]["amount"]["value"] == "486"
+    assert case["executionArn"].endswith(":" + started["caseId"])
+
+    # The engine read the plan the policy's declaration overrides (250, not 100).
+    payable_request = engine.requests[-1]
+    assert payable_request["context"]["Deductible remaining"] == Decimal("250")
+    assert payable_request["context"]["Reimbursement rate"] == Decimal("90")
+
+    # The final fold carries every export and runtime write the execution made.
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    context = state["context"]
+    assert context["routed"] is True
+    assert context["payable"] == "486"
+    assert context["coverage"] == {"sublimit": "1000", "covered": True}
+    assert context["accumulators"]["deductible"] == {
+        "plan": "250.00",
+        "used": "100",
+        "remaining": "150.00",
+    }
+    assert context["decisions"]["assess"]["Payable amount"] == "486"
+    types = [e["type"] for e in state["events"]]
+    exported = [
+        e["output"]["values"]
+        for e in state["events"]
+        if e["type"] == "context_exported"
+    ]
+    assert sorted(k for values in exported for k in values) == [
+        "coverage",
+        "payable",
+        "policy",
+        "routed",
+        "totals",
+    ]
+    assert "lookup_result" in types and "accumulator_applied" in types
+    assert types[-1] == "verdict"
+
+    # The totals were written, and the zero delta for an undeclared name was ignored.
+    totals = api.policies.read("HPM-1", "2026-03-04", ["deductible", "limit"])
+    assert totals["values"] == {"deductible": "100", "limit": "486"}
+    applied = next(e for e in state["events"] if e["type"] == "accumulator_applied")
+    assert applied["output"]["deltas"]["wellness"] == "0"
+
+
+def test_a_missing_value_in_a_branch_ends_the_case_in_info_not_found(world):
+    api, sfn, runner, engine = world
+    engine.by_decisions[("Coverage",)] = "missing-billed-amount"
+    definition = claim_definition()
+    definition["steps"][1]["branches"][1]["steps"][0].update(
+        {"decisions": ["Payable amount"], "required": ["Payable amount"]}
+    )
+    engine.by_decisions[("Payable amount",)] = "missing-billed-amount"
+    _setup(api, definition)
+    started, output, machine, checks = _run(api, sfn, runner)
+    assert "cover.route" in machine.visited and "gather.b1.infonf" in machine.visited
+    assert output["output"]["verdict"] == "info_not_found"
+    assert {m["item"] for m in output["output"]["missing"]} == {"Billed amount"}
+    assert checks[-1] == "info_not_found:"
+    case = api.cases.get_case(started["caseId"])
+    assert case["status"] == "closed" and case["verdict"]["verdict"] == "info_not_found"
+
+
+def test_an_unknown_policy_ends_in_info_not_found_and_a_crash_refers(world):
+    api, sfn, runner, engine = world
+    _setup(api)
+    _, output, machine, _ = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "policy_number": "NOPE"}
+    )
+    assert output["output"]["verdict"] == "info_not_found"
+    assert "InfoNotFound" in machine.visited
+
+    engine.fail_with = RuntimeError("engine unavailable")
+    started, output, machine, checks = _run(api, sfn, runner)
+    assert "cover.error" in machine.visited and "gather.error" not in machine.visited
+    assert output["output"]["verdict"] == "refer"
+    events = api.cases.events(started["caseId"])
+    errors = [e for e in events if e["type"] == "error"]
+    assert errors and errors[0]["stepId"] == "cover"
+    assert errors[0]["output"]["code"] == "RuntimeError"
