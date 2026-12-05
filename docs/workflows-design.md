@@ -174,19 +174,20 @@ revision for their whole life. A rule set revision is approved the same way, wit
 state machine.
 
 Approval refuses a revision that has problems or is not a draft, and a revision that
-uses a step this release cannot run (see below). It also refuses a revision whose
-`source` is `designer`: decision D-23 requires a passing calibration run newer than such
-a revision, and calibration is not available yet, so a designer-sourced revision cannot
-be approved in this release. A revision stored with `source: manual` can be approved.
+uses a step this release cannot run (see below). A revision whose `source` is `designer`
+is approved only with a passing calibration run of it (decision D-23, see
+[Calibration](#calibration)); this holds for workflow and rule set revisions alike. A
+revision stored with `source: manual` needs no run.
 
 `retireRevision` marks an approved revision `retired`. If it was the live revision, the
 workflow or rule set has no live revision afterwards. `startCase` refuses a retired
 revision. Cases already running on it continue, and its state machine is left in place
 for them.
 
-State machines are named `<StackName>-wf-<workflowId>-r<n>`. Step Functions allows 80
-characters, and approval refuses a revision whose name would be longer, with a
-`Conflict` naming the length; the remedy is a shorter workflow id.
+State machines are named `<StackName>-wf-<workflowId>-r<n>`, and the one a calibration
+run compiles from a draft `<StackName>-wf-<workflowId>-d<n>`. Step Functions allows 80
+characters, and approval (or the calibration run) refuses a revision whose name would be
+longer, with a `Conflict` naming the length; the remedy is a shorter workflow id.
 
 ### Bindings
 
@@ -775,7 +776,8 @@ send, and each is independent of the others:
    only when the revision is approved (or retired, for the cases already running on
    it) and the step's target has a binding equal to its `approvedBindings` entry.
    Anything else refers the case with the reason. A test case on a draft revision does
-   not execute at all.
+   not execute at all, except a calibration run's case, whose message is captured and
+   never sent (see [Calibration](#calibration)).
 3. The step function's role may call `sqs:SendMessage` only on queues in the stack's
    account and Region that carry the tag `idp:workflow-target` = `true`. The queue's
    owner sets that tag, so a binding to a queue nobody tagged fails with
@@ -821,7 +823,8 @@ in its export) is the same without the payload. No payload is logged.
 
 **Test cases.** A test case on an approved revision runs its action steps but sends
 nothing: the message is recorded as `captured` with no `messageId`, which is the capture
-sink SPEC section 9 describes for test runs.
+sink SPEC section 9 describes for test runs. A calibration run's cases are test cases, so
+the same holds for them.
 
 ### Agent steps
 
@@ -901,6 +904,164 @@ context at every step, and `nested/workflows/scripts/e2e_rfi.py` runs it against
 deployed stack. Nothing in the runtime requires the task between the agent and the
 action: the definition does, and the approver reads it.
 
+### Calibration
+
+A **calibration set** belongs to one workflow or to one rule set, and holds up to 50
+named **cases**, each with the outcome it should reach. A **run** checks one revision, a
+draft or an approved one, against the cases, and records for each case what it reached
+and how that differs from what was expected. This is the workflow test runner of SPEC
+section 9; the operations are in [Workflow API](workflows-api.md#calibration).
+
+**Storage.** In `WorkflowsTable`:
+
+* `CAL#<kind>#<id>` / `META` holds the set's `version`, a counter that every change to a
+  case of the set increments (a put that changes nothing does not);
+* `CAL#<kind>#<id>` / `CASE#<name>` holds one case, with who last changed it and, once a
+  person has edited its expected outcome, `editedBy` and `editedAt`;
+* `CAL#<kind>#<id>` / `RUN#<startedAt>#<runId>` lists the set's runs;
+* `CALRUN#<runId>` / `META` and `CALRUN#<runId>` / `CASE#<name>` hold a run: what it ran
+  (kind, id, revision, the set version it read, whether it ran every case), its counts and
+  status, and per case the expected outcome copied at the start, the case it started, what
+  it reached and the mismatches.
+
+Run records have no expiry, so the approval page can show them. The cases a run starts do
+expire (see below).
+
+**A case of a workflow set** carries `inputs` (the workflow input), `documents` (by step
+id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
+in place of the document the definition names, or `{class, facts, key?}`, a result to
+answer with), `answers` (by human task step id: `{answers, drafts?}`, or the answers
+themselves), `agentOutputs` (by agent step id), `policy` (a fixture policy record, checked
+as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
+case of a rule set set** carries `facts` (the model's input data by name, amounts as
+decimal text), optionally `model` (needed when the rule set has more than one) and
+`outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
+default), and `expected`. `expected` is `{verdict, amount?, missing?, ruleHits?}`;
+`rules` (rule ids, or `<decision>/<rule>`) is accepted beside `ruleHits`.
+
+#### A workflow run
+
+`startCalibrationRun` checks the revision (a draft or approved revision with no problems,
+using no step this release cannot run), then picks its state machine: an approved
+revision's own, or for a draft one compiled from the draft's current text and named
+`<StackName>-wf-<workflowId>-d<n>`, created on the first run and updated by later ones
+when the draft has changed. It then records the run and starts every case as a **test
+case** on that state machine, in the same request. A run is limited to 50 cases because
+starting them must finish within API Gateway's 29 seconds.
+
+A run's case is an ordinary test case with three additions: its META names its run
+(`calibration: {runId, name}`), every item of it carries `expiresAt` (the case table's
+time to live) seven days after the run started, and it writes no `IDENT#` items, so no
+`searchCases`, identifier listing or correlation ever finds it. A Viewer does not see it,
+as with every test case. Its script (the case's documents, answers, agent outputs, fixture
+policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item, written before
+its execution starts; a step of a calibration case that finds no script fails rather than
+run against the live services.
+
+How each step behaves in a calibration case:
+
+| Step | In a calibration case |
+|---|---|
+| `lookup` (`policy`) | Reads the case's fixture policy, never the policies table. A policy number the fixture does not have is not found. The fixture's rule set may be a draft revision |
+| `lookup` (`accumulator`), `accumulate` | Read and write totals in the case table under `CALRUN#<runId>#ACC#<policy>#<insured>#<period>`, starting from the case's `accumulatorsBefore`, each with the case's expiry. The policies table is never read or written |
+| `decision`, `switch`, `fork`, `verdict` | As in any case |
+| `human_task` | No task is created and nobody is asked. The step checks the script's answers against the task's questionnaire with the host's `check_answers`, records `task_answered` with the actor `{kind: "calibration", id: <runId>}`, and resolves its own task token with `SendTaskSuccess` before it returns, so the execution goes on at once. A step the script does not answer, or answers with something the questionnaire refuses, fails (the error is `CalibrationScriptError`) and the case refers |
+| `wait_document` | Registers no waiter. The script's `{class, facts}` for the step is recorded as `wait_resolved` (`method: "calibration"`) and `document_result`, and resolves the token at once. A missing document, or one of another class than the step's `documentClass`, fails the step as above |
+| `run_profile` | With a scripted `{class, facts}`, answered at once as `wait_document` is, and nothing is processed. Otherwise the document (the case's URI for the step, or the one the definition names) is submitted through the host pipeline as for any case, with `submission-source: test-studio` (see below) |
+| `action` | Captured, never sent: `action_sent` has `captured: true` and no `messageId`, as for every test case. On a draft revision the step checks only that the target is bound, since a draft has no approved bindings |
+| `agent` | With a scripted output for the step, the output is checked against the step's output schema and recorded as `agent_output` with `scripted: true` and no model; otherwise the model is called as for any case, and the event says `scripted: false` |
+
+**Documents and review.** A calibration document is submitted with the S3 metadata
+`submission-source: test-studio`, the value the host's own Test Studio copier writes
+(`src/lambda/test_file_copier`). From the host's code, with nothing observed on a deployed
+stack:
+
+* Review routing never holds such a document in a review queue: `routing_step.decide`
+  answers `continue` with the reason `test_studio` before anything else, and
+  `review_mode` reads it as legacy. So no review queue item, no claim and no review status
+  object is written for it, and it cannot reach `HITL_IN_PROGRESS`. Of the mechanisms
+  available this is the one that guarantees no production queue item, which is why it was
+  chosen over resolving a hold afterwards.
+* The legacy review mode still applies its marking. Under a profile with `hitl.enabled`
+  and a section below its confidence threshold, the host sets `HITLStatus` to
+  `PendingReview` on the tracking row, as it does for any Test Studio document, and the
+  document then shows in the document list's legacy review filter. The document signal
+  function does not wait for that mark when the `DOCWAIT` item names a run, because a
+  calibration run measures the machine's output; a review-queue hold would still hold.
+* Prefix and attribute mappings do not apply (an internal producer pins its own profile),
+  so the step's profile is always the one processed.
+* Under strict tenant isolation, a document under `workflows/` belongs to no tenant. The
+  internal-producer exemption admits it when the step's profile belongs to no tenant
+  either; when the profile is a tenant's, the Test Studio exemption needs a Test Studio
+  test run record, which a calibration document does not have, so the host refuses it and
+  the case refers.
+* The document is not part of any Test Studio test run, so it is not scored against a
+  baseline or counted in a test run's results.
+
+**Completion.** A run completes asynchronously, recorded by the step function rather than
+by a runner of its own. Every execution of a calibration case ends in one of two ways the
+step function already sees: a verdict (every path of a state machine ends in one,
+including the built-in refer and information-not-found verdicts), or a failed, timed-out
+or aborted execution, which `WorkflowExecutionEndedRule` sends to it. At the verdict the
+step function compares the case's verdict, amount, missing items and the table rows its
+decisions matched with the expected outcome copied into the run, and records the result
+with a conditional write, so a retried invoke records nothing twice; a failed execution
+records the case as `error`. A case that could not start (inputs that do not match the
+input schema, an execution Step Functions refused) is recorded as `error` by the API
+when it starts the run. The write that records a run's last case sets the run `passed`
+when every case passed, and `failed` otherwise. A separate runner (a Lambda polling the
+executions, or a rule of its own) was not needed: it would add a function, a trigger and a
+polling interval to learn what these two paths already learn at the moment it happens.
+The step function's role may write only `CALRUN#` items of `WorkflowsTable`.
+
+A case whose execution waits, for a document the host is still processing, keeps its run
+`running` until the step's own timeout, a day by default. There is no run-level deadline.
+
+**The comparison.** Each field `expected` names is compared, and a field it does not name
+is not: the verdict exactly; the amount as a decimal, so `"486.00"` equals `"486"`, and
+`"amount": null` expects no amount; `missing` as a set of item names; each of `ruleHits`
+(and `rules`) must be among the rows the case's decisions matched. A case whose events
+carry a `CalibrationScriptError` fails with that message whatever its verdict, so a case
+whose script did not answer a task cannot pass by being referred.
+
+#### A rule set run
+
+A rule set run starts no execution. It evaluates the rule set revision's model with the
+KIE engine on each case's `facts`, in the request, with the verdict decision required as
+a decision step requires its outputs: a missing input gives `info_not_found` and names
+the input, and any other null or error gives `refer`. The run is complete when
+`startCalibrationRun` answers. `facts` are the model's inputs, not a document's extracted
+fields: a mapping from extracted fields to inputs is what a workflow's decision step
+does, so testing that mapping needs a workflow run.
+
+#### Approval (D-23)
+
+`approveRevision` of a revision whose `source` is `designer` needs a run of that revision
+that passed, ran every case of the set (not a subset named in `cases`), started after the
+revision was last changed (`startedAt` later than its `updatedAt`), and read the set at
+its current version. Otherwise it answers `Conflict` and says which of these is missing:
+no set, no run, the latest run still running or failed (with its counts), a run of only
+some cases, a run older than the revision, or a set changed since the run (with both
+versions). The rule applies to rule set revisions as well. A `manual` revision is not
+subject to it, and no service role can approve in any case.
+
+#### What a run does not isolate
+
+* **Model calls.** An agent step without a scripted output calls the stack's model, which
+  costs what any call costs and sends the step's declared reads to Bedrock.
+* **Document processing.** A `run_profile` step without a scripted result processes the
+  document through the host pipeline: it is billed like any document, has a tracking row,
+  appears in the document list (as a Test Studio document), and is processed under the
+  real profile, so the run measures that profile as it is.
+* **Definitions.** Each step reads the case's revision when it runs. An edit to a draft
+  while its run is in progress can therefore change what later steps of the run read. Such
+  a run cannot satisfy D-23, because it started before the revision last changed.
+* **Expiry timing.** DynamoDB deletes expired items within a few days of `expiresAt`,
+  not at it, so a run's cases may be readable for a while after seven days. Run records do
+  not expire.
+* **State machines.** A draft's `-d<n>` state machine is left in place after the run and
+  after approval; like the others, it is not deleted with the stack.
+
 ### Retries, errors and failed executions
 
 Every task retries `Lambda.ServiceException`, `Lambda.AWSLambdaException`,
@@ -922,7 +1083,8 @@ with nothing running it. `startCase` does the same when `StartExecution` itself 
 revision's state machine named after the case id, with the case-start context as its
 input, and stores the execution ARN on the case. A repeated idempotency key returns the
 existing case and starts nothing. A test case on a draft revision records
-`case_started` and does not execute. A test case on an approved revision executes like
+`case_started` and does not execute; only a calibration run executes a draft, on the
+draft's own state machine (see [Calibration](#calibration)). A test case on an approved revision executes like
 any other case, including its accumulator writes.
 
 ### Infrastructure
@@ -976,6 +1138,14 @@ configuration table and the Bedrock guardrail to the workflows stack as paramete
 the host REST API's base URL (the API resolver stack's `HttpApiEndpoint`) as
 `HostApiUrl`, which the workflows stack exports as `<StackName>-WorkflowsApiUrl` for
 clients of the Cognito route.
+* for calibration, a `TestSetBucketName` parameter (the main stack's TestSetBucket),
+  from which `WorkflowStepsDocumentsPolicy` lets the step function read (`s3:GetObject`
+  and `s3:ListBucket`) a calibration case's source documents; `dynamodb:UpdateItem` on
+  `WorkflowsTable` for the step function only on items whose key starts `CALRUN#`
+  (`dynamodb:LeadingKeys`), where it records a case's result; and `dynamodb:DeleteItem`
+  for the Workflow API function on `CAL#` items as well as `SVC#` ones, for
+  `deleteCalibrationCase`. The step function resolves a calibration case's task tokens
+  with the `states:SendTaskSuccess` grant it already holds for refused documents;
 * the `Tasks` index on `CasesTable`, and a policy on the Workflow API function's role
   allowing `dynamodb:Query` on that index and `states:SendTaskSuccess` on
   `arn:<partition>:states:<region>:<account>:stateMachine:<StackName>-wf-*`, the same
@@ -1003,4 +1173,6 @@ deleting the stack does not delete them.
 | — | Workflow queues have members | No. Every Reviewer sees every workflow queue's tasks (see [Human tasks](#human-tasks)) |
 | — | An action step's send and an agent step's model call work on a deployed stack | Unverified. The sender is tested against moto SQS and the agent step against a stub model and the host client over a stub Converse client; no model was called and nothing was deployed. `nested/workflows/scripts/e2e_rfi.py` exercises a deployed stack and has not been run. In particular, that `aws:ResourceTag/idp:workflow-target` conditions `sqs:SendMessage` and that `bedrock:InferenceProfileArn` admits the profile's foundation-model calls are inferred from the AWS documentation |
 | — | Agent steps work outside the US geography | No. The default `WorkflowsAgentModelId` is a `us.` profile and the main stack does not pass the parameter, so a stack in another geography refers its agent steps (the profile does not exist there) until the main stack gains a parameter for it |
-| — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval; delete `<StackName>-wf-*` state machines by hand |
+| — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval or by a calibration run of a draft; delete `<StackName>-wf-*` state machines by hand |
+| — | A calibration run completes on a deployed stack | Unverified. Runs are tested through the ASL test interpreter with the real step runner, moto tables, a stub Step Functions client and the engine's recorded answers; `nested/workflows/scripts/e2e_calibration.py` exercises a deployed stack and has not been run. That a `.waitForTaskToken` state accepts `SendTaskSuccess` sent from inside the invoke it is waiting on is inferred from the Step Functions documentation; the refused-document path relies on the same |
+| — | A Test Studio submission source keeps a calibration document out of every review queue | Inferred from the host's code (`review_queues.routing_step.decide`, `routing.review_mode`), not observed on a deployed stack |

@@ -204,7 +204,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | S2b |
 | `listTasks`, `getTask` | Case-level human tasks | Admin, Author, Reviewer | none | M2a |
 | `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | M2a |
-| `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns`, `listCalibrationCases`, `updateCalibrationCase` | Calibration sets and runs against a revision | Admin, Author | `designer` | Planned (M3) |
+| `listCalibrationCases`, `putCalibrationCase`, `updateCalibrationCase`, `deleteCalibrationCase` | A workflow's or rule set's calibration set | Admin, Author | `designer` | M3 |
+| `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns` | Run a revision against its calibration set, and read the results | Admin, Author | `designer` | M3 |
 | `approveFeatureServiceRoles` | Approve an extension's pending service-role registration | Admin | none | S2c |
 | `putServicePrincipal`, `deleteServicePrincipal` | Register or remove a principal that is not an extension | Admin | none | S2c |
 | `listServicePrincipals` | Every service-role registration, with its status | Admin | none | S2c |
@@ -223,7 +224,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 ```
 
 * `revision` is optional and defaults to the live (approved) revision. A draft revision
-  can be started only with the `test` flag, which calibration uses.
+  can be started only with the `test` flag, and such a case is recorded but does not
+  execute; to execute a draft, run its calibration set (see [Calibration](#calibration)).
 * `inputs` is validated against the definition's `input.schema`.
 * `identifiers` are indexed for correlation and `searchCases`. Their values never appear
   in logs or metrics.
@@ -432,9 +434,12 @@ It answers `Conflict` when:
   stack's;
 * an `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the
   one inference profile the step function's role may invoke;
-* the revision's `source` is `designer`. Such a revision needs a passing calibration run
-  newer than the revision, and calibration is not available yet, so it cannot be
-  approved in this release. A `manual` revision is not subject to this rule;
+* the revision's `source` is `designer` and no calibration run of it satisfies decision
+  D-23: a run with `status: passed` of this revision, of every case of its calibration
+  set (not `partial`), with `startedAt` after the revision's `updatedAt`, and with
+  `setVersion` equal to the set's current version. The message says which of these is
+  missing. This applies to rule set revisions too. A `manual` revision is not subject to
+  this rule;
 * the state machine's name would be longer than Step Functions' 80 characters;
 * Step Functions refuses the state machine, or another approval or an edit of the draft
   won the race. Approval is one conditional write, so two approvals cannot both succeed.
@@ -523,6 +528,116 @@ extension's API notes sketch the same operations. Four differences are deliberat
 * a queue is a review queue id, lowercase (`adjusters`, not `Adjusters`);
 * `claimTask` and `answerTask` return the task, and `answerTask` also takes `channel`;
   `listTasks` also takes `limit` and `nextToken`, and returns `nextToken`.
+
+### Calibration
+
+A workflow or a rule set has one **calibration set**: up to 50 named cases, each with the
+outcome it should reach. A run checks a draft or approved revision against them. Every
+operation names the set's owner as `workflowId` or `ruleSetId` (`ruleSetId` wins when both
+are given), which must exist. The design, including how each step behaves in a
+calibration case and what a run does not isolate, is in
+[Calibration](workflows-design.md#calibration).
+
+**A case.** `name` (1 to 128 characters, no `#`) and `expected` are required.
+
+```json
+{"name": "dental illness is covered",
+ "description": "A 640.00 dental claim after the waiting period",
+ "inputs": {"policy_number": "HPM-1001", "claim_packet": "s3://<TestSetBucket>/claims/b.pdf"},
+ "documents": {"read-invoice": {"class": "Invoice", "facts": {"total_amount": "640.00"}},
+               "vet-notes": {"class": "VetNotes", "facts": {"condition": "dental"}}},
+ "answers": {"adjuster-review": {"answers": {"approve_line_item": true},
+                                 "drafts": {"letter": "Dear clinic, …"}}},
+ "agentOutputs": {"draft": {"text": "Dear clinic, …"}},
+ "policy": {"policyNumber": "HPM-1001", "insured": {"id": "pet-1"}, "…": "…"},
+ "accumulatorsBefore": {"deductible": "0", "limit": "1000.00"},
+ "expected": {"verdict": "approve", "amount": "486.00",
+              "ruleHits": [{"decision": "Coverage", "rule": "coverage-dental-illness"}]}}
+```
+
+| Field | Set kind | Meaning |
+|---|---|---|
+| `inputs` | workflow | The workflow input, checked against the definition's `input.schema` when the run starts the case |
+| `documents` | workflow | By step id. A `run_profile` step processes an `s3://` URI given here (a string, or `{uri}`) in place of the document its definition names; the URI must be in the stack's TestSetBucket, InputBucket or OutputBucket. `{class, facts, key?}` answers a `run_profile` or `wait_document` step at once with that result, and nothing is processed. A `wait_document` step needs one |
+| `answers` | workflow | By human task step id: `{answers, drafts?}`, or the answers themselves. Checked against the task's questionnaire. A human task needs one |
+| `agentOutputs` | workflow | By agent step id: the output, checked against the step's output schema. Without one, the model is called |
+| `policy` | workflow | The fixture policy record policy lookups read, in `putPolicy`'s shape. Without one, a policy lookup finds no policy |
+| `accumulatorsBefore` | workflow | The used totals, by accumulator name, the case starts from; a total not named starts at `"0"` |
+| `facts` | rule set | The rule set model's input data, by name; amounts as decimal text |
+| `model` | rule set | The rule set model to evaluate; needed when the rule set has more than one |
+| `outputs` | rule set | `{verdict?, amount?}`: the decisions the verdict and the amount are read from, `Outcome` and `Payable amount` by default |
+| `expected` | both | `{verdict, amount?, missing?, ruleHits?}`. `amount` is decimal text or null (no amount expected); `missing` names the missing items; `ruleHits` lists `{decision, rule}` rows the case's decisions must match. `rules`, a list of rule ids or `<decision>/<rule>`, is accepted beside `ruleHits`. A field not given is not compared |
+
+A field the set's kind does not read (`facts` in a workflow set, `inputs` in a rule set
+set) is stored and returned as given.
+
+| Operation | Request `input` | Response |
+|---|---|---|
+| `listCalibrationCases` | `{"workflowId" \| "ruleSetId"}` | `{"items": [case, …], "setVersion"}`, by name. Each case adds `updatedBy`, `updatedAt` and, once its expected outcome was edited, `editedBy` and `editedAt` |
+| `putCalibrationCase` | `{"workflowId" \| "ruleSetId", "case"}` | The stored case, with `setVersion`. It replaces a case of the same name; a put that changes nothing leaves the version as it was. `BadRequest` names what is wrong with the case, and a set already holding 50 cases refuses a new one |
+| `updateCalibrationCase` | `{"workflowId" \| "ruleSetId", "name", "expected"}` | The case, with only `expected` replaced, `editedBy` and `editedAt` set, and `setVersion`. `ResourceNotFound` for a case the set does not have |
+| `deleteCalibrationCase` | `{"workflowId" \| "ruleSetId", "name"}` | `{"name", "deleted": true \| false, "setVersion"}` |
+| `startCalibrationRun` | `{"workflowId" \| "ruleSetId", "revision", "cases"?}` | The run. `cases` is optional: a list of names runs only those cases (the run is `partial`), and a list of case objects stores each in the set first, keeping an `expected` a person edited with `updateCalibrationCase`, then runs them |
+| `getCalibrationRun` | `{"runId"}` | The run |
+| `listCalibrationRuns` | `{"workflowId" \| "ruleSetId", "revision"?, "limit"?}` | `{"items": [run, …]}`, newest first; `limit` is 1 to 50, default 20 |
+
+Every change to a case (a put that changes it, an edit, a delete) increments the set's
+`version`. A run records the version it read, and approval compares it with the current
+one.
+
+**A run.**
+
+```json
+{"runId": "cr-01JF…", "kind": "workflow", "id": "pet-reimbursement",
+ "workflowId": "pet-reimbursement", "revision": 4, "setVersion": 7,
+ "status": "failed", "partial": false,
+ "startedAt": "2026-12-05T10:00:00.000Z", "finishedAt": "2026-12-05T10:03:12.000Z",
+ "startedBy": {"kind": "user", "id": "…"},
+ "counts": {"total": 2, "passed": 1, "failed": 1, "error": 0, "running": 0},
+ "cases": [
+   {"name": "dental illness is covered", "caseId": "c-01JF…", "status": "passed",
+    "passed": true, "mismatches": [],
+    "expected": {"verdict": "approve", "amount": "486.00"},
+    "actual": {"verdict": "approve", "amount": "486", "missing": [],
+               "ruleHits": [{"decision": "Coverage", "rule": "coverage-dental-illness"}]}},
+   {"name": "wellness is declined", "caseId": "c-01JG…", "status": "failed",
+    "passed": false, "mismatches": ["verdict: expected decline, got approve"],
+    "expected": {"verdict": "decline"}, "actual": {"verdict": "approve", "…": "…"}}]}
+```
+
+`status` is `running` until every case has a result, then `passed` when every case
+passed and `failed` otherwise. A case is `running`, `passed`, `failed` (it reached a
+verdict that differs from `expected`, or its script was missing an answer a step
+needed; `mismatches` says how) or `error` (it could not start, or its execution failed,
+timed out or was aborted). Amounts are compared as decimals, so `"486.00"` and `"486"`
+are equal. A rule set run adds `ruleSetId` and `ruleSet` (`"<id>@<revision>"`), has no
+`caseId`s, and is complete in the `startCalibrationRun` response; a workflow run is
+`running` in that response and completes as its cases reach their verdicts.
+
+`startCalibrationRun` answers `Conflict` for a revision that is retired or has problems,
+a workflow revision that uses a step this release does not run, and a draft whose state
+machine name would exceed 80 characters; `BadRequest` for a set with no cases and for
+`cases` naming a case the set does not have; and `UnknownOperation` on a stack without
+the workflow runtime (a workflow run) or the decision engine (a rule set run). A
+calibration run's cases are test cases: a Viewer does not see them, and they expire seven
+days after the run started.
+
+**Where this differs from what the insurance claims extension expects.** Its API notes
+sketch these operations; the differences are:
+
+* the per-case results are `cases`, not `results`. Each carries `passed` beside
+  `status`, and the run carries `workflowId` (or `ruleSetId` and `ruleSet`);
+* a case's `documents` is an object keyed by step id rather than a list of
+  `{class, key}`, because a list does not say which step a document is for, and its
+  `policy` is a fixture policy record rather than a policy id;
+* `expected.ruleHits` is `{decision, rule}`; `rules` is accepted as well;
+* `updateCalibrationCase` also takes `ruleSetId`, and returns `setVersion`;
+* `startCalibrationRun` with `ruleSetId` is a rule set run, and `workflowId` and
+  `workflowRevision` beside it are ignored. A rule set case's `facts` are the model's
+  input data by name, so cases written as a document's extracted fields (`{"bill": …}`)
+  report the missing inputs: running a rule set through a workflow's mapping from
+  extracted fields to inputs is a workflow run of a revision whose fixture policy names
+  that rule set revision.
 
 ## Errors
 
