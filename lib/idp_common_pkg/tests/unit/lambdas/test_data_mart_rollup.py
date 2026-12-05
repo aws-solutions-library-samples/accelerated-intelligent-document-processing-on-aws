@@ -2245,15 +2245,14 @@ class TestBedrockPricing:
         p = rollup._bedrock_price_for_model("us.anthropic.claude-sonnet-4-20250514")
         assert p["in"] == 3.0e-6
 
-    def test_unknown_model_falls_back_to_zero(self, rollup):
-        """Round-7 review fix: an unknown model must NOT get Sonnet
-        defaults (which silently overcounts Nova-Lite by 50× and
-        undercounts Opus by 5×). Instead it gets 0.0 — the missing
-        row / zero cost is a clearer signal than a wrong-by-1×-to-50×
-        number. An ERROR log surfaces the config gap.
+    def test_unknown_model_is_unpriced(self, rollup):
+        """An unknown model must NOT get Sonnet defaults (which silently
+        overcounts Nova-Lite by 50× and undercounts Opus by 5×), and must not
+        read as free either: its rates are None, so the row's Bedrock cost is
+        NULL (#1964). An ERROR log names the config gap.
         """
         p = rollup._bedrock_price_for_model("some-brand-new-model")
-        assert p == {"in": 0.0, "out": 0.0}
+        assert p == {"in": None, "out": None}
 
     def test_none_model_falls_back(self, rollup):
         p = rollup._bedrock_price_for_model(None)
@@ -5214,3 +5213,199 @@ def test_bedrock_pricing_load_prices_a_default_model_a_saved_table_omits(
         "bedrock/old": {"inputTokens": 2.0e-6},
         "bedrock/new": {"inputTokens": 3.0e-6},
     }
+
+
+def _shipped_pricing_config():
+    import yaml
+
+    from idp_common.config.models import STORED_PRICING_CONTEXT, PricingConfig
+
+    path = os.path.join(
+        os.path.dirname(__file__), "../../../../../config_library/pricing.yaml"
+    )
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    return raw, lambda doc: PricingConfig.model_validate(
+        doc, context=STORED_PRICING_CONTEXT
+    )
+
+
+def _rows_for(module, model, tokens_in, tokens_out):
+    with patch.object(module, "_get_lambda_memory_mb", return_value=(1024, "arm64")):
+        return module._build_control_plane_rows(
+            function_name="AnalyticsAgentFn",
+            own_component="analytics-agent",
+            hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+            metrics={
+                "duration_ms": 1.0,
+                "invocations": 1.0,
+                "athena_by_component": {},
+                "bedrock_by_component_model": {
+                    (None, model): {"in": tokens_in, "out": tokens_out},
+                },
+            },
+        )
+
+
+def _loaded_rollup(doc):
+    """The rollup module with ``doc`` as the merged pricing, through the real loader."""
+    _raw, validate = _shipped_pricing_config()
+    module = _load_with_env(CONFIGURATION_TABLE_NAME="t")
+    manager = MagicMock()
+    manager.get_merged_pricing.return_value = validate(doc)
+    with patch("idp_common.config.ConfigurationManager", return_value=manager):
+        module._load_bedrock_pricing_from_config()
+    return module
+
+
+@pytest.mark.unit
+class TestUnpricedBedrockCostIsNull:
+    """A Bedrock row the pricing cannot price is NULL, not $0.00 (#1964).
+
+    ``_pick`` answered 0.0 for a unit the model's entry does not list and a model
+    with no entry got ``{in: 0.0, out: 0.0}``, so ``control_plane_hourly`` stored
+    a measured-looking zero. The ``metering`` table records the same gap as NULL.
+    The entry is a shipped one from ``config_library/pricing.yaml``, read through
+    the rollup's real pricing loader.
+    """
+
+    @staticmethod
+    def _entry():
+        raw, _validate = _shipped_pricing_config()
+        entry = next(
+            e
+            for e in raw["pricing"]
+            if e["name"].startswith("bedrock/")
+            and {"inputTokens", "outputTokens"} <= {u["name"] for u in e["units"]}
+        )
+        rates = {u["name"]: float(u["price"]) for u in entry["units"]}
+        return entry, rates
+
+    def test_a_fully_priced_shipped_model_is_priced(self):
+        entry, rates = self._entry()
+        module = _loaded_rollup({"pricing": [entry]})
+        model = entry["name"].split("/", 1)[1]
+        (row,) = _rows_for(module, model, 1000, 200)
+        expected = 1000 * rates["inputTokens"] + 200 * rates["outputTokens"]
+        assert row["est_bedrock_cost"] == pytest.approx(expected)
+        assert expected > 0
+
+    def test_a_unit_the_entry_does_not_list_makes_the_row_unpriced(self):
+        entry, rates = self._entry()
+        without_output = {
+            "name": entry["name"],
+            "units": [u for u in entry["units"] if u["name"] != "outputTokens"],
+        }
+        module = _loaded_rollup({"pricing": [without_output]})
+        model = entry["name"].split("/", 1)[1]
+        (row,) = _rows_for(module, model, 1000, 200)
+        assert row["est_bedrock_cost"] is None
+        # No output tokens: the missing rate costs nothing, so the row prices.
+        (row,) = _rows_for(module, model, 1000, 0)
+        assert row["est_bedrock_cost"] == pytest.approx(1000 * rates["inputTokens"])
+
+    def test_an_unreadable_price_makes_the_row_unpriced(self):
+        entry, _rates = self._entry()
+        bad = {
+            "name": entry["name"],
+            "units": [
+                {**u, "price": "0x10"} if u["name"] == "inputTokens" else u
+                for u in entry["units"]
+            ],
+        }
+        module = _loaded_rollup({"pricing": [bad]})
+        (row,) = _rows_for(module, entry["name"].split("/", 1)[1], 1000, 200)
+        assert row["est_bedrock_cost"] is None
+
+    def test_a_model_with_no_entry_is_unpriced(self):
+        entry, _rates = self._entry()
+        module = _loaded_rollup({"pricing": [entry]})
+        (row,) = _rows_for(module, "vendor.unpriced-model-v1:0", 1000, 200)
+        assert row["est_bedrock_cost"] is None
+        # Lambda compute on the same row is still costed.
+        assert row["est_lambda_cost"] > 0
+
+    def test_the_null_cost_is_written_as_a_parquet_null(self):
+        import io as _io
+
+        import pyarrow.parquet as _pq
+
+        entry, _rates = self._entry()
+        module = _loaded_rollup({"pricing": [entry]})
+        rows = _rows_for(module, "vendor.unpriced-model-v1:0", 1000, 200)
+        s3 = MagicMock()
+        with (
+            patch.object(module, "_s3_object_exists", return_value=False),
+            patch.object(module, "s3_client", s3),
+        ):
+            module._write_parquet(rows, "k", schema_name="control_plane")
+        table = _pq.read_table(_io.BytesIO(s3.put_object.call_args.kwargs["Body"]))
+        assert table.column("est_bedrock_cost").to_pylist() == [None]
+        assert table.column("bedrock_tokens_in").to_pylist() == [1000]
+
+
+def _repeated_name_tables():
+    """Pricing tables that repeat a shipped entry's name, built from the shipped entry.
+
+    ``split``: the first row lists every unit, the second relists one unit at its
+    real rate after the first gave it a wrong one — so a reader that keeps only
+    the last row loses the other units, and one that keeps only the first row
+    prices the relisted unit wrong. ``later_invalid``: the second row relists the
+    unit with a price that cannot be read, which leaves it unpriced.
+    """
+    raw, _validate = _shipped_pricing_config()
+    entry = next(
+        e
+        for e in raw["pricing"]
+        if e["name"].startswith("bedrock/")
+        and {"inputTokens", "outputTokens"} <= {u["name"] for u in e["units"]}
+    )
+    relisted = next(u for u in entry["units"] if u["name"] == "outputTokens")
+    first = {
+        "name": entry["name"],
+        "units": [
+            {**u, "price": "9.0"} if u["name"] == "outputTokens" else u
+            for u in entry["units"]
+        ],
+    }
+    split = [first, {"name": entry["name"], "units": [relisted]}]
+    later_invalid = [
+        entry,
+        {"name": entry["name"], "units": [{**relisted, "price": "0x10"}]},
+    ]
+    return entry, split, later_invalid
+
+
+@pytest.mark.unit
+class TestRepeatedPricingName:
+    """Every cost reader resolves a repeated pricing entry name the same way (#1964).
+
+    ``build_pricing_map`` combined same-named entries while this rollup's loader
+    and the web UI's ``toPricingLookup`` kept only the last one, so one table
+    priced differently in the cost report, the control-plane table and the
+    document cost panel. ``metering-cost.test.ts`` pins the UI to the same tables.
+    """
+
+    def test_the_loader_combines_same_named_entries_like_build_pricing_map(self):
+        from idp_common.config.models import IDPConfig
+        from idp_common.reporting.pricing import build_pricing_map
+
+        entry, split, later_invalid = _repeated_name_tables()
+        for table in (split, later_invalid):
+            module = _loaded_rollup({"pricing": table})
+            reference = build_pricing_map(
+                IDPConfig.model_validate({"pricing": table}).pricing
+            )
+            expected = {
+                k: {u: v for u, v in units.items() if v is not None}
+                for k, units in reference.items()
+            }
+            assert module._bedrock_pricing_map == expected
+
+        rates = {u["name"]: float(u["price"]) for u in entry["units"]}
+        module = _loaded_rollup({"pricing": split})
+        price = module._bedrock_price_for_model(entry["name"].split("/", 1)[1])
+        assert price == {"in": rates["inputTokens"], "out": rates["outputTokens"]}
+        module = _loaded_rollup({"pricing": later_invalid})
+        price = module._bedrock_price_for_model(entry["name"].split("/", 1)[1])
+        assert price == {"in": rates["inputTokens"], "out": None}

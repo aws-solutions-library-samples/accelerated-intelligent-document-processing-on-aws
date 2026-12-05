@@ -28,9 +28,14 @@ import type { NonChargeableUnits } from '../../graphql/awsjson-types';
 
 export type { NonChargeableUnits };
 
+/**
+ * Prices by pricing key and unit. A `null` price is a unit the entry lists with
+ * a price that cannot be read (see `toPricingLookup`), which is unpriced in every
+ * case; a unit the entry does not list is simply absent.
+ */
 export interface PricingLookup {
   [serviceName: string]: {
-    [unitName: string]: number;
+    [unitName: string]: number | null;
   };
 }
 
@@ -67,6 +72,9 @@ export interface UnitPriceContext {
  *
  * Returns:
  * - the price, when the matched entry lists the unit;
+ * - `null`, when the matched entry lists the unit with a price that cannot be
+ *   read, whatever the count and whatever the backend declares about the unit —
+ *   the same answer `unit_cost` gives;
  * - `0`, when an entry matches, does not list the unit, and either the backend
  *   declares that unit non-chargeable for that entry or the metered count is 0;
  * - `null` — unpriced, rendered 'None'/'N/A' and left out of every total — when
@@ -103,6 +111,8 @@ export const lookupUnitPrice = (
     const serviceCosts = pricingData[candidate];
     if (serviceCosts !== undefined && serviceCosts !== null) {
       const price = serviceCosts[unit];
+      // Listed with a price nobody can value: unpriced, never 0 (`Number(null)`).
+      if (price === null) return null;
       if (price !== undefined) return Number(price);
 
       // The entry matched but lists no rate for this unit. Whose question that is

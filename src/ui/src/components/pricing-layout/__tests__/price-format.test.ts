@@ -185,6 +185,7 @@ describe('the cost panel price lookup', () => {
         },
       ],
     });
-    expect(lookup).toEqual({ 'bedrock/m': { outputTokens: 2.0e-6 } });
+    // Kept as null rather than left out, so the unit cannot read as unlisted.
+    expect(lookup).toEqual({ 'bedrock/m': { inputTokens: null, outputTokens: 2.0e-6 } });
   });
 });
