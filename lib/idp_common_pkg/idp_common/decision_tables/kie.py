@@ -44,7 +44,9 @@ Invoker = Callable[[dict[str, Any]], dict[str, Any]]
 class EngineRefusal(DecisionTableError):
     """The engine refused the models or the request. ``code`` and ``findings`` say why."""
 
-    def __init__(self, code: str, message: str, findings: Optional[list[dict]] = None) -> None:
+    def __init__(
+        self, code: str, message: str, findings: Optional[list[dict]] = None
+    ) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
         self.findings = findings or []
@@ -128,7 +130,9 @@ def _lambda_invoker(function_name: str) -> Invoker:
         )
         payload = response["Payload"].read()
         if response.get("FunctionError"):
-            raise EngineRefusal("ENGINE_ERROR", payload.decode("utf-8", "replace")[:2000])
+            raise EngineRefusal(
+                "ENGINE_ERROR", payload.decode("utf-8", "replace")[:2000]
+            )
         return loads_exact(payload)
 
     return invoke
@@ -137,7 +141,9 @@ def _lambda_invoker(function_name: str) -> Invoker:
 class KieEngine:
     """Evaluates through the KIE DMN engine Lambda."""
 
-    def __init__(self, invoke: Optional[Invoker] = None, function_name: str = "") -> None:
+    def __init__(
+        self, invoke: Optional[Invoker] = None, function_name: str = ""
+    ) -> None:
         self._invoke = invoke
         self._function_name = function_name
 
@@ -204,18 +210,27 @@ class KieEngine:
             model=response.get("model", {}),
         )
 
-    def evaluate(self, table: DecisionTable, context: Mapping[str, Any]) -> DecisionResult:
+    def evaluate(
+        self, table: DecisionTable, context: Mapping[str, Any]
+    ) -> DecisionResult:
         """The ``Engine`` protocol: one table, any hit policy, through the engine Lambda."""
         xml, names = table_model(table)
-        values = {column.expression: context.get(column.expression) for column in table.inputs}
+        values = {
+            column.expression: context.get(column.expression) for column in table.inputs
+        }
         evaluation = self.evaluate_model(
             {table.id: xml},
-            {names[column.expression]: values[column.expression] for column in table.inputs},
+            {
+                names[column.expression]: values[column.expression]
+                for column in table.inputs
+            },
             decisions=[table.name or table.id],
         )
         decision = evaluation.decisions.get(table.name or table.id)
         if decision is None or decision.status != "SUCCEEDED":
-            messages = "; ".join(m.get("text", "") for m in (decision.messages if decision else []))
+            messages = "; ".join(
+                m.get("text", "") for m in (decision.messages if decision else [])
+            )
             raise DecisionTableError(f"table {table.id!r} did not evaluate: {messages}")
         result = decision.result
         if len(table.outputs) == 1:
@@ -271,12 +286,20 @@ def table_model(table: DecisionTable) -> tuple[str, dict[str, str]]:
         raise DecisionTableError("the written table has no decision element")
     for index, (expression, name) in enumerate(names.items()):
         type_ref = next(c.type_ref for c in table.inputs if c.expression == expression)
-        element = ET.Element(f"{{{_DMN}}}inputData", {"id": f"{table.id}_{name}", "name": name})
-        variable = ET.SubElement(element, f"{{{_DMN}}}variable", {"id": f"{table.id}_{name}_v", "name": name})
+        element = ET.Element(
+            f"{{{_DMN}}}inputData", {"id": f"{table.id}_{name}", "name": name}
+        )
+        variable = ET.SubElement(
+            element, f"{{{_DMN}}}variable", {"id": f"{table.id}_{name}_v", "name": name}
+        )
         if type_ref:
             variable.set("typeRef", type_ref)
         root.insert(index, element)
-        requirement = ET.Element(f"{{{_DMN}}}informationRequirement", {"id": f"{table.id}_{name}_req"})
-        ET.SubElement(requirement, f"{{{_DMN}}}requiredInput", {"href": f"#{table.id}_{name}"})
+        requirement = ET.Element(
+            f"{{{_DMN}}}informationRequirement", {"id": f"{table.id}_{name}_req"}
+        )
+        ET.SubElement(
+            requirement, f"{{{_DMN}}}requiredInput", {"href": f"#{table.id}_{name}"}
+        )
         decision.insert(index, requirement)
     return ET.tostring(root, encoding="unicode"), names

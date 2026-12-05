@@ -109,8 +109,13 @@ def interpret(
         if gaps:
             missing.extend(gap for gap in gaps if gap not in missing)
         else:
-            detail = "; ".join(m.get("text", "") for m in output.messages) or "result is null"
-            failures.append(f"required decision {name!r} {output.status.lower()}: {detail}")
+            detail = (
+                "; ".join(m.get("text", "") for m in output.messages)
+                or "result is null"
+            )
+            failures.append(
+                f"required decision {name!r} {output.status.lower()}: {detail}"
+            )
 
     if failures:
         status: Status = "refer"
@@ -159,7 +164,11 @@ def evaluate_decision_step(
                 "model": model_ref,
                 "inputs_used": dict(inputs),
                 "outcome": "refer",
-                "error": {"code": refusal.code, "message": str(refusal), "findings": refusal.findings},
+                "error": {
+                    "code": refusal.code,
+                    "message": str(refusal),
+                    "findings": refusal.findings,
+                },
             },
         )
     return interpret(evaluation, required=required, model=model_ref, inputs=inputs)
