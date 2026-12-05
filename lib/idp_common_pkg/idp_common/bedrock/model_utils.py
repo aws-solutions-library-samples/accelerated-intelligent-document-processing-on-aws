@@ -12,14 +12,103 @@ import logging
 import math
 import os
 import re
+import ssl
 import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
+import botocore.exceptions
 import yaml
+from urllib3.exceptions import SSLError as Urllib3SSLError
+from urllib3.util.ssl_match_hostname import CertificateError
 
 logger = logging.getLogger(__name__)
+
+#: botocore's transport failures for a request that got no complete response: the
+#: two base classes botocore's own ``standard`` retry mode treats as transient
+#: (``botocore.retries.standard.TransientRetryableChecker``). ``ConnectionError``
+#: covers a connection that could not be opened or secured (``EndpointConnectionError``,
+#: ``ConnectTimeoutError``, ``SSLError``, ``ProxyConnectionError``); ``HTTPClientError``
+#: covers one that failed after the request was sent (``ConnectionClosedError``,
+#: ``ReadTimeoutError``, ``ResponseStreamingError``, and any other urllib3 failure
+#: botocore's ``httpsession.send`` rewraps).
+#:
+#: Every Bedrock client in this package pins botocore to one attempt so that its own
+#: ladder is the only retry layer (#1706), which makes each ladder responsible for
+#: everything botocore would have retried. They catch these BASES rather than a list
+#: of subclasses: a list missed ``SSLError`` (a TLS session that broke, such as an
+#: unexpected EOF, #2386) and before that ``ConnectionClosedError``.
+#: The one member they do not retry is a certificate that failed verification, which
+#: botocore reports with the same ``SSLError`` class:
+#: :func:`is_certificate_verification_failure` is that rule.
+#: ``tests/unit/bedrock/test_transport_retry_vocabulary.py`` pins this tuple to
+#: botocore's checker, so a botocore that widens its own set fails there.
+BOTOCORE_TRANSIENT_TRANSPORT_ERRORS: Tuple[type[Exception], ...] = (
+    botocore.exceptions.ConnectionError,
+    botocore.exceptions.HTTPClientError,
+)
+
+#: OpenSSL's reason name for a certificate that failed verification, as it appears
+#: in the text of every exception that carries one (``[SSL: CERTIFICATE_VERIFY_FAILED]
+#: certificate verify failed: ...``), including a hostname mismatch.
+_CERTIFICATE_VERIFY_FAILED = "certificate_verify_failed"
+
+_MAX_TRANSPORT_CHAIN = 16
+
+#: The TLS failures whose text is read for OpenSSL's reason name. Not botocore's own
+#: ``SSLError``: its message embeds the request URL, so a model id or endpoint that
+#: happened to contain the reason name would stop a transient failure being retried.
+#: The reason is read from the urllib3 or ``ssl`` exception botocore wraps.
+_SSL_ERROR_TYPES: Tuple[type[Exception], ...] = (
+    Urllib3SSLError,
+    ssl.SSLError,
+)
+
+
+def _transport_chain(error: BaseException):
+    """``error`` and what it wraps: botocore's ``error=`` kwarg, exception ``args``
+    (urllib3's ``SSLError`` holds the ``ssl`` exception there) and ``__cause__``.
+
+    Never ``__context__``, for the reason ``utils.transient_errors`` gives: it is set
+    on any exception raised while another is being handled, so a caller's handled
+    failure would decide this one's verdict. Cycle-safe and bounded."""
+    seen: set[int] = set()
+    pending: list[BaseException] = [error]
+    while pending and len(seen) < _MAX_TRANSPORT_CHAIN:
+        node = pending.pop(0)
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        yield node
+        kwargs = getattr(node, "kwargs", None)
+        if isinstance(kwargs, dict) and isinstance(kwargs.get("error"), BaseException):
+            pending.append(kwargs["error"])
+        pending.extend(a for a in node.args if isinstance(a, BaseException))
+        if node.__cause__ is not None:
+            pending.append(node.__cause__)
+
+
+def is_certificate_verification_failure(error: BaseException) -> bool:
+    """Whether ``error`` is, or wraps, a TLS certificate that failed verification.
+
+    botocore raises the same ``SSLError`` for two different outcomes: a certificate
+    that did not verify (an untrusted issuer, an expired certificate, a hostname
+    mismatch, an intercepting proxy whose CA is not in the bundle), which fails the
+    same way on every attempt, and a TLS session that broke (an unexpected EOF, a
+    connection closed or reset mid-handshake), which is transient.
+    Only the first is excluded from :data:`BOTOCORE_TRANSIENT_TRANSPORT_ERRORS`'s
+    retries. Recognised by the ``ssl`` / urllib3 exception class urllib3 wraps, or
+    by OpenSSL's reason name in the text when the class did not survive."""
+    for node in _transport_chain(error):
+        if isinstance(node, (ssl.SSLCertVerificationError, CertificateError)):
+            return True
+        if (
+            isinstance(node, _SSL_ERROR_TYPES)
+            and _CERTIFICATE_VERIFY_FAILED in str(node).lower()
+        ):
+            return True
+    return False
 
 
 def parse_model_id(model_id: str) -> Tuple[str, Optional[str]]:

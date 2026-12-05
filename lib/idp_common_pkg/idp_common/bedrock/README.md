@@ -1023,15 +1023,27 @@ The BedrockClient automatically handles common failure scenarios:
 
 - Exponential backoff with jitter for rate limits and transient errors
 - Intelligent classification of retryable vs. non-retryable errors
-- A read or connect timeout, a failed connection (`EndpointConnectionError`) and a
-  connection dropped before the response arrived (`ConnectionClosedError`, botocore's
-  rewrap of urllib3's `ProtocolError`) are retried by `_invoke_with_retry` and counted
-  as `BedrockTimeouts`. botocore's own retries are pinned to one attempt, so this
-  ladder is the only one that sees them; a dropped connection used to fall to the
-  unexpected-error branch and fail the call on its first attempt.
-  `tests/unit/bedrock/test_retry_ladder_bounds.py` drives a real `bedrock-runtime`
-  client with only urllib3's `urlopen` replaced, so the exception is the one botocore
-  itself raises (#1706).
+- Every transport failure botocore's own `standard` retry mode treats as transient
+  is retried: its two base classes `ConnectionError` (a failed or timed-out
+  connection, a proxy failure, and a TLS session that broke, `SSLError`) and
+  `HTTPClientError` (a read timeout, a connection dropped before the response arrived,
+  a broken response stream). botocore's own retries are pinned to one attempt, so each
+  ladder is the only layer that sees them, and each catches the same tuple,
+  `model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS`: `_invoke_with_retry` (counted as
+  `BedrockTimeouts`), `_generate_embedding_with_retry` (`BedrockEmbeddingTimeouts`),
+  the bedrock-mantle ladder and the agentic retry decorators in
+  `utils/bedrock_utils.py`. The ladders used to list subclasses, so a broken TLS
+  session and, earlier, a dropped connection failed the call on its
+  first attempt, and the embedding ladder retried no transport failure at all
+  (#1706, #2386).
+- A TLS **certificate that failed verification** is the one exception. botocore
+  reports it with the same `SSLError` class, but it fails identically on every
+  attempt, so no ladder retries it; `model_utils.is_certificate_verification_failure`
+  is the rule, and the call counts as a non-retryable error.
+  `tests/unit/bedrock/test_transport_retry_vocabulary.py` pins the tuple to botocore's
+  checker and builds the `SSLError`s through a real `bedrock-runtime` client;
+  `tests/unit/bedrock/test_retry_ladder_bounds.py` does the same for a dropped
+  connection.
 - An HTTP 500, 502, 503 or 504 reply is retried whatever error code it carries, on
   both `_invoke_with_retry` and `_generate_embedding_with_retry`. That includes the
   bare status botocore uses as the code when a reply names no error type (`"500"`,

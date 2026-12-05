@@ -1088,12 +1088,14 @@ Inside one shard, several durations draw on the same invocation:
 | Lambda `Timeout` | 900 s | The whole invocation — Lambda's maximum, so it cannot be widened |
 
 With botocore held to one attempt, `BedrockClient`'s own ladder is what retries a
-transient network failure on the non-streamed `converse`: a read or connect timeout, a
-failed connection, and a connection dropped before the response arrived
+transient network failure on the non-streamed `converse` and on an embedding request:
+every transport failure botocore's own retries treat as transient. That is a read or
+connect timeout, a failed connection, a proxy failure, a TLS session that broke (an
+`SSLError` such as an unexpected EOF), and a connection dropped before the response arrived
 (`ConnectionClosedError`), including a connection reset or cut short while the
-response body is being read, which botocore reports the same way. The last of these
-used to fail the call on its first attempt.
-The retry ladder around the agentic extraction call retries the same four failures
+response body is being read, which botocore reports the same way. A TLS certificate
+that fails verification is not retried, because it fails the same way every time.
+The retry ladder around the agentic extraction call retries the same failures
 when they happen before the response arrives, including when the Strands agent reports
 one wrapped in its own exception, which it does for every model call after the first
 tool use. Before, that ladder did not retry a dropped or failed connection at all, and

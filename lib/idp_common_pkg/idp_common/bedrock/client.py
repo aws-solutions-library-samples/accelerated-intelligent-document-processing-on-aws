@@ -20,13 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import (
-    ClientError,
-    ConnectionClosedError,
-    ConnectTimeoutError,
-    EndpointConnectionError,
-    ReadTimeoutError,
-)
+from botocore.exceptions import ClientError
 from urllib3.exceptions import ReadTimeoutError as Urllib3ReadTimeoutError
 
 # Releasing a failed attempt before the next one begins. A standard-library-only leaf
@@ -75,11 +69,13 @@ from .guardrail import (  # noqa: F401 - re-exported for existing importers
     guardrail_invoke_model_params,
 )
 from .model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     LONG_CONTEXT_SUFFIX,
     REGION_PREFIXES,
     THROTTLED_HTTP_STATUS,
     get_model_max_output_tokens,
     http_server_error_status,
+    is_certificate_verification_failure,
     metering_model_id,
     parse_max_tokens_limit_from_error,
     parse_model_id,
@@ -143,6 +139,16 @@ except ImportError:
     # Fallback if requests is not available - use dummy exception classes
     RequestsReadTimeout = _RequestsReadTimeout  # type: ignore[misc,assignment]
     RequestsConnectTimeout = _RequestsConnectTimeout  # type: ignore[misc,assignment]
+
+#: What both ladders below retry as a transport failure: botocore's transient
+#: transport bases, plus the urllib3 and requests timeouts that can reach a caller
+#: without botocore's rewrap.
+_TRANSPORT_RETRYABLE_ERRORS: Tuple[type[Exception], ...] = (
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    Urllib3ReadTimeoutError,
+    RequestsReadTimeout,
+    RequestsConnectTimeout,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -2341,25 +2347,25 @@ class BedrockClient:
                     self._put_metric("BedrockNonRetryableErrors", 1)
                     raise
 
-        except (
-            ReadTimeoutError,
-            ConnectTimeoutError,
-            EndpointConnectionError,
-            ConnectionClosedError,
-            Urllib3ReadTimeoutError,
-            RequestsReadTimeout,
-            RequestsConnectTimeout,
-        ) as e:
-            # Handle timeout and connection errors (these are retryable).
-            # ``ConnectionClosedError`` is botocore's rewrap of urllib3's
-            # ``ProtocolError``: the connection dropped before a response arrived,
-            # which is as transient as a read timeout. It is NOT a subclass of any
-            # other class here (it derives from ``HTTPClientError``), so without its
-            # own entry it fell to ``except Exception`` below and failed the call on
-            # the first attempt. botocore's own retry handler would have retried it,
-            # but this client pins botocore to one attempt so that this ladder is the
-            # only one (#1706).
+        except _TRANSPORT_RETRYABLE_ERRORS as e:
+            # Handle timeout and connection errors (these are retryable): every
+            # transport failure botocore's own retry handler would have retried,
+            # which this client pins to one attempt so that this ladder is the only
+            # one (#1706). Caught by botocore's base classes, not by a list of their
+            # subclasses — a list let ``ConnectionClosedError`` and then ``SSLError``
+            # fall to ``except Exception`` below and fail the call on its first
+            # attempt (#2386). See ``BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``.
             error_message = str(e)
+
+            # The one member of that set that fails identically every time.
+            if is_certificate_verification_failure(e):
+                logger.error(
+                    f"Non-retryable Bedrock error for model {model_id}: "
+                    f"TLS certificate verification failed - {error_message}"
+                )
+                self._put_metric("BedrockRequestsFailed", 1)
+                self._put_metric("BedrockNonRetryableErrors", 1)
+                raise
 
             self._put_metric("BedrockTimeouts", 1)
 
@@ -2813,6 +2819,48 @@ class BedrockClient:
                 self._put_metric("BedrockEmbeddingRequestsFailed", 1)
                 self._put_metric("BedrockEmbeddingNonRetryableErrors", 1)
                 raise
+
+        except _TRANSPORT_RETRYABLE_ERRORS as e:
+            # A timeout, a connection that could not be opened or secured, or one
+            # dropped before the reply arrived. This client pins botocore to one
+            # attempt (#1706), so without this branch every one of them fell to
+            # ``except Exception`` below and failed on its first attempt (#2386).
+            error_message = str(e)
+            if is_certificate_verification_failure(e):
+                logger.error(
+                    f"Non-retryable Bedrock error for embedding model {model_id}: "
+                    f"TLS certificate verification failed - {error_message}"
+                )
+                self._put_metric("BedrockEmbeddingRequestsFailed", 1)
+                self._put_metric("BedrockEmbeddingNonRetryableErrors", 1)
+                raise
+            self._put_metric("BedrockEmbeddingTimeouts", 1)
+
+            if retry_count >= max_retries:
+                logger.error(
+                    f"Max retries ({max_retries}) exceeded for embedding. "
+                    f"Last transport error: {error_message}"
+                )
+                self._put_metric("BedrockEmbeddingRequestsFailed", 1)
+                self._put_metric("BedrockEmbeddingMaxRetriesExceeded", 1)
+                raise
+
+            backoff = self._backoff_within_invocation(retry_count)
+            worst = max(worst_attempt_seconds, time.time() - attempt_start_time)
+            if attempt_cannot_finish(worst + backoff, "Bedrock embedding"):
+                self._put_metric("BedrockEmbeddingRequestsFailed", 1)
+                self._put_metric("BedrockEmbeddingRetryAbandonedOutOfTime", 1)
+                raise
+
+            logger.warning(
+                f"Bedrock embedding transport error (attempt {retry_count + 1}/"
+                f"{max_retries}). Error: {error_message}. "
+                f"Backing off for {backoff:.2f}s"
+            )
+            time.sleep(backoff)
+
+            _drop_failed_attempt(e, stop_at=caller_exception)
+            retry = (retry_count + 1, worst)
 
         except Exception as e:
             logger.error(
