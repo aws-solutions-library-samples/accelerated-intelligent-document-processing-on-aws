@@ -286,7 +286,7 @@ companion metric:
 | Metric | Unit | Meaning |
 |---|---|---|
 | `DocumentEstimatedCost` | None (USD) | One datapoint per completed run of a document, carrying exactly the cost written to that run's metering rows: a reprocess or a finished review emits the cost of the stages it ran, not the document's total. Use `Sum` over a period for spend in that period, `Average` for cost per run, `Maximum` for the most expensive single run, `SampleCount` for runs completed |
-| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
+| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`, or listed a unit whose price cannot be read. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
 
 A document for which *no* row could be priced emits **no** cost datapoint rather
 than a zero — a zero would read as a free document, pull the average down and
