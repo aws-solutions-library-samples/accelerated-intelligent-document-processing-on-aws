@@ -1454,3 +1454,16 @@ def test_moves_are_applied_inside_a_count_called_module(tmp_path):
     assert "module.child[0].terraform_data.q has moved to terraform_data.q" in (
         plan.stdout
     )
+
+
+def test_a_policy_named_like_the_directory_read_grant_names_it(schema):
+    """A policy whose label is the translator's own resource-directory read
+    grant is refused with a message saying so (there is no second template
+    policy to name)."""
+    t = _role_template([_policy("SmRoleTfDirectory", "a:A")])
+    with pytest.raises(translate.TranslationError) as raised:
+        translated(t, schema)
+    message = str(raised.value)
+    assert "'SmRoleTfDirectory'" in message
+    assert "resource-directory read policy" in message
+    assert "None" not in message
