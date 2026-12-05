@@ -1359,10 +1359,13 @@ class AssessmentService:
                         e,
                     )
             else:
+                # The output is model text about the document, so it is logged at
+                # DEBUG only; the error line says why it failed and how long it was.
                 logger.error(
-                    f"Error parsing assessment LLM output - invalid JSON?: "
-                    f"{assessment_text} - {e}"
+                    f"Error parsing assessment LLM output - invalid JSON? "
+                    f"({len(assessment_text)} chars): {e}"
                 )
+                logger.debug(f"Unparsed assessment output: {assessment_text}")
 
             if salvaged:
                 # Keep the recovered rows; reconciliation downstream pads the
