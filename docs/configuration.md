@@ -1100,8 +1100,13 @@ every transport failure botocore's own retries treat as transient. That is a rea
 connect timeout, a failed connection, a proxy failure, a TLS session that broke (an
 `SSLError` such as an unexpected EOF), and a connection dropped before the response arrived
 (`ConnectionClosedError`), including a connection reset or cut short while the
-response body is being read, which botocore reports the same way. A TLS certificate
-that fails verification is not retried, because it fails the same way every time.
+response body is being read, which botocore reports the same way. What fails the same
+way every time is not retried, and fails the call on its first attempt: a TLS
+certificate that fails verification, a TLS connection the server refuses to negotiate,
+a CA bundle path that names no file, or a request that cannot be sent as built. These
+are the failures the processing step does not retry either (see
+[Step Functions retry configuration](#step-functions-retry-configuration)), and every
+Bedrock retry ladder, including the agentic one below, applies the same rule.
 The retry ladder around the agentic extraction call retries the same failures
 when they happen before the response arrives, including when the Strands agent reports
 one wrapped in its own exception, which it does for every model call after the first

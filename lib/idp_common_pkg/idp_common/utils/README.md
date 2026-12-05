@@ -75,12 +75,13 @@ transient — botocore's are its two transient transport bases,
 catches, so a TLS session that broke (`SSLError`) or an opaque `HTTPClientError` that
 outlasts a ladder is retried by the task too (#2386). What arrives under those bases
 and fails the same way every time is not transient: a certificate that failed
-verification (`model_utils.is_certificate_verification_failure`), a TLS negotiation
-the peer refused (an OpenSSL reason in `_DETERMINISTIC_TLS_REASONS`, such as
+verification, a TLS negotiation
+the peer refused (an OpenSSL reason in `model_utils._DETERMINISTIC_TLS_REASONS`, such as
 `WRONG_VERSION_NUMBER` for an `https` client on a plaintext port), a CA bundle path
 naming no file, and an `HTTPClientError` wrapping a `ValueError` or `TypeError`,
 which is how botocore reports a request it could not build (an invalid header value,
-a malformed proxy URL); only explicit `raise ... from` links are followed (`__context__` is not, so
+a malformed proxy URL) — `model_utils.is_deterministic_transport_failure`, the same rule
+every Bedrock retry ladder applies; only explicit `raise ... from` links are followed (`__context__` is not, so
 a retry loop's chained attempts or a swallowed transient error cannot make an
 unrelated deterministic failure look transient); message markers are limited to
 transport text (`Read timed out`, `Connection reset`, ...).

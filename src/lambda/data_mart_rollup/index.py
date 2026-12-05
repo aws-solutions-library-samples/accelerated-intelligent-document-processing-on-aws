@@ -595,9 +595,9 @@ def _run_hourly(anchor: Optional[datetime] = None) -> Dict[str, Any]:
         ("metering_docs_hourly", _rollup_metering_docs_hourly),
         ("control_plane_hourly", _rollup_control_plane_hourly),
         # Round-22 sibling of control_plane_hourly for consistency —
-        # data-plane Lambdas' compute cost had no home in the reporting
-        # layer (metering_hourly captures per-doc API service costs but
-        # not the Lambda compute time hosting those calls).
+        # data-plane Lambda compute measured from CloudWatch. metering_hourly
+        # also carries that compute, per doc, as ``*/lambda/*`` rows, so an
+        # all-in total adding this table excludes those rows from metering.
         ("data_plane_lambda_hourly", _rollup_data_plane_lambda_hourly),
     ):
         try:
@@ -1365,10 +1365,14 @@ def _rollup_data_plane_lambda_hourly(
     Sibling of ``_rollup_control_plane_hourly`` — same Duration/
     Invocations math, but scoped to Lambdas tagged ``idp:plane=data``
     and with a minimal Lambda-only schema (no Bedrock/Athena columns).
-    Data-plane Bedrock/Textract API costs already flow through
-    ``metering_hourly`` via ``save_metering_data``'s per-doc metering
-    counters — this table closes the gap for the Lambda compute cost
-    hosting those API calls.
+    ``metering_hourly`` holds more than Bedrock/Textract API cost: the
+    pipeline's processing Lambdas also meter their own invocation per document as
+    ``<context>/lambda/requests`` and ``<context>/lambda/duration`` rows,
+    priced from the ``lambda/*`` pricing entries. This table measures the
+    same compute from CloudWatch instead. An all-in total that adds
+    this table to the metering cost must exclude
+    ``service_api LIKE '%/lambda/%'`` from the metering side, or the
+    data-plane Lambda compute is counted twice.
 
     Idempotency: partition-write skip identical to control_plane_hourly.
     Isolation: per-function try/except (same round-13 pattern) so a
@@ -3370,11 +3374,13 @@ def _discover_data_plane_lambdas() -> List[str]:
     from ``_discover_control_plane_lambdas``. Same tag-based query,
     inverted: everything with ``idp:plane=data`` in the stack tree.
 
-    Data-plane Bedrock/Textract API COSTS already flow through the raw
-    ``metering`` table (per-doc). What's missing is the Lambda compute
-    cost of the OCR/Classification/Extraction/etc. Lambdas themselves —
-    that's what ``data_plane_lambda_hourly`` closes. No Bedrock/Athena
-    metric read here; only Duration/Invocations.
+    Data-plane Bedrock/Textract API costs flow through the raw
+    ``metering`` table (per-doc), and so does the per-doc Lambda compute
+    of the OCR/Classification/Extraction/etc. Lambdas (``*/lambda/*``
+    rows). ``data_plane_lambda_hourly`` measures that compute from
+    CloudWatch; see ``_rollup_data_plane_lambda_hourly`` for the
+    double-count rule. No Bedrock/Athena metric read here; only
+    Duration/Invocations.
     """
     if not STACK_NAME:
         logger.warning("STACK_NAME env var not set; cannot discover Lambdas")
@@ -5751,10 +5757,11 @@ def _write_parquet(
         )
     elif schema_name == "data_plane_lambda":
         # Data-plane Lambda cost: minimal Lambda-only columns. Bedrock
-        # and Textract costs already live in metering_hourly via
-        # save_metering_data's per-doc counters, so this table
-        # deliberately omits them to avoid double-counting and to keep
-        # the schema focused on the gap it closes.
+        # and Textract costs live in metering_hourly via
+        # save_metering_data's per-doc counters, so this table omits
+        # them. metering_hourly also holds the per-doc ``*/lambda/*``
+        # rows for these Lambdas, which an all-in total must exclude
+        # when it adds this table.
         schema = pa.schema(
             [
                 ("hour_ts", pa.timestamp("ms", tz="UTC")),

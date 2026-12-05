@@ -20,6 +20,7 @@ import { findInvalidPrices, parsePrice, readPrice } from '../price-format';
 import { pricesDiffer } from '../pricing-customizations';
 import sharedCases from './price-cases.json';
 import { toPricingLookup } from '../../document-panel/EstimatedCostModal';
+import { lookupUnitPrice } from '../../document-panel/pricing';
 
 const PRICING_YAML = resolve(__dirname, '../../../../../../config_library/pricing.yaml');
 
@@ -187,5 +188,36 @@ describe('the cost panel price lookup', () => {
     });
     // Kept as null rather than left out, so the unit cannot read as unlisted.
     expect(lookup).toEqual({ 'bedrock/m': { inputTokens: null, outputTokens: 2.0e-6 } });
+  });
+
+  // Entry and unit names come from the user's pricing table, so a name that is an
+  // Object.prototype key must be stored as an entry like any other. On a plain
+  // object, assigning `__proto__` replaces the prototype and the entry is lost.
+  it.each(['__proto__', 'constructor', 'hasOwnProperty'])('keeps an entry and a unit named %s', (name) => {
+    const lookup = toPricingLookup({
+      pricing: [
+        { name, units: [{ name: 'requests', price: '2.0E-7' }] },
+        { name: 'lambda/duration', units: [{ name, price: '1.5' }] },
+      ],
+    });
+    expect(lookup).not.toBeNull();
+    expect(Object.keys(lookup!)).toEqual([name, 'lambda/duration']);
+    expect(Object.prototype.hasOwnProperty.call(lookup, name)).toBe(true);
+    expect(lookup![name].requests).toBe(2.0e-7);
+    expect(Object.keys(lookup!['lambda/duration'])).toEqual([name]);
+    expect(lookup!['lambda/duration'][name]).toBe(1.5);
+    // Priced through the reader the cost panels use, not only by key.
+    expect(lookupUnitPrice(lookup!, `OCR/${name}`, 'requests')).toBe(2.0e-7);
+    expect(lookupUnitPrice(lookup!, 'OCR/lambda/duration', name)).toBe(1.5);
+  });
+
+  it('combines two entries named __proto__ as it combines any repeated name', () => {
+    const lookup = toPricingLookup({
+      pricing: [
+        { name: '__proto__', units: [{ name: 'a', price: '1' }] },
+        { name: '__proto__', units: [{ name: 'b', price: '2' }] },
+      ],
+    });
+    expect(lookup!['__proto__']).toEqual({ a: 1, b: 2 });
   });
 });

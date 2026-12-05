@@ -75,7 +75,7 @@ from .model_utils import (
     THROTTLED_HTTP_STATUS,
     get_model_max_output_tokens,
     http_server_error_status,
-    is_certificate_verification_failure,
+    is_deterministic_transport_failure,
     metering_model_id,
     parse_max_tokens_limit_from_error,
     parse_model_id,
@@ -2357,11 +2357,13 @@ class BedrockClient:
             # attempt (#2386). See ``BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``.
             error_message = str(e)
 
-            # The one member of that set that fails identically every time.
-            if is_certificate_verification_failure(e):
+            # What arrives under those bases and fails identically every time: a
+            # certificate that failed verification, a refused TLS negotiation, a
+            # missing CA bundle, a request botocore could not build.
+            if is_deterministic_transport_failure(e):
                 logger.error(
                     f"Non-retryable Bedrock error for model {model_id}: "
-                    f"TLS certificate verification failed - {error_message}"
+                    f"deterministic transport failure - {error_message}"
                 )
                 self._put_metric("BedrockRequestsFailed", 1)
                 self._put_metric("BedrockNonRetryableErrors", 1)
@@ -2826,10 +2828,11 @@ class BedrockClient:
             # attempt (#1706), so without this branch every one of them fell to
             # ``except Exception`` below and failed on its first attempt (#2386).
             error_message = str(e)
-            if is_certificate_verification_failure(e):
+            # Not one that fails identically every time (see the converse ladder).
+            if is_deterministic_transport_failure(e):
                 logger.error(
                     f"Non-retryable Bedrock error for embedding model {model_id}: "
-                    f"TLS certificate verification failed - {error_message}"
+                    f"deterministic transport failure - {error_message}"
                 )
                 self._put_metric("BedrockEmbeddingRequestsFailed", 1)
                 self._put_metric("BedrockEmbeddingNonRetryableErrors", 1)

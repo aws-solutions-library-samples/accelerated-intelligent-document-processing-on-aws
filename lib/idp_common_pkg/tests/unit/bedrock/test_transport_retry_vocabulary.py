@@ -16,10 +16,13 @@ client raises when Python's ``ssl`` layer fails (only
 Every other class is built from botocore's own class tree, so a subclass botocore
 adds is covered without an edit here.
 
-**The one exception.** botocore raises the same ``SSLError`` for a certificate that
-failed verification, which fails identically on every attempt; that stays
-unretried on every ladder, as ``test_async_retry_transport_failures`` already
-requires of the agentic path.
+**The exceptions.** botocore raises the same ``SSLError`` for a certificate that
+failed verification, which fails identically on every attempt, and the same base
+classes for a TLS negotiation the peer refused, a CA bundle path naming no file and
+a request it could not build. None of those is retried on any ladder: each applies
+``model_utils.is_deterministic_transport_failure``, the rule
+``utils.transient_errors`` applies at the task level, so a failure the task would
+not retry is not retried four times inside the call first.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from idp_common.bedrock.client import BedrockClient
 from idp_common.bedrock.model_utils import (
     BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     is_certificate_verification_failure,
+    is_deterministic_transport_failure,
 )
 from idp_common.lambda_deadline import set_lambda_deadline_epoch
 from idp_common.utils import bedrock_utils
@@ -46,6 +50,7 @@ from tests.unit._transport_errors import (
     CERTIFICATE_UNTRUSTED,
     HOSTNAME_MISMATCH,
     TLS_EOF,
+    deterministic_transport_failures,
     raised_by_botocore,
     transport_error,
     transport_error_classes,
@@ -80,6 +85,12 @@ def _transient_failures() -> dict[str, BaseException]:
 _TRANSIENT = sorted(_transient_failures())
 # An empty or narrowed parametrisation collects as fewer tests, not as a failure.
 assert len(_TRANSIENT) == len(transport_error_classes()) + 1, _TRANSIENT
+
+#: Under botocore's transient bases, but the same on every attempt: a refused TLS
+#: negotiation, a missing CA bundle, a request botocore could not build. A
+#: certificate that failed verification is the fifth kind, tested on its own below.
+_DETERMINISTIC = sorted(deterministic_transport_failures())
+assert len(_DETERMINISTIC) >= 5, _DETERMINISTIC
 
 
 @pytest.fixture(autouse=True)
@@ -148,6 +159,27 @@ def test_a_certificate_that_failed_verification_is_recognised():
     assert is_certificate_verification_failure(wrapped)
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _DETERMINISTIC)
+def test_the_deterministic_failures_are_under_a_transient_base(name):
+    """The premise: each is caught by every ladder's transport branch, so only the
+    shared rule stops it being retried — and the rule recognises it raw and raised
+    ``from``, as Strands delivers it."""
+    error = deterministic_transport_failures()[name]
+    assert isinstance(error, BOTOCORE_TRANSIENT_TRANSPORT_ERRORS)
+    assert not is_certificate_verification_failure(error)
+    assert is_deterministic_transport_failure(error)
+    outer = RuntimeError("event loop failed")
+    outer.__cause__ = error
+    assert is_deterministic_transport_failure(outer)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _TRANSIENT)
+def test_no_transient_failure_is_read_as_deterministic(name):
+    assert not is_deterministic_transport_failure(_transient_failures()[name])
+
+
 # --- the converse ladder -----------------------------------------------------------
 
 
@@ -199,6 +231,23 @@ def test_the_converse_ladder_does_not_retry_a_certificate_failure():
     assert metrics["BedrockRequestsFailed"] == 1
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _DETERMINISTIC)
+def test_the_converse_ladder_does_not_retry_a_deterministic_transport_failure(name):
+    error = deterministic_transport_failures()[name]
+    metrics: Counter = Counter()
+    client = _recording_client(metrics)
+    converse = MagicMock(side_effect=[error, _CONVERSE_OK])
+    client._client = SimpleNamespace(converse=converse)
+
+    with pytest.raises(type(error)):
+        _converse(client)
+
+    assert converse.call_count == 1
+    assert metrics["BedrockNonRetryableErrors"] == 1
+    assert metrics["BedrockTimeouts"] == 0
+
+
 # --- the embedding ladder ----------------------------------------------------------
 
 
@@ -244,6 +293,23 @@ def test_the_embedding_ladder_does_not_retry_a_certificate_failure():
 
     assert invoke.call_count == 1
     assert metrics["BedrockEmbeddingNonRetryableErrors"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _DETERMINISTIC)
+def test_the_embedding_ladder_does_not_retry_a_deterministic_transport_failure(name):
+    error = deterministic_transport_failures()[name]
+    metrics: Counter = Counter()
+    client = _recording_client(metrics)
+    invoke = MagicMock(side_effect=[error, {"body": _Body()}])
+    client._client = SimpleNamespace(invoke_model=invoke)
+
+    with pytest.raises(type(error)):
+        _embed(client)
+
+    assert invoke.call_count == 1
+    assert metrics["BedrockEmbeddingNonRetryableErrors"] == 1
+    assert metrics["BedrockEmbeddingTimeouts"] == 0
 
 
 @pytest.mark.unit
@@ -327,6 +393,23 @@ def test_the_mantle_ladder_does_not_retry_a_certificate_failure(monkeypatch):
     assert metrics["BedrockNonRetryableErrors"] == 1
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _DETERMINISTIC)
+def test_the_mantle_ladder_does_not_retry_a_deterministic_transport_failure(
+    name, monkeypatch
+):
+    error = deterministic_transport_failures()[name]
+    client, sent, metrics = _mantle(monkeypatch, [error, _HttpResponse()])
+
+    with pytest.raises(RuntimeError) as caught:
+        _call_mantle(client)
+
+    assert sent.call_count == 1
+    assert caught.value.__cause__ is error
+    assert metrics["BedrockNonRetryableErrors"] == 1
+    assert metrics["BedrockTimeouts"] == 0
+
+
 # --- the agentic (Strands) decorator -----------------------------------------------
 
 
@@ -372,5 +455,35 @@ def test_the_agentic_decorator_does_not_retry_a_certificate_failure(monkeypatch)
         raise error
 
     with pytest.raises(botocore.exceptions.SSLError):
+        asyncio.run(call())
+    assert len(calls) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wrapped", [False, True], ids=["raw", "raised-from"])
+@pytest.mark.parametrize("name", _DETERMINISTIC)
+def test_the_agentic_decorator_does_not_retry_a_deterministic_transport_failure(
+    name, wrapped, monkeypatch
+):
+    error = deterministic_transport_failures()[name]
+    raised: BaseException = error
+    if wrapped:
+        raised = RuntimeError("event loop failed")
+        raised.__cause__ = error
+    calls: list[int] = []
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(bedrock_utils, "asyncio", SimpleNamespace(sleep=no_sleep))
+
+    @bedrock_utils.async_exponential_backoff_retry(max_retries=3, initial_delay=0.0)
+    async def call():
+        calls.append(1)
+        if len(calls) == 1:
+            raise raised
+        return "ok"
+
+    with pytest.raises(type(raised)):
         asyncio.run(call())
     assert len(calls) == 1
