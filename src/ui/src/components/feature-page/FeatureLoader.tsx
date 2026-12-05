@@ -1,11 +1,12 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Spinner } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
-import type { FeatureContext, FeatureRegistration } from '../../types/feature-platform';
+import type { FeatureContext, FeatureHostContext, FeatureRegistration } from '../../types/feature-platform';
+import { useFeatureToolsActions } from '../../contexts/feature-tools';
 import { installFeatureHostGlobals } from './feature-host-globals';
 
 const logger = new ConsoleLogger('FeatureLoader');
@@ -23,8 +24,11 @@ interface FeatureLoaderProps {
   uiBundlePath: string;
   /** Expected version — used only to warn if mismatch; loading still proceeds. */
   expectedVersion: string;
-  /** Context object passed to the feature's Component. */
-  context: FeatureContext;
+  /**
+   * Context object passed to the feature's Component. The loader adds
+   * `setToolsContent` and `openTools` to it.
+   */
+  context: FeatureHostContext;
 }
 
 // Module-level registry: a script is only loaded once even if FeaturePage
@@ -135,6 +139,35 @@ const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, 
   const [registration, setRegistration] = useState<FeatureRegistration | null>(() => registrations.get(featureId) || null);
   const [error, setError] = useState<Error | null>(null);
   const cancelledRef = useRef(false);
+  const toolsActions = useFeatureToolsActions();
+  // Whether this loader's feature still owns the tools panel. A call that arrives
+  // after the feature's page unmounted (a late promise, a timer) is ignored rather
+  // than leaving content behind on the next page. FeaturePage keys the loader by
+  // featureId, so a different feature always gets a fresh loader and a fresh flag.
+  //
+  // A layout effect, not a passive one: layout effects run before every passive
+  // effect in the same commit, children's included, so the flag is already true
+  // when the feature's own mount effect calls setToolsContent.
+  const toolsOwnedRef = useRef(true);
+  useLayoutEffect(() => {
+    toolsOwnedRef.current = true;
+    return () => {
+      toolsOwnedRef.current = false;
+      toolsActions?.setContent(null);
+    };
+  }, [toolsActions]);
+
+  const setToolsContent = useCallback(
+    (content: React.ReactNode | null) => {
+      if (!toolsOwnedRef.current) return;
+      toolsActions?.setContent(content ?? null);
+    },
+    [toolsActions],
+  );
+  const openTools = useCallback(() => {
+    if (!toolsOwnedRef.current) return;
+    toolsActions?.setToolsOpen(true);
+  }, [toolsActions]);
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -179,7 +212,8 @@ const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, 
       </Box>
     );
   }
-  return <FeatureComponent {...context} />;
+  const fullContext: FeatureContext = { ...context, setToolsContent, openTools };
+  return <FeatureComponent {...fullContext} />;
 };
 
 export default FeatureLoader;
