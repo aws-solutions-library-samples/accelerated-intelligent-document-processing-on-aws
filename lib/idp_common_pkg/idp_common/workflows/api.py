@@ -6,7 +6,9 @@
 Two routes reach it, and both end here (see ``docs/workflows-api.md``):
 
 * the host REST API's ``POST /op/{field}``, Cognito-authenticated, which the host
-  dispatcher forwards as a resolver-shaped event carrying the verified claims;
+  dispatcher forwards as a resolver-shaped event carrying the caller's ID token
+  (``identity.idToken``); the caller is read from that token once
+  :func:`principal_from_id_token` has verified it, never from the event's claims;
 * the workflows stack's own REST API, ``AWS_IAM``-authenticated, whose proxy event
   carries the SigV4 caller's ARN.
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -73,6 +76,8 @@ from .tasks import (
     task_view,
     waiting_on_task,
 )
+
+logger = logging.getLogger(__name__)
 
 ADMIN, AUTHOR, VIEWER = "Admin", "Author", "Viewer"
 #: The groups that author and test workflows, and so may see test cases.
@@ -186,6 +191,11 @@ def role_key(arn: str) -> Optional[str]:
 
 
 def principal_from_claims(claims: Mapping[str, Any]) -> Principal:
+    """The person a set of VERIFIED Cognito claims describes.
+
+    Only :func:`principal_from_id_token` should call this on the Cognito route: the
+    claims an invocation event carries are whatever its invoker wrote.
+    """
     groups = claims.get("cognito:groups") or []
     if isinstance(groups, str):
         groups = [
@@ -200,6 +210,44 @@ def principal_from_claims(claims: Mapping[str, Any]) -> Principal:
         groups=frozenset(groups),
         email=str(claims.get("email") or ""),
     )
+
+
+def principal_from_id_token(
+    token: Any,
+    *,
+    issuer: str,
+    audience: str,
+    jwks_client: Optional[Any] = None,
+) -> Principal:
+    """The signed-in person, from a Cognito ID token this function verifies.
+
+    The Cognito route's only source of the caller. Holding ``lambda:InvokeFunction``
+    on the Workflow API function is enough to send it any event, so the claims in
+    the event are not evidence of anything; a token the user pool signed is. The
+    token is verified by :func:`idp_common.cognito_id_token.verify_id_token`
+    (signature against the pool's key set, ``iss``, ``aud`` = the web UI's app
+    client, ``token_use`` = ``id``, ``exp``, ``sub``) and the principal is built from
+    its claims alone.
+
+    Raises ``Unauthorized`` for a missing or rejected token, or when ``issuer`` or
+    ``audience`` is empty. The reason is logged at WARNING; the token never is.
+    """
+    from idp_common.cognito_id_token import IdTokenRejected, verify_id_token
+
+    try:
+        claims = verify_id_token(
+            token if isinstance(token, str) else "",
+            issuer=issuer,
+            audience=audience,
+            jwks_client=jwks_client,
+        )
+    except IdTokenRejected as error:
+        # IdTokenRejected's text names the check that failed, never the token.
+        logger.warning("Rejecting a Workflow API caller: %s", error)
+        raise Unauthorized(
+            "Unauthorized: the request has no valid sign-in token"
+        ) from None
+    return principal_from_claims(claims)
 
 
 ServiceRoleLookup = Callable[[str], frozenset[str]]

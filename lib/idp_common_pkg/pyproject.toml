@@ -97,6 +97,7 @@ document_history = []
 # are evaluated by the workflows stack's KIE engine Lambda, reached through boto3.
 workflows = [
   "defusedxml==0.7.1",
+  "PyJWT[crypto]>=2.10.1",  # idp_common.cognito_id_token (the Workflow API verifies the caller's ID token)
 ]
 
 # DMN XML import and export (idp_common.decision_tables.dmn). defusedxml parses

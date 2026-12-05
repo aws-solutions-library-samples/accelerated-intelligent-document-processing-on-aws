@@ -65,7 +65,10 @@ Dispatcher Lambda (idp_common.api_adapter)
 - **Same resolvers.** The dispatcher normalizes the API Gateway request into the
   AppSync resolver **event shape** (`{ arguments, identity, info: { fieldName } }`)
   via `idp_common.api_adapter`, then invokes the *same* resolver Lambda AppSync
-  used. Resolvers did not have to be rewritten.
+  used. Resolvers did not have to be rewritten. `identity` holds the verified
+  `claims` plus one field AppSync never sent, `idToken`: the raw ID token from the
+  request's `Authorization` header. A resolver that verifies its caller itself
+  (the Workflow API) reads that; the others ignore it.
 - **VTL resolvers ported to Python.** The handful of fields AppSync served with
   **VTL DynamoDB resolvers** (no Lambda) — `getDocument`, the date-sharded
   document lists, and discovery/agent job reads — are reimplemented in-process in

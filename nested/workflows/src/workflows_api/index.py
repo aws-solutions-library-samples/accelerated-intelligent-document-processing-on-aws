@@ -5,11 +5,16 @@
 
 * **Cognito route.** The host dispatcher authenticates the user, applies its group
   floor, and invokes this function with a resolver-shaped event (``arguments``,
-  ``identity.claims``, ``info.fieldName``). Errors are raised as exceptions whose class
-  NAME the dispatcher maps to a status: ``PermissionError`` 403, ``ResourceNotFound``
-  404, ``ValueError`` 400, and ``Conflict``/``ModelRefused``/``UnknownOperation``;
-  ``Unavailable`` (an index still building) is raised as ``ReportedServerError``, whose
-  message the dispatcher passes through.
+  ``identity``, ``info.fieldName``). The caller is taken from ``identity.idToken``,
+  the user's Cognito ID token, which this function verifies itself
+  (``COGNITO_ISSUER``, ``USER_POOL_CLIENT_ID``); ``identity.claims`` is not read,
+  because any principal allowed to invoke the function can write it. No token, or a
+  token that fails verification, is refused as ``PermissionError``. Errors are raised
+  as exceptions whose class NAME the dispatcher maps to a status: ``PermissionError``
+  403, ``ResourceNotFound`` 404, ``ValueError`` 400, and
+  ``Conflict``/``ModelRefused``/``UnknownOperation``; ``Unavailable`` (an index still
+  building) is raised as ``ReportedServerError``, whose message the dispatcher passes
+  through.
 * **IAM route.** The workflows stack's REST API authenticates the caller with SigV4 and
   sends an API Gateway proxy event; the caller is ``requestContext.identity.userArn``.
   Errors are returned as HTTP responses with the same ``errorType`` values.
@@ -20,8 +25,8 @@ Workflow metrics (``CasesStarted``, ``TaskWaitSeconds``, ``TasksExpired`` and
 ``StepErrors`` for a case whose execution cannot start) are printed to stdout in the
 embedded metric format (``idp_common.workflows.metrics``).
 
-Nothing here logs arguments, identifiers or results: only the operation name, the
-caller kind and the outcome.
+Nothing here logs arguments, identifiers, tokens or results: only the operation name,
+the caller kind and the outcome.
 """
 
 from __future__ import annotations
@@ -43,6 +48,11 @@ from idp_common.workflows.service_roles import ServiceRoleStore
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+# The user pool and the web UI's app client the Cognito route's ID tokens must come
+# from. Empty refuses every Cognito-route call (the IAM route does not use them).
+_COGNITO_ISSUER = os.environ.get("COGNITO_ISSUER", "")
+_USER_POOL_CLIENT_ID = os.environ.get("USER_POOL_CLIENT_ID", "")
 
 _resource = boto3.resource("dynamodb")
 _API = wf_api.Api(
@@ -205,15 +215,21 @@ def handler(event: dict[str, Any], context: Any = None) -> Any:
         logger.info("workflows %s (service): ok", field)
         return _http(200, result)
 
-    claims = (event.get("identity") or {}).get("claims")
+    identity = event.get("identity")
     field = (event.get("info") or {}).get("fieldName", "")
-    if not claims:
+    if not isinstance(identity, dict) or not identity:
         logger.warning("workflows %s: refused an event with no identity", field)
         raise PermissionError(
             "Unauthorized: the Workflow API is reached through its routes only"
         )
     try:
-        principal = wf_api.principal_from_claims(claims)
+        # The caller is the verified ID token's, never identity.claims: anyone who
+        # may invoke this function can write those.
+        principal = wf_api.principal_from_id_token(
+            identity.get("idToken"),
+            issuer=_COGNITO_ISSUER,
+            audience=_USER_POOL_CLIENT_ID,
+        )
         result = _run(principal, field, event.get("arguments"))
     except wf_api.WorkflowApiError as error:
         logger.warning("workflows %s (user): %s", field, error.error_type)

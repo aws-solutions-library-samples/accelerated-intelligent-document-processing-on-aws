@@ -1083,6 +1083,17 @@ stream opens: `POST /chat/document` refuses a caller in no group, as
 Viewer check. The Function URL exists in the commercial partition only; on GovCloud
 the UI falls back to the dispatcher plus polling.
 
+**The Workflow API verifies the caller's ID token itself.** The dispatcher forwards
+the raw ID token from the request's `Authorization` header, which the REST API's
+Cognito authorizer validated, to every resolver it invokes as `identity.idToken`,
+beside `identity.claims`. The Workflow API function
+(`nested/workflows/src/workflows_api`) takes its Cognito-route caller only from that
+token: it verifies it with `idp_common.cognito_id_token` (signature against the user
+pool's key set, issuer, the web UI's app client as audience, `token_use` of `id`,
+expiry) and builds the principal from the verified claims, never from
+`identity.claims`. An event with no token, or with one that fails verification, is
+refused with `Unauthorized`. The other resolvers read `identity.claims` as before.
+
 **An `identity` carried on the event is no longer authoritative for this check.**
 `idp_common.api_adapter` used to pass an event carrying its own `arguments` +
 `identity` through untouched, so an invocation of that shape chose the groups this
