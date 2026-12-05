@@ -319,9 +319,16 @@ so the plan destroys and creates instead. A block inside the module applies to
 every instance, and the root ones that remain carry `[0]` for each
 `count`-called module. The source end of a root block is an address in the
 previous release's state, so its `[0]` follows the module calls of the previous
-module (`--previous-module`) rather than the current ones: a release that stops
-calling a stack with `count`, or renames one, still names the instance the state
-holds. Without `--previous-module`, both ends follow the current calls.
+module (`--previous-module`) rather than the current ones: a resource moving out
+of a stack that release called with `count` is named at the instance a
+deployment on that release holds, even when the current release removes or
+renames the stack or stops calling it with `count`. Without `--previous-module`,
+both ends follow the current calls. Two limits: a move carried from an earlier
+release is keyed by the previous release's calls, not by those of the release
+whose state it describes, so a deployment that skips releases across a change of
+`count` is not covered; and the translator writes no move for a stack that only
+gains or loses `count`, or for the stack itself when a renamed stack also changes
+it, so the resources that stay in such a stack are replaced.
 `tests/test_upgrade_safety.py` checks this against the
 published 0.6.16 module's inline policies
 (`tests/fixtures/0.6.16-inline-policies.json`, written by

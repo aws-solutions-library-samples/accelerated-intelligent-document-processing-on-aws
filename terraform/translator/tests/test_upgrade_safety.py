@@ -1480,7 +1480,9 @@ def _write_tree(root: Path, files: dict[str, str]) -> None:
 #: (no count) in it.
 PREVIOUS_CALLS_TREE = {
     "main.tf": 'module "old" {\n  count  = local.c ? 1 : 0\n  source = "./x"\n}\n',
-    "modules/old/main.tf": 'module "inner" {\n  source = "./y"\n}\n',
+    "modules/old/main.tf": (
+        'module "inner" {\n  source = "./y"\n  limits = {\n    count = 3\n  }\n}\n'
+    ),
 }
 
 

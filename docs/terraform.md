@@ -1108,8 +1108,10 @@ Three things in the module do what CloudFormation does implicitly on an update:
 A role's inline policies are named in the module by policy name, as IAM identifies
 them: the address is `aws_iam_role_policy.<role>_<name>`, where `<role>` is the
 role's own resource label and `<name>` is the policy name snake-cased, with the
-role's logical id dropped from its front where SAM prefixed it. For example, the
-policy `SmRolePolicy1` of the role `SmRole` is `aws_iam_role_policy.sm_role_policy1`.
+role's logical id dropped from its front where SAM prefixed it, and prefixed with
+`p` if what remains is all digits. For example, the policy `SmRolePolicy1` of the
+role `SmRole` is `aws_iam_role_policy.sm_role_policy1`. A policy name written as an
+intrinsic function is keyed by a hash of the expression instead.
 So a release that adds a policy to a role, or reorders the role's list, updates the
 role's other policies in place. Modules up to 0.6.16 named them by position (`<role>_<n>`), and
 the upgrade from such a module moves each one, by name, to its new address.
