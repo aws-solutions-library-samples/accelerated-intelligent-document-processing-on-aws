@@ -236,7 +236,7 @@ def test_a_case_on_an_approved_revision_starts_its_execution(world):
     payload = json.loads(execution["input"])
     assert payload["caseId"] == case["caseId"]
     assert payload["inputs"] == CLAIM_INPUTS
-    assert payload["workflow"] == {"id": "claim", "revision": 1}
+    assert payload["workflow"] == {"id": "claim", "revision": 1, "name": "Claim"}
     assert payload["policy"] is None and payload["decisions"] == {}
     assert case["executionArn"].endswith(":" + case["caseId"])
     again = api.call(AUTHOR, "startCase", args)
