@@ -98,7 +98,7 @@ maturity: stable
 # passport applications (config_library/unified/ds11-passport-application).
 # docs/threat-model.md treats document content as sensitive customer data, and
 # feature-platform/pii-anonymizer redacts PII before processing.
-data_classes: [pii, financial, phi, government-id]
+data_classes: [pii, financial, payment-card, phi, government-id]
 files:
   capabilities: capabilities.yaml
   extension_points: extension-points.yaml
