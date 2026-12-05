@@ -199,9 +199,16 @@ has no tracking record left are they read from the object by the same rules.
 A copy the stack derives from a document carries its attributes too. The
 [PII anonymizer](./feature-platform.md)'s redacted copy is processed as a document
 of its own, so the hook writes the original's attributes as a sidecar beside the
-copy and names it in the copy's metadata, and intake reads them back by the same
-rules. The attributes are carried unchanged: they are producer-supplied
-identifiers, not document content, so the anonymizer does not redact them.
+copy and names it in the copy's metadata. When a sidecar cannot be used (the
+copy's key is not printable ASCII, or the sidecar cannot be written), it puts
+them in the copy's inline metadata instead, if the set fits there by the rules
+the SDK uses. Intake reads them back by the same rules. The attributes are carried unchanged: they are
+producer-supplied identifiers, not document content, so the anonymizer does not
+redact them. Carrying them is best-effort: a set that does not fit inline
+metadata is lost when a sidecar cannot be used. The copy then processes without
+attributes, and the anonymizer's
+Redaction Report shows **Dropped** in its **Attributes** column for that
+document.
 
 ## Looking documents up by attribute
 
