@@ -796,6 +796,41 @@ the always-available `<MainStackName>-TrackingTableName` and
 | `<MainStackName>-WorkingBucketName` | Loading the compressed document payload a pipeline hook receives |
 | `<MainStackName>-DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
 
+### Host exports and registration for features that call the Workflow API
+
+A feature whose backend calls the [Workflow API](workflows-api.md) imports these exports.
+They are produced by the host's workflows stack and exist only when the host is deployed
+with `EnableWorkflows=true`, so a feature that imports them cannot be installed on a host
+without workflows:
+
+| Export                                    | For                                                                   |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `<MainStackName>-WorkflowsIamApiUrl`      | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
+| `<MainStackName>-WorkflowsIamApiId`       | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
+| `<MainStackName>-WorkflowsTableName`      | Read-only access to workflow definitions and rule sets                |
+| `<MainStackName>-CasesTableName`          | Read-only access to the case store                                    |
+| `<MainStackName>-PoliciesTableName`       | Read-only access to policy records and running totals                 |
+| `<MainStackName>-DmnEngineFunctionArn`    | Invoking the DMN engine's `live` alias directly                       |
+
+An IAM grant is not enough to call the IAM route: the calling role also needs a
+registered **service role**. Declare the service roles the feature needs in
+`feature.yaml`:
+
+```yaml
+workflowServiceRoles: [designer, policy-librarian]
+```
+
+`idp-cli publish` copies the list into the feature's catalog entry (for a Marketplace
+feature, put the same `workflowServiceRoles` list on its entry in
+`extensions-marketplace.yaml`). At install, the feature's `registerFeature` call passes
+`workflowServicePrincipals`, a map from each calling role's ARN to the service roles it
+needs. The host checks that every role is an `AWS::IAM::Role` of the feature's own stack
+(not a nested stack of it) and that every service role is in the catalog entry's list.
+A registration within the list takes effect at once; for a feature installed from source,
+whose catalog entry carries no list, it waits for an Admin to approve it. The checks, the
+statuses and the Admin operations are described in
+[Workflow API: who the caller is](workflows-api.md#who-the-caller-is).
+
 ## 3. Add to the catalog
 
 This is the step that makes the feature discoverable. Choose based on kind.

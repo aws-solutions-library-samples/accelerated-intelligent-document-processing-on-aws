@@ -27,7 +27,7 @@ authenticated and which caller roles are admitted.
 | Route | Caller | Authentication | Status |
 |---|---|---|---|
 | `POST {ApiEndpoint}/op/{operation}` | A signed-in person: the web UI, or a feature UI through `IdpFeatureHost.generateClient` | Cognito user pool JWT (the host API's existing authorizer) | S2 |
-| `POST {WorkflowsIamApiUrl}/op/{operation}` | A service: an extension's backend, a customer system | AWS Signature Version 4 (`execute-api`), on a separate REST API with `AWS_IAM` authorization | S2; admits no caller until service-role registration ships |
+| `POST {WorkflowsIamApiUrl}/op/{operation}` | A service: an extension's backend, a customer system | AWS Signature Version 4 (`execute-api`), on a separate REST API with `AWS_IAM` authorization | S2; registration S2c |
 
 The request body is the host API's existing shape on both routes:
 
@@ -55,30 +55,79 @@ operation only when its role is registered with a **service role**:
 
 | Service role | Granted operations | Typical principal |
 |---|---|---|
-| `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, `evaluateDecision`, the workflow and policy reads, the calibration operations | The Policy Workflow Designer extension's backend role |
+| `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, `evaluateDecision`, the workflow, rule-set and policy reads, the calibration operations | The Policy Workflow Designer extension's backend role |
 | `policy-librarian` | `putPolicy`, `getPolicy`, `listPolicies`, `getAccumulators` | An extension's policy library |
 | `case-starter` | `startCase`, and `getCase` and `getCaseState` for the cases it started | A customer system that submits claims |
 | `verdict-confirmer` | `confirmCaseVerdict`, `reverseCaseVerdict`, `getCase` | The customer's claim system of record |
 
-No service role grants `approveRevision`, `retireRevision`, the task operations or
-`approveFeatureServiceRoles`: only a signed-in person can approve, answer or register.
+No service role grants `approveRevision`, `retireRevision`, the task operations,
+`approveFeatureServiceRoles` or the Admin principal operations below: only a signed-in
+person can approve, answer or register.
 A service cannot start a test case either.
 
-A role is registered with service roles in one of two ways. Neither is an IAM policy, a
-role name pattern or a tag, because anyone who can create or tag a role could then grant
-themselves a service role:
+A role is registered with service roles in one of two ways, and the IAM route admits the
+union of both. Neither is an IAM policy, a role name pattern or a tag, because anyone who
+can create or tag a role could then grant themselves a service role.
 
-* **An extension declares them.** Its manifest lists `workflowServiceRoles`, and its
-  `registerFeature` call passes `workflowServicePrincipals`, a map from role ARN to the
-  service roles that role needs. The host accepts a role only when it is a resource of
-  the registering stack, and only roles the extension declared. The registration takes
-  effect when an Admin approves it with `approveFeatureServiceRoles`; an install from the
-  catalog is checked against the catalog entry. `unregisterFeature` removes it.
-* **An Admin registers a principal directly**, for a caller that is not an extension,
-  such as a customer system.
+**An extension registers the roles of its own stack (S2c).** Its manifest lists the service
+roles it may use as `workflowServiceRoles`, and `idp-cli publish` copies that list into
+the extension's catalog entry. At install, the extension's `registerFeature` call passes
+`workflowServicePrincipals`, a map from IAM role ARN to the service roles that role needs:
 
-Registration ships in a later slice. Until then no role has a service role, and the IAM
-route refuses every caller.
+```json
+"workflowServicePrincipals": {
+  "arn:aws:iam::111122223333:role/designer-backend": ["designer", "policy-librarian"]
+}
+```
+
+The host validates the whole map, and any failure rejects the whole registration with a
+message naming the reason. Nothing is dropped:
+
+* each key is a plain IAM role ARN, `arn:<partition>:iam::<account>:role/<path/>name`, in
+  the host's own account. A wildcard, an assumed-role session ARN or a user ARN is refused;
+* each value is a non-empty list of distinct service roles from the table above;
+* each role is an `AWS::IAM::Role` resource of the registering stack, checked with
+  `cloudformation:ListStackResources` on the `stackId` the registration names. A role in a
+  nested stack of the extension's stack is not found, so declare the calling roles in the
+  extension's top-level template;
+* the service roles requested are within the extension's catalog entry's
+  `workflowServiceRoles`.
+
+The registration is stored on the extension's `InstalledFeatures` row as
+`workflowServicePrincipals` (the map), `workflowServiceRolesStatus` and, once approved,
+`workflowServiceRolesApprovedBy` and `workflowServiceRolesApprovedAt`. Its status is:
+
+| `workflowServiceRolesStatus` | When | Effect |
+|---|---|---|
+| `approved` | The catalog entry lists `workflowServiceRoles` and the request is within it. The approver is recorded as `{"kind": "catalog", "id": "<featureId>"}` | The roles hold their service roles |
+| `pending` | There is no catalog entry for the extension, or the entry has no `workflowServiceRoles`: an extension installed from source | None, until an Admin calls `approveFeatureServiceRoles` |
+
+A re-registration whose map is identical to, or narrower than, the stored one keeps its
+status and approval. One that adds a role ARN or a service role goes back to `pending`,
+unless the catalog entry declares the addition. `unregisterFeature` deletes the extension's
+row, and its registration with it.
+
+**An Admin registers a principal directly (S2c)**, for a caller that is not an extension,
+such as a customer system, with `putServicePrincipal`. The registration is an item in the
+workflows table keyed by the role, and takes effect when it is written.
+
+| Operation | Request `input` | Response |
+|---|---|---|
+| `approveFeatureServiceRoles` | `{"featureId"}` | `{"featureId", "status": "approved", "approvedBy", "approvedAt", "principals": [...]}`. `Conflict` when the feature has no pending registration |
+| `putServicePrincipal` | `{"roleArn", "roles": [...]}`. `roleArn` is a plain role ARN in the stack's account | The stored principal: `{"kind": "principal", "roleArn", "roleKey", "roles", "status": "approved", "registeredBy", "registeredAt"}`. It replaces an earlier registration of the same role |
+| `deleteServicePrincipal` | `{"roleArn"}` | `{"roleArn", "roleKey", "deleted": true \| false}` |
+| `listServicePrincipals` | `{}` | `{"items": [...]}`: one entry per role of each extension registration (`"kind": "feature"`, with `featureId` and its `status`), then the Admin-registered principals (`"kind": "principal"`) |
+
+All four are Admin-only and only a signed-in person can call them: no service role admits
+them. A role is matched by its account and name (`roleKey`, `<partition>:<account>:<name>`),
+which is how an assumed-role session ARN is matched to its role.
+
+**Changes reach the IAM route within 60 seconds.** The Workflow API function reads the
+registrations at most 60 seconds before it uses them, per execution environment, so an
+approval, a deletion or an uninstall admits or refuses a role within that bound. A
+registration that cannot be read admits nothing: any read error gives the caller no
+service roles, and the failure is not cached. With the feature platform off
+(`EnableFeaturePlatform=false`) only Admin-registered principals hold service roles.
 
 To call the IAM route, a principal needs both of the following:
 
@@ -92,19 +141,22 @@ registered service role is refused with `Unauthorized`.
 
 ### Exports
 
-The workflows stack publishes these values through the feature platform's host exports
-(`feature-platform/main-stack-extensions`). They are named `${MainStackName}-<Name>` and
-exist only when workflows are enabled:
+The workflows nested stack publishes these values as host exports, in the namespace the
+feature platform's exports use: they are named `${MainStackName}-<Name>`. They exist
+exactly when workflows are enabled, whether or not the feature platform is, because the
+workflows stack produces them itself. (The feature platform's stack cannot: the workflows
+stack deploys after the host API stack, which reads the feature platform stack's outputs,
+so the platform stack depending on the workflows stack would be a cycle.)
 
 | Export | Value | Status |
 |---|---|---|
-| `WorkflowsIamApiUrl` | Base URL of the IAM route | Planned (S2c) |
-| `WorkflowsIamApiId` | REST API id, for the `execute-api:Invoke` grant | Planned (S2c) |
-| `WorkflowsTableName`, `CasesTableName` | The definition and case tables, for read-only use | Planned (S2c) |
-| `DmnEngineFunctionArn` | The KIE DMN engine Lambda | Planned (S2c) |
+| `WorkflowsIamApiUrl` | Base URL of the IAM route | S2c |
+| `WorkflowsIamApiId` | REST API id, for the `execute-api:Invoke` grant | S2c |
+| `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | The definition, case and policy tables, for read-only use | S2c |
+| `DmnEngineFunctionArn` | The KIE DMN engine's `live` alias | S2c |
 
-Until the exports exist, the same values are outputs of the workflows nested stack and,
-for the engine, of the main stack (`DmnEngineFunctionArn`).
+The main stack also reports the engine as its `DmnEngineFunctionArn` output, which is not
+an export.
 
 ## Common shapes
 
@@ -131,6 +183,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `listWorkflows` | Workflows with their live revision and draft | Admin, Author, Viewer | `designer` | S2 |
 | `getWorkflow` | One workflow's metadata and revision list | Admin, Author, Viewer | `designer` | S2 |
 | `getWorkflowRevision` | One revision of a workflow or rule set | Admin, Author, Viewer | `designer` | S2 |
+| `listRuleSets` | Rule sets with their policy form, live revision and draft | Admin, Author, Viewer | `designer` | S2c |
+| `getRuleSet` | One rule set's metadata, policy form and revision list | Admin, Author, Viewer | `designer` | S2c |
 | `putWorkflowDraft` | Create or replace the draft of a workflow | Admin, Author | `designer` | S2 |
 | `putRuleSetDraft` | Create or replace the draft of a rule set | Admin, Author | `designer` | S2 |
 | `validateDraft` | Validate a draft without storing it | Admin, Author | `designer` | S2 |
@@ -139,17 +193,19 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `startCase` | Start a case | Admin, Author | `case-starter` | S2 |
 | `getCase` | A case's summary | Admin, Author, Viewer | `case-starter`, `verdict-confirmer` | S2 |
 | `getCaseState` | A case's state at an event, by replay | Admin, Author, Viewer | `case-starter` | S2 |
-| `listCases` | Cases of a workflow, newest first | Admin, Author, Viewer | none | S2 |
+| `listCases` | Cases of one workflow, or of every workflow, newest first | Admin, Author, Viewer | none | S2; every workflow S2c |
 | `searchCases` | Cases by identifier | Admin, Author, Viewer | none | S2 |
 | `confirmCaseVerdict` | Confirm a provisional verdict's accumulator deltas | Admin | `verdict-confirmer` | Planned (S2) |
 | `reverseCaseVerdict` | Reverse them | Admin | `verdict-confirmer` | Planned (S2) |
 | `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | S2 |
-| `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | Planned (S2b) |
-| `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | Planned (S2b) |
+| `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | S2b |
+| `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | S2b |
 | `listTasks`, `getTask` | Case-level review tasks | Admin, Author, Reviewer | none | Planned (M2) |
 | `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | Planned (M2) |
-| `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns`, `listCalibrationCases` | Calibration sets and runs against a revision | Admin, Author | `designer` | Planned (M3) |
-| `approveFeatureServiceRoles` | Approve an extension's service-role registration | Admin | none | Planned (S2c) |
+| `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns`, `listCalibrationCases`, `updateCalibrationCase` | Calibration sets and runs against a revision | Admin, Author | `designer` | Planned (M3) |
+| `approveFeatureServiceRoles` | Approve an extension's pending service-role registration | Admin | none | S2c |
+| `putServicePrincipal`, `deleteServicePrincipal` | Register or remove a principal that is not an extension | Admin | none | S2c |
+| `listServicePrincipals` | Every service-role registration, with its status | Admin | none | S2c |
 | `importBpmn`, `exportBpmn`, `exportDmn` | Not API operations: the UI converts files and stores JSON through the operations above | — | — | Planned (M5) |
 
 ### `startCase`
@@ -188,6 +244,61 @@ rule set). The case pins both revisions for its whole life.
 Request `{"input": {"caseId": "c-01JF…"}}`. The response is a case with its `verdict` once
 the case has closed, plus `pendingSteps` (`[{"stepId", "kind", "since", "expiresAt"}]`)
 while it is waiting.
+
+Each event carries a one-line `summary` for the case timeline. The summary of the
+`case_started` event names the claim and the policy when the case has the identifiers
+`claim_number` and `policy_number`: "Claim CLM-2026-0001 received for policy HPM-1001",
+"Claim CLM-2026-0001 received" with only the claim, or "Case for policy HPM-1001 started"
+with only the policy. Otherwise it is "<workflow name> case started". A summary is shown
+only to a caller who may read the case, as its identifiers are, and like them it is never
+logged.
+
+### `listCases`
+
+Request `{"input": {"workflowId": "pet-reimbursement", "status": "waiting", "limit": 50,
+"nextToken": "…"}}`. Every field is optional. With `workflowId` the response lists that
+workflow's cases; without it, the cases of every workflow. Either way they come newest
+first, `limit` (1 to 100, default 50) at a time, with a `nextToken` to pass back for the
+next page. A `nextToken` is accepted only from the caller and operation it was issued to.
+A Viewer is not shown test cases. `identifier` and `value` together search by identifier
+instead of paging, narrowed to `workflowId` when it is given.
+
+The list across workflows reads one index partition that every case is written to. That
+suits the volumes of this preview, and it is a known limit: the partition caps the rate at
+which cases can be started across the whole stack. Cases started before that index
+existed are listed only by their workflow.
+
+### `listRuleSets`, `getRuleSet`
+
+`listRuleSets` takes `{"input": {}}` and returns `{"items": [{"id", "kind": "ruleSet",
+"name", "description", "policyForm", "liveRevision", "draftRevision", "updatedAt"}]}`.
+`policyForm` is the policy form the rule set's latest draft names. `getRuleSet` takes
+`{"input": {"ruleSetId"}}` and returns the same fields plus `revisions` (`[{"revision",
+"status", "source", "updatedAt"}]`). A revision's body is read with `getWorkflowRevision`
+and `ruleSetId`.
+
+### `getAccumulators`
+
+Request:
+
+```json
+{"input": {"policyNumber": "HPM-1001", "on": "2026-03-01",
+           "names": ["deductible_used", "limit_used"]}}
+```
+
+All three fields are required. `on` is a date, `YYYY-MM-DD`, and selects the policy year
+that contains it. `names` lists up to 50 accumulators.
+
+Response:
+
+```json
+{"periodStart": "2026-01-15", "values": {"deductible_used": "100.00", "limit_used": "0"}}
+```
+
+Each value is the running total of an amount **used** in that policy year, as a decimal
+string; a total never written is `"0"`. What remains is not stored. It is the plan amount
+(a term of the rule set, which the policy's declarations may override) minus the used
+total, and the case runtime computes it when a step needs it.
 
 ### `getCaseState`
 
