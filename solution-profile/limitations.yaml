@@ -234,32 +234,6 @@ limitations:
       - capability:fine-tuning
 
   # ------------------------------------------------------- regions, partitions
-  - id: bedrock-prompts-logged-by-default
-    title: Bedrock prompts, including document text, are logged at the default log level
-    description: >-
-      The pipeline Lambdas that call Bedrock (classification, extraction, assessment,
-      summarization, rule validation, the Bedrock OCR backend, results processing and
-      discovery) set the Bedrock client's logger from BEDROCK_LOG_LEVEL, which defaults
-      to INFO and is set by no template or parameter. At INFO the client logs every
-      request's system prompt and messages, which carry the page's OCR text, so document
-      content, including personal, financial or health data, reaches CloudWatch Logs even
-      at the stack's default LogLevel of WARN; images and opted-in document attributes are
-      redacted. On JSON-parse failures extraction, evaluation and rule validation also log
-      up to 500 characters of model output, which is extracted values, at ERROR. Setting
-      LogLevel to WARN or ERROR does not stop the prompt logging: today only
-      BEDROCK_LOG_LEVEL=WARNING in each of those functions' environment does, and a stack
-      update resets it. Treat the stack's log groups as holding customer document data:
-      restrict who can read them and set their retention.
-    evidence:
-      - patterns/unified/src/extraction_function/index.py
-      - lib/idp_common_pkg/idp_common/bedrock/client.py
-      - template.yaml
-      - docs/monitoring.md
-    impact: high
-    detect_with: [question:pii, question:retention]
-    mitigations:
-      - none
-
   - id: log-groups-without-retention
     title: Some log groups keep their logs indefinitely
     description: >-

@@ -5,7 +5,9 @@
 Calls ``IDPClient().config.validate()``, the same check ``idp-cli config-validate``
 and ``idp-cli config-upload`` run: YAML syntax, the merge with the system
 defaults, the Pydantic models, model ids against the pricing table and the
-prompt placeholders. It makes no AWS call.
+prompt placeholders. Like ``idp-cli config-validate --strict``, it also fails on a
+key the configuration models do not read (a typo) or a deprecated one, which the
+SDK reports but does not count against ``valid``. It makes no AWS call.
 
 Usage: python scripts/validate_config.py [CONFIG_FILE]
 Exit status 0 means valid, 1 invalid, 2 that the checks could not run.
@@ -27,7 +29,7 @@ def main(argv: list[str]) -> int:
         print(f"cannot import idp_sdk ({exc}); run `make setup` first")
         return 2
 
-    result = IDPClient().config.validate(config_file=str(config_file), strict=True)
+    result = IDPClient().config.validate(config_file=str(config_file))
     for warning in result.warnings:
         print(f"warning: {warning}")
     for error in result.errors:
@@ -35,7 +37,11 @@ def main(argv: list[str]) -> int:
     if not result.validation_available:
         print("the checks could not run in this environment; run `make setup`")
         return 2
-    if not result.valid:
+    for path in result.unknown_fields:
+        print(f"error: unknown key {path}, which the configuration does not read")
+    for path in result.deprecated_fields:
+        print(f"error: deprecated key {path}")
+    if not result.valid or result.unknown_fields or result.deprecated_fields:
         print(f"{config_file}: INVALID")
         return 1
     print(f"{config_file}: valid ({result.class_count} classes)")

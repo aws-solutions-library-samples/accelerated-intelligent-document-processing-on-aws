@@ -37,7 +37,7 @@ def _class_name(cls: dict[str, Any]) -> str:
 def test_the_configuration_passes_the_accelerators_own_validation() -> None:
     from idp_sdk import IDPClient
 
-    result = IDPClient().config.validate(config_file=str(CONFIG), strict=True)
+    result = IDPClient().config.validate(config_file=str(CONFIG))
     assert result.validation_available, result.errors
     assert result.valid, result.errors
     assert not result.unknown_fields, result.unknown_fields

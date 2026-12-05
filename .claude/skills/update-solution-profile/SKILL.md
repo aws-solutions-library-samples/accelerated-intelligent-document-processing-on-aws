@@ -27,9 +27,9 @@ the check (and with it `make lint`, `make lint-cicd` and both CIs) stays red unt
 this skill has been followed. That is deliberate: the release cadence is weekly, and
 nothing else would stop the profile quietly describing an older release.
 
-The cross-checks (hook points, presets, file formats, selectable models, launch
-Regions, recent releases) have already been enforcing coverage on every pull request,
-so what is left here is judgement about content that no gate can derive.
+The cross-checks (hook points, presets, file formats, selectable and default models,
+launch Regions, recent releases) have already been enforcing coverage on every pull
+request, so what is left here is judgement about content that no gate can derive.
 
 ## Step 1 — Confirm the version
 
@@ -98,7 +98,8 @@ a standard stack that is simply updated needs it, and otherwise the feature, set
 extension or integration it depends on, so a consumer can show a standard update only
 what applies to it. Keep at least the latest ten releases; the
 cross-check fails if one of the latest ten in `CHANGELOG.md` has no entry, or has an
-action item in the CHANGELOG and an empty `action_required`.
+action item in the CHANGELOG and an empty `action_required`, and fails on any note
+without a `kind` or an `applies_if`.
 
 ## Step 4 — Mark the profile reviewed
 

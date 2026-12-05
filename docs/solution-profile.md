@@ -101,6 +101,8 @@ also tell a reader exactly what the release covers:
 | `preset:<name>` | a capability | A configuration preset in `config_library/unified/<name>` |
 | `format:<ext>` | a capability, or a limitation | A file extension the OCR step routes: on a capability when it is processed, on a limitation when it is routed and then refused |
 | `model:<id>` | a capability | A model the deployment templates offer, without its Region prefix or variant suffix |
+| `model:<id>` | the `bedrock-model-access` prerequisite | A model the shipped system defaults call, or one a template offers, without its Region prefix or variant suffix |
+| `context-variant:<id>` | the `bedrock-model-access` prerequisite | A context-window variant the shipped defaults call, such as `anthropic.claude-sonnet-5:1m` |
 
 ### Measure fit on sample documents
 
@@ -138,10 +140,11 @@ The profile's contract is vendored, unchanged and hash-pinned, in
 2. It cross-checks the profile against the code, and fails, naming the missing item
    and where it belongs, when the code has something the profile does not cover. It
    checks every pipeline hook point and the modes that reach it, every configuration
-   preset, every routed file extension, every selectable model, the Regions the
-   release publishes to, and that each of the latest releases in `CHANGELOG.md` has a
-   `changes.yaml` entry with its action items. A tag for something the code no longer
-   has fails as well.
+   preset, every routed file extension, every selectable model, every model the
+   shipped defaults call, the Regions the release publishes to, and that each of the
+   latest releases in `CHANGELOG.md` has a `changes.yaml` entry with its action items,
+   each with a `kind` and an `applies_if`. A tag for something the code no longer has
+   fails as well.
 
 At release time the contract's **release rules** apply as well:
 `reviewed_for_version` must equal `version`, and `changes.yaml` must have an entry for

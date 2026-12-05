@@ -94,7 +94,7 @@ required, a threshold that must not drop). `make check` must pass before any upl
 
 `make check` runs `scripts/validate_config.py`, which calls the accelerator's own
 `client.config.validate()` (the check `idp-cli config-validate` and
-`idp-cli config-upload` run), and then the tests. It needs no AWS credentials and makes
+`idp-cli config-upload` run) and also fails on a key the configuration does not read, and then the tests. It needs no AWS credentials and makes
 no AWS call. A failure there is a configuration error, not an environment problem,
 unless it says the checks could not run, in which case run `make setup`.
 
