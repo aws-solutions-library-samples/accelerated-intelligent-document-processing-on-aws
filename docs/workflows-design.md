@@ -565,7 +565,7 @@ document is of that class. Then:
 |---|---|
 | None | Nothing is recorded anywhere; the function logs that no step waits, without any value |
 | Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
-| Two or more | The document is attached to no case. Nothing is recorded on any case, the `WorkflowCorrelationAmbiguous` metric (namespace: the stack name) is incremented, and the log records how many matched, without the value |
+| Two or more | The document is attached to no case. Nothing is recorded on any case, the `WorkflowCorrelationAmbiguous` metric (namespace `IDP/Workflows`, dimension `StackName`) is incremented, and the log records how many matched, without the value |
 
 Two steps of the same case waiting on the same value count as two, so they are
 ambiguous too. Facts larger than a step result can hold refer, as for run_profile.
@@ -644,6 +644,7 @@ type does not exist. A task type is:
 | `questionnaire` | The questions, in the host review queues' questionnaire format (`{"questions": [...]}`, snake_case, as [Review queues](review-queues.md#questionnaires) describes). It is checked by the host's own validator, so the question types, keys generated from labels, **Show when** rules and the 64 KB bound are the review queues' own. A task type needs at least one question |
 | `content` | The content part types its tasks show, in order: `reason`, `facts`, `line_items`, `policy_clause`, `prior_cases`, `accumulators`, `draft`, `document` |
 | `sla_seconds` | When a task is due, in seconds after it is created. It is a due date (`dueAt`, and `overdue` once it has passed), not an expiry: a task expires when its step's `timeoutSeconds` passes. A due date later than the step's timeout is a validation problem |
+| `override` | Optional. `{"when": "{% … %}"}`, a JSONata condition saying when an answer overrides what the workflow routed, evaluated in the state machine once the task is answered, over the context with the answer merged and the task's result as `$output`. True counts a `ReviewerOverride` metric; it changes nothing about the case. See [Workflow API](workflows-api.md#metrics) |
 
 A task's questionnaire has the id `<workflowId>.<taskTypeId>` and the workflow revision
 as its version, because the questions are part of the revision and change only with it.
@@ -674,7 +675,13 @@ the case knew at that moment.
    "questionnaireVersion", "drafts"}}`. It then records `task_answered`.
 4. The state's `Assign` writes the answers to `answers.<stepId>`, which is where replay of
    `task_answered` puts them, and applies the step's export, in which `$output` is the
-   object above. A routing `Choice` continues to the next step.
+   object above. A routing `Choice` continues to the next step. When the task type
+   declares `override`, two Task states sit between the task and its route: the first
+   evaluates `override.when` and passes the result to the step function, which counts a
+   `ReviewerOverride` metric when it is true; if the condition fails to evaluate, its
+   `Catch` goes to the second, which tells the step function so it logs the failure.
+   Both pass the task's result through unchanged and catch everything, so the case
+   reaches its route whatever happens in them.
 
 If Step Functions answers `TaskTimedOut`, `TaskDoesNotExist` or `InvalidToken`, the
 execution is no longer waiting: the task is marked `expired` with no result, a
@@ -1120,9 +1127,11 @@ The workflows stack adds:
   for `*/runs/*/manifest.json` and `*/review/status.json` (every document's, so a
   correlated document is seen), and `DocumentSweepRule`, its 15-minute schedule. For
   wait_document steps the signal function's role reads `OutputBucket/*` (read only; a
-  correlated document's results can be at any key). `WorkflowCorrelationAmbiguous` is
-  written in CloudWatch's embedded metric format to the function's own log group, so the
-  role holds no metric grant.
+  correlated document's results can be at any key). The workflow metrics this function,
+  the step function and the Workflow API function emit (see
+  [Workflow API](workflows-api.md#metrics)) are written in CloudWatch's embedded metric
+  format to each function's own log group, so no role holds a metric grant; each
+  function's `STACK_NAME` gives their `StackName` dimension.
 
 * for `action` and `agent` steps, `WorkflowStepsActionsPolicy` on the step function's
   role: `sqs:SendMessage` on `arn:<partition>:sqs:<region>:<account>:*` conditioned on

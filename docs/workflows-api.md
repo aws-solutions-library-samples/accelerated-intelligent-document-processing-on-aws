@@ -640,6 +640,123 @@ sketch these operations; the differences are:
   extracted fields to inputs is a workflow run of a revision whose fixture policy names
   that rule set revision.
 
+## Metrics
+
+The workflows runtime publishes CloudWatch metrics in the embedded metric format: the
+step function, the Workflow API function and the document signal function each print one
+JSON line per value to stdout, and CloudWatch Logs turns it into a metric from the
+function's own log group (`/<StackName>/lambda/WorkflowStepsFunction`,
+`/<StackName>/lambda/WorkflowsApiFunction` and
+`/<StackName>/lambda/DocumentSignalFunction`). No function holds
+`cloudwatch:PutMetricData`.
+
+**Namespace and dimensions.** The namespace is `IDP/Workflows`. Each metric has exactly
+one dimension set, listed in the table below, and every set starts with `StackName`, the
+main stack's name. The only other dimensions are definition-level names: `WorkflowId`
+(the workflow's `id`), `Verdict` (a verdict step's `verdict`, or the built-in `refer` and
+`info_not_found`), `TaskType` (a `taskTypes` key), `StepKind` (a step's `type`, or
+`execution` for the execution as a whole) and `ErrorCode` (an error name such as
+`States.TaskFailed`, `DocumentFailed` or `Lambda.Unknown`, never a message; anything not
+shaped like an error name is reported as `Unknown`). No dimension and no property ever
+carries a case id, a claim or policy number, a task id, a document key or a fact value:
+the emitter refuses any dimension a metric does not declare, and any value that is not
+shaped like a definition-level name, and drops that metric with a log line that names
+neither. The emitter never fails the work it counts; a value it cannot write is logged
+and dropped.
+
+**Calibration runs emit nothing.** A calibration case is sandboxed from the metrics as
+it is from live policies and review queues, so a run never counts as production. A test
+case (`startCase` with `test: true`) on an approved revision executes like any other case
+and is counted like one; a test case on a draft revision does not execute and is not
+counted.
+
+| Metric | Dimensions (after `StackName`) | Unit | Emitted |
+|---|---|---|---|
+| `CasesStarted` | `WorkflowId` | Count | By `startCase`, when a new case on an approved revision is about to start its execution. A repeated `idempotencyKey` is not counted again |
+| `CasesClosed` | `WorkflowId`, `Verdict` | Count | When a verdict step, or the built-in `refer` or `info_not_found`, closes the case. A case that ends `failed` is not closed; it is counted by `StepErrors` with `StepKind` `execution` |
+| `StraightThrough` | `WorkflowId` | Count | With `CasesClosed`, when the case's history has no `task_created` event: no human task took part. A case closed by a refer verdict with no task is straight through by this definition |
+| `TasksCreated` | `WorkflowId`, `TaskType` | Count | When a `human_task` step creates its task. A retried invoke that takes over the live task is not counted again |
+| `TaskWaitSeconds` | `WorkflowId`, `TaskType` | Seconds | By `answerTask`, once the task's answer resumed the execution: from the task's `createdAt` to its `answeredAt`. `SampleCount` is the number of tasks answered |
+| `TasksExpired` | `WorkflowId`, `TaskType` | Count | When a task expires: its step's `timeoutSeconds` passed, its step failed, its execution failed, timed out or was aborted, or `answerTask` found the execution no longer waiting for it |
+| `DefaultRefer` | `WorkflowId` | Count | When a step reaches a refer its definition does not name: its result is `refer` and it names no `onRefer` or `onError`, it fails and names no `onError`, or its time passes and it names no `onTimeout`. Inside a fork the step's refer ends its branch, so the fork's own `onError` decides. The refer is then the definition's `refer` step or the built-in refer |
+| `ReviewerOverride` | `WorkflowId`, `TaskType` | Count | When an answered task's type declares `override` and its `when` condition is true (see below) |
+| `StepErrors` | `WorkflowId`, `StepKind`, `ErrorCode` | Count | For each `error` event the runtime records, except a timeout: a step that failed (the state machine's `Catch`), a document or wait the runtime refused (`DocumentRefused`, `WaitRefused`), an execution that could not start, and an execution that failed, timed out or was aborted (`StepKind` `execution`, `ErrorCode` `ExecutionFailed`, `ExecutionTimedOut` or `ExecutionAborted`) |
+| `StepTimeouts` | `WorkflowId`, `StepKind` | Count | When a step's time passes: a `human_task` with no answer, or a `run_profile` or `wait_document` step whose document did not arrive or was not processed in time (`States.Timeout`, `DocumentTimedOut`) |
+| `DocumentWaitSeconds` | `WorkflowId` | Seconds | When the host's result for a document a `run_profile` step submitted is recorded: from the submission to the result, whether the document completed or failed. A document that timed out or was never tracked has no result and is not counted, and a `wait_document` step, which submits nothing, is not counted |
+| `CaseCostUsd` | `WorkflowId` | None (USD) | Once per case, when it closes or its execution ends `failed`: what the runtime's own model calls for the case cost (see below) |
+| `WorkflowCorrelationAmbiguous` | none | Count | When a document matched waiting steps of more than one case and was attached to none |
+
+**Straight-through rate.** `StraightThrough` and `CasesClosed` are counted at the same
+moment, so the share of closed cases no person took part in, per workflow, is the metric
+math expression below, with `m1` the `Sum` of `StraightThrough` for the stack and
+workflow and the same period in the `SEARCH`:
+
+```text
+100 * m1 / SUM(SEARCH('{IDP/Workflows,StackName,Verdict,WorkflowId} MetricName="CasesClosed" StackName="<stack>" WorkflowId="<workflowId>"', 'Sum', 300))
+```
+
+`CasesClosed` carries `Verdict`, so the `SEARCH` gathers one series per verdict and `SUM`
+adds them. Leave `WorkflowId` out of both for the rate across the stack's workflows.
+
+**Reviewer overrides.** A task type may declare when a person's answer counts as
+overriding what the workflow routed:
+
+```json
+"taskTypes": {
+  "adjuster-line-item": {
+    "title": "Adjuster decides the unmapped line item",
+    "questionnaire": {"questions": [{"key": "approve_line_item", "type": "yes_no", "…": "…"}]},
+    "override": {"when": "{% $output.answers.approve_line_item != $context.decisions.assess.Covered %}"}
+  }
+}
+```
+
+`when` is a JSONata expression, like every expression of a definition, and like them it is
+evaluated in Step Functions, never in a Lambda function: the state machine evaluates it
+once the task is answered, after the answer is merged into the context. `$context` is that
+context (so `$context.answers.<stepId>` is the answer, and the outcome that routed the case
+to the task is wherever the definition put it, such as `$context.decisions.<stepId>`),
+`$input` the case's inputs, and `$output` the task's result, `{answers, answeredBy,
+answeredAt, questionnaireVersion, drafts}`. When the result is exactly `true` the step
+function counts one `ReviewerOverride`; any other value counts nothing. A condition that
+fails to evaluate never fails the answer or the case: the state machine catches the error,
+the step function logs that the task type's condition could not be evaluated (naming the
+error, not the values), and the case continues to the task's route. Reading `$states` is a
+validation problem, as it is everywhere in a definition.
+
+**What `CaseCostUsd` covers.** It is the Bedrock cost of the model calls the workflows
+runtime makes itself: every `agent` step's calls, including those of an agent step whose
+answer never matched its schema, from the usage recorded on the case's `agent_output` and
+`error` events. The DMN decision engine makes no model call, so decision steps add
+nothing. The usage is priced with the stack's merged pricing (the **Pricing** page, which
+is `config_library/pricing.yaml` with the stack's overrides) by the same rules the host
+uses for its own cost reports, and the value is decimal USD. A case that made no model call
+reports `0`. A model with no price leaves its calls out and is logged; a case none of whose
+calls could be priced, or whose pricing could not be read, reports nothing rather than
+`0`. Not included: the Lambda, Step Functions, DynamoDB and S3 cost of running the case,
+the DMN engine's compute, and anything the host pipeline spends on the case's documents.
+
+**The host's cost of a case's documents.** The host already meters and prices every
+document it processes, by document key, and the workflows runtime does not repeat it.
+`getCase` returns `documents`, one entry per document the case submitted or was matched
+to (`{"stepId", "key", "class", "label", "status"}`); `key` is the document's key in the
+host, `workflows/<caseId>/<stepId>/<name>` for a `run_profile` step and the uploaded key
+for a `wait_document` step. With that key a consumer can read either of the host's two
+records of the document's cost:
+
+* the reporting database's `metering` table, one row per processing run with its
+  `estimated_cost`, failed runs included: `SELECT SUM(estimated_cost) FROM metering
+  WHERE document_id = '<key>'` (see
+  [Reporting database](reporting-database.md#metering-table));
+* the document's tracking record, through the host API's `getDocument` with
+  `{"ObjectKey": "<key>"}`, whose `Metering` holds the usage of every run so far, as the
+  web UI's **Estimated Cost** shows it. It is usage, not dollars, and is priced with the
+  same pricing.
+
+Both follow the host's access rules for documents, not the case's. The host's
+`DocumentEstimatedCost` metric has no dimensions, so it cannot be attributed to a
+document or a case (see [Cost calculator](cost-calculator.md)).
+
 ## Errors
 
 | `errorType` | HTTP | Meaning |
