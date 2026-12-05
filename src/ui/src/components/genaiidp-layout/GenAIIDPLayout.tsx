@@ -44,14 +44,29 @@ interface GenAIIDPLayoutProps {
   children?: React.ReactNode;
   /** Override the right-side info (Tools) panel. Defaults to the document ToolsPanel. */
   tools?: React.ReactNode;
+  /**
+   * Control whether the tools panel is open, for a caller that needs to open it
+   * from outside the layout (the Extensions routes, for a feature's openTools).
+   * Pass both or neither; without them the layout keeps the state itself.
+   */
+  toolsOpen?: boolean;
+  setToolsOpen?: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Element => {
+const GenAIIDPLayout = ({
+  children,
+  tools,
+  toolsOpen: controlledToolsOpen,
+  setToolsOpen: controlledSetToolsOpen,
+}: GenAIIDPLayoutProps): React.JSX.Element => {
   const { navigationOpen, setNavigationOpen } = useAppContext();
   const appLayoutLabels = useAppLayoutLabels();
 
   const notifications = useNotifications();
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [ownToolsOpen, setOwnToolsOpen] = useState(false);
+  const controlled = controlledToolsOpen !== undefined && controlledSetToolsOpen !== undefined;
+  const toolsOpen = controlled ? controlledToolsOpen : ownToolsOpen;
+  const setToolsOpen = controlled ? controlledSetToolsOpen : setOwnToolsOpen;
   const [selectedItems, setSelectedItems] = useState<Document[]>([]);
 
   const getInitialPeriodsToLoad = () => {

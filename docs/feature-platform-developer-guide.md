@@ -121,14 +121,30 @@ window.IdpFeatures.register('my-feature', {
 The host-side half of this contract is
 [`src/ui/src/components/feature-page/feature-host-globals.ts`](../src/ui/src/components/feature-page/feature-host-globals.ts).
 
-That file also exposes a `window.IdpFeatureHost` helper namespace. Today it
-provides `SafeMarkdown` — the host's XSS-sanitizing markdown renderer
-(rehype-raw + rehype-sanitize allow-list). Use it to render backend-emitted
-markdown/HTML (e.g. rule-validation summaries, which embed `<style>`,
-`<colgroup>`, and document-derived content) instead of bundling your own
-renderer. The Health Insurance Review sample wraps it in a small
-`HostMarkdown` helper that falls back to preformatted text on older hosts —
-see `feature-platform/sample-health-insurance-review/feature-ui/src/HostMarkdown.tsx`.
+That file also exposes a `window.IdpFeatureHost` helper namespace with two
+members:
+
+- `SafeMarkdown` — the host's XSS-sanitizing markdown renderer
+  (rehype-raw + rehype-sanitize allow-list). Use it to render backend-emitted
+  markdown/HTML (e.g. rule-validation summaries, which embed `<style>`,
+  `<colgroup>`, and document-derived content) instead of bundling your own
+  renderer. The Health Insurance Review sample wraps it in a small
+  `HostMarkdown` helper that falls back to preformatted text on older hosts —
+  see `feature-platform/sample-health-insurance-review/feature-ui/src/HostMarkdown.tsx`.
+- `generateClient` — the host's own API client, for calling **host** API
+  operations (`listDocuments`, `getDocument`, …). `generateClient().graphql({
+  query, variables })` reads the operation name from the query string and sends
+  `POST <host API>/op/<operation>` with the signed-in user's Cognito ID token,
+  the same transport the host UI uses. The client has no list of operations of
+  its own: what decides whether a call succeeds is the host API, which denies
+  any operation it has no required-groups entry for (403, even for an Admin)
+  and then applies that operation's group and per-object checks. An operation
+  the host does not already declare therefore has to be added to the host —
+  resolver, required groups, routing and the generated manifests, as listed in
+  `.claude/skills/api-rbac-test/SKILL.md` ("Adding a new API operation") — and
+  shipped in a host release; an extension cannot add one. Your extension's own
+  operations belong on your own backend API (below). See [RBAC](./rbac.md) for
+  where the host enforces authorization.
 
 **Backend API (optional)** — if your feature needs a backend, `template.yaml`
 creates an HTTP API + Lambda and outputs the endpoint. The ui-deployer writes it
@@ -289,6 +305,74 @@ metric (namespace `GENAIDP`, dimensions `FeatureId` + `EntitlementSource`) fires
 whenever a paid extension is served from `auto`, `advisory` or `simulated`. Note this is **customer-side observability** — it lands in
 the customer's CloudWatch, not the seller's — so it helps an admin notice a
 misconfigured or unsubscribed stack. It is not revenue protection.
+
+### Optional: supply the help panel
+
+While your page is shown, you can put your own content in the host's right-hand
+tools (help) panel, in place of the host's Extensions panel, and ask the host to
+open it:
+
+- `setToolsContent(node)` puts `node` in the panel. Call it again whenever the
+  content should change, for example when the user opens a different record.
+  `setToolsContent(null)` gives the panel back to the host.
+- `openTools()` opens the panel. The user can still close it.
+- The host clears your content when your page unmounts or the user moves to
+  another extension, so there is nothing to clean up. A call that arrives after
+  that (a late promise, a timer) is ignored.
+
+Call both from an effect or an event handler, never during render. The content
+renders in the host's React tree with the host's Cloudscape, so a `HelpPanel`
+is the natural shape for it:
+
+```tsx
+const App: React.FC<FeatureContext> = ({ setToolsContent, openTools, subPath }) => {
+  useEffect(() => {
+    setToolsContent?.(
+      <HelpPanel header={<h2>Claims</h2>}>
+        <p>How a claim moves from intake to decision.</p>
+      </HelpPanel>,
+    );
+  }, [setToolsContent, subPath]);
+  return <Button onClick={() => openTools?.()}>How this works</Button>;
+};
+```
+
+If your extension never calls `setToolsContent`, the panel shows the host's
+Extensions panel. When the subscription has expired, the host dims your page
+and makes it non-interactive, but not the panel; keep anything in the panel
+that acts on data behind `uiAccessAllowed`, as on the page.
+
+### Optional: deep-linkable sub-paths
+
+Every URL below `#/features/<featureId>/` reaches your extension, so a user can
+bookmark a page inside it, for example
+`#/features/insurance-claims/claims/<caseId>`, and `#/features/<featureId>` keeps
+working. The host passes the part after your feature id as `subPath`, without a
+leading or trailing slash and without the query string (`''` at your root,
+`'claims/<caseId>'` above), and gives you `navigate(subPath, { replace? })` to
+move within it:
+
+```tsx
+const App: React.FC<FeatureContext> = ({ subPath = '', navigate }) => {
+  const [section, caseId] = subPath.split('/');
+  if (section === 'claims' && caseId) return <ClaimDetail caseId={decodeURIComponent(caseId)} />;
+  return <ClaimList onOpen={(id) => navigate?.(`claims/${encodeURIComponent(id)}`)} />;
+};
+```
+
+A change of sub-path re-renders your component with the new value; it does not
+remount it. `navigate('')` returns to your root, and `replace: true` replaces the
+current history entry instead of adding one. `navigate` uses the value as given,
+so encode each segment you build from data. If your extension is the stack's
+landing page (`DefaultFeatureId`), a bookmarked sub-path opens directly: the
+landing redirect applies only to URLs no route matches. As an alternative to
+`subPath`, a nested `<Routes>` from `react-router-dom` in your bundle resolves
+relative to your feature's URL, because the host routes `/features/<featureId>/*`
+to it.
+
+Declare these four fields optional (`subPath?: string`, and so on) and check for
+them before calling, as the examples do: hosts older than them do not pass them.
+The template's `feature-ui/src/types.ts` already declares them that way.
 
 ### Optional: follow the web UI's language
 

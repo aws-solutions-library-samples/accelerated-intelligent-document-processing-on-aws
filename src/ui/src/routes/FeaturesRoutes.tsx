@@ -10,6 +10,7 @@ import { FeaturePage } from '../components/feature-page';
 import FeaturesToolsPanel from '../components/feature-page/FeaturesToolsPanel';
 import useUserRole from '../hooks/use-user-role';
 import useSettingsContext from '../contexts/settings';
+import { FeatureToolsProvider, useFeatureToolsActions, useFeatureToolsState } from '../contexts/feature-tools';
 
 const logger = new ConsoleLogger('FeaturesRoutes');
 
@@ -29,35 +30,51 @@ const FeaturePageWrapper: React.FC = () => {
   return <FeaturePage groups={groups} mainStackName={mainStackName} />;
 };
 
+/**
+ * The Extensions page shell. The tools panel shows what the feature on the page
+ * supplied through `FeatureContext.setToolsContent`, or the host's Extensions
+ * panel when it supplied nothing, and its open state is shared with the feature
+ * so `FeatureContext.openTools` can open it.
+ *
+ * Only this shell reads the tools state. The page arrives as `children`, an
+ * element created by the parent, so a tools change re-renders the layout without
+ * re-rendering the feature that caused it.
+ */
+const FeaturesLayoutShell = ({ children }: { children: React.ReactNode }): React.JSX.Element => {
+  const state = useFeatureToolsState();
+  const actions = useFeatureToolsActions();
+  const tools = state?.content ?? <FeaturesToolsPanel />;
+  return (
+    <div>
+      <GenAIIDPTopNavigation />
+      <GenAIIDPLayout tools={tools} toolsOpen={state?.toolsOpen} setToolsOpen={actions?.setToolsOpen}>
+        {children}
+      </GenAIIDPLayout>
+    </div>
+  );
+};
+
+const FeaturesPage = (): React.JSX.Element => (
+  <FeatureToolsProvider>
+    <FeaturesLayoutShell>
+      <FeaturePageWrapper />
+    </FeaturesLayoutShell>
+  </FeatureToolsProvider>
+);
+
 const FeaturesRoutes = (): React.JSX.Element => {
   logger.info('FeaturesRoutes');
   return (
     <Routes>
       <Route
-        // The `/*` suffix lets a feature's UMD declare its own nested
-        // <Routes>; react-router passes `*` through to FeaturePage's
-        // outlet so e.g. /features/claims-pack/queue resolves there.
+        // The `/*` suffix routes every sub-path to the feature: FeaturePage
+        // passes it as FeatureContext.subPath, so /features/claims-pack/claims/42
+        // is a bookmarkable URL. A feature's UMD may also declare its own nested
+        // <Routes>, which resolve relative to this route.
         path=":featureId/*"
-        element={
-          <div>
-            <GenAIIDPTopNavigation />
-            <GenAIIDPLayout tools={<FeaturesToolsPanel />}>
-              <FeaturePageWrapper />
-            </GenAIIDPLayout>
-          </div>
-        }
+        element={<FeaturesPage />}
       />
-      <Route
-        path="*"
-        element={
-          <div>
-            <GenAIIDPTopNavigation />
-            <GenAIIDPLayout tools={<FeaturesToolsPanel />}>
-              <FeaturePageWrapper />
-            </GenAIIDPLayout>
-          </div>
-        }
-      />
+      <Route path="*" element={<FeaturesPage />} />
     </Routes>
   );
 };

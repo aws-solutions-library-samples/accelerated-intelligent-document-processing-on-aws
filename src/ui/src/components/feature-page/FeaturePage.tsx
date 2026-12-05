@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
 import { fetchSharedAuthSession } from '../../api/auth-session';
 
@@ -14,11 +14,12 @@ import useSubscribeFeature from '../../hooks/use-subscribe-feature';
 import useUnsubscribeFeature from '../../hooks/use-unsubscribe-feature';
 import { DEFAULT_LOCALE } from '../../i18n/locales';
 import { useOptionalLocale } from '../../i18n/LocaleProvider';
-import type { FeatureContext } from '../../types/feature-platform';
+import type { FeatureHostContext } from '../../types/feature-platform';
 // Region this stack runs in — used only to name the Region in the
 // "not available in <region>" message. The server-side catalog resolver is
 // authoritative about availability; this is display text.
 import { awsRegion } from '../../aws-exports';
+import { FEATURES_PATH_PREFIX } from '../../routes/constants';
 
 import FeatureLoader from './FeatureLoader';
 import FeatureCatalogBrowser from './FeatureCatalogBrowser';
@@ -80,8 +81,12 @@ async function getAuthToken(): Promise<string> {
  *   | EXPIRED     | yes       | any     | Feature UI blurred + Renew  |
  */
 const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, mainStackName, marketplaceUrls }) => {
-  const params = useParams<{ featureId?: string }>();
+  const params = useParams<{ featureId?: string; '*'?: string }>();
   const featureId = featureIdOverride ?? params.featureId ?? '';
+  // Everything below /features/<featureId>/ — the route is `:featureId/*` — so a
+  // feature can be deep-linked (#/features/insurance-claims/claims/<caseId>).
+  const subPath = (params['*'] ?? '').replace(/^\/+|\/+$/g, '');
+  const routerNavigate = useNavigate();
   const isAdmin = groups.includes('Admin');
 
   const { loading: installedLoading, byId, refresh: refreshInstalled } = useInstalledFeatures();
@@ -102,6 +107,15 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // Subscribe button is deliberately suppressed because it drives the simulator,
   // that left an admin who genuinely needed to subscribe with no button at all.
   const marketplaceUrl = marketplaceUrls?.[featureId] ?? catalogEntry?.marketplaceListingUrl ?? undefined;
+
+  const navigateWithinFeature = useCallback(
+    (nextSubPath: string, options?: { replace?: boolean }) => {
+      const clean = String(nextSubPath ?? '').replace(/^\/+/, '');
+      const base = `${FEATURES_PATH_PREFIX}/${encodeURIComponent(featureId)}`;
+      routerNavigate(clean ? `${base}/${clean}` : base, { replace: options?.replace ?? false });
+    },
+    [routerNavigate, featureId],
+  );
 
   const handleInstall = useCallback(async () => {
     try {
@@ -281,7 +295,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   }
 
   const entitlementSource = entitlement?.source ?? 'none';
-  const context: FeatureContext = {
+  const context: FeatureHostContext = {
     featureId,
     installedVersion: installed.installedVersion,
     featureApiEndpoint: installed.featureApiEndpoint,
@@ -296,10 +310,15 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     // is what makes that flag unusable as a licence gate.
     entitlementVerified: isVerifiedEntitlement(state, entitlementSource),
     locale,
+    subPath,
+    navigate: navigateWithinFeature,
   };
 
   const featureContent = (
     <FeatureLoader
+      // Keyed so another feature gets a fresh loader: the loader's registration
+      // state and its claim on the tools panel belong to one feature.
+      key={featureId}
       featureId={featureId}
       uiBundlePath={installed.uiBundlePath}
       expectedVersion={installed.installedVersion}
