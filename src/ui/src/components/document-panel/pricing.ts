@@ -64,6 +64,18 @@ export interface UnitPriceContext {
 }
 
 /**
+ * `record[key]` when `record` holds `key` itself, else `undefined`.
+ *
+ * Every key read in this module (a pricing key, a unit name, a declarations key)
+ * comes from parsed JSON or from text a user typed on the Pricing page, so an
+ * index without this check reads `Object.prototype` for a name such as
+ * `constructor`, `toString` or `__proto__`: a unit of that name priced at
+ * `Number(Function)`, NaN, and an unmatched key read as a matched entry.
+ */
+const ownValue = <T>(record: { [key: string]: T }, key: string): T | undefined =>
+  Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+
+/**
  * Resolve the unit price for a `serviceApi`/`unit` pair.
  *
  * Resolution is by EXACT pricing key: `serviceApi` is tried first, then
@@ -108,9 +120,9 @@ export const lookupUnitPrice = (
   const parts = serviceApi.split('/');
   for (let start = 0; start < parts.length; start += 1) {
     const candidate = parts.slice(start).join('/');
-    const serviceCosts = pricingData[candidate];
+    const serviceCosts = ownValue(pricingData, candidate);
     if (serviceCosts !== undefined && serviceCosts !== null) {
-      const price = serviceCosts[unit];
+      const price = ownValue(serviceCosts, unit);
       // Listed with a price nobody can value: unpriced, never 0 (`Number(null)`).
       if (price === null) return null;
       if (price !== undefined) return Number(price);
@@ -119,7 +131,7 @@ export const lookupUnitPrice = (
       // matters more than the answer: the backend has one rule for it, sourced to
       // AWS's published price list per service and per model, and this panel is a
       // reader of that rule's output. Anything it cannot read there is unpriced.
-      const declaredFree = nonChargeableUnits[candidate];
+      const declaredFree = ownValue(nonChargeableUnits, candidate);
       if (Array.isArray(declaredFree) && declaredFree.includes(unit)) return 0;
 
       // Arithmetic, not a judgement: nothing metered costs nothing at any rate.

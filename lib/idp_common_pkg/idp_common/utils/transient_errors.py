@@ -76,12 +76,18 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import ssl
 from http.client import RemoteDisconnected
 from typing import Iterable
 
 import botocore.exceptions
 
-from idp_common.bedrock.model_utils import bare_http_server_status
+from idp_common.bedrock.model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    _transport_chain,
+    bare_http_server_status,
+    is_certificate_verification_failure,
+)
 from idp_common.utils.bedrock_utils import DEFAULT_RETRYABLE_ERRORS
 from idp_common.utils.metering import attach_failure_metering
 
@@ -254,14 +260,21 @@ MODEL_TOOL_USE_SEQUENCE_MARKER = "invalid sequence as part of tooluse"
 DETERMINISTIC_MESSAGE_MARKERS: tuple[str, ...] = (MODEL_TOOL_USE_SEQUENCE_MARKER,)
 
 #: Exception TYPES that are transient wherever they appear in the followed chain.
+#:
+#: botocore's half is ``model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``, the two
+#: base classes botocore's own ``standard`` retry mode treats as transient and the
+#: same tuple every Bedrock retry ladder catches. This used to list some of their
+#: subclasses, so a failure in the rest — ``SSLError`` for a TLS session that broke,
+#: a bare ``ConnectionError``, and the ``HTTPClientError`` botocore raises for any
+#: urllib3 failure it has no class for — outlasted a ladder and was then judged
+#: permanent here too, with no task-level retry (#2386). Not everything under the
+#: two bases is transient — a certificate that failed verification, a refused TLS
+#: negotiation, a missing CA bundle, a request botocore could not build — so
+#: ``_verdict`` applies :func:`_is_deterministic_transport_failure` before this
+#: tuple. ``IncompleteReadError`` is not under either base, so it stays listed.
 TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
-    botocore.exceptions.ReadTimeoutError,
-    botocore.exceptions.ConnectTimeoutError,
-    botocore.exceptions.EndpointConnectionError,
-    botocore.exceptions.ConnectionClosedError,
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     botocore.exceptions.IncompleteReadError,
-    botocore.exceptions.ResponseStreamingError,
-    botocore.exceptions.ProxyConnectionError,
     ConnectionError,  # Reset / Aborted / Refused / BrokenPipe
     RemoteDisconnected,
     socket.timeout,
@@ -270,6 +283,81 @@ TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
 ) + _URLLIB3_TYPES
 
 _MAX_CHAIN = 16
+
+#: OpenSSL reasons, upper-cased, that report a TLS negotiation the peer refused or
+#: could not take part in: an ``https`` client talking to a plaintext port, no
+#: protocol version or cipher in common, a client certificate the server rejected.
+#: Each fails the same way on every attempt. Matched as substrings of the ``ssl``
+#: exception's ``reason`` (OpenSSL spells the alerts ``SSLV3_ALERT_*`` or
+#: ``TLSV1_ALERT_*``). A reason not named here keeps the transient verdict its
+#: botocore class gives it, the answer botocore's own retries give.
+_DETERMINISTIC_TLS_REASONS: tuple[str, ...] = (
+    "WRONG_VERSION_NUMBER",
+    "UNSUPPORTED_PROTOCOL",
+    "NO_PROTOCOLS_AVAILABLE",
+    "NO_SHARED_CIPHER",
+    "ALERT_PROTOCOL_VERSION",
+    "ALERT_HANDSHAKE_FAILURE",
+    "ALERT_UNKNOWN_CA",
+    "ALERT_ACCESS_DENIED",
+    "ALERT_BAD_CERTIFICATE",
+    "ALERT_CERTIFICATE_",
+)
+
+#: The standard library's errors for a path that names no readable file. Inside
+#: botocore's ``SSLError`` they mean the CA bundle (``verify=`` or
+#: ``AWS_CA_BUNDLE``) points at nothing, which is configuration, not the network.
+#: Read only there: elsewhere in a transport failure they cannot come from a file.
+#: ``PermissionError`` is left out, because ``EPERM`` is also what a socket call
+#: reports when a firewall or a full connection-tracking table refuses it.
+_MISSING_FILE_ERRORS: tuple[type[BaseException], ...] = (
+    FileNotFoundError,
+    IsADirectoryError,
+    NotADirectoryError,
+)
+
+
+def _is_deterministic_transport_failure(node: BaseException) -> bool:
+    """Whether a botocore transport failure fails the same way on every attempt.
+
+    botocore's two transient bases (``BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``) are what
+    its own retries treat as transient, and most of what arrives under them is. Some
+    is not, and is judged by what botocore wrapped (#2386 follow-up):
+
+    * a certificate that failed verification (``is_certificate_verification_failure``,
+      the rule the Bedrock ladders apply);
+    * a TLS negotiation the peer refused (:data:`_DETERMINISTIC_TLS_REASONS`);
+    * a CA bundle path that names no file;
+    * an ``HTTPClientError`` wrapping a ``ValueError`` or ``TypeError``: botocore's
+      ``httpsession.send`` re-raises *any* exception from building or sending the
+      request as ``HTTPClientError``, including an invalid header value or a
+      malformed proxy URL. A network failure is an ``OSError``, never one of these.
+    """
+    if is_certificate_verification_failure(node):
+        return True
+    for wrapped in _transport_chain(node):
+        if wrapped is node:
+            continue
+        if isinstance(node, botocore.exceptions.SSLError) and isinstance(
+            wrapped, _MISSING_FILE_ERRORS
+        ):
+            return True
+        if isinstance(wrapped, ssl.SSLError):
+            # ``reason`` is set when OpenSSL raised it; the text carries the same
+            # name as ``[SSL: <REASON>]`` and is all an exception built in Python has.
+            # Read from the ``ssl`` exception only, never botocore's, whose message
+            # embeds the request URL.
+            reason = f"{getattr(wrapped, 'reason', None) or ''} {wrapped}".upper()
+            if any(marker in reason for marker in _DETERMINISTIC_TLS_REASONS):
+                return True
+        if (
+            isinstance(node, botocore.exceptions.HTTPClientError)
+            and isinstance(wrapped, (ValueError, TypeError))
+            and not isinstance(wrapped, OSError)
+        ):
+            return True
+    return False
+
 
 #: The attribute through which an exception states its own retry verdict (rule 5).
 #: ``idp_common.decision_model.DecisionModelError`` defines it.
@@ -322,6 +410,14 @@ def _verdict(node: BaseException) -> bool | None:
         return own_verdict
     if isinstance(node, TransientError):
         return True
+    # A botocore transport failure that fails the same way on every attempt — a
+    # certificate that failed verification, a refused TLS negotiation, a missing CA
+    # bundle, a request botocore could not build — arrives under a transient base.
+    # It is a deterministic verdict that ends the walk (#2386).
+    if isinstance(
+        node, BOTOCORE_TRANSIENT_TRANSPORT_ERRORS
+    ) and _is_deterministic_transport_failure(node):
+        return False
     if isinstance(node, TRANSIENT_EXCEPTION_TYPES):
         return True
     code = _client_error_code(node)
