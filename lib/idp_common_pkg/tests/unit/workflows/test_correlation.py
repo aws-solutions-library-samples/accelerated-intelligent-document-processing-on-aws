@@ -210,6 +210,7 @@ def test_a_wait_registers_a_waiter_and_sets_the_case_waiting(aws):
     on = summary["waitingOn"]
     assert on["kind"] == "document" and on["stepId"] == "vet"
     assert on["waitingFor"] == "claim_number"
+    assert set(on) >= {"documentClass", "title"}
     assert on["expiresAt"] == waiter["expiresAt"] and on["since"] == waiter["since"]
     started = aws["cases"].events(case["caseId"])[-1]
     assert started["type"] == "wait_started"

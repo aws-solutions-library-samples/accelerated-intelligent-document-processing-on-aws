@@ -339,6 +339,10 @@ class WaitRegistrar:
                         "since": since,
                         "expiresAt": expires_at,
                         "waitingFor": correlate_by,
+                        # Definition-level names a UI can show ("Waiting for Vet
+                        # Notes"); never an identifier value.
+                        "documentClass": document_class or "",
+                        "title": str(step.get("title") or ""),
                     },
                 },
             )

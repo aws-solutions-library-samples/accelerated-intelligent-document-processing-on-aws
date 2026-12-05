@@ -263,8 +263,9 @@ has been processed; the step's result, `{"status", "class", "facts", "documentKe
 described in [Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
 A case is likewise `waiting` while a `wait_document` step waits for a correlated
 document, with `waitingOn` `{"kind": "document", "stepId", "since", "expiresAt",
-"waitingFor"}`, where `waitingFor` names the identifier the step correlates by
-(`claim_number`); the step records `wait_started`, then `wait_resolved` (`{"method":
+"waitingFor", "documentClass", "title"}`, where `waitingFor` names the identifier the
+step correlates by (`claim_number`), and `documentClass` and `title` are the step's own
+(empty when the definition sets none), for a UI to say what is awaited; the step records `wait_started`, then `wait_resolved` (`{"method":
 "identifier" | "extracted", "documentKey", "correlateBy"}`) and `document_result` when a
 document carrying that identifier has been processed, and its result has the
 run_profile shape. See
