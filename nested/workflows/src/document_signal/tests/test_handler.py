@@ -206,6 +206,11 @@ def test_the_step_function_submits_only_under_the_workflow_prefix(template):
     ]
     assert by_action["states:SendTaskFailure"] == [STATE_MACHINES]
     assert "dynamodb:DeleteItem" not in by_action
+    # Calibration cases' source documents are read, never written, in the test set
+    # bucket.
+    (reads,) = by_action["s3:GetObject"]
+    assert {"Sub": "arn:${AWS::Partition}:s3:::${TestSetBucketName}/*"} in reads
+    assert all("TestSetBucketName" not in str(r) for r in by_action["s3:PutObject"])
 
 
 def test_the_main_stack_passes_every_new_parameter():
@@ -215,6 +220,7 @@ def test_the_main_stack_passes_every_new_parameter():
     for line in (
         "InputBucketName: !Ref InputBucket",
         "OutputBucketName: !Ref OutputBucket",
+        "TestSetBucketName: !Ref TestSetBucket",
         "TrackingTableName: !Ref TrackingTable",
         "ConfigurationTableName: !Ref ConfigurationTable",
         "HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint",

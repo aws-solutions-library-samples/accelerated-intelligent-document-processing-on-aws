@@ -22,6 +22,14 @@ binary floats, so a definition moves amounts and never computes them; arithmetic
 to DMN. A step that receives a binary float with a fraction where an amount belongs refers
 the case rather than round it.
 
+A calibration case (``calibration`` on its META, started by a calibration run) is run
+the same way with four differences (``calibration``): its policy lookups and running
+totals read the case's fixture through a sandboxed policy store, never the policies
+table; its human tasks and ``wait_document`` steps are answered at once from the case's
+script, and a step the script does not answer fails the case; a draft revision's
+policy rule set may be a draft; and its verdict, or its failed execution, records the
+case's result in its run.
+
 Nothing here logs a value from a case: only the step id, the kind and the outcome.
 """
 
@@ -231,9 +239,14 @@ class StepRunner:
     actions: Any = None
     #: An ``agent_steps.AgentCaller``, for ``agent`` steps; None without a model.
     agents: Any = None
+    #: A ``documents.TaskTokens``: a calibration case's human task or awaited document
+    #: resolves its own task token with the scripted answer.
+    callbacks: Any = None
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
+    #: The script of the calibration case the current step belongs to (``run``).
+    _script: Optional[dict[str, Any]] = field(default=None, repr=False)
 
     def run(self, event: Mapping[str, Any]) -> dict[str, Any]:
         case_id = str(event["caseId"])
@@ -249,6 +262,8 @@ class StepRunner:
         # status can change (approved, then retired) between two steps.
         self._revisions = {}
         case = self.cases.get_case(case_id)
+        #: The script of a calibration case, or None for every other case.
+        self._script = self._calibration_script(case)
         events = self.cases.events(case_id)
         terminal = kind in ("refer", "info_not_found", "error")
         #: The task token of a ``.waitForTaskToken`` state (a human task).
@@ -347,10 +362,43 @@ class StepRunner:
         rev = self._revision("ruleSet", bound["id"], int(bound["revision"]))
         return RuleSet.model_validate(rev["ruleSet"]), dict(bound)
 
+    def _calibration_script(self, case: Mapping[str, Any]) -> Optional[dict]:
+        if not case.get("calibration"):
+            return None
+        from .calibration import load_script
+
+        script = load_script(self.cases.table, str(case["caseId"]))
+        if script is None:
+            # Never run a calibration case against the live services.
+            raise RuntimeError("the calibration case has no script")
+        return script
+
     def _policy_store(self) -> PolicyStore:
+        script = getattr(self, "_script", None)
+        if script is not None:
+            from .calibration import SandboxPolicyStore
+
+            return SandboxPolicyStore(
+                self.cases.table,
+                script["runId"],
+                script.get("policy"),
+                script.get("accumulatorsBefore"),
+                script["expiresAt"],
+            )
         if self.policies is None:
             raise StepRefusal("the policy service is not available on this stack")
         return self.policies
+
+    def _script_error(self, message: str) -> Exception:
+        from .calibration import CalibrationScriptError
+
+        return CalibrationScriptError(message)
+
+    def _resolve_token(self, token: str, result: Mapping[str, Any]) -> None:
+        """Resolve a calibration step's own task token with its scripted result."""
+        if self.callbacks is None:
+            raise RuntimeError("this stack cannot resolve a calibration step's token")
+        self.callbacks.succeed(token, result)
 
     def _policy(self, step_id: str, args: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         if not isinstance(args, Mapping):
@@ -489,7 +537,11 @@ class StepRunner:
                 raise StepRefusal(
                     f"the policy's rule set {rule_set_id} does not exist"
                 ) from error
-            if rev["status"] != "approved":
+            # A calibration run may test a draft rule set through its fixture policy.
+            allowed = (
+                ("approved", "draft") if self._script is not None else ("approved",)
+            )
+            if rev["status"] not in allowed:
                 raise StepRefusal(
                     f"the policy's rule set {rule_set_id} revision {revision} is "
                     f"{rev['status']}, not approved"
@@ -678,6 +730,17 @@ class StepRunner:
         """Submit the step's document and return; the task waits for its token, which
         the document signal function resolves (``documents``). A refusal is resolved
         here, at once, so it is never returned: the task ignores the invoke's result."""
+        if self._script is not None:
+            scripted = self._scripted_document(
+                case, step_id, step, args, kind="run_profile"
+            )
+            if scripted is not None:
+                return scripted
+            entry = (self._script.get("documents") or {}).get(step_id)
+            uri = entry.get("uri") if isinstance(entry, Mapping) else entry
+            if isinstance(uri, str) and isinstance(args, Mapping):
+                # The case's own document replaces the one the definition names.
+                args = {**args, "document": uri}
         if self.documents is None:
             raise RuntimeError("this stack cannot run run_profile steps")
         schema = None
@@ -690,6 +753,15 @@ class StepRunner:
                     "workflow", workflow["id"], int(workflow["revision"])
                 )["definition"]
                 schema = (definition.get("schemas") or {}).get(output["ref"])
+        if self._script is not None:
+            return self.documents.submit(
+                case,
+                step_id,
+                step,
+                args,
+                output_schema=schema,
+                calibration=str(self._script["runId"]),
+            )
         return self.documents.submit(case, step_id, step, args, output_schema=schema)
 
     def _close(
@@ -698,6 +770,8 @@ class StepRunner:
         case_id = case["caseId"]
         existing = fold(self.cases.events(case_id))["verdict"]
         if existing:
+            # A retried invoke: the case's calibration result may still be missing.
+            self._finish_calibration(case)
             return {"status": "ok", "output": plain(existing)}
         workflow = case.get("workflow") or {}
         rule_set = case.get("ruleSet") or {}
@@ -724,7 +798,24 @@ class StepRunner:
                 "amount": verdict.get("amount"),
             },
         )
+        self._finish_calibration(case)
         return {"status": "ok", "output": plain(verdict)}
+
+    def _calibration_store(self) -> Any:
+        from .calibration import CalibrationStore
+
+        return CalibrationStore(self.definitions.table)
+
+    def _finish_calibration(self, case: Mapping[str, Any]) -> None:
+        """Record a calibration case's result in its run (once)."""
+        calibration = case.get("calibration") or {}
+        if not calibration.get("runId"):
+            return
+        self._calibration_store().finish_case(
+            str(calibration["runId"]),
+            str(calibration["name"]),
+            self.cases.events(str(case["caseId"])),
+        )
 
     def _verdict(self, case, step_id, step, args) -> dict[str, Any]:
         args = dict(args or {}) if isinstance(args, Mapping) else {}
@@ -791,6 +882,8 @@ class StepRunner:
         token = self._task_token
         if not token:
             raise TaskRefused(f"{step_id} was invoked without a task token")
+        if self._script is not None:
+            return self._scripted_task(case, step_id, step, token)
         tasks = self._tasks()
         live = tasks.live_task(case_id, step_id)
         if live is not None:
@@ -864,6 +957,137 @@ class StepRunner:
             return {"status": "waiting", "output": {"taskId": live["taskId"]}}
         self.cases.set_status(case_id, "waiting", waitingOn=waiting_on_task(task))
         return {"status": "waiting", "output": {"taskId": task["taskId"]}}
+
+    def _scripted_task(self, case, step_id, step, token) -> dict[str, Any]:
+        """A calibration case's human task: no task is created; the script's answers,
+        checked against the questionnaire as a person's would be, resume the execution
+        at once. A step the script does not answer fails the case."""
+        from ..review_queues.exceptions import ReviewValidationError
+        from ..review_queues.questionnaire import Questionnaire, check_answers
+        from .calibration import CALIBRATION_ACTOR_KIND, scripted_answers
+        from .models import HumanTaskStep, WorkflowDefinition, _walk
+
+        workflow = case["workflow"]
+        rev = self._revision("workflow", workflow["id"], int(workflow["revision"]))
+        definition = WorkflowDefinition.model_validate(rev["definition"])
+        model = next((s for s in _walk(definition.steps) if s.id == step_id), None)
+        if not isinstance(model, HumanTaskStep):
+            raise TaskRefused(f"{step_id} is not a human_task step of the revision")
+        task_type = definition.task_types.get(model.task_type)
+        if task_type is None:
+            raise TaskRefused(f"the revision has no task type {model.task_type!r}")
+        script = scripted_answers(self._script or {}, step_id)
+        if script is None:
+            raise self._script_error(
+                f"the calibration case has no scripted answer for human task {step_id}"
+            )
+        answers, drafts = script
+        questionnaire = Questionnaire(
+            id=f"{workflow['id']}.{model.task_type}",
+            version=int(workflow["revision"]),
+            questions=list(task_type.questionnaire.questions),
+        )
+        try:
+            answers = check_answers(questionnaire, answers, mode="submit")
+        except ReviewValidationError as error:
+            raise self._script_error(
+                f"the scripted answer for human task {step_id} does not fit its "
+                f"questionnaire: {error}"
+            ) from error
+        actor = {
+            "kind": CALIBRATION_ACTOR_KIND,
+            "id": str((self._script or {}).get("runId") or ""),
+        }
+        answered_at = now_iso()
+        output = {
+            "answers": answers,
+            "answeredBy": actor,
+            "answeredAt": answered_at,
+            "questionnaireVersion": questionnaire.version,
+            "drafts": drafts,
+        }
+        self.cases.append_event(
+            case["caseId"],
+            "task_answered",
+            actor=actor,
+            step_id=step_id,
+            title=model.title or task_type.title,
+            output=storable(
+                {
+                    "taskId": None,
+                    "answers": answers,
+                    "answeredBy": actor,
+                    "answeredAt": answered_at,
+                    "questionnaire": {
+                        "id": questionnaire.id,
+                        "version": questionnaire.version,
+                    },
+                    "drafts": drafts,
+                    "scripted": True,
+                }
+            ),
+        )
+        self._resolve_token(token, {"status": "ok", "output": output})
+        return {"status": "ok", "output": output}
+
+    def _scripted_document(
+        self, case, step_id, step, args, *, kind: str
+    ) -> Optional[dict[str, Any]]:
+        """A calibration case's scripted document result for a ``run_profile`` or
+        ``wait_document`` step, resolved at once: ``{class, facts, key?}`` in the case's
+        ``documents`` under the step id. None when the script names a document to
+        process instead (``run_profile`` only), or nothing for the step."""
+        entry = ((self._script or {}).get("documents") or {}).get(step_id)
+        if not isinstance(entry, Mapping) or "facts" not in entry:
+            return None
+        token = (args or {}).get("taskToken") if isinstance(args, Mapping) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError(f"a {kind} step was invoked without a task token")
+        document_class = str(entry.get("class") or "")
+        wanted = str(step.get("documentClass") or "")
+        if wanted and document_class.lower() != wanted.lower():
+            raise self._script_error(
+                f"the scripted document for {step_id} is of class "
+                f"{document_class or 'none'}; the step waits for {wanted}"
+            )
+        key = str(entry.get("key") or f"calibration/{step_id}")
+        facts = storable(dict(entry["facts"]))
+        if kind == "wait_document":
+            self.cases.append_event(
+                case["caseId"],
+                "wait_resolved",
+                actor=SYSTEM,
+                step_id=step_id,
+                output={
+                    "method": "calibration",
+                    "documentKey": key,
+                    "correlateBy": str(step.get("correlateBy") or ""),
+                },
+            )
+        self.cases.append_event(
+            case["caseId"],
+            "document_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={
+                "status": "COMPLETED",
+                "class": document_class,
+                "facts": facts,
+                "sections": [],
+                "key": key,
+                "label": str(step.get("title") or ""),
+                "method": "calibration",
+                "submission": "",
+            },
+        )
+        output = {
+            "status": "COMPLETED",
+            "class": document_class,
+            "facts": wire(facts),
+            "documentKey": key,
+        }
+        self._resolve_token(token, {"status": "ok", "output": output})
+        return {"status": "ok", "output": output}
 
     def _expire_task(self, case_id: str, step_id: str, title: str, reason: str) -> None:
         expired = self._tasks().expire(case_id, step_id, reason=reason)
@@ -953,6 +1177,15 @@ class StepRunner:
             },
         )
         self.cases.set_status(case_id, "failed", closedAt=now_iso())
+        calibration = case.get("calibration") or {}
+        if calibration.get("runId"):
+            self._calibration_store().record_result(
+                str(calibration["runId"]),
+                str(calibration["name"]),
+                status="error",
+                actual={"verdict": None},
+                mismatches=[f"the execution {status.lower().replace('_', ' ')}"],
+            )
         return case_id
 
 
@@ -997,6 +1230,16 @@ _KINDS["run_profile"] = StepRunner._run_profile
 def _wait_document(self, case, step_id, step, args) -> dict[str, Any]:
     """Register the step's waiter and return; the task waits for its token, which the
     document correlator resolves (``correlation``)."""
+    if self._script is not None:
+        # A calibration case waits for nothing: the script's document answers at once.
+        scripted = self._scripted_document(
+            case, step_id, step, args, kind="wait_document"
+        )
+        if scripted is None:
+            raise self._script_error(
+                f"the calibration case has no scripted document for {step_id}"
+            )
+        return scripted
     if self.waits is None:
         raise RuntimeError("this stack cannot run wait_document steps")
     return self.waits.register(case, step_id, step, args)

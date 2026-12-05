@@ -82,6 +82,11 @@ Parameters:
     Description: >-
       The main stack's OutputBucket, where the host writes a submitted document's
       results, run manifests and review status; sources may also be read from it
+  TestSetBucketName:
+    Type: String
+    Description: >-
+      The main stack's TestSetBucket. A calibration case's run_profile steps may read
+      their source documents from it (docs/workflows-design.md, "Calibration")
   TrackingTableName:
     Type: String
     Description: The main stack's TrackingTable, read for a submitted document's status
@@ -647,7 +652,8 @@ Resources:
                   - !Sub "${CasesTable.Arn}/index/AllCases"
                   - !GetAtt PoliciesTable.Arn
               # deleteServicePrincipal removes an Admin-registered principal
-              # (SVC#<role key>); no other item of any table is deleted.
+              # (SVC#<role key>) and deleteCalibrationCase a calibration case
+              # (CAL#<kind>#<id>); no other item of any table is deleted.
               - Effect: Allow
                 Action: dynamodb:DeleteItem
                 Resource: !GetAtt WorkflowsTable.Arn
@@ -655,6 +661,7 @@ Resources:
                   ForAllValues:StringLike:
                     dynamodb:LeadingKeys:
                       - "SVC#*"
+                      - "CAL#*"
               # Extensions' service-role registrations on the feature platform's
               # InstalledFeatures table: read to decide what a role may call, and
               # written only to approve one (approveFeatureServiceRoles), which
@@ -795,6 +802,15 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:Query
                 Resource: !GetAtt WorkflowsTable.Arn
+              # A calibration case records its result in its run
+              # (CALRUN#<runId>); no other definitions-table item is written.
+              - Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: !GetAtt WorkflowsTable.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys:
+                      - "CALRUN#*"
               - Effect: Allow
                 Action:
                   - kms:Decrypt
@@ -843,6 +859,8 @@ Resources:
           # run_profile steps (WorkflowStepsDocumentsPolicy below).
           INPUT_BUCKET: !Ref InputBucketName
           OUTPUT_BUCKET: !Ref OutputBucketName
+          # Calibration cases' source documents (read only).
+          TEST_SET_BUCKET: !Ref TestSetBucketName
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
           # agent steps (WorkflowStepsActionsPolicy below).
           WORKFLOWS_AGENT_MODEL_ID: !Ref WorkflowsAgentModelId
@@ -988,18 +1006,21 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # Sources are read only from the stack's own two buckets. ListBucket
-          # makes a missing source answer 404 rather than 403.
+          # Sources are read only from the stack's own buckets: its input and
+          # output buckets, and its test set bucket for calibration cases.
+          # ListBucket makes a missing source answer 404 rather than 403.
           - Effect: Allow
             Action: s3:GetObject
             Resource:
               - !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/*"
               - !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
+              - !Sub "arn:${AWS::Partition}:s3:::${TestSetBucketName}/*"
           - Effect: Allow
             Action: s3:ListBucket
             Resource:
               - !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
               - !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}"
+              - !Sub "arn:${AWS::Partition}:s3:::${TestSetBucketName}"
           # Documents are submitted under the workflows/ prefix only.
           - Effect: Allow
             Action: s3:PutObject
@@ -1008,7 +1029,8 @@ Resources:
           - Effect: Allow
             Action: dynamodb:GetItem
             Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
-          # A refused document resolves its own task token at once.
+          # A refused document resolves its own task token at once, and so does
+          # a calibration case's scripted human task or awaited document.
           - Effect: Allow
             Action:
               - states:SendTaskSuccess

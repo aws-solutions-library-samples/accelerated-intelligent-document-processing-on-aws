@@ -65,7 +65,11 @@ def _kie_evaluate(models, context, decisions=None):
 
 
 if os.environ.get("DMN_ENGINE_FUNCTION"):
+    from idp_common.decision_tables.kie import KieEngine
+
     _API.evaluate = _kie_evaluate
+    # Rule-set calibration runs evaluate the rule set's models with the engine.
+    _API.engine = KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"])
 
 # The workflow runtime: approveRevision creates state machines, startCase starts them.
 if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):

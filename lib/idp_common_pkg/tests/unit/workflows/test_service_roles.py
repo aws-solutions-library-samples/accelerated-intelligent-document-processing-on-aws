@@ -313,18 +313,31 @@ def test_only_an_admin_person_registers_or_reads_registrations(store, op):
             api.call(principal, op, {})
 
 
-def test_update_calibration_case_is_declared_for_designers_and_not_shipped(store):
+@pytest.mark.parametrize(
+    "op",
+    [
+        "listCalibrationCases",
+        "putCalibrationCase",
+        "updateCalibrationCase",
+        "deleteCalibrationCase",
+        "startCalibrationRun",
+        "listCalibrationRuns",
+        "getCalibrationRun",
+    ],
+)
+def test_calibration_operations_admit_authors_and_designers_only(store, op):
     api = _api(store)
     designer = wf.Principal("service", "aws:1:d", roles=frozenset({"designer"}))
     for principal in (AUTHOR, designer):
-        with pytest.raises(wf.UnknownOperation):
-            api.call(principal, "updateCalibrationCase", {})
-    with pytest.raises(wf.Unauthorized):
-        api.call(
-            wf.Principal("user", "v", frozenset({"Viewer"})),
-            "updateCalibrationCase",
-            {},
-        )
+        # Admitted: the handler runs and refuses the empty request.
+        with pytest.raises(wf.BadRequest):
+            api.call(principal, op, {})
+    starter = wf.Principal(
+        "service", "aws:1:s", roles=frozenset(wf.SERVICE_ROLES - {"designer"})
+    )
+    for principal in (wf.Principal("user", "v", frozenset({"Viewer"})), starter):
+        with pytest.raises(wf.Unauthorized):
+            api.call(principal, op, {})
 
 
 def test_without_a_store_the_operations_are_unknown(tables):

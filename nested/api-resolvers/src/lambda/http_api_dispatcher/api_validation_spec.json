@@ -735,6 +735,17 @@
         }
       ]
     },
+    "deleteCalibrationCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "deleteChatSession": {
       "args": [
         {
@@ -2459,6 +2470,17 @@
           "name": "input",
           "non_null": true,
           "type": "PublishTestSetVersionInput"
+        }
+      ]
+    },
+    "putCalibrationCase": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

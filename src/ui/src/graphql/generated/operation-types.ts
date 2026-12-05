@@ -1139,6 +1139,7 @@ export type Mutation = {
   createUser?: Maybe<User>;
   deleteAgentJob?: Maybe<Scalars['Boolean']['output']>;
   deleteBulkReviewJob?: Maybe<Scalars['Boolean']['output']>;
+  deleteCalibrationCase?: Maybe<Scalars['AWSJSON']['output']>;
   deleteChatSession?: Maybe<Scalars['Boolean']['output']>;
   deleteConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   deleteConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
@@ -1168,6 +1169,7 @@ export type Mutation = {
   processChanges: ProcessChangesResponse;
   publishCircuitBreakerStatus?: Maybe<CircuitBreakerStatus>;
   publishTestSetVersion?: Maybe<TestSetVersion>;
+  putCalibrationCase?: Maybe<Scalars['AWSJSON']['output']>;
   putConfigAttributeMapping?: Maybe<ConfigAttributeMappingMutationResponse>;
   putConfigPrefixMapping?: Maybe<ConfigPrefixMappingMutationResponse>;
   putPolicy?: Maybe<Scalars['AWSJSON']['output']>;
@@ -1495,6 +1497,11 @@ export type MutationDeleteBulkReviewJobArgs = {
 };
 
 
+export type MutationDeleteCalibrationCaseArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type MutationDeleteChatSessionArgs = {
   sessionId: Scalars['ID']['input'];
 };
@@ -1645,6 +1652,11 @@ export type MutationPublishCircuitBreakerStatusArgs = {
 
 export type MutationPublishTestSetVersionArgs = {
   input: PublishTestSetVersionInput;
+};
+
+
+export type MutationPutCalibrationCaseArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
 

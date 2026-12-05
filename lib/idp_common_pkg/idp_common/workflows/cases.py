@@ -10,6 +10,11 @@ One DynamoDB table (``CasesTable``) holds, per case:
 * ``IDENT#<key>#<value>`` / ``CASE#<id>``: one per identifier, for correlation and search;
 * ``IDEMP#<key>`` / ``IDEMP``: an idempotency key, mapping to the case it started.
 
+A calibration case (``calibration`` on META, ``{runId, name}``) is a test case a
+calibration run started. Every item of it carries ``expiresAt``, the table's time to live
+(seven days after the run started), and it writes no ``IDENT#`` items, so no search or
+correlation ever finds it (``calibration``).
+
 ``META`` also carries ``wfIndexPk`` / ``wfIndexSk`` (``WF#<workflowId>`` and
 ``<startedAt>#<caseId>``), the keys of the ``WorkflowCases`` index ``listCases`` reads
 for one workflow, and ``allIndexPk`` (the constant ``CASES``), which with ``wfIndexSk``
@@ -385,16 +390,26 @@ class CaseStore:
         idempotency_key: str = "",
         test: bool = False,
         workflow_name: str = "",
+        calibration: Optional[Mapping[str, Any]] = None,
+        expires_at: Optional[int] = None,
     ) -> tuple[dict[str, Any], bool]:
         """Create a case and its ``case_started`` event. Returns (case, created).
 
         ``workflow_name`` is recorded in the event's ``workflow`` for its summary only.
+
+        ``calibration`` (``{runId, name}``) makes it a calibration run's case: it must be a
+        test case with ``expires_at`` (epoch seconds), which every item of the case then
+        carries as its time to live, and its identifiers are not indexed.
 
         A repeated ``idempotency_key`` returns the case it started first, with created
         False, provided the same principal started it; another principal's key is
         refused rather than revealing that case.
         """
         idents = normalize_identifiers(identifiers)
+        if calibration is not None and (not test or not expires_at or idempotency_key):
+            raise CaseError(
+                "a calibration case is a test case with an expiry and no idempotency key"
+            )
         if idempotency_key:
             existing = self.table.get_item(
                 Key={"PK": f"IDEMP#{idempotency_key}", "SK": "IDEMP"}
@@ -450,10 +465,16 @@ class CaseStore:
             "wfIndexSk": f"{started_at}#{case_id}",
             "allIndexPk": ALL_INDEX_PK,
         }
+        if calibration is not None:
+            meta["calibration"] = {
+                "runId": str(calibration["runId"]),
+                "name": str(calibration["name"]),
+            }
+            meta["expiresAt"] = int(expires_at or 0)
         self.table.put_item(
             Item=_dynamo(meta), ConditionExpression="attribute_not_exists(PK)"
         )
-        for key, value in idents.items():
+        for key, value in idents.items() if calibration is None else ():
             self.table.put_item(
                 Item={
                     "PK": ident_pk(key, value),
@@ -504,7 +525,7 @@ class CaseStore:
                 UpdateExpression="ADD seq :one",
                 ConditionExpression="attribute_exists(PK)",
                 ExpressionAttributeValues={":one": 1},
-                ReturnValues="UPDATED_NEW",
+                ReturnValues="ALL_NEW",
             )
         except ClientError as error:
             if (
@@ -527,6 +548,10 @@ class CaseStore:
             "output": dict(output or {}),
             "ref": ref,
         }
+        expires = updated["Attributes"].get("expiresAt")
+        if expires is not None:
+            # A calibration case: its events expire with it.
+            event["expiresAt"] = int(expires)
         try:
             self.table.put_item(
                 Item=_dynamo(event), ConditionExpression="attribute_not_exists(SK)"
@@ -684,6 +709,7 @@ class CaseStore:
             "waitingOn": item.get("waitingOn"),
             "executionArn": item.get("executionArn"),
             "lastSeq": int(item.get("seq") or 0),
+            "calibration": item.get("calibration"),
         }
 
     @staticmethod

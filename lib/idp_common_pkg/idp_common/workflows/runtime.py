@@ -6,8 +6,10 @@
 ``approveRevision`` calls ``StateMachines.ensure`` to create a revision's state machine,
 or to update it when it already exists (an earlier approval that failed after creating it
 leaves one behind), and ``startCase`` calls ``StateMachines.start``. Names are
-``<stack>-wf-<workflowId>-r<n>``; the Workflow API function's role may create, update and
-start only state machines with that prefix, and pass only the workflows execution role.
+``<stack>-wf-<workflowId>-r<n>``; a calibration run of a draft compiles it to
+``<stack>-wf-<workflowId>-d<n>``, which later runs of the same draft update and reuse. The
+Workflow API function's role may create, update and start only state machines with the
+``<stack>-wf-`` prefix, and pass only the workflows execution role.
 """
 
 from __future__ import annotations
@@ -42,13 +44,18 @@ class StateMachines:
     log_group_arn: str = ""
     tracing: bool = False
 
-    def name_for(self, workflow_id: str, revision: int) -> str:
-        return state_machine_name(self.stack_name, workflow_id, revision)
+    def name_for(self, workflow_id: str, revision: int, *, draft: bool = False) -> str:
+        return state_machine_name(self.stack_name, workflow_id, revision, draft=draft)
 
     def compile(
-        self, definition: WorkflowDefinition, workflow_id: str, revision: int
+        self,
+        definition: WorkflowDefinition,
+        workflow_id: str,
+        revision: int,
+        *,
+        draft: bool = False,
     ) -> tuple[str, dict[str, Any]]:
-        name = self.name_for(workflow_id, revision)
+        name = self.name_for(workflow_id, revision, draft=draft)
         asl = compile_definition(
             definition,
             step_function_arn=self.step_function_arn,

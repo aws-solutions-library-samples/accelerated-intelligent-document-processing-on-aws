@@ -16777,6 +16777,8 @@ Resources:
         # What run_profile steps submit documents to and read their results from.
         InputBucketName: !Ref InputBucket
         OutputBucketName: !Ref OutputBucket
+        # Where calibration cases' source documents may be read from.
+        TestSetBucketName: !Ref TestSetBucket
         TrackingTableName: !Ref TrackingTable
         ConfigurationTableName: !Ref ConfigurationTable
         # The host REST API, exported by the workflows stack as WorkflowsApiUrl.

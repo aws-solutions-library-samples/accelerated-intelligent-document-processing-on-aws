@@ -28,7 +28,9 @@ invoke of the same state (same ``enteredTime``) reuses the key, and returns the 
 already recorded instead of sending again; a definition that loops back to the step gets
 a new key. A FIFO queue also gets ``MessageGroupId`` (the case id) and
 ``MessageDeduplicationId`` (a hash of the key). A test case sends nothing: its message is
-recorded as captured, the capture sink SPEC section 9 describes.
+recorded as captured, the capture sink SPEC section 9 describes. A calibration case is a
+test case, and is the one case an action step runs on a draft revision: its target must
+still be bound, and its message is captured.
 
 ``action_sent`` records ``{target, kind, messageId, idempotencyKey, payloadSha256,
 payloadBytes}`` and the payload itself when it is at most 64 KB. Nothing here logs a
@@ -201,13 +203,20 @@ def _refusal(reason: str) -> Exception:
     return OutboundRefused(reason)
 
 
-def check_target(rev: Mapping[str, Any], definition: Any, target: str) -> Any:
+def check_target(
+    rev: Mapping[str, Any], definition: Any, target: str, *, capture_only: bool = False
+) -> Any:
     """The binding an action may send to, or a refusal: the revision must be approved
     (or retired, for cases already running on it) and the target's binding must equal
-    the allowlist approval stored."""
+    the allowlist approval stored. With ``capture_only`` (a calibration case, whose
+    message is never sent) a bound target of any revision is enough."""
     from .models import binding_arn
 
     binding = definition.bindings.get(target)
+    if capture_only:
+        if binding is None:
+            raise _refusal(f"target {target!r} is not bound by the revision")
+        return binding
     stored = (rev.get("approvedBindings") or {}).get(target)
     if rev.get("status") not in ("approved", "retired") or binding is None:
         raise _refusal(
@@ -231,7 +240,8 @@ def run_action_step(
     """The ``action`` kind of ``StepRunner``."""
     case_id = str(case["caseId"])
     rev, definition, model = _model_step(runner, case, step_id)
-    binding = check_target(rev, definition, model.target)
+    calibration = bool(case.get("calibration"))
+    binding = check_target(rev, definition, model.target, capture_only=calibration)
     if not isinstance(args, Mapping):
         raise _refusal(f"the arguments of {step_id} are not an object")
     payload = args.get("payload")
@@ -280,7 +290,7 @@ def run_action_step(
         )
     payload_text = _compact(payload)
     payload_bytes = len(payload_text.encode())
-    captured = bool(case.get("test"))
+    captured = bool(case.get("test")) or calibration
     message_id: Optional[str] = None
     if not captured:
         sender = getattr(runner, "actions", None)

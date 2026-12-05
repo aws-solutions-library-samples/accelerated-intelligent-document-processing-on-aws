@@ -23,6 +23,12 @@ An ``action`` step sends to an SQS queue its approved revision binds
 model, ``WORKFLOWS_AGENT_MODEL_ID``, through the host's Bedrock client
 (``idp_common.workflows.agent_steps``).
 
+A calibration case (started by a calibration run) reads its policy and running totals
+from its own fixture, answers its human tasks and awaited documents from its script by
+resolving its own task token, and records its result in its run
+(``idp_common.workflows.calibration``). Its source documents may also be in the stack's
+TestSetBucket.
+
 A transient cause is re-raised as ``TransientError``, the name the compiled Retry lists.
 Nothing here logs a value from a case.
 """
@@ -66,7 +72,12 @@ def _documents() -> Any:
         ).get("Item")
         return bool(item)
 
-    buckets = {input_bucket, os.environ.get("OUTPUT_BUCKET", "")} - {""}
+    # Calibration cases' documents may come from the TestSetBucket.
+    buckets = {
+        input_bucket,
+        os.environ.get("OUTPUT_BUCKET", ""),
+        os.environ.get("TEST_SET_BUCKET", ""),
+    } - {""}
     return DocumentSubmitter(
         cases=_CASES,
         s3=boto3.client("s3"),
@@ -111,6 +122,7 @@ _RUNNER = StepRunner(
     waits=WaitRegistrar(cases=_CASES, tokens=TaskTokens(boto3.client("stepfunctions"))),
     actions=_actions(),
     agents=_agents(),
+    callbacks=TaskTokens(boto3.client("stepfunctions")),
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

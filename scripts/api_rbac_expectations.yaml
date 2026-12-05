@@ -2501,7 +2501,7 @@ operations:
     enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
     args: { input: {} }
     note: >-
-      listCalibrationCases lists the cases of a calibration run. The group list is build_operations' Cognito groups for this
+      listCalibrationCases lists the cases of a workflow's or rule set's calibration set. The group list is build_operations' Cognito groups for this
       operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
   approveFeatureServiceRoles:
     groups: [Admin]
@@ -2519,7 +2519,23 @@ operations:
     enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
     args: { input: {} }
     note: >-
-      updateCalibrationCase edits one case of a calibration set (its expected verdict and inputs), the same authoring the other calibration operations admit; it is declared and answers UnknownOperation until calibration ships. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+      updateCalibrationCase edits the expected outcome of one case of a calibration set, the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putCalibrationCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putCalibrationCase stores one case of a workflow's or rule set's calibration set (inputs, scripted answers, fixture policy and expected outcome), the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  deleteCalibrationCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      deleteCalibrationCase removes one case of a calibration set, which changes the set's version and so what a designer-sourced revision's approval requires; the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
   putServicePrincipal:
     groups: [Admin]
     kind: mutation

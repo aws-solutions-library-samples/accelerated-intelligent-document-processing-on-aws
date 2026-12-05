@@ -101,9 +101,12 @@ class CompileError(ValueError):
     """A definition the compiler cannot turn into a state machine."""
 
 
-def state_machine_name(stack_name: str, workflow_id: str, revision: int) -> str:
-    """``<stack>-wf-<workflowId>-r<n>``. Raises CompileError past Step Functions' 80."""
-    name = f"{stack_name}-wf-{workflow_id}-r{int(revision)}"
+def state_machine_name(
+    stack_name: str, workflow_id: str, revision: int, *, draft: bool = False
+) -> str:
+    """``<stack>-wf-<workflowId>-r<n>``, or ``-d<n>`` for the state machine a calibration
+    run compiles from a draft. Raises CompileError past Step Functions' 80."""
+    name = f"{stack_name}-wf-{workflow_id}-{'d' if draft else 'r'}{int(revision)}"
     if len(name) > MAX_STATE_MACHINE_NAME:
         raise CompileError(
             f"the state machine name {name!r} is {len(name)} characters; Step Functions "

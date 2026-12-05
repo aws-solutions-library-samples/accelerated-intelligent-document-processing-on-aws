@@ -153,6 +153,10 @@
       "Admin",
       "Reviewer"
     ],
+    "deleteCalibrationCase": [
+      "Admin",
+      "Author"
+    ],
     "deleteChatSession": [
       "Admin",
       "Annotator",
@@ -693,6 +697,10 @@
       "Reviewer"
     ],
     "publishTestSetVersion": [
+      "Admin",
+      "Author"
+    ],
+    "putCalibrationCase": [
       "Admin",
       "Author"
     ],
