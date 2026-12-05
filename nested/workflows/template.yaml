@@ -100,6 +100,17 @@ Parameters:
     Description: >-
       Base URL of the host's REST API (the API resolver stack's HttpApiEndpoint), where
       signed-in people call the Workflow API; exported as WorkflowsApiUrl for clients
+  CognitoIssuer:
+    Type: String
+    Description: >-
+      Issuer of the host user pool's tokens (https://<the pool's ProviderName>). The
+      Workflow API verifies the ID token the host dispatcher forwards on the Cognito
+      route against this pool's published key set and issuer
+  UserPoolClientId:
+    Type: String
+    Description: >-
+      The web UI's user pool app client. An ID token on the Cognito route must have
+      been issued to it (its aud claim)
 
   # The model agent steps call (docs/workflows-design.md, "Agent steps").
   WorkflowsAgentModelId:
@@ -748,6 +759,12 @@ Resources:
           WORKFLOW_TRACING: !Ref EnableXRayTracing
           # Approval refuses an agent step naming any other model.
           WORKFLOWS_AGENT_MODEL_ID: !Ref WorkflowsAgentModelId
+          # The Cognito route verifies the caller's ID token against this user
+          # pool and the web UI's app client, as the chat streaming endpoint does.
+          # The key set is fetched from the pool's public JWKS URL; this function
+          # is not in a VPC, so it reaches it over Lambda's default egress.
+          COGNITO_ISSUER: !Ref CognitoIssuer
+          USER_POOL_CLIENT_ID: !Ref UserPoolClientId
       LoggingConfig:
         LogGroup: !Ref WorkflowsApiFunctionLogGroup
 

@@ -1,18 +1,37 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The Workflow API Lambda on both routes, against moto tables."""
+"""The Workflow API Lambda on both routes, against moto tables.
+
+On the Cognito route the caller comes from an ID token the function verifies. Tokens
+are minted here with a locally generated RSA key and verified by the real
+``idp_common.cognito_id_token`` through PyJWT; only the key set's network fetch is
+replaced (the approach of ``lib/idp_common_pkg/tests/unit/test_cognito_id_token.py``).
+"""
 
 import importlib.util
 import json
+import logging
 import sys
+import time
 from pathlib import Path
 
 import boto3
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
 from moto import mock_aws
 
+from idp_common import cognito_id_token
+
 HANDLER = Path(__file__).resolve().parents[1] / "index.py"
+
+ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE"
+CLIENT_ID = "exampleclientid"
+KID = "kid-1"
+SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 DEFINITION = {
     "schema": "idp-workflow/1",
@@ -70,6 +89,9 @@ def handler(monkeypatch):
     monkeypatch.setenv("POLICIES_TABLE", "policies")
     monkeypatch.setenv("INSTALLED_FEATURES_TABLE", "installed")
     monkeypatch.delenv("DMN_ENGINE_FUNCTION", raising=False)
+    monkeypatch.setenv("COGNITO_ISSUER", ISSUER)
+    monkeypatch.setenv("USER_POOL_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setattr(cognito_id_token, "_jwks_client", lambda _issuer: _jwks())
     with mock_aws():
         resource = boto3.resource("dynamodb")
         _table(resource, "cases", gsi=True)
@@ -88,11 +110,44 @@ def handler(monkeypatch):
         yield module
 
 
-def _user_event(field, arguments, groups=("Author",)):
+def _jwks():
+    """The user pool's key set: the real PyJWKClient, serving SIGNING_KEY's public half."""
+    client = jwt.PyJWKClient(cognito_id_token.jwks_url(ISSUER), cache_keys=False)
+    jwk = RSAAlgorithm.to_jwk(SIGNING_KEY.public_key(), as_dict=True)
+    jwk.update({"kid": KID, "alg": "RS256", "use": "sig"})
+    client.fetch_data = lambda: {"keys": [jwk]}  # type: ignore[method-assign]
+    return client
+
+
+def _id_token(sub="u-1", groups=("Author",), key=SIGNING_KEY, **overrides):
+    now = int(time.time())
+    claims = {
+        "sub": sub,
+        "email": f"{sub}@example.com",
+        "cognito:groups": list(groups),
+        "aud": CLIENT_ID,
+        "iss": ISSUER,
+        "token_use": "id",
+        "iat": now,
+        "exp": now + 3600,
+    }
+    claims.update(overrides)
+    claims = {k: v for k, v in claims.items() if v is not None}
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": KID})
+
+
+def _user_event(field, arguments, groups=("Author",), token=None, claims=None):
+    """The event the host dispatcher sends: the verified claims and the ID token
+    (``identity.idToken``). ``token``/``claims`` override either half."""
     return {
         "info": {"fieldName": field},
         "arguments": arguments,
-        "identity": {"claims": {"sub": "u-1", "cognito:groups": list(groups)}},
+        "identity": {
+            "claims": claims
+            if claims is not None
+            else {"sub": "u-1", "cognito:groups": list(groups)},
+            "idToken": token if token is not None else _id_token(groups=groups),
+        },
     }
 
 
@@ -190,6 +245,86 @@ def test_an_event_with_no_identity_is_refused(handler):
         )
 
 
+def test_the_cognito_caller_is_the_verified_token_s(handler):
+    """The draft's author is the token's subject, whatever the event's claims say."""
+    out = handler.handler(
+        _user_event(
+            "putWorkflowDraft",
+            {"input": {"definition": DEFINITION}},
+            token=_id_token(sub="token-user", groups=("Author",)),
+            claims={"sub": "claims-user", "cognito:groups": ["Author"]},
+        )
+    )
+    assert out["status"] == "draft"
+    got = handler.handler(
+        _user_event("getWorkflowRevision", {"input": {"workflowId": "wf"}}, ("Viewer",))
+    )
+    assert "token-user" in json.dumps(got)
+    assert "claims-user" not in json.dumps(got)
+
+
+def test_claims_asserting_groups_the_token_lacks_are_decided_by_the_token(handler):
+    """Payload claims say Admin; a valid token for a different, Viewer-only user is
+    what counts, so a write is refused."""
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        handler.handler(
+            _user_event(
+                "putWorkflowDraft",
+                {"input": {"definition": DEFINITION}},
+                token=_id_token(sub="viewer-user", groups=("Viewer",)),
+                claims={"sub": "admin-user", "cognito:groups": ["Admin"]},
+            )
+        )
+
+
+def _refused(handler, caplog, **identity):
+    event = {
+        "info": {"fieldName": "putWorkflowDraft"},
+        "arguments": {"input": {"definition": DEFINITION}},
+        "identity": {"claims": {"sub": "u-1", "cognito:groups": ["Admin"]}, **identity},
+    }
+    with caplog.at_level(logging.DEBUG), pytest.raises(PermissionError) as raised:
+        handler.handler(event)
+    assert str(raised.value).startswith("Unauthorized")
+    token = identity.get("idToken")
+    if isinstance(token, str) and token:
+        assert token not in caplog.text
+        assert token not in str(raised.value)
+    return raised.value
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        pytest.param({}, id="no-token"),
+        pytest.param({"idToken": ""}, id="empty-token"),
+        pytest.param({"idToken": _id_token(key=OTHER_KEY)}, id="bad-signature"),
+        pytest.param({"idToken": _id_token(aud="another-client")}, id="wrong-audience"),
+        pytest.param({"idToken": _id_token(exp=int(time.time()) - 10)}, id="expired"),
+        pytest.param(
+            {"idToken": _id_token(aud=None, token_use="access", client_id=CLIENT_ID)},
+            id="access-token",
+        ),
+    ],
+)
+def test_claims_without_a_valid_id_token_are_refused(handler, caplog, identity):
+    """Admin claims alone, or with a token that fails verification, admit nothing."""
+    _refused(handler, caplog, **identity)
+    # Nothing was written: the draft the refused call named does not exist.
+    with pytest.raises(Exception) as caught:
+        handler.handler(
+            _user_event("getWorkflowRevision", {"input": {"workflowId": "wf"}})
+        )
+    assert type(caught.value).__name__ == "ResourceNotFound"
+
+
+def test_an_unconfigured_cognito_route_refuses_a_valid_token(
+    handler, monkeypatch, caplog
+):
+    monkeypatch.setattr(handler, "_COGNITO_ISSUER", "")
+    _refused(handler, caplog, idToken=_id_token(groups=("Admin",)))
+
+
 def test_the_iam_route_refuses_a_role_with_no_registered_service_role(handler):
     out = handler.handler(_iam_event("listWorkflows", {"input": {}}))
     assert out["statusCode"] == 403
@@ -208,6 +343,21 @@ def test_the_iam_route_admits_a_registered_role_for_its_operations_only(
     assert denied["statusCode"] == 403
     bad = handler.handler({**_iam_event("listWorkflows", {}), "body": "{oops"})
     assert bad["statusCode"] == 400
+
+
+def test_the_iam_route_needs_no_id_token(handler, monkeypatch):
+    """The SigV4 caller is the IAM route's identity: no token is read or verified."""
+
+    def no_key_set(_issuer):
+        raise AssertionError("the IAM route consulted the ID token verifier")
+
+    monkeypatch.setattr(cognito_id_token, "_jwks_client", no_key_set)
+    monkeypatch.setattr(handler, "_COGNITO_ISSUER", "")
+    monkeypatch.setattr(handler, "_service_roles", lambda key: frozenset({"designer"}))
+    ok = handler.handler(
+        _iam_event("putWorkflowDraft", {"input": {"definition": DEFINITION}})
+    )
+    assert ok["statusCode"] == 200 and json.loads(ok["body"])["source"] == "designer"
 
 
 def test_the_iam_route_refuses_a_user_arn(handler, monkeypatch):

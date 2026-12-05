@@ -16783,6 +16783,10 @@ Resources:
         ConfigurationTableName: !Ref ConfigurationTable
         # The host REST API, exported by the workflows stack as WorkflowsApiUrl.
         HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
+        # The Workflow API verifies the ID token the dispatcher forwards against
+        # this pool and client, as the chat stream processor does.
+        CognitoIssuer: !Sub "https://${UserPool.ProviderName}"
+        UserPoolClientId: !Ref UserPoolClient
         # Applied to agent steps' model calls, as to the pipeline's.
         BedrockGuardrailId: !Ref BedrockGuardrailId
         BedrockGuardrailVersion: !Ref BedrockGuardrailVersion

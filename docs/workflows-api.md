@@ -26,7 +26,7 @@ authenticated and which caller roles are admitted.
 
 | Route | Caller | Authentication | Status |
 |---|---|---|---|
-| `POST {ApiEndpoint}/op/{operation}` | A signed-in person: the web UI, or a feature UI through `IdpFeatureHost.generateClient` | Cognito user pool JWT (the host API's existing authorizer) | S2 |
+| `POST {ApiEndpoint}/op/{operation}` | A signed-in person: the web UI, or a feature UI through `IdpFeatureHost.generateClient` | Cognito user pool ID token, in the `Authorization` header: validated by the host API's existing authorizer, and again by the Workflow API function | S2 |
 | `POST {WorkflowsIamApiUrl}/op/{operation}` | A service: an extension's backend, a customer system | AWS Signature Version 4 (`execute-api`), on a separate REST API with `AWS_IAM` authorization | S2; registration S2c |
 
 The request body is the host API's existing shape on both routes:
@@ -43,7 +43,14 @@ error body: an HTTP status, and `{"errors": [{"errorType": "â€¦", "message": "â€
 ### Who the caller is
 
 On the Cognito route the caller is the signed-in person and their Cognito groups. The
-host's default-deny group check applies before the operation runs. In this release a
+host's default-deny group check applies before the operation runs. The host dispatcher
+then invokes the Workflow API function with the person's Cognito ID token, the one the
+host API's authorizer validated, in `identity.idToken`. The function verifies that
+token itself, against the host user pool's key set, its issuer, the web UI's app client
+as audience, `token_use` of `id` and expiry, and takes the person's `sub`, email and
+groups from the verified token alone; the `identity.claims` in the event are not read.
+An invocation with no token, or with a token that fails any of those checks, is
+refused with `Unauthorized`. In this release a
 person's access is by group only: workflows and cases are not narrowed by the
 configuration-version scope (`allowedConfigVersions`) that limits document operations,
 and scoping by workflow is deferred. Only Admin and Author see test cases, and only when they ask for them.
