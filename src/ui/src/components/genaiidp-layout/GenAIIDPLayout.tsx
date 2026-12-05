@@ -51,6 +51,8 @@ interface GenAIIDPLayoutProps {
    */
   toolsOpen?: boolean;
   setToolsOpen?: React.Dispatch<React.SetStateAction<boolean>>;
+  /** Render no breadcrumb trail: the stack's landing feature is shown full-bleed. */
+  hideBreadcrumbs?: boolean;
 }
 
 const GenAIIDPLayout = ({
@@ -58,6 +60,7 @@ const GenAIIDPLayout = ({
   tools,
   toolsOpen: controlledToolsOpen,
   setToolsOpen: controlledSetToolsOpen,
+  hideBreadcrumbs = false,
 }: GenAIIDPLayoutProps): React.JSX.Element => {
   const { navigationOpen, setNavigationOpen } = useAppContext();
   const appLayoutLabels = useAppLayoutLabels();
@@ -130,7 +133,7 @@ const GenAIIDPLayout = ({
         navigation={<Navigation />}
         navigationOpen={navigationOpen}
         onNavigationChange={({ detail }) => setNavigationOpen(detail.open)}
-        breadcrumbs={<Breadcrumbs />}
+        breadcrumbs={hideBreadcrumbs ? undefined : <Breadcrumbs />}
         notifications={<Flashbar items={mapNotificationsToFlashbar(notifications)} />}
         tools={tools ?? <ToolsPanel />}
         toolsOpen={toolsOpen}

@@ -8575,6 +8575,14 @@
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
   },
+  "featurePage.landing.update": {
+    "defaultMessage": "Update",
+    "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only; opens the stack update in a new tab."
+  },
+  "featurePage.landing.updateAvailable": {
+    "defaultMessage": "Update available: v{version}",
+    "description": "One-line notice above the extension that is the home page of the application, shown only when a newer version of the extension is published. {version} is that version number, such as 1.2.0."
+  },
   "guidedTour.i18n.closeAnnotation": {
     "defaultMessage": "Close annotation",
     "description": "Screen-reader label of the marker of the current guided tour step while its popover is open; clicking it closes the popover."
@@ -10330,6 +10338,10 @@
   "navigation.home.tasksAssigned": {
     "defaultMessage": "{count, plural, one {assigned} other {assigned}}",
     "description": "Read by screen readers after the count badge of the Tasks link, as in \"3 assigned\". {count} is the number of review items assigned to the user; the badge itself shows the number."
+  },
+  "navigation.landing.documentProcessing": {
+    "defaultMessage": "Document processing",
+    "description": "Collapsed group of the side navigation shown to business users whose home page is an extension: it holds the usual sections of the application (Home, Documents, Configuration and so on). Sentence case."
   },
   "navigation.quickStart.button": {
     "defaultMessage": "Quick Start",

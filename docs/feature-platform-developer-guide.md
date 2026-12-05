@@ -374,6 +374,86 @@ Declare these four fields optional (`subPath?: string`, and so on) and check for
 them before calling, as the examples do: hosts older than them do not pass them.
 The template's `feature-ui/src/types.ts` already declares them that way.
 
+### Optional: side-navigation entries
+
+Your registration can carry `nav`, a list of entries for the host's side
+navigation:
+
+```tsx
+window.IdpFeatures.register('claims-desk', {
+  Component: App,
+  version: '1.2.0',
+  displayName: 'Claims Desk',
+  nav: [
+    { label: 'Overview', subPath: '' },
+    { label: 'Cases', subPath: 'cases', icon: 'folder' },
+    { label: 'Reports', subPath: 'reports', icon: 'file' },
+  ],
+});
+```
+
+- The host shows a section titled with your extension's display name (the
+  installed row's, as in the Extensions section), first in the navigation and
+  expanded, with one link per entry in the order you give them.
+- Each link opens `#/features/<featureId>/<subPath>`, which reaches your
+  component with that `subPath` (see
+  [Deep-linkable sub-paths](#optional-deep-linkable-sub-paths)). `''` is your
+  root; leading and trailing slashes are ignored.
+- The entry for the current sub-path is highlighted: an entry matches its own
+  sub-path and everything below it, and the longest match wins, so `cases`
+  stays highlighted on `cases/42` and `''` only where nothing else matches.
+- `icon` is a Cloudscape icon name. The side navigation has no slot before a
+  link's label, so the host shows the icon after it.
+- `label` is shown as given; translate it from `locale` before registering if
+  you want to, and keep it short.
+- An entry without a non-empty string `label` and a string `subPath` is dropped.
+
+The host learns your entries when your bundle registers, which is when your
+page is first opened in the session; until then your extension appears only
+in the Extensions section. The exception is the stack's landing extension
+(`DefaultFeatureId`): the navigation loads its bundle itself as soon as the
+installed list names it, so its section is there from sign-in on every page.
+An extension without `nav` gets no section, and the navigation is what it was.
+Hosts older than this field ignore it. The section is navigation only: it does
+not change who may open your pages.
+
+### The landing extension and landing groups
+
+The stack parameter `DefaultFeatureId` makes one installed extension the page
+users land on after sign-in. That extension is shown **full-bleed**, which
+differs from every other extension's page in three ways:
+
+- no "Document Processing > Extensions" breadcrumb, at its root or below it;
+- no "up to date" banner: a one-line "Update available" notice appears only
+  when a newer version is published, with an **Update** action for an Admin;
+- the subscription notices ("Access allowed without a verified subscription ·
+  source: `<source>`", "Subscription active") only for Admins.
+
+The rest is as for any other extension, including the expired state (the page
+is dimmed behind its "Subscription expired" banner for every user, which says
+why) and the not-installed and not-subscribed pages. If the landing extension
+needs to tell a business user something about its subscription, it can use
+`entitlementVerified` and `entitlementSource` itself.
+
+The stack parameter `LandingFeatureGroups` (comma-separated Cognito group names)
+names the users for whom the landing extension is the whole application. A
+user all of whose groups are listed, who is not an Admin, gets a reduced
+navigation: the landing extension's section (from its `nav`) first and
+expanded, then a collapsed **Document processing** group holding the navigation
+they would otherwise see, which opens by itself when the page shown is one of
+its entries. Everyone else, an Admin in a listed group included, gets the full
+navigation, with any extension sections added first. A user also in a group
+that is not listed gets the full navigation. Annotator-only and Reviewer-only
+users keep their review-queue navigation, and the parameter has no effect while
+`DefaultFeatureId` is empty.
+
+⚠️ **This is navigation only.** Neither parameter changes what any user may
+access: the routes and every API operation authorize exactly as they do without
+them, so a landing-group user can still open any page their groups allow,
+from the collapsed group or by URL. Use Cognito groups to restrict access. See
+[An extension as the home page](feature-platform.md#an-extension-as-the-home-page)
+for setting the parameters.
+
 ### Optional: follow the web UI's language
 
 The host passes the web UI's language as `FeatureContext.locale`, a BCP 47 tag:

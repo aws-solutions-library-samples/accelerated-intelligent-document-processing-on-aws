@@ -8575,6 +8575,14 @@
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
   },
+  "featurePage.landing.update": {
+    "message": "Mettre à jour",
+    "sourceHash": "c1c1009d3f37ec05"
+  },
+  "featurePage.landing.updateAvailable": {
+    "message": "Mise à jour disponible : v{version}",
+    "sourceHash": "72a02a8c458a40f4"
+  },
   "guidedTour.i18n.closeAnnotation": {
     "message": "Fermer l’annotation",
     "sourceHash": "ee47eefab9ca5fc8"
@@ -10330,6 +10338,10 @@
   "navigation.home.tasksAssigned": {
     "message": "{count, plural, one {attribuée} other {attribuées}}",
     "sourceHash": "a843badba614871c"
+  },
+  "navigation.landing.documentProcessing": {
+    "message": "Traitement de documents",
+    "sourceHash": "cd738a44164e9360"
   },
   "navigation.quickStart.button": {
     "message": "Démarrage rapide",
