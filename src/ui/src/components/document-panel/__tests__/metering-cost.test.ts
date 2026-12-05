@@ -327,3 +327,46 @@ describe('a unit listed with an invalid price', () => {
     ]);
   });
 });
+
+describe('a repeated pricing entry name', () => {
+  // The same tables as TestRepeatedPricingName in
+  // lib/idp_common_pkg/tests/unit/lambdas/test_data_mart_rollup.py (#1964). The
+  // cost reports combine same-named entries, a later row winning for a unit both
+  // list; this lookup kept only the last entry, so a unit only the first listed
+  // showed as unpriced here and priced in the reports.
+  const shipped = (
+    yaml.load(readFileSync(resolve(__dirname, '../../../../../../config_library/pricing.yaml'), 'utf-8')) as {
+      pricing: { name: string; units: { name: string; price: string }[] }[];
+    }
+  ).pricing;
+  const entry = shipped.find(
+    (e) => e.name.startsWith('bedrock/') && ['inputTokens', 'outputTokens'].every((n) => e.units.some((u) => u.name === n)),
+  );
+  if (!entry) throw new Error('no shipped bedrock entry with input and output tokens');
+  const rate = (name: string) => Number(entry.units.find((u) => u.name === name)?.price);
+  const relisted = entry.units.find((u) => u.name === 'outputTokens')!;
+  const metering = { [`Extraction/${entry.name}`]: { inputTokens: 1000, outputTokens: 200 } };
+  const unitPrices = (pricing: unknown) =>
+    Object.fromEntries(priceMetering(metering, toPricingLookup(pricing) ?? {}).rows.map((r) => [r.unit, r.unitPrice]));
+
+  it('combines the entries, the later row winning for a unit both list', () => {
+    const first = { name: entry.name, units: entry.units.map((u) => (u.name === 'outputTokens' ? { ...u, price: '9.0' } : u)) };
+    expect(unitPrices({ pricing: [first, { name: entry.name, units: [relisted] }] })).toEqual({
+      inputTokens: rate('inputTokens'),
+      outputTokens: rate('outputTokens'),
+    });
+  });
+
+  it('leaves a unit unpriced when the later row lists it with an invalid price', () => {
+    expect(unitPrices({ pricing: [entry, { name: entry.name, units: [{ ...relisted, price: '0x10' }] }] })).toEqual({
+      inputTokens: rate('inputTokens'),
+      outputTokens: null,
+    });
+  });
+
+  it('does not read a name that matches an object property as an entry', () => {
+    expect(toPricingLookup({ pricing: [{ name: 'constructor', units: [{ name: 'pages', price: '0.01' }] }] })).toEqual({
+      constructor: { pages: 0.01 },
+    });
+  });
+});

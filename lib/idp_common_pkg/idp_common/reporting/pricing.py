@@ -42,6 +42,11 @@ def build_pricing_map(pricing_entries: Optional[Iterable[Any]]) -> PricingMap:
     ``pricing_entries`` is ``IDPConfig.pricing``: objects with ``name`` and ``units``,
     each unit with ``name`` and ``price``.
 
+    Entries that share a name are combined, a later row winning for a unit more
+    than one of them lists. The control-plane rollup and the web UI's cost panel
+    (``toPricingLookup``) apply the same rule, and ``overlay_pricing_rows`` relies
+    on it.
+
     An entry is recorded even when none of its prices is valid, so
     :func:`unit_cost` matches it and reports the unit unpriced. Leaving it out let
     the suffix walk go on to a shorter key and price the unit from a different

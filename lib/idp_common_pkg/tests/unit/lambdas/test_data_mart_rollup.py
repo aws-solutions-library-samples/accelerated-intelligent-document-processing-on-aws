@@ -5342,3 +5342,70 @@ class TestUnpricedBedrockCostIsNull:
         table = _pq.read_table(_io.BytesIO(s3.put_object.call_args.kwargs["Body"]))
         assert table.column("est_bedrock_cost").to_pylist() == [None]
         assert table.column("bedrock_tokens_in").to_pylist() == [1000]
+
+
+def _repeated_name_tables():
+    """Pricing tables that repeat a shipped entry's name, built from the shipped entry.
+
+    ``split``: the first row lists every unit, the second relists one unit at its
+    real rate after the first gave it a wrong one — so a reader that keeps only
+    the last row loses the other units, and one that keeps only the first row
+    prices the relisted unit wrong. ``later_invalid``: the second row relists the
+    unit with a price that cannot be read, which leaves it unpriced.
+    """
+    raw, _validate = _shipped_pricing_config()
+    entry = next(
+        e
+        for e in raw["pricing"]
+        if e["name"].startswith("bedrock/")
+        and {"inputTokens", "outputTokens"} <= {u["name"] for u in e["units"]}
+    )
+    relisted = next(u for u in entry["units"] if u["name"] == "outputTokens")
+    first = {
+        "name": entry["name"],
+        "units": [
+            {**u, "price": "9.0"} if u["name"] == "outputTokens" else u
+            for u in entry["units"]
+        ],
+    }
+    split = [first, {"name": entry["name"], "units": [relisted]}]
+    later_invalid = [
+        entry,
+        {"name": entry["name"], "units": [{**relisted, "price": "0x10"}]},
+    ]
+    return entry, split, later_invalid
+
+
+@pytest.mark.unit
+class TestRepeatedPricingName:
+    """Every cost reader resolves a repeated pricing entry name the same way (#1964).
+
+    ``build_pricing_map`` combined same-named entries while this rollup's loader
+    and the web UI's ``toPricingLookup`` kept only the last one, so one table
+    priced differently in the cost report, the control-plane table and the
+    document cost panel. ``metering-cost.test.ts`` pins the UI to the same tables.
+    """
+
+    def test_the_loader_combines_same_named_entries_like_build_pricing_map(self):
+        from idp_common.config.models import IDPConfig
+        from idp_common.reporting.pricing import build_pricing_map
+
+        entry, split, later_invalid = _repeated_name_tables()
+        for table in (split, later_invalid):
+            module = _loaded_rollup({"pricing": table})
+            reference = build_pricing_map(
+                IDPConfig.model_validate({"pricing": table}).pricing
+            )
+            expected = {
+                k: {u: v for u, v in units.items() if v is not None}
+                for k, units in reference.items()
+            }
+            assert module._bedrock_pricing_map == expected
+
+        rates = {u["name"]: float(u["price"]) for u in entry["units"]}
+        module = _loaded_rollup({"pricing": split})
+        price = module._bedrock_price_for_model(entry["name"].split("/", 1)[1])
+        assert price == {"in": rates["inputTokens"], "out": rates["outputTokens"]}
+        module = _loaded_rollup({"pricing": later_invalid})
+        price = module._bedrock_price_for_model(entry["name"].split("/", 1)[1])
+        assert price == {"in": rates["inputTokens"], "out": None}

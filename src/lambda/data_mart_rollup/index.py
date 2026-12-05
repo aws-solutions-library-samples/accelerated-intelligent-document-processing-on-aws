@@ -4488,14 +4488,22 @@ def _load_bedrock_pricing_from_config() -> Dict[str, Dict[str, float]]:
         merged = manager.get_merged_pricing()
         loaded: Dict[str, Dict[str, float]] = {}
         for service in getattr(merged, "pricing", None) or []:
-            units: Dict[str, float] = {}
+            # Entries sharing a name are combined, a later one winning for a
+            # unit both list — the rule idp_common.reporting.pricing's
+            # build_pricing_map and the web UI's toPricingLookup apply, so a
+            # repeated name prices the same everywhere (#1964).
+            units = loaded.setdefault(service.name, {})
             for unit in getattr(service, "units", None) or []:
                 # The rule every cost reader shares; see idp_common read_price.
                 price = read_price(getattr(unit, "price", None))
                 if price is not None:
                     units[unit.name] = price
-            if units:
-                loaded[service.name] = units
+                else:
+                    # A later invalid price unprices the unit, as it does in
+                    # the other readers, rather than leaving an earlier one.
+                    units.pop(unit.name, None)
+        # A model with no valid price at all is left out, as before.
+        loaded = {name: units for name, units in loaded.items() if units}
         # ONLY cache on success WITH content — if the DynamoDB read
         # returned zero entries (eventual consistency, empty custom
         # config), don't lock the container into $0/undefined pricing.

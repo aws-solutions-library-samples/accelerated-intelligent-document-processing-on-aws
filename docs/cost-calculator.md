@@ -205,6 +205,10 @@ defaults with your saved table laid over them, model by model and unit by unit:
 - A default unit or model your saved table does not mention is priced at its
   default rate. So a model that a later release adds to `pricing.yaml` is priced
   on a stack that saved the page before the upgrade.
+- A model listed more than once is one model: its units are combined, and for a
+  unit more than one row lists, the last row's rate applies. The cost reports,
+  the hourly control-plane cost table and the document's Estimated Cost table
+  all read a repeated name this way.
 
 Two consequences follow:
 
