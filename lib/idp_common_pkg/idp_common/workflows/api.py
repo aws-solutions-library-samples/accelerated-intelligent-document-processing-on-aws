@@ -32,6 +32,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from .calibration import (
+    CalibrationConflict,
+    CalibrationError,
+    CalibrationNotFound,
+    CalibrationStore,
+)
 from .cases import ALL_INDEX, WF_INDEX, CaseError, CaseNotFound, CaseStore
 from .definitions import (
     DefinitionConflict,
@@ -282,6 +288,8 @@ class Api:
     #: The stack's ``WorkflowsAgentModelId``: approval refuses an agent step that names
     #: another model, which the step function's role may not invoke. Empty to skip.
     agent_model_id: str = ""
+    #: A ``KieEngine``: a rule-set calibration run evaluates the rule set with it.
+    engine: Optional[Any] = None
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -676,6 +684,18 @@ class Api:
                 f"revision {revision} of {item_id} has problems: "
                 + "; ".join(rev["problems"][:5])
             )
+        if rev["source"] == "designer":
+            # D-23: a designer-sourced revision is measured before it goes live.
+            missing = self._calibration().evidence(
+                kind, item_id, revision, str(rev["updatedAt"])
+            )
+            if missing:
+                raise Conflict(
+                    f"revision {revision} of {item_id} was written by the designer, so "
+                    "approving it needs a passing calibration run of this revision "
+                    "that ran every case of the current calibration set and started "
+                    f"after the revision last changed; {missing}"
+                )
         arn = None
         if kind == "workflow":
             definition = WorkflowDefinition.model_validate(rev["definition"])
@@ -694,12 +714,6 @@ class Api:
             if outbound:
                 raise Conflict(
                     "this revision cannot be approved: " + "; ".join(outbound[:5])
-                )
-            if rev["source"] == "designer":
-                raise Conflict(
-                    "a designer-sourced revision is approved only after a passing "
-                    "calibration run newer than the revision, and calibration is not "
-                    "available on this stack yet"
                 )
             if self.state_machines is None:
                 raise UnknownOperation(
@@ -875,6 +889,356 @@ class Api:
             "trace": _amounts(evaluation.trace),
             "messages": evaluation.messages,
         }
+
+    # --- calibration ----------------------------------------------------------------
+
+    def _calibration(self) -> CalibrationStore:
+        return CalibrationStore(self.definitions.table)
+
+    def _calibration_target(self, args: Mapping[str, Any]) -> tuple[str, str]:
+        """(kind, id): a rule set when ``ruleSetId`` is given, else a workflow. The
+        workflow or rule set must exist."""
+        kind = "ruleSet" if args.get("ruleSetId") else "workflow"
+        item_id = _str(args, "ruleSetId" if kind == "ruleSet" else "workflowId")
+        try:
+            self.definitions.get(kind, item_id)
+        except DefinitionNotFound as error:
+            raise NotFound(f"{kind} {item_id} not found") from error
+        return kind, item_id
+
+    def list_calibration_cases(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        cases, version = self._calibration().list_cases(kind, item_id)
+        return {"items": cases, "setVersion": version}
+
+    def put_calibration_case(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        store = self._calibration()
+        try:
+            case = store.put_case(kind, item_id, args.get("case"), by=principal.actor())
+        except CalibrationError as error:
+            raise BadRequest(str(error)) from error
+        except CalibrationConflict as error:
+            raise Conflict(str(error)) from error
+        return {**case, "setVersion": store.set_version(kind, item_id)}
+
+    def update_calibration_case(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        store = self._calibration()
+        try:
+            case = store.update_expected(
+                kind,
+                item_id,
+                _str(args, "name"),
+                args.get("expected"),
+                by=principal.actor(),
+            )
+        except CalibrationNotFound as error:
+            raise NotFound(str(error)) from error
+        except CalibrationError as error:
+            raise BadRequest(str(error)) from error
+        except CalibrationConflict as error:
+            raise Conflict(str(error)) from error
+        return {**case, "setVersion": store.set_version(kind, item_id)}
+
+    def delete_calibration_case(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        store = self._calibration()
+        name = _str(args, "name")
+        try:
+            deleted = store.delete_case(kind, item_id, name, by=principal.actor())
+        except CalibrationConflict as error:
+            raise Conflict(str(error)) from error
+        return {
+            "name": name,
+            "deleted": deleted,
+            "setVersion": store.set_version(kind, item_id),
+        }
+
+    def get_calibration_run(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            return self._calibration().get_run(_str(args, "runId", max_len=64))
+        except CalibrationNotFound as error:
+            raise NotFound(str(error)) from error
+
+    def list_calibration_runs(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        limit = _int(args, "limit") or 20
+        return {
+            "items": self._calibration().list_runs(
+                kind, item_id, revision=_int(args, "revision"), limit=min(limit, 50)
+            )
+        }
+
+    def start_calibration_run(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Run a revision against its calibration set. ``cases`` may name a subset of
+        the set (a list of names) or carry cases to store first (a list of objects; an
+        ``expected`` a person edited is kept). A rule-set run finishes in this request;
+        a workflow run starts one test case per calibration case and finishes as they
+        reach their verdicts."""
+        from .calibration import MAX_CASES, new_run_id
+        from .cases import now_iso
+
+        kind, item_id = self._calibration_target(args)
+        revision = _int(args, "revision", required=True) or 0
+        try:
+            rev = self.definitions.get_revision(kind, item_id, revision)
+        except DefinitionNotFound as error:
+            raise NotFound(str(error)) from error
+        if rev["status"] not in ("draft", "approved"):
+            raise Conflict(
+                f"revision {revision} of {item_id} is {rev['status']}; a calibration "
+                "run tests a draft or an approved revision"
+            )
+        if rev["problems"]:
+            raise Conflict(
+                f"revision {revision} of {item_id} has problems and cannot run: "
+                + "; ".join(rev["problems"][:5])
+            )
+        store = self._calibration()
+        given = args.get("cases")
+        names: Optional[list[str]] = None
+        if given is not None:
+            if not isinstance(given, list) or len(given) > MAX_CASES:
+                raise BadRequest(
+                    f"cases must be a list of at most {MAX_CASES} names or cases"
+                )
+            if all(isinstance(c, str) for c in given):
+                names = list(dict.fromkeys(given))
+            elif all(isinstance(c, Mapping) for c in given):
+                names = []
+                for case in given:
+                    try:
+                        stored = store.put_case(
+                            kind,
+                            item_id,
+                            case,
+                            by=principal.actor(),
+                            keep_edited_expected=True,
+                        )
+                    except CalibrationError as error:
+                        raise BadRequest(str(error)) from error
+                    except CalibrationConflict as error:
+                        raise Conflict(str(error)) from error
+                    names.append(stored["name"])
+            else:
+                raise BadRequest("cases must be all names or all case objects")
+        cases, version = store.list_cases(kind, item_id)
+        if names is not None:
+            unknown = sorted(set(names) - {c["name"] for c in cases})
+            if unknown:
+                raise BadRequest(
+                    "the calibration set has no case named " + ", ".join(unknown)
+                )
+            selected = [c for c in cases if c["name"] in set(names)]
+        else:
+            selected = cases
+        if not selected:
+            raise BadRequest(
+                f"the calibration set of {item_id} has no cases; add one with "
+                "putCalibrationCase"
+            )
+        partial = len(selected) < len(cases)
+        if kind == "workflow":
+            arn = self._calibration_machine(item_id, revision, rev)
+        elif self.engine is None:
+            raise UnknownOperation(
+                "a rule-set calibration run needs the decision engine, which this "
+                "stack does not have"
+            )
+        run_id = new_run_id()
+        store.create_run(
+            run_id=run_id,
+            kind=kind,
+            item_id=item_id,
+            revision=revision,
+            revision_updated_at=str(rev["updatedAt"]),
+            set_version=version,
+            cases=selected,
+            partial=partial,
+            started_by=principal.actor(),
+            started_at=now_iso(),
+        )
+        if kind == "ruleSet":
+            self._run_rule_set_cases(store, run_id, rev, selected)
+        else:
+            for case in selected:
+                self._start_calibration_case(
+                    store, run_id, item_id, revision, rev, arn, case, principal
+                )
+        return store.get_run(run_id)
+
+    def _calibration_machine(
+        self, workflow_id: str, revision: int, rev: Mapping[str, Any]
+    ) -> str:
+        """The state machine a workflow calibration run starts its cases on: the
+        approved revision's own, or one compiled from the draft (``-d<n>``), created
+        or updated to the draft's current text."""
+        from .compiler import CompileError
+        from .models import WorkflowDefinition, unshipped_steps
+        from .runtime import StateMachineError
+
+        if self.state_machines is None:
+            raise UnknownOperation(
+                "a workflow calibration run needs the workflow runtime, which this "
+                "stack does not have"
+            )
+        definition = WorkflowDefinition.model_validate(rev["definition"])
+        unshipped = unshipped_steps(definition)
+        if unshipped:
+            raise Conflict(
+                "this release cannot run "
+                + "; ".join(list(unshipped.values())[:5])
+                + ", so a calibration run cannot either"
+            )
+        if rev["status"] == "approved":
+            if not rev.get("stateMachineArn"):
+                raise Conflict(
+                    f"revision {revision} of {workflow_id} has no state machine"
+                )
+            return str(rev["stateMachineArn"])
+        try:
+            name, asl = self.state_machines.compile(
+                definition, workflow_id, revision, draft=True
+            )
+            return self.state_machines.ensure(
+                name,
+                asl,
+                {
+                    "idp:workflow": workflow_id,
+                    "idp:revision": str(revision),
+                    "idp:calibration": "draft",
+                },
+            )
+        except CompileError as error:
+            raise Conflict(str(error)) from error
+        except StateMachineError as error:
+            raise Conflict(
+                f"Step Functions refused the state machine: {error}"
+            ) from error
+
+    def _start_calibration_case(
+        self,
+        store: CalibrationStore,
+        run_id: str,
+        workflow_id: str,
+        revision: int,
+        rev: Mapping[str, Any],
+        arn: str,
+        case: Mapping[str, Any],
+        principal: Principal,
+    ) -> None:
+        """Start one calibration case: a test case with the run's expiry and the case's
+        script, executed on ``arn``. A case that cannot start is recorded as an error."""
+        import time
+
+        from .calibration import CASE_TTL_SECONDS, script_item
+
+        name = str(case["name"])
+        inputs = case.get("inputs") or {}
+        definition = rev["definition"]
+        try:
+            schema = (definition.get("input") or {}).get("schema")
+            if schema:
+                _validate_json(inputs, schema, definition.get("schemas") or {})
+            identifiers = {
+                key: inputs[key]
+                for key in definition.get("identifiers") or []
+                if inputs.get(key) not in (None, "")
+            }
+            expires_at = int(time.time()) + CASE_TTL_SECONDS
+            started, _ = self.cases.start_case(
+                workflow={"id": workflow_id, "revision": revision},
+                rule_set=None,
+                inputs=inputs,
+                identifiers=identifiers,
+                started_by=principal.actor(),
+                workflow_name=str(definition.get("name") or ""),
+                test=True,
+                calibration={"runId": run_id, "name": name},
+                expires_at=expires_at,
+            )
+            case_id = started["caseId"]
+            # The script first: no step of the case may run without it.
+            self.cases.table.put_item(
+                Item=script_item(case_id, run_id, case, expires_at)
+            )
+            store.set_case_id(run_id, name, case_id)
+        except (BadRequest, CaseError) as error:
+            store.record_result(
+                run_id,
+                name,
+                status="error",
+                actual={"verdict": None},
+                mismatches=[f"the case could not start: {error}"],
+            )
+            return
+        except Exception as error:  # noqa: BLE001 - one case must not stop the run
+            store.record_result(
+                run_id,
+                name,
+                status="error",
+                actual={"verdict": None},
+                mismatches=[f"the case could not start ({type(error).__name__})"],
+            )
+            return
+        executed = self._execute(started, {"stateMachineArn": arn})
+        if executed["status"] == "failed":
+            store.record_result(
+                run_id,
+                name,
+                status="error",
+                actual={"verdict": None},
+                mismatches=["the case's execution could not start"],
+            )
+
+    def _run_rule_set_cases(
+        self,
+        store: CalibrationStore,
+        run_id: str,
+        rev: Mapping[str, Any],
+        cases: list[dict[str, Any]],
+    ) -> None:
+        from .calibration import compare
+        from .models import RuleSet
+
+        rule_set = RuleSet.model_validate(rev["ruleSet"])
+        for case in cases:
+            try:
+                actual, problems = _evaluate_rule_set_case(rule_set, case, self.engine)
+            except Exception as error:  # noqa: BLE001 - one case must not stop the run
+                store.record_result(
+                    run_id,
+                    case["name"],
+                    status="error",
+                    actual={"verdict": None},
+                    mismatches=[
+                        f"the case could not be evaluated ({type(error).__name__})"
+                    ],
+                )
+                continue
+            mismatches = problems + compare(case["expected"], actual)
+            store.record_result(
+                run_id,
+                case["name"],
+                status="error" if problems else ("failed" if mismatches else "passed"),
+                actual=actual,
+                mismatches=mismatches,
+            )
 
     # --- human tasks --------------------------------------------------------------
 
@@ -1119,6 +1483,70 @@ class _TaskGone(Exception):
     """The execution no longer waits for this task (it timed out or ended)."""
 
 
+def _evaluate_rule_set_case(
+    rule_set: Any, case: Mapping[str, Any], engine: Any
+) -> tuple[dict[str, Any], list[str]]:
+    """Evaluate one rule-set case: ``(actual, problems)``. ``facts`` are the model's
+    input data by name, with amounts as decimal text; the verdict is the result of the
+    decision ``outputs.verdict`` names (``Outcome`` by default), required as a decision
+    step requires its outputs, so a missing input gives ``info_not_found``."""
+    from .calibration import (
+        DEFAULT_AMOUNT_DECISION,
+        DEFAULT_VERDICT_DECISION,
+        json_text,
+        rule_hits,
+    )
+    from .decision import evaluate_decision_step
+    from .steps import StepRefusal, engine_values, wire
+
+    models = dict(rule_set.dmn)
+    model = str(case.get("model") or "")
+    if not model:
+        if len(models) != 1:
+            return {"verdict": None}, [
+                "the rule set has several models; the case must name one in model"
+            ]
+        model = next(iter(models))
+    if model not in models:
+        return {"verdict": None}, [f"the rule set has no model {model!r}"]
+    outputs = case.get("outputs") or {}
+    verdict_name = str(outputs.get("verdict") or DEFAULT_VERDICT_DECISION)
+    amount_name = str(outputs.get("amount") or DEFAULT_AMOUNT_DECISION)
+    try:
+        inputs = engine_values(dict(case.get("facts") or {}), "facts")
+    except StepRefusal as refusal:
+        return {"verdict": None}, [refusal.reason]
+    outcome = evaluate_decision_step(
+        models=models,
+        inputs=inputs,
+        required=[verdict_name],
+        model_name=model,
+        model_ref=f"ruleset:{model}",
+        engine=engine,
+    )
+    results = wire(outcome.outputs)
+    hits = rule_hits(outcome.event.get("decisions"))
+    if outcome.status == "ok":
+        verdict = results.get(verdict_name)
+        amount = results.get(amount_name)
+        actual = {
+            "verdict": verdict if isinstance(verdict, str) else json_text(verdict),
+            "amount": None if amount is None else str(amount),
+            "missing": [],
+            "ruleHits": hits,
+        }
+        return actual, []
+    actual = {
+        "verdict": outcome.status,
+        "amount": None,
+        "missing": [m["item"] for m in outcome.missing],
+        "ruleHits": hits,
+    }
+    if outcome.status == "refer":
+        actual["reason"] = outcome.reason
+    return actual, []
+
+
 def _decimals(value: Any) -> Any:
     """Decimal text in a decision context becomes a Decimal; floats are refused."""
     from decimal import Decimal, InvalidOperation
@@ -1307,11 +1735,48 @@ def build_operations() -> dict[str, Operation]:
             handler=Api.answer_task,
             people_only=True,
         ),
-        Operation("startCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
-        Operation("getCalibrationRun", PEOPLE_WRITE, frozenset({"designer"})),
-        Operation("listCalibrationRuns", PEOPLE_WRITE, frozenset({"designer"})),
-        Operation("listCalibrationCases", PEOPLE_WRITE, frozenset({"designer"})),
-        Operation("updateCalibrationCase", PEOPLE_WRITE, frozenset({"designer"})),
+        Operation(
+            "startCalibrationRun",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.start_calibration_run,
+        ),
+        Operation(
+            "getCalibrationRun",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.get_calibration_run,
+        ),
+        Operation(
+            "listCalibrationRuns",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.list_calibration_runs,
+        ),
+        Operation(
+            "listCalibrationCases",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.list_calibration_cases,
+        ),
+        Operation(
+            "putCalibrationCase",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.put_calibration_case,
+        ),
+        Operation(
+            "updateCalibrationCase",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.update_calibration_case,
+        ),
+        Operation(
+            "deleteCalibrationCase",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.delete_calibration_case,
+        ),
         Operation(
             "approveFeatureServiceRoles",
             frozenset({ADMIN}),
@@ -1362,7 +1827,11 @@ def map_store_error(error: Exception) -> WorkflowApiError:
         return Conflict(f"feature {error} has no pending service-role registration")
     if isinstance(error, ServiceRoleError):
         return BadRequest(str(error))
-    if isinstance(error, (CaseError, DefinitionError, PolicyError)):
+    if isinstance(error, CalibrationNotFound):
+        return NotFound(str(error))
+    if isinstance(error, CalibrationConflict):
+        return Conflict(str(error))
+    if isinstance(error, (CaseError, DefinitionError, PolicyError, CalibrationError)):
         return BadRequest(str(error))
     raise error
 

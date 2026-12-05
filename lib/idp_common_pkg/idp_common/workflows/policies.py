@@ -164,6 +164,17 @@ class PolicyStore:
     def __init__(self, table: Any) -> None:
         self.table = table
 
+    # --- hooks a calibration sandbox overrides (``calibration.SandboxPolicyStore``) ---
+
+    def _initial_value(self, name: str) -> Decimal:
+        """The used total of an accumulator nothing has written yet."""
+        del name
+        return Decimal(0)
+
+    def _item_fields(self) -> dict[str, Any]:
+        """Attributes added to a running total when it is first written."""
+        return {}
+
     # --- policies -------------------------------------------------------------
 
     def put_policy(
@@ -250,7 +261,9 @@ class PolicyStore:
             item = self.table.get_item(
                 Key=self._acc_key(policy, period, name), ConsistentRead=True
             ).get("Item")
-            out["values"][name] = str(item["value"]) if item else "0"
+            out["values"][name] = (
+                str(item["value"]) if item else format(self._initial_value(name), "f")
+            )
             out["versions"][name] = int(item["version"]) if item else 0
             if case_id:
                 entry = ((item or {}).get("entries") or {}).get(case_id)
@@ -296,7 +309,9 @@ class PolicyStore:
             version = int(item["version"]) if item else 0
             if version != int(expected_versions.get(name, 0)):
                 raise AccumulatorConflict(f"{name} changed since it was read")
-            value = (_decimal(item["value"], name) if item else Decimal(0)) + amount
+            value = (
+                _decimal(item["value"], name) if item else self._initial_value(name)
+            ) + amount
             after[name] = format(value, "f")
             key = self._acc_key(policy, period, name)
             if item:
@@ -325,6 +340,7 @@ class PolicyStore:
                                 "value": after[name],
                                 "version": 1,
                                 "entries": {case_id: format(amount, "f")},
+                                **self._item_fields(),
                             },
                             "ConditionExpression": "attribute_not_exists(PK)",
                         }

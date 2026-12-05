@@ -455,6 +455,54 @@ def test_a_document_held_for_review_waits_until_the_review_completes(aws):
     assert len(aws["cases"].events(case["caseId"])) == events + 1
 
 
+def test_a_calibration_document_is_a_test_studio_submission(aws):
+    case = _case(aws["cases"])
+    world = aws
+    world["s3"].put_object(Bucket=INPUT, Key="staging/claim A.pdf", Body=b"%PDF")
+    world["submitter"].submit(
+        case,
+        "read",
+        STEP,
+        {"document": f"s3://{INPUT}/staging/claim A.pdf", "taskToken": TOKEN},
+        calibration="cr-1",
+    )
+    target = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    head = aws["s3"].head_object(Bucket=INPUT, Key=target)
+    # The host's Test Studio producer: never held in a review queue, never re-routed.
+    assert head["Metadata"]["submission-source"] == "test-studio"
+    assert head["Metadata"]["config-version"] == "claims"
+    waiting = aws["cases"].table.get_item(Key=docwait_key(target))["Item"]
+    assert waiting["calibration"] == "cr-1"
+
+
+@pytest.mark.parametrize(
+    ("calibration", "hitl", "status", "outcome"),
+    [
+        # Legacy review mode marks a Test Studio document with a low-confidence
+        # section PendingReview: a calibration run does not wait for that mark.
+        ("cr-1", "PendingReview", "COMPLETED", "completed"),
+        ("", "PendingReview", "COMPLETED", "held"),
+        # A review-queue hold still holds, calibration or not.
+        ("cr-1", "in_review", "HITL_IN_PROGRESS", "held"),
+    ],
+)
+def test_a_calibration_document_does_not_wait_for_a_legacy_review_mark(
+    aws, calibration, hitl, status, outcome
+):
+    case = _case(aws["cases"])
+    aws["s3"].put_object(Bucket=INPUT, Key="staging/claim A.pdf", Body=b"%PDF")
+    aws["submitter"].submit(
+        case,
+        "read",
+        STEP,
+        {"document": f"s3://{INPUT}/staging/claim A.pdf", "taskToken": TOKEN},
+        calibration=calibration,
+    )
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    aws["host"].process(key, status=status, hitl=hitl, sections=[("Invoice", INVOICE)])
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == outcome
+
+
 def test_a_rejected_review_fails_the_step(aws):
     case = _case(aws["cases"])
     _submit(aws, case)

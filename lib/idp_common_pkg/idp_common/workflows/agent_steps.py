@@ -224,9 +224,13 @@ def run_agent_step(
     from .models import _resolve_schema
 
     caller: Optional[AgentCaller] = getattr(runner, "agents", None)
+    case_id = str(case["caseId"])
+    script = getattr(runner, "_script", None)
+    scripted = ((script or {}).get("agentOutputs") or {}).get(step_id)
+    if scripted is not None:
+        return _scripted_agent_step(runner, case, step_id, step, scripted)
     if caller is None:
         raise _refusal("this stack cannot run agent steps")
-    case_id = str(case["caseId"])
     definition, model = _model_step(runner, case, step_id)
     model_id = model.model or caller.model_id
     if not caller.allowed(model_id):
@@ -306,6 +310,53 @@ def run_agent_step(
             "readsUsed": list(model.reads),
             "attempts": attempts,
             "metering": storable(metering),
+            # A calibration case says which of its agent outputs a model produced.
+            **({"scripted": False} if script is not None else {}),
+        },
+    )
+    return {"status": "ok", "output": output}
+
+
+def _scripted_agent_step(
+    runner: Any,
+    case: Mapping[str, Any],
+    step_id: str,
+    step: Mapping[str, Any],
+    scripted: Any,
+) -> dict[str, Any]:
+    """A calibration case's scripted agent output: checked against the step's output
+    schema and answered without calling a model."""
+    from .actions import SYSTEM, schema_paths, storable
+    from .calibration import CalibrationScriptError
+    from .models import _resolve_schema
+
+    case_id = str(case["caseId"])
+    definition, model = _model_step(runner, case, step_id)
+    schema = _resolve_schema(definition, model.output)
+    if not isinstance(schema, Mapping):
+        raise _refusal(f"the output schema of {step_id} is missing")
+    problems = schema_paths(schema, scripted) if isinstance(scripted, Mapping) else []
+    if not isinstance(scripted, Mapping) or problems:
+        raise CalibrationScriptError(
+            f"the scripted output of agent step {step_id} does not match its schema"
+            + (f" ({'; '.join(problems)})" if problems else "")
+        )
+    output = dict(scripted)
+    runner.cases.append_event(
+        case_id,
+        "agent_output",
+        actor=SYSTEM,
+        step_id=step_id,
+        title=str(step.get("title") or model.title or ""),
+        output={
+            "model": None,
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "output": storable(output),
+            "readsUsed": list(model.reads),
+            "attempts": 0,
+            "metering": {},
+            "scripted": True,
         },
     )
     return {"status": "ok", "output": output}

@@ -25,6 +25,13 @@ Two halves, one per function:
   for review (``HITL_IN_PROGRESS``) keeps the step waiting, and an item past its
   deadline fails with ``DocumentTimedOut``.
 
+A calibration case's document is submitted the same way with ``submission-source:
+test-studio`` (the host's Test Studio producer value), so the host never places it in a
+review queue and applies no prefix or attribute mapping to it; its ``DOCWAIT`` item
+names the run (``calibration``), and the signal does not wait for the legacy
+pending-review mark the host's legacy review mode gives a Test Studio document with a
+low-confidence section, because a calibration run measures the machine's output.
+
 Resolving a token twice is harmless: the item is claimed with a conditional write
 before anything is recorded, a ``document_result`` already recorded for the same
 submission is not recorded again, and Step Functions' answer for a token it no longer
@@ -91,6 +98,10 @@ HOLD_STATUS = "HITL_IN_PROGRESS"
 OPEN_REVIEW_STATUSES = frozenset(
     {"in_review", "PendingReview", "Review Pending", "InProgress", "ReviewInProgress"}
 )
+#: The ``submission-source`` a calibration document is submitted with: the host's Test
+#: Studio producer (``idp_common.config.prefix_mappings.SUBMISSION_SOURCE_TEST_STUDIO``),
+#: which review routing never holds in a queue.
+CALIBRATION_SUBMISSION_SOURCE = "test-studio"
 #: ``status`` values of the review status object.
 REVIEW_SUCCESS = frozenset({"complete", "not_reviewed"})
 REVIEW_REJECTED = "rejected"
@@ -205,9 +216,11 @@ class DocumentSubmitter:
         step: Mapping[str, Any],
         args: Any,
         output_schema: Optional[Mapping[str, Any]] = None,
+        calibration: str = "",
     ) -> dict[str, Any]:
         """Submit the step's document, or refuse it. Returns what the state machine
-        would route on; the task itself waits for its token either way."""
+        would route on; the task itself waits for its token either way.
+        ``calibration`` is the run id of a calibration case."""
         args = dict(args) if isinstance(args, Mapping) else {}
         token = args.get("taskToken")
         if not isinstance(token, str) or not token:
@@ -215,7 +228,9 @@ class DocumentSubmitter:
             # the task's Catch records the error.
             raise ValueError("a run_profile step was invoked without a task token")
         try:
-            return self._submit(case, step_id, step, args, token, output_schema)
+            return self._submit(
+                case, step_id, step, args, token, output_schema, calibration
+            )
         except StepRefusal as refusal:
             result = refusal.result()
             self.cases.append_event(
@@ -291,7 +306,11 @@ class DocumentSubmitter:
     # --- submission -----------------------------------------------------------------
 
     def _metadata(
-        self, case: Mapping[str, Any], step_id: str, step: Mapping[str, Any]
+        self,
+        case: Mapping[str, Any],
+        step_id: str,
+        step: Mapping[str, Any],
+        calibration: str = "",
     ) -> tuple[dict[str, str], Optional[bytes]]:
         from idp_common.document_attributes import (
             AttributeValidationError,
@@ -301,6 +320,9 @@ class DocumentSubmitter:
 
         profile = str(step.get("profile") or "")
         base = {"config-version": profile}
+        if calibration:
+            # Never in a review queue, and never re-routed by a mapping.
+            base["submission-source"] = CALIBRATION_SUBMISSION_SOURCE
         revision = step.get("revision")
         if revision:
             base["config-revision"] = str(int(revision))
@@ -325,6 +347,7 @@ class DocumentSubmitter:
         args: Mapping[str, Any],
         token: str,
         output_schema: Optional[Mapping[str, Any]],
+        calibration: str = "",
     ) -> dict[str, Any]:
         from idp_common.document_attributes import (
             SIDECAR_URI_METADATA_KEY,
@@ -387,6 +410,8 @@ class DocumentSubmitter:
             "profile": profile,
         }
         waiting: dict[str, Any] = {**docwait_key(target), **common}
+        if calibration:
+            waiting["calibration"] = calibration
         if output_schema is not None:
             # As text: a JSON Schema may hold binary floats, which DynamoDB refuses.
             waiting["outputSchema"] = json.dumps(output_schema)
@@ -394,7 +419,7 @@ class DocumentSubmitter:
         table.put_item(
             Item={**token_key(case_id, step_id), **common, "kind": "run_profile"}
         )
-        metadata, sidecar = self._metadata(case, step_id, step)
+        metadata, sidecar = self._metadata(case, step_id, step, calibration)
         if sidecar is not None:
             sidecar_key = sidecar_key_for(target)
             self.s3.put_object(
@@ -694,7 +719,15 @@ class DocumentSignal:
             )
         held = (
             status == HOLD_STATUS
-            or document.hitl_status in OPEN_REVIEW_STATUSES
+            or (
+                document.hitl_status in OPEN_REVIEW_STATUSES
+                # A calibration document is a Test Studio one: a legacy pending-review
+                # mark on it is annotation work, not a hold, and the run measures the
+                # machine's output. A queue hold still holds.
+                and not (
+                    item.get("calibration") and document.hitl_status != "in_review"
+                )
+            )
             or review_status == "in_review"
         )
         if status == SUCCESS_STATUS and not held:

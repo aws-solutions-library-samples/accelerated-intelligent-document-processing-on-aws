@@ -210,7 +210,8 @@ def test_the_execution_role_invokes_only_the_step_function(resources):
 def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resources):
     statements = list(_statements(resources["WorkflowStepsFunctionRole"]))
     by_table = {}
-    for statement in statements:
+    conditioned = [s for s in statements if "Condition" in s]
+    for statement in [s for s in statements if "Condition" not in s]:
         targets = (
             statement["Resource"]
             if isinstance(statement["Resource"], list)
@@ -226,6 +227,15 @@ def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resou
     assert by_table["WorkflowsTable.Arn"] == {"dynamodb:GetItem", "dynamodb:Query"}
     assert "dynamodb:PutItem" in by_table["CasesTable.Arn"]
     assert "dynamodb:DeleteItem" not in set().union(*by_table.values())
+    # The one write to the definitions table: a calibration case's result, only on
+    # its run's items.
+    (run_writes,) = [
+        s for s in conditioned if s["Resource"] == {"GetAtt": "WorkflowsTable.Arn"}
+    ]
+    assert run_writes["Action"] == "dynamodb:UpdateItem"
+    assert run_writes["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CALRUN#*"]}
+    }
     props = resources["WorkflowStepsFunction"]["Properties"]
     assert props["CodeUri"] == "src/workflow_steps/"
     assert props["LoggingConfig"] == {
@@ -247,3 +257,29 @@ def test_the_live_check_definition_validates_and_compiles():
         parsed, step_function_arn="arn", state_machine_name="idp-wf-e2e-payable-r1"
     )
     assert structural_problems(asl) == []
+
+
+def test_the_calibration_live_check_definition_validates_and_compiles():
+    from idp_common.workflows.calibration import validate_case
+    from idp_common.workflows.compiler import compile, structural_problems
+    from idp_common.workflows.models import (
+        parse_definition,
+        unshipped_steps,
+        validate_definition,
+    )
+
+    path = Path(__file__).resolve().parents[3] / "scripts/e2e_calibration.py"
+    spec = importlib.util.spec_from_file_location("workflows_e2e_calibration", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    parsed = parse_definition(module.definition("e2e-calibration"))
+    assert validate_definition(parsed) == []
+    assert unshipped_steps(parsed) == {}
+    asl = compile(
+        parsed,
+        step_function_arn="arn",
+        state_machine_name="idp-wf-e2e-calibration-d1",
+    )
+    assert structural_problems(asl) == []
+    for case in module.cases():
+        assert validate_case("workflow", case)["name"] == case["name"]
