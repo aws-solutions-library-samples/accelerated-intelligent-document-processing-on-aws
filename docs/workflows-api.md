@@ -58,11 +58,11 @@ operation only when its role is registered with a **service role**:
 | `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, `evaluateDecision`, the workflow, rule-set and policy reads, the calibration operations | The Policy Workflow Designer extension's backend role |
 | `policy-librarian` | `putPolicy`, `getPolicy`, `listPolicies`, `getAccumulators` | An extension's policy library |
 | `case-starter` | `startCase`, and `getCase` and `getCaseState` for the cases it started | A customer system that submits claims |
-| `verdict-confirmer` | `confirmCaseVerdict`, `reverseCaseVerdict`, `getCase` | The customer's claim system of record |
+| `verdict-confirmer` | `confirmCaseVerdict`, `getCase` | The customer's claim system of record |
 
-No service role grants `approveRevision`, `retireRevision`, the task operations,
-`approveFeatureServiceRoles` or the Admin principal operations below: only a signed-in
-person can approve, answer or register.
+No service role grants `approveRevision`, `retireRevision`, `reverseCaseVerdict`, the
+task operations, `approveFeatureServiceRoles` or the Admin principal operations below:
+only a signed-in person can approve, reverse, answer or register.
 A service cannot start a test case either.
 
 A role is registered with service roles in one of two ways, and the IAM route admits the
@@ -197,8 +197,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `getCaseState` | A case's state at an event, by replay | Admin, Author, Viewer | `case-starter` | S2 |
 | `listCases` | Cases of one workflow, or of every workflow, newest first | Admin, Author, Viewer | none | S2; every workflow S2c |
 | `searchCases` | Cases by identifier | Admin, Author, Viewer | none | S2 |
-| `confirmCaseVerdict` | Confirm a provisional verdict's accumulator deltas | Admin | `verdict-confirmer` | Planned (S2) |
-| `reverseCaseVerdict` | Reverse them | Admin | `verdict-confirmer` | Planned (S2) |
+| `confirmCaseVerdict` | Record that the system of record accepted a case's verdict; changes no total | Admin | `verdict-confirmer` | S2 |
+| `reverseCaseVerdict` | Take a case's accumulator deltas off the running totals, with a reason | Admin | none | S2 |
 | `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | S2 |
 | `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | S2b |
 | `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | S2b |
@@ -364,11 +364,60 @@ to the latest event. The response is the case context folded from events 1 to `a
 `events` holds the events up to `atSeq`, in sequence order. Replay reads only the case
 store, never Step Functions execution history, so it works for the whole retention period.
 
-### `confirmCaseVerdict`, `reverseCaseVerdict`
+### `confirmCaseVerdict`
 
-Request `{"input": {"caseId": "c-01JF…", "reason": "paid in claim system"}}`.
-`confirmCaseVerdict` makes the verdict's accumulator deltas final. `reverseCaseVerdict`
-removes them. Both are idempotent per case. The response is the updated case.
+A case's accumulator deltas are final when its accumulate step applies them, so there is
+nothing provisional to confirm. `confirmCaseVerdict` records that the system of record
+accepted the verdict, as a `verdict_confirmed` event, and changes no total.
+
+Request `{"input": {"caseId": "c-01JF…"}}`. Response:
+
+```json
+{"caseId": "c-01JF…", "status": "confirmed", "alreadyConfirmed": false, "seq": 42}
+```
+
+It is idempotent: the event is recorded once per case, and a later call answers
+`alreadyConfirmed: true` with `seq: null`. The case's verdict summary (in `getCase` and
+the listings) then carries `status: "confirmed"`.
+
+An Admin or the `verdict-confirmer` service role may call it; Author, Viewer and every
+other service role may not. It answers `Conflict` (409) for a case that is still
+`running` or `waiting`, a case with no verdict (one that failed before reaching one), a
+calibration case (its totals are sandboxed and expire with it), and a case whose verdict
+was reversed.
+
+### `reverseCaseVerdict`
+
+Takes every accumulator entry of a case off the running totals (each accumulate step it
+ran, and each visit of a step it reached more than once) and records a
+`verdict_reversed` event with the reason and the caller.
+
+Request `{"input": {"caseId": "c-01JF…", "reason": "claim withdrawn"}}`. `reason` is
+required, at most 1,000 characters. Response:
+
+```json
+{"caseId": "c-01JF…", "status": "reversed", "alreadyReversed": false, "seq": 43,
+ "totals": [{"policyNumber": "HPM-1001", "periodStart": "2026-01-15",
+             "reversed": {"deductible_used": "100", "limit_used": "486"}}]}
+```
+
+`totals` names each total this call changed and the amount it took off. Other cases'
+writes to the same totals stay. The case's verdict summary then carries
+`status: "reversed"`.
+
+It is idempotent. A case already reversed is left alone and the call answers
+`alreadyReversed: true`, `totals: []`, `seq: null`. A call interrupted after the totals
+were changed and before the event was recorded is completed by the next call, which finds
+nothing left to take off and records the event. The event is written in one transaction
+with a marker on the case, so two concurrent calls record it once.
+
+Only an Admin may call it, and no service role: reversing changes the totals other cases
+of the same policy read. It answers `Conflict` (409) for a case that is still `running`
+or `waiting`, a case with no verdict, and a calibration case. A test case that is not a
+calibration case **can** be reversed, because it ran against the policies table and its
+deltas are real. A confirmed verdict can be reversed; a reversed one cannot be confirmed.
+If the policy a case wrote to has since been removed, it answers `Conflict` and changes
+nothing.
 
 ### `evaluateDecision`
 

@@ -38,7 +38,14 @@ from .calibration import (
     CalibrationNotFound,
     CalibrationStore,
 )
-from .cases import ALL_INDEX, WF_INDEX, CaseError, CaseNotFound, CaseStore
+from .cases import (
+    ALL_INDEX,
+    WF_INDEX,
+    CaseError,
+    CaseNotFound,
+    CaseStore,
+    ConcurrentEvent,
+)
 from .definitions import (
     DefinitionConflict,
     DefinitionError,
@@ -490,6 +497,128 @@ class Api:
         at_seq = _int(args, "atSeq")
         state = self.cases.case_state(case["caseId"], at_seq=at_seq)
         return state
+
+    # --- verdict confirmation and reversal (D-20) --------------------------------------
+
+    def _settled_case(
+        self, principal: Principal, args: Mapping[str, Any], doing: str
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The case a confirmation or reversal names, with its events, provided it has
+        ended with a verdict and is not a calibration case."""
+        from .cases import fold
+
+        case = self._readable_case(principal, _str(args, "caseId"))
+        if case["status"] in ("running", "waiting"):
+            raise Conflict(
+                f"case {case['caseId']} is still {case['status']}; only a case that has "
+                f"reached its verdict can be {doing}"
+            )
+        if case.get("calibration"):
+            raise Conflict(
+                f"case {case['caseId']} is a calibration case: its running totals are "
+                f"sandboxed and expire with it, so its verdict is not {doing}"
+            )
+        events = self.cases.events(case["caseId"])
+        if fold(events)["verdict"] is None:
+            raise Conflict(f"case {case['caseId']} has no verdict")
+        return case, events
+
+    def confirm_case_verdict(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Record that the system of record accepted the verdict. Changes no total: a
+        case's deltas are final when its accumulate step applies them."""
+        case, events = self._settled_case(principal, args, "confirmed")
+        case_id = case["caseId"]
+        if any(e["type"] == "verdict_reversed" for e in events):
+            raise Conflict(
+                f"case {case_id}'s verdict was reversed; it cannot be confirmed"
+            )
+        try:
+            event = self.cases.append_event_once(
+                case_id,
+                "verdict_confirmed",
+                marker="verdictConfirmed",
+                actor=principal.actor(),
+                verdict_status="confirmed",
+                # A reversal that lands between the check above and this write wins.
+                unless="verdictReversed",
+            )
+        except ConcurrentEvent as error:
+            raise Conflict(str(error)) from error
+        except CaseError as error:
+            raise Conflict(
+                f"case {case_id}'s verdict was reversed; it cannot be confirmed"
+            ) from error
+        return {
+            "caseId": case_id,
+            "status": "confirmed",
+            "alreadyConfirmed": event is None,
+            "seq": event["seq"] if event else None,
+        }
+
+    def reverse_case_verdict(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Take every accumulator entry of a case (all its accumulate visits) off the
+        running totals, and record ``verdict_reversed`` with the reason, once."""
+        reason = _str(args, "reason", max_len=1000).strip()
+        if not reason:
+            raise BadRequest("reason is required")
+        case, events = self._settled_case(principal, args, "reversed")
+        case_id = case["caseId"]
+        if any(e["type"] == "verdict_reversed" for e in events):
+            return {
+                "caseId": case_id,
+                "status": "reversed",
+                "alreadyReversed": True,
+                "totals": [],
+                "seq": None,
+            }
+        targets = _accumulated_totals(events)
+        totals = []
+        if targets:
+            store = self._policy_store()
+            for (number, on), names in targets.items():
+                try:
+                    done = store.reverse(number, on, case_id, sorted(names))
+                except PolicyNotFound as error:
+                    raise Conflict(
+                        f"policy {number} is gone, so the case's totals cannot be reversed"
+                    ) from error
+                except AccumulatorConflict as error:
+                    raise Conflict(f"{error}; try again") from error
+                except PolicyError as error:
+                    raise BadRequest(str(error)) from error
+                if done["reversed"]:
+                    totals.append(
+                        {
+                            "policyNumber": number,
+                            "periodStart": done["periodStart"],
+                            "reversed": {
+                                name: changed["amount"]
+                                for name, changed in sorted(done["totals"].items())
+                            },
+                        }
+                    )
+        try:
+            event = self.cases.append_event_once(
+                case_id,
+                "verdict_reversed",
+                marker="verdictReversed",
+                actor=principal.actor(),
+                output={"reason": reason, "totals": totals},
+                verdict_status="reversed",
+            )
+        except ConcurrentEvent as error:
+            raise Conflict(str(error)) from error
+        return {
+            "caseId": case_id,
+            "status": "reversed",
+            "alreadyReversed": event is None,
+            "totals": totals,
+            "seq": event["seq"] if event else None,
+        }
 
     def list_cases(
         self, principal: Principal, args: Mapping[str, Any]
@@ -1640,6 +1769,36 @@ def _case_summary(case: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _accumulated_totals(
+    events: list[dict[str, Any]],
+) -> dict[tuple[str, str], set[str]]:
+    """Where a case's accumulate steps wrote: ``(policyNumber, on)`` to the names of
+    their deltas. An ``accumulator_applied`` event recorded before it named its policy
+    takes the accumulator lookup before it, which is what that step applied to. Every
+    event counts, ``applied`` or not: a retried invoke records ``applied: false`` for a
+    write its first attempt made."""
+    out: dict[tuple[str, str], set[str]] = {}
+    last: Optional[Mapping[str, Any]] = None
+    for event in events:
+        data = event.get("output") or {}
+        if (
+            event["type"] == "lookup_result"
+            and data.get("service") == "accumulator"
+            and data.get("found")
+        ):
+            last = data
+        elif event["type"] == "accumulator_applied":
+            where = data if data.get("policyNumber") else last
+            if not where or not where.get("policyNumber") or not where.get("on"):
+                continue
+            names = set((data.get("deltas") or {}).keys())
+            if names:
+                out.setdefault(
+                    (str(where["policyNumber"]), str(where["on"])), set()
+                ).update(names)
+    return out
+
+
 def build_operations() -> dict[str, Operation]:
     """Every operation the contract names, with its groups, service roles and handler."""
     ops = [
@@ -1696,10 +1855,18 @@ def build_operations() -> dict[str, Operation]:
         Operation("listCases", PEOPLE_ALL, frozenset(), Api.list_cases),
         Operation("searchCases", PEOPLE_ALL, frozenset(), Api.search_cases),
         Operation(
-            "confirmCaseVerdict", frozenset({ADMIN}), frozenset({"verdict-confirmer"})
+            "confirmCaseVerdict",
+            frozenset({ADMIN}),
+            frozenset({"verdict-confirmer"}),
+            Api.confirm_case_verdict,
         ),
+        # Reversing changes running totals other cases read: an Admin decides it, and
+        # no service role may (D-20).
         Operation(
-            "reverseCaseVerdict", frozenset({ADMIN}), frozenset({"verdict-confirmer"})
+            "reverseCaseVerdict",
+            frozenset({ADMIN}),
+            handler=Api.reverse_case_verdict,
+            people_only=True,
         ),
         Operation(
             "evaluateDecision",

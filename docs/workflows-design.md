@@ -333,9 +333,27 @@ delta is valid: it is recorded in the `accumulator_applied` event and not writte
 changes no version, and a zero delta for an undeclared name is ignored. Before writing,
 the step re-reads the totals and refers if any total it would change differs from the
 value the case read in its accumulator lookup, because deltas computed from stale totals
-would be wrong. The write is conditional on each total's version; on a conflict the step
-re-reads and tries once more, then refers. A retried invoke applies nothing twice, since
-the policy service records each case's delta in the total.
+would be wrong. That comparison takes off the case's own entries made since the lookup,
+so a case may apply at several accumulate steps after one lookup, and only another case's
+write counts as a change. The write is conditional on each total's version; on a conflict
+the step re-reads and tries once more, then refers.
+
+The policy service records each delta in the total as an entry keyed by the **visit**,
+`<caseId>#<stepId>#<enteredTime>`, where `enteredTime` is when the state machine entered
+the step's state (`$states.context.State.EnteredTime`, which the compiler passes to every
+accumulate task). Step Functions retries a task inside the same state entry, so a retried
+invoke carries the same entry time and applies nothing twice, while a different
+accumulate step, or the same step reached again, has its own entry and applies. A state
+machine compiled before the entry time was passed sends none; its cases key their one
+entry on the bare case id and apply once per case, as they always did, until the revision
+is approved again.
+
+**Deltas are final at the accumulate step**: nothing confirms them later, and no later
+step changes them. `reverseCaseVerdict`, an Admin's operation on a case that has reached
+its verdict, undoes a case's deltas, all of its visits at once, and records a
+`verdict_reversed` event with the reason (`docs/workflows-api.md`).
+`confirmCaseVerdict` records that the system of record accepted the verdict and changes
+no total.
 
 Whenever a step refers because it cannot do its work (this refusal, or an unknown policy,
 an unusable delta, a refused model answer, a document whose facts do not match the step's
