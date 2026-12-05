@@ -2733,9 +2733,17 @@ class TestLocalModuleSource:
                 zf.writestr(name, text)
         return buf.getvalue()
 
-    #: The steps of a swap, in order, and how each is interrupted: the first two
-    #: renames, and the removal of the copy set aside.
-    SWAP_STEPS = ["extract", "move old aside", "move new in", "remove old"]
+    #: The steps of a swap, in order. The three renames are, in turn, the staging
+    #: directory to staged (stage_module), the live module aside and the staged
+    #: module in (activate_staged_module); each label below interrupts the rename
+    #: it names, by its position among the renames.
+    SWAP_STEPS = [
+        "extract",
+        "finish staging",
+        "move old aside",
+        "move new in",
+        "remove old",
+    ]
 
     @pytest.mark.parametrize("step", SWAP_STEPS)
     def test_a_swap_interrupted_at_any_step_leaves_a_whole_module_next_run(
@@ -2766,7 +2774,7 @@ class TestLocalModuleSource:
 
                 m.setattr(tf.shutil, "rmtree", rmtree)
             else:
-                nth = self.SWAP_STEPS.index(step)  # 1 or 2: which rename
+                nth = self.SWAP_STEPS.index(step)  # 1, 2 or 3: which rename
                 real_rename = Path.rename
                 count = {"n": 0}
 
