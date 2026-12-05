@@ -16,10 +16,10 @@ carries a statement is part of what is checked.
 from pathlib import Path
 
 import pytest
-
-pytestmark = pytest.mark.unit
 from test_iam_trust_policy_partitions import load_template
 from test_stale_bucket_reaper import _as_list, _runs_as_role, _statements_for_role
+
+pytestmark = pytest.mark.unit
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "cfn" / "codepipeline-s3.yml"
 ROLE = "CodeBuildRole"
@@ -70,6 +70,7 @@ def test_the_sweep_can_list_account_wide(statements, action):
 @pytest.mark.parametrize("action", POOL_DELETE_ACTIONS)
 def test_the_sweep_can_delete_a_leftover_pool(statements, action):
     assert any(
-        _grants(s, action) and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))
+        _grants(s, action)
+        and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))
         for s in statements
     ), f"{ROLE} no longer grants {action} on every user pool"
