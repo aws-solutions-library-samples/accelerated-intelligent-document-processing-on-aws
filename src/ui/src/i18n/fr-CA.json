@@ -591,6 +591,10 @@
     "message": "Pas de requête",
     "sourceHash": "b8d8e06bb55fb7a5"
   },
+  "agents.queryInput.optInAgentsHint": {
+    "message": "Les agents Code Intelligence et MCP externes cessent de répondre dans une requête dès qu’Analytics ou Error Analyzer a fourni des résultats. Pour les utiliser, posez-leur votre question dans une requête distincte.",
+    "sourceHash": "888b890abdda2af1"
+  },
   "agents.queryInput.placeholder": {
     "message": "Entrez votre question ici…",
     "sourceHash": "a78265496c4ab0de"
