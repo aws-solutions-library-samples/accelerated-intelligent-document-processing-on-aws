@@ -3339,6 +3339,10 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   updateCalibrationCase(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  putCalibrationCase(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  deleteCalibrationCase(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
 }
 
 # Documents are partitioned by who submitted them; the views are mutually
