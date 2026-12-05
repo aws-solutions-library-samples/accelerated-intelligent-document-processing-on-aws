@@ -27,20 +27,36 @@ def _read_selectors():
 
 CI_RUN_SELECTORS = _read_selectors()
 
-SCHEDULE_SELECTOR = re.compile(
-    r'\$CI_PIPELINE_SOURCE == "schedule"'
-    r'(?: && \$CI_COMMIT_BRANCH == "[^"]+")?'
-    r" && \$(IDP_[A-Z_]+)"
-)
+SCHEDULED = re.compile(r'\$CI_PIPELINE_SOURCE\s*==\s*"schedule"')
+IDP_VARIABLE = re.compile(r"\$\{?(IDP_[A-Z0-9_]+)")
 
 
 def schedule_selectors() -> set:
-    return set(SCHEDULE_SELECTOR.findall(GITLAB_CI.read_text(encoding="utf-8")))
+    """Every IDP_ variable read on a rule line that also tests for a scheduled
+    pipeline, in any order and alongside any other condition."""
+    found = set()
+    for line in GITLAB_CI.read_text(encoding="utf-8").splitlines():
+        if SCHEDULED.search(line):
+            found |= set(IDP_VARIABLE.findall(line))
+    return found
 
 
 def test_the_pattern_finds_the_schedules_it_was_written_for():
     found = schedule_selectors()
     assert {"IDP_RUN_PROBES", "IDP_RUN_TERRAFORM_UPGRADE"} <= found, found
+
+
+def test_a_selector_is_found_in_any_condition_order(tmp_path, monkeypatch):
+    ci = tmp_path / ".gitlab-ci.yml"
+    ci.write_text(
+        '    - if: $IDP_FOO =~ /true/i && $CI_PIPELINE_SOURCE == "schedule"\n'
+        '    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_REF_NAME == "x"'
+        " && ${IDP_BAR}\n"
+        "    - if: $IDP_NOT_A_SELECTOR\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(__import__(__name__), "GITLAB_CI", ci)
+    assert schedule_selectors() == {"IDP_FOO", "IDP_BAR"}
 
 
 def test_every_schedule_selector_is_cleared_for_tests():
