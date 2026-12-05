@@ -1,0 +1,759 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Case-level human tasks: task types in a definition, the compiled wait, the step that
+creates a task, and the task operations, against moto tables and a stub Step Functions
+callback client."""
+
+import copy
+import json
+from typing import Any, Optional
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+from pydantic import ValidationError
+
+from idp_common.workflows import api as wf
+from idp_common.workflows.cases import CaseStore, fold
+from idp_common.workflows.compiler import REFER, compile, structural_problems
+from idp_common.workflows.definitions import DefinitionStore
+from idp_common.workflows.models import (
+    WorkflowDefinition,
+    parse_definition,
+    unshipped_steps,
+    validate_definition,
+)
+from idp_common.workflows.steps import StepRunner, TaskRefused
+from idp_common.workflows.tasks import (
+    TaskNotFound,
+    TaskStore,
+    content_parts,
+    parse_task_id,
+    task_id,
+)
+
+pytestmark = pytest.mark.unit
+
+ADMIN = wf.Principal("user", "sub-admin", frozenset({"Admin"}), email="a@example.com")
+REVIEWER = wf.Principal(
+    "user", "sub-rev", frozenset({"Reviewer"}), email="r@example.com"
+)
+REVIEWER_2 = wf.Principal(
+    "user", "sub-rev2", frozenset({"Reviewer"}), email="r2@example.com"
+)
+AUTHOR = wf.Principal(
+    "user", "sub-author", frozenset({"Author"}), email="w@example.com"
+)
+VIEWER = wf.Principal(
+    "user", "sub-viewer", frozenset({"Viewer"}), email="v@example.com"
+)
+NO_EMAIL = wf.Principal("user", "sub-fed", frozenset({"Admin"}))
+SERVICE = wf.Principal("service", "aws:1:starter", roles=frozenset({"case-starter"}))
+WHO = {"kind": "user", "id": "sub-admin"}
+
+CONTEXT = (
+    "{% [{'type': 'reason', 'text': 'Check the line items'},"
+    " {'type': 'line_items', 'items': $input.items},"
+    " {'type': 'draft', 'name': 'letter', 'label': 'Letter', 'text': 'Dear clinic',"
+    " 'editable': true},"
+    " {'type': 'prior_cases', 'items': []}] %}"
+)
+
+
+def task_definition() -> dict[str, Any]:
+    return {
+        "schema": "idp-workflow/1",
+        "id": "review",
+        "name": "Review",
+        "taskTypes": {
+            "approval": {
+                "title": "Approve the claim",
+                "queue": "adjusters",
+                "content": ["reason", "line_items", "draft"],
+                "sla_seconds": 3600,
+                "questionnaire": {
+                    "questions": [
+                        {
+                            "key": "approve",
+                            "label": "Approve?",
+                            "type": "yes_no",
+                            "required": True,
+                        },
+                        {
+                            "key": "why",
+                            "label": "Why not?",
+                            "type": "text",
+                            "required": True,
+                            "show_when": {
+                                "question": "approve",
+                                "operator": "is",
+                                "values": [False],
+                            },
+                        },
+                        {"label": "A note", "type": "text"},
+                    ]
+                },
+            }
+        },
+        "steps": [
+            {
+                "id": "ask",
+                "type": "human_task",
+                "title": "Adjuster review",
+                "taskType": "approval",
+                "context": CONTEXT,
+                "timeoutSeconds": 86400,
+                "onTimeout": "late",
+                "export": {"as": "{% $merge([$context, {'review': $output}]) %}"},
+            },
+            {
+                "id": "route",
+                "type": "switch",
+                "cases": [
+                    {
+                        "name": "yes",
+                        "when": "{% $context.answers.ask.approve %}",
+                        "then": "approve",
+                    }
+                ],
+                "default": "decline",
+            },
+            {"id": "approve", "type": "verdict", "verdict": "approve"},
+            {"id": "decline", "type": "verdict", "verdict": "decline"},
+            {"id": "late", "type": "verdict", "verdict": "refer"},
+        ],
+    }
+
+
+# --- the definition ------------------------------------------------------------------
+
+
+def test_a_task_type_definition_validates_and_runs():
+    parsed = parse_definition(task_definition())
+    assert unshipped_steps(parsed) == {}
+    questions = parsed.task_types["approval"].questionnaire.questions
+    # The host validator generates a key from a label it was not given.
+    assert [q.key for q in questions] == ["approve", "why", "a_note"]
+
+
+def test_a_dangling_task_type_is_a_problem():
+    data = task_definition()
+    data["steps"][0]["taskType"] = "nope"
+    problems = validate_definition(WorkflowDefinition.model_validate(data))
+    assert any("taskType 'nope'" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "needle"),
+    [
+        (
+            lambda t: t["questionnaire"]["questions"].append(
+                {"key": "x", "label": "X", "type": "choice"}
+            ),
+            "choice",
+        ),
+        (
+            lambda t: t["questionnaire"]["questions"][1]["show_when"].update(
+                question="a_note"
+            ),
+            "Show when",
+        ),
+        (lambda t: t.update(content=["reason", "video"]), "content"),
+        (lambda t: t.update(queue="Adjusters"), "queue"),
+    ],
+)
+def test_a_malformed_task_type_is_refused(mutate, needle):
+    data = task_definition()
+    mutate(data["taskTypes"]["approval"])
+    with pytest.raises(ValidationError, match=needle):
+        WorkflowDefinition.model_validate(data)
+
+
+def test_task_type_problems_a_schema_cannot_see():
+    data = task_definition()
+    data["taskTypes"]["approval"]["questionnaire"] = {"questions": []}
+    data["taskTypes"]["approval"]["sla_seconds"] = 90000
+    data["steps"][0]["queue"] = "Not A Queue"
+    problems = validate_definition(WorkflowDefinition.model_validate(data))
+    assert any("no questions" in p for p in problems)
+    assert any("later than the step's timeoutSeconds" in p for p in problems)
+    assert any("not a review queue id" in p for p in problems)
+
+
+def test_a_human_task_inside_a_fork_does_not_run_yet():
+    data = task_definition()
+    ask = data["steps"].pop(0)
+    ask.pop("onTimeout")
+    ask.pop("export")
+    data["steps"].insert(
+        0,
+        {
+            "id": "both",
+            "type": "fork",
+            "next": "route",
+            "branches": [
+                {"name": "a", "steps": [ask]},
+                {
+                    "name": "b",
+                    "steps": [
+                        {
+                            "id": "b-switch",
+                            "type": "switch",
+                            "cases": [
+                                {"name": "x", "when": "{% true %}", "then": "b-switch"}
+                            ],
+                        }
+                    ],
+                },
+            ],
+        },
+    )
+    parsed = WorkflowDefinition.model_validate(data)
+    assert "fork 'both'" in unshipped_steps(parsed)["ask"]
+
+
+# --- the compiled wait -----------------------------------------------------------------
+
+
+def _states(definition=None):
+    asl = compile(
+        parse_definition(definition or task_definition()),
+        step_function_arn="arn:aws-us-gov:lambda:us-gov-west-1:1:function:steps",
+        state_machine_name="x",
+    )
+    assert structural_problems(asl) == []
+    return asl["States"]
+
+
+def test_a_human_task_waits_for_its_token():
+    states = _states()
+    ask = states["ask"]
+    assert ask["Resource"] == ("arn:aws-us-gov:states:::lambda:invoke.waitForTaskToken")
+    assert ask["TimeoutSeconds"] == 86400
+    assert ask["Arguments"]["FunctionName"].endswith(":function:steps")
+    payload = ask["Arguments"]["Payload"]
+    assert payload["kind"] == "human_task"
+    assert payload["taskToken"] == "{% $states.context.Task.Token %}"
+    assert "$context.inputs.items" in payload["args"]
+    assert "context" not in payload["step"]  # expressions travel in args only
+    # Timeout first, then everything else to the error recorder.
+    assert ask["Catch"][0] == {
+        "ErrorEquals": ["States.Timeout"],
+        "Next": "ask.timeout",
+        "Output": "{% {'error': $states.errorOutput} %}",
+    }
+    assert ask["Catch"][1]["Next"] == "ask.error"
+    # The answer lands in answers.<stepId>, as the case store's fold puts it.
+    assign = ask["Assign"]["context"]
+    assert (
+        "{'answers': $merge([$context.answers, {'ask': $states.result.output.answers}])}"
+        in assign
+    )
+    assert "'review': $states.result.output" in assign
+    assert states["ask.timeout"]["Arguments"]["kind"] == "task_timeout"
+    assert states["ask.timeout"]["Next"] == "late"
+    assert states["ask.route"]["Default"] == REFER
+
+
+def test_a_timeout_with_no_on_timeout_refers():
+    data = task_definition()
+    data["steps"][0].pop("onTimeout")
+    data["steps"].pop()  # "late" is then unreachable
+    assert _states(data)["ask.timeout"]["Next"] == REFER
+
+
+# --- content parts ------------------------------------------------------------------
+
+
+def test_content_parts_from_a_list_or_an_object():
+    declared = ["reason", "line_items", "draft"]
+    parts, dropped = content_parts(
+        [
+            {"type": "reason", "text": "Why", "cite": {"section": "1"}},
+            {"type": "line_items", "data": [{"amount": "1"}]},
+            {"type": "policy_clause", "text": "x"},
+        ],
+        declared,
+    )
+    assert parts == [
+        {"type": "reason", "data": {"text": "Why", "cite": {"section": "1"}}},
+        {"type": "line_items", "data": [{"amount": "1"}]},
+    ]
+    assert dropped == ["policy_clause"]
+    parts, dropped = content_parts({"draft": {"text": "d"}, "reason": "r"}, declared)
+    assert [p["type"] for p in parts] == ["reason", "draft"]
+    assert content_parts(None, declared) == ([], [])
+
+
+def test_a_task_id_is_opaque_and_checked():
+    value = task_id("c-1", "ask", 7)
+    assert parse_task_id(value) == ("c-1", "ask", 7)
+    for bad in ("", "tk-!!", "tk-" + "e30", "c-1", 5):
+        with pytest.raises(TaskNotFound):
+            parse_task_id(bad)
+
+
+# --- the world ----------------------------------------------------------------------
+
+
+def _cases_table(resource):
+    attrs = [
+        (name, "S")
+        for name in (
+            "PK",
+            "SK",
+            "wfIndexPk",
+            "wfIndexSk",
+            "allIndexPk",
+            "taskIndexPk",
+            "taskIndexSk",
+        )
+    ]
+
+    def index(name, pk, sk, projection="KEYS_ONLY"):
+        return {
+            "IndexName": name,
+            "KeySchema": [
+                {"AttributeName": pk, "KeyType": "HASH"},
+                {"AttributeName": sk, "KeyType": "RANGE"},
+            ],
+            "Projection": {"ProjectionType": projection},
+        }
+
+    return resource.create_table(
+        TableName="cases",
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": n, "AttributeType": t} for n, t in attrs
+        ],
+        BillingMode="PAY_PER_REQUEST",
+        GlobalSecondaryIndexes=[
+            index("WorkflowCases", "wfIndexPk", "wfIndexSk"),
+            index("AllCases", "allIndexPk", "wfIndexSk"),
+            index("Tasks", "taskIndexPk", "taskIndexSk", "ALL"),
+        ],
+    )
+
+
+def _plain_table(resource, name):
+    return resource.create_table(
+        TableName=name,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+class StubCallbacks:
+    """``SendTaskSuccess``, in memory."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.fail_with: Optional[str] = None
+
+    def send_task_success(self, *, taskToken: str, output: str) -> dict:
+        if self.fail_with:
+            raise ClientError(
+                {"Error": {"Code": self.fail_with, "Message": "x"}}, "SendTaskSuccess"
+            )
+        self.sent.append({"taskToken": taskToken, "output": json.loads(output)})
+        return {}
+
+
+@pytest.fixture
+def world(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        resource = boto3.resource("dynamodb")
+        cases = CaseStore(_cases_table(resource))
+        definitions = DefinitionStore(_plain_table(resource, "workflows"))
+        draft = definitions.put_draft("workflow", task_definition(), author=WHO)
+        assert draft["problems"] == []
+        definitions.approve(
+            "workflow",
+            "review",
+            1,
+            approver=WHO,
+            expected_updated_at=draft["updatedAt"],
+        )
+        runner = StepRunner(cases, definitions)
+        callbacks = StubCallbacks()
+        api = wf.Api(
+            cases=cases,
+            definitions=definitions,
+            tasks=TaskStore(cases.table),
+            task_callbacks=callbacks,
+        )
+        yield runner, api, callbacks
+
+
+ITEMS = [{"description": "Dental", "amount": "640.00", "status": "unmapped"}]
+
+
+def _start(runner, test=False):
+    case, _ = runner.cases.start_case(
+        workflow={"id": "review", "revision": 1},
+        rule_set=None,
+        inputs={"items": ITEMS},
+        identifiers={},
+        started_by=WHO,
+        test=test,
+    )
+    return case["caseId"]
+
+
+def _create(runner, case_id, token="tok-1", args=None):
+    return runner.run(
+        {
+            "caseId": case_id,
+            "stepId": "ask",
+            "kind": "human_task",
+            "step": {"type": "human_task", "taskType": "approval"},
+            "args": args
+            if args is not None
+            else [
+                {"type": "reason", "text": "Check the line items"},
+                {"type": "line_items", "items": copy.deepcopy(ITEMS)},
+                {
+                    "type": "draft",
+                    "name": "letter",
+                    "label": "Letter",
+                    "text": "Dear clinic",
+                    "editable": True,
+                },
+                {"type": "prior_cases", "items": []},
+            ],
+            "context": fold(runner.cases.events(case_id)),
+            "taskToken": token,
+        }
+    )
+
+
+def _types(runner, case_id):
+    return [e["type"] for e in runner.cases.events(case_id)]
+
+
+# --- the step that creates a task ------------------------------------------------------
+
+
+def test_the_step_creates_a_task_and_the_case_waits(world):
+    runner, api, _ = world
+    case_id = _start(runner)
+    result = _create(runner, case_id)
+    assert result["status"] == "waiting"
+    tid = result["output"]["taskId"]
+    task = api.call(REVIEWER, "getTask", {"taskId": tid})
+    assert task["status"] == "open"
+    assert task["queue"] == "adjusters"
+    assert task["title"] == "Adjuster review"  # the step's title, else the type's
+    assert [p["type"] for p in task["content"]] == ["reason", "line_items", "draft"]
+    assert task["content"][1]["data"]["items"] == ITEMS
+    assert task["questionnaire"]["id"] == "review.approval"
+    assert task["questionnaire"]["version"] == 1
+    assert task["dueAt"] < task["expiresAt"]
+    assert "token" not in json.dumps(task).lower()
+    assert _types(runner, case_id)[-2:] == ["step_started", "task_created"]
+    created = runner.cases.events(case_id)[-1]["output"]
+    assert created["droppedParts"] == ["prior_cases"]
+    case = runner.cases.get_case(case_id)
+    assert case["status"] == "waiting" and case["waitingOn"]["kind"] == "human_task"
+    pending = api.call(ADMIN, "getCase", {"caseId": case_id})["pendingSteps"]
+    assert [(p["stepId"], p["taskId"]) for p in pending] == [("ask", tid)]
+
+
+def test_a_retried_invoke_takes_over_the_token_and_creates_nothing(world):
+    runner, api, _ = world
+    case_id = _start(runner)
+    first = _create(runner, case_id, token="tok-1")
+    again = _create(runner, case_id, token="tok-2")
+    assert again["output"]["taskId"] == first["output"]["taskId"]
+    assert _types(runner, case_id).count("task_created") == 1
+    _, step_id, seq = parse_task_id(first["output"]["taskId"])
+    assert api.tasks.token(case_id, step_id, seq) == "tok-2"
+
+
+@pytest.mark.parametrize(
+    ("token", "args", "needle"),
+    [
+        ("", None, "task token"),
+        ("t", [{"type": "reason", "text": "x" * (210 * 1024)}], "bytes"),
+        ("t", "not parts", "list or an object"),
+    ],
+)
+def test_a_task_that_cannot_be_created_fails_the_invoke(world, token, args, needle):
+    runner, _, _ = world
+    case_id = _start(runner)
+    with pytest.raises(TaskRefused, match=needle):
+        _create(runner, case_id, token=token, args=args)
+
+
+def test_the_timeout_expires_the_task_and_refers(world):
+    runner, api, _ = world
+    case_id = _start(runner)
+    tid = _create(runner, case_id)["output"]["taskId"]
+    result = runner.run(
+        {
+            "caseId": case_id,
+            "stepId": "ask",
+            "kind": "task_timeout",
+            "step": {"type": "human_task"},
+            "args": {"error": {"Error": "States.Timeout"}},
+            "context": fold(runner.cases.events(case_id)),
+        }
+    )
+    assert result["status"] == "refer" and "within its time" in result["reason"]
+    assert _types(runner, case_id)[-1] == "task_expired"
+    assert api.call(ADMIN, "getTask", {"taskId": tid})["status"] == "expired"
+    assert runner.cases.get_case(case_id)["status"] == "running"
+    with pytest.raises(wf.Conflict, match="expired"):
+        api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+
+
+def test_a_failed_task_state_expires_the_task(world):
+    runner, api, _ = world
+    case_id = _start(runner)
+    tid = _create(runner, case_id)["output"]["taskId"]
+    runner.run(
+        {
+            "caseId": case_id,
+            "stepId": "ask",
+            "kind": "error",
+            "step": {"type": "human_task"},
+            "args": {"error": {"Error": "Lambda.Unknown", "Cause": "{}"}},
+            "context": fold(runner.cases.events(case_id)),
+        }
+    )
+    assert api.call(ADMIN, "getTask", {"taskId": tid})["status"] == "expired"
+
+
+def test_an_ended_execution_expires_its_tasks(world):
+    runner, api, _ = world
+    case_id = _start(runner)
+    tid = _create(runner, case_id)["output"]["taskId"]
+    assert runner.execution_ended({"name": case_id, "status": "ABORTED"}) == case_id
+    assert api.call(ADMIN, "getTask", {"taskId": tid})["status"] == "expired"
+
+
+# --- the operations ------------------------------------------------------------------
+
+
+def _task(world, test=False):
+    runner, _, _ = world
+    case_id = _start(runner, test=test)
+    return case_id, _create(runner, case_id)["output"]["taskId"]
+
+
+def test_claim_answer_and_resume(world):
+    runner, api, callbacks = world
+    case_id, tid = _task(world)
+    listed = api.call(REVIEWER, "listTasks", {})["items"]
+    assert [t["taskId"] for t in listed] == [tid]
+    claimed = api.call(REVIEWER, "claimTask", {"taskId": tid})
+    assert (claimed["status"], claimed["claimedBy"]) == ("claimed", "r@example.com")
+    assert api.call(REVIEWER, "claimTask", {"taskId": tid})["status"] == "claimed"
+    mine = api.call(REVIEWER, "listTasks", {"mine": True})["items"]
+    assert [t["taskId"] for t in mine] == [tid]
+    assert api.call(REVIEWER_2, "listTasks", {"mine": True})["items"] == []
+    answered = api.call(
+        REVIEWER,
+        "answerTask",
+        {
+            "taskId": tid,
+            "answers": {"approve": True, "a_note": "fine"},
+            "drafts": {"letter": "Dear clinic, thanks"},
+            "channel": "web_ui",
+        },
+    )
+    assert answered["status"] == "answered"
+    result = answered["result"]
+    assert result["questionnaire"] == {"id": "review.approval", "version": 1}
+    assert result["submitted_by"] == {
+        "user": "r@example.com",
+        "kind": "person",
+        "via": "web_ui",
+    }
+    assert result["answers"] == {"approve": True, "why": None, "a_note": "fine"}
+    (sent,) = callbacks.sent
+    assert sent["taskToken"] == "tok-1"
+    output = sent["output"]["output"]
+    assert sent["output"]["status"] == "ok"
+    assert output["answers"] == result["answers"]
+    assert output["answeredBy"] == {
+        "kind": "user",
+        "id": "sub-rev",
+        "email": "r@example.com",
+    }
+    assert output["questionnaireVersion"] == 1
+    assert output["drafts"] == {"letter": "Dear clinic, thanks"}
+    # Replay holds the answer where the execution's Assign puts it.
+    assert fold(runner.cases.events(case_id))["answers"]["ask"] == output["answers"]
+    assert _types(runner, case_id)[-1] == "task_answered"
+    assert runner.cases.get_case(case_id)["status"] == "running"
+    assert api.call(REVIEWER, "listTasks", {})["items"] == []
+    done = api.call(REVIEWER, "listTasks", {"status": "answered"})["items"]
+    assert [t["taskId"] for t in done] == [tid]
+    with pytest.raises(wf.Conflict, match="answered"):
+        api.call(REVIEWER, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    for item in api.tasks.case_tasks(case_id):
+        assert "tok-1" not in json.dumps(item)
+
+
+@pytest.mark.parametrize(
+    ("answers", "needle"),
+    [
+        ({}, "approve \\(required\\)"),
+        ({"approve": False}, "why \\(required\\)"),
+        ({"approve": True, "why": "no"}, "hidden"),
+        ({"approve": "yes"}, "not yes or no"),
+        ({"approve": True, "extra": 1}, "not a question"),
+    ],
+)
+def test_answers_are_checked_by_the_host_validator(world, answers, needle):
+    _, api, callbacks = world
+    _, tid = _task(world)
+    api.call(REVIEWER, "claimTask", {"taskId": tid})
+    with pytest.raises(wf.BadRequest, match=needle):
+        api.call(REVIEWER, "answerTask", {"taskId": tid, "answers": answers})
+    assert callbacks.sent == []
+    assert api.call(REVIEWER, "getTask", {"taskId": tid})["status"] == "claimed"
+
+
+def test_who_may_work_a_task(world):
+    _, api, _ = world
+    _, tid = _task(world)
+    answer = {"taskId": tid, "answers": {"approve": True}}
+    # A Reviewer claims before answering; an Admin need not.
+    with pytest.raises(wf.Conflict, match="claim the task"):
+        api.call(REVIEWER, "answerTask", answer)
+    # Authors read tasks but do not work them; Viewers and services do neither.
+    assert api.call(AUTHOR, "getTask", {"taskId": tid})["taskId"] == tid
+    for who, op in ((AUTHOR, "claimTask"), (VIEWER, "getTask"), (SERVICE, "listTasks")):
+        with pytest.raises(wf.Unauthorized):
+            api.call(who, op, {"taskId": tid})
+    with pytest.raises(wf.Unauthorized, match="PERSON_REQUIRED"):
+        api.call(NO_EMAIL, "answerTask", answer)
+    api.call(REVIEWER, "claimTask", {"taskId": tid})
+    with pytest.raises(wf.Conflict, match="another person"):
+        api.call(REVIEWER_2, "claimTask", {"taskId": tid})
+    with pytest.raises(wf.Unauthorized, match="holding"):
+        api.call(REVIEWER_2, "releaseTask", {"taskId": tid})
+    with pytest.raises(wf.Conflict, match="another person holds"):
+        api.call(ADMIN, "answerTask", answer)
+    # An Admin takes it over, then answers.
+    assert api.call(ADMIN, "claimTask", {"taskId": tid})["claimedBy"] == "a@example.com"
+    assert api.call(ADMIN, "answerTask", answer)["status"] == "answered"
+
+
+def test_an_admin_answers_an_open_task_and_a_holder_releases(world):
+    _, api, _ = world
+    _, tid = _task(world)
+    api.call(REVIEWER, "claimTask", {"taskId": tid})
+    assert api.call(REVIEWER, "releaseTask", {"taskId": tid})["status"] == "open"
+    with pytest.raises(wf.Conflict, match="not claimed"):
+        api.call(REVIEWER, "releaseTask", {"taskId": tid})
+    answer = {"taskId": tid, "answers": {"approve": False, "why": "no cover"}}
+    assert api.call(ADMIN, "answerTask", answer)["status"] == "answered"
+
+
+def test_an_unknown_or_malformed_task_is_not_found(world):
+    _, api, _ = world
+    case_id, tid = _task(world)
+    for value in ("tk-nope", task_id(case_id, "ask", 999), task_id("c-x", "ask", 1)):
+        with pytest.raises(wf.NotFound):
+            api.call(ADMIN, "getTask", {"taskId": value})
+
+
+def test_drafts_name_editable_draft_parts_only(world):
+    _, api, _ = world
+    _, tid = _task(world)
+    for drafts, needle in (
+        ({"nope": "x"}, "no editable draft"),
+        ({"letter": 3}, "text"),
+    ):
+        with pytest.raises(wf.BadRequest, match=needle):
+            api.call(
+                ADMIN,
+                "answerTask",
+                {"taskId": tid, "answers": {"approve": True}, "drafts": drafts},
+            )
+
+
+def test_an_answer_the_execution_no_longer_waits_for_expires_the_task(world):
+    runner, api, callbacks = world
+    case_id, tid = _task(world)
+    callbacks.fail_with = "TaskTimedOut"
+    with pytest.raises(wf.Conflict, match="expired"):
+        api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    task = api.call(ADMIN, "getTask", {"taskId": tid})
+    assert task["status"] == "expired" and "result" not in task
+    assert "task_answered" not in _types(runner, case_id)
+    assert "ask" not in fold(runner.cases.events(case_id))["answers"]
+
+
+def test_a_transient_callback_failure_leaves_the_task_answerable(world):
+    runner, api, callbacks = world
+    case_id, tid = _task(world)
+    api.call(REVIEWER, "claimTask", {"taskId": tid})
+    callbacks.fail_with = "ThrottlingException"
+    with pytest.raises(ClientError):
+        api.call(REVIEWER, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    assert api.call(REVIEWER, "getTask", {"taskId": tid})["status"] == "claimed"
+    assert runner.cases.get_case(case_id)["status"] == "waiting"
+    callbacks.fail_with = None
+    answer = {"taskId": tid, "answers": {"approve": True}}
+    assert api.call(REVIEWER, "answerTask", answer)["status"] == "answered"
+
+
+def test_a_task_past_its_time_reads_as_expired(world):
+    _, api, _ = world
+    _, tid = _task(world)
+    case_id, step_id, _ = parse_task_id(tid)
+    api.tasks.table.update_item(
+        Key={"PK": f"CASE#{case_id}", "SK": f"TASK#{step_id}"},
+        UpdateExpression="SET timeoutAt = :t",
+        ExpressionAttributeValues={":t": "2000-01-01T00:00:00.000Z"},
+    )
+    assert api.call(REVIEWER, "listTasks", {})["items"][0]["status"] == "expired"
+    assert api.call(REVIEWER, "getTask", {"taskId": tid})["status"] == "expired"
+    with pytest.raises(wf.Conflict, match="expired"):
+        api.call(REVIEWER, "claimTask", {"taskId": tid})
+
+
+def test_list_filters_and_pages(world):
+    runner, api, _ = world
+    ids = [_task(world)[1] for _ in range(3)]
+    other_case = _start(runner)
+    _create(runner, other_case)
+    first = api.call(REVIEWER, "listTasks", {"limit": 2})
+    assert len(first["items"]) == 2 and first["nextToken"]
+    rest = api.call(
+        REVIEWER, "listTasks", {"limit": 2, "nextToken": first["nextToken"]}
+    )
+    seen = [t["taskId"] for t in first["items"] + rest["items"]]
+    assert len(seen) == 4 and set(ids) <= set(seen)
+    with pytest.raises(wf.BadRequest, match="another caller"):
+        api.call(REVIEWER_2, "listTasks", {"nextToken": first["nextToken"]})
+    assert api.call(REVIEWER, "listTasks", {"queue": "elsewhere"})["items"] == []
+    assert len(api.call(REVIEWER, "listTasks", {"queue": "adjusters"})["items"]) == 4
+    with pytest.raises(wf.BadRequest, match="status"):
+        api.call(REVIEWER, "listTasks", {"status": "done"})
+    with pytest.raises(wf.BadRequest, match="mine"):
+        api.call(REVIEWER, "listTasks", {"mine": "yes"})
+
+
+def test_a_stack_without_tasks_says_so(world):
+    runner, api, _ = world
+    bare = wf.Api(cases=api.cases, definitions=api.definitions)
+    with pytest.raises(wf.UnknownOperation):
+        bare.call(REVIEWER, "listTasks", {})

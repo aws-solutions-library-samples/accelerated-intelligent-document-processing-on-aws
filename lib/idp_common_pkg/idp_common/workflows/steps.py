@@ -46,6 +46,14 @@ from .policies import (
     PolicyStore,
     period_start,
 )
+from .tasks import (
+    LIVE_STATUSES,
+    TaskConflict,
+    TaskError,
+    TaskStore,
+    content_parts,
+    waiting_on_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +66,12 @@ _MISSING = object()
 class VerdictRefused(Exception):
     """A verdict step could not write its verdict as given. Raised, not returned: a
     verdict task goes straight to the end, so the state machine's Catch must see it."""
+
+
+class TaskRefused(Exception):
+    """A human task could not be created. Raised, not returned: a ``.waitForTaskToken``
+    state ignores what the function returns, so only a failed invoke reaches its Catch
+    (the error is recorded and the case refers)."""
 
 
 class StepRefusal(Exception):
@@ -229,6 +243,8 @@ class StepRunner:
         case = self.cases.get_case(case_id)
         events = self.cases.events(case_id)
         terminal = kind in ("refer", "info_not_found", "error")
+        #: The task token of a ``.waitForTaskToken`` state (a human task).
+        self._task_token = str(event.get("taskToken") or "")
         try:
             self._record_exports(
                 case_id, step_id, events, context, event.get("exportKeys")
@@ -242,7 +258,7 @@ class StepRunner:
                 kind,
                 exc_info=True,
             )
-        if kind not in ("error", "refer", "info_not_found"):
+        if kind not in ("error", "refer", "info_not_found", "task_timeout"):
             self.cases.append_event(
                 case_id,
                 "step_started",
@@ -735,6 +751,120 @@ class StepRunner:
             },
         )
 
+    # --- human tasks -------------------------------------------------------------
+
+    def _tasks(self) -> TaskStore:
+        return TaskStore(self.cases.table)
+
+    def _human_task(self, case, step_id, step, args) -> dict[str, Any]:
+        """Create the step's task and return; the execution waits for its token."""
+        from ..review_queues.questionnaire import Questionnaire
+        from .models import HumanTaskStep, WorkflowDefinition, _walk
+
+        case_id = case["caseId"]
+        token = self._task_token
+        if not token:
+            raise TaskRefused(f"{step_id} was invoked without a task token")
+        tasks = self._tasks()
+        live = tasks.live_task(case_id, step_id)
+        if live is not None:
+            # A retried invoke of the same state: its token is the live one now.
+            tasks.put_token(case_id, step_id, int(live["seq"]), token)
+            return {"status": "waiting", "output": {"taskId": live["taskId"]}}
+        workflow = case["workflow"]
+        rev = self._revision("workflow", workflow["id"], int(workflow["revision"]))
+        definition = WorkflowDefinition.model_validate(rev["definition"])
+        model = next(
+            (s for s in _walk(definition.steps) if s.id == step_id),
+            None,
+        )
+        if not isinstance(model, HumanTaskStep):
+            raise TaskRefused(f"{step_id} is not a human_task step of the revision")
+        task_type = definition.task_types.get(model.task_type)
+        if task_type is None:
+            raise TaskRefused(f"the revision has no task type {model.task_type!r}")
+        try:
+            parts, dropped = content_parts(
+                storable(args) if args is not None else None, list(task_type.content)
+            )
+        except TaskError as error:
+            raise TaskRefused(str(error)) from error
+        queue = model.queue or task_type.queue or f"wf-{workflow['id']}"
+        title = model.title or task_type.title
+        questionnaire = Questionnaire(
+            id=f"{workflow['id']}.{model.task_type}",
+            version=int(workflow["revision"]),
+            questions=list(task_type.questionnaire.questions),
+        ).model_dump(mode="json")
+        created = self.cases.append_event(
+            case_id,
+            "task_created",
+            actor=SYSTEM,
+            step_id=step_id,
+            title=title,
+            output={
+                "taskType": model.task_type,
+                "queue": queue,
+                "questionnaire": {
+                    "id": questionnaire["id"],
+                    "version": questionnaire["version"],
+                },
+                "contentTypes": [part["type"] for part in parts],
+                "droppedParts": dropped,
+            },
+        )
+        try:
+            task = tasks.create(
+                case_id=case_id,
+                step_id=step_id,
+                seq=int(created["seq"]),
+                workflow=workflow,
+                task_type=model.task_type,
+                title=title,
+                queue=queue,
+                content=parts,
+                questionnaire=questionnaire,
+                timeout_seconds=model.timeout_seconds,
+                sla_seconds=task_type.sla_seconds,
+                token=token,
+                test=bool(case.get("test")),
+            )
+        except TaskConflict:
+            # A concurrent attempt created it first: hand it this attempt's token.
+            live = tasks.live_task(case_id, step_id)
+            if live is None:
+                raise
+            tasks.put_token(case_id, step_id, int(live["seq"]), token)
+            return {"status": "waiting", "output": {"taskId": live["taskId"]}}
+        self.cases.set_status(case_id, "waiting", waitingOn=waiting_on_task(task))
+        return {"status": "waiting", "output": {"taskId": task["taskId"]}}
+
+    def _expire_task(self, case_id: str, step_id: str, title: str, reason: str) -> None:
+        expired = self._tasks().expire(case_id, step_id, reason=reason)
+        if expired is None:
+            return
+        self.cases.append_event(
+            case_id,
+            "task_expired",
+            actor=SYSTEM,
+            step_id=step_id,
+            title=title or expired.get("title") or "",
+            output={"taskId": expired["taskId"], "reason": reason},
+        )
+        self.cases.set_status(case_id, "running", waitingOn=None)
+
+    def _task_timeout(self, case, step_id, step, args) -> dict[str, Any]:
+        """The step's ``timeoutSeconds`` passed with no answer."""
+        title = str(step.get("title") or "")
+        self._expire_task(
+            case["caseId"], step_id, title, "the step's timeoutSeconds passed"
+        )
+        return {
+            "status": "refer",
+            "output": {},
+            "reason": f"no answer to {title or step_id} within its time",
+        }
+
     def _error(self, case, step_id, step, args) -> dict[str, Any]:
         error = (args or {}).get("error") if isinstance(args, Mapping) else None
         error = error if isinstance(error, Mapping) else {}
@@ -757,6 +887,8 @@ class StepRunner:
                 "stepType": step.get("type", ""),
             },
         )
+        if step.get("type") == "human_task":
+            self._expire_task(case["caseId"], step_id, "", f"the step failed ({code})")
         return {
             "status": "refer",
             "output": {},
@@ -777,6 +909,11 @@ class StepRunner:
             return None
         if case["status"] in ("closed", "failed"):
             return None
+        for task in self._tasks().case_tasks(case_id):
+            if task["status"] in LIVE_STATUSES:
+                self._tasks().expire(
+                    case_id, task["stepId"], reason=f"the execution {status.lower()}"
+                )
         self.cases.append_event(
             case_id,
             "error",
@@ -820,6 +957,8 @@ _KINDS = {
     "refer": StepRunner._refer,
     "info_not_found": StepRunner._info_not_found,
     "error": StepRunner._error,
+    "human_task": StepRunner._human_task,
+    "task_timeout": StepRunner._task_timeout,
 }
 #: ``run_profile`` waits for a task token (``documents``); registered apart from the
 #: kinds above, which answer in the invoke.

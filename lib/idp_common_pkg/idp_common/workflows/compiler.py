@@ -45,6 +45,7 @@ from .models import (
     AccumulateStep,
     DecisionStep,
     ForkStep,
+    HumanTaskStep,
     LookupStep,
     RunProfileStep,
     SwitchStep,
@@ -504,6 +505,88 @@ class _Compiler:
             },
         )
 
+    def _human_task(self, scope: _Scope, step: HumanTaskStep, next_: str) -> None:
+        """A ``.waitForTaskToken`` Lambda task: the step function creates the task and
+        returns; ``answerTask`` resumes the execution with ``SendTaskSuccess``, whose
+        output is ``{status: ok, output: {answers, answeredBy, answeredAt,
+        questionnaireVersion, drafts}}``. ``States.Timeout`` goes to a task that marks
+        the task expired, then to ``onTimeout`` or the refer."""
+        c = scope.ctx
+        result = "$states.result.output"
+        ok_parts = self._merge_export(scope, step)
+        ok_parts.append(
+            "{'answers': $merge(["
+            + f"{c}.answers, "
+            + "{"
+            + f"{_literal(step.id)}: {result}.answers"
+            + "}])}"
+        )
+        ok = f"$merge([{', '.join([c, *ok_parts])}])"
+        args: Union[str, dict[str, Any]] = (
+            _jsonata(_guarded(f"({rewrite(step.context, scope.var)})"))
+            if step.context
+            else {}
+        )
+        route = f"{step.id}.route"
+        timeout = f"{step.id}.timeout"
+        state = self._task(
+            scope,
+            step_id=step.id,
+            kind="human_task",
+            step=_strip_expressions(
+                step.model_dump(
+                    by_alias=True, exclude_none=True, exclude_defaults=True, mode="json"
+                )
+            ),
+            args=args,
+            comment=step.title or step.id,
+            next_=route,
+            catch_next=self._error_recorder(scope, step),
+            assign=f"$states.result.status = 'ok' ? {ok} : {c}",
+        )
+        payload = state.pop("Arguments")
+        payload["taskToken"] = _jsonata("$states.context.Task.Token")
+        partition = self.arn.split(":")[1] if self.arn.startswith("arn:") else "aws"
+        state["Resource"] = f"arn:{partition}:states:::lambda:invoke.waitForTaskToken"
+        state["Arguments"] = {"FunctionName": self.arn, "Payload": payload}
+        state["TimeoutSeconds"] = step.timeout_seconds
+        state["Catch"].insert(
+            0,
+            {
+                "ErrorEquals": ["States.Timeout"],
+                "Next": timeout,
+                "Output": _jsonata("{'error': $states.errorOutput}"),
+            },
+        )
+        scope.states[step.id] = state
+        fallback = (
+            self._builtin(REFER)
+            if scope.top
+            else self._branch_fail(scope, BRANCH_REFER)
+        )
+        scope.states[timeout] = self._task(
+            scope,
+            step_id=step.id,
+            kind="task_timeout",
+            step={"type": step.type},
+            args={"error": _jsonata(_guarded("$states.input.error"))},
+            comment=f"No answer to {step.id} in time: the task expires",
+            next_=step.on_timeout or self._refer(scope, step, explicit=False),
+            catch_next=fallback,
+            catch_output=_jsonata(
+                "{'reason': 'the expired task could not be recorded: ' & "
+                "$states.errorOutput.Error}"
+            ),
+        )
+        scope.states[route] = {
+            "Type": "Choice",
+            "Comment": f"Route on the outcome of {step.id}",
+            "Choices": [
+                {"Condition": _jsonata("$states.input.status = 'ok'"), "Next": next_}
+            ],
+            "Default": self._refer(scope, step),
+        }
+
     def _verdict(self, scope: _Scope, step: VerdictStep) -> None:
         args: dict[str, Any] = {}
         for name in ("amount", "reasons"):
@@ -692,6 +775,8 @@ class _Compiler:
                 self._switch(scope, step)
             elif isinstance(step, ForkStep):
                 self._fork(scope, step, next_)
+            elif isinstance(step, HumanTaskStep):
+                self._human_task(scope, step, next_)
             else:
                 self._lambda_step(scope, step, next_)
 
@@ -771,7 +856,7 @@ def _join_document_writes(c: str, results: list[str], written: list[bool]) -> st
     )
 
 
-_SUFFIXES = ("", ".route", ".nomatch", ".export", ".error")
+_SUFFIXES = ("", ".route", ".nomatch", ".export", ".error", ".timeout")
 _LAST = (REFER, INFO_NOT_FOUND, CLOSED, UNRECORDED)
 
 

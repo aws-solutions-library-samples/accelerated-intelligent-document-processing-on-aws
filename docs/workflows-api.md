@@ -200,8 +200,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | S2 |
 | `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | S2b |
 | `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | S2b |
-| `listTasks`, `getTask` | Case-level review tasks | Admin, Author, Reviewer | none | Planned (M2) |
-| `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | Planned (M2) |
+| `listTasks`, `getTask` | Case-level human tasks | Admin, Author, Reviewer | none | M2a |
+| `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | M2a |
 | `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns`, `listCalibrationCases`, `updateCalibrationCase` | Calibration sets and runs against a revision | Admin, Author | `designer` | Planned (M3) |
 | `approveFeatureServiceRoles` | Approve an extension's pending service-role registration | Admin | none | S2c |
 | `putServicePrincipal`, `deleteServicePrincipal` | Register or remove a principal that is not an extension | Admin | none | S2c |
@@ -259,12 +259,15 @@ more. A run_profile step records `document_submitted` when it sends the document
 `document_result` (`{"key", "status", "class", "facts", "sections"}`) when the document
 has been processed; the step's result, `{"status", "class", "facts", "documentKey"}`, is
 described in [Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
+A case is likewise `waiting` while a human task of it waits for an answer, with
+`waitingOn` `{"kind": "human_task", "stepId", "since", "expiresAt"}`, and `running`
+again once the task is answered or expires.
 
 ### `getCase`
 
 Request `{"input": {"caseId": "c-01JF…"}}`. The response is a case with its `verdict` once
-the case has closed, plus `pendingSteps` (`[{"stepId", "kind", "since", "expiresAt"}]`)
-while it is waiting.
+the case has closed, plus `pendingSteps` (`[{"stepId", "kind", "since", "expiresAt",
+"dueAt", "taskId"}]`) while it is waiting.
 
 Each event carries a one-line `summary` for the case timeline. The summary of the
 `case_started` event names the claim and the policy when the case has the identifiers
@@ -394,9 +397,10 @@ revision stays approved, because running cases pin it.
 It answers `Conflict` when:
 
 * the revision is not a draft, or has problems;
-* the revision uses a step this release does not run (`human_task`, `wait_document`,
-  `collect_set`, `action`, `agent`, a `cases` lookup, or a decision with `forEach`).
-  There is no flag that approves such a revision. A `run_profile` step runs;
+* the revision uses a step this release does not run (`wait_document`,
+  `collect_set`, `action`, `agent`, a `cases` lookup, a decision with `forEach`, or a
+  `human_task` inside a fork branch). There is no flag that approves such a revision.
+  `run_profile` and `human_task` steps run;
 * the revision's `source` is `designer`. Such a revision needs a passing calibration run
   newer than the revision, and calibration is not available yet, so it cannot be
   approved in this release. A `manual` revision is not subject to this rule;
@@ -410,6 +414,84 @@ Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`, Admin only. 
 an approved revision `retired` and returns it. If the revision was live, the workflow or
 rule set has no live revision afterwards. `startCase` refuses a retired revision; cases
 already running on it continue. A revision that is not approved answers `Conflict`.
+
+### Human tasks
+
+A `human_task` step creates a task for its case and waits (see
+[Human tasks](workflows-design.md#human-tasks) for task types, content parts and the
+answer flow). Only signed-in people call these operations: no service role admits them.
+A task is:
+
+```json
+{"taskId": "tk-…", "caseId": "c-01JF…", "stepId": "adjuster-review",
+ "workflow": {"id": "pet-reimbursement", "revision": 3},
+ "taskType": "adjuster-line-item", "title": "Adjuster decides the unmapped line item",
+ "queue": "adjusters", "status": "open",
+ "createdAt": "2026-12-05T10:00:00.000Z", "dueAt": "2026-12-07T10:00:00.000Z",
+ "expiresAt": "2026-12-19T10:00:00.000Z", "overdue": false,
+ "claimedBy": null, "claimedAt": null, "test": false,
+ "content": [{"type": "reason", "data": {"text": "A line item is not mapped…"}},
+             {"type": "line_items", "data": {"items": [{"description": "Extraction",
+               "amount": "640.00", "status": "unmapped"}]}}],
+ "questionnaire": {"id": "pet-reimbursement.adjuster-line-item", "version": 3,
+                   "questions": [{"key": "approve_line_item", "type": "yes_no", "…": "…"}]}}
+```
+
+`status` is `open`, `claimed`, `answered` or `expired`. `claimedBy` is the holder's email
+address. An answered task adds `answeredAt` and `result`; an expired one `expiredAt` and
+`expiryReason`. `dueAt` is null when the task type has no `sla_seconds`, and `overdue` is
+true for a live task past it. The task token is never part of a response.
+
+| Operation | Request `input` | Response |
+|---|---|---|
+| `listTasks` | `{"status"?, "queue"?, "mine"?, "limit"?, "nextToken"?}` | `{"items": [task, …], "nextToken"}`. Without `status`, the open and claimed tasks; newest first within each status. `mine: true` keeps the tasks the caller holds. `limit` is 1 to 100, default 50 |
+| `getTask` | `{"taskId"}` | The task |
+| `claimTask` | `{"taskId"}` | The task, `claimed` by the caller. Claiming a task you hold returns it unchanged. `Conflict` when someone else holds it (an Admin takes it over instead), or when it is answered or expired |
+| `releaseTask` | `{"taskId"}` | The task, `open`. Only the holder or an Admin releases it (`Unauthorized` otherwise); `Conflict` when it is not claimed |
+| `answerTask` | `{"taskId", "answers", "drafts"?, "channel"?}` | The task, `answered`, with its `result` |
+
+**Answering.** `answers` is an object keyed by question key, checked against the task's
+questionnaire version by the review queues' own rules: every required visible question
+answered, each value of its question's type, choice keys that exist, numbers in range,
+text within its length, hidden questions `null`, and no unknown keys. A refusal is
+`BadRequest` naming the questions, never the values. `drafts` maps the `name` of a
+`draft` content part whose `editable` is true to its edited text (at most 20,000
+characters). `channel` is `web_ui` or `api` (the default) and is self-reported.
+
+The caller must hold the task's claim, except an Admin, who may answer an open task
+without claiming it; to answer a task someone else holds, an Admin claims it first. A
+caller with no email claim is refused with `Unauthorized` (`PERSON_REQUIRED`). A task
+that has expired, or whose execution no longer waits for it, answers `Conflict`.
+
+The result is the review queues' result shape, with the task id as its `cycle_id`:
+
+```json
+{"queue": "adjusters", "cycle_id": "tk-…",
+ "content": [{"type": "reason", "data": {"text": "…"}}],
+ "questionnaire": {"id": "pet-reimbursement.adjuster-line-item", "version": 3},
+ "outcome": "complete",
+ "submitted_by": {"user": "adjuster@example.com", "kind": "person", "via": "web_ui"},
+ "submitted_at": "2026-12-05T11:20:00.000Z",
+ "answers": {"approve_line_item": true, "next_action": null, "notes": "Covered"},
+ "labels": {}}
+```
+
+The workflow receives `{"answers", "answeredBy": {"kind": "user", "id", "email"},
+"answeredAt", "questionnaireVersion", "drafts"}` as the step's `$output`, and the answers
+as `$context.answers.<stepId>`. The case records `task_created`, `task_answered` and
+`task_expired` events.
+
+**Where this differs from what the insurance claims extension expects.** That
+extension's API notes sketch the same operations. Four differences are deliberate:
+
+* a content part is `{"type", "data"}`, with the part's fields under `data`, rather than
+  the fields beside `type`. A definition's `context` may still write them beside `type`;
+  the task stores them under `data`;
+* the questionnaire is in the host review queues' format: snake_case `show_when` with
+  `operator` and `values` (a list), rather than `showWhen` with `op` and `value`;
+* a queue is a review queue id, lowercase (`adjusters`, not `Adjusters`);
+* `claimTask` and `answerTask` return the task, and `answerTask` also takes `channel`;
+  `listTasks` also takes `limit` and `nextToken`, and returns `nextToken`.
 
 ## Errors
 

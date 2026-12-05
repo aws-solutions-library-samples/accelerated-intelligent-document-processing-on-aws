@@ -500,6 +500,10 @@ Resources:
           AttributeType: S
         - AttributeName: allIndexPk
           AttributeType: S
+        - AttributeName: taskIndexPk
+          AttributeType: S
+        - AttributeName: taskIndexSk
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -526,6 +530,17 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: KEYS_ONLY
+        # Human tasks by status (taskIndexPk is TASKS#<status>), newest first, for
+        # listTasks. Only task items carry these keys; the task token is a separate
+        # item with no index keys, so the index never holds one.
+        - IndexName: Tasks
+          KeySchema:
+            - AttributeName: taskIndexPk
+              KeyType: HASH
+            - AttributeName: taskIndexSk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
@@ -1107,6 +1122,30 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: !Sub "events.${AWS::URLSuffix}"
       SourceArn: !GetAtt DocumentSweepRule.Arn
+  # Case-level human tasks (docs/workflows-design.md, "Human tasks"). The step
+  # function writes tasks to the case table with the grants it already has; the
+  # Workflow API function lists them through the Tasks index and resumes the
+  # waiting execution with SendTaskSuccess.
+  ###########################################################################
+  WorkflowTasksApiPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkflowTasks
+      Roles:
+        - !Ref WorkflowsApiFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:Query
+            Resource: !Sub "${CasesTable.Arn}/index/Tasks"
+          # Scoped to this stack's workflow state machines, as the document
+          # listener's grant is. A task token is authorized against the state
+          # machine whose execution issued it: the listener's identical grant
+          # resumed a live case.
+          - Effect: Allow
+            Action: states:SendTaskSuccess
+            Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
 
   ###########################################################################
   # The IAM route: a REST API that admits only SigV4-signed requests from

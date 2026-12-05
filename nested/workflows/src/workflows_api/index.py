@@ -78,6 +78,14 @@ if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
         tracing=os.environ.get("WORKFLOW_TRACING", "false") == "true",
     )
 
+# Case-level human tasks: stored in the case table; answerTask resumes the waiting
+# execution with SendTaskSuccess.
+if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
+    from idp_common.workflows.tasks import TaskStore
+
+    _API.tasks = TaskStore(_resource.Table(os.environ["CASES_TABLE"]))
+    _API.task_callbacks = boto3.client("stepfunctions")
+
 
 def _service_roles(role_key: str) -> frozenset[str]:
     """Service roles registered for an IAM role: approved extension registrations and
