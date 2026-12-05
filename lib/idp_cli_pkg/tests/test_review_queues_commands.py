@@ -16,7 +16,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
+from rich.console import Console
 
+from idp_cli import review_queues
 from idp_cli.cli import cli
 from idp_sdk import IDPValidationError
 from idp_sdk.models import ReviewQueueDefinition, ReviewQueuePage
@@ -45,8 +47,18 @@ def _queue(queue_id="claims", **fields) -> ReviewQueueDefinition:
 
 
 @pytest.fixture
-def run():
-    """Invoke ``review-queues`` with the SDK client replaced; returns (result, queues, class)."""
+def run(monkeypatch):
+    """Invoke ``review-queues`` with the SDK client replaced; returns (result, queues, class).
+
+    stderr is written by a Rich console, which wraps at its width (80 columns when
+    not attached to a terminal). A message that names a file path then wraps
+    wherever the path happens to end, so an assertion on a phrase after the path
+    would pass or fail on the length of pytest's temporary directory. A console too
+    wide to wrap makes what the tests read independent of that.
+    """
+    monkeypatch.setattr(
+        review_queues, "err_console", Console(stderr=True, width=10_000)
+    )
 
     def invoke(*arguments, queues=None, **kwargs):
         queues = queues if queues is not None else MagicMock()

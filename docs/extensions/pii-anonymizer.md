@@ -118,7 +118,10 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
    - `<base>__pii_target` — the *companion*, which processes the redacted copy.
 
    Both start as a copy of the base's configuration. If the base
-   cannot be read, the wizard shows the error and saves nothing.
+   cannot be read, the wizard shows the error and saves nothing. If the host
+   saves a profile but warns that part of its configuration will not take
+   effect (for example a routing rule that can never match), the wizard lists
+   those warnings under the created pair.
 4. Click **Activate** to make the initiating profile active.
 
 The preprocessing step is **generic** — a Lambda ARN plus key/value args — so the

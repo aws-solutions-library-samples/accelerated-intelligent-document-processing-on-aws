@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -425,6 +426,19 @@ class TestMergeWindowSegments:
         )
         assert merged == [earlier, later]
         assert merged[0] is earlier and merged[1] is later
+
+    def test_a_segment_with_no_pages_is_skipped_with_a_warning(self, caplog):
+        """The single-window sort reads each segment's first page, so an empty
+        segment would raise IndexError. The reply parser already drops one, so
+        this guards callers that build segments some other way."""
+        service = _service()
+        kept = Segment(page_ids=["1", "2"], doc_class="invoice", confidence=0.7)
+        with caplog.at_level(logging.WARNING):
+            merged = service._merge_window_segments(
+                [[Segment(page_ids=[], doc_class="receipt"), kept]], ["1", "2"]
+            )
+        assert merged == [kept] and merged[0] is kept
+        assert "cover no page" in caplog.text
 
     def test_the_earlier_window_wins_for_an_overlapping_page(self):
         """The overlap pages are window k's trailing pages and window k+1's
