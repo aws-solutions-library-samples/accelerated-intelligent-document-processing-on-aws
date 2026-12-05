@@ -86,8 +86,8 @@ beforeEach(() => {
     refresh: vi.fn(),
     byId: () => undefined,
   });
-  vi.mocked(useFeatureEntitlement).mockImplementation((id: string) => ({
-    entitlement: activeEntitlement(id),
+  vi.mocked(useFeatureEntitlement).mockImplementation((id: string | null | undefined) => ({
+    entitlement: activeEntitlement(id ?? ''),
     loading: false,
     error: null,
     refresh: vi.fn(),
