@@ -172,7 +172,7 @@ const messages = defineMessages<{
   optInAgentsHint: {
     id: 'agents.queryInput.optInAgentsHint',
     defaultMessage:
-      'Code Intelligence and External MCP agents do not answer in a query in which Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.',
+      'Code Intelligence and External MCP agents stop answering in a query once Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.',
     description:
       'Note under the list of agents on the agents page, shown while the selection holds the Analytics or Error Analyzer agent together with another agent. Code Intelligence and External MCP are kinds of agent; Analytics and Error Analyzer are agent names, left in English as in the chat.',
   },

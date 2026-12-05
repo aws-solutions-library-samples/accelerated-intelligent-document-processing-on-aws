@@ -29,8 +29,8 @@ import DocumentsAgentsLayout from '../DocumentsAgentsLayout';
 const CHAT_SESSION_AGENTS_PY = join(__dirname, '../../../../../../lib/idp_common_pkg/idp_common/chat_session_agents.py');
 
 const HINT_EN =
-  'Code Intelligence and External MCP agents do not answer in a query in which Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.';
-const HINT_FR = 'Les agents Code Intelligence et MCP externes ne répondent pas…';
+  'Code Intelligence and External MCP agents stop answering in a query once Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.';
+const HINT_FR = 'Les agents Code Intelligence et MCP externes cessent de répondre…';
 
 const agent = (agent_id: string, agent_name: string) => ({
   agent_id,
