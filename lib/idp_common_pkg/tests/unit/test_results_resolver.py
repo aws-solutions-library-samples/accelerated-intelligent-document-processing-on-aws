@@ -1242,9 +1242,9 @@ def test_get_test_runs_worst_case_fits_under_the_dispatcher():
 
 @pytest.mark.unit
 def test_the_key_query_does_not_issue_a_page_that_cannot_return_in_time():
-    """Past the old check, which only looked at the clock after a page came
-    back: a page issued just inside the reserve could take a whole call's worth
-    of time and push the hydrate past the dispatcher's 20 s."""
+    """A page is issued only if a whole call can still return before the
+    deadline: checking the clock only after a page came back would let one issued
+    just inside the reserve push the hydrate past the dispatcher's 20 s."""
     page = {
         "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
         "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
