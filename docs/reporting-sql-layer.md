@@ -53,10 +53,13 @@ subquery to collapse the fan-out.
 
 **`metering` holds Lambda compute rows as well as API cost.** Besides the
 Bedrock, Textract and BDA rows, the pipeline's processing Lambdas record their own
-invocation on the document they processed, as
+invocation on the document they processed, under the metering keys
 `<context>/lambda/requests` (unit `requests`) and `<context>/lambda/duration`
 (unit `gb_seconds`) — `OCR/lambda/duration`, `Extraction/lambda/requests` and
-so on — and those rows are priced from the `lambda/requests` and
+so on. A key is split at its first `/` when it is written, so in the tables
+`service_api` is `lambda/requests` or `lambda/duration`, the step is the separate
+`context` column of raw `metering`, and `metering_hourly` and `metering_daily` do
+not carry `context` at all. Those rows are priced from the `lambda/requests` and
 `lambda/duration` entries in `config_library/pricing.yaml`. The functions that
 do are the ones calling `idp_common.utils.lambda_metering.calculate_lambda_metering`
 (`git grep -l calculate_lambda_metering -- patterns/` lists them). Other
@@ -75,12 +78,13 @@ metering cost, leave the Lambda rows out of the metering side:
 SELECT SUM(sum_cost) AS api_cost
 FROM metering_hourly
 WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
-  AND service_api NOT LIKE '%/lambda/%'
+  AND service_api NOT LIKE 'lambda/%'
 ```
 
-The pattern matches `/lambda/` with both slashes, so it does not exclude
-LambdaHook OCR rows (`<context>/lambda_hook/<function>`), which are the cost of
-an external OCR provider rather than of the pipeline's own compute.
+The same predicate applies to raw `metering` and to `metering_daily`. It does not
+exclude LambdaHook OCR rows (`service_api` `lambda_hook/<function>`, whose seventh
+character is `_` rather than `/`), which are the cost of an external OCR provider
+rather than of the pipeline's own compute.
 
 **Columns on `metering_hourly` / `metering_daily`** (cost per service/unit):
 `hour_ts` (or `day`), `config_version`, `service_api`, `unit`,
