@@ -5,6 +5,11 @@
 below: two account-wide listings, the four calls that delete a leftover user pool,
 and the three user-pool reads. Other calls are not pinned here.
 
+Not every driver call runs as this role: the migration driver runs under a
+profile that assumes the run's TFDeployRole (``render_migration_aws_config`` in
+``codebuild_deployment.py``), so its API Gateway account hand-back is pinned on
+that role in ``test_weekly_terraform_migration.py``, not here.
+
 The weekly Terraform-upgrade run's preflight failed because the role's DynamoDB
 grant was scoped to ``table/idp-*``, which ``ListTables`` (no resource ARN)
 cannot use, and nothing granted ``cognito-idp:ListUserPools``. Deleting a
@@ -36,6 +41,15 @@ POOL_DELETE_ACTIONS = (
     "cognito-idp:DeleteUserPool",
 )
 
+#: The Terraform test drivers' reads of a pool: the upgrade driver's user and
+#: group snapshot (ListUsers, ListUsersInGroup) and the migration driver's
+#: feature-destroy check of the API resource servers (DescribeResourceServer).
+POOL_READ_ACTIONS = (
+    "cognito-idp:ListUsers",
+    "cognito-idp:ListUsersInGroup",
+    "cognito-idp:DescribeResourceServer",
+)
+
 
 def _grants(statement: dict, action: str) -> bool:
     service = action.split(":", 1)[0]
@@ -52,14 +66,6 @@ def _resource_text(resource) -> str:
 def _covers_any_pool(resource) -> bool:
     text = _resource_text(resource)
     return text == "*" or text.endswith(":userpool/*")
-
-
-#: The upgrade driver's user and group snapshot, on a pool ARN.
-POOL_READ_ACTIONS = (
-    "cognito-idp:ListUsers",
-    "cognito-idp:ListUsersInGroup",
-    "cognito-idp:DescribeResourceServer",
-)
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +92,7 @@ def test_the_sweep_can_delete_a_leftover_pool(statements, action):
 
 
 @pytest.mark.parametrize("action", POOL_READ_ACTIONS)
-def test_the_upgrade_snapshot_can_read_a_pools_users(statements, action):
+def test_the_drivers_can_read_a_pool(statements, action):
     assert any(
         _grants(s, action)
         and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))
