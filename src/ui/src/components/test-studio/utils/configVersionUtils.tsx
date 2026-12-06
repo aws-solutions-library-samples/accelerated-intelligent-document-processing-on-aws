@@ -26,11 +26,18 @@ export interface ConfigVersion {
 const revisionSuffix = (configRevision: number | null | undefined): string =>
   configRevision === null || configRevision === undefined ? '' : ` r${configRevision}`;
 
+/**
+ * A document's or a run's profile: a link to the profile's page, struck through when
+ * the profile is not in `versions`. `linked: false` gives the name as text, for a
+ * caller who does not open the Configuration page (`CONFIGURATION_ROLES`), so the
+ * link does not lead to the access notice.
+ */
 export const formatConfigVersionLink = (
   configVersion: string | null | undefined,
   versions: ConfigVersion[],
   _maxDescLength = 10,
   configRevision?: number | null,
+  linked = true,
 ): React.JSX.Element | string => {
   if (!configVersion) return 'N/A';
 
@@ -46,6 +53,8 @@ export const formatConfigVersionLink = (
       </span>
     );
   }
+
+  if (!linked) return `${configVersion}${suffix}`;
 
   return (
     <Link href={configurationProfileHref(configVersion)}>
