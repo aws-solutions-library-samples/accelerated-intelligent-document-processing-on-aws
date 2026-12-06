@@ -2572,7 +2572,8 @@ class ConfigurationManager:
         Operations:
         - resetToDefault=True: Copy default config into this version
         - saveAsDefault=True: Copy this version's config as new default, then reset version to default
-        - saveAsVersion=True: Save full config as a new version
+        - saveAsVersion=True: Save full config as a new version; ``copyOf`` names
+          the profile it copies, if any (see `_validate_routing_of_copy`)
         - Normal update: Apply deltas to current full config, save full result
 
         Args:
@@ -2648,6 +2649,11 @@ class ConfigurationManager:
             config_dict.pop("saveAsVersion", False)
             if isinstance(config_dict, dict)
             else False
+        )
+        # The profile a Save as copies, sent by the web UI's Create profile. It
+        # says only where to look; see `_validate_routing_of_copy`.
+        copy_of = (
+            config_dict.pop("copyOf", None) if isinstance(config_dict, dict) else None
         )
 
         # Remove legacy pricing field if present
@@ -2770,7 +2776,9 @@ class ConfigurationManager:
                 # Validate
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
-                self._validate_routing(full_config, config_dict, routing_queue_lookup)
+                self._validate_routing_of_copy(
+                    full_config, config_dict, routing_queue_lookup, copy_of, warnings
+                )
                 self._collect_routing_warnings(full_config, warnings)
                 if write_guard is not None:
                     write_guard(
@@ -2792,7 +2800,9 @@ class ConfigurationManager:
                 # No default available, try to save as-is
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
-                self._validate_routing(config, config_dict, routing_queue_lookup)
+                self._validate_routing_of_copy(
+                    config, config_dict, routing_queue_lookup, copy_of, warnings
+                )
                 self._collect_routing_warnings(config, warnings)
                 if write_guard is not None:
                     write_guard(self._get_full_config_for_version(version), config, version)
@@ -2931,7 +2941,9 @@ class ConfigurationManager:
         pinned to must always load. Reset-to-default and ``restore_revision`` do
         not run it, for the same reason they skip the gating-hook check: both
         copy something that was valid when it was saved, and both must stay
-        possible when a queue has since been deleted.
+        possible when a queue has since been deleted. A Save as that copies
+        another profile's routing unchanged reports what it finds as a warning
+        instead (see ``_validate_routing_of_copy``).
 
         A write that carries the single-outcome shape (a routing rule with
         ``outcome``, a ``default_outcome`` with ``kind`` or ``queue``) is refused
@@ -2948,6 +2960,53 @@ class ConfigurationManager:
         # single-outcome shape, so `config` does not show that it was written.
         refuse_single_outcome_shape(delta["routing"])
         validate_routing(config, queue_lookup=queue_lookup)
+
+    def _validate_routing_of_copy(
+        self,
+        config: IDPConfig,
+        delta: Optional[Dict[str, Any]],
+        queue_lookup: Optional[Callable[[str], Any]],
+        copy_of: Any,
+        warnings: Optional[List[str]],
+    ) -> None:
+        """``_validate_routing`` for a Save as, which may copy another profile.
+
+        A save that does not touch ``routing`` is not checked, so a profile can
+        keep routing rules that name a class it no longer has. Copying it sends
+        the whole configuration, ``routing`` included, and was refused (#2365).
+        A copy whose ``routing`` section is the one ``copy_of`` has stored adds
+        nothing that is not already stored, as a restored revision does not, so
+        what the check finds is a warning and the copy is saved. That includes a
+        refusal of the routing section's shape (``refuse_single_outcome_shape``,
+        for a stored source that still has the single-outcome shape), not only a
+        failed save check: both are a ``ConfigurationValidationError`` from
+        ``_validate_routing``, and the identical-section comparison bounds both.
+
+        ``copy_of`` is only where to look. The section is compared with the one
+        stored on that profile, and a section that differs, or a profile that does
+        not exist, is refused as any write is. The source is read without a scope
+        check: Save as is Admin-only at the API, and IAM callers are not scoped.
+        """
+        try:
+            self._validate_routing(config, delta, queue_lookup)
+        except ConfigurationValidationError as refusal:
+            source = (
+                self._get_full_config_for_version(copy_of)
+                if isinstance(copy_of, str) and copy_of
+                else None
+            )
+            if (
+                source is None
+                or source.routing.model_dump() != config.routing.model_dump()
+            ):
+                raise
+            message = (
+                f"The routing rules copied unchanged from '{copy_of}' do not pass "
+                f"the save checks: {refusal}"
+            )
+            logger.warning(message)
+            if warnings is not None:
+                warnings.append(message)
 
     @staticmethod
     def _collect_routing_warnings(
