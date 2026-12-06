@@ -358,13 +358,13 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 135 IAM policy statements are written against `Resource: "*"` — 54 in
+extensions, 136 IAM policy statements are written against `Resource: "*"` — 54 in
 `template.yaml`, 41 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
 API being called accepts no resource ARN: `cloudwatch:PutMetricData` alone accounts for 44
 of them, and the X-Ray read actions, `textract:DetectDocumentText`,
-`textract:AnalyzeDocument` and `states:SendTaskSuccess` are account-scoped in the same way. The rest have not been
+`textract:AnalyzeDocument`, `states:SendTaskSuccess` and `lambda:CreateEventSourceMapping` (which the workflows stack conditions on the function it maps to) are account-scoped in the same way. The rest have not been
 audited statement by statement, so treat the number as a surface to review rather than as a
 count of findings. A permissions boundary is the practical lever for narrowing whatever you
 find without editing every policy, which is why the two belong in the same review.

@@ -1147,6 +1147,126 @@ existing case and starts nothing. A test case on a draft revision records
 `case_started` and does not execute; only a calibration run executes a draft, on the
 draft's own state machine (see [Calibration](#calibration)). A test case on an approved revision executes like
 any other case, including its accumulator writes.
+A trigger starts a case the same way, through the same code (see
+[Triggers](#triggers)).
+
+### Triggers
+
+A definition's `triggers` list starts cases without a `startCase` call (decision D-22).
+There are two kinds, and a definition may hold up to ten triggers of either:
+
+```yaml
+triggers:
+  - id: vet-claims
+    kind: s3
+    prefix: workflow-intake/pet-claims/
+    inputs:
+      claim_packet: {from: object_uri}
+      claim_number: {from: attribute, name: claim_number}
+      channel: {from: key_segment, index: 1}
+```
+
+```yaml
+bindings:
+  claim-intake:
+    kind: sqs
+    queueArn: arn:aws:sqs:us-east-1:123456789012:claim-intake
+triggers:
+  - id: claim-messages
+    kind: sqs
+    queue: claim-intake
+```
+
+With `identifiers: [claim_number]` in the definition, both start a case whose
+`claim_number` identifier is indexed for correlation and `searchCases`, exactly as if
+`startCase` had been called with those `inputs`.
+
+**`s3` triggers.** An object created under `prefix` in the InputBucket starts a case. The
+case starts when the object arrives, before the host processes anything, so it exists
+even if processing fails; its own `run_profile` step then processes the document.
+`inputs` maps each workflow input to where its value comes from. It is declarative,
+because triggers run in a Python function and JSONata runs only in Step Functions:
+
+| `from` | Value |
+|---|---|
+| `object_uri` | `s3://<InputBucket>/<key>`, the form a `run_profile` step's `document` takes |
+| `key` | the object's key |
+| `key_segment` | one `/`-separated segment of the key: `index` `0` is `workflow-intake`, `1` the next folder, `-1` the file name |
+| `attribute` | the document attribute `name`, from the object's `x-amz-meta-idp-attr-<name>` user metadata (`-` in the metadata name is `_` in `name`) or its attributes sidecar, read by the host's own intake reader (`idp_common.document_attributes.read_object_attributes`) |
+
+A source the object does not have (a missing attribute, a segment past the end of the
+key) leaves its input unset, and the input schema decides whether that is allowed. The
+inputs are validated against the input schema as `startCase` validates them; a refused
+object starts nothing and is counted as `TriggerRefused`. Validation refuses a mapped
+input the input schema does not declare, unless the schema sets `additionalProperties`.
+
+**The intake root.** Every prefix lies under `workflow-intake/`, below it rather than
+equal to it, ends with `/`, and is written in canonical form (no `//`, `.` or `..`
+segments). Two prefixes of one definition may not nest. One root means the workflows
+stack needs one static EventBridge rule, `WorkflowIntakeRule`, on the InputBucket's
+`Object Created` events with the key prefix `workflow-intake/`, rather than a rule per
+approved revision. The root is a name of its own, not `cases/` or anything under
+`workflows/`: `workflows/` is where `run_profile` steps submit their copies, and a short
+common word such as `cases/` is a folder an existing deployment may already upload
+ordinary documents to, which would stop being processed the day workflows are switched
+on. The root is reserved only while `EnableWorkflows` is `true`.
+
+**Processing an uploaded document once.** The host's queue sender handles every
+InputBucket upload, and a triggered case's `run_profile` step copies its document under
+`workflows/<caseId>/<stepId>/`, which the queue sender processes too. So the queue sender
+skips every key under `workflow-intake/` (its `WORKFLOW_INTAKE_PREFIX` setting, set only
+when workflows are enabled), as it already skips attribute sidecars: no tracking row,
+no processing, and a GuardDuty verdict for such a key is ignored rather than retried.
+The document is processed once, as the case's submission, under the profile its
+`run_profile` step names and carrying the case's identifiers; with malware scanning on,
+that copy is scanned and gated like any upload. The trigger needs no host prefix
+mapping and no arrival profile. Two consequences follow. An object under
+`workflow-intake/` that no live trigger claims is processed by nothing and counted as
+`TriggerUnmatched`, so the root is for triggered uploads only. And a definition that
+never runs its arrival through a `run_profile` step leaves it unprocessed, which is the
+definition's choice. Documents outside the root are untouched: they are processed as
+before, and a `wait_document` step correlates them as before.
+
+**`sqs` triggers.** `queue` names a key of `bindings` whose binding is an SQS queue in
+the stack's account and Region. Each message's body is the case's `inputs` (a JSON
+object, validated against the input schema). Messages arrive through an event source
+mapping with partial-batch responses: a message that does not start its case (a body
+that is not a JSON object or fails the schema, a fault while starting) is reported as a
+batch item failure, so it returns to the queue, and after the queue's `maxReceiveCount`
+receives it moves to the queue's dead-letter queue. **The queue must have a redrive
+policy**, and approval refuses one without it, because without a dead-letter queue a
+refused message would be received until it expires. Its visibility timeout must be at
+least the trigger function's 60 seconds, which Lambda itself requires. The queue's owner
+tags it `idp:workflow-source` = `true`; the trigger function's role may read only
+queues that carry the tag, as the step function's may send only to queues tagged
+`idp:workflow-target`. A FIFO queue works, in message group order.
+
+**Idempotency.** A trigger passes `startCase` an idempotency key derived from the
+arrival, so a redelivery returns the case the first delivery started:
+
+| Kind | Key |
+|---|---|
+| `s3` | `trigger:<workflowId>/<triggerId>:` and a SHA-256 of the bucket, the key and the event's `sequencer` (the version id or ETag if it has none). An EventBridge redelivery carries the same `sequencer`; a new upload of the same key does not, and starts a new case |
+| `sqs` | `trigger:<workflowId>/<triggerId>:` and a SHA-256 of the queue ARN and the SQS `messageId`, which SQS keeps across redeliveries. Two messages with the same body are two cases |
+
+**Wiring.** Approving a revision with triggers writes a claim item per prefix
+(`TRIG#S3#<prefix>`) and per queue (`TRIG#SQS#<queueArn>`) in the definitions table, and
+the workflow's META `triggers` record, in the same transaction that makes the revision
+live. A claim is written only where no other workflow holds it, so two workflows never
+both start a case for one object or one message; approval answers `Conflict` naming the
+workflow that holds it. Prefixes of different workflows may nest, and the trigger
+function then uses the longest claimed prefix of a key, looking each folder of the key
+up in one batch read. Before that transaction, approval checks each queue the revision
+newly names (readable, a redrive policy, a long enough visibility timeout) and creates
+its event source mapping (batch size 10, `ReportBatchItemFailures`); if the transaction
+fails, those mappings are deleted again and the previous revision stays live and wired.
+A queue the previous revision already read keeps its mapping. After the transaction,
+approval deletes the mappings of queues the previous revision read and the new one does
+not. Retiring the live revision removes its claims in the retirement's transaction and
+then deletes its mappings. A mapping that cannot be deleted is reported in
+`triggerMappingsLeft` and starts nothing: the trigger function finds no claim for its
+queue and reports each of its messages as a failure. Event source mappings are created
+through the API, not by CloudFormation, so deleting the stack does not delete them.
 
 ### Infrastructure
 
@@ -1216,8 +1336,28 @@ clients of the Cognito route.
   authorized against the state machine whose execution issued it, and the listener's
   identical grant resumed a live case on a deployed stack.
 
-State machines are created by the Workflow API at approval, not by CloudFormation, so
-deleting the stack does not delete them.
+* for triggers, `WorkflowTriggerFunction` (Python 3.12, on the base layer's x86_64,
+  60-second timeout), with its own KMS-encrypted log group
+  `/<StackName>/lambda/WorkflowTriggerFunction`, and `WorkflowIntakeRule`, the
+  EventBridge rule that sends it the InputBucket's `Object Created` events under
+  `workflow-intake/`. Its role reads the definitions table (`GetItem`, `BatchGetItem`,
+  `Query`); writes the cases table as `startCase` does (`GetItem`, `PutItem`,
+  `UpdateItem`, `Query`); uses the stack's key; may `states:StartExecution` on
+  `<StackName>-wf-*` only; reads (`s3:GetObject`) `InputBucket/workflow-intake/*` only;
+  may `sqs:ReceiveMessage`, `DeleteMessage` and `GetQueueAttributes` on the account's
+  queues in the Region conditioned on the tag `idp:workflow-source` = `true`, with
+  `kms:Decrypt` through SQS only; and writes X-Ray segments. `WorkflowTriggersApiPolicy`
+  on the Workflow API function's role allows `lambda:CreateEventSourceMapping`
+  (`Resource: "*"`, because the action accepts no resource ARN) and
+  `DeleteEventSourceMapping` and `UpdateEventSourceMapping` on
+  `event-source-mapping:*`, each conditioned on `lambda:FunctionArn` naming the trigger
+  function, and `sqs:GetQueueUrl` and `GetQueueAttributes` on queues tagged
+  `idp:workflow-source` = `true`; its `dynamodb:DeleteItem` grant on the definitions
+  table also admits `TRIG#` items. The main stack sets the queue sender's
+  `WORKFLOW_INTAKE_PREFIX` to `workflow-intake/` when workflows are enabled.
+
+State machines and trigger event source mappings are created by the Workflow API at
+approval, not by CloudFormation, so deleting the stack does not delete them.
 
 ## Assumptions and open items
 
@@ -1237,5 +1377,7 @@ deleting the stack does not delete them.
 | — | An action step's send and an agent step's model call work on a deployed stack | Unverified. The sender is tested against moto SQS and the agent step against a stub model and the host client over a stub Converse client; no model was called and nothing was deployed. `nested/workflows/scripts/e2e_rfi.py` exercises a deployed stack and has not been run. In particular, that `aws:ResourceTag/idp:workflow-target` conditions `sqs:SendMessage` and that `bedrock:InferenceProfileArn` admits the profile's foundation-model calls are inferred from the AWS documentation |
 | — | Agent steps work outside the US geography | No. The default `WorkflowsAgentModelId` is a `us.` profile and the main stack does not pass the parameter, so a stack in another geography refers its agent steps (the profile does not exist there) until the main stack gains a parameter for it |
 | — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval or by a calibration run of a draft; delete `<StackName>-wf-*` state machines by hand |
+| — | Triggers start cases on a deployed stack | Unverified. The trigger function's matching, input mapping, idempotency and partial-batch responses, and approval's wiring and rollback, are tested against moto (DynamoDB, S3, SQS) and a stub for Lambda's event source mapping calls, and one test runs a triggered case through the compiled state machine in the test interpreter. Nothing was deployed. In particular, that `aws:ResourceTag/idp:workflow-source` conditions the actions an SQS event source mapping polls with, that `lambda:FunctionArn` conditions `CreateEventSourceMapping` and `DeleteEventSourceMapping` as written, that Lambda accepts a mapping whose function role is tag-conditioned, and that S3's EventBridge events carry the key unencoded and a `sequencer` that a redelivery repeats, are inferred from the AWS documentation |
+| — | Deleting the stack removes trigger event source mappings | No. They are created through the API at approval; delete the trigger function's event source mappings by hand, or retire each live revision first |
 | — | A calibration run completes on a deployed stack | Unverified. Runs are tested through the ASL test interpreter with the real step runner, moto tables, a stub Step Functions client and the engine's recorded answers; `nested/workflows/scripts/e2e_calibration.py` exercises a deployed stack and has not been run. That a `.waitForTaskToken` state accepts `SendTaskSuccess` sent from inside the invoke it is waiting on is inferred from the Step Functions documentation; the refused-document path relies on the same |
 | — | A Test Studio submission source keeps a calibration document out of every review queue | Inferred from the host's code (`review_queues.routing_step.decide`, `routing.review_mode`), not observed on a deployed stack |
