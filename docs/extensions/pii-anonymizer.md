@@ -57,9 +57,10 @@ for how it is kept in sync with upstream.
    carries [document attributes](../document-attributes.md#where-attributes-appear),
    the copy carries the same attributes, as a sidecar beside the copy, or as
    inline metadata when a sidecar cannot be used (the copy's key is not printable
-   ASCII, or the sidecar cannot be written) and the set fits there. This is
-   best-effort: a set that fits neither is dropped, and the Redaction Report
-   shows that (see below).
+   ASCII, or the sidecar cannot be written) and the set fits there. Inline metadata
+   cannot hold a value's leading, trailing or repeated whitespace, so on that route
+   such a value arrives with its whitespace collapsed. This is best-effort: a set
+   that fits neither is dropped, and the Redaction Report shows both (see below).
 3. That upload re-triggers processing: the redacted copy is processed under the
    companion profile (which has no preprocessing hook, so it is not redacted
    again — a `(REDACTED)`-marker guard prevents any loop).
@@ -201,7 +202,8 @@ Access follows the accelerator's existing **configuration-profile scoping**
 
 The **Redaction Report** tab shows a metadata-only audit (no PII by default):
 per-document PII count, mode, whether the original's document attributes reached
-the redacted copy (**Attributes**: *Carried*, *Dropped*, or — when the original
+the redacted copy (**Attributes**: *Carried*; *Carried, trimmed* when a value's surrounding or
+repeated whitespace was collapsed on the inline route; *Dropped*; or — when the original
 had none or the row was recorded before this column existed), companion profile, redacted-copy location, and timestamp. In
 *redact copy and stop* mode a *Dropped* copy is the only record left of the
 document, so look up its attributes from the producer. When a mapping was stored, a **View mapping** action opens the

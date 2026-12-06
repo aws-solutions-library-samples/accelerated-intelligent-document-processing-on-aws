@@ -126,6 +126,10 @@ _S3_METADATA_LIMIT_BYTES = 2 * 1024
 # Redaction Report rather than only in this hook's log.
 _ATTRIBUTES_NONE = "none"  # the original carries no attributes
 _ATTRIBUTES_INLINE = "inline"
+# Inline, with the leading, trailing and repeated whitespace of some values
+# collapsed: a header cannot carry it, and a trimmed value is a smaller loss than
+# dropping the whole set.
+_ATTRIBUTES_INLINE_TRIMMED = "inline-trimmed"
 _ATTRIBUTES_SIDECAR = "sidecar"
 _ATTRIBUTES_DROPPED = "dropped"
 
@@ -490,27 +494,38 @@ def _is_redacted_key(input_key: str) -> bool:
     return stem.endswith(_REDACTED_SUFFIX)
 
 
+def _collapsed(value: str) -> str:
+    return " ".join(value.split())
+
+
 def _inline_attribute_metadata(
     attributes: Dict[str, Any], base_metadata: Dict[str, str]
-) -> Optional[Dict[str, str]]:
-    """The inline ``idp-attr-*`` metadata for ``attributes``, or None if it won't do.
+) -> Optional[tuple[Dict[str, str], list[str]]]:
+    """The inline ``idp-attr-*`` metadata for ``attributes`` and the keys whose
+    values it trims, or None if inline metadata won't do.
 
-    The same decision ``encode_for_upload`` makes: inline only when intake will
-    read back exactly this set — every value a printable-ASCII string, no key
-    holding ``-`` (the inline route turns ``-`` into ``_``) — and the copy's whole
-    metadata block, ``base_metadata`` included, stays within S3's limit.
+    ``encode_for_upload`` inlines only a set intake will read back exactly: every
+    value a printable-ASCII string with no leading, trailing or repeated
+    whitespace (a header's surrounding whitespace is stripped in transit), no key
+    holding ``-`` (the inline route turns ``-`` into ``_``), and the copy's whole
+    metadata block, ``base_metadata`` included, within S3's limit. This hook
+    reaches inline metadata only when it cannot write a sidecar, so it relaxes
+    the whitespace rule: such a value is inlined with its whitespace collapsed
+    and its key is returned, because a trimmed value loses less than dropping the
+    set. Every other condition is the library's.
     """
     if not all(
         isinstance(v, str) and v.isascii() and v.isprintable() and "-" not in k
         for k, v in attributes.items()
     ):
         return None
+    trimmed = sorted(k for k, v in attributes.items() if _collapsed(v) != v)
     inline = {
-        _ATTRIBUTES_INLINE_PREFIX + k.replace("_", "-"): v
+        _ATTRIBUTES_INLINE_PREFIX + k.replace("_", "-"): _collapsed(v)
         for k, v in attributes.items()
     }
     size = sum(len(n) + len(v) for n, v in {**base_metadata, **inline}.items())
-    return inline if size <= _S3_METADATA_LIMIT_BYTES else None
+    return (inline, trimmed) if size <= _S3_METADATA_LIMIT_BYTES else None
 
 
 def _carry_attributes(
@@ -538,7 +553,10 @@ def _carry_attributes(
     sidecar is left behind until the retry overwrites it or the Input bucket's
     lifecycle rule expires it). Then the set goes inline as ``idp-attr-*``
     metadata when it fits there by ``encode_for_upload``'s rule
-    (``_inline_attribute_metadata``), which does not depend on the key.
+    (``_inline_attribute_metadata``), which does not depend on the key, except
+    that a value with leading, trailing or repeated whitespace is inlined with it
+    collapsed; the outcome is then ``"inline-trimmed"`` and a warning names the
+    keys.
 
     Best-effort, like the rest of the stack's attribute handling: a set that fits
     neither is dropped, the copy is still written and processes without
@@ -574,9 +592,19 @@ def _carry_attributes(
             reason = (
                 f"the attributes sidecar could not be written ({type(exc).__name__})"
             )
-    inline = _inline_attribute_metadata(attributes, base_metadata)
-    if inline is not None:
-        return inline, _ATTRIBUTES_INLINE
+    carried = _inline_attribute_metadata(attributes, base_metadata)
+    if carried is not None:
+        inline, trimmed = carried
+        if not trimmed:
+            return inline, _ATTRIBUTES_INLINE
+        # Keys only: the values are producer data and are never logged.
+        logger.warning(
+            "Redacted copy carries the original's attributes inline with the "
+            "whitespace of %s collapsed: %s, and inline metadata cannot carry it",
+            ", ".join(repr(k) for k in trimmed),
+            reason,
+        )
+        return inline, _ATTRIBUTES_INLINE_TRIMMED
     logger.warning(
         "Redacted copy written without the original's attributes: %s, and the set "
         "does not fit inline metadata",

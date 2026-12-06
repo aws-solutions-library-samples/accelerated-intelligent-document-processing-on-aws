@@ -20,7 +20,8 @@ const state = vi.hoisted(() => ({
   setActiveVersion: vi.fn(),
   fetchVersions: vi.fn(),
   table: {} as Record<string, (...args: unknown[]) => unknown>,
-  onCreated: null as null | ((name: string) => Promise<void>),
+  onCreated: null as null | ((name: string, warnings: string[]) => Promise<void>),
+  setSuccessMessage: vi.fn(),
 }));
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: state.graphql }) }));
@@ -47,7 +48,7 @@ vi.mock('../../../contexts/settings', async (importOriginal) => ({
 }));
 vi.mock('../../../contexts/app', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../contexts/app')>()),
-  default: () => ({ setSuccessMessage: vi.fn() }),
+  default: () => ({ setSuccessMessage: state.setSuccessMessage }),
 }));
 vi.mock('../ConfigurationVersionsTable', () => ({
   default: (props: Record<string, (...args: unknown[]) => unknown>) => {
@@ -58,7 +59,7 @@ vi.mock('../ConfigurationVersionsTable', () => ({
 vi.mock('../ConfigRevisionHistoryPanel', () => ({ default: () => null }));
 vi.mock('../ConfigurationComparison', () => ({ default: () => null }));
 vi.mock('../../common/CreateConfigProfileModal', () => ({
-  default: ({ onCreated }: { onCreated: (name: string) => Promise<void> }) => {
+  default: ({ onCreated }: { onCreated: (name: string, warnings: string[]) => Promise<void> }) => {
     state.onCreated = onCreated;
     return null;
   },
@@ -180,9 +181,20 @@ describe('creating a profile on the list', () => {
   it("opens the new profile's page", async () => {
     renderPage();
     await act(async () => {
-      await state.onCreated!('my-copy');
+      await state.onCreated!('my-copy', []);
     });
 
     expect(seen.path).toBe('/documents/config/my-copy');
+  });
+
+  it('shows the warnings the save returned with the confirmation (#2365)', async () => {
+    renderPage();
+    await act(async () => {
+      await state.onCreated!('my-copy', ['The routing rules copied unchanged do not pass the save checks.']);
+    });
+
+    expect(state.setSuccessMessage).toHaveBeenCalledWith(
+      'Created configuration profile "my-copy". The routing rules copied unchanged do not pass the save checks.',
+    );
   });
 });
