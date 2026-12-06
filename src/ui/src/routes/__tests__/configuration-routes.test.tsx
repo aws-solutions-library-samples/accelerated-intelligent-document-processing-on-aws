@@ -88,8 +88,8 @@ describe('configuration routes', () => {
   it('GenAIIDPLayout declares both routes above its catch-all', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const layout = readFileSync(resolve(here, '../../components/genaiidp-layout/GenAIIDPLayout.tsx'), 'utf8');
-    const list = layout.indexOf('<Route path="config" element={<ConfigurationProfilesRoute />} />');
-    const detail = layout.indexOf('<Route path="config/:profile" element={<ConfigurationProfileRoute />} />');
+    const list = layout.indexOf('path="config"');
+    const detail = layout.indexOf('path="config/:profile"');
     const catchAll = layout.indexOf('<Route path="*"');
 
     expect(list).toBeGreaterThan(-1);

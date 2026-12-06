@@ -1617,8 +1617,17 @@ The UI adapts based on the user's role and scope:
   | Discovery, and a discovery job's page | Admin, Author | `listDiscoveryJobs`, `uploadDiscoveryDocument` |
   | Custom Models, and a fine-tuning job's page | Admin, Author | `getTestSets`, `createFinetuningJob`, `deleteFinetuningJob`, `updateConfiguration` |
   | Test Studio | Admin, Author, Annotator | the groups that have Test Studio (see [Test Studio run documents](#test-studio-run-documents)) |
+  | Agent Chat | Admin, Author, Viewer | `listAvailableAgents`, `sendAgentChatMessage` |
+  | Document Analytics | Admin, Author, Viewer | `listAvailableAgents`, `listAgentJobs`, `submitAgentQuery` |
+  | Configuration, and a profile's page | Admin, Author, Viewer | `getConfigVersions`, `listConfigProfileRevisions` |
+  | Pricing | Admin, Author, Viewer | `getPricing` |
+  | Model Limits | Admin, Author, Viewer | `getModelConfigLimits` |
+  | Capacity Planning | Admin, Author, Viewer | `calculateCapacity` |
+  | User Management | Admin | `listUsers` |
+  | Configuration prefix mappings | Admin | `listConfigPrefixMappings` |
+  | MCP Configuration | Admin | `listMcpCredentials` |
 
-  The Document List, a document's page and its edit page, and the Knowledge Base query open for every role.
+  The Document List, a document's page and its edit page, and the Knowledge Base query open for every role. So a Reviewer who holds no Admin, Author or Viewer group, whose navigation is Home, reaches these and the review pages, and is shown the notice on every page in the table that does not name Reviewer.
 - Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or BDA mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)

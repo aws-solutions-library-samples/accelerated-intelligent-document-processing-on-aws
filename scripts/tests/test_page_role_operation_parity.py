@@ -91,7 +91,6 @@ CallSite = Tuple[str, str, Tuple[str, ...]]
 TRACKING_ISSUES: Dict[int, str] = {
     2314: "Reviewers and Annotators are refused the configuration profile list",
     2315: "The configuration page offers actions the signed-in role cannot perform",
-    2316: "A Reviewer can open document-area pages outside their navigation",
 }
 ISSUES_URL = (
     "https://github.com/aws-solutions-library-samples/"
@@ -914,58 +913,7 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
 #: server refuses for that role: pages of refusals that a route guard would hide. Each
 #: shields every mismatch of its page and role that no call-site entry above records,
 #: and its value is what the user sees and the :data:`TRACKING_ISSUES` issue that owns it.
-OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
-    ("/agentchat/*", "Reviewer"): (
-        "Agent Chat reads the profile list on mount and sends chat turns, both "
-        "refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/agents", "Reviewer"): (
-        "The document agents page lists the available agents on mount, refused to a "
-        "Reviewer.",
-        2316,
-    ),
-    ("/documents/agents/*", "Reviewer"): (
-        "The document agents page lists the available agents on mount, refused to a "
-        "Reviewer.",
-        2316,
-    ),
-    ("/documents/capacity-planning", "Reviewer"): (
-        "Capacity planning reads the profile list on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/config", "Reviewer"): (
-        "The Configuration Profiles list reads the profile list on mount, refused to a "
-        "Reviewer.",
-        2316,
-    ),
-    ("/documents/config/:profile", "Reviewer"): (
-        "A configuration profile's page reads the profile list on mount, refused to a "
-        "Reviewer.",
-        2316,
-    ),
-    ("/documents/mcp", "Reviewer"): (
-        "The MCP page reads the profile list on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/model-limits", "Reviewer"): (
-        "Model limits reads the limits on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/prefix-mappings", "Reviewer"): (
-        "Prefix mappings reads the profile list on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/pricing", "Reviewer"): (
-        "Pricing reads the prices on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/users", "Reviewer"): (
-        "User management reads the profile list on mount before its Admin check, "
-        "refused to a Reviewer.",
-        2316,
-    ),
-}
+OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {}
 
 #: The case that motivated this gate, measured through the dialog that sends it. It
 #: goes with its :data:`OPEN_FINDINGS` entry when the bug is fixed.

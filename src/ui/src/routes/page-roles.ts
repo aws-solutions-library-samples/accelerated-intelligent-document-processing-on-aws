@@ -34,6 +34,15 @@ export const DISCOVERY_ROLES = ['Admin', 'Author'] as const;
 export const DISCOVERY_JOB_ROLES = ['Admin', 'Author'] as const;
 export const CUSTOM_MODELS_ROLES = ['Admin', 'Author'] as const;
 export const CUSTOM_MODEL_JOB_ROLES = ['Admin', 'Author'] as const;
+export const AGENT_CHAT_ROLES = ['Admin', 'Author', 'Viewer'] as const;
+export const DOCUMENT_AGENTS_ROLES = ['Admin', 'Author', 'Viewer'] as const;
+export const CONFIGURATION_ROLES = ['Admin', 'Author', 'Viewer'] as const;
+export const PRICING_ROLES = ['Admin', 'Author', 'Viewer'] as const;
+export const MODEL_LIMITS_ROLES = ['Admin', 'Author', 'Viewer'] as const;
+export const CAPACITY_PLANNING_ROLES = ['Admin', 'Author', 'Viewer'] as const;
+export const USER_MANAGEMENT_ROLES = ['Admin'] as const;
+export const PREFIX_MAPPINGS_ROLES = ['Admin'] as const;
+export const MCP_ROLES = ['Admin'] as const;
 
 export const PAGE_ACCESS = {
   /** Upload Documents: the page is the upload. */
@@ -46,6 +55,28 @@ export const PAGE_ACCESS = {
   customModels: { roles: CUSTOM_MODELS_ROLES, operations: ['getTestSets', 'createFinetuningJob', 'deleteFinetuningJob'] },
   /** A fine-tuning job's page: offers Delete and Create profile. */
   customModelJob: { roles: CUSTOM_MODEL_JOB_ROLES, operations: ['deleteFinetuningJob', 'updateConfiguration'] },
+  /** Agent Chat (/agentchat): lists the agents when it opens, and sends the turns. */
+  agentChat: { roles: AGENT_CHAT_ROLES, operations: ['listAvailableAgents', 'sendAgentChatMessage'] },
+  /** Document Analytics (/documents/agents): lists the agents and the caller's jobs, and submits queries. */
+  documentAgents: { roles: DOCUMENT_AGENTS_ROLES, operations: ['listAvailableAgents', 'listAgentJobs', 'submitAgentQuery'] },
+  /** Configuration, the profile list and a profile's page: the profiles and their revision history. */
+  configuration: { roles: CONFIGURATION_ROLES, operations: ['getConfigVersions', 'listConfigProfileRevisions'] },
+  /** Pricing. */
+  pricing: { roles: PRICING_ROLES, operations: ['getPricing'] },
+  /** Model Limits. */
+  modelLimits: { roles: MODEL_LIMITS_ROLES, operations: ['getModelConfigLimits'] },
+  /** Capacity Planning. */
+  capacityPlanning: { roles: CAPACITY_PLANNING_ROLES, operations: ['calculateCapacity'] },
+  /** User Management: lists the users (and, before that, the profiles for the scope editor). */
+  userManagement: { roles: USER_MANAGEMENT_ROLES, operations: ['listUsers'] },
+  /** Configuration prefix mappings. */
+  prefixMappings: { roles: PREFIX_MAPPINGS_ROLES, operations: ['listConfigPrefixMappings'] },
+  /** MCP Configuration: the MCP service credentials. */
+  mcp: { roles: MCP_ROLES, operations: ['listMcpCredentials'] },
 } as const satisfies Record<string, PageAccess>;
 
 export type GuardedPage = keyof typeof PAGE_ACCESS;
+
+/** Whether a user in `groups` opens a page guarded for `roles`: any one group will do, as in `RequireRole`. */
+export const opensPage = (roles: readonly string[], groups: readonly string[] | undefined): boolean =>
+  (groups ?? []).some((g) => roles.includes(g));

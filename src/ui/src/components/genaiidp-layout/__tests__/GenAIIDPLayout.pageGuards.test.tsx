@@ -64,7 +64,18 @@ const GUARDED: Array<[GuardedPage, string, string]> = [
   ['discoveryJob', 'discovery/job/j-1', 'discovery-job'],
   ['customModels', 'custom-models', 'custom-models'],
   ['customModelJob', 'custom-models/j-1', 'custom-model-job'],
+  ['documentAgents', 'agents', 'document-agents'],
+  ['configuration', 'config', 'configuration'],
+  ['pricing', 'pricing', 'pricing'],
+  ['modelLimits', 'model-limits', 'model-limits'],
+  ['capacityPlanning', 'capacity-planning', 'capacity-planning'],
+  ['userManagement', 'users', 'users'],
+  ['prefixMappings', 'prefix-mappings', 'prefix-mappings'],
+  ['mcp', 'mcp', 'mcp'],
 ];
+
+/** A guarded page reached at a second path, beside the GUARDED one. */
+const ALSO_GUARDED: Array<[GuardedPage, string, string]> = [['configuration', 'config/my-profile', 'configuration-profile']];
 
 /** The pages every group opens. */
 const OPEN: Array<[string, string]> = [
@@ -99,7 +110,9 @@ describe('a guarded page under /documents', () => {
     );
   });
 
-  const cells = GUARDED.flatMap(([page, path, testId]) => APP_GROUPS.map((group) => [page, path, testId, group] as const));
+  const cells = [...GUARDED, ...ALSO_GUARDED].flatMap(([page, path, testId]) =>
+    APP_GROUPS.map((group) => [page, path, testId, group] as const),
+  );
   it.each(cells)('%s (/documents/%s, %s) for a user in %s alone', (page, path, testId, group) => {
     roleRef.current = { groups: [group], loading: false };
     renderAt(path);

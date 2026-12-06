@@ -36,7 +36,21 @@ import CapacityPlanningLayout from '../capacity-planning/CapacityPlanningLayout'
 import CustomModelsLayout from '../custom-models/CustomModelsLayout';
 import { FinetuningJobDetail } from '../custom-models';
 import RequireRole from '../../routes/RequireRole';
-import { CUSTOM_MODELS_ROLES, CUSTOM_MODEL_JOB_ROLES, DISCOVERY_JOB_ROLES, DISCOVERY_ROLES, UPLOAD_ROLES } from '../../routes/page-roles';
+import {
+  CAPACITY_PLANNING_ROLES,
+  CONFIGURATION_ROLES,
+  CUSTOM_MODELS_ROLES,
+  CUSTOM_MODEL_JOB_ROLES,
+  DISCOVERY_JOB_ROLES,
+  DISCOVERY_ROLES,
+  DOCUMENT_AGENTS_ROLES,
+  MCP_ROLES,
+  MODEL_LIMITS_ROLES,
+  PREFIX_MAPPINGS_ROLES,
+  PRICING_ROLES,
+  UPLOAD_ROLES,
+  USER_MANAGEMENT_ROLES,
+} from '../../routes/page-roles';
 
 import { LATEST_PERIODS, PERIODS_TO_LOAD_STORAGE_KEY, resolveInitialPeriodsToLoad } from '../document-list/documents-table-config';
 
@@ -127,13 +141,55 @@ const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Ele
             <Routes>
               <Route index element={<DocumentList />} />
               <Route path="query" element={<DocumentsQueryLayout />} />
-              <Route path="agents" element={<DocumentsAgentsLayout />} />
+              <Route
+                path="agents"
+                element={
+                  <RequireRole roles={DOCUMENT_AGENTS_ROLES}>
+                    <DocumentsAgentsLayout />
+                  </RequireRole>
+                }
+              />
               {/* The profile list, and one profile's page; above the path="*" catch-all below. */}
-              <Route path="config" element={<ConfigurationProfilesRoute />} />
-              <Route path="config/:profile" element={<ConfigurationProfileRoute />} />
-              <Route path="pricing" element={<PricingLayout />} />
-              <Route path="model-limits" element={<ModelConfigLimitsLayout />} />
-              <Route path="capacity-planning" element={<CapacityPlanningLayout />} />
+              <Route
+                path="config"
+                element={
+                  <RequireRole roles={CONFIGURATION_ROLES}>
+                    <ConfigurationProfilesRoute />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="config/:profile"
+                element={
+                  <RequireRole roles={CONFIGURATION_ROLES}>
+                    <ConfigurationProfileRoute />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="pricing"
+                element={
+                  <RequireRole roles={PRICING_ROLES}>
+                    <PricingLayout />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="model-limits"
+                element={
+                  <RequireRole roles={MODEL_LIMITS_ROLES}>
+                    <ModelConfigLimitsLayout />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="capacity-planning"
+                element={
+                  <RequireRole roles={CAPACITY_PLANNING_ROLES}>
+                    <CapacityPlanningLayout />
+                  </RequireRole>
+                }
+              />
               <Route
                 path="custom-models"
                 element={
@@ -174,10 +230,31 @@ const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Ele
                   </RequireRole>
                 }
               />
-              <Route path="users" element={<UserManagementLayout />} />
+              <Route
+                path="users"
+                element={
+                  <RequireRole roles={USER_MANAGEMENT_ROLES}>
+                    <UserManagementLayout />
+                  </RequireRole>
+                }
+              />
               {/* Above the path="*" catch-all below, or it never matches. */}
-              <Route path="prefix-mappings" element={<ConfigPrefixMappingsLayout />} />
-              <Route path="mcp" element={<McpConfigurationLayout />} />
+              <Route
+                path="prefix-mappings"
+                element={
+                  <RequireRole roles={PREFIX_MAPPINGS_ROLES}>
+                    <ConfigPrefixMappingsLayout />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="mcp"
+                element={
+                  <RequireRole roles={MCP_ROLES}>
+                    <McpConfigurationLayout />
+                  </RequireRole>
+                }
+              />
               <Route path="*" element={<DocumentDetails />} />
             </Routes>
           )
