@@ -1083,17 +1083,110 @@ def test_an_index_still_being_built_is_listed_by_a_scan(message):
 @pytest.mark.parametrize(
     "error",
     [
-        _client_error("ProvisionedThroughputExceededException", "Rate exceeded"),
         _client_error("ValidationException", "Invalid KeyConditionExpression"),
+        _client_error("AccessDeniedException", "not authorized"),
+        ValueError("a bug, not DynamoDB"),
     ],
 )
 def test_other_index_errors_are_not_hidden_behind_a_scan(error):
-    """A throttle or a bad request is an error to report, not a reason to read
-    the whole table."""
+    """A bad request is an error to report, not a reason to read the whole
+    table."""
     fake_client = Mock()
     fake_client.query.side_effect = error
     with patch.object(index, "ddb_list", fake_client), pytest.raises(type(error)):
         index._query_test_runs_from_gsi("T", "a", "b", 10)
+    fake_client.scan.assert_not_called()
+
+
+def _transient_errors():
+    from botocore.exceptions import EndpointConnectionError, ReadTimeoutError
+
+    return [
+        _client_error("ProvisionedThroughputExceededException", "Rate exceeded"),
+        _client_error("ThrottlingException", "Rate exceeded"),
+        _client_error("InternalServerError", "Internal server error"),
+        ReadTimeoutError(endpoint_url="https://dynamodb"),
+        EndpointConnectionError(endpoint_url="https://dynamodb"),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", _transient_errors())
+def test_a_transient_error_on_the_first_key_page_is_listed_by_a_scan(error):
+    """Before the key query had its own client, any failure fell through to the
+    scan; a throttle or a timeout on the first page must not fail the list,
+    which is #2364's symptom."""
+    fake_client = Mock()
+    fake_client.query.side_effect = error
+    fake_client.scan.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "TestRunId": {"S": "a"}}]
+    }
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi(
+            "T", "a", "b", 10, incomplete=incomplete
+        )
+    assert [item["TestRunId"] for item in items] == ["a"]
+    assert incomplete == [], "a scan that read the whole table is complete"
+
+
+@pytest.mark.unit
+def test_a_transient_error_with_no_time_left_to_scan_marks_the_list():
+    fake_client = Mock()
+    fake_client.query.side_effect = _client_error("ThrottlingException", "Rate")
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi("T", "a", "b", 10, 0, incomplete)
+    assert items == []
+    assert incomplete
+    fake_client.scan.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_scan_after_a_transient_error_that_runs_out_of_time_is_incomplete():
+    """The fallback spends the same deadline, and a list it cuts short says so."""
+    clock = {"now": 1000.0}
+
+    def scan(**_kwargs):
+        clock["now"] += index._GET_TEST_RUNS_BUDGET_SECONDS
+        return {
+            "Items": [
+                {
+                    "PK": {"S": "testrun#a"},
+                    "SK": {"S": "metadata"},
+                    "TestRunId": {"S": "a"},
+                }
+            ],
+            "LastEvaluatedKey": {"PK": {"S": "doc#x"}, "SK": {"S": "none"}},
+        }
+
+    fake_client = Mock()
+    fake_client.query.side_effect = _client_error("ThrottlingException", "Rate")
+    fake_client.scan = scan
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert [r["testRunId"] for r in runs] == ["a"]
+    assert runs[0]["listIncomplete"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", _transient_errors())
+def test_a_transient_error_on_a_later_key_page_keeps_the_keys_found(error):
+    page = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    fake_client = Mock()
+    fake_client.query.side_effect = [page, error]
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        keys = index._query_test_run_keys("T", "a", "b", 10, incomplete=incomplete)
+    assert [key["PK"]["S"] for key in keys] == ["testrun#a"]
+    assert incomplete
     fake_client.scan.assert_not_called()
 
 

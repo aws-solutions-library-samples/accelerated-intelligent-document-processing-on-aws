@@ -21,7 +21,8 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config as BotoConfig
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, HTTPClientError
+from botocore.exceptions import ConnectionError as BotoConnectionError
 
 from idp_common import document_scope
 from idp_common import testrun_status as trs
@@ -1663,6 +1664,33 @@ def _index_unavailable(error):
     )
 
 
+# Errors a key query can fail with that say nothing about the index or the
+# request: DynamoDB throttling or a server fault that outlasted the client's
+# retry, or a connection that failed or timed out. ``getTestRuns`` lists from the
+# scan after one of these on the first key page, as it did before the key query
+# had its own client, rather than fail the list (#2364's symptom); after a later
+# page it lists the keys it has and marks the list incomplete. Any other error,
+# a malformed request above all, is raised.
+_TRANSIENT_ERROR_CODES = frozenset(
+    {
+        "InternalServerError",
+        "ProvisionedThroughputExceededException",
+        "RequestLimitExceeded",
+        "ServiceUnavailable",
+        "ThrottlingException",
+    }
+)
+
+
+def _is_transient(error):
+    """Whether a DynamoDB call failed for a reason a later call may not meet."""
+    if isinstance(error, (HTTPClientError, BotoConnectionError)):
+        return True
+    if isinstance(error, ClientError):
+        return error.response.get("Error", {}).get("Code") in _TRANSIENT_ERROR_CODES
+    return False
+
+
 def _deadline():
     """The monotonic time by which ``getTestRuns`` must have read its list."""
     return time.monotonic() + _GET_TEST_RUNS_BUDGET_SECONDS
@@ -1689,7 +1717,9 @@ def _query_test_run_keys(
     exhausted, ``max_items`` are found, or another page would not return
     ``_HYDRATE_RESERVE_SECONDS`` before ``deadline`` (the keys found by then are
     returned, newest first, so the list is the newest part of the range, the rest
-    of the budget reads them, and ``incomplete`` notes the runs left out).
+    of the budget reads them, and ``incomplete`` notes the runs left out). A
+    transient error on a later page stops the paging the same way; on the first
+    page every error is raised, for the caller to decide.
     """
     if deadline is None:
         deadline = _deadline()
@@ -1711,7 +1741,17 @@ def _query_test_run_keys(
     # A page also stops at 1 MB of index entries read, so it can come back short
     # of the Limit with a LastEvaluatedKey; keep reading, never past the cap.
     while len(keys) < max_items:
-        response = ddb_list.query(**query_kwargs)
+        try:
+            response = ddb_list.query(**query_kwargs)
+        except Exception as error:  # noqa: BLE001 — only a transient one is kept
+            if not keys or not _is_transient(error):
+                raise
+            logger.warning(
+                f"Listing test run keys failed after {len(keys)} were found "
+                f"({error}); older runs in the range are left out of this list"
+            )
+            _note_incomplete(incomplete, "a later page of keys could not be read")
+            break
         keys.extend(
             {"PK": item["PK"], "SK": item["SK"]} for item in response.get("Items", [])
         )
@@ -1866,8 +1906,9 @@ def _query_test_runs_from_gsi(
 
     Finds the keys on ``TypeDateIndex`` and reads the rows' list fields with
     BatchGetItem (the index does not project ``Context``, ``ConfigVersion`` and
-    the rest). Scans instead only while the index cannot answer; see the
-    comment above ``_TYPE_DATE_INDEX``. Every step spends from the one
+    the rest). Scans instead while the index cannot answer (see the comment
+    above ``_TYPE_DATE_INDEX``) and after a transient error on the first key page
+    (see ``_TRANSIENT_ERROR_CODES``). Every step spends from the one
     ``deadline``; see ``_GET_TEST_RUNS_BUDGET_SECONDS``.
     """
     if deadline is None:
@@ -1876,14 +1917,18 @@ def _query_test_runs_from_gsi(
         keys = _query_test_run_keys(
             table_name, start_iso, end_iso, max_items, deadline, incomplete
         )
-    except ClientError as e:
-        if not _index_unavailable(e):
+    except Exception as e:  # noqa: BLE001 — anything but the two cases is raised
+        if _index_unavailable(e):
+            reason = f"{_TYPE_DATE_INDEX} is not readable yet"
+        elif _is_transient(e):
+            reason = "the key query failed"
+        else:
             raise
-        logger.warning(
-            f"{_TYPE_DATE_INDEX} is not readable yet "
-            f"({e.response.get('Error', {}).get('Message')}); listing test runs "
-            f"from a scan"
-        )
+        logger.warning(f"{reason} ({e}); listing test runs from a scan")
+        if not _call_fits(deadline):
+            # No time left to scan: the list is what was read, which is nothing.
+            _note_incomplete(incomplete, f"{reason}, with no time left to scan")
+            return []
         return _scan_test_runs(
             table_name, start_iso, end_iso, max_items, deadline, incomplete
         )
