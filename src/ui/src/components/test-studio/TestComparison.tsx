@@ -18,6 +18,8 @@ import { generateClient } from '../../api/client-shim';
 import { compareTestRuns } from '../../graphql/generated';
 import TestStudioHeader from './TestStudioHeader';
 import useLocalStorage from '../common/local-storage';
+import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText, type ConfigVersion as UtilsConfigVersion } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
@@ -66,6 +68,9 @@ const totalCostOf = (testRun: Record<string, unknown>): number | null => {
 
 const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): React.JSX.Element => {
   const { versions } = useConfigurationVersions();
+  // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
+  const { groups } = useUserRole();
+  const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   const { formatFixed, formatNumber, formatPercent, formatUsDollars } = useFormatters();
   const [comparisonData, setComparisonData] = useState<ComparisonData | null>(null);
   const [comparing, setComparing] = useState(false);
@@ -1129,6 +1134,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         versions as unknown as UtilsConfigVersion[],
                         undefined,
                         testRun.configRevision as number | undefined,
+                        linkConfiguration,
                       ),
                     ]),
                   ),
