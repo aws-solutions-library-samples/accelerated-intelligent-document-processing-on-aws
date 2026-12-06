@@ -385,12 +385,12 @@ class TestSynthesisUsage:
 def _fake_registry(monkeypatch):
     """A ``seed_data`` with SEED 0.0.7's registry shape and role defaults."""
     models = {
-        "haiku": {
-            "model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-            "max_tokens": 63999,
-        },
-        "sonnet": {"model_id": "us.anthropic.claude-sonnet-4-6", "max_tokens": 63999},
-        "opus": {"model_id": "us.anthropic.claude-opus-4-6-v1", "max_tokens": 63999},
+        key: {"model_id": model_id, "max_tokens": 63999}
+        for key, model_id in engine.SEED_DEFAULT_REGISTRY_IDS.items()
+    }
+    models["opus"] = {
+        "model_id": "us.anthropic.claude-opus-4-6-v1",
+        "max_tokens": 63999,
     }
     fields = {
         role: SimpleNamespace(default=key)
@@ -457,3 +457,120 @@ def test_a_regional_profile_of_any_registry_model_keeps_its_budget(monkeypatch):
         "model_id": "eu.anthropic.claude-opus-4-6-v1",
         "max_tokens": 63999,
     }
+
+
+def test_the_pinned_seed_release_is_the_one_whose_registry_is_recorded():
+    """``SEED_DEFAULT_REGISTRY_IDS`` was read from one ``seed-data`` release. A
+    bump can repoint ``sonnet`` or ``haiku`` at a model with no translation, so
+    a new pin fails here until that release's registry is read again."""
+    import re as _re
+    from pathlib import Path
+
+    dockerfile = (
+        Path(__file__).resolve().parents[5]
+        / "feature-platform/idp-data-generator/Dockerfile"
+    ).read_text(encoding="utf-8")
+    (pinned,) = _re.findall(r"seed-data(?:\[[^\]]*\])?==([0-9][^\"\s]*)", dockerfile)
+    assert pinned == engine.SEED_DATA_VERSION
+
+
+@pytest.mark.parametrize("region", ["eu-central-1", "eu-west-1"])
+def test_every_recorded_registry_id_is_translated(region):
+    """A registry id with no EU row would leave its role on a ``us.`` profile."""
+    translated = engine._regional_registry_ids(region)
+    for key, model_id in engine.SEED_DEFAULT_REGISTRY_IDS.items():
+        assert translated.get(model_id, model_id).startswith("eu."), key
+
+
+def test_an_untranslated_registry_id_is_logged(monkeypatch, caplog):
+    models = _fake_registry(monkeypatch)
+    models["haiku"] = {"model_id": "us.example.unknown-v1:0", "max_tokens": 63999}
+    with caplog.at_level("WARNING"):
+        roles = engine._seed_role_models(None, "eu-west-1")
+    assert models[roles["critic"]]["model_id"] == "us.example.unknown-v1:0"
+    assert "critic" in caplog.text and "us.example.unknown-v1:0" in caplog.text
+
+
+def test_a_role_seed_does_not_declare_is_not_passed(monkeypatch):
+    """Passing ``ModelConfig`` an undeclared role fails in its validator."""
+    _fake_registry(monkeypatch)
+    fields = sys.modules["seed_data"].ModelConfig.model_fields
+    del fields["batch"]
+    roles = engine._seed_role_models(None, "eu-west-1")
+    assert "batch" not in roles
+    assert {"data", "doc", "critic", "aug"} <= set(roles)
+
+
+def test_undeclared_roles_leave_only_the_jobs_roles(monkeypatch):
+    """With no readable declarations, the job's own roles are what is passed."""
+    _fake_registry(monkeypatch)
+    sys.modules["seed_data"].ModelConfig = SimpleNamespace()
+    roles = engine._seed_role_models("us.anthropic.claude-sonnet-4-6", "eu-west-1")
+    assert set(roles) == {"data", "doc"}
+
+
+@pytest.fixture
+def _no_region_env(monkeypatch):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_the_jobs_region_wins(_no_region_env, monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    job = engine.SynthesisJob(schema_dir="s", out_dir="o", region="eu-west-1")
+    assert engine._job_region(job) == "eu-west-1"
+
+
+def test_without_a_region_variable_the_session_region_is_used(
+    _no_region_env, monkeypatch
+):
+    """The AgentCore runtime need not carry ``AWS_REGION``."""
+    import boto3
+
+    monkeypatch.setattr(
+        boto3, "Session", lambda *a, **k: SimpleNamespace(region_name="eu-central-1")
+    )
+    job = engine.SynthesisJob(schema_dir="s", out_dir="o")
+    assert engine._job_region(job) == "eu-central-1"
+
+
+def test_synthesize_translates_the_roles_for_the_jobs_region(
+    _no_region_env, tmp_path, monkeypatch
+):
+    """End to end through ``synthesize``: with no Region variable set, the job's
+    Region still reaches the roles SEED would otherwise run on ``us.``."""
+    models = _fake_registry(monkeypatch)
+    captured = {}
+
+    class _Generator:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def generate_batch(self, *_a, **_k):
+            return _FakeBatchResult([])
+
+    fake = sys.modules["seed_data"]
+    fake.Generator = _Generator
+    monkeypatch.setattr(engine, "generator_available", lambda: (True, ""))
+    monkeypatch.setattr(engine, "_raise_seed_node_timeout", lambda: None)
+    monkeypatch.setattr(engine, "_render_without_remote_fetches", lambda: None)
+    monkeypatch.setattr(fake, "ModelConfig", _ConfigWithFields(fake.ModelConfig))
+    job = engine.SynthesisJob(
+        schema_dir=_write_schema_dir(tmp_path),
+        out_dir=str(tmp_path / "out"),
+        model_id="eu.anthropic.claude-sonnet-4-6",
+        region="eu-west-1",
+    )
+    engine.synthesize(job)
+    resolved = {r: models[k]["model_id"] for r, k in captured["models"].items()}
+    assert all(m.startswith("eu.") for m in resolved.values()), resolved
+
+
+class _ConfigWithFields:
+    """A ``ModelConfig`` stand-in that is both introspectable and callable."""
+
+    def __init__(self, declared):
+        self.model_fields = declared.model_fields
+
+    def __call__(self, **kwargs):
+        return kwargs

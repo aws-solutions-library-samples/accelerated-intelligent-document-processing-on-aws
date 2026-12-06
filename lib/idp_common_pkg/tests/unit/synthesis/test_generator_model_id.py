@@ -75,3 +75,30 @@ def test_the_template_parameter_defaults_to_empty():
     back, and an EU stack would call a profile it cannot invoke."""
     doc = yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)
     assert doc["Parameters"]["GeneratorModelId"]["Default"] == ""
+
+
+@pytest.mark.unit
+def test_the_runtime_is_given_the_stacks_region():
+    """The AgentCore runtime's environment need not carry ``AWS_REGION``, and the
+    SEED roles a job does not set are translated for the Region the job names."""
+
+    class _RefLoader(yaml.SafeLoader):
+        pass
+
+    _RefLoader.add_constructor("!Ref", lambda loader, node: {"Ref": node.value})
+    _RefLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    doc = yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_RefLoader)
+    runtimes = [
+        r
+        for r in doc["Resources"].values()
+        if "GENERATOR_MODEL_ID"
+        in ((r.get("Properties") or {}).get("EnvironmentVariables") or {})
+    ]
+    assert runtimes, "no resource sets the runtime's GENERATOR_MODEL_ID"
+    for runtime in runtimes:
+        env = runtime["Properties"]["EnvironmentVariables"]
+        assert env.get("STACK_REGION") == {"Ref": "AWS::Region"}
+    handler = (_TEMPLATE.parent / "agent-source" / "runtime" / "handler.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'region=os.environ.get("STACK_REGION")' in handler

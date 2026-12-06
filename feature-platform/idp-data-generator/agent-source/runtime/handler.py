@@ -86,6 +86,9 @@ def _run_job(payload):
             augment=augment,
             extra=extra,
             model_id=model_id,
+            # Explicit, because the runtime's environment need not carry
+            # AWS_REGION: the roles SEED runs on are translated for it.
+            region=os.environ.get("STACK_REGION") or None,
         )
 
         def _status(pct, msg):

@@ -601,6 +601,9 @@ Resources:
         BOOTSTRAP_TRACKING_TABLE: !Ref BootstrapTrackingTable
         HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
         GENERATOR_MODEL_ID: !Ref GeneratorModelId
+        # The Region the generator's SEED roles must be callable from; the
+        # AgentCore runtime need not set AWS_REGION.
+        STACK_REGION: !Ref AWS::Region
         SEED_NODE_TIMEOUT_S: !Ref SeedNodeTimeoutSeconds
         # Retry transient Bedrock faults in botocore, beneath every library in this
         # container. The generator reaches Bedrock through SEED, which calls it through
