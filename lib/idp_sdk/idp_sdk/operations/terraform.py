@@ -264,7 +264,10 @@ class GenaiIdpTerraformMigration:
         try:
             write_config(dict(parameters or {}))
         except BaseException:
-            tf.recover_module_dir(directory)
+            try:
+                tf.recover_module_dir(directory)
+            except OSError as cleanup:
+                logger.warning("Could not clean up %s: %s", directory, cleanup)
             raise
         tf.activate_staged_module(directory)
         runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))

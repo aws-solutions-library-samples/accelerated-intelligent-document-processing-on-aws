@@ -730,8 +730,8 @@ It then runs, in that directory:
    across 0.6.16, so it does not check again: run `terraform plan` in the directory
    afterwards to confirm nothing is left to create. The check needs the version of
    the module the deployment was on, which the command reads from `.terraform/` in the
-   directory. When an update cannot read it (the directory was copied without
-   `.terraform/`, or points a new directory at an existing state), the command warns
+   directory or, without it, from `.idp-module/`. When an update can read neither (a
+   new directory pointed at an existing state), the command warns
    that the check did not run and, if the deployment was ever on a module before
    0.6.16, asks you to run `terraform plan` yourself. It says so once per directory
    (it records that in `.idp-cli-role-policy-check-warned` beside `main.tf`). If the

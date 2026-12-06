@@ -2223,8 +2223,9 @@ def role_policy_check_undecided(
     cannot be checked because the installed module's version is unknown.
 
     The caller asks only for an update (a state exists): the installed module is
-    read from ``.terraform/modules``, which a directory may not have kept, and a
-    first deploy has no installed module at all.
+    read by :func:`read_installed_manifest`, from ``.terraform/modules`` or
+    ``.idp-module/``, and a directory may have kept neither (an S3 state used from
+    a new directory); a first deploy has no installed module at all.
     """
     new = _manifest_version(manifest)
     return (
@@ -2252,12 +2253,14 @@ def warn_role_policy_check_undecided(directory: Path) -> None:
         "plan` in %s after this apply; if it shows an aws_iam_role_policy to "
         "create, run the same `idp-cli deploy --terraform` again. An upgrade from "
         "such a module can finish with a role missing one of its inline policies, "
-        "and this deploy could not check for that itself, because %s/.terraform/"
-        "modules holds no record of the module it was on. A deployment that "
-        "started on 0.6.16 or later is not affected. This is said once per "
-        "directory.",
+        "and this deploy could not check for that itself, because neither "
+        "%s/.terraform/modules nor %s/%s records the module it was on. A "
+        "deployment that started on 0.6.16 or later is not affected. This is said "
+        "once per directory.",
         directory,
         directory,
+        directory,
+        LOCAL_MODULE_DIR,
     )
     try:
         marker.write_text("warned\n")
@@ -3058,6 +3061,29 @@ class TerraformRunner:
     def state_rm(self, addresses: List[str]) -> None:
         if addresses:
             self.run("state", "rm", *addresses)
+
+
+def read_installed_manifest(directory: Path) -> Dict[str, Any]:
+    """The manifest of the module installed in ``directory`` before a deploy,
+    or ``{}`` when none can be read.
+
+    ``.terraform/modules`` answers first. A directory kept without ``.terraform/``
+    (it is regenerable) still holds ``.idp-module/`` when ``main.tf`` names it,
+    and that is the module the deployment was applied with, so it answers next.
+    Call it after :func:`recover_module_dir` and before staging the new module.
+    """
+    try:
+        return read_manifest_from_dir(directory)
+    except IDPConfigurationError:
+        pass
+    main_tf = Path(directory) / "main.tf"
+    local = Path(directory) / LOCAL_MODULE_DIR / MANIFEST_NAME
+    try:
+        if f'"{LOCAL_MODULE_SOURCE}"' in main_tf.read_text() and local.is_file():
+            return json.loads(local.read_text())
+    except (OSError, ValueError):
+        pass
+    return {}
 
 
 def read_manifest_from_dir(directory: Path) -> Dict[str, Any]:

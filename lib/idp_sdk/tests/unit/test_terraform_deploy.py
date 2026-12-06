@@ -2220,6 +2220,40 @@ class TestRolePolicyConvergence:
         assert calls.cmds[-1] == self.APPLY
         assert "was ever on a module before 0.6.16" in caplog.text
 
+    def _install_local_only(self, directory, version):
+        """A directory copied without .terraform/: main.tf names the local module
+        and .idp-module/ holds the one the deployment was applied with."""
+        module = directory / tf.LOCAL_MODULE_DIR
+        module.mkdir(parents=True)
+        (module / tf.MANIFEST_NAME).write_text(
+            json.dumps({**MANIFEST, "version": version})
+        )
+        (directory / "main.tf").write_text(
+            f"{tf.ROOT_MARKER}\n"
+            f'module "idp" {{\n  source = "{tf.LOCAL_MODULE_SOURCE}"\n}}\n'
+        )
+        (directory / tf.LOCAL_STATE_FILE).write_text("{}")
+
+    def test_without_terraform_dir_the_installed_module_decides_the_check(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """.terraform/ is regenerable, .idp-module/ is not: the version the
+        deployment was on is read from .idp-module/ when .terraform/ is gone."""
+        self._install_local_only(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    def test_without_terraform_dir_a_post_0_6_16_module_is_not_checked(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install_local_only(tmp_path, "0.6.16")
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
     def test_the_undecided_warning_is_given_once_per_directory(
         self, monkeypatch, tmp_path, no_cfn_stack, caplog
     ):
@@ -2285,6 +2319,30 @@ class TestRolePolicyConvergence:
 class TestRefusedDirectoryKeepsNoStagedModule:
     """The module is staged before main.tf is written for it; a directory
     write_root_config refuses must not keep the staged copy."""
+
+    def test_a_failed_cleanup_does_not_hide_the_refusal(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", _Calls())
+        real = tf.recover_module_dir
+        calls = []
+
+        def recover(directory):
+            calls.append(directory)
+            if len(calls) > 2:  # the cleanup after the refusal
+                raise PermissionError(13, "Permission denied", str(directory))
+            return real(directory)
+
+        monkeypatch.setattr(tf, "recover_module_dir", recover)
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+            )
 
     def test_a_foreign_main_tf_leaves_no_staged_module(
         self, monkeypatch, tmp_path, no_cfn_stack

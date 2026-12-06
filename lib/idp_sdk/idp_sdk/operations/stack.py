@@ -405,10 +405,7 @@ class StackOperation:
         tf.recover_module_dir(directory)
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
-        try:
-            previous_manifest = tf.read_manifest_from_dir(directory)
-        except IDPConfigurationError:
-            previous_manifest = {}
+        previous_manifest = tf.read_installed_manifest(directory)
         previous_defaults = tf.read_module_defaults_from_dir(directory)
         # Before anything is written, so a refused bucket leaves the directory
         # as it was.
@@ -443,8 +440,12 @@ class StackOperation:
         except BaseException:
             # A refused directory (a main.tf idp-cli did not write, a value it
             # cannot accept) keeps no staged copy; one main.tf was already
-            # written for is rolled forward, as the next run would.
-            tf.recover_module_dir(directory)
+            # written for is rolled forward, as the next run would. A failure
+            # of that cleanup must not hide the refusal the user needs to read.
+            try:
+                tf.recover_module_dir(directory)
+            except OSError as cleanup:
+                logger.warning("Could not clean up %s: %s", directory, cleanup)
             raise
         tf.activate_staged_module(directory)
         if backend is not None:
