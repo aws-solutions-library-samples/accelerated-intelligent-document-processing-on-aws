@@ -68,7 +68,9 @@ def _run_job(payload):
     augment = bool(payload.get("augment", False))
     append = bool(payload.get("append", False))
     extra = payload.get("scenario") or payload.get("extra", "")
-    model_id = generator_model_id(payload.get("modelId"))
+    model_id = generator_model_id(
+        payload.get("modelId"), region=os.environ.get("STACK_REGION") or None
+    )
     allowed_field_names = set(payload.get("allowedFieldNames", []))
 
     work_dir = tempfile.mkdtemp(prefix="synthesis-runtime-")

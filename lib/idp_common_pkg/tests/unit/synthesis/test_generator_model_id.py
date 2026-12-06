@@ -102,3 +102,14 @@ def test_the_runtime_is_given_the_stacks_region():
         encoding="utf-8"
     )
     assert 'region=os.environ.get("STACK_REGION")' in handler
+
+
+@pytest.mark.unit
+def test_a_region_given_wins_over_the_environment(monkeypatch):
+    """The AgentCore runtime passes ``STACK_REGION``, which need not match
+    ``AWS_REGION`` or be the only Region variable it carries."""
+    assert generator_model_id(region="eu-west-1") == "eu.anthropic.claude-sonnet-4-6"
+    handler = (_TEMPLATE.parent / "agent-source" / "runtime" / "handler.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'payload.get("modelId"), region=os.environ.get("STACK_REGION")' in handler

@@ -574,3 +574,33 @@ class _ConfigWithFields:
 
     def __call__(self, **kwargs):
         return kwargs
+
+
+def test_seeds_session_calls_the_region_the_roles_were_translated_for(
+    _no_region_env, tmp_path, monkeypatch
+):
+    """strands takes the session's Region before ``AWS_REGION``; a session with
+    none would send ``eu.`` ids to its own default Region."""
+    _fake_registry(monkeypatch)
+    captured = {}
+
+    class _Generator:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def generate_batch(self, *_a, **_k):
+            return _FakeBatchResult([])
+
+    fake = sys.modules["seed_data"]
+    fake.Generator = _Generator
+    monkeypatch.setattr(engine, "generator_available", lambda: (True, ""))
+    monkeypatch.setattr(engine, "_raise_seed_node_timeout", lambda: None)
+    monkeypatch.setattr(engine, "_render_without_remote_fetches", lambda: None)
+    monkeypatch.setattr(fake, "ModelConfig", _ConfigWithFields(fake.ModelConfig))
+    job = engine.SynthesisJob(
+        schema_dir=_write_schema_dir(tmp_path),
+        out_dir=str(tmp_path / "out"),
+        region="eu-central-1",
+    )
+    engine.synthesize(job)
+    assert captured["session"].region_name == "eu-central-1"

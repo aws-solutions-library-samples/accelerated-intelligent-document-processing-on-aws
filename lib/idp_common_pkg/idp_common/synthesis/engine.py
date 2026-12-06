@@ -230,8 +230,8 @@ def _registered_key(models: Dict[str, Any], key: str, model_id: str) -> str:
 def _seed_role_defaults() -> Dict[str, str]:
     """Each role SEED's ``ModelConfig`` declares -> the registry key it defaults to.
 
-    Only declared roles: passing ``ModelConfig`` a role it does not declare would
-    fail in its validator. When the declarations cannot be read, only the job's
+    Only declared roles: ``ModelConfig`` silently ignores a role it does not
+    declare, so passing one would look like a setting that took effect. When the declarations cannot be read, only the job's
     own roles are returned, which is what the engine passed before it set every
     role.
     """
@@ -297,9 +297,10 @@ def _seed_role_models(model_id: Optional[str], region: str) -> Dict[str, str]:
 def _job_region(job: "SynthesisJob") -> str:
     """The Region a run's model ids must be callable from.
 
-    The job's own, else ``AWS_REGION`` / ``AWS_DEFAULT_REGION``, else the Region
-    boto3 resolves (a shared config file or the instance metadata service), which
-    is the Region SEED's Bedrock client will call.
+    The job's own, else ``AWS_REGION`` / ``AWS_DEFAULT_REGION``, else the
+    ``region`` of a shared config file, which is all ``boto3.Session`` adds.
+    ``synthesize`` hands the result to SEED's session, so its Bedrock client calls
+    the Region the roles were translated for.
     """
     if job.region:
         return job.region
@@ -477,7 +478,8 @@ def synthesize(
     from seed_data import Generator, ModelConfig
 
     batch_out = os.path.join(job.out_dir, "_batch")
-    model_kwargs = _seed_role_models(job.model_id, _job_region(job))
+    region = _job_region(job)
+    model_kwargs = _seed_role_models(job.model_id, region)
 
     # Share one boto3 Session across SEED's concurrent workers. Without it SEED
     # creates a fresh Session per worker thread, which races botocore's
@@ -493,7 +495,9 @@ def synthesize(
         renderer=SEED_RENDERER,
         output_dir=batch_out,
         augment=job.augment,
-        session=boto3.Session(),
+        # The Region the roles were translated for, so SEED's Bedrock client
+        # calls it: strands takes the session's Region before AWS_REGION.
+        session=boto3.Session(region_name=region or None),
         timeout=_seed_pipeline_timeout_s(),
     )
 

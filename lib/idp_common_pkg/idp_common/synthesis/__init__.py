@@ -47,18 +47,21 @@ from idp_common.synthesis.schema_bridge import (
 GENERATOR_MODEL_ENV = "GENERATOR_MODEL_ID"
 
 
-def generator_model_id(requested: Optional[str] = None) -> str:
+def generator_model_id(
+    requested: Optional[str] = None, region: Optional[str] = None
+) -> str:
     """The model a generation or schema-authoring job runs on.
 
     ``requested`` (a job's own ``modelId``) when given, else
     ``GENERATOR_MODEL_ID`` when set, else Claude Sonnet 4.6 through the
-    inference profile of the Region this runs in: a ``us.`` profile cannot be
-    invoked from an EU Region, so a fixed ``us.`` default would fail there.
+    inference profile of ``region``, or of the Region this runs in: a ``us.``
+    profile cannot be invoked from an EU Region, so a fixed ``us.`` default would
+    fail there.
     """
     return (
         requested
         or os.environ.get(GENERATOR_MODEL_ENV)
-        or regional_default(SONNET_4_6_MODEL_ID, stack_region())
+        or regional_default(SONNET_4_6_MODEL_ID, region or stack_region())
     )
 
 
