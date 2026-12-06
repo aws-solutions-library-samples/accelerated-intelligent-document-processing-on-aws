@@ -20,6 +20,7 @@ import {
   textContains,
   textEquals,
   wildcardMatch,
+  MAX_FILTER_TOKENS,
   RUN_FILTER_FIELDS,
 } from '../runFilter';
 
@@ -300,6 +301,21 @@ describe('the filter in the URL', () => {
     ['a value far too long', JSON.stringify({ operation: 'and', tokenGroups: [token('context', ':', 'x'.repeat(501))] })],
   ])('ignores a filter with %s', (_, raw) => {
     expect(parseRunFilter(raw)).toBeNull();
+  });
+
+  it('ignores a filter with more tokens in all than the cap, however they are grouped', () => {
+    const group = (n: number) => ({ operation: 'or', tokens: Array.from({ length: n }, (_, i) => token('testRunId', '=', `run-${i}`)) });
+    // Every group is small; together they pass the cap.
+    const grouped = { operation: 'and', tokenGroups: Array.from({ length: 6 }, () => group(10)) };
+    expect(parseRunFilter(JSON.stringify(grouped))).toBeNull();
+    const mixed = { operation: 'and', tokenGroups: [group(MAX_FILTER_TOKENS), token('status', '=', 'A')] };
+    expect(parseRunFilter(JSON.stringify(mixed))).toBeNull();
+  });
+
+  it('reads a filter of exactly the cap, split across groups', () => {
+    const group = (n: number) => ({ operation: 'or', tokens: Array.from({ length: n }, (_, i) => token('testRunId', '=', `run-${i}`)) });
+    const raw = { operation: 'and', tokenGroups: [group(MAX_FILTER_TOKENS - 10), group(9), token('status', '=', 'A')] };
+    expect(parseRunFilter(JSON.stringify(raw))?.tokenGroups).toHaveLength(3);
   });
 
   it('ignores an absent filter', () => {

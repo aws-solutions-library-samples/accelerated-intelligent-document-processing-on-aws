@@ -251,8 +251,10 @@ export const serializeRunFilter = (query: PropertyFilterQuery): string => {
   });
 };
 
-// Bounds on what a URL may ask for, well above what anyone types.
-const MAX_ENTRIES = 50;
+// Bounds on what a URL may ask for, well above what anyone types. The tokens are counted
+// across every group, not per group: each one is matched against every loaded run, so a cap
+// per level would let a link carry its square (2,500 tokens against 5,000 runs).
+export const MAX_FILTER_TOKENS = 50;
 const MAX_VALUE_LENGTH = 500;
 
 const isOperation = (value: unknown): value is 'and' | 'or' => value === 'and' || value === 'or';
@@ -274,8 +276,8 @@ const validToken = (raw: unknown): PropertyFilterToken | null => {
 
 /**
  * The filter a URL holds, or null when it holds none or one that is malformed in any part: an
- * unknown field or operator, a value of the wrong shape, nesting deeper than a group. A shared
- * link is either applied as written or not at all.
+ * unknown field or operator, a value of the wrong shape, nesting deeper than a group, more than
+ * `MAX_FILTER_TOKENS` tokens in all. A shared link is either applied as written or not at all.
  */
 export const parseRunFilter = (raw: string | null): PropertyFilterQuery | null => {
   if (!raw) return null;
@@ -287,17 +289,21 @@ export const parseRunFilter = (raw: string | null): PropertyFilterQuery | null =
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const { operation, tokenGroups } = parsed as Record<string, unknown>;
-  if (!isOperation(operation) || !Array.isArray(tokenGroups) || !tokenGroups.length || tokenGroups.length > MAX_ENTRIES) return null;
+  if (!isOperation(operation) || !Array.isArray(tokenGroups) || !tokenGroups.length || tokenGroups.length > MAX_FILTER_TOKENS) return null;
   const entries: Entry[] = [];
+  let tokenCount = 0;
   for (const entry of tokenGroups) {
     if (entry && typeof entry === 'object' && 'tokens' in entry) {
       const group = entry as Record<string, unknown>;
-      if (!isOperation(group.operation) || !Array.isArray(group.tokens) || !group.tokens.length || group.tokens.length > MAX_ENTRIES)
-        return null;
+      if (!isOperation(group.operation) || !Array.isArray(group.tokens) || !group.tokens.length) return null;
+      tokenCount += group.tokens.length;
+      if (tokenCount > MAX_FILTER_TOKENS) return null;
       const tokens = group.tokens.map(validToken);
       if (tokens.some((token) => token === null)) return null;
       entries.push({ operation: group.operation, tokens: tokens as PropertyFilterToken[] });
     } else {
+      tokenCount += 1;
+      if (tokenCount > MAX_FILTER_TOKENS) return null;
       const token = validToken(entry);
       if (!token) return null;
       entries.push(token);
