@@ -118,7 +118,7 @@ describe('the edit screen bar with Refresh', () => {
       </EditScreen>,
       { wrapper: English },
     );
-    expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Cancel', 'Save', 'Process Changes']);
     button('Refresh').click();
     expect(onAction).toHaveBeenCalledWith('refresh');
   });

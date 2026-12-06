@@ -19,6 +19,7 @@ that the tracker activates when phase 1 succeeds.
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
@@ -34,6 +35,7 @@ from .models import (
     ReviewDecision,
     ReviewItemRecord,
     ReviewReason,
+    ReviewResultEntry,
     RoutedBy,
     presentation,
 )
@@ -45,8 +47,40 @@ logger = logging.getLogger(__name__)
 
 #: When the sweeper first looks at a HOLDING item (phase 1 should end well before).
 HOLDING_SWEEP_MS = 15 * 60_000
-#: Provisional TTL of a HOLDING item; activation sets the real one (D69).
+#: Provisional TTL of a HOLDING item; activation sets the real one (D69). The
+#: cycle's history entries never take it: they carry ``HistoryExpiresAfter``.
 HOLDING_TTL_SECONDS = 2 * 86_400
+
+#: Document history stores by tracking table name, reused across invocations.
+_HISTORY_STORES: dict[str, Any] = {}
+
+
+def row_history_ttl(doc_key: str) -> Optional[int]:
+    """The tracking row's ``ExpiresAfter``: the TTL a placement captures for its
+    cycle's history entries (``HistoryExpiresAfter``).
+
+    The tracking table is the one ``document_history.history_store_from_env``
+    names. ``None`` when no table is named, the row is missing or has no TTL, or
+    the read fails (logged): activation then fills the TTL from the retention.
+    """
+    from idp_common.document_history.store import (
+        ROW_MISSING,
+        TABLE_ENV_VARS,
+        DocumentHistoryStore,
+    )
+
+    table = next((os.environ[n] for n in TABLE_ENV_VARS if os.environ.get(n)), None)
+    if not table:
+        return None
+    try:
+        history_store = _HISTORY_STORES.get(table)
+        if history_store is None:
+            history_store = _HISTORY_STORES[table] = DocumentHistoryStore(table)
+        ttl = history_store.row_expires_after(doc_key)
+    except Exception:  # noqa: BLE001 — the placement stands; activation fills it
+        logger.warning("event=review_history_ttl_unreadable", exc_info=True)
+        return None
+    return None if ttl is ROW_MISSING else ttl
 
 
 TEST_STUDIO_SOURCE = "test-studio"
@@ -234,7 +268,9 @@ def _finalize_of(
         # correction, whatever drafts exist (one saved before a move, say).
         if apply and item.restart_step != EXTRACTION and item.corrections_allowed:
             drafts = store.list_drafts(doc_key, item.cycle_id)
-            apply_corrections(document, drafts, s3, output_bucket)
+            # The item lets the corrections be recorded once in the document's
+            # history, as the cycle's field edits.
+            apply_corrections(document, drafts, s3, output_bucket, item=item)
         outcome = "complete"
     elif item.disposition in MACHINE_RESULT_DISPOSITIONS:
         # Removed from review by an Admin, or skipped (Skip All Reviews):
@@ -296,6 +332,9 @@ def place_for_review(
     placement_count: int = 1,
     carried_metering_json: Optional[str] = None,
     previous_event: str = "superseded",
+    recorded_results: Optional[list[ReviewResultEntry]] = None,
+    status_sequence: int = 0,
+    history_expires_after: Optional[int] = None,
     s3: Any,
     output_bucket: str,
     now: datetime,
@@ -312,6 +351,15 @@ def place_for_review(
     confidence alert. The sections in review are then every processed section,
     so the reviewer can work on any of them. With ``routed_by``, the new cycle's
     history gets a ``routed`` entry.
+
+    ``recorded_results`` are the review results the new cycle carries (a reroute,
+    a send-back, a retry; see ``review_results.carried_results``), and
+    ``status_sequence`` the sequence the document's status object has reached, so
+    the next one published is later. A reroute keeps the earlier status object
+    until activation publishes the next one; any other replacement deletes it.
+
+    ``history_expires_after`` is the tracking row's TTL (``row_history_ttl``):
+    the new cycle's history entries keep it, not the item's provisional one.
 
     The tracker activates the item when the run succeeds.
     """
@@ -353,26 +401,32 @@ def place_for_review(
         phase1_execution_arn=execution_arn,
         sweep_at_ms=now_ms + HOLDING_SWEEP_MS,
         expires_after=int(now.timestamp()) + HOLDING_TTL_SECONDS,
+        history_expires_after=history_expires_after,
         routed_by=routed_by,
         placement_count=placement_count,
         processing_mode=mode,
         carried_metering_json=carried_metering_json,
         placed_layout=layout_of(document),
+        recorded_results=list(recorded_results or []),
+        status_sequence=status_sequence,
         **presentation(current_definition(store, queue)),
     )
-    history = None
+    history: list[dict[str, Any]] = []
     if supersede is not None:
         details: dict[str, Any] = {"by_cycle": cycle_id}
         if previous_event == "rerouted":
             details["queue"] = queue_name
             details["rule_id"] = routed_by.rule_id if routed_by else ""
-        history = store.history_txn_item(
+            latest = supersede.recorded_results[-1:] if supersede else []
+            if latest:
+                details["result"] = latest[0].review_result
+        history = store.history_txn_items(
             doc_key,
             supersede.cycle_id,
             previous_event,
             None,
             details,
-            supersede.expires_after,
+            keys.history_ttl(supersede),
             now_ms=now_ms,
             now_iso=_iso(now),
         )
@@ -394,13 +448,13 @@ def place_for_review(
                     "routing_reason": routed_by.reason,
                     "reason_source": routed_by.reason_source,
                 },
-                record.expires_after,
+                keys.history_ttl(record),
                 now_ms=now_ms,
                 now_iso=_iso(now),
             )
         except Exception:  # noqa: BLE001 — the item records the rule; history is extra
             logger.warning("event=review_history_put_failed", exc_info=True)
-    if supersede is not None and output_bucket:
+    if supersede is not None and output_bucket and previous_event != "rerouted":
         from . import status_object
 
         try:
@@ -510,6 +564,7 @@ def route_for_review(
         item=item,
         queue=queue,
         reasons=reasons,
+        history_expires_after=row_history_ttl(doc_key),
         s3=s3,
         output_bucket=out_bucket,
         now=now,

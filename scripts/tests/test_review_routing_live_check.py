@@ -297,7 +297,7 @@ class FakeStack:
             "priority": 5,
             "checklist": [],
             "rejectReasons": ["Illegible"],
-            "skipReasons": ["Out of time"],
+            "releaseReasons": ["Out of time"],
             "timeLimitMinutes": 60,
             "eligibleAnnotators": list(annotators),
             "isDefaultQueue": default,
@@ -884,8 +884,9 @@ class FakeStack:
                         policy_failure_count=routed["policyFailureCount"],
                     )
             return {
-                "schema_version": "1.0" if old else "1.1",
+                "schema_version": "1.0" if old else "1.2",
                 "status": shown,
+                "review_result": "accepted" if shown == "complete" else None,
                 "cycle_id": doc["cycle_id"]
                 if doc["item"] is None
                 else doc["item"]["cycleId"],
@@ -1293,7 +1294,7 @@ class FakeStack:
         self._start_run(key, states, live.REJECTED)
         return {"state": "REJECTED"}
 
-    def op_removeReviewItem(self, role, args):
+    def op_skipReviewItem(self, role, args):
         if role != "admin":
             raise PermissionError("Admins only")
         self._item(args)
@@ -2481,7 +2482,9 @@ def test_the_send_back_names_no_step(state_file):
     assert failed(run(stack, state_file, "reasons-and-restart", deps)) == []
     assert failed(run(stack, state_file, "scenarios", deps)) == []
 
-    assert [sorted(args) for args in sent] == [["cycleId", "note", "objectKey"]] * 2
+    assert [sorted(args) for args in sent] == [
+        ["cycleId", "objectKey", "reviewNote"]
+    ] * 2
 
 
 def test_a_second_annotator_who_is_not_on_the_queue_proves_nothing(state_file):

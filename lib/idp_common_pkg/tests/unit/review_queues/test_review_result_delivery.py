@@ -260,19 +260,19 @@ class TestStatusObject:
         assert obj["results"][0]["answers"]["approve_change"] is False
         jsonschema.validate(obj, _schema())
 
-    def test_with_none_it_is_1_1_with_no_results_key(self):
+    def test_with_none_it_has_no_results_key(self):
         obj = self._build(None).dump()
-        assert obj["schema_version"] == "1.1"
+        assert obj["schema_version"] == "1.2"
         assert "results" not in obj
         jsonschema.validate(obj, _schema())
         assert self._build([]).dump() == obj
 
-    def test_the_schema_refuses_results_on_1_1(self):
+    def test_the_schema_refuses_an_earlier_version_and_a_malformed_result(self):
         obj = self._build(None).dump()
         with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({**obj, "results": [_result()]}, _schema())
+            jsonschema.validate({**obj, "schema_version": "1.1"}, _schema())
         with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({**obj, "schema_version": "1.2"}, _schema())
+            jsonschema.validate({**obj, "results": [{"queue": "q"}]}, _schema())
 
     def test_the_object_metadata_names_the_version_written(self):
         s3 = MagicMock()

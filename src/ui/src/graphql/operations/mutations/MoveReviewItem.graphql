@@ -1,5 +1,5 @@
-mutation MoveReviewItem($objectKey: String!, $cycleId: String!, $targetQueue: String!) {
-  moveReviewItem(objectKey: $objectKey, cycleId: $cycleId, targetQueue: $targetQueue) {
+mutation MoveReviewItem($objectKey: String!, $cycleId: String!, $targetQueue: String!, $reviewNote: String) {
+  moveReviewItem(objectKey: $objectKey, cycleId: $cycleId, targetQueue: $targetQueue, reviewNote: $reviewNote) {
     objectKey
     cycleId
     profile
@@ -26,11 +26,10 @@ mutation MoveReviewItem($objectKey: String!, $cycleId: String!, $targetQueue: St
     draftUpdatedAt
     draftUpdatedBy
     escalated
-    escalationNote
-    disposition
-    disposedBy
-    disposedAt
-    rejectReason
+    reviewResult
+    reviewReason
+    reviewReasonLabel
+    reviewTarget
     version
   }
 }

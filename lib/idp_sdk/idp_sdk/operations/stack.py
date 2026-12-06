@@ -387,11 +387,15 @@ class StackOperation:
         module_url, sha = tf.resolve_module_source(
             module_url, pointer_url, module_version
         )
-        manifest = tf.load_module_manifest(
+        module_zip = tf.load_module_zip(
             module_url,
             sha,
             checksum_source="the versions index" if module_version else "its pointer",
         )
+        manifest = tf.manifest_from_zip(module_zip)
+        # Finish or undo a module install an interrupted deploy left, so the
+        # installed module read next is the one main.tf was written for.
+        tf.recover_module_dir(directory)
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
         try:
@@ -409,6 +413,11 @@ class StackOperation:
         # The label stack records every parameter's value in effect, so a
         # parameter not passed keeps it, as on a CloudFormation update, and a
         # second operator deploying from another directory reads the same values.
+        # Terraform reads the module from .idp-module instead of downloading it
+        # again, so init needs no access to the module's bucket. It is staged
+        # first, main.tf is written for it (the commit point recovery reads),
+        # and only then is it swapped in.
+        module_sha256 = tf.stage_module(directory, module_zip)
         values = tf.write_root_config(
             directory,
             region=region,
@@ -420,7 +429,10 @@ class StackOperation:
             assume_role_arn=assume_role_arn,
             recorded=tf.label_parameter_values(stack),
             tags=tags,
+            module_source=tf.LOCAL_MODULE_SOURCE,
+            module_sha256=module_sha256,
         )
+        tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
             operation = "UPDATE" if backend["state_exists"] else "CREATE"
@@ -519,6 +531,10 @@ class StackOperation:
         role = tf.check_assume_role_arn(assume_role_arn)
         if role:
             tf.set_assume_role(directory / "main.tf", role, self._client._region)
+        # A module swap an interrupted deploy left half done is finished or
+        # undone first, so init finds a whole module.
+        tf.recover_module_dir(directory)
+        tf.check_local_module_present(directory)
         # Plain init: the module and providers are the ones the deployment was
         # applied with, recorded in the lock file; nothing should float here.
         runner.init()

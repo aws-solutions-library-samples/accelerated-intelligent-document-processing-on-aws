@@ -43,12 +43,19 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: tests inherit them too, and a test calling main() would then act as the weekly
 #: run it is sitting in: on the eu-central-1 schedule, `IDP_TEST_REGION` made six
 #: tests fail and the run never reached its deploy. A test that needs one sets it.
+#: Every variable a `$CI_PIPELINE_SOURCE == "schedule" && $IDP_...` rule in
+#: .gitlab-ci.yml reads belongs here; test_ci_run_selectors.py derives that set
+#: from the file and fails on one this list misses, which is how the weekly
+#: Terraform-upgrade schedule's own variable once failed five tests in its run.
 CI_RUN_SELECTORS = (
     "CI_PIPELINE_SOURCE",
     "IDP_TEST_REGION",
     "IDP_RUN_PROBES",
     "IDP_IAC",
     "IDP_RUN_TERRAFORM_MIGRATION",
+    "IDP_RUN_TERRAFORM_UPGRADE",
+    "IDP_RUN_LOAD_PROBE",
+    "IDP_EDGE_SWEEP",
 )
 
 

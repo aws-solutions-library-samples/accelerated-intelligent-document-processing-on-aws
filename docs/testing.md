@@ -490,9 +490,12 @@ with a pinned package's name and a range that includes the pinned version. It is
 list to review, not a gate: it is read from prose, and it never changes the exit
 code. It needs a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or a `gh` login), and
 says "not checked" without one; `make dep-audit DEP_AUDIT_ARGS=--no-unmapped`
-skips it. GitLab's `dep_audit` job runs it. GitHub's passes `--no-unmapped`,
-because the Actions token's hourly request limit is shared by every job in the
-repository and one run of this report uses about a third of it.
+skips it. GitLab's `dep_audit` job runs it. GitHub's pull-request `dep_audit`
+passes `--no-unmapped`, because the Actions token's hourly request limit is shared
+by every job in the repository and one run of this report uses about a third of
+it. The one GitHub workflow that does run it is the daily dependency steward
+(`.github/workflows/dep-steward.yml`), which acts on these advisories before they
+are mapped; that is one run a day against the same shared budget.
 
 An advisory in that list is not allowlisted: there is no OSV finding for the entry
 to suppress, so it would fail the audit as stale. Once reviewed it needs no

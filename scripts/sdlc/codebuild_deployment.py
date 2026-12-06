@@ -5655,9 +5655,10 @@ def stage_terraform_root(stack_name, admin_email, terraform, param_pairs, s3=Non
     `idp-cli deploy --terraform` would write main.tf and terraform.tfvars itself,
     but only once it starts; a build killed during the apply would then leave
     state in S3 with nothing to destroy it from. Writing them first with the
-    SDK's own writer (the deploy rewrites the same content, and keeps the
-    tfvars) and copying them up means the reaper always has the configuration
-    the state belongs to. `run.json` records what it needs beside them.
+    SDK's own writer (the deploy then rewrites main.tf to point at the module it
+    extracts locally, and keeps the tfvars) and copying them up means the reaper
+    always has the configuration the state belongs to. `run.json` records what it
+    needs beside them.
     """
     # Private SDK module on purpose: the writer `deploy --terraform` itself uses.
     from idp_sdk._core import terraform_deploy as tf  # noqa: TID251

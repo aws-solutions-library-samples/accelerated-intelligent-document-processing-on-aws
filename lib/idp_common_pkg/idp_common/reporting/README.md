@@ -33,6 +33,37 @@ Two things to know:
   existing reporting shape. An empty `instances` list falls back to the single-row
   path.
 
+### Glue descriptions from the class schema (`schema_columns.py`)
+
+`schema_columns.iter_schema_columns` walks a class's JSON Schema and yields the
+`document_sections_<class>` columns it produces, each with its description: one
+column per leaf attribute (`inference_result.<group>.<attribute>`, lowercased,
+with `#/$defs/` references resolved and a property's own keys overriding the
+definition's), and one column per list. The analytics agent's schema prompt and
+the reporting writer both read this walk, so the two cannot disagree about which
+columns a class has.
+
+`_create_or_update_glue_table` writes the descriptions to Glue: the class
+description as the table `Description` and each attribute's description as the
+column `Comment`, plus fixed descriptions for the writer's own columns
+(`STANDARD_SECTION_COLUMN_COMMENTS`). Values are collapsed to one line and cut
+to Glue's limits (255 characters for a comment, 2,048 for a description).
+
+⚠️ They are **filled, never rewritten.** `_merge_glue_columns(..., comments)` sets
+a `Comment` only on a column that has none, and the table description is replaced
+only when it is empty or the legacy generic text. Each document is reported under
+its own configuration version, so rewriting on difference would alternate between
+two versions' descriptions and archive a table version on each switch; it would
+also overwrite a comment curated in the catalog. A table that predates this is
+backfilled by the next document of its class, in one `UpdateTable`.
+
+⚠️ That depends on the scheduled `DocumentSectionsCrawler` in `template.yaml`,
+which crawls the same tables: it is configured to merge new columns
+(`"Tables": {"AddOrUpdateBehavior": "MergeNewColumns"}`), so a crawl leaves
+existing columns and their comments alone. A crawler that replaced the column list
+would wipe the comments and the writer would refill them on every crawl.
+`scripts/tests/test_section_crawler_keeps_columns.py` pins the setting.
+
 ### SaveReportingData Class
 
 The `SaveReportingData` class is the main component of the reporting module. It provides methods to save different types of document data to a reporting bucket in Parquet format, including automated cost calculation capabilities.
@@ -159,7 +190,7 @@ reporter = SaveReportingData(
 ### Cost Calculation Process
 
 1. **Configuration Loading**: Pricing data is loaded from the config dictionary and cached for performance
-   - A price is read with `idp_common.config.models.read_price`, never bare `float()`. It accepts a non-negative decimal with an optional exponent (`PRICE_PATTERN`) whose value is finite, with surrounding whitespace tolerated (`PRICE_WHITESPACE`: the characters both `float()` and JavaScript's `Number()` skip), and anything else makes that unit **unpriced**. An entry whose every price is invalid, or that lists no units, still matches its key, so its units are unpriced rather than priced from a shorter key the suffix walk would otherwise reach, which is also how the web UI's cost panel treats it. `PricingConfig` refuses anything `parse_price` rejects on save (whitespace included), and a null price, which `PricingUnit` otherwise reads as `"0.0"` (so a processing configuration or a stored record holding one still loads, valued at zero). The web UI reads prices with the same rule (`readPrice` in `src/ui/src/components/pricing-layout/price-format.ts`) and saves them with the same rule (`parsePrice`), so a price is valued here exactly as the web UI values it. A `PricingConfig` read back from storage is validated under `STORED_PRICING_CONTEXT`, which logs an invalid price and keeps it instead of failing the load, so a table saved before the check existed still loads.
+   - A price is read with `idp_common.config.models.read_price`, never bare `float()`. It accepts a non-negative decimal with an optional exponent (`PRICE_PATTERN`) whose value is finite, with surrounding whitespace tolerated (`PRICE_WHITESPACE`: the characters both `float()` and JavaScript's `Number()` skip), and anything else makes that unit **unpriced**. `build_pricing_map` records such a unit as `None` rather than leaving it out, so it is unpriced in every case: left out, it read as a unit the entry does not list, which is `$0.00` when the unit is declared non-chargeable or its count is 0 (the web UI's `toPricingLookup` keeps it as `null` for the same reason). An entry whose every price is invalid, or that lists no units, still matches its key, so its units are unpriced rather than priced from a shorter key the suffix walk would otherwise reach, which is also how the web UI's cost panel treats it. `PricingConfig` refuses anything `parse_price` rejects on save (whitespace included), and a null price, which `PricingUnit` otherwise reads as `"0.0"` (so a processing configuration or a stored record holding one still loads, valued at zero). The web UI reads prices with the same rule (`readPrice` in `src/ui/src/components/pricing-layout/price-format.ts`) and saves them with the same rule (`parsePrice`), so a price is valued here exactly as the web UI values it. A `PricingConfig` read back from storage is validated under `STORED_PRICING_CONTEXT`, which logs an invalid price and keeps it instead of failing the load, so a table saved before the check existed still loads.
 2. **Service Matching**: The pricing key is resolved by **exact** match on `service_api`, then on progressively shorter `/`-delimited suffixes of it (longest wins). This is the same rule the benchmark harness uses (`benchmarks/harness/lib.py::price_metering`), so a benchmark cost and a reported cost for the same metering map agree.
 3. **Unit Matching**: The unit name is matched **exactly** within the resolved entry
 4. **Cost Calculation**: `estimated_cost = value × unit_cost` for each metering record
@@ -462,7 +493,7 @@ than raw metering:
 - `metering_docs_hourly` — hourly doc/pages/runs rollup, hour × config_version (`n_docs`, `sum_pages`, `n_runs`), aggregated via MAX-per-doc to avoid fanning `number_of_pages` out by service/unit rows
 - `metering_docs_daily` — daily doc/pages/runs rollup, day × config_version (`n_docs`, `sum_pages`, `n_runs`), where `n_docs` is a doc-hours count (a doc processed across two hours counts twice)
 - `n_docs` counts documents and `n_runs` counts runs — one run is one `(document_id, timestamp)` pair, so a reprocessed document raises `n_runs` only. `SUM(n_runs)` is exact over any set of rows; `SUM(n_docs)` is an upper bound on distinct documents
-- `control_plane_hourly` — per-Lambda cost attribution for control-plane infra
+- `control_plane_hourly` — per-Lambda cost attribution for control-plane infra. `est_bedrock_cost` is NULL (unpriced) for a row whose Bedrock tokens have no usable rate — no pricing entry for the model, or no valid input or output token price on it — rather than 0.0; a side with no tokens costs nothing at any rate (`_bedrock_side_cost` in `src/lambda/data_mart_rollup/index.py`)
 
 See [`docs/reporting-sql-layer.md`](../../../../docs/reporting-sql-layer.md)
 for the tier picker (`<2h → raw`, `2-24h → hourly`, `>24h → daily`),

@@ -237,6 +237,9 @@ STATUS: dict[str, tuple[int, str]] = {
     # Low x High. The routing table is Admin-only, but the profile settings that
     # feed it are Author-editable and a reprocess can skip the steps that feed it.
     "HITL.T06": (3, "Partially Mitigated"),
+    # Low x Medium (IDP-0015): server-written, scope-checked history; notes are
+    # readable by every role in the document's scope by design.
+    "HITL.T07": (2, "Partially Mitigated"),
     # Tenant isolation in a shared stack (v0.6.14). Likelihood x Severity per entry.
     # Medium x High: Off with Manual is the default and reads an unscoped non-Admin
     # as unrestricted; Strict or an external grant source fails closed.

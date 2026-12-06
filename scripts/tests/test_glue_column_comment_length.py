@@ -116,3 +116,64 @@ def test_glue_column_comment_fits_the_limit(
         "limit, so the table fails to create and the stack rolls back. Shorten it "
         "and keep the longer explanation in the docs."
     )
+
+
+def _data_columns() -> list[tuple[Path, str, str, object]]:
+    """Every ``StorageDescriptor`` column of every template Glue table, with its comment.
+
+    Partition keys are left out: the partition key is the same ``date``/``hour``
+    on every table and its meaning is documented once, and a comment added to a
+    partition key on an existing table is a partition-key change to Glue.
+    """
+    out: list[tuple[Path, str, str, object]] = []
+    for path in _templates():
+        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=_CfnLoader)
+        for logical_id, resource in (doc.get("Resources") or {}).items():
+            if not isinstance(resource, dict):
+                continue
+            if resource.get("Type") != "AWS::Glue::Table":
+                continue
+            table = (resource.get("Properties") or {}).get("TableInput") or {}
+            for column in (table.get("StorageDescriptor") or {}).get("Columns") or []:
+                if isinstance(column, dict):
+                    out.append(
+                        (
+                            path,
+                            logical_id,
+                            str(column.get("Name")),
+                            column.get("Comment"),
+                        )
+                    )
+    return out
+
+
+@pytest.mark.unit
+def test_data_columns_are_discovered():
+    """A vacuous pass here would let an undescribed column through."""
+    assert _data_columns(), (
+        "discovery found no Glue table column at all, though template.yaml declares "
+        "the reporting tables — the loader or the template discovery has broken."
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "path,logical_id,column,comment",
+    _data_columns(),
+    ids=[f"{lid}.{col}" for _, lid, col, _ in _data_columns()],
+)
+def test_every_glue_column_has_a_description(
+    path: Path, logical_id: str, column: str, comment: object
+):
+    """Catalog consumers (Athena, Amazon Quick, AWS Context) read the comment as the
+    column's meaning, so a reporting column without one is a column only its name
+    explains."""
+    assert isinstance(comment, str) and comment.strip(), (
+        f"{path.relative_to(REPO_ROOT)}: {logical_id} column {column!r} has no "
+        "Comment. Describe what the column holds, in one line of at most "
+        f"{MAX_GLUE_COLUMN_COMMENT} characters."
+    )
+    assert "\n" not in comment, (
+        f"{path.relative_to(REPO_ROOT)}: {logical_id} column {column!r} has a "
+        "multi-line Comment, which Glue rejects."
+    )

@@ -83,6 +83,25 @@ const COLUMN_DEFINITIONS = [
     minWidth: 150,
   },
   {
+    id: 'attributesCarried',
+    header: 'Attributes',
+    // Whether the original's document attributes reached the redacted copy. In
+    // "Redact & stop" mode the original is deleted, so "Dropped" means the copy
+    // is the only record left and it has none.
+    cell: (r: RedactionRow) => {
+      switch (r.attributesCarried) {
+        case 'inline':
+        case 'sidecar':
+          return <StatusIndicator type="success">Carried</StatusIndicator>;
+        case 'dropped':
+          return <StatusIndicator type="warning">Dropped</StatusIndicator>;
+        default:
+          return '—';
+      }
+    },
+    minWidth: 110,
+  },
+  {
     id: 'createdAt',
     header: 'When',
     cell: (r: RedactionRow) => r.createdAt,
@@ -114,6 +133,7 @@ const DEFAULT_PREFERENCES = {
     'mapping',
     'piiCount',
     'mode',
+    'attributesCarried',
     'createdAt',
     'companionConfigVersion',
   ],

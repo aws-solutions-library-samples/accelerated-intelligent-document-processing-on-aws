@@ -4,7 +4,7 @@
 // The Test Studio adapter of the edit page: loads one test-set document's queue row,
 // opens the set's version transition, saves a section's edits as a draft
 // (saveTestSetDocumentSectionDraft: not reviewed, starts nothing), and completes the
-// document by applying every section, or skips it (gives it back to its queue,
+// document by applying every section, or releases it (gives it back to its queue,
 // unassigned and not reviewed, its drafts kept).
 //
 // Completing applies each section in turn: a section with a draft is written with the
@@ -23,7 +23,7 @@ import {
   openTestSetAnnotationDraft,
   saveTestSetDocumentSection,
   saveTestSetDocumentSectionDraft,
-  skipTestSetDocument,
+  releaseTestSetDocument,
 } from '../../graphql/generated';
 import type { GetAnnotationQueueDocumentQuery } from '../../graphql/generated/operation-types';
 import { isAuthorizationError } from '../../hooks/utils/graphql-error';
@@ -76,11 +76,11 @@ export interface TestSetItemEditModel {
    */
   applyAndComplete: () => Promise<{ reviewed: boolean }>;
   /**
-   * Give the document back to its queue: the assignment ends and it is not reviewed.
-   * `reason` comes from the set's skip list (`queue.skipReasons`); it and `note` are
-   * recorded with the skip.
+   * Release: give the document back to its queue; the assignment ends and it is not
+   * reviewed. `reason` comes from the set's release list (`queue.releaseReasons`); it and
+   * `reviewNote` are recorded with the release.
    */
-  skip: (reason: string, note?: string) => Promise<void>;
+  release: (reason: string, reviewNote?: string) => Promise<void>;
 }
 
 export const useTestSetItemEdit = (testSetId: string, objectKey: string): TestSetItemEditModel => {
@@ -212,9 +212,12 @@ export const useTestSetItemEdit = (testSetId: string, objectKey: string): TestSe
     return { reviewed };
   }, [reload, testSetId, objectKey]);
 
-  const skip = useCallback(
-    async (reason: string, note?: string): Promise<void> => {
-      await client.graphql({ query: skipTestSetDocument, variables: { testSetId, objectKey, reason, note } });
+  const release = useCallback(
+    async (reason: string, reviewNote?: string): Promise<void> => {
+      await client.graphql({
+        query: releaseTestSetDocument,
+        variables: { testSetId, objectKey, reason, reviewNote: reviewNote || undefined },
+      });
     },
     [testSetId, objectKey],
   );
@@ -234,6 +237,6 @@ export const useTestSetItemEdit = (testSetId: string, objectKey: string): TestSe
     notice,
     clearNotice,
     applyAndComplete,
-    skip,
+    release,
   };
 };

@@ -6,6 +6,7 @@ failed notice never fails the claim, disposition or sweep that sent it."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -169,13 +170,19 @@ class TestNotices:
                 send(_item(owner_email=None))
         sent.assert_not_called()
 
-    def test_a_removal_says_the_document_completes_without_the_draft(self):
+    def test_a_skipped_review_says_the_document_completes_without_the_draft(self):
         with patch(NOTIFY) as sent:
-            review_notify.claim_released(_item(), "bob@example.com", "removed")
+            review_notify.claim_released(_item(), "bob@example.com", "skipped")
         body = sent.call_args.kwargs["body"]
-        assert "removed the document from review" in body
-        assert "machine results" in body and "draft is kept" not in body
+        assert body == (
+            "The review was skipped; the document completes with its machine results."
+        )
         assert sent.call_args.kwargs["users"] == ["bob@example.com"]
+
+    def test_there_is_no_removed_notice(self):
+        # Remove from queue is gone (Skip review replaced it): no branch names it.
+        source = Path(review_notify.__file__).read_text()
+        assert '"removed"' not in source and "removed the document" not in source
 
     def test_a_take_over_says_an_admin_carries_on_from_the_draft(self):
         with patch(NOTIFY) as sent:
