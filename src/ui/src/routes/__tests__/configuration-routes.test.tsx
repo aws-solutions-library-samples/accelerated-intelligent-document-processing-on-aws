@@ -37,7 +37,11 @@ const Where = () => {
   return null;
 };
 
-/** The routes as GenAIIDPLayout mounts them under /documents/*, catch-all included. */
+/**
+ * The configuration routes and the catch-all, at the paths GenAIIDPLayout mounts them
+ * under /documents/*, without the RequireRole guard the layout wraps them in
+ * (GenAIIDPLayout.pageGuards.test.tsx covers the guard).
+ */
 const at = (entry: string) =>
   render(
     <MemoryRouter initialEntries={[entry]}>

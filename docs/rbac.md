@@ -1611,7 +1611,7 @@ uses the profile's model.
 
 The UI adapts based on the user's role and scope:
 - Navigation sidebar shows only relevant features per role
-- **Pages open for the roles that can use them.** A page whose purpose, or whose reads when it opens, the API refuses to a role shows that role *You don't have access to this page* instead, with a link to their home page, rather than a page of refused reads. A user holding several groups opens a page when any of them does. Each page's roles are the groups that every one of its operations admits, set in `PAGE_ACCESS` (`src/ui/src/routes/page-roles.ts`) and checked against `scripts/api_rbac_expectations.yaml` by its test:
+- **Pages open for the roles that can use them.** A page whose purpose, or whose reads when it opens, the API refuses to a role shows that role *You don't have access to this page* instead, with a link to their home page, rather than a page of refused reads. A user holding several groups opens a page when any of them does. Most pages' roles are the groups that every one of the page's operations admits, set per page in `PAGE_ACCESS` (`src/ui/src/routes/page-roles.ts`) and checked against `scripts/api_rbac_expectations.yaml` by its test. Two rows below are not a single such entry: Test Studio's guard reads `TEST_STUDIO_GROUPS`, the groups the Test Studio run-document rule serves, rather than an operation intersection; and the Custom Models row combines two entries, the Custom Models page (`getTestSets`, `createFinetuningJob`, `deleteFinetuningJob`) and a fine-tuning job's page (`deleteFinetuningJob`, `updateConfiguration`), each of which admits Admin and Author:
 
   | Page | Opens for | Operations |
   |------|-----------|------------|

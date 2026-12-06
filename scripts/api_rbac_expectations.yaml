@@ -568,8 +568,10 @@ operations:
     # their scope (Skip All Reviews by profile, a document's page, the test-set item
     # editor), and getConfigVersion, the singular read, already admits both. The list
     # is filtered to the caller's allowedConfigVersions, and each row carries the
-    # profile's name, description, timestamps, BDA sync state and write rule, never
-    # its configuration.
+    # profile's name, description, timestamps, write rule, BDA project resource id
+    # (bdaProjectArn) and BDA sync state, never its configuration. So admitting them
+    # makes the BDA project id and sync state visible to Reviewer and Annotator too,
+    # as they already were to Viewer.
     groups: [Admin, Author, Viewer, Reviewer, Annotator]
     kind: read
     scope_filtered: true
