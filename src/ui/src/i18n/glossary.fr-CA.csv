@@ -164,6 +164,7 @@ stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de r
 stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,date de début,Noun phrase.
 status,statut,Noun; alternative: état.
+structured outputs,sorties structurées,"Noun phrase, plural; the Amazon Bedrock feature that constrains a model's reply to a JSON Schema."
 summarization,synthèse,Noun; alternative: résumé automatique.
 system prompt,invite système,Noun phrase.
 tags,étiquettes,"Noun, plural; alternative: balises."

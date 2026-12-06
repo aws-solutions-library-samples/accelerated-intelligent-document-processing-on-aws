@@ -11,12 +11,12 @@ By default, Simple extraction describes your document schema in the prompt and t
 parses whatever the model returns. Two experimental settings, both off by default,
 make the reply itself match the schema:
 
-| Setting | What it does |
+| Setting (as the editor labels it) | What it does |
 |---|---|
-| **Structured outputs** (`extraction.structured_output.enabled`) | Bedrock [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html): the reply is guaranteed to be valid JSON that matches the schema. Claude models only. |
-| **Forced tool** (`extraction.forced_tool.enabled`) | The schema is sent as a tool the model must call. Best effort: the model can still answer in prose, which is then parsed as usual. See [Forced tool use](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default). |
+| **Schema Enforcement: Structured Outputs** (`extraction.structured_output.enabled`) | Bedrock [structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html): the reply is guaranteed to be valid JSON that matches the schema. Claude models only. |
+| **Schema Enforcement: Forced Tool** (`extraction.forced_tool.enabled`) | The schema is sent as a tool the model must call. Best effort: the model can still answer in prose, which is then parsed as usual. See [Forced tool use](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default). |
 
-Both are under **Configuration → Extraction**. Where structured outputs applies, it
+Both are under **Configuration → Extraction**, shown when Extraction mode is Simple. Where structured outputs applies, it
 replaces the forced tool for that request. Where it can't apply, the section runs
 exactly as it would with structured outputs off.
 

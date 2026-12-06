@@ -169,6 +169,16 @@ def test_default_cell_covers_every_axis_a_cell_varies(matrix):
 
 
 @pytest.mark.unit
+def test_every_axis_has_a_default_cell_value(matrix):
+    """An axis with no `default_cell` value cannot be selected at all: `build_cell`
+    resolves only the axes `default_cell` names plus those a cell sets, and
+    `make_configs --set` refuses an axis `default_cell` lacks. Such an axis is
+    declaration-only, and reads as a measurement nobody can take."""
+    missing = sorted(set(matrix["axes"]) - set(matrix["default_cell"]))
+    assert not missing, f"axes with no default_cell value: {missing}"
+
+
+@pytest.mark.unit
 def test_every_axis_value_in_a_sweep_exists(matrix):
     bad = {}
     for axis, choices in matrix["sweeps"].items():
@@ -189,13 +199,14 @@ def test_every_axis_value_in_a_sweep_exists(matrix):
     "suite,arms",
     [
         ("forcing", ("force-off", "force-on")),
+        ("structuredoutputs", ("so-off", "so-on")),
         ("restatement", ("restate-on", "restate-off")),
         ("enforcement", ("enforce-off", "enforce-warn")),
         ("boundary", ("split-llm", "split-disabled")),
     ],
 )
 def test_the_ab_suites_still_have_both_arms(suites, suite, arms):
-    """Named explicitly, so deleting an arm from one of the four feature A/Bs
+    """Named explicitly, so deleting an arm from one of the feature A/Bs
     fails here with the feature's name rather than passing a generic count check."""
     assert suite in suites, f"suite '{suite}' has been removed"
     for arm in arms:
@@ -208,8 +219,14 @@ def test_the_ab_suites_still_have_both_arms(suites, suite, arms):
 def test_ab_suites_are_repeated(suites):
     """A single sample cannot resolve a non-deterministic outcome, and every
     feature A/B here is judged on a rate. The matrix's own note says repeats>=3
-    for gates; hold the four feature suites to it."""
-    for name in ("forcing", "restatement", "enforcement", "boundary"):
+    for gates; hold the feature suites to it."""
+    for name in (
+        "forcing",
+        "structuredoutputs",
+        "restatement",
+        "enforcement",
+        "boundary",
+    ):
         assert int(suites[name].get("repeats", 1)) >= 3, (
             f"suite '{name}' is an A/B judged on rates; repeats must be >= 3"
         )

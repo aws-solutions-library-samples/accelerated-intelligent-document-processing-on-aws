@@ -44,6 +44,7 @@ import PromptPreview, {
   resolveTopK,
   schemaDivergenceFor,
   simpleIntegratedDowngraded,
+  structuredOutputApplies,
   toolInputSchemaFor,
   toolSpecWireText,
   usesBuiltInSystemPrompt,
@@ -265,6 +266,28 @@ describe('schemaDivergenceFor', () => {
     expect(
       schemaDivergenceFor({ extraction: { mode: 'advanced', multi_instance_detection: { enabled: true } } }, {}, 'confidence').probe,
     ).toBe(false);
+  });
+
+  describe('structuredOutputApplies', () => {
+    const soOn = (extra: Record<string, unknown> = {}) => ({
+      extraction: { mode: 'simple', model: 'us.anthropic.claude-sonnet-5', structured_output: { enabled: true }, ...extra },
+    });
+
+    it('applies to Simple extraction on a Claude model that takes it', () => {
+      expect(structuredOutputApplies(soOn(), {}, 'extraction')).toBe(true);
+    });
+
+    it('does not apply when off, in Advanced mode, on another step, or on a model it does not reach', () => {
+      expect(structuredOutputApplies(soOn({ structured_output: { enabled: false } }), {}, 'extraction')).toBe(false);
+      expect(structuredOutputApplies(soOn({ mode: 'advanced' }), {}, 'extraction')).toBe(false);
+      expect(structuredOutputApplies(soOn(), {}, 'assessment')).toBe(false);
+      expect(structuredOutputApplies(soOn({ model: 'us.amazon.nova-pro-v1:0' }), {}, 'extraction')).toBe(false);
+    });
+
+    it("follows the class's own model", () => {
+      const novaClass = { 'x-aws-idp-extraction-model': 'us.amazon.nova-pro-v1:0' };
+      expect(structuredOutputApplies(soOn(), novaClass, 'extraction')).toBe(false);
+    });
   });
 
   describe('forcedTool with structured outputs on', () => {
@@ -642,6 +665,30 @@ describe('PromptPreview token accounting', () => {
     render(<PromptPreview formValues={configWith({ mode: 'advanced', forced_tool: { enabled: true } })} />);
     await showExtractionStep();
     expect(screen.queryByText(/^Tool Schema/)).toBeNull();
+  });
+
+  it('says the total leaves out the output schema when structured outputs applies', async () => {
+    // The request carries the class schema as its output format, which the preview
+    // does not count, so the note beside the total must say so.
+    const LEAVES_OUT = /Excludes the class schema, which structured outputs sends with the request/;
+    const first = render(<PromptPreview formValues={configWith({ mode: 'simple', structured_output: { enabled: true } })} />);
+    await showExtractionStep();
+    expect(screen.getByText(LEAVES_OUT)).toBeTruthy();
+    expect(screen.queryByText(/^Tool Schema/)).toBeNull();
+    first.unmount();
+
+    // A model it does not reach sends no output format, so the ordinary note stays.
+    const nova = render(
+      <PromptPreview formValues={configWith({ mode: 'simple', model: 'us.amazon.nova-pro-v1:0', structured_output: { enabled: true } })} />,
+    );
+    await showExtractionStep();
+    expect(screen.queryByText(LEAVES_OUT)).toBeNull();
+    expect(screen.getByText(/^Covers the system prompt and task prompt\. Excludes document text/)).toBeTruthy();
+    nova.unmount();
+
+    render(<PromptPreview formValues={configWith({ mode: 'simple' })} />);
+    await showExtractionStep();
+    expect(screen.queryByText(LEAVES_OUT)).toBeNull();
   });
 
   it('neither block reaches the Confidence Assessment step', async () => {
