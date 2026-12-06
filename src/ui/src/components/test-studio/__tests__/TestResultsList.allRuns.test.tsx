@@ -137,8 +137,14 @@ const goToPage = (page: number): void => {
   act(() => table().findPagination()!.findPageNumberByIndex(page)!.click());
 };
 
-const showList = async (count: number, search = '?tab=executions'): Promise<void> => {
-  graphql.mockResolvedValue({ data: { getTestRuns: runs(count).reverse() } });
+const showList = async (count: number, search = '?tab=executions', fields: Record<string, unknown> = {}): Promise<void> => {
+  graphql.mockResolvedValue({
+    data: {
+      getTestRuns: runs(count)
+        .reverse()
+        .map((run) => ({ ...run, ...fields })),
+    },
+  });
   render(
     <IntlProvider locale="en" defaultLocale="en">
       <MemoryRouter initialEntries={[`/test-studio${search}`]}>
@@ -169,7 +175,16 @@ describe('loading the run list', () => {
   });
 
   it('says nothing when every run in the range is listed', async () => {
-    await showList(TEST_RUNS_CEILING - 1);
+    await showList(TEST_RUNS_CEILING - 1, undefined, { listIncomplete: false });
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+
+  it('says so when the server could not read the whole range, short of the ceiling', async () => {
+    await showList(30, undefined, { listIncomplete: true });
+    expect(
+      screen.getByText('Some runs in this range could not be read, so this list leaves them out. Refresh the list, or narrow the range.'),
+    ).toBeTruthy();
     expect(screen.queryByText(/Showing the newest/)).toBeNull();
   });
 });

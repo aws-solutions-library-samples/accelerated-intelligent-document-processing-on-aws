@@ -13,5 +13,6 @@ query GetTestRuns($timePeriodHours: Int, $startDateTime: AWSDateTime, $endDateTi
     configRevision
     testSetVersion
     testSetDraftVersion
+    listIncomplete
   }
 }

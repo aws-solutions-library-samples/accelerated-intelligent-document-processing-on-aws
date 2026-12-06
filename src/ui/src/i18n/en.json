@@ -15407,6 +15407,10 @@
     "defaultMessage": "Find test runs",
     "description": "Placeholder of the filter above the Test Studio list of test runs."
   },
+  "testStudio.resultsList.listIncomplete": {
+    "defaultMessage": "Some runs in this range could not be read, so this list leaves them out. Refresh the list, or narrow the range.",
+    "description": "Warning above the Test Studio list of test runs when the server ran out of time, or failed to read part of the range, and returned only some of the runs in the selected date range."
+  },
   "testStudio.resultsList.matchCount": {
     "defaultMessage": "{shown, number} of {total, plural, one {# run} other {# runs}}",
     "description": "Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded."

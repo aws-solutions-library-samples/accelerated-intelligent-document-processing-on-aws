@@ -487,7 +487,7 @@ def test_batch_get_test_run_items_retries_unprocessed_keys():
     a throttled batch under load returns a shorter test-run list than the
     GSI actually contains.
     """
-    # ``ddb_bounded`` is the direct client: typed keys in, typed rows out, and
+    # ``ddb_list`` is the direct client: typed keys in, typed rows out, and
     # the helper hands back plain values.
     responses = [
         {
@@ -504,7 +504,7 @@ def test_batch_get_test_run_items_retries_unprocessed_keys():
     fake_client = Mock()
     fake_client.batch_get_item.side_effect = responses
     with (
-        patch.object(index, "ddb_bounded", fake_client),
+        patch.object(index, "ddb_list", fake_client),
         patch.object(index.time, "sleep"),
     ):
         keys = [
@@ -541,7 +541,7 @@ def test_batch_get_test_run_items_reads_only_the_list_fields():
         {"PK": {"S": "testrun#b"}, "SK": {"S": "metadata"}},
     ]
     with (
-        patch.object(index, "ddb_bounded", fake_client),
+        patch.object(index, "ddb_list", fake_client),
         patch.object(index.time, "sleep"),
     ):
         index._batch_get_test_run_items(keys, "T")
@@ -763,7 +763,7 @@ def test_get_test_runs_clamps_max_items():
 
     with (
         patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
-        patch.object(index, "ddb_bounded", fake_client),
+        patch.object(index, "ddb_list", fake_client),
     ):
         assert first_query_limit(ceiling * 10) == ceiling
         assert first_query_limit(0) == 1
@@ -815,7 +815,7 @@ def _run_row(n, *, indexed=True):
 
 
 class _Spy:
-    """``ddb_bounded`` for a moto table, with knobs a real stack provides.
+    """``ddb_list`` for a moto table, with knobs a real stack provides.
 
     ``page`` caps every Query page, as the 1 MB page limit does on a large
     index. ``unprocessed`` hands back the second half of each BatchGetItem's keys
@@ -922,7 +922,7 @@ def tracking_table():
 
 
 def _list(spy, start_minute, end_minute, max_items=None):
-    with patch.object(index, "ddb_bounded", spy):
+    with patch.object(index, "ddb_list", spy):
         return index.get_test_runs(
             _created_at(start_minute), _created_at(end_minute), max_items=max_items
         )
@@ -1001,7 +1001,7 @@ def test_hydrate_returns_rows_newest_first_whatever_order_chunks_finish():
     fake_client = Mock()
     # A plain function, not a Mock side effect: it is called from several threads.
     fake_client.batch_get_item = batch_get_item
-    with patch.object(index, "ddb_bounded", fake_client):
+    with patch.object(index, "ddb_list", fake_client):
         rows = index._hydrate_test_runs(keys, "T")
 
     assert [row["PK"] for row in rows] == [key["PK"]["S"] for key in keys]
@@ -1041,7 +1041,7 @@ def test_the_fallback_scan_reads_only_the_list_fields():
     fake_client = Mock()
     fake_client.query.return_value = {"Items": []}
     fake_client.scan.return_value = {"Items": []}
-    with patch.object(index, "ddb_bounded", fake_client):
+    with patch.object(index, "ddb_list", fake_client):
         index._query_test_runs_from_gsi("T", "a", "b", 10)
 
     request = fake_client.scan.call_args.kwargs
@@ -1073,7 +1073,7 @@ def test_an_index_still_being_built_is_listed_by_a_scan(message):
     fake_client.scan.return_value = {
         "Items": [{"PK": {"S": "testrun#a"}, "TestRunId": {"S": "a"}}]
     }
-    with patch.object(index, "ddb_bounded", fake_client):
+    with patch.object(index, "ddb_list", fake_client):
         items = index._query_test_runs_from_gsi("T", "a", "b", 10)
 
     assert [item["TestRunId"] for item in items] == ["a"]
@@ -1092,7 +1092,7 @@ def test_other_index_errors_are_not_hidden_behind_a_scan(error):
     the whole table."""
     fake_client = Mock()
     fake_client.query.side_effect = error
-    with patch.object(index, "ddb_bounded", fake_client), pytest.raises(type(error)):
+    with patch.object(index, "ddb_list", fake_client), pytest.raises(type(error)):
         index._query_test_runs_from_gsi("T", "a", "b", 10)
     fake_client.scan.assert_not_called()
 
@@ -1101,14 +1101,27 @@ def test_other_index_errors_are_not_hidden_behind_a_scan(error):
 def test_the_fallback_scan_stops_at_its_time_budget():
     """A scan of a large table must not outlive the dispatcher's 20 s and keep
     reading after the caller has gone."""
+    clock = {"now": 100.0}
+
+    def scan(**_kwargs):
+        clock["now"] += 1.0
+        return {
+            "Items": [],
+            "LastEvaluatedKey": {"PK": {"S": "doc#x"}, "SK": {"S": "none"}},
+        }
+
     fake_client = Mock()
-    fake_client.scan.return_value = {
-        "Items": [],
-        "LastEvaluatedKey": {"PK": {"S": "doc#x"}, "SK": {"S": "none"}},
-    }
-    with patch.object(index, "ddb_bounded", fake_client):
-        assert index._scan_test_runs("T", "a", "b", 10, deadline=0) == []
-    assert fake_client.scan.call_count == 1
+    fake_client.scan = scan
+    incomplete = []
+    deadline = 100.0 + index._LIST_CALL_SECONDS + 0.5
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        rows = index._scan_test_runs("T", "a", "b", 10, deadline, incomplete)
+    assert rows == []
+    assert clock["now"] == 101.0, "one page fitted before the deadline, not two"
+    assert incomplete, "a scan that stopped early must say so"
 
 
 @pytest.mark.unit
@@ -1120,7 +1133,7 @@ def test_the_key_query_stops_paging_at_the_deadline():
         "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
         "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
     }
-    with patch.object(index, "ddb_bounded", fake_client):
+    with patch.object(index, "ddb_list", fake_client):
         keys = index._query_test_run_keys("T", "a", "b", 10, deadline=0)
     assert len(keys) == 1
     assert fake_client.query.call_count == 1
@@ -1138,7 +1151,7 @@ def test_the_key_query_leaves_the_hydrate_its_reserve():
     fake_client.query.return_value = page
     reserve = index._HYDRATE_RESERVE_SECONDS
     with (
-        patch.object(index, "ddb_bounded", fake_client),
+        patch.object(index, "ddb_list", fake_client),
         patch.object(index.time, "monotonic", lambda: 100.0 - reserve),
     ):
         keys = index._query_test_run_keys("T", "a", "b", 10, deadline=100.0)
@@ -1164,7 +1177,7 @@ def test_a_key_query_that_spent_the_budget_still_lists_its_runs():
 
     fake_client = Mock()
     fake_client.batch_get_item = batch_get_item
-    with patch.object(index, "ddb_bounded", fake_client):
+    with patch.object(index, "ddb_list", fake_client):
         rows = index._hydrate_test_runs(keys, "T", deadline=0)
     assert [row["PK"] for row in rows] == ["testrun#a"]
 
@@ -1177,12 +1190,12 @@ def test_get_test_runs_spends_one_budget_across_its_steps():
     clock = {"now": 1000.0}
     seen = {}
 
-    def slow_keys(table_name, start_iso, end_iso, max_items, deadline):
+    def slow_keys(table_name, start_iso, end_iso, max_items, deadline, incomplete):
         seen["keys_deadline"] = deadline
         clock["now"] += 9.0
         return [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]
 
-    def hydrate(keys, table_name, deadline):
+    def hydrate(keys, table_name, deadline, incomplete):
         seen["hydrate_remaining"] = deadline - clock["now"]
         return []
 
@@ -1200,6 +1213,209 @@ def test_get_test_runs_spends_one_budget_across_its_steps():
     assert budget + index._HYDRATE_FLOOR_SECONDS < 20, (
         "the budget and the hydrate's floor must sit under the dispatcher's 20 s"
     )
+
+
+@pytest.mark.unit
+def test_get_test_runs_worst_case_fits_under_the_dispatcher():
+    """A DynamoDB call in flight is not interrupted, so the budget has to hold
+    with the slowest call ``ddb_list`` can make: every attempt at its connect and
+    read timeouts plus the backoff between them. The first key page is issued
+    regardless, the hydrate waits at least its floor after it, and every other
+    call is issued only when it returns by the deadline; what is left under the
+    dispatcher's 20 s starts the Lambda, scopes the caller and serialises the
+    list."""
+    dispatcher_seconds = 20
+    headroom_seconds = 5
+    call = index._LIST_CALL_SECONDS
+    assert (
+        call
+        == index._LIST_ATTEMPTS
+        * (index._LIST_CONNECT_TIMEOUT_SECONDS + index._LIST_READ_TIMEOUT_SECONDS)
+        + (index._LIST_ATTEMPTS - 1) * index._LIST_RETRY_BACKOFF_SECONDS
+    )
+    budget = index._GET_TEST_RUNS_BUDGET_SECONDS
+    worst = max(budget, call + index._HYDRATE_FLOOR_SECONDS)
+    assert worst + headroom_seconds <= dispatcher_seconds
+    # A second key page can still be issued in an ordinary request.
+    assert call < budget - index._HYDRATE_RESERVE_SECONDS
+
+
+@pytest.mark.unit
+def test_the_key_query_does_not_issue_a_page_that_cannot_return_in_time():
+    """Past the old check, which only looked at the clock after a page came
+    back: a page issued just inside the reserve could take a whole call's worth
+    of time and push the hydrate past the dispatcher's 20 s."""
+    page = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    fake_client = Mock()
+    fake_client.query.return_value = page
+    deadline = 100.0
+    # Before the reserve, but too late for a whole call to return before it.
+    now = deadline - index._HYDRATE_RESERVE_SECONDS - index._LIST_CALL_SECONDS + 0.5
+    incomplete = []
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: now),
+    ):
+        keys = index._query_test_run_keys("T", "a", "b", 10, deadline, incomplete)
+    assert len(keys) == 1
+    assert fake_client.query.call_count == 1
+    assert incomplete
+
+
+@pytest.mark.unit
+def test_the_index_is_not_probed_after_the_budget():
+    fake_client = Mock()
+    fake_client.query.return_value = {"Items": []}
+    clock = {"now": 100.0}
+
+    def query(**_kwargs):
+        clock["now"] += index._GET_TEST_RUNS_BUDGET_SECONDS
+        return {"Items": []}
+
+    fake_client.query = Mock(side_effect=query)
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        assert index._query_test_runs_from_gsi("T", "a", "b", 10, 100.0 + 12) == []
+    assert fake_client.query.call_count == 1
+    fake_client.scan.assert_not_called()
+
+
+def _key_page(*names, more=False):
+    page = {
+        "Items": [
+            {"PK": {"S": f"testrun#{name}"}, "SK": {"S": "metadata"}} for name in names
+        ]
+    }
+    if more:
+        page["LastEvaluatedKey"] = page["Items"][-1]
+    return page
+
+
+def _rows_for(request_items):
+    ((table, request),) = request_items.items()
+    rows = [
+        {
+            "PK": key["PK"],
+            "SK": key["SK"],
+            "TestRunId": {"S": key["PK"]["S"].split("#", 1)[1]},
+        }
+        for key in request["Keys"]
+    ]
+    return {"Responses": {table: rows}, "UnprocessedKeys": {}}
+
+
+@pytest.mark.unit
+def test_a_complete_list_says_it_is_complete():
+    fake_client = Mock()
+    fake_client.query.return_value = _key_page("a", "b")
+    fake_client.batch_get_item = lambda RequestItems: _rows_for(RequestItems)
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert [r["testRunId"] for r in runs] == ["a", "b"]
+    assert [r["listIncomplete"] for r in runs] == [False, False]
+
+
+@pytest.mark.unit
+def test_a_list_cut_short_by_the_budget_says_so():
+    """The key query stopped with older runs unread: the runs it did list
+    carry ``listIncomplete`` so the UI does not present them as the range."""
+    clock = {"now": 1000.0}
+
+    def query(**_kwargs):
+        clock["now"] += index._GET_TEST_RUNS_BUDGET_SECONDS
+        return _key_page("a", more=True)
+
+    fake_client = Mock()
+    fake_client.query = Mock(side_effect=query)
+    fake_client.batch_get_item = lambda RequestItems: _rows_for(RequestItems)
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert [r["testRunId"] for r in runs] == ["a"]
+    assert runs[0]["listIncomplete"] is True
+
+
+@pytest.mark.unit
+def test_a_list_missing_a_chunk_says_so():
+    """A chunk whose BatchGetItem failed leaves a slice out of the middle of the
+    range; the rest of the list says it is incomplete."""
+    keys = [f"run-{n:03d}" for n in range(150)]
+
+    def batch_get_item(RequestItems):
+        ((_, request),) = RequestItems.items()
+        if request["Keys"][0]["PK"]["S"] == "testrun#run-000":
+            raise RuntimeError("read timeout")
+        return _rows_for(RequestItems)
+
+    fake_client = Mock()
+    fake_client.query.return_value = _key_page(*keys)
+    fake_client.batch_get_item = batch_get_item
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert len(runs) == 50
+    assert all(r["listIncomplete"] is True for r in runs)
+
+
+@pytest.mark.unit
+def test_a_list_missing_unprocessed_keys_says_so():
+    def batch_get_item(RequestItems):
+        ((table, request),) = RequestItems.items()
+        return {
+            "Responses": {table: []},
+            "UnprocessedKeys": {table: {"Keys": request["Keys"]}},
+        }
+
+    fake_client = Mock()
+    fake_client.batch_get_item = batch_get_item
+    incomplete = []
+    keys = _key_page("a")["Items"]
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "sleep", lambda _s: None),
+    ):
+        assert index._batch_get_test_run_items(keys, "T", incomplete) == []
+    assert incomplete
+
+
+@pytest.mark.unit
+def test_a_hydrate_that_runs_out_of_time_says_so():
+    import threading
+
+    release = threading.Event()
+
+    def batch_get_item(RequestItems):
+        release.wait(2)
+        return _rows_for(RequestItems)
+
+    fake_client = Mock()
+    fake_client.batch_get_item = batch_get_item
+    incomplete = []
+    try:
+        with (
+            patch.object(index, "ddb_list", fake_client),
+            patch.object(index, "_HYDRATE_FLOOR_SECONDS", 0.05),
+        ):
+            rows = index._hydrate_test_runs(
+                _key_page("a")["Items"], "T", deadline=0, incomplete=incomplete
+            )
+    finally:
+        release.set()
+    assert rows == []
+    assert incomplete
 
 
 # Lambda's limit on a synchronous response, which both hops of getTestRuns are:

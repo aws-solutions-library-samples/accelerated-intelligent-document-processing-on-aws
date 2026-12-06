@@ -154,6 +154,7 @@ const DEFAULT_PAGE_SIZE = 10;
 const messages = defineMessages<
   Record<`column.${RunFilterKey}`, NoMessageValues> & {
     ceilingReached: { readonly count: number };
+    listIncomplete: NoMessageValues;
     filterAriaLabel: NoMessageValues;
     filterPlaceholder: NoMessageValues;
     filterConstraint: NoMessageValues;
@@ -197,6 +198,12 @@ const messages = defineMessages<
     defaultMessage: 'Showing the newest {count, number} runs in this range. Narrow the range to see older ones.',
     description:
       'Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000.',
+  },
+  listIncomplete: {
+    id: 'testStudio.resultsList.listIncomplete',
+    defaultMessage: 'Some runs in this range could not be read, so this list leaves them out. Refresh the list, or narrow the range.',
+    description:
+      'Warning above the Test Studio list of test runs when the server ran out of time, or failed to read part of the range, and returned only some of the runs in the selected date range.',
   },
   'column.testRunId': {
     id: 'testStudio.resultsList.column.testRunId',
@@ -312,6 +319,9 @@ const TestResultsList = ({
   // When that many come back the range may hold older ones, and the user is told to
   // narrow it rather than left wondering where a run went.
   const [reachedCeiling, setReachedCeiling] = useState(false);
+  // The server could not read the whole range (it ran out of time, or a read failed) and
+  // marks every run it returned, so a short list is not taken for the whole range.
+  const [listIncomplete, setListIncomplete] = useState(false);
   // Narrows the table to the selected runs, pausing the filter, whose tokens stay as they were.
   const [showOnlySelected, setShowOnlySelected] = useState(false);
   // Nothing left to show only, so the toggle switches itself off.
@@ -491,6 +501,7 @@ const TestResultsList = ({
 
       const completedRuns = result.data.getTestRuns || [];
       setReachedCeiling(completedRuns.length >= TEST_RUNS_CEILING);
+      setListIncomplete(completedRuns.some((run: { listIncomplete?: boolean | null } | null) => run?.listIncomplete === true));
 
       // Add active test runs with progress
       const activeRunsWithProgress = activeTestRuns.map((run) => ({
@@ -668,6 +679,7 @@ const TestResultsList = ({
           ]}
         />
       )}
+      {listIncomplete && <Alert type="warning">{intl.formatMessage(messages.listIncomplete)}</Alert>}
       {reachedCeiling && <Alert type="info">{intl.formatMessage(messages.ceilingReached, { count: TEST_RUNS_CEILING })}</Alert>}
       <TableHeader
         // The counter is the runs loaded, and nothing else: the filter shows how many of them

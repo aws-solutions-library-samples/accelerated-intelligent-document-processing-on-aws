@@ -47,23 +47,47 @@ s3_bounded = boto3.client(
     config=BotoConfig(connect_timeout=3, read_timeout=4, retries={"max_attempts": 1}),
 )
 
-# A bounded DynamoDB client for the ``compareTestRuns`` / ``getTestRuns``
-# critical paths. It caps the DDB half of the request at 3s connect / 5s read /
-# 2 retries — the module-level ``dynamodb`` resource's default 60s timeouts
-# could burn the whole 20s dispatcher budget from the DDB side alone. Paths
-# that don't share that budget (``get_test_results``, cache-update writes,
-# etc.) keep the default-timeout module-level ``dynamodb`` resource.
+# A bounded DynamoDB client for the ``compareTestRuns`` critical path. It caps
+# the DDB half of the request at 3s connect / 5s read / 2 retries — the
+# module-level ``dynamodb`` resource's default 60s timeouts could burn the whole
+# 20s dispatcher budget from the DDB side alone. Paths that don't share that
+# budget (``get_test_results``, cache-update writes, etc.) keep the
+# default-timeout module-level ``dynamodb`` resource; ``getTestRuns`` has
+# ``ddb_list``, below.
 #
-# It is a DIRECT low-level client: no request marshalling, no response
+# Both are DIRECT low-level clients: no request marshalling, no response
 # unmarshalling. Callers build typed AttributeValue dicts
 # (``{"PK": {"S": "..."}}``) and read typed responses; ``getTestRuns`` turns
 # its rows into plain values with ``_deserialize_item``. Being a plain client
-# is also what lets ``_hydrate_test_runs`` share it across threads: boto3
-# documents clients as thread-safe and resources as not. Its connection pool
-# (botocore's default of 10) is larger than ``_HYDRATE_WORKERS``.
+# is also what lets ``_hydrate_test_runs`` share ``ddb_list`` across threads:
+# boto3 documents clients as thread-safe and resources as not.
 ddb_bounded = boto3.client(
     "dynamodb",
     config=BotoConfig(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}),
+)
+
+# ``getTestRuns``'s own client, bounded tighter than ``ddb_bounded`` so that one
+# call has a known worst case, ``_LIST_CALL_SECONDS``: every attempt at its
+# connect and read timeouts, plus the backoff before the one retry (standard
+# retry mode waits at most 1 s before a first retry). A DynamoDB call in flight
+# is not interrupted, so ``getTestRuns`` issues a call only when it can return
+# within the time budget; see ``_GET_TEST_RUNS_BUDGET_SECONDS``. ``ddb_bounded``,
+# with ``max_attempts`` counting retries, could hold one call for 24 s.
+_LIST_CONNECT_TIMEOUT_SECONDS = 1
+_LIST_READ_TIMEOUT_SECONDS = 2
+_LIST_ATTEMPTS = 2
+_LIST_RETRY_BACKOFF_SECONDS = 1.0
+_LIST_CALL_SECONDS = (
+    _LIST_ATTEMPTS * (_LIST_CONNECT_TIMEOUT_SECONDS + _LIST_READ_TIMEOUT_SECONDS)
+    + (_LIST_ATTEMPTS - 1) * _LIST_RETRY_BACKOFF_SECONDS
+)
+ddb_list = boto3.client(
+    "dynamodb",
+    config=BotoConfig(
+        connect_timeout=_LIST_CONNECT_TIMEOUT_SECONDS,
+        read_timeout=_LIST_READ_TIMEOUT_SECONDS,
+        retries={"total_max_attempts": _LIST_ATTEMPTS, "mode": "standard"},
+    ),
 )
 
 # Stateless, so one instance serves every thread.
@@ -1503,7 +1527,7 @@ _TEST_RUN_LIST_PROJECTION = {
 }
 
 
-def _batch_get_test_run_items(keys, table_name):
+def _batch_get_test_run_items(keys, table_name, incomplete=None):
     """The list fields of up to 100 run rows, retrying ``UnprocessedKeys``.
 
     One chunk of ``_hydrate_test_runs``. ``keys`` are typed
@@ -1512,7 +1536,8 @@ def _batch_get_test_run_items(keys, table_name):
     re-issued with capped exponential backoff rather than dropped: a throttled
     chunk would otherwise list fewer runs than the range holds, silently.
 
-    Reads only ``_TEST_RUN_LIST_PROJECTION``, not the full rows.
+    Reads only ``_TEST_RUN_LIST_PROJECTION``, not the full rows. Rows it could
+    not read are noted in ``incomplete``; see ``get_test_runs``.
     """
     if not keys:
         return []
@@ -1528,7 +1553,7 @@ def _batch_get_test_run_items(keys, table_name):
     pending = {"Keys": keys, **_TEST_RUN_LIST_PROJECTION}
     for attempt in range(6):
         try:
-            response = ddb_bounded.batch_get_item(RequestItems={table_name: pending})
+            response = ddb_list.batch_get_item(RequestItems={table_name: pending})
         except Exception as exc:  # noqa: BLE001
             # Broadened from ``ClientError`` — ``ReadTimeoutError`` is a
             # ``BotoCoreError`` subclass and NOT a ``ClientError``, so a
@@ -1541,6 +1566,7 @@ def _batch_get_test_run_items(keys, table_name):
                 f"BatchGetItem for {len(pending.get('Keys', []))} testrun "
                 f"keys failed: {exc}. Returning partial results."
             )
+            _note_incomplete(incomplete, "a chunk of rows could not be read")
             return [_deserialize_item(row) for row in collected]
         collected.extend(response.get("Responses", {}).get(table_name, []))
         unprocessed = response.get("UnprocessedKeys", {}).get(table_name)
@@ -1556,6 +1582,7 @@ def _batch_get_test_run_items(keys, table_name):
         f"BatchGetItem still has {len(pending.get('Keys', []))} unprocessed "
         f"testrun keys after 6 attempts; dropping them from this list render"
     )
+    _note_incomplete(incomplete, "rows were still unprocessed after every retry")
     return [_deserialize_item(row) for row in collected]
 
 
@@ -1575,27 +1602,33 @@ def _batch_get_test_run_items(keys, table_name):
 _GET_TEST_RUNS_CEILING = 5000
 
 # Hydrating the keys. BatchGetItem takes at most 100 keys a call, so the ceiling
-# is 50 calls; they run on ``_HYDRATE_WORKERS`` threads sharing ``ddb_bounded``.
+# is 50 calls; they run on ``_HYDRATE_WORKERS`` threads sharing ``ddb_list``,
+# whose connection pool (botocore's default of 10) is larger than that.
 _HYDRATE_CHUNK_KEYS = 100
 _HYDRATE_WORKERS = 8
 
 # One time budget for the whole of ``getTestRuns``, under the dispatcher's 20 s
-# read timeout with room left to scope, build and serialise the list. It is a
-# single deadline, set once in ``get_test_runs`` and passed to every step (the
-# key query, the partition probe, the hydrate and the fallback scan), each of
-# which spends only what is left of it: per-step budgets would sum past the
+# read timeout with room left to start, scope, build and serialise the list. It
+# is a single deadline, set once in ``get_test_runs`` and passed to every step
+# (the key query, the partition probe, the hydrate and the fallback scan), each
+# of which spends only what is left of it: per-step budgets would sum past the
 # dispatcher's 20 s when the key query is slow, and the caller would get an error
-# instead of a partial list. A step that finds the deadline passed stops and the
-# list is returned with what was read, and logged. A DynamoDB call already in
-# flight is not interrupted, so a slow one can overrun by its own read timeout.
-_GET_TEST_RUNS_BUDGET_SECONDS = 15.0
-# The part of that budget the key query leaves for reading the rows: it stops
-# paging this long before the deadline, so the keys it found can still be
-# hydrated. And however late the key query returns, the hydrate waits at least
-# ``_HYDRATE_FLOOR_SECONDS``, so a slow key query lists the runs it found rather
-# than none (#2364's symptom). The floor is what may overrun the budget, and the
-# budget leaves room under the dispatcher's 20 s for it.
-_HYDRATE_RESERVE_SECONDS = 5.0
+# instead of a partial list. A DynamoDB call in flight is not interrupted, so a
+# step issues a call only when one ``_LIST_CALL_SECONDS`` call would return by
+# the deadline; the first key page is the one call issued regardless, and the
+# budget is at least that call plus the hydrate's floor. A step that stops early
+# returns what it read, logs it and notes it for ``get_test_runs``, which marks
+# the list incomplete.
+_GET_TEST_RUNS_BUDGET_SECONDS = 12.0
+# The part of that budget the key query leaves for reading the rows: it issues a
+# page only when the page would return this long before the deadline, so the
+# keys it found can still be hydrated. And however late the key query returns,
+# the hydrate waits at least ``_HYDRATE_FLOOR_SECONDS``, so a slow key query lists
+# the runs it found rather than none (#2364's symptom). So the list is read by
+# ``max(budget, _LIST_CALL_SECONDS + floor)`` after it starts, and
+# ``test_get_test_runs_worst_case_fits_under_the_dispatcher`` holds that under
+# the dispatcher's 20 s.
+_HYDRATE_RESERVE_SECONDS = 4.0
 _HYDRATE_FLOOR_SECONDS = 2.0
 
 # Why ``getTestRuns`` can still scan. ``TypeDateIndex`` lists a run once its row
@@ -1635,14 +1668,28 @@ def _deadline():
     return time.monotonic() + _GET_TEST_RUNS_BUDGET_SECONDS
 
 
-def _query_test_run_keys(table_name, start_iso, end_iso, max_items, deadline=None):
+def _call_fits(deadline):
+    """Whether one ``ddb_list`` call issued now returns by ``deadline``."""
+    return time.monotonic() + _LIST_CALL_SECONDS <= deadline
+
+
+def _note_incomplete(incomplete, reason):
+    """Record that a step left runs in the range out of the list."""
+    if incomplete is not None:
+        incomplete.append(reason)
+
+
+def _query_test_run_keys(
+    table_name, start_iso, end_iso, max_items, deadline=None, incomplete=None
+):
     """Keys of the newest ``max_items`` runs in the range, newest first.
 
     Keys only, typed as BatchGetItem takes them, from the ``TypeDateIndex``
     partition of test runs, following ``LastEvaluatedKey`` until the range is
-    exhausted, ``max_items`` are found, or it is ``_HYDRATE_RESERVE_SECONDS``
-    before ``deadline`` (the keys found by then are returned, newest first, so the
-    list is the newest part of the range, and the rest of the budget reads them).
+    exhausted, ``max_items`` are found, or another page would not return
+    ``_HYDRATE_RESERVE_SECONDS`` before ``deadline`` (the keys found by then are
+    returned, newest first, so the list is the newest part of the range, the rest
+    of the budget reads them, and ``incomplete`` notes the runs left out).
     """
     if deadline is None:
         deadline = _deadline()
@@ -1664,21 +1711,21 @@ def _query_test_run_keys(table_name, start_iso, end_iso, max_items, deadline=Non
     # A page also stops at 1 MB of index entries read, so it can come back short
     # of the Limit with a LastEvaluatedKey; keep reading, never past the cap.
     while len(keys) < max_items:
-        response = ddb_bounded.query(**query_kwargs)
+        response = ddb_list.query(**query_kwargs)
         keys.extend(
             {"PK": item["PK"], "SK": item["SK"]} for item in response.get("Items", [])
         )
         if "LastEvaluatedKey" not in response:
             break
-        if (
-            len(keys) < max_items
-            and time.monotonic() >= deadline - _HYDRATE_RESERVE_SECONDS
+        if len(keys) < max_items and not _call_fits(
+            deadline - _HYDRATE_RESERVE_SECONDS
         ):
             logger.warning(
                 f"Listing test run keys stopped at the "
                 f"{_GET_TEST_RUNS_BUDGET_SECONDS}s budget with {len(keys)} found; "
                 f"older runs in the range are left out of this list"
             )
+            _note_incomplete(incomplete, "older keys were not read")
             break
         query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
         query_kwargs["Limit"] = max_items - len(keys)
@@ -1687,7 +1734,7 @@ def _query_test_run_keys(table_name, start_iso, end_iso, max_items, deadline=Non
 
 def _index_holds_a_test_run(table_name):
     """Whether ``TypeDateIndex`` lists any test run at all, of any date."""
-    response = ddb_bounded.query(
+    response = ddb_list.query(
         TableName=table_name,
         IndexName=_TYPE_DATE_INDEX,
         KeyConditionExpression="#type = :type",
@@ -1699,7 +1746,7 @@ def _index_holds_a_test_run(table_name):
     return bool(response.get("Items"))
 
 
-def _hydrate_test_runs(keys, table_name, deadline=None):
+def _hydrate_test_runs(keys, table_name, deadline=None, incomplete=None):
     """The list fields of the rows ``keys`` name, in the order of ``keys``.
 
     Chunks of 100 keys run concurrently; each chunk retries its own
@@ -1711,7 +1758,8 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
     running futures, which would let one hung chunk hold the response past the
     dispatcher's 20 s. See ``compare_test_runs`` for the same pattern. A chunk
     still running at ``deadline`` (or after ``_HYDRATE_FLOOR_SECONDS``, if the
-    key query returned later than that) is left out of the list, and logged.
+    key query returned later than that) is left out of the list, logged, and
+    noted in ``incomplete``.
     """
     if deadline is None:
         deadline = _deadline()
@@ -1723,7 +1771,7 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
     pool = ThreadPoolExecutor(max_workers=max(1, min(_HYDRATE_WORKERS, len(chunks))))
     try:
         futures = [
-            pool.submit(_batch_get_test_run_items, chunk, table_name)
+            pool.submit(_batch_get_test_run_items, chunk, table_name, incomplete)
             for chunk in chunks
         ]
         _, not_done = futures_wait(
@@ -1738,12 +1786,14 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
                 rows.extend(future.result(timeout=0))
             except Exception as exc:  # noqa: BLE001 — a chunk must not fail the list
                 logger.warning(f"Reading a chunk of test runs failed: {exc}")
+                _note_incomplete(incomplete, "a chunk of rows could not be read")
         if not_done:
             logger.warning(
                 f"{len(not_done)} of {len(chunks)} chunks of test runs were still "
                 f"being read at the {_GET_TEST_RUNS_BUDGET_SECONDS}s budget; they "
                 f"are left out of this list"
             )
+            _note_incomplete(incomplete, "chunks of rows were still being read")
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
 
@@ -1757,13 +1807,16 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
 # The fallback scan reads the whole table, so it stops at the deadline and lists
 # what it found rather than outlive the dispatcher's 20 s and keep reading after
 # the caller has gone.
-def _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline=None):
+def _scan_test_runs(
+    table_name, start_iso, end_iso, max_items, deadline=None, incomplete=None
+):
     """The newest ``max_items`` runs created in the range, from a full-table scan.
 
     Only for the states described above ``_TYPE_DATE_INDEX``. Reads the list
     projection, pages until the table is read or the time budget is spent, then
     keeps the newest ``max_items``: a scan returns rows in key order, not by date,
-    so stopping at the cap would keep arbitrary ones.
+    so stopping at the cap would keep arbitrary ones. Stopping at the budget is
+    noted in ``incomplete``.
     """
     names = dict(_TEST_RUN_LIST_PROJECTION["ExpressionAttributeNames"])
     placeholder = {name: alias for alias, name in names.items()}
@@ -1785,15 +1838,16 @@ def _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline=None):
         deadline = _deadline()
     rows = []
     while True:
-        response = ddb_bounded.scan(**scan_kwargs)
-        rows.extend(response.get("Items", []))
-        if "LastEvaluatedKey" not in response:
-            break
-        if time.monotonic() >= deadline:
+        if not _call_fits(deadline):
             logger.warning(
                 f"Fallback scan stopped at the {_GET_TEST_RUNS_BUDGET_SECONDS}s "
                 f"budget with {len(rows)} test runs found; older ones may be missing"
             )
+            _note_incomplete(incomplete, "the scan did not finish")
+            break
+        response = ddb_list.scan(**scan_kwargs)
+        rows.extend(response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
             break
         scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
@@ -1806,7 +1860,7 @@ def _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline=None):
 
 
 def _query_test_runs_from_gsi(
-    table_name, start_iso, end_iso, max_items, deadline=None
+    table_name, start_iso, end_iso, max_items, deadline=None, incomplete=None
 ):
     """The list fields of the newest ``max_items`` runs in the range.
 
@@ -1820,7 +1874,7 @@ def _query_test_runs_from_gsi(
         deadline = _deadline()
     try:
         keys = _query_test_run_keys(
-            table_name, start_iso, end_iso, max_items, deadline
+            table_name, start_iso, end_iso, max_items, deadline, incomplete
         )
     except ClientError as e:
         if not _index_unavailable(e):
@@ -1830,23 +1884,30 @@ def _query_test_runs_from_gsi(
             f"({e.response.get('Error', {}).get('Message')}); listing test runs "
             f"from a scan"
         )
-        return _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline)
+        return _scan_test_runs(
+            table_name, start_iso, end_iso, max_items, deadline, incomplete
+        )
 
     logger.info(f"GSI query returned {len(keys)} test run keys (cap {max_items})")
     if keys:
-        items = _hydrate_test_runs(keys, table_name, deadline)
+        items = _hydrate_test_runs(keys, table_name, deadline, incomplete)
         logger.info(f"BatchGetItem returned {len(items)} test run records")
         return items
-    if time.monotonic() >= deadline or _index_holds_a_test_run(table_name):
+    if not _call_fits(deadline):
+        _note_incomplete(incomplete, "the index was not probed")
+        return []
+    if _index_holds_a_test_run(table_name):
         return []
     logger.info(
         f"{_TYPE_DATE_INDEX} holds no test run; listing test runs from a scan "
         f"in case the upgrade backfill has not reached them"
     )
-    return _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline)
+    return _scan_test_runs(
+        table_name, start_iso, end_iso, max_items, deadline, incomplete
+    )
 
 
-def _build_test_run_list(items):
+def _build_test_run_list(items, list_incomplete=False):
     """Build sorted test run list from raw DynamoDB items."""
     test_runs = []
 
@@ -1878,6 +1939,7 @@ def _build_test_run_list(items):
                 "configRevision": _as_int(item.get("ConfigRevision")),
                 "testSetVersion": item.get("TestSetVersion"),
                 "testSetDraftVersion": _as_int(item.get("TestSetDraftVersion")),
+                "listIncomplete": list_incomplete,
             }
         )
 
@@ -1892,8 +1954,14 @@ def get_test_runs(start_iso, end_iso, max_items=None):
 
     ``max_items`` is a caller-driven cap, clamped to
     ``[1, _GET_TEST_RUNS_CEILING]``; ``None`` (or omitted) means the ceiling.
+
+    When a step left runs in the range out (the budget ran out, or a read
+    failed), every run in the list carries ``listIncomplete: true``, so the UI
+    can say the list is partial; the response stays a list of runs. An empty
+    partial list cannot carry it, and reads as an empty range.
     """
     deadline = _deadline()
+    incomplete = []
     table_name = os.environ["TRACKING_TABLE"]
 
     if max_items is None:
@@ -1910,11 +1978,15 @@ def get_test_runs(start_iso, end_iso, max_items=None):
         f"(effective_max={effective_max})"
     )
     items = _query_test_runs_from_gsi(
-        table_name, start_iso, end_iso, effective_max, deadline
+        table_name, start_iso, end_iso, effective_max, deadline, incomplete
     )
     logger.info(f"Test runs found: {len(items)}")
+    if incomplete:
+        logger.warning(
+            f"The list of test runs is incomplete: {'; '.join(sorted(set(incomplete)))}"
+        )
 
-    return _build_test_run_list(items)
+    return _build_test_run_list(items, list_incomplete=bool(incomplete))
 
 
 def _calculate_completed_at(test_run_id, files, table):

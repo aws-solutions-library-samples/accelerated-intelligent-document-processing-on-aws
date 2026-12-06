@@ -15407,6 +15407,10 @@
     "message": "Trouver des exécutions de test",
     "sourceHash": "fcd4ae3039bfa290"
   },
+  "testStudio.resultsList.listIncomplete": {
+    "message": "Certaines exécutions de test de cette plage de dates n’ont pas pu être lues et ne figurent donc pas dans cette liste. Actualisez la liste ou réduisez la plage de dates.",
+    "sourceHash": "6cbfedc7d5b92466"
+  },
   "testStudio.resultsList.matchCount": {
     "message": "{shown, number} sur {total, plural, one {# exécution} other {# exécutions}}",
     "sourceHash": "e8bb68f2c05c06ab"
