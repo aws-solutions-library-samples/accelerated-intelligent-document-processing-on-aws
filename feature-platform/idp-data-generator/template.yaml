@@ -92,6 +92,9 @@ Parameters:
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
+  # An empty GeneratorModelId is not sent to the AgentCore control API at all: the
+  # runtime then resolves Sonnet 4.6 for the stack's Region itself.
+  HasGeneratorModelId: !Not [!Equals [!Ref GeneratorModelId, '']]
 
 Globals:
   Function:
@@ -600,7 +603,7 @@ Resources:
         CONFIGURATION_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
         BOOTSTRAP_TRACKING_TABLE: !Ref BootstrapTrackingTable
         HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
-        GENERATOR_MODEL_ID: !Ref GeneratorModelId
+        GENERATOR_MODEL_ID: !If [HasGeneratorModelId, !Ref GeneratorModelId, !Ref AWS::NoValue]
         # The Region the generator's SEED roles must be callable from; the
         # AgentCore runtime need not set AWS_REGION.
         STACK_REGION: !Ref AWS::Region

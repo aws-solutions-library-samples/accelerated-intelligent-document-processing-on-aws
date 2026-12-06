@@ -86,6 +86,9 @@ def test_the_runtime_is_given_the_stacks_region():
         pass
 
     _RefLoader.add_constructor("!Ref", lambda loader, node: {"Ref": node.value})
+    _RefLoader.add_constructor(
+        "!If", lambda loader, node: {"If": loader.construct_sequence(node, deep=True)}
+    )
     _RefLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
     doc = yaml.load(_TEMPLATE.read_text(encoding="utf-8"), Loader=_RefLoader)
     runtimes = [
@@ -98,6 +101,15 @@ def test_the_runtime_is_given_the_stacks_region():
     for runtime in runtimes:
         env = runtime["Properties"]["EnvironmentVariables"]
         assert env.get("STACK_REGION") == {"Ref": "AWS::Region"}
+        # An empty value is not sent to the AgentCore control API.
+        assert env["GENERATOR_MODEL_ID"] == {
+            "If": [
+                "HasGeneratorModelId",
+                {"Ref": "GeneratorModelId"},
+                {"Ref": "AWS::NoValue"},
+            ]
+        }
+    assert "HasGeneratorModelId" in doc["Conditions"]
     handler = (_TEMPLATE.parent / "agent-source" / "runtime" / "handler.py").read_text(
         encoding="utf-8"
     )

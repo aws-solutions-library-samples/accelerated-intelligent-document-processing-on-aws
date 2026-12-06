@@ -492,7 +492,8 @@ def test_an_untranslated_registry_id_is_logged(monkeypatch, caplog):
 
 
 def test_a_role_seed_does_not_declare_is_not_passed(monkeypatch):
-    """Passing ``ModelConfig`` an undeclared role fails in its validator."""
+    """``ModelConfig`` silently ignores an undeclared role, so passing one would
+    read as a setting that took effect."""
     _fake_registry(monkeypatch)
     fields = sys.modules["seed_data"].ModelConfig.model_fields
     del fields["batch"]
@@ -604,3 +605,23 @@ def test_seeds_session_calls_the_region_the_roles_were_translated_for(
     )
     engine.synthesize(job)
     assert captured["session"].region_name == "eu-central-1"
+
+
+def test_a_role_seed_adds_is_translated_too(monkeypatch):
+    """The roles are SEED's own: a role a release adds, which
+    ``_SEED_ROLE_DEFAULTS`` does not name, still runs on a translated model."""
+    models = _fake_registry(monkeypatch)
+    fields = sys.modules["seed_data"].ModelConfig.model_fields
+    fields["judge"] = SimpleNamespace(default="haiku")
+    roles = engine._seed_role_models(None, "eu-west-1")
+    assert models[roles["judge"]]["model_id"].startswith("eu.")
+
+
+def test_a_role_with_no_default_is_left_to_seed_with_a_warning(monkeypatch, caplog):
+    _fake_registry(monkeypatch)
+    fields = sys.modules["seed_data"].ModelConfig.model_fields
+    fields["judge"] = SimpleNamespace(default=None)
+    with caplog.at_level("WARNING"):
+        roles = engine._seed_role_models(None, "eu-west-1")
+    assert "judge" not in roles
+    assert "judge" in caplog.text

@@ -171,10 +171,10 @@ def generator_available() -> Tuple[bool, str]:
         return False, str(e)
 
 
-#: SEED's model roles, with the registry key each defaults to
-#: (``seed_data.stages.base.ModelConfig``). Which roles exist, and their
-#: defaults, are read from SEED; a value here is used only for a declared role
-#: whose default cannot be read.
+#: SEED's model roles in the pinned release, with the registry key each defaults
+#: to (``seed_data.stages.base.ModelConfig``). The roles and their defaults are
+#: read from SEED; a value here is used only for a declared role whose default
+#: cannot be read.
 _SEED_ROLE_DEFAULTS = {
     "data": "sonnet",
     "doc": "sonnet",
@@ -230,10 +230,14 @@ def _registered_key(models: Dict[str, Any], key: str, model_id: str) -> str:
 def _seed_role_defaults() -> Dict[str, str]:
     """Each role SEED's ``ModelConfig`` declares -> the registry key it defaults to.
 
-    Only declared roles: ``ModelConfig`` silently ignores a role it does not
-    declare, so passing one would look like a setting that took effect. When the declarations cannot be read, only the job's
-    own roles are returned, which is what the engine passed before it set every
-    role.
+    The roles are SEED's own, so a role a ``seed-data`` release adds is translated
+    too. Only declared roles: ``ModelConfig`` silently ignores a role it does not
+    declare, so passing one would look like a setting that took effect. A role
+    whose default cannot be read takes ``_SEED_ROLE_DEFAULTS``' value, and a role
+    with neither is left to SEED with a warning, because its model is then not
+    translated. When the declarations cannot be read, no role is returned, and
+    the caller passes only the job's own roles, which is what the engine passed
+    before it set every role.
     """
     try:
         from seed_data import ModelConfig
@@ -242,10 +246,18 @@ def _seed_role_defaults() -> Dict[str, str]:
     except Exception:
         return {}
     roles: Dict[str, str] = {}
-    for role, fallback in _SEED_ROLE_DEFAULTS.items():
-        if role in fields:
-            default = getattr(fields[role], "default", None)
-            roles[role] = default if isinstance(default, str) else fallback
+    for role, field_info in fields.items():
+        default = getattr(field_info, "default", None)
+        if not isinstance(default, str):
+            default = _SEED_ROLE_DEFAULTS.get(role)
+        if default is None:
+            logger.warning(
+                "SEED role %s has no readable default model; it is left to SEED "
+                "and its model is not translated for the Region",
+                role,
+            )
+            continue
+        roles[role] = default
     return roles
 
 
