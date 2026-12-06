@@ -16,7 +16,8 @@
  * `{ data }` object. Extension UIs have no test runner of their own.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolve } from 'node:path';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../aws-exports', () => ({ apiBaseUrl: 'https://api.example.test' }));
 vi.mock('../../api/auth-session', () => ({
@@ -24,8 +25,25 @@ vi.mock('../../api/auth-session', () => ({
 }));
 
 import { createRestClient } from '../../api/rest-client';
-import { getConfig } from '../../../../../feature-platform/pii-anonymizer/feature-ui/src/hostGraphql';
-import { getPolicyClasses } from '../../../../../feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql';
+
+/**
+ * The extensions are imported by a path built at run time, not by a static
+ * import. The deployed stack builds the web UI from `src/ui` alone
+ * (`UICodeBuildProject` in template.yaml), and its `npm run build` lints and
+ * type-checks this file too, so a static import of a module outside `src/ui`
+ * fails that build with "Unable to resolve path to module".
+ */
+const FEATURE_PLATFORM = resolve(__dirname, '../../../../../feature-platform');
+// Vite serves a file outside the project root under `/@fs/<absolute path>`.
+const extension = (path: string) => `/@fs/${resolve(FEATURE_PLATFORM, path).replace(/\\/g, '/').replace(/^\//, '')}`;
+
+let getConfig: (versionName: string) => Promise<Record<string, unknown>>;
+let getPolicyClasses: (versionName: string) => Promise<unknown[]>;
+
+beforeAll(async () => {
+  ({ getConfig } = await import(/* @vite-ignore */ extension('pii-anonymizer/feature-ui/src/hostGraphql.ts')));
+  ({ getPolicyClasses } = await import(/* @vite-ignore */ extension('sample-health-insurance-review/feature-ui/src/hostGraphql.ts')));
+});
 
 type Body = Record<string, unknown>;
 

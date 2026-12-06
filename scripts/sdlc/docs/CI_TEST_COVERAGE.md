@@ -866,6 +866,17 @@ overwrites. The bytes there must hash to the pointer's `sha256`, and a pointer w
 `moduleUrl` is not that key is refused rather than followed. The summary's first lines
 name the release and the URL. **TO** is the module this build published.
 
+**TO is translated against FROM.** FROM is resolved once, before the publish, and
+`seed_previous_terraform_pointer` writes it as the latest pointer under the build's
+fresh prefix, so `idp-cli publish --terraform` translates against it and writes the
+`moved` blocks a release publish would write against the previous release. Without
+that the publish finds no pointer, the module carries no `moved` blocks, and an
+upgrade from a module that labelled inline role policies by position (0.6.16) plans
+to destroy each old address and create the same role and policy name at a new one;
+destroying the old address deletes the policy the new one has just written, so the
+apply leaves roles without their permissions. The driver then deploys the same
+FROM it was translated against.
+
 **What it records and fails on.** The upgrade plan's add, change and destroy counts
 and every address it destroys or replaces (`destructive_changes`), whether or not the
 deploy guard refused the plan; a refusal fails the run, because the run never passes
