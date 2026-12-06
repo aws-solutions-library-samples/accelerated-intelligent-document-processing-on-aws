@@ -3,12 +3,12 @@
 
 """The CI CodeBuild role must allow the Terraform test drivers' calls named
 below: two account-wide listings, the four calls that delete a leftover user pool,
-and the three user-pool reads. Other calls are not pinned here.
+and the upgrade snapshot's two user-pool reads. Other calls are not pinned here.
 
 Not every driver call runs as this role: the migration driver runs under a
 profile that assumes the run's TFDeployRole (``render_migration_aws_config`` in
-``codebuild_deployment.py``), so its API Gateway account hand-back is pinned on
-that role in ``test_weekly_terraform_migration.py``, not here.
+``codebuild_deployment.py``), so its API Gateway account hand-back and its
+resource-server checks are made as that role, not this one.
 
 The weekly Terraform-upgrade run's preflight failed because the role's DynamoDB
 grant was scoped to ``table/idp-*``, which ``ListTables`` (no resource ARN)
@@ -41,13 +41,10 @@ POOL_DELETE_ACTIONS = (
     "cognito-idp:DeleteUserPool",
 )
 
-#: The Terraform test drivers' reads of a pool: the upgrade driver's user and
-#: group snapshot (ListUsers, ListUsersInGroup) and the migration driver's
-#: feature-destroy check of the API resource servers (DescribeResourceServer).
+#: The upgrade driver's user and group snapshot, on a pool ARN.
 POOL_READ_ACTIONS = (
     "cognito-idp:ListUsers",
     "cognito-idp:ListUsersInGroup",
-    "cognito-idp:DescribeResourceServer",
 )
 
 
@@ -92,7 +89,7 @@ def test_the_sweep_can_delete_a_leftover_pool(statements, action):
 
 
 @pytest.mark.parametrize("action", POOL_READ_ACTIONS)
-def test_the_drivers_can_read_a_pool(statements, action):
+def test_the_upgrade_snapshot_can_read_a_pools_users(statements, action):
     assert any(
         _grants(s, action)
         and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))

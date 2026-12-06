@@ -529,14 +529,13 @@ Resources:
                   - cognito-idp:UpdateUserPool
                   - cognito-idp:DeleteUserPool
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
-              # The Terraform test drivers' reads of a deployment's users, groups
-              # and API resource servers (the upgrade driver's before/after snapshot
-              # among them): read only.
+              # The upgrade driver's before/after snapshot of a deployment's users
+              # and groups: read only. (The migration driver runs as the run's
+              # TFDeployRole, so its own Cognito reads are granted there.)
               - Effect: Allow
                 Action:
                   - cognito-idp:ListUsers
                   - cognito-idp:ListUsersInGroup
-                  - cognito-idp:DescribeResourceServer
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
               # Step Functions
               - Effect: Allow
