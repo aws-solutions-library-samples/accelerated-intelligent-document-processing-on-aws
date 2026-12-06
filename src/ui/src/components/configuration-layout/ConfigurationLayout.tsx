@@ -1193,10 +1193,14 @@ const ConfigurationLayout = (): React.JSX.Element => {
       // Send merged config like "Save as default" - ensures all fields are captured
       const builtObject = deepMerge(customConfig || {}, formValues);
 
+      // No `copyOf`: the edits are the editor's content, not a faithful copy of a
+      // stored profile, so their routing rules get the full save checks and a
+      // refusal shows the server's reason (#2365).
       const result = await saveAsNewVersion(builtObject, saveAsVersionName, saveAsVersionDescription);
 
       if (result.success) {
-        setSuccessMessage(`Saved as new profile "${saveAsVersionName}".`);
+        // Replaces the save's own message, so its warnings are repeated here.
+        setSuccessMessage([`Saved as new profile "${saveAsVersionName}".`, ...(result.warnings ?? [])].join(' '));
         setShowSaveAsVersionModal(false);
         setSaveAsVersionName('');
         setSaveAsVersionDescription('');

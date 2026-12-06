@@ -26,6 +26,8 @@ import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
 import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
+import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
@@ -285,6 +287,9 @@ const TestResultsList = ({
 }: TestResultsListProps): React.JSX.Element => {
   const intl = useIntl();
   const { versions } = useConfigurationVersions();
+  // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
+  const { groups } = useUserRole();
+  const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   const { formatDateTime } = useFormatters();
   const paginationLabels = usePaginationLabels();
   const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
@@ -761,7 +766,7 @@ const TestResultsList = ({
           {
             id: 'configVersion',
             header: intl.formatMessage(column('configVersion')),
-            cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision),
+            cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
             sortingField: 'configVersion',
             width: 150,
           },

@@ -252,7 +252,9 @@
     ],
     "getConfigVersions": [
       "Admin",
+      "Annotator",
       "Author",
+      "Reviewer",
       "Viewer"
     ],
     "getConfigurationLibraryFile": [
