@@ -11,7 +11,12 @@
 # script's tests pin.
 #
 #   - Transitive npm bumps within the current major are opened as one pull
-#     request and merged once every check on it passes.
+#     request and merged once every check on it passes. The relock may also
+#     carry packages from the bumped release's own dependency tree, but only a
+#     copy that replaced an earlier one on the same line (the major, or 0.minor
+#     below 1.0), moved upwards and is older than the release age; any other
+#     move sends the whole lockfile to the person-merged pull request below,
+#     and the pull request lists each carried move.
 #   - Direct-dependency bumps are opened as a second pull request and left for a
 #     person.
 #   - Anything else (a new major, no fixed release yet, a fix still inside the
@@ -30,7 +35,10 @@
 # the CI it would have to wait for. The `plan` and `test` jobs that run npm hold
 # no secret and run no install scripts. The merge refuses a pull request whose
 # head moved, whose checks are not all green, or whose diff touches anything
-# but package.json and package-lock.json files.
+# but package.json and package-lock.json files. Within those files, a diff
+# merged with no person involved may move packages the plan did not name, but
+# only the carried dependencies described above (`judge_moves` in
+# dep_steward.py decides, from the lockfile and the registry's publish dates).
 #
 # One-time setup (nothing below works until it is done; without the App secrets
 # the publish job prints SKIPPED and exits 0):
@@ -221,8 +229,9 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      # Anonymous and credential-free: the token never reaches .git/config. The
-      # one push passes it per command (dep_steward.py `git_auth_env`).
+      # Anonymous and credential-free: the token never reaches .git/config. Each
+      # git command that needs it, the fetch of the base and the push, is given
+      # it in its own environment (dep_steward.py `git_auth_env`).
       - name: Checkout develop
         if: steps.app.outputs.configured == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
