@@ -259,7 +259,9 @@ API's resolver (`uploadDocument`), the MCP `process` tool and the document delet
   `ingest_attributes_dropped` warning, naming keys and reasons but never values.
   It is in `models` so that `document_attributes` imports nothing from it.
 - `encode_for_upload(attributes, base_metadata)` picks the transport for an
-  upload: inline when that reproduces the set exactly and the whole metadata block,
+  upload: inline when that reproduces the set exactly (every value a printable-ASCII
+  string with no leading, trailing or repeated whitespace, which a header loses in
+  transit, and no `-` in a key) and the whole metadata block,
   `base_metadata` included, fits S3's 2 KB limit; otherwise a sidecar body the
   caller uploads first. The SDK and the upload API's resolver both use it, so the
   two routes choose alike; the resolver writes the sidecar itself and signs only

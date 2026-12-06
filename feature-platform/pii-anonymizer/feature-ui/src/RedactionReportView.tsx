@@ -93,6 +93,10 @@ const COLUMN_DEFINITIONS = [
         case 'inline':
         case 'sidecar':
           return <StatusIndicator type="success">Carried</StatusIndicator>;
+        case 'inline-trimmed':
+          // Carried, but a value's leading, trailing or repeated whitespace was
+          // collapsed: inline metadata cannot hold it and no sidecar could be written.
+          return <StatusIndicator type="warning">Carried, trimmed</StatusIndicator>;
         case 'dropped':
           return <StatusIndicator type="warning">Dropped</StatusIndicator>;
         default:

@@ -33,7 +33,8 @@ Adds a **Claims Review** page with two tabs:
    supporting pages, and reasoning (plus the full markdown summary).
 2. **Rules Discovery** — upload a payer policy document and the host's Rules
    Discovery pipeline extracts the validation rules into a configuration
-   profile, which the tab then renders as a browsable rule set.
+   profile, which the tab then renders as a browsable rule set. The tab is shown
+   to Admins and Authors only, the roles the host's discovery operations admit.
 
 ## Claim status
 
@@ -82,7 +83,10 @@ It exercises the full host contract:
   host's own `uploadDiscoveryDocument`, `listDiscoveryJobs`, and
   `getConfigVersion` operations directly, through the signed-in REST client the
   host exposes to features (`window.IdpFeatureHost.generateClient`). (Rules
-  Discovery requires the **Admin** or **Author** role.)
+  Discovery requires the **Admin** or **Author** role, so the tab is offered only
+  to a user whose ID token carries one of those groups; a Reviewer, Annotator or
+  Viewer sees the Claims Dashboard alone. The host API enforces both operations
+  either way.)
 
 ## Installing
 
