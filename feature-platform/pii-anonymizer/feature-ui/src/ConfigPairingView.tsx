@@ -60,6 +60,31 @@ const MODE_OPTIONS = [
   },
 ];
 
+// The shipped options are US inference profiles, which an EU Region rejects.
+// Region-name prefix -> {US id: the id callable from that Region}, a copy of
+// `_REGIONAL_MODEL_IDS` in ../../ui-deployer/handler.py, held equal to it (and it
+// to the host's deploy-time swap) by ui-deployer/tests/test_regional_models.py.
+const REGIONAL_MODEL_IDS: Record<string, Record<string, string>> = {
+  'eu-': {
+    'us.anthropic.claude-haiku-4-5-20251001-v1:0': 'eu.anthropic.claude-haiku-4-5-20251001-v1:0',
+    'us.anthropic.claude-sonnet-5': 'eu.anthropic.claude-sonnet-5',
+    'us.amazon.nova-lite-v1:0': 'eu.amazon.nova-lite-v1:0',
+  },
+  'ca-': {
+    'us.amazon.nova-lite-v1:0': 'ca.amazon.nova-lite-v1:0',
+  },
+};
+
+function regionalModelId(modelId: string, region: string | null | undefined): string {
+  if (!region) return modelId;
+  for (const [prefix, row] of Object.entries(REGIONAL_MODEL_IDS)) {
+    if (region.startsWith(prefix)) {
+      return Object.prototype.hasOwnProperty.call(row, modelId) ? row[modelId] : modelId;
+    }
+  }
+  return modelId;
+}
+
 const MODEL_OPTIONS = [
   { value: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5 (recommended — large output, strong recall)' },
   { value: 'us.anthropic.claude-sonnet-5', label: 'Claude Sonnet 5 (best quality, highest cost)' },
@@ -77,15 +102,24 @@ interface Opt {
   description?: string;
 }
 
-const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | null }> = ({
-  enabled,
-  hookFunctionArn,
-}) => {
+const ConfigPairingView: React.FC<{
+  enabled: boolean;
+  hookFunctionArn: string | null;
+  region?: string | null;
+}> = ({ enabled, hookFunctionArn, region }) => {
+  const modelOptions = React.useMemo(
+    () => MODEL_OPTIONS.map((o) => ({ ...o, value: regionalModelId(o.value, region) })),
+    [region],
+  );
   const [versions, setVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [base, setBase] = useState<Opt | null>(null);
   const [mode, setMode] = useState<Opt>(MODE_OPTIONS[0]);
-  const [model, setModel] = useState<Opt>(MODEL_OPTIONS[0]);
+  const [model, setModel] = useState<Opt>(modelOptions[0]);
+  // The Region arrives after the first render; move the selection with it.
+  useEffect(() => {
+    setModel((current) => modelOptions.find((o) => o.label === current.label) ?? modelOptions[0]);
+  }, [modelOptions]);
   const [redaction, setRedaction] = useState<Opt>(REDACTION_OPTIONS[0]);
   const [storeMapping, setStoreMapping] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -280,7 +314,7 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
               <Select
                 selectedOption={model}
                 onChange={({ detail }) => setModel(detail.selectedOption as Opt)}
-                options={MODEL_OPTIONS}
+                options={modelOptions}
               />
             </FormField>
 

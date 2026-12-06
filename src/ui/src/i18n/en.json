@@ -2817,7 +2817,7 @@
   },
   "configuration.promptPreview.divergence.forcedTool": {
     "defaultMessage": "<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.",
-    "description": "Line of the warning in the Preview prompts dialog when Schema Enforcement is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten."
+    "description": "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten."
   },
   "configuration.promptPreview.divergence.header": {
     "defaultMessage": "The real prompt differs from this preview",
@@ -2907,6 +2907,10 @@
     "defaultMessage": "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
     "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy."
   },
+  "configuration.promptPreview.stat.coversStructuredOutput": {
+    "defaultMessage": "Covers the system prompt and task prompt. Excludes the class schema, which structured outputs sends with the request as the reply's format, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when Schema Enforcement: Structured Outputs applies: the request then carries the class schema as the format the reply must follow, and the preview does not count it. 'structured outputs' is the Amazon Bedrock feature of that name."
+  },
   "configuration.promptPreview.stat.coversTool": {
     "defaultMessage": "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",
     "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when a tool definition is sent with the request."
@@ -2941,7 +2945,7 @@
   },
   "configuration.promptPreview.stat.toolSchema": {
     "defaultMessage": "Tool schema",
-    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement is on."
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement: Forced Tool is on."
   },
   "configuration.promptPreview.stat.total": {
     "defaultMessage": "Total (est.)",
@@ -3037,7 +3041,7 @@
   },
   "configuration.promptPreview.tab.toolSchema": {
     "defaultMessage": "{count, plural, one {Tool Schema (~# token)} other {Tool Schema (~# tokens)}}",
-    "description": "Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement is on, with its estimated token count."
+    "description": "Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement: Forced Tool is on, with its estimated token count."
   },
   "configuration.promptPreview.toolSchemaNote": {
     "defaultMessage": "Sent as a Converse <code>toolConfig</code> alongside the prompts above, with <code>{toolChoice}</code> so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are in the total above — counted from the compact form actually serialized onto the request, not from the indentation added here for readability. Property names are shown <strong>as you authored them</strong>: names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored in the stored result{count, plural, =0 { — none on this class} one { — # name on this class ({names})} other { — # names on this class ({names})}}. The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>) are stripped, as they are on the wire.",

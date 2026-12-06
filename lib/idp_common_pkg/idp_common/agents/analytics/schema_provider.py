@@ -322,6 +322,16 @@ number of (service, unit) rows a doc touched.
 - **Use for**: Lambda compute cost of pipeline Lambdas (OCR/Classification/Extraction/etc.).
   Bedrock and Textract API cost for these Lambdas is already in `metering_hourly` per doc,
   so this table intentionally omits those to avoid double-count.
+- **`metering`, `metering_hourly` and `metering_daily` also hold Lambda rows.** The
+  pipeline Lambdas that meter their own compute write `service_api` values
+  `lambda/requests` (unit `requests`) and `lambda/duration` (unit `gb_seconds`). The
+  step is the separate `context` column on raw `metering`; the rollups do not carry
+  it. This table prices that compute too, from CloudWatch. So for an **all-in
+  total** that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
+  metering cost, leave the Lambda rows out of the metering side with
+  `service_api NOT LIKE 'lambda/%'`. The pattern keeps LambdaHook OCR rows
+  (`service_api` `lambda_hook/<function>`), which are an external OCR provider's
+  cost, not the pipeline's compute: their seventh character is `_`, not `/`.
 - **Combine with `control_plane_hourly` for total Lambda compute:**
   `SUM(est_lambda_cost)` over both tables.
 - **Partitioned by**: `date`, `hour`.
@@ -487,6 +497,16 @@ FROM (
   SELECT "est_lambda_cost" FROM data_plane_lambda_hourly
   WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
 )
+
+-- Metering cost for an all-in total that also adds control_plane_hourly and
+-- data_plane_lambda_hourly: leave out metering's Lambda rows, which
+-- data_plane_lambda_hourly already prices, or pipeline compute counts twice.
+-- sum_cost is NULL for an unpriced group: COALESCE it, and report how many.
+SELECT SUM(COALESCE("sum_cost", 0)) AS api_cost,
+       COUNT_IF("sum_cost" IS NULL) AS unpriced_groups
+FROM metering_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND "service_api" NOT LIKE 'lambda/%'
 ```
 """
 
@@ -1075,6 +1095,7 @@ Table name: `control_plane_hourly`
 
 Table name: `data_plane_lambda_hourly`
 **Purpose**: Per-hour Lambda compute cost for DATA-PLANE pipeline Lambdas (OCR, Classification, Extraction, Assessment, Summarization, Evaluation, etc. — anything tagged `idp:plane=data`). Bedrock/Textract API cost for these Lambdas is already in `metering_hourly` (per-doc). This table adds ONLY Lambda compute (Duration × arch-price + invocations × request-price) so total-compute queries work across both planes.
+**`metering_hourly` also has Lambda rows** (`service_api` `lambda/requests` and `lambda/duration`), part of the same compute this table prices. An all-in total that adds both hourly tables to metering cost must exclude them: `service_api NOT LIKE 'lambda/%'` on the metering side.
 **Key columns**: `function_name`, `component`, `invocations`, `duration_ms_sum`, `est_lambda_cost`. Partition: `date`, `hour`.
 **Total-compute query**: SUM(est_lambda_cost) across `control_plane_hourly` + `data_plane_lambda_hourly` gives full Lambda spend.
 

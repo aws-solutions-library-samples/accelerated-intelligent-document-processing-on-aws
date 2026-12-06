@@ -2907,6 +2907,10 @@
     "message": "Comprend l’invite de tâche et le schéma répété dans l’invite système. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, que la requête transmet aussi, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
     "sourceHash": "dce4a6a77caa1ff0"
   },
+  "configuration.promptPreview.stat.coversStructuredOutput": {
+    "message": "Comprend l’invite système et l’invite de tâche. Exclut le schéma de la classe, que les sorties structurées envoient avec la requête comme format de la réponse, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "f9dc9983b050ec2a"
+  },
   "configuration.promptPreview.stat.coversTool": {
     "message": "Comprend l’invite système, l’invite de tâche et le schéma d’outil. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
     "sourceHash": "2f23518262680d40"
