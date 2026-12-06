@@ -24,8 +24,17 @@ vi.mock('../../api/auth-session', () => ({
 }));
 
 import { createRestClient } from '../../api/rest-client';
-import { getConfig } from '../../../../../feature-platform/pii-anonymizer/feature-ui/src/hostGraphql';
-import { getPolicyClasses } from '../../../../../feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql';
+
+/**
+ * The extensions are imported through `@feature-platform/`, an alias only the
+ * Vitest configuration defines (vite.config.js `test.alias`). The deployed stack
+ * builds the web UI from `src/ui` alone (`UICodeBuildProject` in template.yaml),
+ * and its `npm run build` lints and type-checks this file too, so a relative
+ * import that leaves `src/ui` fails that build with "Unable to resolve path to
+ * module". The types come from src/test-utils/feature-platform.d.ts.
+ */
+import { getConfig } from '@feature-platform/pii-anonymizer/feature-ui/src/hostGraphql';
+import { getPolicyClasses } from '@feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql';
 
 type Body = Record<string, unknown>;
 
