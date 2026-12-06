@@ -428,7 +428,8 @@
         "idp_common/workflows/schemas/__main__.py": 0.0,
         "idp_common/workflows/service_roles.py": 96.09,
         "idp_common/workflows/steps.py": 92.44,
-        "idp_common/workflows/tasks.py": 89.87
+        "idp_common/workflows/tasks.py": 89.87,
+        "idp_common/workflows/triggers.py": 96.49
       }
     },
     "scripts": {
