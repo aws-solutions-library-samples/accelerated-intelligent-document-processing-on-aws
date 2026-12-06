@@ -55,6 +55,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
+- **The Health Insurance Review sample shows Rules Discovery to Admins and Authors only.** The tab lists and starts the host's discovery jobs, which the API admits to those roles, so a Viewer, Reviewer or Annotator no longer opens it to an "Unauthorized" error. See the [extension's page](docs/extensions/sample-health-insurance-review.md).
+
 - **Reviewers see the access notice on pages outside their navigation.** Agent Chat, Document Analytics, Configuration, Pricing, Model Limits and Capacity Planning now open for Admins, Authors and Viewers, and User Management, prefix mappings and MCP Configuration for Admins, the roles the API serves those pages to. A Reviewer who follows a link to one sees the access notice rather than an empty page, and User Management no longer reads the profile list for a user who is not an Admin. See [Layer 3: UI Adaptation](docs/rbac.md#layer-3-ui-adaptation-ux-convenience).
 
 - **Viewers no longer open Upload Documents, Discovery or Custom Models.** These pages, and a discovery job's or fine-tuning job's page, now open for Admins and Authors only, the roles the API serves them to; anyone else sees the access notice instead of a page of refused reads. Test Studio already opened for Admins, Authors and Annotators only. See [Layer 3: UI Adaptation](docs/rbac.md#layer-3-ui-adaptation-ux-convenience).

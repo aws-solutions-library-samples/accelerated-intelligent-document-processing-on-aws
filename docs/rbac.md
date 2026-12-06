@@ -1629,7 +1629,7 @@ The UI adapts based on the user's role and scope:
   | Configuration prefix mappings | Admin | `listConfigPrefixMappings` |
   | MCP Configuration | Admin | `listMcpCredentials` |
 
-  The Document List, a document's page and its edit page, and the Knowledge Base query open for every role. So a Reviewer who holds no Admin, Author or Viewer group, whose navigation is Home, reaches these and the review pages, and is shown the notice on every page in the table that does not name Reviewer.
+  The Document List, a document's page and its edit page, and the Knowledge Base query open for every role. An extension's own tabs follow the same rule: the Sample: Health Insurance Review extension shows its Rules Discovery tab, which lists and starts discovery jobs, to Admins and Authors only. So a Reviewer who holds no Admin, Author or Viewer group, whose navigation is Home, reaches these and the review pages, and is shown the notice on every page in the table that does not name Reviewer.
 - Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or BDA mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)
