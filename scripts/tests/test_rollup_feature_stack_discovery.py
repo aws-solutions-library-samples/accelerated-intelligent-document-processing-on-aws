@@ -398,10 +398,14 @@ class TestComponentFromDeclaredTag:
     the failure is silent, which is why the declared tag outranks the rules,
     exactly as ``idp:plane=data`` does for the plane.
 
-    What this attributes is LAMBDA COMPUTE, which is what control-plane cost
-    mostly is: measured at ~100% of it on a live stack. Compute cannot come
-    from the emitted ``Component`` at all, because ``Duration``/``Invocations``
-    are AWS-native metrics with no custom dimensions.
+    What this attributes is LAMBDA COMPUTE, which dominates control-plane cost
+    for most of the fleet but not for the agent Lambdas, where Bedrock tokens
+    do, and not where Athena's per-query floor binds. Measure the split per
+    stack rather than assuming one: a ratio taken before that floor was
+    applied understated Athena by orders of magnitude and is void. Compute
+    cannot come from the emitted ``Component`` at all, because
+    ``Duration``/``Invocations`` are AWS-native metrics with no custom
+    dimensions.
     """
 
     def test_the_feature_tag_wins_over_the_name_rules(self, rollup: Any) -> None:

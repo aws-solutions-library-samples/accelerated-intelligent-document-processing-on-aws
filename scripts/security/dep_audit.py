@@ -35,12 +35,15 @@ USAGE
 
 Exits 1 when un-allowlisted findings remain at/above the threshold, or when an
 allowlist entry matched no finding at all (a dead entry pre-approves its
-advisory id the day it comes back, so it must be deleted), 0 otherwise,
+advisory id the day it comes back, so it must be deleted), or when a finding at
+or above the threshold is matched only by an allowlist entry past its ``expires``
+date, 0 otherwise,
 and **2 whenever the audit could not actually be performed** — an audit that did
 not run must never look like an audit that passed. Exit 2 covers: OSV unreachable,
 a required tool missing from PATH (``REQUIRED_TOOLS``), the generator failing, and
 either manifest coming back with no packages (an empty manifest audits clean,
-which is this gate's most dangerous failure mode — see ``REQUIRED_TOOLS``).
+which is this gate's most dangerous failure mode — see ``REQUIRED_TOOLS``), and
+an allowlist ``expires`` value that is not ``YYYY-MM-DD``.
 
 KNOWN LIMITS
 ------------
@@ -105,6 +108,9 @@ RANK = {"CRITICAL": 4, "HIGH": 3, "MODERATE": 2, "MEDIUM": 2, "LOW": 1, "": 0}
 # GitHub publishes roughly 500 unreviewed advisories a day, so 60 days is about
 # 330 paged requests. One day per worker keeps the pass under half a minute.
 UNMAPPED_DAYS = 60
+#: An allowlist entry whose ``expires`` date falls within this many days is
+#: listed on every run, so the follow-up it records is seen before it gates.
+EXPIRY_WARNING_DAYS = 3
 UNMAPPED_WORKERS = 8
 # Wall-clock budget after which no new page request is started; days not yet read
 # are listed as unread. A request already in flight still finishes its retries
@@ -261,6 +267,29 @@ def load_allowlist() -> Dict[str, Dict[str, Any]]:
         # scopes it to one package.
         out[e["id"] if not e.get("package") else f"{e['id']}|{e['package']}"] = e
     return out
+
+
+def entry_expiry(entry: Dict[str, Any]) -> Optional[dt.date]:
+    """The date after which ``entry`` stops suppressing, or None if it has none.
+
+    ``expires`` is for an entry that is a holding position rather than a
+    judgement: a fix that exists but cannot be installed yet, or a revisit the
+    reason promises. On the day after it, the advisory gates again, so the
+    follow-up cannot be forgotten. A value that is not ``YYYY-MM-DD`` raises.
+    """
+    raw = entry.get("expires")
+    if raw is None:
+        return None
+    try:
+        return dt.date.fromisoformat(str(raw))
+    except ValueError:
+        raise ValueError(
+            f"allowlist entry {entry.get('id')!r}: expires {raw!r} is not YYYY-MM-DD"
+        ) from None
+
+
+def today() -> dt.date:
+    return dt.datetime.now(dt.timezone.utc).date()
 
 
 def allowlist_key(
@@ -535,6 +564,16 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     args = ap.parse_args(list(argv) if argv is not None else None)
 
+    # Read before any generation or network call, so a typo in the committed
+    # allowlist is reported in a second, not after the full OSV pass.
+    allowlist = load_allowlist()
+    try:
+        expiry = {key: entry_expiry(e) for key, e in allowlist.items()}
+    except ValueError as exc:
+        print(f"\n❌ {exc}. Fix {ALLOWLIST.relative_to(REPO_ROOT)}.", file=sys.stderr)
+        return 2
+    now = today()
+
     if not args.no_generate:
         absent = missing_tools()
         if absent:
@@ -638,7 +677,6 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         )
         return 2
 
-    allowlist = load_allowlist()
     threshold = RANK[args.severity]
     gating: List[Dict[str, Any]] = []
     suppressed: List[Dict[str, Any]] = []
@@ -663,8 +701,15 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             }
             matched = allowlist_key(allowlist, vid, name, eco)
             entry = allowlist[matched] if matched else None
+            expires = expiry.get(matched) if matched else None
             if entry:
+                # Matched, so never stale, even once it has expired.
                 used_keys.add(matched)
+            if entry and expires and now > expires:
+                finding["allowlist_expired"] = expires.isoformat()
+                finding["allowlist_reason"] = entry.get("reason", "(no reason given)")
+                (gating if RANK.get(sev, 0) >= threshold else below).append(finding)
+            elif entry:
                 finding["allowlist_reason"] = entry.get("reason", "(no reason given)")
                 suppressed.append(finding)
             elif RANK.get(sev, 0) >= threshold:
@@ -690,7 +735,13 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                 )
             if f["summary"]:
                 print(f"    {f['summary'][:150]}")
-            if "allowlist_reason" in f:
+            if "allowlist_expired" in f:
+                print(
+                    f"    allowlist entry EXPIRED on {f['allowlist_expired']}; "
+                    "do what it said, then delete it (and its .ash/.ash.yaml twin):\n"
+                    f"    {f['allowlist_reason']}"
+                )
+            elif "allowlist_reason" in f:
                 print(f"    allowlisted: {f['allowlist_reason']}")
 
     # An entry that suppressed nothing is gating too: its advisory was withdrawn,
@@ -700,6 +751,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         {"key": key, **allowlist[key]}
         for key in sorted(allowlist)
         if key not in used_keys
+    ]
+
+    expiring = [
+        {**allowlist[key], "key": key, "expires": date.isoformat()}
+        for key, date in sorted(expiry.items())
+        if date is not None and 0 <= (date - now).days <= EXPIRY_WARNING_DAYS
     ]
 
     unmapped: Dict[str, Any] = {"status": "skipped", "findings": []}
@@ -742,6 +799,14 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             f"    {ALLOWLIST.relative_to(REPO_ROOT)} and its twin in .ash/.ash.yaml."
         )
     show("ALLOWLISTED (triaged, not gating)", suppressed)
+    if expiring:
+        print(
+            f"\nALLOWLIST ENTRIES EXPIRING within {EXPIRY_WARNING_DAYS} days "
+            f"— they gate the day after ({len(expiring)})"
+        )
+        print("-" * 100)
+        for e in expiring:
+            print(f"  {e['key']}  expires {e['expires']}")
     show(f"BELOW THRESHOLD (informational, under {args.severity})", below)
 
     if unmapped["status"] == "ran":
@@ -774,6 +839,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         "allowlisted": suppressed,
         "below_threshold": below,
         "stale_allowlist": stale,
+        "expiring_allowlist": expiring,
         "unmapped": unmapped,
     }
     if args.json:
@@ -798,7 +864,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             f"\n❌ {len(gating)} dependency finding(s) at/above {args.severity}.\n"
             "   Fix by bumping the pin (and regenerating the lockfile), or — if the\n"
             "   advisory is genuinely not reachable here — add an entry with a\n"
-            f"   specific justification to {ALLOWLIST.relative_to(REPO_ROOT)}.",
+            f"   specific justification to {ALLOWLIST.relative_to(REPO_ROOT)}.\n"
+            "   An EXPIRED entry means doing what its reason says and deleting it,\n"
+            "   not moving its date.",
         )
         return 1
 

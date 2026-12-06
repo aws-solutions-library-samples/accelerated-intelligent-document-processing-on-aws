@@ -954,9 +954,12 @@ class RuleValidationOrchestratorService:
             response_dict = json.loads(response_text)
             return response_dict.get("values", {})
         except json.JSONDecodeError:
+            # The response restates values from the document: DEBUG only.
             logger.error(
-                f"Failed to parse Z3 value extraction response: {response_text[:200]}"
+                f"Failed to parse the Z3 value extraction response as JSON "
+                f"({len(response_text)} characters)"
             )
+            logger.debug(f"Unparsed Z3 value extraction response: {response_text}")
             return {}
 
     def _run_z3_validation(
@@ -1109,7 +1112,12 @@ class RuleValidationOrchestratorService:
             extracted_values = await self._extract_z3_values_from_facts(
                 rule_json_data, all_facts, rule_description
             )
+            # The values come from the document: INFO names the parameters only.
             logger.info(
+                f"Z3 rule_id='{rule_id}': LLM extracted values for "
+                f"{sorted(extracted_values)}"
+            )
+            logger.debug(
                 f"Z3 rule_id='{rule_id}': LLM extracted values: {extracted_values}"
             )
 

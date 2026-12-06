@@ -115,11 +115,29 @@ global_settings:
         extra in lib/idp_common_pkg/pyproject.toml.
     - rule_id: 'GHSA-ghv9-86vm-4v8m'
       path: 'src/ui/**'
+      expiration: '2026-12-08'
       reason: >-
         cross-spawn: Windows-only, and a development-time dependency of eslint that
         is not in the built Web UI bundle. Every fixed version was published on
         2026-11-28/29, inside src/ui/.npmrc's min-release-age=7 window; remove this
         and override cross-spawn to ^7.1.2 after 2026-12-06.
+    - rule_id: 'GHSA-w3gc-668g-rf8f'
+      path: 'src/ui/**'
+      expiration: '2026-12-08'
+      reason: >-
+        cross-spawn: Windows-only command injection, and a development-time
+        dependency of eslint that is not in the built Web UI bundle. The fixed
+        releases are inside src/ui/.npmrc's min-release-age=7 window; remove this
+        with the other cross-spawn entries when cross-spawn is overridden to ^7.1.2.
+    - rule_id: 'GHSA-m6qr-m48x-3xhh'
+      path: 'src/ui/**'
+      expiration: '2026-12-08'
+      reason: >-
+        cross-spawn: Windows-only argument injection, and a development-time
+        dependency of eslint that is not in the built Web UI bundle. The fixed 7.x
+        release and every later one were published on 2026-11-28/29, inside
+        src/ui/.npmrc's min-release-age=7 window; remove this together with
+        GHSA-ghv9-86vm-4v8m when cross-spawn is overridden to ^7.1.2.
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-

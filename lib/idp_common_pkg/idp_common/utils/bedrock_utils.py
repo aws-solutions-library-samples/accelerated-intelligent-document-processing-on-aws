@@ -20,7 +20,11 @@ from typing import TYPE_CHECKING, Unpack
 import botocore.exceptions
 import urllib3.exceptions
 
-from idp_common.bedrock.model_utils import http_server_error_status
+from idp_common.bedrock.model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    http_server_error_status,
+    is_deterministic_transport_failure,
+)
 from idp_common.failed_attempt import drop_failed_attempt
 
 # The invocation deadline, the sleep clamp and the pre-attempt budget gate. They live
@@ -713,13 +717,14 @@ _DEFAULT_RETRYABLE_ERRORS_LOWER = {err.lower() for err in DEFAULT_RETRYABLE_ERRO
 # that quoted the code, and retried a refused request whatever it said.
 _VALIDATION_CODE_LOWER = frozenset({"validationexception"})
 
-# botocore's transport failures for a Bedrock call that got no response: a read
-# timeout, a connect timeout, a connection that could not be opened at all
-# (``EndpointConnectionError``: refused, unreachable, or the endpoint name did not
-# resolve, so the request never left this process), and a connection closed before
-# the response arrived (``ConnectionClosedError``, which botocore raises for urllib3's
-# ``ProtocolError``). The synchronous ladder in ``bedrock/client.py`` retries all four
-# among its transport failures (#1706, #1745).
+# botocore's transport failures for a Bedrock call that got no complete response:
+# its two transient base classes, ``ConnectionError`` (refused, unreachable, an
+# unresolvable endpoint, a connect timeout, a failed TLS handshake or a TLS session
+# that broke — ``SSLError`` — or a proxy failure) and ``HTTPClientError``
+# (a read timeout, a connection closed before the response arrived —
+# ``ConnectionClosedError``, botocore's rewrap of urllib3's ``ProtocolError`` — or a
+# response stream that broke). The synchronous ladder in ``bedrock/client.py``
+# retries the same set, from the same tuple (#1706, #1745, #2386).
 #
 # Matched by type, and anywhere on the explicit ``raise ... from`` chain, because
 # Strands 1.48 delivers them in two forms (measured with a real Agent and a real
@@ -746,10 +751,7 @@ _VALIDATION_CODE_LOWER = frozenset({"validationexception"})
 # ``ReadTimeoutError``, retried by name above. The one visible side effect is
 # that the chunks already streamed were delivered to the agent's callback handler.
 _RETRYABLE_TRANSPORT_EXCEPTION_TYPES: tuple[type[Exception], ...] = (
-    botocore.exceptions.ReadTimeoutError,
-    botocore.exceptions.ConnectTimeoutError,
-    botocore.exceptions.EndpointConnectionError,
-    botocore.exceptions.ConnectionClosedError,
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     urllib3.exceptions.ProtocolError,
 )
 
@@ -952,6 +954,14 @@ def async_exponential_backoff_retry[T, **P](
                     # The same rule as the ClientError branch, for the wrapped
                     # form, which carries its code on the ``__cause__`` chain.
                     if is_unretryable_validation_error(e):
+                        log_bedrock_invocation_error(e, attempt + 1)
+                        raise
+                    # botocore reports a certificate that failed verification with
+                    # the same ``SSLError`` as a TLS session that broke, and a
+                    # request it could not build with the same ``HTTPClientError``
+                    # as a dropped connection; only the second of each is transient
+                    # (#2386). Judged through ``__cause__`` too, as Strands wraps it.
+                    if is_deterministic_transport_failure(e):
                         log_bedrock_invocation_error(e, attempt + 1)
                         raise
                     # A retryable exception type (Strands' ModelThrottledException,

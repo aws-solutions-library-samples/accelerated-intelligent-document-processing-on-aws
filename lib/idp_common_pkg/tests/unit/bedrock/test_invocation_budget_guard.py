@@ -74,9 +74,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import (
     ClientError,
-    ConnectionClosedError,
     ConnectTimeoutError,
-    EndpointConnectionError,
     ReadTimeoutError,
 )
 from urllib3.exceptions import ReadTimeoutError as Urllib3ReadTimeoutError
@@ -89,6 +87,7 @@ from idp_common.timeout_budget import (
     CONFIDENCE_READ_TIMEOUT_SECONDS,
     LAMBDA_MAX_TIMEOUT_SECONDS,
 )
+from tests.unit._transport_errors import transport_error, transport_error_classes
 
 BEDROCK_SOURCE_DIR = Path(client_mod.__file__).parent
 
@@ -228,21 +227,13 @@ def _timeout_error_instances() -> dict[str, BaseException]:
     """One instance of every exception type the timeout branch catches.
 
     Universe closure, not a sample: :func:`test_every_caught_timeout_type_is_covered`
-    reads the ``except`` tuple out of the source and fails if this mapping does not
-    account for all of it. A hand-picked subset is how a new exception type gets
-    added to production and tested by nothing.
+    reads what the ``except`` catches and fails if this mapping does not account for
+    all of it. The botocore half is derived from botocore's class tree
+    (``tests/unit/_transport_errors.py``), because a hand-picked list of subclasses is
+    how ``SSLError`` went unretried (#2386).
     """
     return {
-        "ReadTimeoutError": ReadTimeoutError(endpoint_url="https://bedrock.local"),
-        "ConnectTimeoutError": ConnectTimeoutError(
-            endpoint_url="https://bedrock.local"
-        ),
-        "EndpointConnectionError": EndpointConnectionError(
-            endpoint_url="https://bedrock.local"
-        ),
-        "ConnectionClosedError": ConnectionClosedError(
-            endpoint_url="https://bedrock.local"
-        ),
+        **{cls.__name__: transport_error(cls) for cls in transport_error_classes()},
         "Urllib3ReadTimeoutError": Urllib3ReadTimeoutError(
             None, "https://bedrock.local", "Read timed out."
         ),
@@ -890,8 +881,8 @@ def _guard_tests(block: list[ast.stmt]) -> list[ast.If]:
 #: Counts as audited. Count pinning: a new retry site inside an already-covered
 #: module fails here rather than inheriting the verdict, and a LOST site fails too —
 #: which is a different remedy, so the messages say which direction moved.
-AUDITED_SLEEP_SITES = 12
-AUDITED_RAISING_GATES = 9
+AUDITED_SLEEP_SITES = 13
+AUDITED_RAISING_GATES = 10
 AUDITED_RETURNING_GATES = 1
 
 #: The exact metric names a refusal may emit, per ladder. Matched exactly rather than
@@ -1237,28 +1228,36 @@ def test_the_attempt_timer_is_bound_before_the_try_that_reads_it():
 
 @pytest.mark.unit
 def test_every_caught_timeout_type_is_covered():
-    """Universe closure over the ``except`` tuple, so a new type is not untested.
+    """Universe closure over what the timeout branch catches, so a new type is not
+    untested.
 
     ``_timeout_error_instances`` is the parametrisation for the headline test above.
-    If production starts catching a seventh exception type, the parametrised test
-    would quietly keep passing on six; this is what fails instead.
+    The branch catches ``_TRANSPORT_RETRYABLE_ERRORS``, read here from the source so a
+    handler that stopped naming it fails, and that tuple holds botocore base classes,
+    so the universe is every class an ``isinstance`` against it accepts.
     """
     tree = ast.parse((BEDROCK_SOURCE_DIR / "client.py").read_text(encoding="utf-8"))
-    caught: set[str] = set()
+    handler_types: set[str] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef) or node.name != "_invoke_with_retry":
             continue
         for handler in ast.walk(node):
             if isinstance(handler, ast.ExceptHandler) and isinstance(
-                handler.type, ast.Tuple
+                handler.type, ast.Name
             ):
-                caught |= {e.id for e in handler.type.elts if isinstance(e, ast.Name)}
-    assert caught, "could not read the timeout branch's exception tuple"
-    covered = set(_timeout_error_instances())
-    assert caught == covered, (
-        f"the ladder catches {sorted(caught - covered)} that no test exercises, "
-        f"and the tests build {sorted(covered - caught)} it no longer catches"
+                handler_types.add(handler.type.id)
+    assert "_TRANSPORT_RETRYABLE_ERRORS" in handler_types, handler_types
+    caught = set(transport_error_classes()) | set(
+        client_mod._TRANSPORT_RETRYABLE_ERRORS
     )
+    covered = {type(error) for error in _timeout_error_instances().values()}
+    assert caught == covered, (
+        f"the ladder catches {sorted(map(str, caught - covered))} that no test "
+        f"exercises, and the tests build {sorted(map(str, covered - caught))} it no "
+        "longer catches"
+    )
+    for name, error in _timeout_error_instances().items():
+        assert isinstance(error, client_mod._TRANSPORT_RETRYABLE_ERRORS), name
 
 
 @pytest.mark.unit

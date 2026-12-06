@@ -189,6 +189,8 @@ def pop_probe_value(fields: Any) -> int | None:
         # Truncated: this is arbitrary model output, and an unusable "value" can be
         # a paragraph of prose.
         logger.info(
-            "Multi-instance probe returned an unusable value %.120r; ignoring", raw
+            "Multi-instance probe returned an unusable %s value; ignoring",
+            type(raw).__name__,
         )
+        logger.debug("Unusable multi-instance probe value: %.120r", raw)
     return value

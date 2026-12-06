@@ -740,7 +740,18 @@ followed by a 2–2 segment, say), each page is kept in the segment the model
 reported **first** — the same rule a windowed packet applies — and a warning names
 the pages. Every page therefore belongs to exactly one section. The later segment
 still starts a new document at the first page it keeps, so two documents of the
-same class that the model let share a page are not joined into one.
+same class that the model let share a page are not joined into one. The exception
+is a segment lying wholly **inside** another one from the same call, such as a
+whole-packet 1–4 segment listed together with 2–2, 3–3 and 4–4: the inner, narrower
+segment keeps its pages and the enclosing one keeps the rest, so the documents the
+model listed inside it stay separate sections whether the reply listed them before
+or after the segment enclosing them. The rule is applied page by page: of the
+segments covering a page, any that encloses another of them is set aside, and the
+one reported first among the rest keeps the page. Two segments that only share some
+pages therefore still give a shared page to the one reported first, unless that one
+also encloses another segment covering the page. If a
+model reports a spurious small segment inside a correct larger one, the larger
+document is split around it.
 
 A window that fails deterministically does not discard the others: the error is
 recorded and the other windows' boundaries are kept. A window that fails with a

@@ -569,7 +569,11 @@ edges:
     summary: >-
       The hourly rollup prices an installed extension's Lambdas. It finds them by
       the stack name the feature CLI computes by default, and labels their cost
-      from the idp:feature-id tag the extension's own template stamps.
+      by TWO paths that can disagree: Lambda compute from the idp:feature-id tag
+      the extension's own template stamps, giving feature:<id>, and Athena and
+      Bedrock spend from the Component dimension the extension's own code emits,
+      which is whatever label that code chose. So an extension's total is not
+      WHERE component LIKE 'feature:%' alone - that captures its compute only.
       On a Terraform deployment the feature stacks are queried under the
       CloudFormation key while the host's own functions are queried under
       idp:stack-name, so both halves hold there. An extension installed under a
@@ -579,6 +583,9 @@ edges:
         detail: the <host>-feature-<id> stack name idp-feature-cli defaults to
       - kind: metadata-value
         detail: the idp:feature-id tag a feature template applies to its resources
+      - kind: metadata-value
+        detail: the Component dimension an extension emits on its own cost metrics,
+          which outranks the tag for the Athena and Bedrock columns
     sides:
       feature-sdk:
         - lib/idp_feature_sdk/idp_feature_sdk/cli.py
