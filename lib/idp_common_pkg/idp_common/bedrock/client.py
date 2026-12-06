@@ -849,11 +849,14 @@ CACHEPOINT_SUPPORTED_MODELS = [
 # tool-capable even though its GPT-5.x stablemates on the Responses API are not.
 #
 # NOTE: a forced ``toolChoice`` constrains the response shape on a best-effort
-# basis only. Bedrock structured outputs is the guarantee: a JSON Schema output
-# format (``outputConfig.textFormat`` on Converse, ``output_config.format`` on an
-# Anthropic InvokeModel body) or ``strict: true`` on a tool definition, both
-# enforced by constrained decoding. See STRUCTURED_OUTPUT_BASE_NAMES below and
-# ``invoke_model(output_config=...)``.
+# basis only. The guarantee this client uses is Bedrock structured outputs on
+# Converse: a JSON Schema output format in ``outputConfig.textFormat``, enforced by
+# constrained decoding and verified live on the models in
+# STRUCTURED_OUTPUT_BASE_NAMES below; see ``invoke_model(output_config=...)``.
+# ``toolSpec.strict`` and an InvokeModel ``output_config.format`` are not used
+# by this repository; both were rejected with "Extra inputs are not
+# permitted" on bedrock-runtime when last measured, and neither has been
+# re-measured.
 TOOL_CONFIG_UNSUPPORTED_ROUTES: Dict[str, str] = {
     "LambdaHook": (
         "the LambdaHook route posts a Converse-shaped payload to a customer-owned "
@@ -1746,11 +1749,12 @@ class BedrockClient:
             * **A forced ``toolChoice`` is best effort, not a guarantee.** It
               constrains the shape a model is steered toward and the result must
               still be validated. The guarantee is Bedrock structured outputs:
-              ``output_config`` here (Converse ``outputConfig.textFormat``), or
-              ``"strict": true`` on the ``toolSpec`` together with
-              ``additionalProperties: false`` on every object of its
-              ``inputSchema``. Either way the schema must fit the subset and
-              limits that ``structured_output.prepare_schema`` enforces.
+              ``output_config`` here (Converse ``outputConfig.textFormat``),
+              with a schema that fits the subset and limits that
+              ``structured_output.prepare_schema`` enforces. ``"strict": true``
+              on a ``toolSpec`` is not a substitute: it was rejected
+              (``Extra inputs are not permitted``) when last measured, and
+              nothing here sends it.
             * **Property names must be sanitized by the caller.** Converse
               rejects *top-level* ``inputSchema.json.properties`` keys that do
               not match ``^[a-zA-Z0-9_.-]{1,64}$`` — so a key like

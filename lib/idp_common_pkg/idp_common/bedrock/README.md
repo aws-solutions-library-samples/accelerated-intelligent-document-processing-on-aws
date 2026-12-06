@@ -758,9 +758,12 @@ else:
 ### Caveats before you add a caller
 
 - **A forced `toolChoice` is best effort, not a guarantee** — always validate the
-  returned object. The guarantee is Bedrock structured outputs: `output_config`
-  on `invoke_model` (see [Structured outputs](#structured-outputs-outputconfig)), or
-  `"strict": true` on a `toolSpec` whose `inputSchema` meets the same rules.
+  returned object. The guarantee is Bedrock structured outputs on Converse:
+  `output_config` on `invoke_model`, sent as `outputConfig.textFormat` (see
+  [Structured outputs](#structured-outputs-outputconfig)). `toolSpec.strict`, an
+  InvokeModel `output_config.format` and `response_format` are not used here; all
+  three were rejected (`Extra inputs are not permitted`) on both Converse and
+  InvokeModel when last measured, and none has been re-measured.
 - **Property names must be sanitized by the caller.** Converse rejects
   *top-level* `inputSchema.json.properties` keys that don't match
   `^[a-zA-Z0-9_.-]{1,64}$` (`Property keys should match pattern ...`). Names like

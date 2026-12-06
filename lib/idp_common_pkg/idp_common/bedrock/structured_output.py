@@ -4,8 +4,10 @@
 """Turn a JSON Schema into one Bedrock structured outputs will accept.
 
 Bedrock structured outputs (constrained decoding) guarantees that a response is
-valid JSON matching a JSON Schema — ``outputConfig.textFormat`` on Converse,
-``output_config.format`` on an Anthropic InvokeModel body. It accepts only a
+valid JSON matching a JSON Schema. This repository uses it only through Converse
+``outputConfig.textFormat``; an InvokeModel ``output_config.format`` and
+``toolSpec.strict`` are not used, and both were rejected ("Extra inputs are not
+permitted") on bedrock-runtime when last measured. It accepts only a
 subset of JSON Schema Draft 2020-12, and within that subset it enforces limits a
 document-class schema routinely exceeds. This module bridges the two and reports
 exactly what it had to change, so a caller can record it.
