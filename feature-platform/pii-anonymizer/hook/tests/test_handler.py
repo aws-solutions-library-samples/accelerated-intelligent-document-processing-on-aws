@@ -569,7 +569,9 @@ def test_the_inline_fallback_is_the_one_encode_for_upload_chooses(monkeypatch, c
     """The hook does not import ``idp_common``, so its inline decision is a
     restatement; this holds it equal to the library's, including exactly at S3's
     metadata limit and one byte over it. A non-ASCII key rules the sidecar out,
-    so the copy is inline exactly when ``encode_for_upload`` would inline."""
+    so the copy is inline exactly when ``encode_for_upload`` would inline, or,
+    for a value whose whitespace the library refuses to inline, exactly when it
+    would inline the set with that whitespace collapsed."""
     from idp_common import document_attributes as da
 
     if case == "at-limit":
@@ -590,12 +592,86 @@ def test_the_inline_fallback_is_the_one_encode_for_upload_chooses(monkeypatch, c
     )
     assert [c[0] for c in calls] == ["copy"]
     copy = calls[0][1]
+    # Only printable values are trimmed; a tab or newline still rules inline out.
+    collapsed = {
+        k: (" ".join(v.split()) if isinstance(v, str) and v.isprintable() else v)
+        for k, v in attributes.items()
+    }
+    trimmed_metadata, trimmed_sidecar = da.encode_for_upload(collapsed, base)
     if sidecar_body is None:
         assert copy["Metadata"] == expected_metadata
         assert audit[0]["attributesCarried"] == "inline"
+    elif collapsed != attributes and trimmed_sidecar is None:
+        assert copy["Metadata"] == trimmed_metadata
+        assert audit[0]["attributesCarried"] == "inline-trimmed"
     else:
         assert copy["Metadata"] == base
         assert audit[0]["attributesCarried"] == "dropped"
+
+
+_BASE = {"config-version": "base__pii_target", "submission-source": "pii-anonymizer"}
+
+
+def test_no_sidecar_exact_values_go_inline_unchanged(monkeypatch, caplog):
+    """Path 1 of 3: nothing to trim, so the set is inline as it is, silently."""
+    caplog.set_level(logging.WARNING)
+    audit = []
+    attributes = {"account_id": "ACME 0042"}
+    calls = _run_with_attributes(
+        monkeypatch, attributes, input_key="in/résumé.pdf", audit=audit
+    )
+    assert calls[0][1]["Metadata"] == {**_BASE, "idp-attr-account-id": "ACME 0042"}
+    assert [row["attributesCarried"] for row in audit] == ["inline"]
+    assert "collapsed" not in caplog.text
+
+
+def test_no_sidecar_padded_values_go_inline_trimmed(monkeypatch, caplog):
+    """Path 2 of 3: a value a header cannot carry exactly is carried with its
+    whitespace collapsed, rather than dropping the whole set (#2374); one warning
+    names the affected keys and none of the values."""
+    caplog.set_level(logging.WARNING)
+    audit = []
+    attributes = {
+        "account_id": "  ACME-0042 ",
+        "note": "two  spaces",
+        "source": "portal",
+    }
+    calls = _run_with_attributes(
+        monkeypatch, attributes, input_key="in/résumé.pdf", audit=audit
+    )
+    copy = calls[0][1]
+    assert copy["Metadata"] == {
+        **_BASE,
+        "idp-attr-account-id": "ACME-0042",
+        "idp-attr-note": "two spaces",
+        "idp-attr-source": "portal",
+    }
+    assert _read_back(copy).attributes == {
+        "account_id": "ACME-0042",
+        "note": "two spaces",
+        "source": "portal",
+    }
+    assert [row["attributesCarried"] for row in audit] == ["inline-trimmed"]
+    warnings = [r for r in caplog.records if "collapsed" in r.getMessage()]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    message = warnings[0].getMessage()
+    assert "'account_id'" in message and "'note'" in message
+    assert "'source'" not in message
+    for value in ("ACME-0042", "two  spaces", "two spaces", "portal"):
+        assert value not in message
+
+
+def test_no_sidecar_a_set_too_large_for_inline_is_still_dropped(monkeypatch):
+    """Path 3 of 3: trimming does not help a set that does not fit at all."""
+    audit = []
+    attributes = dict(_boundary_set(1))
+    attributes["note1"] = " " + attributes["note1"]
+    calls = _run_with_attributes(
+        monkeypatch, attributes, input_key="in/résumé.pdf", audit=audit
+    )
+    assert calls[0][1]["Metadata"] == _BASE
+    assert [row["attributesCarried"] for row in audit] == ["dropped"]
 
 
 def test_the_route_cases_exercise_both_routes_and_the_limit():

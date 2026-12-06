@@ -33,16 +33,19 @@ the re-sync procedure.
    copy's key is not printable ASCII (S3 user metadata is ASCII-only) or the
    sidecar write fails, the hook puts the set in inline `idp-attr-*` metadata
    instead if it fits there by the rule `encode_for_upload` in
-   `idp_common.document_attributes` applies (printable-ASCII string values with
-   no leading, trailing or repeated whitespace, no `-` in a key, and the whole
-   metadata block within S3's limit). Either way the
+   `idp_common.document_attributes` applies (printable-ASCII string values, no
+   `-` in a key, and the whole metadata block within S3's limit). A header cannot
+   carry a value's leading, trailing or repeated whitespace, so such a value is
+   inlined with its whitespace collapsed, and the hook logs a warning naming the
+   keys (never the values). Otherwise the
    redacted copy's results carry the same attributes, and intake validates them
    again by the usual rules. Attributes are producer-supplied identifiers, not
    document content, so they are carried unchanged rather than redacted.
    Carrying them is best-effort: a set that fits neither route is dropped and the
    copy is written and processed without it, with a warning in the hook's log. The audit row
-   records the outcome as `attributesCarried` (`none`, `inline`, `sidecar` or
-   `dropped`), and the Redaction Report shows it in its **Attributes** column.
+   records the outcome as `attributesCarried` (`none`, `inline`, `inline-trimmed`,
+   `sidecar` or `dropped`), and the Redaction Report shows it in its **Attributes**
+   column.
 3. That upload re-triggers processing — the redacted copy is processed under the
    **companion** configuration profile (which has **no** preprocessing hook, so it is
    not redacted again; a `(REDACTED)`-marker guard is the belt-and-suspenders).
