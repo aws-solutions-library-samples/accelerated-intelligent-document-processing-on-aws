@@ -284,7 +284,7 @@ class StackOperation:
         ``./idp-terraform/<stack_name>``) — ``main.tf`` calling the published
         module as ``module "idp"`` with the aws and awscc providers in the
         client's region, and ``terraform.tfvars`` — then runs ``init``
-        (``-upgrade`` only when the module source changed since the last
+        (``-upgrade`` only when the module changed since the last
         deploy from this directory), ``plan -out``, checks the saved plan, and
         applies exactly that plan, streaming output to stderr. The check
         refuses a plan that deletes or replaces a resource CloudFormation
@@ -293,6 +293,11 @@ class StackOperation:
         ``allow_replace_stateful`` is set. State is local in that
         directory unless a backend is configured in another file there, or
         ``terraform_state`` is ``"s3"``. Always waits.
+
+        An upgrade from a module before 0.6.16 onto 0.6.16 or later plans once
+        more after the apply and logs a warning naming any inline IAM policy
+        that plan would create, with the remedy (deploy again). It never
+        applies that plan.
 
         A parameter not in ``parameters`` keeps the value the deployment has,
         as on a CloudFormation update: the label stack records every
@@ -418,20 +423,27 @@ class StackOperation:
         # first, main.tf is written for it (the commit point recovery reads),
         # and only then is it swapped in.
         module_sha256 = tf.stage_module(directory, module_zip)
-        values = tf.write_root_config(
-            directory,
-            region=region,
-            module_url=module_url,
-            stack_name=name,
-            admin_email=admin_email,
-            parameters=parameters or {},
-            manifest=manifest,
-            assume_role_arn=assume_role_arn,
-            recorded=tf.label_parameter_values(stack),
-            tags=tags,
-            module_source=tf.LOCAL_MODULE_SOURCE,
-            module_sha256=module_sha256,
-        )
+        try:
+            values = tf.write_root_config(
+                directory,
+                region=region,
+                module_url=module_url,
+                stack_name=name,
+                admin_email=admin_email,
+                parameters=parameters or {},
+                manifest=manifest,
+                assume_role_arn=assume_role_arn,
+                recorded=tf.label_parameter_values(stack),
+                tags=tags,
+                module_source=tf.LOCAL_MODULE_SOURCE,
+                module_sha256=module_sha256,
+            )
+        except BaseException:
+            # A refused directory (a main.tf idp-cli did not write, a value it
+            # cannot accept) keeps no staged copy; one main.tf was already
+            # written for is rolled forward, as the next run would.
+            tf.recover_module_dir(directory)
+            raise
         tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
@@ -440,8 +452,8 @@ class StackOperation:
             operation = (
                 "UPDATE" if (directory / tf.LOCAL_STATE_FILE).exists() else "CREATE"
             )
-        runner.init(upgrade=tf.needs_upgrade(directory, module_url))
-        tf.record_module_source(directory, module_url)
+        runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))
+        tf.record_module_sha256(directory, module_sha256)
         defaults = tf.read_module_defaults_from_dir(directory)
         for level, line in tf.parameter_report(
             values, manifest, defaults, previous_defaults
@@ -463,6 +475,8 @@ class StackOperation:
         finally:
             plan_path.unlink(missing_ok=True)
         tf.record_effective_parameters(directory, manifest, values, defaults)
+        if tf.crosses_role_policy_rename(previous_manifest, manifest):
+            tf.check_role_policies_converged(runner, directory)
 
         outputs: Dict[str, str] = {}
         stack = self._describe_stack(deployer, name)

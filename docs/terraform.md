@@ -673,7 +673,8 @@ can hold sensitive values and are created readable by their owner only.
 
 The module zip is downloaded once, by `idp-cli`, and extracted into `.idp-module/` in
 that directory, which `main.tf` names as the module's `source`. Terraform reads a
-local module in place, so `terraform init` downloads nothing, needs no access to the
+local module in place, so `terraform init` makes no module download (it can still
+download providers), needs no access to the
 module's bucket, and runs exactly the bytes `idp-cli` checked against the pointer's or
 the versions index's `sha256` (a module named with `--terraform-module-url` has no
 checksum to check against). An S3 module URL is read with your AWS credentials
@@ -687,7 +688,8 @@ the next deploy or `delete --terraform` first makes `.idp-module/` the module
 directory as `.terraform/` does: keep it with the directory, because
 `delete --terraform` runs `terraform init` against it. A directory an earlier
 `idp-cli` initialised from an `s3::` source switches to the local copy on its next
-deploy, and `terraform init` makes that switch without `-upgrade`. The module's path
+deploy. That deploy runs `terraform init -upgrade` once, because the directory
+records the module it was initialised with by URL rather than by digest. The module's path
 changes with it, so the first plan after the switch can show in-place updates to the
 `filename` of Lambda functions whose code ships inside the module; the code itself is
 unchanged.
@@ -698,10 +700,13 @@ services that use them, as for a CloudFormation deployment, so the [prerequisite
 
 It then runs, in that directory:
 
-1. `terraform init`, with `-upgrade` only when the module source differs from the one
-   the directory was last initialised with. Otherwise the providers stay at the
-   versions recorded in `.terraform.lock.hcl` instead of moving to the newest release
-   the module allows on every deploy.
+1. `terraform init`, with `-upgrade` only when the module differs from the one the
+   directory was last initialised with. The module is compared by the sha256 of its
+   zip, not by its `source`, which is always `./.idp-module`. A new module can raise a
+   provider's minimum version, and `init` without `-upgrade` then fails against the
+   existing `.terraform.lock.hcl`. Otherwise the providers stay at the versions
+   recorded there instead of moving to the newest release the module allows on every
+   deploy.
 2. `terraform plan -out=<file>`, then `terraform show -json` on that plan.
 3. A check of the plan. If any change deletes or replaces a resource that holds data
    or that CloudFormation would have retained, the command stops, lists those
@@ -716,6 +721,12 @@ It then runs, in that directory:
    `--terraform-allow-replace-stateful` applies such a plan anyway.
 4. `terraform apply` of exactly that saved plan. The plan file is removed afterwards,
    because it holds your settings too.
+5. After an upgrade from a module before 0.6.16 onto 0.6.16 or later, one more
+   `terraform plan`. If it would create an `aws_iam_role_policy`, the command warns,
+   naming each one, and tells you to run the same deploy again: such an upgrade can
+   finish with a role missing one of its inline policies (see
+   [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
+   Nothing is applied from that plan.
 
 The options are:
 
@@ -976,7 +987,11 @@ idp-cli delete --terraform --stack-name idp-tf
 ```
 
 Add `--terraform-dir DIR` if you deployed with a directory other than the default, and
-`--force` to skip the confirmation. A deployment applied with
+`--force` to skip the confirmation. The delete runs against the deployment directory's
+`.idp-module/`, the module `main.tf` names as its `source`, so that directory has to
+be there: a delete refuses, before running anything, a directory whose `.idp-module/`
+is missing or is not the module `main.tf` records. Copy the deployment directory with
+its dotfiles. A deployment applied with
 `--terraform-assume-role-arn` keeps that role in `main.tf`, so the delete uses it
 too; pass `--terraform-assume-role-arn` to the delete to set or change it, which
 rewrites the two provider blocks before `init`. The command empties the deployment's buckets the
@@ -1109,7 +1124,7 @@ deployment has.
 Your own root configuration does not get this: a variable you do not set takes the
 new module's default, so read the release's `CHANGELOG.md` for changed defaults
 before upgrading it. The `idp-cli` deploy runs `init -upgrade` because the module
-source changed, and refuses the plan if it would delete or replace a stateful
+changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
@@ -1156,7 +1171,9 @@ on the 0.6.15 to 0.6.16 upgrade, finish the apply without one or more of that ro
 inline policies. Comparing the two modules, the state machine role's policy that
 lets it invoke the pipeline-hooks dispatcher is the one that differs. Run
 `terraform plan` after the apply; if it shows an `aws_iam_role_policy` to create,
-apply again.
+apply again. `idp-cli deploy --terraform` makes that check itself after such an
+upgrade: it plans once more and warns, naming each inline policy still to be created,
+and the remedy is to run the same deploy again. It does not apply that plan.
 
 The plan check in `idp-cli deploy --terraform` is the backstop for anything these
 miss. If you deploy the module from your own configuration, read the plan for

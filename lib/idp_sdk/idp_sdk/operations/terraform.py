@@ -261,10 +261,14 @@ class GenaiIdpTerraformMigration:
 
         # init needs a configuration; the parameters the old state requires are
         # known only once the module is installed, so the config is written twice.
-        write_config(dict(parameters or {}))
+        try:
+            write_config(dict(parameters or {}))
+        except BaseException:
+            tf.recover_module_dir(directory)
+            raise
         tf.activate_staged_module(directory)
-        runner.init(upgrade=tf.needs_upgrade(directory, module_url))
-        tf.record_module_source(directory, module_url)
+        runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))
+        tf.record_module_sha256(directory, module_sha256)
         module = tm.ModuleSource.read(tm.module_dir_from_root(directory))
 
         plan = tm.build_plan(

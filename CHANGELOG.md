@@ -55,6 +55,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
+- **`idp-cli deploy --terraform` checks an upgrade from before 0.6.16 for a missing inline IAM policy.** Such an upgrade can finish with a role missing one of its inline policies until a second apply. After the apply the command now plans once more and, if that plan would create an `aws_iam_role_policy`, warns, naming each one, and tells you to run the same deploy again. It never applies that plan itself. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
+
 - **Tighter log levels for model requests.** The prompt itself (system prompt, messages and tool configuration) is logged only at `DEBUG`. In the handlers that read a `BEDROCK_LOG_LEVEL` environment variable, the Bedrock client's logger now defaults to the function's `LogLevel` instead of `INFO`, and the variable still overrides it. When a model's output cannot be parsed, extraction, evaluation, assessment and rule validation (including Z3 value extraction) log the error without a preview of the output, which is logged at `DEBUG`. The LLM comparator's reason, class discovery's responses, Z3 extracted values, agent message and tool content, and the BDA HITL item are logged at `DEBUG` too. See [`LogLevel` — what `WARN` turns off](docs/monitoring.md#loglevel--what-warn-turns-off).
 
 - **The Review information panel shows the routing rule and its reason first.** The failed policy rules and the confidence alerts are behind one **Show details (n)**, where n counts both and is the panel's only count; it opens expanded for an item no routing rule placed and nobody sent to review. A document's earlier reviews moved from the panel to **Reports › History › Review Results**. See the [Annotator guide](docs/review-queues.md#annotator-guide).
@@ -92,6 +94,8 @@ SPDX-License-Identifier: MIT-0
 - **The Test Sets page's generation outcome messages are in French (Canada).** The messages shown when a synthetic-data generation job completes or fails, and the name of a generating set started elsewhere without one, were English in both languages.
 
 ### Fixed
+
+- **`idp-cli deploy --terraform` runs `terraform init -upgrade` whenever the module changes, including a rebuilt module republished at the same URL.** The deploy decided by comparing module URLs, so a module served again from the same URL with higher provider minimums ran `init` without `-upgrade`, which fails against the existing lock file. It now compares the sha256 of the module zip. A directory an earlier `idp-cli` initialised runs `init -upgrade` once on its next deploy. A deploy refused for a `main.tf` that `idp-cli` did not write no longer leaves a staged copy of the module in that directory. See [With `idp-cli deploy --terraform`](docs/terraform.md#with-idp-cli-deploy---terraform).
 
 - **The document's cost tables no longer price a unit or pricing entry named after a built-in object property.** The Estimated Cost and metering tables looked prices up without checking that the pricing table itself held the name, so a unit called `constructor` or `toString` was shown with a cost of NaN instead of as unpriced, and a metering key ending in such a name with a count of 0 was shown as $0.00 instead of unpriced. Only names the pricing table and the backend's declarations actually hold are read now. **Action:** none. ([#2414](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2414))
 

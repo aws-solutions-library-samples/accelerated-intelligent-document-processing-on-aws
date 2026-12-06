@@ -661,7 +661,7 @@ route adds to the trust model:
 - **Module integrity.** `idp-cli` reads the archive once (a signed read, retried
   unsigned if S3 refuses it), checks it against the pointer's `sha256`, and
   extracts those bytes into `.idp-module/` in the working directory; `main.tf`
-  points at that local directory, so `terraform init` downloads nothing and the
+  points at that local directory, so `terraform init` downloads no module and the
   bytes checked are the bytes deployed. The pointer sits in the same bucket as the
   archive, so the check detects corruption rather than a writer of that bucket.
 - **Custom-resource bridge.** CloudFormation custom resources run through a bridge
