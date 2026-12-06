@@ -3171,9 +3171,9 @@ Resources:
           # by its conflict mode, and a document with no recorded profile, which
           # is assigned one the way an upload is. A reprocess that names no
           # profile keeps a document's recorded profile and reads no mapping.
-          # See `ReprocessService._version_for_document` in
-          # `idp_common.run_plan.reprocess` for why the mapping is consulted only
-          # AFTER every caller's pin to the document's own profile.
+          # See `ReprocessService._pins_for` in `idp_common.run_plan.reprocess`
+          # for why the pin to the document's own profile is taken before any
+          # mapping is consulted.
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           # Which steps a run can start at depends on the processing mode at the
           # revision the document is pinned to, and on the mode and hooks of the

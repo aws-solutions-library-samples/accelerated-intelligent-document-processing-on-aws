@@ -1176,7 +1176,6 @@ class TestConfigPrefixMappingsOnReprocess:
             None,
             None,
             KEY,
-            None,
             ["tenant-a"],
             mappings=harness.service._prefix_mappings(None),
         )

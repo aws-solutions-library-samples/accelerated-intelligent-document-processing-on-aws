@@ -588,11 +588,19 @@ class ReprocessService:
     ) -> _Pins:
         """The configuration one accepted document runs under.
 
-        A reprocess from the beginning that names a profile is assigned a
-        configuration the way a new upload naming one is, and one that names no
-        profile keeps the document's own: see ``_version_for_document``. A
-        document with no recorded profile is assigned one the way a new upload
-        is. A later start keeps the
+        A reprocess from the beginning that names no profile keeps the
+        document's own, for every caller, and reads no mapping. ⚠️ That check
+        comes *before* any mapping, and the reason is easy to get backwards: the
+        pin exists for exactly the case "no explicit profile was requested",
+        which is also the case a mapping would like to fill. Consulting the
+        mapping first would let a reprocess move a scoped caller's own document
+        out of their scope, and move anyone's document onto a profile whose
+        preprocessing hook it never ran under -- a PII-initiating profile in
+        "Redact copy and stop" mode deletes the original. A kept profile that no
+        longer exists refuses that document (``_refuse_a_deleted_profile``).
+        One that names a profile, and one of a document with no recorded
+        profile, are assigned a configuration the way a new upload is: see
+        ``_version_for_document``. A later start keeps the
         document's own profile, which ``eligibility.check`` has enforced, at the
         revision the caller named or else the profile's published revision.
         Prefix mappings are not consulted for it: they assign a profile, and a
@@ -618,7 +626,6 @@ class ReprocessService:
                     requested_version,
                     requested_revision,
                     object_key,
-                    pinned,
                     allowed_versions,
                     mappings=call.mappings(),
                     manager=call.manager,
@@ -733,7 +740,6 @@ class ReprocessService:
         requested_version: Optional[str],
         requested_revision: Optional[int],
         object_key: str,
-        pinned: Optional[str],
         allowed_versions: Optional[Sequence[str]] = None,
         mappings: Optional[List[Any]] = None,
         manager: Any = None,
@@ -762,20 +768,13 @@ class ReprocessService:
            ``resolve_config_assignment`` as the metadata profile, which applies
            the same three modes the upload path applies, including refusing the
            reprocess outright under ``reject``.
-        2. **A reprocess that names no profile stays pinned to the document's
-           own profile** (``pinned``), for every caller. ⚠️ This step must come
-           *before* the prefix mapping, and the reason is easy to get backwards:
-           the pin exists for exactly the case "no explicit profile was
-           requested", which is also the case a mapping would like to fill.
-           Consulting the mapping first would let a reprocess move a scoped
-           caller's own document out of their scope, and move anyone's document
-           onto a profile whose preprocessing hook it never ran under -- a
-           PII-initiating profile in "Redact copy and stop" mode deletes the
-           original. To re-run a document under another profile, name it.
-        3. **Then a prefix mapping**, for a document with no recorded profile.
-           The resolved profile is scope-checked anyway, so the rule holds even
-           if (2) ever stops producing a pin.
-        4. **Otherwise unpinned**, and ``queue_processor`` resolves the active
+        2. **Otherwise a prefix or attribute mapping.** Only a document with no
+           recorded profile reaches this step with no ``version``: a reprocess
+           that names no profile of a document that has one is pinned to it by
+           ``_pins_for`` before this method is called. The resolved profile is
+           scope-checked anyway, so the rule holds even if that pin ever stops
+           being taken.
+        3. **Otherwise unpinned**, and ``queue_processor`` resolves the active
            profile.
 
         ⚠️ **The revision travels with the profile it belongs to.** Revision
@@ -783,8 +782,7 @@ class ReprocessService:
         nothing against a profile the caller did not name. Passing one through
         alongside a mapping-supplied profile would stamp, say, r5 of profile A
         onto profile B. So a mapping supplies both or neither, and ``revision``
-        is honoured only where ``version`` came from the caller or from the
-        document's own pin.
+        is honoured only where ``version`` came from the caller.
         """
         if requested_version:
             # No mapping set, or no mapping governs this key: the request stands,
@@ -908,12 +906,6 @@ class ReprocessService:
                 SOURCE_EXPLICIT_REQUEST,
                 decided.mapping_prefix,
             )
-
-        if pinned:
-            # The caller named no profile, so a `revision` argument is theirs to
-            # apply to the document's existing one -- the pair the UI's reprocess
-            # dialog sends.
-            return pinned, requested_revision, SOURCE_DOCUMENT_PIN, None
 
         if not mappings and not (attributes and attribute_mappings):
             # `active-profile`, not an empty source. The profile is left None so

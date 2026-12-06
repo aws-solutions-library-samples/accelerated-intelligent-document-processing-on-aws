@@ -76,7 +76,7 @@ def _review_service():
 #     document onto a profile whose preprocessing hook it never ran under (a
 #     PII-initiating profile in "Redact copy and stop" mode deletes the original).
 #     A document with no recorded profile is not pinned. See
-#     `ReprocessService._version_for_document`.
+#     `ReprocessService._pins_for`.
 #
 # Both directions fail closed. A document whose `ConfigVersion` cannot be read — no
 # tracking row, an unstamped row, or a failed GetItem — is refused, because a document

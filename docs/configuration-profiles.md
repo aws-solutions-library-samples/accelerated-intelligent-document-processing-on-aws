@@ -952,9 +952,12 @@ last processed under, so it does not re-resolve prefix or attribute mappings or 
 up a newly active profile. To re-run a backlog under a new profile, name that profile:
 in the Reprocess dialog, which always names one, or with `--config-profile`. A
 document with no recorded profile is assigned one the way a new upload is, mappings
-included. A document whose recorded profile has since been deleted is refused, with a
-result naming the profile (`PROFILE_NOT_FOUND`), while the other documents in the
-request still run; name a profile to reprocess it. The MCP `reprocess` tool takes no
+included. On such a reprocess from the beginning, a document whose recorded profile
+has since been deleted is refused, with a result naming the profile
+(`PROFILE_NOT_FOUND`), while the other documents in the request still run; name a
+profile to reprocess it. A reprocess from a later step, a send-back and a restart of
+a failed run also keep the document's profile, but they are not checked this way:
+on a deleted profile they are queued and fail when the run loads its configuration. The MCP `reprocess` tool takes no
 profile, so it cannot move a document to another profile.
 
 ⚠️ **A reprocess is not a way around a mapping.** A profile chosen explicitly in the
