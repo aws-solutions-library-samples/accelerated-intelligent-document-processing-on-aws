@@ -37,7 +37,10 @@ this route are always strings, and S3 limits all of an object's user metadata to
 2 KB. A header's leading and trailing whitespace is stripped in transit, so a value
 that starts or ends with whitespace does not arrive as it was sent, and SigV4 signs
 runs of spaces as one, so a value holding two spaces in a row may not either. Send
-such a value in a sidecar.
+such a value in a sidecar. The SDK, the CLI and the upload API do that for you; a
+document they uploaded before they did is indexed under the trimmed value, and
+lookup matches a value exactly, so re-upload such a document to index it under the
+value as sent.
 
 ### S3 upload: a JSON sidecar
 
