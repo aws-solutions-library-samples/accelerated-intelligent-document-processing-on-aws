@@ -414,6 +414,12 @@ def test_sidecar_keys_are_recognised():
         ({"amount": 3}, True),  # non-strings cannot go inline
         ({"name": "Zoë"}, True),  # non-ASCII cannot go inline
         ({f"k{i:02d}": "x" * 100 for i in range(30)}, True),  # over S3's 2 KB
+        # A header's surrounding whitespace is stripped in transit, and SigV4
+        # signs it collapsed, so a padded value cannot go inline.
+        ({"account_id": " ACME-0042 "}, True),
+        ({"note": "trailing "}, True),
+        ({"note": "two  spaces"}, True),
+        ({"note": "one space"}, False),
     ],
 )
 def test_encoded_upload_round_trips_through_intake(attrs, expect_sidecar):
@@ -431,6 +437,30 @@ def test_encoded_upload_round_trips_through_intake(attrs, expect_sidecar):
     assert doc.attributes == attrs
     assert doc.config_version == "v1"
     assert doc.processing_issues == []
+
+
+@pytest.mark.unit
+@mock_aws
+def test_a_padded_value_round_trips_when_the_transport_trims_headers():
+    """moto keeps a header's whitespace, so the test above would pass with a padded
+    value inline. A real receiver strips it; this models that on the inline
+    names, so the value survives only if it travelled in the sidecar."""
+    s3 = _s3()
+    key = "in/padded.pdf"
+    attrs = {"account_id": "  ACME-0042 ", "region": "eu"}
+    metadata, body = da.encode_for_upload(attrs, {"config-version": "v1"})
+    metadata = {
+        name: (" ".join(v.split()) if name.startswith(da.METADATA_PREFIX) else v)
+        for name, v in metadata.items()
+    }
+    if body is not None:
+        s3.put_object(Bucket=BUCKET, Key=key + da.SIDECAR_SUFFIX, Body=body)
+        metadata[da.SIDECAR_URI_METADATA_KEY] = (
+            f"s3://{BUCKET}/{key}{da.SIDECAR_SUFFIX}"
+        )
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"%PDF", Metadata=metadata)
+    doc = Document.from_s3_event(_event(key), "out")
+    assert doc.attributes == attrs
 
 
 # --------------------------------------------------------------------------- #
