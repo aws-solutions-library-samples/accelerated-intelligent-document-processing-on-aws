@@ -586,6 +586,27 @@ def _name(key: str) -> str:
     return key.split("node_modules/")[-1]
 
 
+ItemId = Tuple[str, str, str]
+
+
+def item_id(item: Dict[str, Any]) -> ItemId:
+    """``(ecosystem, package, from)``: the identity ``candidates`` merges on.
+
+    One lockfile can hold two copies of a package on different lines, each
+    bumped separately, so the package name alone does not identify a bump.
+    """
+    return (item.get("ecosystem", "npm"), item["package"], item["from"])
+
+
+def _same_line(was: Optional[str], version: str) -> bool:
+    """True when a copy that was ``was`` (None: new to the lockfile) and is now
+    ``version`` stayed on one compatibility line."""
+    if was is None:
+        return True
+    a, b = parse_version(was), parse_version(version)
+    return a is not None and b is not None and line_of(a) == line_of(b)
+
+
 def moved_copies(
     before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
 ) -> List[Tuple[str, str, Optional[str]]]:
@@ -596,21 +617,23 @@ def moved_copies(
     even to a version another copy already had. A key new to the lockfile has
     moved only when its version is one no copy of that name had before (one
     that did is the same release placed elsewhere); what it replaced is then
-    the highest earlier version of that name, if any. A planned package may
-    land only on its planned ``to``; a copy that drops out is not a move.
+    the highest earlier version of that name, if any. A copy of a planned
+    package may land only on the ``to`` of a bump on its own line (one lockfile
+    can carry a bump per line of a package); a copy that drops out is not a move.
     """
     old_pkgs = before.get("packages") or {}
     old = lock_snapshot(before)
-    names = {it["package"]: it for it in planned}
+    landing: Dict[str, List[str]] = {}
+    for it in planned:
+        landing.setdefault(it["package"], []).append(it.get("to", ""))
     moved: List[Tuple[str, str, Optional[str]]] = []
     for key, entry in sorted((after.get("packages") or {}).items()):
         if not key:
             continue
         name, version = _name(key), entry.get("version", "")
-        it = names.get(name)
-        if it is not None and version == it.get("to"):
-            continue
         was = (old_pkgs.get(key) or {}).get("version")
+        if version in landing.get(name, ()) and _same_line(was, version):
+            continue
         if was is not None:
             if was != version:
                 moved.append((key, version, was))
@@ -691,8 +714,8 @@ def judge_moves(
     age_days: int,
     fetch: Fetcher,
     now: dt.datetime,
-) -> Tuple[List[str], Dict[str, List[str]]]:
-    """(moves that need a person, carried moves per planned package).
+) -> Tuple[List[str], Dict[ItemId, List[str]]]:
+    """(moves that need a person, carried moves per planned item, by ``item_id``).
 
     A copy the plan did not name (``moved_copies``) may move with an ``auto``
     bump only when all of these hold, checked against the relocked lockfile:
@@ -714,7 +737,7 @@ def judge_moves(
     packages = after.get("packages") or {}
     planned_names = {it["package"] for it in planned}
     trees = {
-        it["package"]: reachable(
+        item_id(it): reachable(
             packages,
             [
                 k
@@ -727,7 +750,7 @@ def judge_moves(
     cutoff = now - dt.timedelta(days=age_days)
     meta: Dict[str, Dict[str, Any]] = {}
     refused: List[str] = []
-    carried: Dict[str, List[str]] = {}
+    carried: Dict[ItemId, List[str]] = {}
     for key, version, was in moved:
         name = _name(key)
         spec = f"{name}@{version}"
@@ -834,8 +857,8 @@ def apply_items(
         )
         if not extra:
             for it in placed:
-                if carried.get(it["package"]):
-                    it["accepted_moves"] = carried[it["package"]]
+                if carried.get(item_id(it)):
+                    it["accepted_moves"] = carried[item_id(it)]
         else:
             pkg_path.write_text(original[0], encoding="utf-8")
             lock_path.write_bytes(original[1])
@@ -1034,7 +1057,7 @@ def _set_output(key: str, value: str) -> None:
 
 
 def git_auth_env() -> Tuple[Dict[str, str], Tuple[str, ...]]:
-    """(environment, secrets) that authenticate one git command with GH_TOKEN.
+    """(environment, secrets) to pass to each git command that needs GH_TOKEN.
 
     The header travels in ``GIT_CONFIG_*`` variables (git 2.31 or later), never in
     argv, where ``ps`` and an exception message would show it, and never in

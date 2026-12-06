@@ -622,6 +622,82 @@ class TestDependencyMoves:
         assert items[0]["class"] == "review"
         assert "fast-xml-builder@1.3.2" in items[0]["reason"]
 
+    def test_two_bumps_of_one_package_in_one_lockfile_are_judged_apart(self, tmp_path):
+        """Two copies of cross-spawn on different lines, each bumped separately,
+        each carrying its own dependency: neither bump is mistaken for the
+        other's unplanned move, and each move is credited to its own bump."""
+        d = tmp_path / "ui"
+        d.mkdir()
+        (d / "package.json").write_text(
+            json.dumps({"dependencies": {"a": "1.0.0", "b": "1.0.0"}}) + "\n"
+        )
+        before = {
+            "lockfileVersion": 3,
+            "packages": {
+                "": {"dependencies": {"a": "1.0.0", "b": "1.0.0"}},
+                "node_modules/a": {
+                    "version": "1.0.0",
+                    "dependencies": {"cross-spawn": "^7.0.0"},
+                },
+                "node_modules/b": {
+                    "version": "1.0.0",
+                    "dependencies": {"cross-spawn": "^6.0.0"},
+                },
+                "node_modules/cross-spawn": {
+                    "version": "7.0.6",
+                    "dependencies": {"which": "^2.0.1"},
+                },
+                "node_modules/which": {"version": "2.0.1"},
+                "node_modules/b/node_modules/cross-spawn": {
+                    "version": "6.0.1",
+                    "dependencies": {"shebang-command": "^1.2.0"},
+                },
+                "node_modules/shebang-command": {"version": "1.2.0"},
+            },
+        }
+        (d / "package-lock.json").write_text(json.dumps(before))
+        (d / ".npmrc").write_text("min-release-age=7\n")
+
+        def relock(directory, _age):
+            path = directory / "package-lock.json"
+            data = json.loads(path.read_text())
+            p = data["packages"]
+            p["node_modules/cross-spawn"]["version"] = "7.0.7"
+            p["node_modules/which"]["version"] = "2.0.2"
+            p["node_modules/b/node_modules/cross-spawn"]["version"] = "6.0.6"
+            p["node_modules/shebang-command"]["version"] = "1.2.1"
+            path.write_text(json.dumps(data))
+
+        def fetch(name):
+            return _meta(**{v: self.OLD for v in ("7.0.7", "6.0.6", "2.0.2", "1.2.1")})
+
+        base = {k: v for k, v in self.ITEM.items() if k not in ("from", "to")}
+        six = {
+            **base,
+            "package": "cross-spawn",
+            "from": "6.0.1",
+            "to": "6.0.6",
+            "floor": "6.0.6",
+            "override_key": "cross-spawn@^6.0.0",
+        }
+        seven = {
+            **base,
+            "package": "cross-spawn",
+            "from": "7.0.6",
+            "to": "7.0.7",
+            "floor": "7.0.7",
+            "override_key": "cross-spawn@^7.0.0",
+        }
+        items = [six, seven]
+        dep_steward.apply_items(
+            items, "auto", root=tmp_path, lock=relock, fetch=fetch, now=NOW
+        )
+        assert [it["class"] for it in items] == ["auto", "auto"], [
+            it.get("reason") for it in items
+        ]
+        assert six["accepted_moves"] == ["shebang-command@1.2.1 (from 1.2.0)"]
+        assert seven["accepted_moves"] == ["which@2.0.2 (from 2.0.1)"]
+
     def test_a_dependency_moving_down_goes_to_review(self, tmp_path):
         item, _lock, _before = self._apply(tmp_path, naming="0.3.0", builder="1.3.0")
         assert item["class"] == "review"
