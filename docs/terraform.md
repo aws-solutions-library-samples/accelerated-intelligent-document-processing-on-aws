@@ -728,7 +728,13 @@ It then runs, in that directory:
    [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
    Nothing is applied from that plan. The deploy you run next is not an upgrade
    across 0.6.16, so it does not check again: run `terraform plan` in the directory
-   afterwards to confirm nothing is left to create.
+   afterwards to confirm nothing is left to create. The check needs the version of
+   the module the deployment was on, which the command reads from `.terraform/` in the
+   directory. When an update cannot read it (the directory was copied without
+   `.terraform/`, or points a new directory at an existing state), the command warns
+   that the check did not run and asks you to run `terraform plan` yourself. If the
+   follow-up plan itself fails, that is a warning too: the apply has already
+   succeeded.
 
 The options are:
 

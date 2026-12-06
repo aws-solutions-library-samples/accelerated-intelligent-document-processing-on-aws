@@ -297,7 +297,9 @@ class StackOperation:
         An upgrade from a module before 0.6.16 onto 0.6.16 or later plans once
         more after the apply and logs a warning naming any inline IAM policy
         that plan would create, with the remedy (deploy again). It never
-        applies that plan.
+        applies that plan, and a failure of that plan is a warning, not an
+        error. An update whose previous module version cannot be read logs a
+        warning that the check did not run.
 
         A parameter not in ``parameters`` keeps the value the deployment has,
         as on a CloudFormation update: the label stack records every
@@ -477,6 +479,10 @@ class StackOperation:
         tf.record_effective_parameters(directory, manifest, values, defaults)
         if tf.crosses_role_policy_rename(previous_manifest, manifest):
             tf.check_role_policies_converged(runner, directory)
+        elif operation == "UPDATE" and tf.role_policy_check_undecided(
+            previous_manifest, manifest
+        ):
+            tf.warn_role_policy_check_undecided(directory)
 
         outputs: Dict[str, str] = {}
         stack = self._describe_stack(deployer, name)

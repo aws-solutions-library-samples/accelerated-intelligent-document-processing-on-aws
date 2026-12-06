@@ -2040,12 +2040,11 @@ class TestInitUpgrade:
 
 class _Shows(_Calls):
     """``_Calls`` whose successive ``show -json`` calls return ``plans`` in
-    order, and whose commands listed in ``fail`` exit 1."""
+    order, and whose ``plan`` writes the plan file as Terraform does."""
 
-    def __init__(self, plans, fail=()):
+    def __init__(self, plans):
         super().__init__()
         self.plans = list(plans)
-        self.fail = list(fail)
 
     def __call__(self, cmd, **kwargs):
         args = cmd[1:]
@@ -2054,9 +2053,6 @@ class _Shows(_Calls):
             # Terraform writes the plan file, which holds the variable values.
             out_arg = next(a for a in args if a.startswith("-out="))
             (Path(kwargs["cwd"]) / out_arg.removeprefix("-out=")).write_text("plan")
-        if " ".join(args) in self.fail:
-            self.fail.remove(" ".join(args))
-            return subprocess.CompletedProcess(cmd, 1, "", "plan failed")
         out = json.dumps(self.plans.pop(0)) if " ".join(args) == SHOW_PLAN else ""
         return subprocess.CompletedProcess(cmd, 0, out, "")
 
@@ -2178,6 +2174,64 @@ class TestRolePolicyConvergence:
         assert self._deploy(monkeypatch, tmp_path, garbled_show).success
         assert "follow-up plan" in caplog.text
         assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_a_follow_up_plan_that_cannot_start_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """subprocess.run raises OSError, not a non-zero exit, when the binary
+        has gone; nothing raised after a successful apply may fail the deploy."""
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def binary_gone(cmd, **kw):
+            if cmd[1:] == self.PLAN_FILE_CMD and self.APPLY in calls.cmds:
+                raise FileNotFoundError(2, "No such file or directory", cmd[0])
+            return real(cmd, **kw)
+
+        assert self._deploy(monkeypatch, tmp_path, binary_gone).success
+        assert "follow-up plan" in caplog.text
+        assert "No such file or directory" in caplog.text
+
+    def test_a_plan_file_that_cannot_be_removed_is_a_warning(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        real_unlink = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == tf.PLAN_FILE and calls.cmds.count(self.PLAN_FILE_CMD) == 2:
+                raise PermissionError(13, "Read-only file system", str(path))
+            return real_unlink(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert "Could not remove the plan file" in caplog.text
+
+    def test_an_update_whose_previous_module_is_unknown_warns(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """A directory kept without .terraform/: the installed version cannot be
+        read, so the check cannot be decided, and the operator is told."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+        assert "did not run" in caplog.text
+
+    @pytest.mark.parametrize("version", ["0.6.15", None])
+    def test_no_undecided_warning_on_a_first_deploy_or_an_old_target(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog, version
+    ):
+        if version is None:
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls).success
+        else:
+            (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls, version=version).success
+        assert "did not run" not in caplog.text
 
     @pytest.mark.parametrize(
         "old, new, crosses",

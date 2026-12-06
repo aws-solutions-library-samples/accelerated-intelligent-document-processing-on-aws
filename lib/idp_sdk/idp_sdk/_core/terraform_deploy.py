@@ -2216,6 +2216,37 @@ def crosses_role_policy_rename(
     )
 
 
+def role_policy_check_undecided(
+    previous_manifest: Dict[str, Any], manifest: Dict[str, Any]
+) -> bool:
+    """Whether an update onto a module at or past :data:`ROLE_POLICY_RENAME_VERSION`
+    cannot be checked because the installed module's version is unknown.
+
+    The caller asks only for an update (a state exists): the installed module is
+    read from ``.terraform/modules``, which a directory may not have kept, and a
+    first deploy has no installed module at all.
+    """
+    new = _manifest_version(manifest)
+    return (
+        _manifest_version(previous_manifest) is None
+        and new is not None
+        and new >= ROLE_POLICY_RENAME_VERSION
+    )
+
+
+def warn_role_policy_check_undecided(directory: Path) -> None:
+    logger.warning(
+        "Could not read which module this deployment was on before this deploy "
+        "(%s/.terraform/modules holds no idp module), so the check for an upgrade "
+        "from a module before 0.6.16 did not run. Such an upgrade can finish with "
+        "a role missing one of its inline policies: run `terraform plan` in %s, "
+        "and if it shows an aws_iam_role_policy to create, run the same "
+        "`idp-cli deploy --terraform` again.",
+        directory,
+        directory,
+    )
+
+
 def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
     """Addresses of ``aws_iam_role_policy`` resources ``plan`` would create.
 
@@ -2234,14 +2265,16 @@ def check_role_policies_converged(runner: "TerraformRunner", directory: Path) ->
     """After an apply that crossed :data:`ROLE_POLICY_RENAME_VERSION`, plan again
     and warn if a role's inline policy is still to be created.
 
-    Warns only: nothing is applied. A plan that cannot be made is reported as a
-    warning too, because the apply it follows has already succeeded.
+    Warns only: nothing is applied. Any failure of the follow-up plan (Terraform
+    exiting non-zero, the binary failing to start, unreadable plan output) is
+    reported as a warning too, never raised, because the apply it follows has
+    already succeeded.
     """
     remedy_dir = Path(directory)
     try:
         runner.plan(PLAN_FILE)
         missing = planned_role_policy_creations(runner.show_plan(PLAN_FILE))
-    except (IDPStackError, ValueError) as e:
+    except Exception as e:  # the apply has already succeeded; never raise
         logger.warning(
             "This deploy upgraded from a module before 0.6.16, which can leave a "
             "role without one of its inline policies, but the follow-up plan that "
@@ -2253,7 +2286,15 @@ def check_role_policies_converged(runner: "TerraformRunner", directory: Path) ->
         )
         return
     finally:
-        (remedy_dir / PLAN_FILE).unlink(missing_ok=True)
+        try:
+            (remedy_dir / PLAN_FILE).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "Could not remove the plan file %s, which holds the deployment's "
+                "variable values: %s. Delete it.",
+                remedy_dir / PLAN_FILE,
+                e,
+            )
     if not missing:
         return
     logger.warning(
