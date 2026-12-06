@@ -386,6 +386,289 @@ class TestApplying:
         assert (lock.parent / "package.json").read_text() == before
 
 
+# The lockfile entries below are trimmed from a real relock in this repository:
+# fast-xml-parser 5.12.0 -> 5.12.1 also moved fast-xml-builder 1.3.1 -> 1.3.2 and
+# xml-naming 0.3.0 -> 0.3.1, both of which 5.12.1 declares as dependencies.
+def _fxp_before():
+    return {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"@aws-amplify/storage": "6.15.0"}},
+            "node_modules/@aws-amplify/storage": {
+                "version": "6.15.0",
+                "dependencies": {"fast-xml-parser": "^5.7.2", "tslib": "^2.5.0"},
+            },
+            "node_modules/fast-xml-parser": {
+                "version": "5.12.0",
+                "license": "MIT",
+                "dependencies": {
+                    "fast-xml-builder": "^1.3.1",
+                    "path-expression-matcher": "^1.6.2",
+                    "strnum": "^2.5.1",
+                    "xml-naming": "^0.3.0",
+                },
+            },
+            "node_modules/fast-xml-builder": {
+                "version": "1.3.1",
+                "license": "MIT",
+                "dependencies": {
+                    "path-expression-matcher": "^1.6.2",
+                    "xml-naming": "^0.3.0",
+                },
+            },
+            "node_modules/xml-naming": {"version": "0.3.0", "license": "MIT"},
+            "node_modules/path-expression-matcher": {"version": "1.6.2"},
+            "node_modules/strnum": {"version": "2.5.1"},
+            "node_modules/tslib": {"version": "2.8.1"},
+        },
+    }
+
+
+@pytest.mark.unit
+class TestDependencyMoves:
+    """D29: a package the bump itself requires may move with it, within its
+    line and only to a release older than the release age."""
+
+    ITEM = {
+        "class": "auto",
+        "ecosystem": "npm",
+        "package": "fast-xml-parser",
+        "from": "5.12.0",
+        "to": "5.12.1",
+        "floor": "5.12.1",
+        "ids": ["GHSA-aaaa"],
+        "severity": "HIGH",
+        "sources": ["gating"],
+        "override_key": "fast-xml-parser@^5.0.0",
+        "lockfile": "ui/package-lock.json",
+    }
+    OLD = "2026-11-01"
+
+    def _tree(self, tmp_path):
+        d = tmp_path / "ui"
+        d.mkdir()
+        pkg = {"dependencies": {"@aws-amplify/storage": "6.15.0"}}
+        (d / "package.json").write_text(json.dumps(pkg) + "\n")
+        (d / "package-lock.json").write_text(json.dumps(_fxp_before()))
+        (d / ".npmrc").write_text("min-release-age=7\n")
+        return d / "package-lock.json"
+
+    def _relock(self, builder="1.3.2", naming="0.3.1", extra=None, requires=None):
+        def lock(directory, _age):
+            path = directory / "package-lock.json"
+            data = json.loads(path.read_text())
+            p = data["packages"]
+            p["node_modules/fast-xml-parser"]["version"] = "5.12.1"
+            p["node_modules/fast-xml-parser"]["dependencies"].update(
+                {
+                    "fast-xml-builder": f"^{builder}",
+                    "xml-naming": f"^{naming}",
+                    **(requires or {}),
+                }
+            )
+            p["node_modules/fast-xml-builder"]["version"] = builder
+            p["node_modules/xml-naming"]["version"] = naming
+            for key, entry in (extra or {}).items():
+                p[key] = entry
+            path.write_text(json.dumps(data))
+
+        return lock
+
+    def _fetch(self, **published):
+        """Registry metadata where every release is old unless named."""
+
+        def fetch(name):
+            when = published.get(name, self.OLD)
+            # Every version any case moves to, so only the rule under test decides.
+            versions = ["1.3.2", "2.0.0", "0.3.1", "0.4.0", "2.8.2", "2.0.3", "5.12.1"]
+            return _meta(**{v: when for v in versions})
+
+        return fetch
+
+    def _apply(self, tmp_path, **kw):
+        fetch = kw.pop("fetch", self._fetch())
+        lock = self._tree(tmp_path)
+        before = lock.read_text()
+        items = [dict(self.ITEM)]
+        dep_steward.apply_items(
+            items, "auto", root=tmp_path, lock=self._relock(**kw), fetch=fetch, now=NOW
+        )
+        return items[0], lock, before
+
+    def test_the_bumps_own_dependencies_moving_within_their_line_stay_auto(
+        self, tmp_path
+    ):
+        item, lock, before = self._apply(tmp_path)
+        assert item["class"] == "auto", item.get("reason")
+        assert item["accepted_moves"] == [
+            "fast-xml-builder@1.3.2 (from 1.3.1)",
+            "xml-naming@0.3.1 (from 0.3.0)",
+        ]
+        assert lock.read_text() != before
+        text = dep_steward.markdown([item])
+        assert "`fast-xml-builder@1.3.2 (from 1.3.1)`" in text
+        assert "`xml-naming@0.3.1 (from 0.3.0)`" in text
+
+    def test_an_unrelated_package_moving_goes_to_review(self, tmp_path):
+        item, lock, before = self._apply(
+            tmp_path, extra={"node_modules/tslib": {"version": "2.8.2"}}
+        )
+        assert item["class"] == "review"
+        assert "tslib@2.8.2" in item["reason"]
+        assert lock.read_text() == before
+
+    def test_a_dependency_jumping_a_major_goes_to_review(self, tmp_path):
+        item, lock, before = self._apply(tmp_path, builder="2.0.0")
+        assert item["class"] == "review"
+        assert "fast-xml-builder@2.0.0" in item["reason"]
+        assert lock.read_text() == before
+
+    def test_below_one_a_minor_jump_is_a_new_line(self, tmp_path):
+        item, _lock, _before = self._apply(tmp_path, naming="0.4.0")
+        assert item["class"] == "review"
+        assert "xml-naming@0.4.0" in item["reason"]
+
+    def test_a_dependency_younger_than_the_release_age_goes_to_review(self, tmp_path):
+        fetch = self._fetch(**{"fast-xml-builder": "2026-12-01"})
+        item, lock, before = self._apply(tmp_path, fetch=fetch)
+        assert item["class"] == "review"
+        assert "fast-xml-builder@1.3.2" in item["reason"]
+        assert lock.read_text() == before
+
+    def test_a_dependency_new_to_the_lockfile_goes_to_review(self, tmp_path):
+        """Required by the bumped release, but it has no earlier version to
+        stay on the line of."""
+        extra = {"node_modules/is-unsafe": {"version": "2.0.3"}}
+        item, _lock, _before = self._apply(
+            tmp_path, extra=extra, requires={"is-unsafe": "^2.0.3"}
+        )
+        assert item["class"] == "review"
+        assert "is-unsafe@2.0.3" in item["reason"]
+
+    def test_an_unreadable_publish_date_goes_to_review(self, tmp_path):
+        def fetch(name):
+            raise OSError("registry unreachable")
+
+        item, _lock, _before = self._apply(tmp_path, fetch=fetch)
+        assert item["class"] == "review"
+
+    def test_reachability_follows_nested_node_modules(self):
+        """A nested copy resolves before the hoisted one, as node resolves it."""
+        packages = {
+            "node_modules/a": {"version": "1.0.0", "dependencies": {"b": "^1"}},
+            "node_modules/a/node_modules/b": {"version": "1.0.1"},
+            "node_modules/b": {"version": "2.0.0"},
+        }
+        assert dep_steward.reachable(packages, ["node_modules/a"]) == {
+            "node_modules/a",
+            "node_modules/a/node_modules/b",
+        }
+
+
+@pytest.mark.unit
+class TestPushTarget:
+    """The steward pushes to the GitHub repository by URL, never to ``origin``,
+    which in a local checkout can be another forge."""
+
+    FAKE = (
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "with open(os.environ['FAKE_ARGV_LOG'], 'a') as fh:\n"
+        "    fh.write(json.dumps([os.path.basename(sys.argv[0])] + sys.argv[1:]) + '\\n')\n"
+        "a = sys.argv[1:]\n"
+        "if a[:2] == ['pr', 'list']: print('[]')\n"
+        "elif a[:2] == ['pr', 'create']: print('https://github.com/o/r/pull/9')\n"
+        "elif a[:2] == ['repo', 'view']: print('https://github.com/from-gh/repo')\n"
+    )
+
+    @pytest.fixture
+    def recorded(self, tmp_path, monkeypatch):
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        for tool in ("git", "gh"):
+            exe = bin_dir / tool
+            exe.write_text(self.FAKE)
+            exe.chmod(0o755)
+        log = tmp_path / "argv.jsonl"
+        monkeypatch.setenv("FAKE_ARGV_LOG", str(log))
+        monkeypatch.setenv("PATH", f"{bin_dir}:{dep_steward.os.environ['PATH']}")
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+        patch = tmp_path / "p.patch"
+        patch.write_text("diff --git a/x b/x\n")
+
+        def run(klass="auto", items=()):
+            dep_steward.open_pr(klass, patch, list(items), "develop")
+            return [json.loads(line) for line in log.read_text().splitlines()]
+
+        return run
+
+    def test_github_repository_names_the_push_url(self, recorded, monkeypatch):
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+        calls = recorded()
+        [push] = [c for c in calls if c[:2] == ["git", "push"]]
+        assert push[-2:] == [
+            "https://github.com/o/r.git",
+            "HEAD:refs/heads/dep-steward/auto",
+        ]
+        assert not any("origin" in arg for c in calls for arg in c)
+        assert not any(c[:3] == ["gh", "repo", "view"] for c in calls)
+        assert all("--repo" in c for c in calls if c[:2] == ["gh", "pr"])
+
+    def test_without_it_the_gh_repo_view_url_is_used(self, recorded, monkeypatch):
+        monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+        calls = recorded()
+        [push] = [c for c in calls if c[:2] == ["git", "push"]]
+        assert "https://github.com/from-gh/repo.git" in push
+        assert not any("origin" in arg for c in calls for arg in c)
+
+    def test_the_base_is_fetched_from_the_same_url(self, recorded, monkeypatch):
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+        calls = recorded()
+        [fetch] = [c for c in calls if c[:2] == ["git", "fetch"]]
+        assert "https://github.com/o/r.git" in fetch
+        assert fetch[-1] == "refs/heads/develop"
+        [checkout] = [c for c in calls if c[:2] == ["git", "checkout"]]
+        assert checkout[-1] == "FETCH_HEAD"
+
+    def test_only_the_stewards_own_branch_is_force_pushed(self, recorded, monkeypatch):
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+        calls = recorded()
+        for c in calls:
+            if c[:2] == ["git", "push"] and any(a.startswith("--force") for a in c):
+                assert c[-1].startswith("HEAD:refs/heads/dep-steward/")
+
+    def test_a_repository_that_is_not_on_github_is_refused(self, monkeypatch):
+        monkeypatch.setenv("GITHUB_REPOSITORY", "")
+        monkeypatch.setattr(
+            dep_steward, "_run", lambda *a, **k: "https://gitlab.example.com/o/r\n"
+        )
+        with pytest.raises(RuntimeError):
+            dep_steward.github_repo()
+
+
+@pytest.mark.unit
+class TestPullRequestTitle:
+    DIRECT = {"class": "review", "package": "a"}
+    OVERRIDE = {"class": "review", "package": "b", "override_key": "b@^1.0.0"}
+
+    def test_the_auto_class_is_transitive(self):
+        assert dep_steward.pr_title("auto", []) == (
+            "Bump vulnerable transitive npm dependencies"
+        )
+
+    def test_review_of_direct_dependencies_says_direct(self):
+        title = dep_steward.pr_title("review", [self.DIRECT])
+        assert title == "Bump vulnerable direct npm dependencies (review)"
+
+    def test_review_of_transitive_overrides_does_not_say_direct(self):
+        title = dep_steward.pr_title("review", [self.OVERRIDE])
+        assert title == "Bump vulnerable transitive npm dependencies (review)"
+
+    def test_a_mixed_review_names_neither(self):
+        title = dep_steward.pr_title("review", [self.DIRECT, self.OVERRIDE])
+        assert title == "Bump vulnerable npm dependencies (review)"
+
+
 @pytest.mark.unit
 class TestMergeDecision:
     def _run(self, name, status="COMPLETED", conclusion="SUCCESS"):
@@ -556,6 +839,7 @@ class TestPublishing:
     @pytest.fixture(autouse=True)
     def _required(self, monkeypatch):
         monkeypatch.setattr(dep_steward, "required_contexts", lambda base: ["Lint"])
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
 
     def test_green_with_package_files_only_merges_at_the_checked_head(
         self, monkeypatch
@@ -711,6 +995,7 @@ class TestTheTokenStaysOutOfArgvAndLogs:
 
     def test_the_push_argv_carries_no_credential(self, tmp_path, monkeypatch):
         monkeypatch.setenv("GH_TOKEN", self.TOKEN)
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
         calls = []
 
         def fake(*argv, cwd=None, env=None, secrets=()):

@@ -20,7 +20,10 @@ CLASSES
   older than the tree's ``min-release-age``. Applied as a version-scoped
   ``overrides`` entry (``"pkg@^7.0.0": "^7.1.2"``), so a different major of the
   same package elsewhere in the tree is not moved. The workflow merges these
-  once the pull request's checks pass.
+  once the pull request's checks pass. If the relock moves any other package,
+  the lockfile goes to ``review`` unless every such package is a dependency of
+  a planned bump, stays on its line, and moves to a release older than the
+  release age (``judge_moves``); the pull request names each one it accepts.
 - ``review`` — a direct dependency (declared in the ``package.json`` beside the
   lockfile). The bump is applied to the declared range, in a separate pull
   request that is left for a person to merge.
@@ -598,16 +601,151 @@ def unplanned_moves(
     return moved
 
 
+#: Sections of a lockfile entry that name a package npm installs for it.
+_EDGE_SECTIONS = ("dependencies", "optionalDependencies", "peerDependencies")
+
+
+def _resolve(packages: Dict[str, Any], parent: str, name: str) -> Optional[str]:
+    """The lockfile key ``name`` resolves to from ``parent``, the way node
+    resolves it: the parent's own ``node_modules`` first, then each ancestor's."""
+    base = parent
+    while True:
+        key = f"{base}/node_modules/{name}" if base else f"node_modules/{name}"
+        if key in packages:
+            return key
+        if not base:
+            return None
+        cut = base.rfind("node_modules/")
+        base = base[:cut].rstrip("/") if cut > 0 else ""
+
+
+def reachable(packages: Dict[str, Any], roots: List[str]) -> set:
+    """Every lockfile key in the dependency tree under ``roots``, inclusive."""
+    seen: set = set()
+    todo = [r for r in roots if r in packages]
+    while todo:
+        key = todo.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        entry = packages.get(key) or {}
+        for section in _EDGE_SECTIONS:
+            for dep in entry.get(section) or {}:
+                child = _resolve(packages, key, dep)
+                if child and child not in seen:
+                    todo.append(child)
+    return seen
+
+
+def _published(meta: Dict[str, Any], version: str) -> Optional[dt.datetime]:
+    when = (meta.get("time") or {}).get(version)
+    if not when:
+        return None
+    try:
+        return dt.datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def judge_moves(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+    planned: List[Dict[str, Any]],
+    age_days: int,
+    fetch: Fetcher,
+    now: dt.datetime,
+) -> Tuple[List[str], Dict[str, List[str]]]:
+    """(moves that need a person, accepted moves per planned package).
+
+    A package the plan did not name may move with an ``auto`` bump only when
+    all three hold, and each is checked against the relocked lockfile:
+
+    - every copy of it at the new version is in the dependency tree of a planned
+      bump (``packages[*].dependencies`` from the bumped package's landed copy),
+      so it moved because the bumped release requires it;
+    - the lockfile held it before on the same compatibility line (``line_of``:
+      the major, or ``0.minor`` below 1.0) at a lower version;
+    - its new release is at least ``age_days`` old by the registry's own date.
+
+    Anything else, including a registry that cannot be read, needs a person.
+    """
+    moved = unplanned_moves(before, after, planned)
+    if not moved:
+        return [], {}
+    old = lock_snapshot(before)
+    packages = after.get("packages") or {}
+    by_name = {it["package"]: it for it in planned}
+    trees = {
+        it["package"]: reachable(
+            packages,
+            [
+                k
+                for k, v in packages.items()
+                if k
+                and k.split("node_modules/")[-1] == it["package"]
+                and v.get("version") == it["to"]
+            ],
+        )
+        for it in planned
+    }
+    cutoff = now - dt.timedelta(days=age_days)
+    meta: Dict[str, Dict[str, Any]] = {}
+    refused: List[str] = []
+    carried: Dict[str, List[str]] = {}
+    for spec in moved:
+        name, version = spec.rsplit("@", 1)
+        new = parse_version(version)
+        holders = {
+            k
+            for k, v in packages.items()
+            if k
+            and k.split("node_modules/")[-1] == name
+            and v.get("version") == version
+        }
+        owners = [p for p, tree in trees.items() if holders and holders <= tree]
+        prior = sorted(
+            v
+            for v in (parse_version(x) for x in old.get(name, set()))
+            if v is not None and new is not None and line_of(v) == line_of(new)
+        )
+        if (
+            name in by_name
+            or new is None
+            or not owners
+            or not prior
+            or prior[-1] >= new
+        ):
+            refused.append(spec)
+            continue
+        if name not in meta:
+            try:
+                meta[name] = fetch(name)
+            except (OSError, ValueError):
+                meta[name] = {}
+        when = _published(meta[name], version)
+        if when is None or when > cutoff:
+            refused.append(spec)
+            continue
+        was = ".".join(map(str, prior[-1]))
+        for owner in owners:
+            carried.setdefault(owner, []).append(f"{spec} (from {was})")
+    return refused, carried
+
+
 def apply_items(
     items: List[Dict[str, Any]],
     klass: str,
     root: Path = REPO_ROOT,
     lock: Callable[[Path, int], None] = npm_lock,
+    fetch: Fetcher = fetch_registry,
+    now: Optional[dt.datetime] = None,
 ) -> None:
     """Apply every item of ``klass``, one lockfile at a time, demoting to
     ``human`` any whose change could not be placed or did not take, and an
     ``auto`` one whose relock moved a package the plan did not name to
-    ``review``."""
+    ``review`` unless ``judge_moves`` accepts every such move. An accepted move
+    is recorded on the item it belongs to as ``accepted_moves``."""
+    now = now or dt.datetime.now(dt.timezone.utc)
     by_lock: Dict[str, List[Dict[str, Any]]] = {}
     for it in items:
         if it["class"] == klass:
@@ -634,8 +772,9 @@ def apply_items(
             json.dumps(pkg_json, indent=2, ensure_ascii=False) + ending,
             encoding="utf-8",
         )
+        age = release_age_days(lock_path.parent / ".npmrc")
         try:
-            lock(lock_path.parent, release_age_days(lock_path.parent / ".npmrc"))
+            lock(lock_path.parent, age)
             relocked = json.loads(lock_path.read_text(encoding="utf-8"))
         except (subprocess.CalledProcessError, ValueError) as exc:
             relocked, failure = None, f"npm could not relock: {exc}"
@@ -661,12 +800,16 @@ def apply_items(
                     }
                 )
             continue
-        extra = (
-            unplanned_moves(json.loads(original[1]), relocked, placed)
+        extra, carried = (
+            judge_moves(json.loads(original[1]), relocked, placed, age, fetch, now)
             if klass == "auto" and relocked is not None
-            else []
+            else ([], {})
         )
-        if extra:
+        if not extra:
+            for it in placed:
+                if carried.get(it["package"]):
+                    it["accepted_moves"] = carried[it["package"]]
+        else:
             pkg_path.write_text(original[0], encoding="utf-8")
             lock_path.write_bytes(original[1])
             for it in placed:
@@ -704,6 +847,12 @@ def markdown(items: List[Dict[str, Any]]) -> str:
                 f"{where} ({it['severity'] or 'unrated'}; "
                 f"{', '.join(it['ids'])}; {', '.join(it['sources'])}){reason}"
             )
+            if it.get("accepted_moves"):
+                out.append(
+                    "  - The relock also moved dependencies of this package, each "
+                    "within its line and older than the release age: "
+                    + ", ".join(f"`{m}`" for m in it["accepted_moves"])
+                )
             if it.get("allowlist_proposal"):
                 halves = [p["allowlist"] for p in it["allowlist_proposal"]]
                 ash = [p["ash"] for p in it["allowlist_proposal"]]
@@ -882,51 +1031,107 @@ def git_auth_env() -> Tuple[Dict[str, str], Tuple[str, ...]]:
     return env, (token, basic)
 
 
+_GITHUB_URL = re.compile(r"https://github\.com/(?P<slug>[\w.-]+/[\w.-]+?)(?:\.git)?/?")
+
+
+def github_repo() -> str:
+    """``owner/name`` of the GitHub repository the steward publishes to.
+
+    ``GITHUB_REPOSITORY`` in Actions, otherwise the URL ``gh repo view`` reports.
+    Never a git remote name: ``origin`` is GitHub in Actions, but in a local
+    checkout it can be another forge, and a push there would publish the branch
+    somewhere no pull request is opened. Only github.com is accepted, because
+    that is the only host ``git_auth_env`` authenticates.
+    """
+    slug = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not slug:
+        url = _run("gh", "repo", "view", "--json", "url", "-q", ".url").strip()
+        m = _GITHUB_URL.fullmatch(url)
+        if not m:
+            raise RuntimeError(f"not a github.com repository: {url!r}")
+        slug = m.group("slug")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", slug):
+        raise RuntimeError(f"not an owner/name repository: {slug!r}")
+    return slug
+
+
+def pr_title(klass: str, items: List[Dict[str, Any]]) -> str:
+    """The pull request title, naming what the class actually holds.
+
+    ``auto`` is transitive by construction. ``review`` holds direct bumps and
+    transitive overrides demoted from ``auto`` (an ambiguous advisory, or a
+    relock that moved something else), so it says which, or neither when both.
+    """
+    if klass == "auto":
+        return "Bump vulnerable transitive npm dependencies"
+    kinds = {
+        "transitive" if it.get("override_key") else "direct"
+        for it in items
+        if it["class"] == klass
+    }
+    kind = f"{kinds.pop()} " if len(kinds) == 1 else ""
+    return f"Bump vulnerable {kind}npm dependencies (review)"
+
+
 def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> str:
     """Push ``patch`` to this class's fixed branch and open or update its pull
-    request. One branch per class, force-pushed, so a re-run replaces the batch
-    instead of stacking a second pull request beside it."""
+    request. One branch per class, so a re-run replaces the batch instead of
+    stacking a second pull request beside it. Every git and gh command names
+    the GitHub repository explicitly (see ``github_repo``)."""
     if not patch.is_file() or not patch.read_text(encoding="utf-8").strip():
         return ""
+    repo = github_repo()
+    url = f"https://github.com/{repo}.git"
     branch = f"dep-steward/{klass}"
-    _run("git", "checkout", "-B", branch, f"origin/{base}")
-    _run("git", "apply", "--index", str(patch))
-    title = (
-        "Bump vulnerable transitive npm dependencies"
-        if klass == "auto"
-        else "Bump vulnerable direct npm dependencies (review)"
-    )
-    _run("git", "commit", "-m", title)
     env, secrets = git_auth_env()
     _run(
-        "git", "push", "--force", "origin", f"HEAD:refs/heads/{branch}",
+        "git", "fetch", "--no-tags", url, f"refs/heads/{base}",
         env=env, secrets=secrets,
     )  # fmt: skip
-    body = (
-        "Opened by the dependency steward (`scripts/security/dep_steward.py`) from "
-        "the daily dependency audit.\n\n"
-        + (
+    _run("git", "checkout", "-B", branch, "FETCH_HEAD")
+    _run("git", "apply", "--index", str(patch))
+    rows = [it for it in items if it["class"] == klass]
+    title = pr_title(klass, items)
+    _run("git", "commit", "-m", title)
+    # Forced deliberately, and only ever onto the steward's own branch: each run
+    # rebuilds ``dep-steward/<class>`` from the base as one fresh commit, so the
+    # branch's previous head (yesterday's batch) is meant to be replaced, and
+    # the open pull request on it updated in place. No other ref is forced.
+    _run(
+        "git", "push", "--force", url, f"HEAD:refs/heads/{branch}",
+        env=env, secrets=secrets,
+    )  # fmt: skip
+    if klass == "auto":
+        why = (
             "Every bump here is transitive and within its current major, so this "
             "pull request is merged once every check passes.\n\n"
-            if klass == "auto"
-            else "These bump direct dependencies, so they wait for a person.\n\n"
         )
-        + markdown([it for it in items if it["class"] == klass])
+    elif title.startswith("Bump vulnerable direct"):
+        why = "These bump direct dependencies, so they wait for a person.\n\n"
+    else:
+        why = "These wait for a person to merge; each row says why.\n\n"
+    body = (
+        "Opened by the dependency steward (`scripts/security/dep_steward.py`) from "
+        "the daily dependency audit.\n\n" + why + markdown(rows)
     )
     existing = json.loads(
         _run(
-            "gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number"
+            "gh", "pr", "list", "--repo", repo, "--head", branch,
+            "--state", "open", "--json", "number",
         )
-    )
+    )  # fmt: skip
     if existing:
         number = str(existing[0]["number"])
-        _run("gh", "pr", "edit", number, "--title", title, "--body", body)
+        _run(
+            "gh", "pr", "edit", number, "--repo", repo,
+            "--title", title, "--body", body,
+        )  # fmt: skip
     else:
-        url = _run(
-            "gh", "pr", "create", "--base", base, "--head", branch,
+        created = _run(
+            "gh", "pr", "create", "--repo", repo, "--base", base, "--head", branch,
             "--title", title, "--body", body,
         ).strip()  # fmt: skip
-        number = url.rstrip("/").rsplit("/", 1)[-1]
+        number = created.rstrip("/").rsplit("/", 1)[-1]
     return number
 
 
