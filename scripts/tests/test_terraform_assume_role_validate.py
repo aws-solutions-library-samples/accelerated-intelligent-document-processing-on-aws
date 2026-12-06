@@ -10,7 +10,8 @@ the SDK's own writer and runs the pinned Terraform's `init` and `validate` over 
 
 Offline by construction: the binary and the providers come from the offline
 Terraform gate's cache (`scripts/terraform_check.py`, default
-`~/.cache/idp-terraform-check`, or `IDP_TERRAFORM_CHECK_CACHE`), installed with
+`~/.cache/idp-terraform-check`, or `IDP_TERRAFORM_CHECK_CACHE`, else
+`TERRAFORM_CHECK_CACHE` as the gate itself reads), installed with
 `init -plugin-dir`, so nothing is downloaded. Without that cache the test skips and
 says so; `make terraform-check` (or the gate in CI) fills it.
 """
@@ -22,8 +23,23 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
+
+#: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
+#: both CIs) once the gate has filled the cache. There a missing binary or provider
+#: is a failure, not a skip: a skip would let these tests stop running unnoticed,
+#: which is how they came to run in neither CI.
+REQUIRE_TERRAFORM_CACHE = os.environ.get("IDP_REQUIRE_TERRAFORM_CACHE") == "1"
+
+
+def _no_terraform(reason: str) -> NoReturn:
+    """Skip for want of the binary cache, or fail where it is required."""
+    if REQUIRE_TERRAFORM_CACHE:
+        pytest.fail(f"IDP_REQUIRE_TERRAFORM_CACHE=1, but {reason}")
+    pytest.skip(reason)
+
 
 pytestmark = pytest.mark.unit
 
@@ -47,16 +63,17 @@ def offline_terraform():
     """(binary, plugin dir, provider pins), or a skip naming what is missing."""
     check = _gate()
     cache = Path(
-        os.environ.get("IDP_TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
+        os.environ.get("IDP_TERRAFORM_CHECK_CACHE")
+        or os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
     try:
         plat = check.current_platform()
     except check.GateError as e:
-        pytest.skip(f"no pinned Terraform for this platform: {e}")
+        _no_terraform(f"no pinned Terraform for this platform: {e}")
     binary = check.Binary.parse(TERRAFORM)
     exe = cache / "bin" / binary.tool / binary.version / plat / binary.tool
     if not exe.is_file():
-        pytest.skip(
+        _no_terraform(
             f"{binary} is not in the offline gate's cache at {exe}; run "
             "`python3 scripts/terraform_check.py` once to fill it"
         )
@@ -67,7 +84,7 @@ def offline_terraform():
     for source, version in providers.items():
         provider_dir = plugins / "registry.terraform.io" / source / version / plat
         if not provider_dir.is_dir():
-            pytest.skip(f"{source} {version} is not in the cache at {provider_dir}")
+            _no_terraform(f"{source} {version} is not in the cache at {provider_dir}")
     return exe, plugins, check.override_tf(providers)
 
 

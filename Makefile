@@ -826,8 +826,31 @@ terraform-check: ## Translate template.yaml to Terraform offline, then init + va
 	@$(PYTHON) scripts/terraform_check.py \
 		--binaries "$(TERRAFORM_CHECK_BINARIES)" \
 		--cache-dir "$(TERRAFORM_CHECK_CACHE)"
+	@$(MAKE) --no-print-directory terraform-binary-tests
 	@$(MAKE) --no-print-directory terraform-scan-diff
 	@$(MAKE) --no-print-directory terraform-replay-releases
+
+# The tests that run a real Terraform binary (offline: `init -plugin-dir` over the
+# cache above, then `validate` or `plan`). Everywhere else they skip without the
+# cache, which is what they did in every CI job, because only this job has one. So
+# terraform-check runs them here, after filling the cache, with
+# IDP_REQUIRE_TERRAFORM_CACHE=1, which turns each of those skips into a failure: a
+# cache that stops providing a binary or a provider reds this gate instead of
+# quietly emptying the suite. Whole files rather than selected tests, so a new
+# binary test added to one of them is covered without being listed. The cache path
+# is passed absolute because the translator suite runs from its own directory.
+TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
+	tests/test_offline_templates.py tests/test_upgrade_safety.py
+TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py
+TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
+	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \
+	IDP_TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))"
+
+terraform-binary-tests: ## Run the tests that need a real Terraform binary over the cache terraform-check fills; a missing binary or provider fails instead of skipping
+	cd terraform/translator && $(TERRAFORM_BINARY_TESTS_ENV) $(PYTEST_HERMETIC) \
+		-q -p no:cacheprovider -rs $(PYTEST_XDIST) $(TERRAFORM_BINARY_TESTS_TRANSLATOR)
+	$(TERRAFORM_BINARY_TESTS_ENV) $(PYTEST_HERMETIC) -q -p no:cacheprovider -rs \
+		$(TERRAFORM_BINARY_TESTS_SCRIPTS)
 
 # The current translator over the template tree of every release listed in
 # terraform/tools/replay_releases.json, each at the commit recorded there, offline:

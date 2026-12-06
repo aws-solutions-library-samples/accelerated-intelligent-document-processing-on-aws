@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from idp_tf import completeness, create_only, moved, safety, translate
@@ -19,6 +20,20 @@ from idp_tf.awscc_schema import AwsccSchema, awscc_type_name
 from idp_tf.cli import VENDORED_SCHEMA, main, render_tree, tree_checks, tree_resources
 from idp_tf.hcl import norm
 from idp_tf.translate import Translator
+
+#: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
+#: both CIs) once the gate has filled the cache. There a missing binary or provider
+#: is a failure, not a skip: a skip would let these tests stop running unnoticed,
+#: which is how they came to run in neither CI.
+REQUIRE_TERRAFORM_CACHE = os.environ.get("IDP_REQUIRE_TERRAFORM_CACHE") == "1"
+
+
+def _no_terraform(reason: str) -> NoReturn:
+    """Skip for want of the binary cache, or fail where it is required."""
+    if REQUIRE_TERRAFORM_CACHE:
+        pytest.fail(f"IDP_REQUIRE_TERRAFORM_CACHE=1, but {reason}")
+    pytest.skip(reason)
+
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -475,7 +490,7 @@ def _cached_terraform():
 def _validate(root: Path) -> dict:
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe, plugins = cached
@@ -507,7 +522,9 @@ def _validate(root: Path) -> dict:
         check=False,
     )
     if init.returncode != 0:
-        pytest.skip(f"offline init failed (provider cache incomplete?): {init.stderr}")
+        _no_terraform(
+            f"offline init failed (provider cache incomplete?): {init.stderr}"
+        )
     out = subprocess.run(  # nosec B603 - fixed argv, no shell
         [str(exe), "validate", "-json", "-no-color"],
         cwd=root,
@@ -1398,7 +1415,7 @@ def test_moves_are_applied_inside_a_count_called_module(tmp_path):
     so the plan after them is empty."""
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe = cached[0]
@@ -1549,7 +1566,7 @@ def test_a_move_out_of_a_previously_counted_stack_is_applied(tmp_path):
     the block and planned a destroy and a create."""
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe = cached[0]

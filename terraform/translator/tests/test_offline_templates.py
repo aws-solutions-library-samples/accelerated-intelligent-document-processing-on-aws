@@ -13,9 +13,24 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from idp_tf.cli import TEMPLATE_VARIANTS, main
+
+#: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
+#: both CIs) once the gate has filled the cache. There a missing binary or provider
+#: is a failure, not a skip: a skip would let these tests stop running unnoticed,
+#: which is how they came to run in neither CI.
+REQUIRE_TERRAFORM_CACHE = os.environ.get("IDP_REQUIRE_TERRAFORM_CACHE") == "1"
+
+
+def _no_terraform(reason: str) -> NoReturn:
+    """Skip for want of the binary cache, or fail where it is required."""
+    if REQUIRE_TERRAFORM_CACHE:
+        pytest.fail(f"IDP_REQUIRE_TERRAFORM_CACHE=1, but {reason}")
+    pytest.skip(reason)
+
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -163,7 +178,7 @@ def test_the_govcloud_module_validates_when_terraform_is_cached(tmp_path):
     """
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe, plugins = cached
@@ -188,7 +203,9 @@ def test_the_govcloud_module_validates_when_terraform_is_cached(tmp_path):
         check=False,
     )
     if init.returncode != 0:
-        pytest.skip(f"offline init failed (provider cache incomplete?): {init.stderr}")
+        _no_terraform(
+            f"offline init failed (provider cache incomplete?): {init.stderr}"
+        )
     validate = subprocess.run(  # nosec B603 - fixed argv, no shell
         [str(exe), "validate", "-json", "-no-color"],
         cwd=root,
@@ -625,7 +642,7 @@ def test_each_rule_refuses_its_combination_at_plan_when_terraform_is_cached(
 
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe, _ = cached
