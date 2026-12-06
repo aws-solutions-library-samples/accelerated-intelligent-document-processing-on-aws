@@ -224,7 +224,7 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "so it is a release-validation tier (release-validation.md), not a gate."
     ),
     "terraform-scan-diff": (
-        "The second step of `make terraform-check` (in SHARED_GATES), which runs "
+        "A step of `make terraform-check` (in SHARED_GATES), which runs "
         "this same target, so both CIs run it there. Named on its own only so the "
         "scan diff can be run without re-validating every Terraform binary."
     ),
@@ -2342,7 +2342,6 @@ def test_terraform_check_steps_are_registered() -> None:
 def test_a_terraform_check_step_is_invoked_by_terraform_check(target: str) -> None:
     """Each of these is exempt from the both-CIs rule only because
     `make terraform-check`, which both CIs run, runs it. Computed rather than
-    trusted: dropping the step from that recipe would otherwise take it out of
-    both CIs with every gate green, which is how the Terraform-binary tests came
-    to run nowhere."""
+    trusted: dropping the step from that recipe would take it out of both CIs
+    with every gate green, because the exemption would still read as true."""
     assert f"$(MAKE) --no-print-directory {target}" in _recipe("terraform-check")

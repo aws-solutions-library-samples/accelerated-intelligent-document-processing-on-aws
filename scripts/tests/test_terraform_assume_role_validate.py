@@ -46,7 +46,22 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLE = "arn:aws:iam::123456789012:role/idp-0101-000000-iam-TFDeployRole"
 MODULE_URL = "https://s3.us-east-1.amazonaws.com/b/p/1/terraform/idp-terraform-1.zip"
-TERRAFORM = "terraform@1.17.1"
+
+
+def _makefile_pin(name: str) -> str:
+    """A ``NAME := value`` pin from the Makefile, read the way
+    ``test_ci_gate_parity.py`` reads the other version pins, so a bump of
+    ``TERRAFORM_LATEST_VERSION`` moves this test with the gate's cache."""
+    match = re.search(
+        rf"^{re.escape(name)}\s*:=\s*(\S+)\s*$",
+        (REPO_ROOT / "Makefile").read_text(),
+        re.MULTILINE,
+    )
+    assert match, f"{name} is no longer declared in the Makefile"
+    return match.group(1)
+
+
+TERRAFORM = f"terraform@{_makefile_pin('TERRAFORM_LATEST_VERSION')}"
 
 
 def _gate():
@@ -75,7 +90,8 @@ def offline_terraform():
     if not exe.is_file():
         _no_terraform(
             f"{binary} is not in the offline gate's cache at {exe}; run "
-            "`python3 scripts/terraform_check.py` once to fill it"
+            "`python3 scripts/terraform_check.py` once to fill it (the version is "
+            "the Makefile's TERRAFORM_LATEST_VERSION)"
         )
     # Installed only when the cached digest matches; never downloads here.
     exe = check.install(binary, cache, plat)
