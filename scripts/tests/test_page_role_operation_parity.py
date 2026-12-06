@@ -3,12 +3,12 @@
 
 """Every role that can open a web UI page can send what the page sends, or it is recorded.
 
-A Reviewer can open a Production queue's page and its Skip All Reviews by profile
-dialog, whose profile list calls ``getConfigVersions``, which the API admits for Admin,
-Author and Viewer only; the refusal reads as "No configuration profiles in your scope".
-That is still open (GitHub issue 2314, recorded in :data:`OPEN_FINDINGS` below).
-Nothing compared which roles reach a page with which roles the operations it sends
-admit. This gate does, from source, on every run. It is not a security check (the API
+A page can be opened by a role that the operations it sends refuse: a Reviewer on a
+Production queue's page opened Skip All Reviews by profile, whose profile list called
+``getConfigVersions`` while the API admitted Admin, Author and Viewer only, and the
+refusal read as "No configuration profiles in your scope". This gate compares which
+roles reach a page with which roles the operations it sends admit, from source, on
+every run. It is not a security check (the API
 enforces access); it finds pages that show a role a refusal.
 
 **What it derives** (``ui_page_operations.py``, reading ``src/ui/src`` as text):
@@ -89,7 +89,6 @@ CallSite = Tuple[str, str, Tuple[str, ...]]
 #: names one, and an issue no entry names any more has been fixed: delete it here and
 #: close it.
 TRACKING_ISSUES: Dict[int, str] = {
-    2314: "Reviewers and Annotators are refused the configuration profile list",
     2315: "The configuration page offers actions the signed-in role cannot perform",
 }
 ISSUES_URL = (
@@ -102,17 +101,6 @@ ISSUES_URL = (
 #: sees, and the :data:`TRACKING_ISSUES` issue that owns it. Fixing one makes its roles
 #: stop being measured, which fails until the entry is deleted.
 OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
-    (
-        "components/common/ReprocessDocumentModal.tsx::ReprocessDocumentModal",
-        "getConfigVersions",
-        ("Reviewer",),
-    ): (
-        "/documents/*",
-        "DocumentList and DocumentDetails mount the reprocess dialog hidden, and its "
-        "useConfigurationVersions reads the profile list on mount, so a Reviewer on a "
-        "document's page sends a refused read for a dialog they are never offered.",
-        2314,
-    ),
     (
         "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
         "syncBdaIdp",
@@ -155,39 +143,6 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
         2315,
     ),
     (
-        "components/document-list/DocumentList.tsx::DocumentList",
-        "getConfigVersions",
-        ("Reviewer",),
-    ): (
-        "/documents",
-        "The document list reads the profile list on mount for every role; a Reviewer "
-        "reaches the list from a document's breadcrumbs and the read is refused.",
-        2314,
-    ),
-    (
-        "components/document-panel/DocumentPanel.tsx::DocumentPanel",
-        "getConfigVersions",
-        ("Reviewer",),
-    ): (
-        "/documents/*",
-        "The document page reads the profile list on mount for every role; a Reviewer "
-        "reaches it from Home > Jobs results, and the refusal leaves the list empty, "
-        "so the document's profile is shown as deleted (formatConfigVersionLink).",
-        2314,
-    ),
-    (
-        "components/edit-screen/TestSetItemEdit.tsx::TestSetItemEdit",
-        "getConfigVersions",
-        ("Annotator",),
-    ): (
-        "/review-queues/test-sets/:testSetId/items/:objectKey",
-        "The test-set editor slots (test-set-editor-slots.tsx) read the profile list "
-        "on mount with no role check; an Annotator opens this page from Tasks and "
-        "Queues, and the refusal drops the active profile, so the class list falls "
-        "back to the default.",
-        2314,
-    ),
-    (
         "components/json-schema-builder/SchemaInspector.tsx::SchemaInspector",
         "generateRuleJson",
         ("Viewer",),
@@ -196,18 +151,6 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
         "The schema builder has no read-only mode, so a Viewer opening a Z3 policy "
         "rule is offered Generate RuleJSON, which is refused.",
         2315,
-    ),
-    (
-        "components/review-bulk/BulkSkipModal.tsx::ProfileSelect",
-        "getConfigVersions",
-        ("Reviewer",),
-    ): (
-        "/review-queues/queues/:queue",
-        "Skip All Reviews by profile is offered under canReview on a queue page and "
-        "the document list; its profile list reads getConfigVersions on mount, which "
-        "refuses a Reviewer, and the refusal shows as 'No configuration profiles in "
-        "your scope'.",
-        2314,
     ),
 }
 
@@ -729,14 +672,6 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
         "canReview and DocumentList adds only when canReview."
     ),
     (
-        "components/review-bulk/BulkSkipModal.tsx::ProfileSelect",
-        "getConfigVersions",
-        ("Annotator",),
-    ): (
-        "Mounts only in the dialog's profile mode, which opens from Skip actions the "
-        "queue page offers under canReview, so an Annotator never opens it."
-    ),
-    (
         "components/review-bulk/SendToReviewModal.tsx::SendToReviewModal",
         "sendToReview",
         ("Author", "Viewer"),
@@ -915,22 +850,6 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
 #: and its value is what the user sees and the :data:`TRACKING_ISSUES` issue that owns it.
 OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {}
 
-#: The case that motivated this gate, measured through the dialog that sends it. It
-#: goes with its :data:`OPEN_FINDINGS` entry when the bug is fixed.
-SKIP_BY_PROFILE = (
-    "components/review-bulk/BulkSkipModal.tsx::ProfileSelect",
-    "getConfigVersions",
-    "Reviewer",
-    "/review-queues/queues/:queue",
-    (
-        "components/review-queues/ReviewQueuePage.tsx::ReviewQueuePage",
-        "components/review-bulk/BulkSkipModal.tsx::BulkSkipModal",
-        "components/review-bulk/BulkSkipModal.tsx::ProfileSelect",
-        "hooks/use-configuration-versions.ts::useConfigurationVersions()",
-        "graphql/generated/index.ts::getConfigVersions",
-    ),
-)
-
 
 def _call_site_roles() -> Dict[Tuple[str, str, str], str]:
     """Each recorded (component, operation, role), and the constant recording it."""
@@ -1073,17 +992,6 @@ def test_function_url_routes_sharing_a_path_keep_the_groups_both_admit(
         assert derived.function_url_routes() == {"/x": frozenset({"Admin"})}
     finally:
         derived.function_url_routes.cache_clear()
-
-
-def test_the_skip_by_profile_case_is_measured_through_its_dialog() -> None:
-    owner, operation, role, page, chain = SKIP_BY_PROFILE
-    found = [
-        m
-        for m in derived.mismatches()
-        if (m.owner, m.operation, m.role, m.path) == (owner, operation, role, page)
-    ]
-    assert found, f"the derivation no longer finds {role} > {operation} on {page}"
-    assert found[0].chain[-len(chain) :] == chain, found[0].chain
 
 
 def test_every_operation_a_page_sends_is_in_the_expectations_file() -> None:

@@ -564,7 +564,13 @@ operations:
   # Configuration & pricing (configuration_resolver)
   # ==========================================================================
   getConfigVersions:
-    groups: [Admin, Author, Viewer]
+    # Reviewer and Annotator included: the pages they work on list the profiles in
+    # their scope (Skip All Reviews by profile, a document's page, the test-set item
+    # editor), and getConfigVersion, the singular read, already admits both. The list
+    # is filtered to the caller's allowedConfigVersions, and each row carries the
+    # profile's name, description, timestamps, BDA sync state and write rule, never
+    # its configuration.
+    groups: [Admin, Author, Viewer, Reviewer, Annotator]
     kind: read
     scope_filtered: true
     enforced_in: *cfg

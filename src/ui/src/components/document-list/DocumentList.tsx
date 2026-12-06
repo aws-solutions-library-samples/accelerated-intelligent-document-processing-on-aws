@@ -19,6 +19,7 @@ import { Document } from '../../types/documents';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useAttributeLookup from '../../hooks/use-attribute-lookup';
 import AttributeFilter from './AttributeFilter';
 
@@ -258,7 +259,9 @@ const DocumentList = (): React.JSX.Element => {
     results: BulkResultRow[];
     exportName: string;
   } | null>(null);
-  const { isAdmin, isAuthor, isViewer, isReviewerOnly, canWrite, canReview, canWorkReviewQueues, hasTestStudio } = useUserRole();
+  const { isAdmin, isAuthor, isViewer, isReviewerOnly, canWrite, canReview, canWorkReviewQueues, hasTestStudio, groups } = useUserRole();
+  // A Reviewer's or an Annotator's profile names are text: the Configuration page is not theirs.
+  const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   // The groups lookupDocumentsByAttribute accepts. Its results are already limited
   // to the caller's configuration scope, and they only narrow the loaded list.
   const canLookUpAttributes = isAdmin || isAuthor || isViewer;
@@ -835,7 +838,7 @@ const DocumentList = (): React.JSX.Element => {
             currentUsername={currentUsername}
           />
         }
-        columnDefinitions={COLUMN_DEFINITIONS_MAIN(versions, documentView, canWorkReviewQueues, intl)}
+        columnDefinitions={COLUMN_DEFINITIONS_MAIN(versions, documentView, canWorkReviewQueues, intl, linkConfiguration)}
         items={items}
         loading={isDocumentsListLoading}
         loadingText={intl.formatMessage(messages.loading)}
