@@ -1941,8 +1941,22 @@ def _query_test_runs_from_gsi(
     if not _call_fits(deadline):
         _note_incomplete(incomplete, "the index was not probed")
         return []
-    if _index_holds_a_test_run(table_name):
-        return []
+    try:
+        if _index_holds_a_test_run(table_name):
+            return []
+    except Exception as e:  # noqa: BLE001 — only a transient one is kept
+        if not _is_transient(e):
+            raise
+        # Inconclusive: the range may be empty, or the index may not hold the
+        # stack's runs yet. Scan as for the latter, and say the list may be
+        # partial, since the empty range it most likely is was not confirmed.
+        logger.warning(
+            f"Probing {_TYPE_DATE_INDEX} failed ({e}); listing test runs from a scan"
+        )
+        _note_incomplete(incomplete, "the index probe failed")
+        return _scan_test_runs(
+            table_name, start_iso, end_iso, max_items, deadline, incomplete
+        )
     logger.info(
         f"{_TYPE_DATE_INDEX} holds no test run; listing test runs from a scan "
         f"in case the upgrade backfill has not reached them"

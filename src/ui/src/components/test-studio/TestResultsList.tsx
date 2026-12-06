@@ -181,7 +181,8 @@ const messages = defineMessages<
   download: {
     id: 'testStudio.resultsList.download',
     defaultMessage: 'Download test runs as CSV',
-    description: 'Screen-reader label of the icon button that downloads the loaded test runs as a CSV file.',
+    description:
+      'Screen-reader label of the icon button that downloads the test runs the Test Studio list shows, filtered as shown, as a CSV file.',
   },
   deleteSelected: {
     id: 'testStudio.resultsList.deleteSelected',
@@ -420,6 +421,9 @@ const TestResultsList = ({
   });
   const showingOnlySelected = showOnlySelected && selectedItems.length > 0;
   const { items, collectionProps, paginationProps } = showingOnlySelected ? selectedOnly : list;
+  // Every row the table shows across its pages, filtered and sorted as it shows them: what the
+  // download exports, so a filtered list downloads the runs it lists.
+  const shownRuns = showingOnlySelected ? selectedOnly.allPageItems : list.allPageItems;
 
   /** Filters the list, and writes the filter to the URL (or removes it, when there is none). */
   function applyFilter(query: PropertyFilterQuery): void {
@@ -545,7 +549,7 @@ const TestResultsList = ({
   const downloadToExcel = () => {
     // Convert test runs data to CSV format
     const headers = ['Test Run ID', 'Test Set', 'Context', 'Config Profile', 'Status', 'Files Count', 'Created At', 'Completed At'];
-    const csvData = testRuns.map((run) => [
+    const csvData = shownRuns.map((run) => [
       run.testRunId,
       run.testSetName || '',
       run.context || '',

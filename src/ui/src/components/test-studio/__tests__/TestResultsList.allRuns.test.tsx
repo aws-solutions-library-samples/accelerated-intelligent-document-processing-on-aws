@@ -266,6 +266,48 @@ describe('finding and selecting runs', () => {
   });
 });
 
+describe('downloading the list', () => {
+  /** Clicks Download and returns the CSV's data rows' run ids, in file order. */
+  const downloadedIds = async (): Promise<string[]> => {
+    const blobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return 'blob:test';
+    });
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), { createObjectURL }));
+    try {
+      act(() => screen.getByRole('button', { name: 'Download test runs as CSV' }).click());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(blobs).toHaveLength(1);
+    const lines = (await blobs[0].text()).split('\n').slice(1);
+    return lines.map((line) => line.split(',')[0].replace(/"/g, ''));
+  };
+
+  it('exports the runs the filter shows, on every page, not every run loaded', async () => {
+    await showList(25);
+    addFilter('Test Run ID = run-01?');
+    expect(await downloadedIds()).toEqual([
+      'run-019',
+      'run-018',
+      'run-017',
+      'run-016',
+      'run-015',
+      'run-014',
+      'run-013',
+      'run-012',
+      'run-011',
+      'run-010',
+    ]);
+  });
+
+  it('exports every loaded run when nothing is filtered', async () => {
+    await showList(25);
+    expect(await downloadedIds()).toHaveLength(25);
+  });
+});
+
 describe('the filter in the URL', () => {
   it('is written to the URL as the user filters, beside the other parameters', async () => {
     await showList(25);

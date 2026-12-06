@@ -15389,7 +15389,7 @@
   },
   "testStudio.resultsList.download": {
     "defaultMessage": "Download test runs as CSV",
-    "description": "Screen-reader label of the icon button that downloads the loaded test runs as a CSV file."
+    "description": "Screen-reader label of the icon button that downloads the test runs the Test Studio list shows, filtered as shown, as a CSV file."
   },
   "testStudio.resultsList.emptyBody": {
     "defaultMessage": "No test runs available for the selected time period.",

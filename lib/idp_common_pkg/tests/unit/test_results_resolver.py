@@ -1175,6 +1175,37 @@ def test_a_scan_after_a_transient_error_that_runs_out_of_time_is_incomplete():
 
 @pytest.mark.unit
 @pytest.mark.parametrize("error", _transient_errors())
+def test_a_transient_error_probing_the_index_is_listed_by_a_scan(error):
+    """An empty range costs one probe of the index; a throttle or a timeout on
+    it must not fail the request, so the scan answers, and the list says it may
+    be partial."""
+    fake_client = Mock()
+    fake_client.query.side_effect = [{"Items": []}, error]
+    fake_client.scan.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "TestRunId": {"S": "a"}}]
+    }
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi(
+            "T", "a", "b", 10, incomplete=incomplete
+        )
+    assert [item["TestRunId"] for item in items] == ["a"]
+    assert fake_client.query.call_count == 2
+    assert incomplete
+
+
+@pytest.mark.unit
+def test_a_bad_request_probing_the_index_is_raised():
+    error = _client_error("ValidationException", "Invalid KeyConditionExpression")
+    fake_client = Mock()
+    fake_client.query.side_effect = [{"Items": []}, error]
+    with patch.object(index, "ddb_list", fake_client), pytest.raises(type(error)):
+        index._query_test_runs_from_gsi("T", "a", "b", 10)
+    fake_client.scan.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", _transient_errors())
 def test_a_transient_error_on_a_later_key_page_keeps_the_keys_found(error):
     page = {
         "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
