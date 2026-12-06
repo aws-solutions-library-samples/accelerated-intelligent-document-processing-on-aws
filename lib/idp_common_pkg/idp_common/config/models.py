@@ -648,10 +648,8 @@ class ForcedToolConfig(BaseModel):
     is entirely possible the answer is no — in which case this stays off.
 
     What it buys regardless of accuracy is that a malformed-JSON parse failure
-    becomes structurally impossible for the declared fields. Note Anthropic
-    ``strict`` tool use and structured outputs are rejected by Bedrock on Converse,
-    InvokeModel and Mantle Messages alike, so a forced ``toolChoice`` is the
-    strongest enforcement available on Claude and Nova.
+    becomes structurally impossible for the declared fields. On Claude, Bedrock
+    structured outputs (``StructuredOutputConfig``) is the stronger guarantee.
     """
 
     enabled: bool = Field(
@@ -677,6 +675,38 @@ class ForcedToolConfig(BaseModel):
             "OFF only to make such a response a hard parse failure — useful for "
             "measuring how often forcing is actually honored, and a bad idea in "
             "production."
+        ),
+    )
+
+
+class StructuredOutputConfig(BaseModel):
+    """Constrain Simple extraction's reply with Bedrock structured outputs (#1785).
+
+    The class schema goes on the request as a Converse ``outputConfig.textFormat``
+    JSON Schema, and constrained decoding guarantees the reply is JSON matching it.
+    Claude models only, and class schemas within its limits (see
+    ``idp_common.bedrock.structured_output``). It needs no ``toolChoice``, so it
+    also works on Claude Opus 5.5 and Sonnet 5.5, which reject a forced tool.
+
+    **Off by default.** It constrains the shape of the reply, not the values in
+    it. Measured on long invoices, it lost line items unless the list's
+    description asked for every row (``docs/schema-enforcement.md``).
+
+    Where it applies, it replaces the forced tool for that request. Where it
+    cannot apply (another model, a custom Lambda hook, a schema beyond the limits,
+    or Bedrock rejecting the schema), the section runs exactly as it would with
+    this off, and the reason is recorded in ``metadata.structured_output``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Send the document schema as a Bedrock structured-outputs JSON Schema, "
+            "so the reply is guaranteed to be valid JSON that matches it. Claude "
+            "models only. OFF by default: it constrains the response SHAPE, not "
+            "the values in it. Where it cannot apply, the section runs as it "
+            "would with this off, and the reason is recorded in the section "
+            "metadata."
         ),
     )
 
@@ -1902,6 +1932,13 @@ class ExtractionConfig(RegionalModelDefaults):
             "Send the class schema as a forced Converse tool rather than "
             "describing it in the prompt. Off by default and gated on a measured "
             "win — see ForcedToolConfig."
+        ),
+    )
+    structured_output: StructuredOutputConfig = Field(
+        default_factory=StructuredOutputConfig,
+        description=(
+            "Constrain the reply with Bedrock structured outputs (Claude models). "
+            "Off by default — see StructuredOutputConfig."
         ),
     )
     multi_instance_detection: MultiInstanceDetectionConfig = Field(
