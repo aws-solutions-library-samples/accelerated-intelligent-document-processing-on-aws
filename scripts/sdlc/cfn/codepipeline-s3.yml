@@ -529,6 +529,14 @@ Resources:
                   - cognito-idp:UpdateUserPool
                   - cognito-idp:DeleteUserPool
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+              # The upgrade driver's before/after snapshot of a deployment's users
+              # and groups: read only. (The migration driver runs as the run's
+              # TFDeployRole, so its own Cognito reads are granted there.)
+              - Effect: Allow
+                Action:
+                  - cognito-idp:ListUsers
+                  - cognito-idp:ListUsersInGroup
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
               # Step Functions
               - Effect: Allow
                 Action:
