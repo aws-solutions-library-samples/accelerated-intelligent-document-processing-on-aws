@@ -327,7 +327,12 @@ def _cached_terraform() -> Path | None:
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
-    found = sorted(cache.glob("bin/terraform/*/*/terraform"))
+    # The newest cached release, by version number: a string sort puts
+    # 1.7.5 after 1.17.1.
+    found = sorted(
+        cache.glob("bin/terraform/*/*/terraform"),
+        key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
+    )
     return found[-1] if found else None
 
 
