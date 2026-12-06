@@ -2976,7 +2976,11 @@ class ConfigurationManager:
         the whole configuration, ``routing`` included, and was refused (#2365).
         A copy whose ``routing`` section is the one ``copy_of`` has stored adds
         nothing that is not already stored, as a restored revision does not, so
-        what the check finds is a warning and the copy is saved.
+        what the check finds is a warning and the copy is saved. That includes a
+        refusal of the routing section's shape (``refuse_single_outcome_shape``,
+        for a stored source that still has the single-outcome shape), not only a
+        failed save check: both are a ``ConfigurationValidationError`` from
+        ``_validate_routing``, and the identical-section comparison bounds both.
 
         ``copy_of`` is only where to look. The section is compared with the one
         stored on that profile, and a section that differs, or a profile that does

@@ -640,6 +640,15 @@ block on standard output, after any validation warnings (see
 [config-upload](./idp-cli.md#config-upload)), and the SDK returns them in
 `ConfigUploadResult.warnings`.
 
+A **Create profile** copy is also accepted with a warning when the routing rules it
+copies unchanged from the source profile do not pass the save checks (see
+[Editing the table](#editing-the-table)). The warning names the source profile and the check
+that failed:
+
+```
+The routing rules copied unchanged from 'source-profile' do not pass the save checks: ...
+```
+
 ## Testing a table
 
 **Test on a document** on the Routing Rules tab runs the table, as it is shown on
