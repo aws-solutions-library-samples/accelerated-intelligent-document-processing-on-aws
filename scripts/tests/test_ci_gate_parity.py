@@ -224,9 +224,14 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "so it is a release-validation tier (release-validation.md), not a gate."
     ),
     "terraform-scan-diff": (
-        "The second step of `make terraform-check` (in SHARED_GATES), which runs "
+        "A step of `make terraform-check` (in SHARED_GATES), which runs "
         "this same target, so both CIs run it there. Named on its own only so the "
         "scan diff can be run without re-validating every Terraform binary."
+    ),
+    "terraform-binary-tests": (
+        "A step of `make terraform-check` (in SHARED_GATES), which runs this same "
+        "target after filling the binary cache, so both CIs run it there. Named on "
+        "its own only so the binary tests can be re-run over a cache already filled."
     ),
     "terraform-replay-releases": (
         "The last step of `make terraform-check` (in SHARED_GATES), which runs this "
@@ -2314,3 +2319,29 @@ def test_the_gitlab_gate_jobs_are_interruptible(job: str) -> None:
         f"{job} is no longer interruptible, so a superseded MR pipeline's run of "
         "it goes to completion"
     )
+
+
+#: The out-of-CI entries whose reason is "a step of `make terraform-check`".
+TERRAFORM_CHECK_STEPS = sorted(
+    target
+    for target, reason in GATES_DELIBERATELY_OUT_OF_CI.items()
+    if "step of `make terraform-check`" in reason
+)
+
+
+def test_terraform_check_steps_are_registered() -> None:
+    """Non-vacuity for the parametrisation below."""
+    assert {
+        "terraform-binary-tests",
+        "terraform-scan-diff",
+        "terraform-replay-releases",
+    } <= set(TERRAFORM_CHECK_STEPS)
+
+
+@pytest.mark.parametrize("target", TERRAFORM_CHECK_STEPS)
+def test_a_terraform_check_step_is_invoked_by_terraform_check(target: str) -> None:
+    """Each of these is exempt from the both-CIs rule only because
+    `make terraform-check`, which both CIs run, runs it. Computed rather than
+    trusted: dropping the step from that recipe would take it out of both CIs
+    with every gate green, because the exemption would still read as true."""
+    assert f"$(MAKE) --no-print-directory {target}" in _recipe("terraform-check")
