@@ -242,8 +242,10 @@ _OPERATION_REQUIRED_GROUPS = {
     # RBAC object, via saveAsVersion) stays Admin-only.
     "restoreConfigProfileRevision": {"Admin", "Author"},
     "labelConfigProfileRevision": {"Admin", "Author"},
-    # Admin + Author + Viewer reads (everything except Reviewer)
-    "getConfigVersions": {"Admin", "Author", "Viewer"},
+    # The profile list, scope-filtered (handle_get_config_versions). Reviewer and
+    # Annotator are included for the profile pickers of the pages they work on; a row
+    # names a profile and its metadata, never its configuration.
+    "getConfigVersions": {"Admin", "Author", "Viewer", "Reviewer", "Annotator"},
     # Annotator included so the annotate view can populate its class dropdown, and
     # ONLY for that: the response is reduced to the class vocabulary for a caller who
     # is not otherwise entitled to the configuration. See _class_vocabulary_only.

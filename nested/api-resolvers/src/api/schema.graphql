@@ -3480,9 +3480,11 @@ type Query @aws_cognito_user_pools @aws_iam {
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
     )
 
-  # Configuration & pricing queries - Admin, Author, Viewer (not Reviewer)
+  # Configuration & pricing queries - Admin, Author, Viewer. The profile list also
+  # admits Reviewer and Annotator, filtered to the caller's scope, for the profile
+  # pickers of the review and annotation pages; it carries no configuration.
   getConfigVersions: ConfigurationVersionsResponse
-    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer", "Reviewer", "Annotator"])
   # Annotator is included so the annotate view can populate its class dropdown —
   # correcting a misclassified section is annotation work, and its write side
   # (reextractTestSetDocument) already accepts them. An Annotator with no other
