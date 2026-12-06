@@ -2736,8 +2736,7 @@
       "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
       "crossReferences": [
         "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES",
-        "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS",
-        "scripts/tests/test_page_role_operation_parity.py::SKIP_BY_PROFILE"
+        "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS"
       ]
     },
     "scripts/tests/test_page_role_operation_parity.py::OPEN_PAGE_FINDINGS": {
@@ -2753,20 +2752,6 @@
       "ratchetGap": "The navigation reading follows only href values it can evaluate as constants, so a link built at run time (a row's href, an Inbox message's link) is not seen: a page reached only that way satisfies the not-linked premise. What a member shields is pinned only as a page and group, not as a list of operations, which leaves both directions open: a new refused call on a recorded page is absorbed rather than reported, and the refusal a member's text and tracking issue name can be fixed while another refused call keeps the member alive, so its text and issue outlive what they describe.",
       "crossReferences": [
         "scripts/tests/test_page_role_operation_parity.py::ACCEPTED_MISMATCHES",
-        "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS"
-      ]
-    },
-    "scripts/tests/test_page_role_operation_parity.py::SKIP_BY_PROFILE": {
-      "kind": "fixture",
-      "memberKind": "the measured site of one open finding: component, operation, group, page and the tail of its call chain",
-      "turnsOff": "nothing. It names the Skip All Reviews by profile case and requires the derivation to measure it through the dialog that sends it; it makes the gate stricter, never looser.",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "reason": "Discovered by name: SKIP is in the discovery vocabulary, and here it is the name of the feature, Skip All Reviews by profile. Registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. Why JUDGEMENT: the chain is what the live derivation measured when the gate was written; test_the_skip_by_profile_case_is_measured_through_its_dialog fails if it stops being measured that way, and the constant goes with its OPEN_FINDINGS member when the bug is fixed.",
-      "ratchet": "staleness",
-      "ratchetEvidence": "scripts/tests/test_page_role_operation_parity.py",
-      "crossReferences": [
         "scripts/tests/test_page_role_operation_parity.py::OPEN_FINDINGS"
       ]
     },
