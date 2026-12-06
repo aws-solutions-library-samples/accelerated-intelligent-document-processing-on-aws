@@ -157,9 +157,13 @@ that prefix's mapping at the initiating profile rather than relying on activatio
 Such a request, from the SDK, `idp-cli reprocess` without `--config-profile`, or the
 MCP `reprocess` tool, runs each document under the profile it was last processed
 under, for every caller. So activating the initiating profile does not pull earlier
-documents onto it, and a document that was not redacted is not redacted, or in
-**Redact copy and stop** mode deleted, by such a reprocess. A document with no
-recorded profile is assigned one the way a new upload is.
+documents onto it: a document that ran under **another** profile is not redacted, or
+in **Redact copy and stop** mode deleted, by such a reprocess. A document already on
+the initiating profile keeps it and runs the hook again, even if the hook did not
+redact it the first time (an unsupported [format](#formats), or a hook added in a
+later revision), because the reprocess runs the profile's published revision, not the
+one the document ran under. A document with no recorded profile is assigned one the
+way a new upload is.
 
 ⚠️ **The Reprocess dialog always names a profile.** It preselects the first selected
 document's profile, or the active profile when that one is not listed, and applies

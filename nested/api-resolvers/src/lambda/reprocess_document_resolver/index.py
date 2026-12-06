@@ -67,18 +67,23 @@ def _review_service():
 #     a scoped caller.
 #   * **Forward** — the profile the documents will be re-run *under*. An explicit
 #     `version` argument is matched against the scope, as sync_bda_idp_resolver and
-#     configuration_resolver do. When it is omitted, a scoped caller's reprocess is
-#     **pinned** to the document's own (already-verified) profile, because an
-#     unpinned document reaches queue_processor with no `config_version` and is
-#     resolved to the *globally active* profile — a value nothing scope-checks, which
-#     would move the caller's own document out of their scope and stamp the tracking
-#     row accordingly. See `ReprocessService._version_for_document`.
+#     configuration_resolver do. When it is omitted, every caller's reprocess is
+#     **pinned** to the document's own profile (for a scoped caller, the one the
+#     backward check has verified), because an unpinned document reaches
+#     queue_processor with no `config_version` and is resolved to the *globally
+#     active* profile — a value nothing scope-checks, which would move a scoped
+#     caller's own document out of their scope, and which could move anyone's
+#     document onto a profile whose preprocessing hook it never ran under (a
+#     PII-initiating profile in "Redact copy and stop" mode deletes the original).
+#     A document with no recorded profile is not pinned. See
+#     `ReprocessService._version_for_document`.
 #
 # Both directions fail closed. A document whose `ConfigVersion` cannot be read — no
 # tracking row, an unstamped row, or a failed GetItem — is refused, because a document
 # with no profile name cannot be proven in scope. That is the same rule the list
 # resolvers apply, so a scoped caller cannot see such a document to reprocess it.
-# Admins and unscoped callers are unaffected in either direction.
+# Admins and unscoped callers pass both scope checks; the forward pin applies to them
+# too, for the preprocessing-hook reason above, not as a scope control.
 #
 # This resolver authorises the caller and hands the scope it resolved to
 # `idp_common.run_plan.reprocess.ReprocessService`, which does the reprocess and

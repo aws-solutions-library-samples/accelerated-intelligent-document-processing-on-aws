@@ -3166,12 +3166,14 @@ Resources:
           USERS_TABLE_NAME: !Ref UsersTableName
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
-          # The config prefix mappings, so a reprocess with no explicit profile
-          # re-resolves them — which is how an operator re-runs a backlog under a
-          # new profile. This resolver had no ConfigurationTable grant at all
-          # before; see `ReprocessService._version_for_document` in
+          # The config prefix and attribute mappings, read for two cases: a
+          # reprocess that names a profile, which a governing mapping adjudicates
+          # by its conflict mode, and a document with no recorded profile, which
+          # is assigned one the way an upload is. A reprocess that names no
+          # profile keeps a document's recorded profile and reads no mapping.
+          # See `ReprocessService._version_for_document` in
           # `idp_common.run_plan.reprocess` for why the mapping is consulted only
-          # AFTER a scoped caller's pin.
+          # AFTER every caller's pin to the document's own profile.
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           # Which steps a run can start at depends on the processing mode at the
           # revision the document is pinned to, and on the mode and hooks of the

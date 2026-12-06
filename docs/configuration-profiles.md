@@ -897,8 +897,11 @@ applied, and `PrefixMappingLookupFailed` is published. Each such document (other
 the Test Studio and PII-anonymizer documents mappings never apply to) also carries
 a **warning processing issue** (`config_prefix_mapping_lookup_failed`), shown beside its
 configuration in the Document Details panel and counted in the document list's issue
-badge, so the documents affected by the window can be found and reprocessed once the
-mappings are readable. The issue records the error's type, never its message, because
+badge, so the documents affected by the window can be found once the mappings are
+readable. Each one has a recorded profile, which a reprocess that names no profile
+keeps, so to apply the mapping it missed, reprocess it **naming the mapping's
+profile** (in the Reprocess dialog, or with `--config-profile`), which the mapping
+reads as agreement rather than a conflict. The issue records the error's type, never its message, because
 an AWS error message can carry a role ARN.
 
 ### Change history
