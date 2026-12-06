@@ -518,6 +518,9 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             {
                 "feature": "pii-anonymizer",
                 "hookFunctionArn": _HOOK_FUNCTION_ARN or None,
+                # The Config Pairing wizard offers detection models for this
+                # Region: a us. inference profile cannot be invoked from an EU one.
+                "region": os.environ.get("AWS_REGION") or None,
             },
         )
 

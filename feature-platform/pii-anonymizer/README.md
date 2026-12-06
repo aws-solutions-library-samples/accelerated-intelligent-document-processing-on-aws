@@ -102,6 +102,11 @@ docs runs ~2× the whole pipeline. Claude Haiku is the default detection model
 A hook configuration that names no `model_id` uses Claude Haiku 4.5 through the
 stack's own region family: `eu.anthropic.claude-haiku-4-5-20251001-v1:0` in an EU
 region, the `us.` profile elsewhere, as the deploy-time model mapping does.
+The bundled preset (`config-preset/pii-preprocessing.yaml`) ships `us.` ids; the
+ui-deployer translates its `model_id` the same way when it applies the preset to a
+stack, and the Config Pairing wizard offers its models translated for the Region
+the feature API reports (`_REGIONAL_MODEL_IDS` in `ui-deployer/handler.py`, with a
+copy in `feature-ui/src/ConfigPairingView.tsx`).
 
 ## Formats (v1)
 

@@ -112,7 +112,10 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
 2. Choose a mode, a PII-detection model (Claude Haiku is the default — dense
    forms like W2s need a large output budget; Nova Lite is cheaper but can
    truncate and fail closed), a redaction style, and whether to store the PII
-   mapping (see below).
+   mapping (see below). The models are offered through the inference profile of
+   the stack's Region: `eu.` in an EU Region, `ca.` for Nova Lite in Canada, and
+   `us.` elsewhere. The `pii-anonymizer` preset the feature installs is translated
+   the same way when it is applied.
 3. Click **Create config pair**. The wizard creates two **non-active** profiles:
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
@@ -154,15 +157,30 @@ A route that chooses the initiating profile runs the redaction hook, subject to 
 [supported formats](#formats). So to redact everything that lands under a prefix, point
 that prefix's mapping at the initiating profile rather than relying on activation.
 
-⚠️ **A reprocess can move a document onto the initiating profile.** A reprocess
-from the beginning that names no profile resolves the profile again: a caller
-restricted to a set of profiles keeps the document's own profile, but for anyone else
-a matching prefix mapping applies, and otherwise the active profile. So a document
-that ran under another profile, and was not redacted, is redacted when it is
-reprocessed that way while the initiating profile is active. In **Redact copy and
-stop** mode its original is then deleted. Name the profile in the Reprocess dialog to
-keep a document where it is. A reprocess from a later step does not run
-preprocessing, so it neither redacts a document nor deletes one. A document's **Config source** shows which route chose its
+**A reprocess request that names no profile keeps a document on its own profile.**
+Such a request, from the SDK, `idp-cli reprocess` without `--config-profile`, or the
+MCP `reprocess` tool, runs each document under the profile it was last processed
+under, for every caller. So activating the initiating profile does not pull earlier
+documents onto it: a document that ran under **another** profile is not redacted, or
+in **Redact copy and stop** mode deleted, by such a reprocess. A document already on
+the initiating profile keeps it and runs the hook again, even if the hook did not
+redact it the first time (an unsupported [format](#formats), or a hook added in a
+later revision), because the reprocess runs the profile's published revision, not the
+one the document ran under. A document with no recorded profile is assigned one the
+way a new upload is.
+
+⚠️ **The Reprocess dialog always names a profile.** It preselects the first selected
+document's profile, or the active profile when that one is not listed, or else the
+first profile you may use, and applies the choice to **every** selected document. A
+reprocess that names the initiating profile runs the hook, with the same effect as an
+upload naming it. A named profile is also subject to any
+[prefix mapping](../configuration-profiles.md#reprocessing) that governs the
+document's key: under **Mapping wins**, a mapping that points at the initiating
+profile moves the document onto it whatever the dialog shows. So when the initiating
+profile is in Redact copy and stop mode, check the profile in the dialog and the
+mappings for the documents' prefixes before you confirm, and do not reprocess
+documents from several profiles in one selection. A reprocess from a later step does not run preprocessing, so it neither
+redacts a document nor deletes one. A document's **Config source** shows which route chose its
 profile.
 
 ## RBAC — how access works
