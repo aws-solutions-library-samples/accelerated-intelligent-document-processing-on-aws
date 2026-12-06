@@ -2546,3 +2546,56 @@ class TestAKeptProfileReadsNoMapping:
         harness.service.reprocess([KEY], version="other")
 
         assert reads == [1]
+
+
+class TestAKeptProfileThatNoLongerExists:
+    """A document kept on a deleted profile would fail in the queue processor, and
+    moving it elsewhere is what the pin prevents, so that document is refused."""
+
+    def test_the_document_is_refused_and_the_others_run(self, harness, monkeypatch):
+        harness.manager = _Manager()
+        monkeypatch.setattr(
+            reprocess_module,
+            "_profile_head_exists",
+            lambda _manager, profile: profile != "deleted",
+        )
+        harness.documents.add(_document("gone.pdf", profile="deleted"))
+        harness.documents.add(_document("kept.pdf", profile="tenant-a"))
+
+        outcomes = harness.service.reprocess(["gone.pdf", "kept.pdf"])
+
+        by_key = {o.object_key: o for o in outcomes}
+        assert by_key["gone.pdf"].status == REFUSED
+        assert by_key["gone.pdf"].reason == reprocess_module.PROFILE_NOT_FOUND
+        assert "'deleted'" in by_key["gone.pdf"].message
+        assert "Name a profile" in by_key["gone.pdf"].message
+        assert by_key["kept.pdf"].status == QUEUED
+        assert harness.created() == [("kept.pdf", "tenant-a", "document-pin")]
+
+    def test_a_named_profile_is_not_checked_here(self, harness, monkeypatch):
+        """Naming one is the way out, so a deleted own profile does not block it."""
+        harness.manager = _Manager()
+        monkeypatch.setattr(
+            reprocess_module,
+            "_profile_head_exists",
+            lambda _manager, profile: profile != "deleted",
+        )
+        harness.documents.add(_document(profile="deleted"))
+
+        (outcome,) = harness.service.reprocess([KEY], version="tenant-a")
+
+        assert outcome.status == QUEUED
+
+    def test_a_check_that_fails_keeps_the_pin(self, harness, monkeypatch):
+        harness.manager = _Manager()
+
+        def boom(_manager, _profile):
+            raise RuntimeError("throttled")
+
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", boom)
+        harness.documents.add(_document(profile="tenant-a"))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]

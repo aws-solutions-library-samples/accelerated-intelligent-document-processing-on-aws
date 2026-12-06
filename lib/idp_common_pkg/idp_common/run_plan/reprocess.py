@@ -75,6 +75,14 @@ from .steps import BEGINNING, steps_for_mode
 
 logger = logging.getLogger(__name__)
 
+#: The reason a document is refused when the profile it would be kept on is gone.
+PROFILE_NOT_FOUND = "PROFILE_NOT_FOUND"
+
+
+class _ProfileGone(Exception):
+    """The profile a reprocess would keep a document on no longer exists."""
+
+
 __all__ = [
     "FAILED",
     "ORIGIN_KINDS",
@@ -400,22 +408,39 @@ class ReprocessService:
         # here is for the request, and a part-applied routing policy is harder to
         # reason about than a refused request.
         pins: Dict[str, _Pins] = {}
+        gone: Dict[str, str] = {}
         for object_key, answer in checked:
             if isinstance(answer, Eligibility) and answer.ok:
-                pins[object_key] = self._pins_for(
-                    call,
-                    object_key,
-                    answer,
-                    requested_version,
-                    requested_revision,
-                    allowed_versions,
-                    chooses,
-                )
+                try:
+                    pins[object_key] = self._pins_for(
+                        call,
+                        object_key,
+                        answer,
+                        requested_version,
+                        requested_revision,
+                        allowed_versions,
+                        chooses,
+                    )
+                except _ProfileGone as refusal:
+                    # This document's own profile is gone; the others still run.
+                    gone[object_key] = str(refusal)
 
         outcomes: List[ReprocessOutcome] = []
         for object_key, answer in checked:
             if isinstance(answer, ReprocessOutcome):
                 outcomes.append(answer)
+                continue
+            if object_key in gone:
+                logger.warning("Not reprocessing %s: %s", object_key, gone[object_key])
+                outcomes.append(
+                    ReprocessOutcome(
+                        object_key=object_key,
+                        status=REFUSED,
+                        start_step=answer.start,
+                        reason=PROFILE_NOT_FOUND,
+                        message=gone[object_key],
+                    )
+                )
                 continue
             if not answer.ok:
                 logger.warning(
@@ -586,6 +611,7 @@ class ReprocessService:
             if pinned and not requested_version:
                 # Kept, so no mapping can apply: they are not read, and a mapping
                 # table that cannot be read is no reason to report a failure.
+                self._refuse_a_deleted_profile(call, object_key, pinned)
                 return _Pins(pinned, requested_revision, SOURCE_DOCUMENT_PIN, None)
             return _Pins(
                 *self._version_for_document(
@@ -621,6 +647,38 @@ class ReprocessService:
             getattr(document, "config_source", None),
             getattr(document, "config_mapping_prefix", None),
         )
+
+    def _refuse_a_deleted_profile(
+        self, call: _Call, object_key: str, profile: str
+    ) -> None:
+        """Refuse to keep a document on a profile that no longer exists.
+
+        The run would otherwise fail in the queue processor, which cannot load it.
+        Moving the document to another profile instead is what the pin exists to
+        prevent, so the document is refused and the message says how to choose one.
+        A check that cannot be made (no configuration table, a failed read) keeps
+        the pin, as every other configuration read here fails open.
+        """
+        exists = _memo_exists(call.manager, call.seams)
+        if exists is None:
+            return
+        try:
+            present = exists(profile)
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "Could not check that Configuration Profile %r exists (%s); "
+                "keeping %s on it",
+                profile,
+                type(error).__name__,
+                object_key,
+            )
+            return
+        if not present:
+            raise _ProfileGone(
+                f"Cannot reprocess {object_key!r} under its Configuration Profile "
+                f"{profile!r}, which no longer exists. Name a profile to "
+                f"reprocess it under another one."
+            )
 
     def _prefix_mappings(self, manager: Any) -> List[Any]:
         """The deployment's config prefix mappings, or ``[]`` if unavailable.

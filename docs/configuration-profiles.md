@@ -879,8 +879,10 @@ prefix and the missing profile, and it is not processed under the profile its up
 named or under the active profile. The routing policy for that prefix is known and
 says the documents belong to a profile that cannot run, so processing them under any
 other profile is exactly the re-routing a mapping exists to prevent. The same holds
-on reprocess, which refuses the request, and in the **Test a key** dry run, which
-reports the refusal.
+on a reprocess that reads the mappings (one that names a profile, or one of a
+document with no recorded profile), which refuses the request, and in the **Test a
+key** dry run, which reports the refusal. A reprocess that keeps a document's
+recorded profile reads no mapping, so no mapping refuses it.
 
 It cannot normally happen: creating a mapping refuses a profile that does not exist,
 and deleting a profile is refused while any mapping names it. Reaching it means the
@@ -950,8 +952,10 @@ last processed under, so it does not re-resolve prefix or attribute mappings or 
 up a newly active profile. To re-run a backlog under a new profile, name that profile:
 in the Reprocess dialog, which always names one, or with `--config-profile`. A
 document with no recorded profile is assigned one the way a new upload is, mappings
-included. The MCP `reprocess` tool takes no profile, so it cannot move a document to
-another profile.
+included. A document whose recorded profile has since been deleted is refused, with a
+result naming the profile (`PROFILE_NOT_FOUND`), while the other documents in the
+request still run; name a profile to reprocess it. The MCP `reprocess` tool takes no
+profile, so it cannot move a document to another profile.
 
 ⚠️ **A reprocess is not a way around a mapping.** A profile chosen explicitly in the
 Reprocess dialog is adjudicated by the same conflict mode that governs a profile named
@@ -976,15 +980,17 @@ onto a different profile reads a configuration nobody asked for.
 ### Monitoring
 
 Five CloudWatch metrics in the stack's namespace. They do **not** all come from one
-place: three have more than one emitter, so an alarm on them can fire for a datum the
-queue sender never published. [Monitoring](monitoring.md) has the per-metric list; the
-short form is the queue sender at ingest, the reprocess resolver on a re-run, and the
+place: every one has more than one emitter, so an alarm on them can fire for a datum
+the queue sender never published. [Monitoring](monitoring.md) has the per-metric list;
+the short form is the queue sender at ingest, the reprocess resolver on a re-run that
+names a profile or is of a document with no recorded profile (one that keeps the
+document's own profile reads no mapping), and, for `PrefixMappingLookupFailed`, the
 upload resolver when it mints a presigned POST.
 
 | Metric | Meaning |
 |---|---|
 | `PrefixMappingApplied` | A mapping **matched** this key. Read it as "a mapping was consulted", not "the mapping decided": it is also published when the conflict mode handed the decision to the upload's own metadata |
-| `PrefixMappingConflict` | A mapping and upload metadata disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
+| `PrefixMappingConflict` | A mapping and upload metadata, or the profile a re-run names, disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document |
 | `PrefixMappingLookupFailed` | The mapping set could not be read, so documents fell back to previous behaviour. Each such document carries a warning processing issue |
 | `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused. It is not also counted as `PrefixMappingRejected`. A missing **revision** is not detected — see below |
