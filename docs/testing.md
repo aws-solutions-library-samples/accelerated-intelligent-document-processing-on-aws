@@ -364,10 +364,8 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
 
 The gate proves that the generated HCL parses, that its references resolve, and that
 every resource and attribute type-checks against the pinned provider schemas, on the
-oldest and newest releases the module claims to support. It never plans the
-generated module against an account and deploys nothing (its binary tests run
-`terraform plan` offline, over fixtures that hold no AWS resources), so a value AWS
-would reject at apply time, an IAM policy grammar
+oldest and newest releases the module claims to support. Nothing it runs reaches
+AWS: the generated module is never planned or applied, and its binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS, so a value AWS would reject at apply time, an IAM policy grammar
 error, or an ordering problem between resources is outside what it can see. The
 release replay shows that the current translator still translates the templates of
 older releases; it does not show that a deployment of one of them upgrades to the

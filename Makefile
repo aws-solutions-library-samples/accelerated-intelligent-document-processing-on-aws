@@ -801,10 +801,11 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # Terraform offline gate: translate template.yaml with terraform/translator, then
 # `init -backend=false` and `validate` the generated module under each binary in
 # TERRAFORM_CHECK_BINARIES. It proves the generated HCL loads and type-checks
-# against the provider schemas. It never plans the generated module against an
-# account and applies nothing, so AWS-side rejections are out of its reach; the
-# one step that plans, terraform-binary-tests, plans offline fixtures that hold
-# no AWS resources. See scripts/terraform_check.py.
+# against the provider schemas. Nothing it runs reaches AWS, so AWS-side
+# rejections are out of its reach: the generated module is never planned or
+# applied, and the one step that plans and applies, terraform-binary-tests, does
+# so offline on fixtures with local state holding only terraform_data resources
+# and the module's own variables and rules. See scripts/terraform_check.py.
 #
 # Pinned for the reason CFN_LINT_VERSION is. The floor is the oldest release the
 # generated versions.tf admits (`required_version = ">= 1.7.0"`), the other is the

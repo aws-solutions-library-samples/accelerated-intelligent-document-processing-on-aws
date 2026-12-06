@@ -596,9 +596,11 @@ translates `template.yaml` with `terraform/translator` offline, then runs
 and OpenTofu release pinned in the `Makefile` (`TERRAFORM_*_VERSION`,
 `OPENTOFU_*_VERSION`, mirrored in both CI configs and asserted by
 `test_ci_gate_parity.py`). Errors fail it and warnings do not. It proves the
-generated HCL loads and checks against the provider schemas. It never plans the
-generated module against an account and deploys nothing; its binary tests run
-`terraform plan` offline, over fixtures that hold no AWS resources. It needs network access: binaries are installed only when their archive
+generated HCL loads and checks against the provider schemas, and nothing it runs
+reaches AWS: the generated module is never planned or applied, and its binary tests
+run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with
+local state holding only `terraform_data` resources and the module's own variables
+and rules. It needs network access: binaries are installed only when their archive
 matches both the published `SHA256SUMS` and the hash committed in
 `scripts/terraform_binaries.lock.json`, which also pins the provider versions.
 
