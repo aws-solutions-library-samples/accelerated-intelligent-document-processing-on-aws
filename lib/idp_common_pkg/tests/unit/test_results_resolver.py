@@ -1127,6 +1127,49 @@ def test_the_key_query_stops_paging_at_the_deadline():
 
 
 @pytest.mark.unit
+def test_the_key_query_leaves_the_hydrate_its_reserve():
+    """Paging stops ``_HYDRATE_RESERVE_SECONDS`` before the deadline, so the
+    rows of the keys found can still be read."""
+    page = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    fake_client = Mock()
+    fake_client.query.return_value = page
+    reserve = index._HYDRATE_RESERVE_SECONDS
+    with (
+        patch.object(index, "ddb_bounded", fake_client),
+        patch.object(index.time, "monotonic", lambda: 100.0 - reserve),
+    ):
+        keys = index._query_test_run_keys("T", "a", "b", 10, deadline=100.0)
+    assert len(keys) == 1
+    assert fake_client.query.call_count == 1
+
+
+@pytest.mark.unit
+def test_a_key_query_that_spent_the_budget_still_lists_its_runs():
+    """A key query that returns after the deadline must not leave the hydrate a
+    zero timeout: the runs it found are listed, not an empty list."""
+    import time as _time
+
+    keys = [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]
+
+    def batch_get_item(**_kwargs):
+        # Not instant, so a zero timeout would leave it out.
+        _time.sleep(0.2)
+        return {
+            "Responses": {"T": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]},
+            "UnprocessedKeys": {},
+        }
+
+    fake_client = Mock()
+    fake_client.batch_get_item = batch_get_item
+    with patch.object(index, "ddb_bounded", fake_client):
+        rows = index._hydrate_test_runs(keys, "T", deadline=0)
+    assert [row["PK"] for row in rows] == ["testrun#a"]
+
+
+@pytest.mark.unit
 def test_get_test_runs_spends_one_budget_across_its_steps():
     """The hydrate gets what the key query left of the budget, not a fresh
     allowance of its own, so a slow key query cannot push the list past the
@@ -1154,7 +1197,9 @@ def test_get_test_runs_spends_one_budget_across_its_steps():
     budget = index._GET_TEST_RUNS_BUDGET_SECONDS
     assert seen["keys_deadline"] == 1000.0 + budget
     assert seen["hydrate_remaining"] == pytest.approx(budget - 9.0)
-    assert budget < 20, "the budget must sit under the dispatcher's 20 s"
+    assert budget + index._HYDRATE_FLOOR_SECONDS < 20, (
+        "the budget and the hydrate's floor must sit under the dispatcher's 20 s"
+    )
 
 
 # Lambda's limit on a synchronous response, which both hops of getTestRuns are:

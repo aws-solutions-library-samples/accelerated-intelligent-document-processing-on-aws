@@ -1589,6 +1589,14 @@ _HYDRATE_WORKERS = 8
 # list is returned with what was read, and logged. A DynamoDB call already in
 # flight is not interrupted, so a slow one can overrun by its own read timeout.
 _GET_TEST_RUNS_BUDGET_SECONDS = 15.0
+# The part of that budget the key query leaves for reading the rows: it stops
+# paging this long before the deadline, so the keys it found can still be
+# hydrated. And however late the key query returns, the hydrate waits at least
+# ``_HYDRATE_FLOOR_SECONDS``, so a slow key query lists the runs it found rather
+# than none (#2364's symptom). The floor is what may overrun the budget, and the
+# budget leaves room under the dispatcher's 20 s for it.
+_HYDRATE_RESERVE_SECONDS = 5.0
+_HYDRATE_FLOOR_SECONDS = 2.0
 
 # Why ``getTestRuns`` can still scan. ``TypeDateIndex`` lists a run once its row
 # carries ``ItemType`` and ``InitialEventTime``. The test runner has written both
@@ -1609,9 +1617,6 @@ _INDEX_UNAVAILABLE_PHRASES = (
     "backfilling global secondary index",
     "does not have the specified index",
 )
-# The fallback scan reads the whole table, so it stops at the deadline and lists
-# what it found rather than outlive the dispatcher's 20 s and keep reading after
-# the caller has gone.
 
 
 def _index_unavailable(error):
@@ -1635,8 +1640,9 @@ def _query_test_run_keys(table_name, start_iso, end_iso, max_items, deadline=Non
 
     Keys only, typed as BatchGetItem takes them, from the ``TypeDateIndex``
     partition of test runs, following ``LastEvaluatedKey`` until the range is
-    exhausted, ``max_items`` are found, or ``deadline`` passes (the keys found by
-    then are returned, newest first, so the list is the newest part of the range).
+    exhausted, ``max_items`` are found, or it is ``_HYDRATE_RESERVE_SECONDS``
+    before ``deadline`` (the keys found by then are returned, newest first, so the
+    list is the newest part of the range, and the rest of the budget reads them).
     """
     if deadline is None:
         deadline = _deadline()
@@ -1664,7 +1670,10 @@ def _query_test_run_keys(table_name, start_iso, end_iso, max_items, deadline=Non
         )
         if "LastEvaluatedKey" not in response:
             break
-        if len(keys) < max_items and time.monotonic() >= deadline:
+        if (
+            len(keys) < max_items
+            and time.monotonic() >= deadline - _HYDRATE_RESERVE_SECONDS
+        ):
             logger.warning(
                 f"Listing test run keys stopped at the "
                 f"{_GET_TEST_RUNS_BUDGET_SECONDS}s budget with {len(keys)} found; "
@@ -1701,7 +1710,8 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
     Deliberately not ``with ThreadPoolExecutor(...)``: its ``__exit__`` waits for
     running futures, which would let one hung chunk hold the response past the
     dispatcher's 20 s. See ``compare_test_runs`` for the same pattern. A chunk
-    still running at ``deadline`` is left out of the list, and logged.
+    still running at ``deadline`` (or after ``_HYDRATE_FLOOR_SECONDS``, if the
+    key query returned later than that) is left out of the list, and logged.
     """
     if deadline is None:
         deadline = _deadline()
@@ -1718,7 +1728,7 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
         ]
         _, not_done = futures_wait(
             futures,
-            timeout=max(0.0, deadline - time.monotonic()),
+            timeout=max(_HYDRATE_FLOOR_SECONDS, deadline - time.monotonic()),
             return_when=ALL_COMPLETED,
         )
         for future in futures:
@@ -1744,6 +1754,9 @@ def _hydrate_test_runs(keys, table_name, deadline=None):
     return rows
 
 
+# The fallback scan reads the whole table, so it stops at the deadline and lists
+# what it found rather than outlive the dispatcher's 20 s and keep reading after
+# the caller has gone.
 def _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline=None):
     """The newest ``max_items`` runs created in the range, from a full-table scan.
 

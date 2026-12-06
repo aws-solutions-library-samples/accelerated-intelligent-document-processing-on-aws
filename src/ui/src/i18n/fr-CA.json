@@ -15400,7 +15400,7 @@
     "sourceHash": "dda2f594e6edc09a"
   },
   "testStudio.resultsList.filterConstraint": {
-    "message": "Dans le texte, * correspond à n’importe quelle suite de caractères et? à un seul caractère, par exemple ID d’exécution de test = invoices-2026*.",
+    "message": "Dans le texte, le caractère « * » correspond à n’importe quelle suite de caractères et le caractère « ? » à un seul caractère, par exemple ID d’exécution de test = invoices-2026*.",
     "sourceHash": "1924ee23a46ab8b5"
   },
   "testStudio.resultsList.filterPlaceholder": {
