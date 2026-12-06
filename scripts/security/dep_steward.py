@@ -616,18 +616,21 @@ def moved_copies(
     A copy at a key that existed before has moved when its version changed,
     even to a version another copy already had. A key new to the lockfile has
     moved only when its version is one no copy of that name had before (one
-    that did is the same release placed elsewhere); what it replaced is then
-    the highest earlier version of that name, if any. A copy of a planned
+    that did is the same release placed elsewhere). What a new key replaced is
+    the one earlier copy of that name whose key the relock removed; when none
+    or several were removed it cannot be told, so it is None and the move
+    needs a person (an earlier copy still in place was not replaced). A copy of a planned
     package may land only on the ``to`` of a bump on its own line (one lockfile
     can carry a bump per line of a package); a copy that drops out is not a move.
     """
     old_pkgs = before.get("packages") or {}
+    after_pkgs = after.get("packages") or {}
     old = lock_snapshot(before)
     landing: Dict[str, List[str]] = {}
     for it in planned:
         landing.setdefault(it["package"], []).append(it.get("to", ""))
     moved: List[Tuple[str, str, Optional[str]]] = []
-    for key, entry in sorted((after.get("packages") or {}).items()):
+    for key, entry in sorted(after_pkgs.items()):
         if not key:
             continue
         name, version = _name(key), entry.get("version", "")
@@ -638,20 +641,13 @@ def moved_copies(
             if was != version:
                 moved.append((key, version, was))
         elif version not in old.get(name, set()):
-            earlier = sorted(
-                (v, x) for x in old.get(name, set()) if (v := parse_version(x))
-            )
-            moved.append((key, version, earlier[-1][1] if earlier else None))
+            left = {
+                (e or {}).get("version")
+                for k, e in old_pkgs.items()
+                if k and _name(k) == name and k not in after_pkgs
+            }
+            moved.append((key, version, left.pop() if len(left) == 1 else None))
     return moved
-
-
-def unplanned_moves(
-    before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
-) -> List[str]:
-    """``package@version`` for each copy ``moved_copies`` reports, deduplicated."""
-    return sorted(
-        {f"{_name(k)}@{v}" for k, v, _was in moved_copies(before, after, planned)}
-    )
 
 
 def _resolve(packages: Dict[str, Any], parent: str, name: str) -> Optional[str]:

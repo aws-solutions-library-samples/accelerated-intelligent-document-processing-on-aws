@@ -319,10 +319,10 @@ class TestApplying:
         before = {"packages": {"node_modules/cross-spawn": {"version": "7.0.6"}}}
         after = {"packages": {"node_modules/cross-spawn": {"version": "7.1.0"}}}
         planned = [{**self.ITEM, "floor": "7.1.0"}]
-        assert dep_steward.unplanned_moves(before, after, planned) == []
+        assert dep_steward.moved_copies(before, after, planned) == []
         after["packages"]["node_modules/cross-spawn"]["version"] = "7.1.3"
-        assert dep_steward.unplanned_moves(before, after, planned) == [
-            "cross-spawn@7.1.3"
+        assert dep_steward.moved_copies(before, after, planned) == [
+            ("node_modules/cross-spawn", "7.1.3", "7.0.6")
         ]
 
     def test_a_relock_that_lands_above_the_planned_version_is_not_kept(self, tmp_path):
@@ -345,7 +345,7 @@ class TestApplying:
             }
         }
         after = {"packages": {"node_modules/cross-spawn": {"version": "7.1.0"}}}
-        assert dep_steward.unplanned_moves(before, after, [dict(self.ITEM)]) == []
+        assert dep_steward.moved_copies(before, after, [dict(self.ITEM)]) == []
 
     def test_a_demoted_override_is_applied_by_the_review_pass(self, tmp_path):
         lock = _tree(tmp_path, "cross-spawn", "7.0.6")
@@ -489,6 +489,7 @@ class TestDependencyMoves:
                 "2.0.3",
                 "1.3.0",
                 "5.12.1",
+                "2.5.1",
             ]
             return _meta(**{v: when for v in versions})
 
@@ -591,8 +592,44 @@ class TestDependencyMoves:
         }
         after = json.loads(json.dumps(before))
         after["packages"]["node_modules/fast-xml-builder"]["version"] = "2.0.0"
-        assert dep_steward.unplanned_moves(before, after, [dict(self.ITEM)]) == [
-            "fast-xml-builder@2.0.0"
+        assert dep_steward.moved_copies(before, after, [dict(self.ITEM)]) == [
+            ("node_modules/fast-xml-builder", "2.0.0", "1.3.1")
+        ]
+
+    def test_a_new_nested_copy_beside_an_unmoved_one_goes_to_review(self, tmp_path):
+        """A copy new to the lockfile replaced nothing when every earlier copy of
+        that name is still in place, so an unmoved copy on the same line does
+        not make it a same-line move."""
+        lock = self._tree(tmp_path)
+        data = json.loads(lock.read_text())
+        data["packages"]["node_modules/strnum"]["version"] = "2.0.0"
+        lock.write_text(json.dumps(data))
+        extra = {
+            "node_modules/fast-xml-parser/node_modules/strnum": {"version": "2.5.1"}
+        }
+        items = [dict(self.ITEM)]
+        dep_steward.apply_items(
+            items,
+            "auto",
+            root=tmp_path,
+            lock=self._relock(extra=extra),
+            fetch=self._fetch(),
+            now=NOW,
+        )
+        assert items[0]["class"] == "review"
+        assert "strnum@2.5.1" in items[0]["reason"]
+
+    def test_a_copy_relocated_to_a_new_key_is_judged_against_the_one_it_left(self):
+        """Exactly one earlier copy gone: that is the copy the new key replaced."""
+        before = _fxp_before()
+        after = json.loads(json.dumps(before))
+        del after["packages"]["node_modules/xml-naming"]
+        after["packages"]["node_modules/fast-xml-parser/node_modules/xml-naming"] = {
+            "version": "0.3.1"
+        }
+        key = "node_modules/fast-xml-parser/node_modules/xml-naming"
+        assert dep_steward.moved_copies(before, after, [dict(self.ITEM)]) == [
+            (key, "0.3.1", "0.3.0")
         ]
 
     def test_a_copy_outside_the_bumps_tree_goes_to_review(self, tmp_path):
