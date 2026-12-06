@@ -473,7 +473,7 @@ To translate your own text:
 
 - Ship the translations inside `ui-bundle.js`: the template's ui-deployer
   copies only that file, and `idp-feature-cli build` rejects a bundle over
-  500 KiB.
+  1 MiB (1,048,576 bytes).
 - Treat a tag you have no translation for as English; the host can add
   languages.
 - Default to `en` when `locale` is absent: hosts older than this field do not
