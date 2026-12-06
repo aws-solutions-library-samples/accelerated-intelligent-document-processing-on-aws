@@ -20,6 +20,7 @@ from idp_common.config.models import IDPConfig
 from idp_common.metrics import emit_document_cost_metrics
 from idp_common.models import Document
 from idp_common.reporting.pricing import (
+    PricingMap,
     build_pricing_map,
     iter_metering_rows,
     unit_cost,
@@ -1142,7 +1143,7 @@ class SaveReportingData:
             "body": "Successfully saved evaluation results to reporting bucket",
         }
 
-    def _get_pricing_from_config(self) -> Dict[str, Dict[str, float]]:
+    def _get_pricing_from_config(self) -> PricingMap:
         """
         Get pricing information from the configuration dictionary.
 
@@ -1151,7 +1152,8 @@ class SaveReportingData:
         once.
 
         Returns:
-            Dictionary mapping service/unit combinations to prices
+            Dictionary mapping service/unit combinations to prices; a price
+            that could not be read is ``None`` (unpriced).
         """
         if self._pricing_cache is not None:
             return self._pricing_cache

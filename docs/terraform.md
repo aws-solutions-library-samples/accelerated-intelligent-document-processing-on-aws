@@ -1119,9 +1119,11 @@ Three things in the module do what CloudFormation does implicitly on an update:
 
 - **`moved` blocks.** When a release renames a resource or moves it between nested
   stacks, its Terraform address changes, and without help Terraform would destroy
-  the old resource and create a new one. Each release's module carries a `moved.tf`
-  with a block for every address that changed since the previous release, and for
-  every earlier release, so an upgrade that skips releases is covered too.
+  the old resource and create a new one. Each release's module carries `moved`
+  blocks for every address that changed since the previous release, and for every
+  earlier release, so an upgrade that skips releases is covered too. A block is in
+  the `moved.tf` of the module that holds both of its ends (`modules/<name>/moved.tf`
+  in the module tree), and only a move between modules is in the root `moved.tf`.
   Terraform applies them as part of the plan; there is nothing to run.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a
@@ -1136,10 +1138,15 @@ Three things in the module do what CloudFormation does implicitly on an update:
   replaces the resource only when one of its other inputs changes, which is when
   CloudFormation would.
 
-A role's inline policies are named in the module by policy name
-(`aws_iam_role_policy.<role>_<policy name>`), as IAM identifies them, so a release
-that adds a policy to a role, or reorders the role's list, updates the role's other
-policies in place. Modules up to 0.6.16 named them by position (`<role>_<n>`), and
+A role's inline policies are named in the module by policy name, as IAM identifies
+them: the address is `aws_iam_role_policy.<role>_<name>`, where `<role>` is the
+role's own resource label and `<name>` is the policy name snake-cased, with the
+role's logical id dropped from its front where SAM prefixed it, and prefixed with
+`p` if what remains is all digits. For example, the policy `SmRolePolicy1` of the
+role `SmRole` is `aws_iam_role_policy.sm_role_policy1`. A policy name written as an
+intrinsic function is keyed by a hash of the expression instead.
+So a release that adds a policy to a role, or reorders the role's list, updates the
+role's other policies in place. Modules up to 0.6.16 named them by position (`<role>_<n>`), and
 the upgrade from such a module moves each one, by name, to its new address.
 
 ⚠️ Those moves follow the 0.6.16 module's names. A deployment on an older module

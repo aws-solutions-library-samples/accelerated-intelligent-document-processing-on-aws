@@ -192,7 +192,10 @@ backend refuses to store one.
 A custom table saved by an earlier release can still hold such a value. It still
 loads, and the page lists the value for correction. A value whose only problem is
 surrounding spaces is still priced, because the reports and the web UI both read it.
-Any other invalid value is reported as unpriced until it is corrected.
+Any other invalid value is reported as unpriced until it is corrected, in the cost
+reports and in the document's Estimated Cost table alike. That holds even for a unit
+that would cost nothing if the table did not list it (one the solution treats as
+non-chargeable, such as Bedrock `totalTokens`) and for a row whose count is 0.
 
 The Pricing page saves the whole table, and the stack prices with the shipped
 defaults with your saved table laid over them, model by model and unit by unit:
@@ -202,6 +205,10 @@ defaults with your saved table laid over them, model by model and unit by unit:
 - A default unit or model your saved table does not mention is priced at its
   default rate. So a model that a later release adds to `pricing.yaml` is priced
   on a stack that saved the page before the upgrade.
+- A model listed more than once is one model: its units are combined, and for a
+  unit more than one row lists, the last row's rate applies. The cost reports,
+  the hourly control-plane cost table and the document's Estimated Cost table
+  all read a repeated name this way.
 
 Two consequences follow:
 
@@ -279,7 +286,7 @@ companion metric:
 | Metric | Unit | Meaning |
 |---|---|---|
 | `DocumentEstimatedCost` | None (USD) | One datapoint per completed run of a document, carrying exactly the cost written to that run's metering rows: a reprocess or a finished review emits the cost of the stages it ran, not the document's total. Use `Sum` over a period for spend in that period, `Average` for cost per run, `Maximum` for the most expensive single run, `SampleCount` for runs completed |
-| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
+| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`, or listed a unit whose price cannot be read. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
 
 A document for which *no* row could be priced emits **no** cost datapoint rather
 than a zero — a zero would read as a free document, pull the average down and

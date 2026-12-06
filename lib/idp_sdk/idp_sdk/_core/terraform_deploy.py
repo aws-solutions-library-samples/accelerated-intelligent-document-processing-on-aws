@@ -311,8 +311,14 @@ def previous_release_manifest(
     s3, bucket: str, prefix: str, variant: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """The ``idp-terraform.json`` of the module the bucket's latest pointer names
-    (see :func:`previous_release_module`). Publishing uses the module itself;
-    this stays for callers that need only the manifest."""
+    (see :func:`previous_release_module`).
+
+    Publishing calls :func:`previous_release_module` instead, because the
+    translator needs the module as well as its manifest, so nothing in this
+    repository calls this. It is kept because its tests are the ones that pin
+    the behaviour the two share: the pointer key for each variant, the absent
+    pointer meaning a first publish, and an unreadable pointer failing rather
+    than translating without the previous release's moves."""
     data = previous_release_module(s3, bucket, prefix, variant)
     return None if data is None else manifest_from_zip(data)
 

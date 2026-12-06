@@ -78,11 +78,11 @@ It exercises the full host contract:
   with routes for the claim list (filterable by status/time window), a single
   claim's detail (merged with the consolidated summary from the output bucket),
   and the markdown summary.
-- **Host-GraphQL from the feature UI** — the Rules Discovery tab calls the
+- **Host operations from the feature UI** — the Rules Discovery tab calls the
   host's own `uploadDiscoveryDocument`, `listDiscoveryJobs`, and
-  `getConfigVersion` operations directly, using the shared signed-in Amplify
-  instance the host exposes to features. (Rules Discovery requires the **Admin**
-  or **Author** role; the tab shows a friendly message to read-only users.)
+  `getConfigVersion` operations directly, through the signed-in REST client the
+  host exposes to features (`window.IdpFeatureHost.generateClient`). (Rules
+  Discovery requires the **Admin** or **Author** role.)
 
 ## Installing
 

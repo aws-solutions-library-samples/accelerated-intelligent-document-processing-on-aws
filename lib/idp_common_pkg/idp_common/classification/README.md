@@ -153,7 +153,18 @@ tie-break under `sectionSplitting: disabled` (earliest segment) reads that order
 too. **Within one call the segment reported first wins**, which is the
 order the per-page claim already walks for a windowed packet, so a single call whose
 segments share pages goes through the same claim and fold and every page lands in
-exactly one segment (#1654). A segment that lost pages to an earlier segment of the
+exactly one segment (#1654). **A segment nested inside another of the same call
+keeps the pages they share** (`_page_owners`, decided per page): of the segments
+covering a page, any that strictly encloses another of them is set aside, and the
+first reported of the rest keeps it. So a reply listing a whole-packet segment with
+the documents inside it (1-6 then 2-6, 3-6, …, or 1-4 then 2-2, 3-3, 4-4) keeps
+those documents rather than folding them into one section, wherever it listed them
+(#2389), and segments that only share some pages, or cover the same pages, still
+give a shared page to the one reported first unless that one also encloses another
+segment covering the page. It is per page because no order of
+whole segments gives both rules (1-5, 5-7, 4-5: the third must beat the first, the
+first was reported before the second, the second before the third). Nesting is judged within one
+call, never across windows. A segment that lost pages to another segment of the
 **same call** opens a new document at the next page it keeps, so two same-class
 documents that share a page stay two sections; a page lost to an **earlier window**
 is the leading overlap, and the pages after it continue that window's document. The
