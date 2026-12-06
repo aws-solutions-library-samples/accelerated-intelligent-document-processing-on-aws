@@ -327,13 +327,14 @@ def _cached_terraform() -> Path | None:
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
-    # The newest cached release, by version number: a string sort puts
-    # 1.7.5 after 1.17.1.
+    # The oldest cached release, by version number (a string sort puts 1.7.5
+    # after 1.17.1): the floor `required_version` admits, which is the release
+    # the deployments still to be upgraded are most likely to be running.
     found = sorted(
         cache.glob("bin/terraform/*/*/terraform"),
         key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
     )
-    return found[-1] if found else None
+    return found[0] if found else None
 
 
 def _expression(main_tf: str, attr: str = "tags") -> str:

@@ -480,8 +480,9 @@ def _cached_terraform():
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
-    # The newest cached release, by version number: a string sort puts
-    # 1.7.5 after 1.17.1.
+    # The oldest cached release, by version number (a string sort puts 1.7.5
+    # after 1.17.1): the floor `required_version` admits, which is the release
+    # the deployments still to be upgraded are most likely to be running.
     found = sorted(
         cache.glob("bin/terraform/*/*/terraform"),
         key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
@@ -489,7 +490,7 @@ def _cached_terraform():
     plugins = cache / "plugins"
     if not found or not (plugins / "registry.terraform.io").is_dir():
         return None
-    return found[-1], plugins
+    return found[0], plugins
 
 
 def _validate(root: Path) -> dict:
