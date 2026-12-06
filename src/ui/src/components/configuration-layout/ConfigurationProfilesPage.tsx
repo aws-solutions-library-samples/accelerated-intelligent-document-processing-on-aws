@@ -851,9 +851,10 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         visible={showCreateProfileModal}
         onDismiss={() => setShowCreateProfileModal(false)}
         defaultSourceVersion={selectedVersionsForCompare.length === 1 ? selectedVersionsForCompare[0] : activeVersionName}
-        onCreated={async (versionName) => {
+        onCreated={async (versionName, warnings) => {
           setShowCreateProfileModal(false);
-          setSuccessMessage(intl.formatMessage(messages.created, { profile: versionName }));
+          // Replaces the save's own message, so its warnings are repeated here.
+          setSuccessMessage([intl.formatMessage(messages.created, { profile: versionName }), ...warnings].join(' '));
           await fetchVersions();
           // Creating a profile is how you start editing it.
           openProfile(versionName);
