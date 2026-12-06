@@ -2187,11 +2187,11 @@ def refuse_protected_deletions(
 refuse_retained_deletions = refuse_protected_deletions
 
 
-#: The first module naming a role's inline policies by policy name (#2259). An
-#: upgrade from an earlier module onto it or past it can finish its apply with
-#: one of a role's inline policies deleted; see docs/terraform.md, "What keeps an
-#: upgrade from replacing a resource".
-ROLE_POLICY_NAMES_VERSION = (0, 6, 16)
+#: The first module whose inline-policy addresses differ from 0.6.15's. An
+#: upgrade from a module before it onto it or past it can finish its apply with
+#: one of a role's inline policies deleted (measured on 0.6.15 to 0.6.16; #2259);
+#: see docs/terraform.md, "What keeps an upgrade from replacing a resource".
+ROLE_POLICY_RENAME_VERSION = (0, 6, 16)
 
 
 def _manifest_version(manifest: Dict[str, Any]) -> Optional[Tuple[int, ...]]:
@@ -2212,7 +2212,7 @@ def crosses_role_policy_rename(
     old = _manifest_version(previous_manifest)
     new = _manifest_version(manifest)
     return (
-        old is not None and new is not None and old < ROLE_POLICY_NAMES_VERSION <= new
+        old is not None and new is not None and old < ROLE_POLICY_RENAME_VERSION <= new
     )
 
 
@@ -2231,7 +2231,7 @@ def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
 
 
 def check_role_policies_converged(runner: "TerraformRunner", directory: Path) -> None:
-    """After an apply that crossed :data:`ROLE_POLICY_NAMES_VERSION`, plan again
+    """After an apply that crossed :data:`ROLE_POLICY_RENAME_VERSION`, plan again
     and warn if a role's inline policy is still to be created.
 
     Warns only: nothing is applied. A plan that cannot be made is reported as a
@@ -2241,7 +2241,7 @@ def check_role_policies_converged(runner: "TerraformRunner", directory: Path) ->
     try:
         runner.plan(PLAN_FILE)
         missing = planned_role_policy_creations(runner.show_plan(PLAN_FILE))
-    except IDPStackError as e:
+    except (IDPStackError, ValueError) as e:
         logger.warning(
             "This deploy upgraded from a module before 0.6.16, which can leave a "
             "role without one of its inline policies, but the follow-up plan that "
@@ -2262,7 +2262,8 @@ def check_role_policies_converged(runner: "TerraformRunner", directory: Path) ->
         "can finish with a role missing one of its inline policies, and the role "
         "stays without that permission until the next apply. Run the same "
         "`idp-cli deploy --terraform` again (or `terraform apply` in %s) to "
-        "create them.",
+        "create them, then `terraform plan` there to confirm nothing is left to "
+        "create.",
         len(missing),
         "\n".join(f"  - {a}" for a in missing),
         remedy_dir,

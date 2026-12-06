@@ -726,7 +726,9 @@ It then runs, in that directory:
    naming each one, and tells you to run the same deploy again: such an upgrade can
    finish with a role missing one of its inline policies (see
    [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
-   Nothing is applied from that plan.
+   Nothing is applied from that plan. The deploy you run next is not an upgrade
+   across 0.6.16, so it does not check again: run `terraform plan` in the directory
+   afterwards to confirm nothing is left to create.
 
 The options are:
 

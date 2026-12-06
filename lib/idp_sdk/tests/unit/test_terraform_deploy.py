@@ -2050,6 +2050,10 @@ class _Shows(_Calls):
     def __call__(self, cmd, **kwargs):
         args = cmd[1:]
         self.cmds.append(args)
+        if args[:1] == ["plan"]:
+            # Terraform writes the plan file, which holds the variable values.
+            out_arg = next(a for a in args if a.startswith("-out="))
+            (Path(kwargs["cwd"]) / out_arg.removeprefix("-out=")).write_text("plan")
         if " ".join(args) in self.fail:
             self.fail.remove(" ".join(args))
             return subprocess.CompletedProcess(cmd, 1, "", "plan failed")
@@ -2148,6 +2152,7 @@ class TestRolePolicyConvergence:
         def second_plan_fails(cmd, **kw):
             if cmd[1:] == self.PLAN_FILE_CMD and self.APPLY in calls.cmds:
                 calls.cmds.append(cmd[1:])
+                (Path(kw["cwd"]) / tf.PLAN_FILE).write_text("partial")
                 return subprocess.CompletedProcess(cmd, 1, "", "throttled")
             return real(cmd, **kw)
 
@@ -2155,6 +2160,24 @@ class TestRolePolicyConvergence:
         assert result.success
         assert "follow-up plan" in caplog.text and "exit code 1" in caplog.text
         assert calls.cmds.count(self.APPLY) == 1
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_an_unreadable_second_plan_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def garbled_show(cmd, **kw):
+            if cmd[1:] == ["show", "-json", tf.PLAN_FILE] and self.APPLY in calls.cmds:
+                calls.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 0, "not json", "")
+            return real(cmd, **kw)
+
+        assert self._deploy(monkeypatch, tmp_path, garbled_show).success
+        assert "follow-up plan" in caplog.text
+        assert not (tmp_path / tf.PLAN_FILE).exists()
 
     @pytest.mark.parametrize(
         "old, new, crosses",
