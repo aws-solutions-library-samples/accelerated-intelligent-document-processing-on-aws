@@ -430,6 +430,19 @@ class TestDatabaseOverviewMirrorsDetail:
             "sum_cost from the docs tables"
         )
 
+    def test_rollup_description_excludes_metering_lambda_rows_from_an_all_in_total(
+        self, stub_config
+    ):
+        """Metering's ``*/lambda/*`` rows are compute ``data_plane_lambda_hourly``
+        also prices, so an all-in total must leave them out of the metering side,
+        in both the detail section and the overview blurb."""
+        rule = "service_api NOT LIKE '%/lambda/%'"
+        desc = get_rollup_tables_description().replace('"service_api"', "service_api")
+        assert rule in desc
+        assert "all-in" in desc
+        overview = get_database_overview(config=stub_config)
+        assert rule in overview
+
     def test_overview_warns_docs_tables_omit_service_api_and_unit(self, stub_config):
         """The overview blurb MUST tell the agent that
         `metering_docs_hourly` / `metering_docs_daily` OMIT the

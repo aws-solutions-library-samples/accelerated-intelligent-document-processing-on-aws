@@ -56,3 +56,31 @@ class TestCreateAnalyticsAgent:
         assert result is not None
         # Verify Strands agent was called
         mock_agent_class.assert_called_once()
+
+
+@pytest.mark.unit
+@patch("idp_common.agents.analytics.config.load_python_plot_generation_examples")
+@patch("idp_common.agents.common.config.load_result_format_description")
+@patch("idp_common.agents.analytics.agent.strands.Agent")
+@patch("boto3.Session")
+def test_the_prompt_excludes_metering_lambda_rows_from_an_all_in_total(
+    mock_session, mock_agent_class, mock_load_result, mock_load_examples
+):
+    """Per-document metering also holds ``*/lambda/*`` rows, which
+    ``data_plane_lambda_hourly`` prices too. A total that adds both hourly tables
+    to metering cost counts that compute twice unless the prompt says to leave
+    those rows out."""
+    from idp_common.agents.analytics.agent import create_analytics_agent
+
+    mock_load_examples.return_value = "Test examples"
+    mock_load_result.return_value = "Test result format"
+    config = {
+        "aws_region": "us-east-1",
+        "athena_database": "test_db",
+        "athena_output_location": "s3://test-bucket/results/",
+    }
+    create_analytics_agent(config, mock_session.return_value)
+
+    prompt = mock_agent_class.call_args.kwargs["system_prompt"]
+    assert "service_api NOT LIKE '%/lambda/%'" in prompt
+    assert "data_plane_lambda_hourly" in prompt
