@@ -555,6 +555,8 @@ _ROUTE_CASES = [
     {"claim-ref": "c1"},  # a hyphen in the key: inline would rename it
     {"name": "é"},  # non-ASCII value
     {"name": "tab\there"},  # not printable
+    {"name": " padded "},  # leading/trailing whitespace is stripped in transit
+    {"name": "two  spaces"},  # SigV4 signs the collapsed form: not guaranteed
     {"amount": 12.5},
     {"flag": True},
     {"tags": ["a", "b"]},

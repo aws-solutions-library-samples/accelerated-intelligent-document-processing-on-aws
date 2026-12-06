@@ -496,12 +496,18 @@ def _inline_attribute_metadata(
     """The inline ``idp-attr-*`` metadata for ``attributes``, or None if it won't do.
 
     The same decision ``encode_for_upload`` makes: inline only when intake will
-    read back exactly this set — every value a printable-ASCII string, no key
-    holding ``-`` (the inline route turns ``-`` into ``_``) — and the copy's whole
-    metadata block, ``base_metadata`` included, stays within S3's limit.
+    read back exactly this set — every value a printable-ASCII string with no
+    leading, trailing or repeated whitespace (a header's surrounding whitespace is
+    stripped in transit), no key holding ``-`` (the inline route turns ``-`` into
+    ``_``) — and the copy's whole metadata block, ``base_metadata`` included,
+    stays within S3's limit.
     """
     if not all(
-        isinstance(v, str) and v.isascii() and v.isprintable() and "-" not in k
+        isinstance(v, str)
+        and v.isascii()
+        and v.isprintable()
+        and " ".join(v.split()) == v
+        and "-" not in k
         for k, v in attributes.items()
     ):
         return None

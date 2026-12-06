@@ -34,7 +34,10 @@ aws s3 cp statement.pdf s3://<input-bucket>/accounts/statement.pdf \
 
 This document carries `account_id: ACME-0042` and `claim_number: C-77`. Values on
 this route are always strings, and S3 limits all of an object's user metadata to
-2 KB.
+2 KB. A header's leading and trailing whitespace is stripped in transit, so a value
+that starts or ends with whitespace does not arrive as it was sent, and SigV4 signs
+runs of spaces as one, so a value holding two spaces in a row may not either. Send
+such a value in a sidecar.
 
 ### S3 upload: a JSON sidecar
 
@@ -76,7 +79,8 @@ client.batch.process(directory="./statements/", attributes={"source": "portal"})
 ```
 
 The SDK chooses the transport itself: inline metadata when the set can be
-reproduced exactly that way, otherwise the sidecar. Invalid attributes raise
+reproduced exactly that way, otherwise the sidecar. A string value with leading,
+trailing or repeated whitespace always goes in the sidecar. Invalid attributes raise
 `IDPConfigurationError` before anything is uploaded.
 
 ### CLI

@@ -33,8 +33,9 @@ the re-sync procedure.
    copy's key is not printable ASCII (S3 user metadata is ASCII-only) or the
    sidecar write fails, the hook puts the set in inline `idp-attr-*` metadata
    instead if it fits there by the rule `encode_for_upload` in
-   `idp_common.document_attributes` applies (printable-ASCII string values, no
-   `-` in a key, and the whole metadata block within S3's limit). Either way the
+   `idp_common.document_attributes` applies (printable-ASCII string values with
+   no leading, trailing or repeated whitespace, no `-` in a key, and the whole
+   metadata block within S3's limit). Either way the
    redacted copy's results carry the same attributes, and intake validates them
    again by the usual rules. Attributes are producer-supplied identifiers, not
    document content, so they are carried unchanged rather than redacted.
