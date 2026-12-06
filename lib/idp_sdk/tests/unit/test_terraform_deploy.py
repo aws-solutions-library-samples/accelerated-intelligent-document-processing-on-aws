@@ -1968,10 +1968,18 @@ class TestPreviousReleaseManifest:
 
 
 class TestInitUpgrade:
-    """Providers float to a newer release only when the module changes."""
+    """Providers float to a newer release only when the module changes.
 
-    def _deploy(self, monkeypatch, tmp_path, module_url):
-        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+    ``init`` without ``-upgrade`` fails once the module raises a provider floor
+    above the locked version (measured with Terraform 1.17.1: "locked provider
+    registry.terraform.io/hashicorp/random 3.6.0 does not match configured
+    version constraint >= 3.7.0; must use terraform init -upgrade"), so the
+    module is identified by its bytes: every module is sourced from
+    ``./.idp-module``, and one URL can serve a republished build."""
+
+    def _deploy(self, monkeypatch, tmp_path, module_url, data=None):
+        data = data if data is not None else _module_zip()
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
         monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
         calls = _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})})
         monkeypatch.setattr(tf.subprocess, "run", calls)
@@ -1982,16 +1990,36 @@ class TestInitUpgrade:
         )
         return calls.cmds[0]
 
+    UPGRADE = ["init", "-input=false", "-upgrade"]
+    PLAIN = ["init", "-input=false"]
+
     def test_init_upgrades_on_the_first_deploy_and_when_the_module_changes(
         self, monkeypatch, tmp_path, no_cfn_stack
     ):
-        upgrade = ["init", "-input=false", "-upgrade"]
-        plain = ["init", "-input=false"]
-        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == upgrade
-        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == plain
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.UPGRADE
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.PLAIN
+        newer = _module_zip({**MANIFEST, "version": "0.6.14"})
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL, newer) == self.UPGRADE
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL, newer) == self.PLAIN
+
+    def test_a_new_url_serving_the_same_module_does_not_upgrade(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.UPGRADE
         other = MODULE_URL.replace("/1/", "/2/")
-        assert self._deploy(monkeypatch, tmp_path, other) == upgrade
-        assert self._deploy(monkeypatch, tmp_path, other) == plain
+        assert self._deploy(monkeypatch, tmp_path, other) == self.PLAIN
+
+    def test_a_directory_recorded_by_url_upgrades_once(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """A directory an earlier idp-cli initialised records the module URL,
+        which says nothing about the bytes in .idp-module."""
+        (tmp_path / tf.LEGACY_MODULE_SOURCE_FILE).write_text(
+            tf.terraform_module_source(MODULE_URL) + "\n"
+        )
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.UPGRADE
+        assert not (tmp_path / tf.LEGACY_MODULE_SOURCE_FILE).exists()
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.PLAIN
 
     def test_a_failed_init_is_not_recorded(self, monkeypatch, tmp_path, no_cfn_stack):
         monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
@@ -2007,7 +2035,331 @@ class TestInitUpgrade:
                 module_url=MODULE_URL,
                 terraform_dir=str(tmp_path),
             )
-        assert tf.needs_upgrade(tmp_path, MODULE_URL)
+        assert tf.needs_upgrade(tmp_path, hashlib.sha256(_module_zip()).hexdigest())
+
+
+class _Shows(_Calls):
+    """``_Calls`` whose successive ``show -json`` calls return ``plans`` in
+    order, and whose ``plan`` writes the plan file as Terraform does."""
+
+    def __init__(self, plans):
+        super().__init__()
+        self.plans = list(plans)
+
+    def __call__(self, cmd, **kwargs):
+        args = cmd[1:]
+        self.cmds.append(args)
+        if args[:1] == ["plan"]:
+            # Terraform writes the plan file, which holds the variable values.
+            out_arg = next(a for a in args if a.startswith("-out="))
+            (Path(kwargs["cwd"]) / out_arg.removeprefix("-out=")).write_text("plan")
+        out = json.dumps(self.plans.pop(0)) if " ".join(args) == SHOW_PLAN else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+class TestRolePolicyConvergence:
+    """An upgrade from before 0.6.16 can finish without a role's inline policy
+    (#2259); the deploy plans again and says so, and applies nothing more."""
+
+    MISSING = "module.idp.module.patternstack.aws_iam_role_policy.sm_role_policy15"
+    PLAN_FILE_CMD = ["plan", "-input=false", f"-out={tf.PLAN_FILE}"]
+    APPLY = ["apply", "-input=false", tf.PLAN_FILE]
+
+    def _install(self, directory, version):
+        installed = directory / ".terraform" / "modules" / "idp"
+        installed.mkdir(parents=True)
+        (installed / tf.MANIFEST_NAME).write_text(
+            json.dumps({**MANIFEST, "version": version})
+        )
+        (directory / ".terraform" / "modules" / "modules.json").write_text(
+            json.dumps({"Modules": [{"Key": "idp", "Dir": ".terraform/modules/idp"}]})
+        )
+
+    def _deploy(self, monkeypatch, tmp_path, calls, version="0.6.17"):
+        data = _module_zip({**MANIFEST, "version": version})
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+        )
+
+    def _plan(self, *changes):
+        return {"resource_changes": list(changes)}
+
+    def _policy(self, address, *actions):
+        return {**_change(address, *actions), "type": "aws_iam_role_policy"}
+
+    def test_a_missing_policy_after_skipping_0_6_16_is_reported(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan(self._policy(self.MISSING, "create"))])
+        result = self._deploy(monkeypatch, tmp_path, calls)
+        assert result.success
+        assert calls.cmds.count(self.APPLY) == 1
+        assert calls.cmds[-3:] == [
+            self.APPLY,
+            self.PLAN_FILE_CMD,
+            ["show", "-json", tf.PLAN_FILE],
+        ]
+        assert self.MISSING in caplog.text
+        assert "idp-cli deploy --terraform` again" in caplog.text
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_a_converged_upgrade_warns_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        updated = self._policy(self.MISSING, "update")
+        calls = _Shows([self._plan(), self._plan(updated)])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+        assert "aws_iam_role_policy" not in caplog.text
+
+    @pytest.mark.parametrize("installed", [None, "0.6.16", "0.6.17"])
+    def test_no_second_plan_unless_the_deploy_crosses_0_6_16(
+        self, monkeypatch, tmp_path, no_cfn_stack, installed
+    ):
+        if installed:
+            self._install(tmp_path, installed)
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+
+    def test_an_upgrade_onto_0_6_16_itself_is_checked(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """0.6.15 to 0.6.16 is the upgrade the defect was measured on."""
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls, version="0.6.16").success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+
+    def test_a_failed_second_plan_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def second_plan_fails(cmd, **kw):
+            if cmd[1:] == self.PLAN_FILE_CMD and self.APPLY in calls.cmds:
+                calls.cmds.append(cmd[1:])
+                (Path(kw["cwd"]) / tf.PLAN_FILE).write_text("partial")
+                return subprocess.CompletedProcess(cmd, 1, "", "throttled")
+            return real(cmd, **kw)
+
+        result = self._deploy(monkeypatch, tmp_path, second_plan_fails)
+        assert result.success
+        assert "follow-up plan" in caplog.text and "exit code 1" in caplog.text
+        assert calls.cmds.count(self.APPLY) == 1
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_an_unreadable_second_plan_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def garbled_show(cmd, **kw):
+            if cmd[1:] == ["show", "-json", tf.PLAN_FILE] and self.APPLY in calls.cmds:
+                calls.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 0, "not json", "")
+            return real(cmd, **kw)
+
+        assert self._deploy(monkeypatch, tmp_path, garbled_show).success
+        assert "follow-up plan" in caplog.text
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_a_follow_up_plan_that_cannot_start_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """subprocess.run raises OSError, not a non-zero exit, when the binary
+        has gone; nothing raised after a successful apply may fail the deploy."""
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def binary_gone(cmd, **kw):
+            if cmd[1:] == self.PLAN_FILE_CMD and self.APPLY in calls.cmds:
+                raise FileNotFoundError(2, "No such file or directory", cmd[0])
+            return real(cmd, **kw)
+
+        assert self._deploy(monkeypatch, tmp_path, binary_gone).success
+        assert "follow-up plan" in caplog.text
+        assert "No such file or directory" in caplog.text
+
+    def test_a_plan_file_that_cannot_be_removed_is_a_warning(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        real_unlink = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == tf.PLAN_FILE and calls.cmds.count(self.PLAN_FILE_CMD) == 2:
+                raise PermissionError(13, "Read-only file system", str(path))
+            return real_unlink(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert "Could not remove the plan file" in caplog.text
+
+    def test_an_update_whose_previous_module_is_unknown_warns(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """A directory kept without .terraform/: the installed version cannot be
+        read, so the check cannot be decided, and the operator is told."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+        assert "was ever on a module before 0.6.16" in caplog.text
+
+    def _install_local_only(self, directory, version):
+        """A directory copied without .terraform/: main.tf names the local module
+        and .idp-module/ holds the one the deployment was applied with."""
+        module = directory / tf.LOCAL_MODULE_DIR
+        module.mkdir(parents=True)
+        (module / tf.MANIFEST_NAME).write_text(
+            json.dumps({**MANIFEST, "version": version})
+        )
+        (directory / "main.tf").write_text(
+            f"{tf.ROOT_MARKER}\n"
+            f'module "idp" {{\n  source = "{tf.LOCAL_MODULE_SOURCE}"\n}}\n'
+        )
+        (directory / tf.LOCAL_STATE_FILE).write_text("{}")
+
+    def test_without_terraform_dir_the_installed_module_decides_the_check(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """.terraform/ is regenerable, .idp-module/ is not: the version the
+        deployment was on is read from .idp-module/ when .terraform/ is gone."""
+        self._install_local_only(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    def test_without_terraform_dir_a_post_0_6_16_module_is_not_checked(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install_local_only(tmp_path, "0.6.16")
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    def test_a_kept_directory_never_warns_again(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """The first deploy into a new directory against an existing state
+        cannot decide the check; it leaves .idp-module/ behind, so every later
+        deploy from the directory reads the version from there instead."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        for _ in range(3):
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert caplog.text.count("was ever on a module before 0.6.16") == 1
+
+    @pytest.mark.parametrize("version", ["0.6.15", None])
+    def test_no_undecided_warning_on_a_first_deploy_or_an_old_target(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog, version
+    ):
+        if version is None:
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls).success
+        else:
+            (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls, version=version).success
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "old, new, crosses",
+        [
+            ("0.6.15", "0.6.16", True),
+            ("0.6.15", "0.6.17", True),
+            ("0.6.15", "0.6.17.dev1", True),
+            ("0.6.14", "0.7.0", True),
+            ("0.6.16", "0.6.17", False),
+            ("0.6.16.dev1", "0.6.17", False),
+            ("0.6.15", "0.6.15", False),
+            (None, "0.6.17", False),
+            ("0.6.15", None, False),
+        ],
+    )
+    def test_crossing_0_6_16(self, old, new, crosses):
+        def manifest(v):
+            return {} if v is None else {"version": v}
+
+        assert tf.crosses_role_policy_rename(manifest(old), manifest(new)) is crosses
+
+    def test_only_creations_of_inline_role_policies_count(self):
+        plan = self._plan(
+            self._policy("module.idp.aws_iam_role_policy.a", "create"),
+            self._policy("module.idp.aws_iam_role_policy.b", "delete", "create"),
+            self._policy("module.idp.aws_iam_role_policy.c", "update"),
+            self._policy("module.idp.aws_iam_role_policy.d", "delete"),
+            {
+                **_change("module.idp.aws_iam_role.e", "create"),
+                "type": "aws_iam_role",
+            },
+        )
+        assert tf.planned_role_policy_creations(plan) == [
+            "module.idp.aws_iam_role_policy.a",
+            "module.idp.aws_iam_role_policy.b",
+        ]
+
+
+class TestRefusedDirectoryKeepsNoStagedModule:
+    """The module is staged before main.tf is written for it; a directory
+    write_root_config refuses must not keep the staged copy."""
+
+    def test_a_failed_cleanup_does_not_hide_the_refusal(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", _Calls())
+        real = tf.recover_module_dir
+        calls = []
+
+        def recover(directory):
+            calls.append(directory)
+            if len(calls) > 2:  # the cleanup after the refusal
+                raise PermissionError(13, "Permission denied", str(directory))
+            return real(directory)
+
+        monkeypatch.setattr(tf, "recover_module_dir", recover)
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+            )
+
+    def test_a_foreign_main_tf_leaves_no_staged_module(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        calls = _Calls()
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+            )
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["main.tf"]
+        assert calls.cmds == []
 
 
 class TestPrivateFiles:

@@ -13,7 +13,7 @@ deterministically and uploads it beside the templates::
     <prefix>/terraform/idp-terraform-latest.json   {"version", "moduleUrl", "sha256"}
 
 ``idp-cli deploy --terraform`` writes a root configuration that calls that module,
-runs ``init`` (with ``-upgrade`` only when the module source changed), saves a
+runs ``init`` (with ``-upgrade`` only when the module changed), saves a
 plan, refuses it if it would delete or replace a resource CloudFormation
 retains or one that holds data (unless told otherwise), and applies exactly
 that plan; ``idp-cli delete --terraform`` empties the
@@ -1054,8 +1054,13 @@ def missing_required(values: Dict[str, Any], manifest: Dict[str, Any]) -> List[s
 
 # The deployment's parameter values by CloudFormation name, beside tfvars.
 PARAMETERS_FILE = "idp-cli-parameters.json"
-# The module source the directory was last initialised with (see needs_upgrade).
-MODULE_SOURCE_FILE = ".idp-cli-module-source"
+# The digest of the module zip the directory was last initialised with (see
+# needs_upgrade).
+INIT_MODULE_SHA256_FILE = ".idp-cli-init-module.sha256"
+# What that file replaced: the module URL, which stopped identifying the module
+# once main.tf began sourcing every module from ./.idp-module. Removed on the
+# next successful init.
+LEGACY_MODULE_SOURCE_FILE = ".idp-cli-module-source"
 # The saved plan `deploy --terraform` checks and then applies; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
 PLAN_FILE = "idp-cli.tfplan"
@@ -1260,7 +1265,7 @@ def render_main_tf(
 
     The module's ``source`` is ``module_source`` when given (the deploy passes
     :data:`LOCAL_MODULE_SOURCE`, the module it already fetched and checked, see
-    :func:`install_module`), and :func:`terraform_module_source` of
+    :func:`stage_module`), and :func:`terraform_module_source` of
     ``module_url`` otherwise. With ``module_source``, a comment names
     ``module_url``, so the file still says which module it deploys, and with
     ``module_sha256`` another records the digest of the zip extracted there,
@@ -1907,8 +1912,9 @@ def record_effective_parameters(
 #: Where a deploy extracts the module zip, inside the root directory.
 LOCAL_MODULE_DIR = ".idp-module"
 #: The ``source`` ``main.tf`` gives the extracted module. Terraform reads a local
-#: path in place and downloads nothing, so ``init`` needs no access to the
-#: module's bucket and the module it runs is the bytes the deploy checked.
+#: path in place, so ``init`` downloads no module (it can still download
+#: providers), needs no access to the module's bucket, and the module it runs is
+#: the bytes the deploy checked.
 LOCAL_MODULE_SOURCE = f"./{LOCAL_MODULE_DIR}"
 
 
@@ -2075,25 +2081,32 @@ def install_module(directory: Path, data: bytes) -> Path:
     return activate_staged_module(directory)
 
 
-def needs_upgrade(directory: Path, module_url: str) -> bool:
+def needs_upgrade(directory: Path, module_sha256: str) -> bool:
     """Whether ``init`` should run with ``-upgrade``.
 
-    Only when the module source differs from the one the directory was last
+    Only when the module differs from the one the directory was last
     initialised with (or none is recorded): a new module can raise a provider
-    floor, which the existing lock file would refuse. Otherwise the providers
-    stay at the versions in ``.terraform.lock.hcl`` rather than floating to the
-    newest release inside the module's range on every deploy.
+    floor, and ``init`` without ``-upgrade`` then fails on the existing lock
+    file ("locked provider ... does not match configured version constraint").
+    Otherwise the providers stay at the versions in ``.terraform.lock.hcl``
+    rather than floating to the newest release inside the module's range on
+    every deploy.
+
+    The module is identified by the sha256 of its zip, not by its URL: every
+    module is read from ``./.idp-module``, and one URL can serve different
+    bytes (a development build republished under the same version).
     """
-    recorded = directory / MODULE_SOURCE_FILE
-    if not recorded.is_file():
+    try:
+        recorded = (directory / INIT_MODULE_SHA256_FILE).read_text().strip()
+    except OSError:
         return True
-    return recorded.read_text().strip() != terraform_module_source(module_url)
+    return recorded != module_sha256
 
 
-def record_module_source(directory: Path, module_url: str) -> None:
-    (directory / MODULE_SOURCE_FILE).write_text(
-        terraform_module_source(module_url) + "\n"
-    )
+def record_module_sha256(directory: Path, module_sha256: str) -> None:
+    """Record, after a successful ``init``, the module it was run for."""
+    (directory / INIT_MODULE_SHA256_FILE).write_text(module_sha256 + "\n")
+    (directory / LEGACY_MODULE_SOURCE_FILE).unlink(missing_ok=True)
 
 
 def protected_addresses(*manifests: Dict[str, Any]) -> Dict[str, str]:
@@ -2172,6 +2185,140 @@ def refuse_protected_deletions(
 
 #: Kept for callers of the retained-only guard.
 refuse_retained_deletions = refuse_protected_deletions
+
+
+#: The first module whose inline-policy addresses differ from 0.6.15's. An
+#: upgrade from a module before it onto it or past it can finish its apply with
+#: one of a role's inline policies deleted (measured on 0.6.15 to 0.6.16; #2259);
+#: see docs/terraform.md, "What keeps an upgrade from replacing a resource".
+ROLE_POLICY_RENAME_VERSION = (0, 6, 16)
+
+
+def _manifest_version(manifest: Dict[str, Any]) -> Optional[Tuple[int, ...]]:
+    version = manifest.get("version")
+    if not isinstance(version, str):
+        return None
+    return _version_sort_key(version)[0] or None
+
+
+def crosses_role_policy_rename(
+    previous_manifest: Dict[str, Any], manifest: Dict[str, Any]
+) -> bool:
+    """Whether a deploy moved from a module before 0.6.16 onto 0.6.16 or later.
+
+    False when either version is unknown, which includes a first deploy (no
+    previous module) and a previous module whose manifest records none.
+    """
+    old = _manifest_version(previous_manifest)
+    new = _manifest_version(manifest)
+    return (
+        old is not None and new is not None and old < ROLE_POLICY_RENAME_VERSION <= new
+    )
+
+
+def role_policy_check_undecided(
+    previous_manifest: Dict[str, Any], manifest: Dict[str, Any]
+) -> bool:
+    """Whether an update onto a module at or past :data:`ROLE_POLICY_RENAME_VERSION`
+    cannot be checked because the installed module's version is unknown.
+
+    The caller asks only for an update (a state exists): the installed module is
+    read by :func:`read_installed_manifest`, from ``.terraform/modules`` or
+    ``.idp-module/``, and a directory may have kept neither (an S3 state used from
+    a new directory); a first deploy has no installed module at all.
+    """
+    new = _manifest_version(manifest)
+    return (
+        _manifest_version(previous_manifest) is None
+        and new is not None
+        and new >= ROLE_POLICY_RENAME_VERSION
+    )
+
+
+def warn_role_policy_check_undecided(directory: Path) -> None:
+    """Warn that the pre-0.6.16 check could not be decided.
+
+    Reached only from a directory holding neither ``.terraform/modules`` nor
+    ``.idp-module/`` (a new directory pointed at an existing state): a deploy
+    leaves ``.idp-module/`` behind, so a kept directory decides the check on
+    every later deploy and never warns."""
+    logger.warning(
+        "If this deployment was ever on a module before 0.6.16, run `terraform "
+        "plan` in %s after this apply; if it shows an aws_iam_role_policy to "
+        "create, run the same `idp-cli deploy --terraform` again. An upgrade from "
+        "such a module can finish with a role missing one of its inline policies, "
+        "and this deploy could not check for that itself, because neither "
+        "%s/.terraform/modules nor %s/%s records the module it was on. A "
+        "deployment that started on 0.6.16 or later is not affected.",
+        directory,
+        directory,
+        directory,
+        LOCAL_MODULE_DIR,
+    )
+
+
+def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
+    """Addresses of ``aws_iam_role_policy`` resources ``plan`` would create.
+
+    ``plan`` is ``terraform show -json <planfile>`` output. A replacement counts
+    too: right after an apply, either one means the apply did not converge.
+    """
+    out = []
+    for change in plan.get("resource_changes") or []:
+        actions = (change.get("change") or {}).get("actions") or []
+        if change.get("type") == "aws_iam_role_policy" and "create" in actions:
+            out.append(change.get("address") or "")
+    return sorted(out)
+
+
+def check_role_policies_converged(runner: "TerraformRunner", directory: Path) -> None:
+    """After an apply that crossed :data:`ROLE_POLICY_RENAME_VERSION`, plan again
+    and warn if a role's inline policy is still to be created.
+
+    Warns only: nothing is applied. Any failure of the follow-up plan (Terraform
+    exiting non-zero, the binary failing to start, unreadable plan output) is
+    reported as a warning too, never raised, because the apply it follows has
+    already succeeded.
+    """
+    remedy_dir = Path(directory)
+    try:
+        runner.plan(PLAN_FILE)
+        missing = planned_role_policy_creations(runner.show_plan(PLAN_FILE))
+    except Exception as e:  # the apply has already succeeded; never raise
+        logger.warning(
+            "This deploy upgraded from a module before 0.6.16, which can leave a "
+            "role without one of its inline policies, but the follow-up plan that "
+            "checks for that failed: %s. Run `terraform plan` in %s; if it shows "
+            "an aws_iam_role_policy to create, run the same `idp-cli deploy "
+            "--terraform` again.",
+            e,
+            remedy_dir,
+        )
+        return
+    finally:
+        try:
+            (remedy_dir / PLAN_FILE).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "Could not remove the plan file %s, which holds the deployment's "
+                "variable values: %s. Delete it.",
+                remedy_dir / PLAN_FILE,
+                e,
+            )
+    if not missing:
+        return
+    logger.warning(
+        "The apply finished, but a plan made straight after it would still create "
+        "%d inline IAM policy(ies):\n%s\nAn upgrade from a module before 0.6.16 "
+        "can finish with a role missing one of its inline policies, and the role "
+        "stays without that permission until the next apply. Run the same "
+        "`idp-cli deploy --terraform` again (or `terraform apply` in %s) to "
+        "create them, then `terraform plan` there to confirm nothing is left to "
+        "create.",
+        len(missing),
+        "\n".join(f"  - {a}" for a in missing),
+        remedy_dir,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2903,6 +3050,29 @@ class TerraformRunner:
     def state_rm(self, addresses: List[str]) -> None:
         if addresses:
             self.run("state", "rm", *addresses)
+
+
+def read_installed_manifest(directory: Path) -> Dict[str, Any]:
+    """The manifest of the module installed in ``directory`` before a deploy,
+    or ``{}`` when none can be read.
+
+    ``.terraform/modules`` answers first. A directory kept without ``.terraform/``
+    (it is regenerable) still holds ``.idp-module/`` when ``main.tf`` names it,
+    and that is the module the deployment was applied with, so it answers next.
+    Call it after :func:`recover_module_dir` and before staging the new module.
+    """
+    try:
+        return read_manifest_from_dir(directory)
+    except IDPConfigurationError:
+        pass
+    main_tf = Path(directory) / "main.tf"
+    local = Path(directory) / LOCAL_MODULE_DIR / MANIFEST_NAME
+    try:
+        if f'"{LOCAL_MODULE_SOURCE}"' in main_tf.read_text() and local.is_file():
+            return json.loads(local.read_text())
+    except (OSError, ValueError):
+        pass
+    return {}
 
 
 def read_manifest_from_dir(directory: Path) -> Dict[str, Any]:

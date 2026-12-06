@@ -2703,6 +2703,21 @@ class TestPlanOperation:
             )
         assert (directory / tm.ADOPT_FILE).read_text() == "import {}\n"
 
+    def test_a_foreign_main_tf_leaves_no_staged_module(self, wired, tmp_path):
+        """The module is staged before main.tf is written for it; a refused
+        main.tf must not leave the staged copy behind."""
+        directory = tmp_path / "new"
+        directory.mkdir()
+        (directory / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            migration().plan(
+                str(wired),
+                ADMIN,
+                module_url="https://example.com/m.zip",
+                terraform_dir=str(directory),
+            )
+        assert sorted(p.name for p in directory.iterdir()) == ["main.tf"]
+
 
 class TestUserLookup:
     @mock_aws
