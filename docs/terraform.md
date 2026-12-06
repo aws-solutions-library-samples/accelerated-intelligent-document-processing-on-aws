@@ -732,7 +732,9 @@ It then runs, in that directory:
    the module the deployment was on, which the command reads from `.terraform/` in the
    directory. When an update cannot read it (the directory was copied without
    `.terraform/`, or points a new directory at an existing state), the command warns
-   that the check did not run and asks you to run `terraform plan` yourself. If the
+   that the check did not run and, if the deployment was ever on a module before
+   0.6.16, asks you to run `terraform plan` yourself. It says so once per directory
+   (it records that in `.idp-cli-role-policy-check-warned` beside `main.tf`). If the
    follow-up plan itself fails, that is a warning too: the apply has already
    succeeded.
 

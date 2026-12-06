@@ -2218,7 +2218,19 @@ class TestRolePolicyConvergence:
         calls = _Shows([self._plan()])
         assert self._deploy(monkeypatch, tmp_path, calls).success
         assert calls.cmds[-1] == self.APPLY
-        assert "did not run" in caplog.text
+        assert "was ever on a module before 0.6.16" in caplog.text
+
+    def test_the_undecided_warning_is_given_once_per_directory(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """An S3 state used from a new directory never reads its previous
+        module, so without a bound every deploy would repeat the warning."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        for _ in range(3):
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert caplog.text.count("was ever on a module before 0.6.16") == 1
+        assert (tmp_path / tf.ROLE_POLICY_WARNED_FILE).is_file()
 
     @pytest.mark.parametrize("version", ["0.6.15", None])
     def test_no_undecided_warning_on_a_first_deploy_or_an_old_target(
@@ -2231,7 +2243,7 @@ class TestRolePolicyConvergence:
             (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
             calls = _Shows([self._plan()])
             assert self._deploy(monkeypatch, tmp_path, calls, version=version).success
-        assert "did not run" not in caplog.text
+        assert "was ever on a module before 0.6.16" not in caplog.text
 
     @pytest.mark.parametrize(
         "old, new, crosses",

@@ -2234,17 +2234,35 @@ def role_policy_check_undecided(
     )
 
 
+#: Written beside ``main.tf`` once :func:`warn_role_policy_check_undecided` has
+#: warned, so a directory that never reads its previous module (an S3 state
+#: used from a new directory) is told once rather than on every deploy. Not
+#: under ``.idp-module/``: every deploy replaces that directory whole.
+ROLE_POLICY_WARNED_FILE = ".idp-cli-role-policy-check-warned"
+
+
 def warn_role_policy_check_undecided(directory: Path) -> None:
+    """Warn, once per deployment directory, that the pre-0.6.16 check could not
+    be decided."""
+    marker = Path(directory) / ROLE_POLICY_WARNED_FILE
+    if marker.exists():
+        return
     logger.warning(
-        "Could not read which module this deployment was on before this deploy "
-        "(%s/.terraform/modules holds no idp module), so the check for an upgrade "
-        "from a module before 0.6.16 did not run. Such an upgrade can finish with "
-        "a role missing one of its inline policies: run `terraform plan` in %s, "
-        "and if it shows an aws_iam_role_policy to create, run the same "
-        "`idp-cli deploy --terraform` again.",
+        "If this deployment was ever on a module before 0.6.16, run `terraform "
+        "plan` in %s after this apply; if it shows an aws_iam_role_policy to "
+        "create, run the same `idp-cli deploy --terraform` again. An upgrade from "
+        "such a module can finish with a role missing one of its inline policies, "
+        "and this deploy could not check for that itself, because %s/.terraform/"
+        "modules holds no record of the module it was on. A deployment that "
+        "started on 0.6.16 or later is not affected. This is said once per "
+        "directory.",
         directory,
         directory,
     )
+    try:
+        marker.write_text("warned\n")
+    except OSError as e:
+        logger.debug("could not record the warning in %s: %s", marker, e)
 
 
 def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
