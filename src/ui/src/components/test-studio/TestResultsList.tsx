@@ -1,22 +1,22 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
+  Alert,
   Table,
   Button,
   SpaceBetween,
   ButtonDropdown,
   Pagination,
-  Box,
-  TextFilter,
+  PropertyFilter,
   Flashbar,
   Badge,
   CollectionPreferences,
-  FormField,
-  Select,
 } from '@cloudscape-design/components';
 import type { IconProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import { useCollection, type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+import { useSearchParams } from 'react-router';
 import { generateClient } from '../../api/client-shim';
 import { getTestRuns, deleteTests, abortTestRuns } from '../../graphql/generated';
 import { abortSuccessMessages } from './abortResultMessages';
@@ -25,12 +25,24 @@ import AbortTestModal from './AbortTestModal';
 import DateRangeModal from '../common/DateRangeModal';
 import { usePaginationLabels } from '../common/labels';
 import TestRunnerStatus from './TestRunnerStatus';
-import { TableHeader } from '../common/table';
+import { TableEmptyState, TableHeader, TableNoMatchState } from '../common/table';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
+import { TEST_RUNS_CEILING } from './testRunsCeiling';
+import SelectedRunsStrip from './SelectedRunsStrip';
+import { PropertyFilterDateForm, usePropertyFilterI18nStrings, usePropertyFilterValuesLabel } from '../common/property-filter';
+import {
+  EMPTY_RUN_FILTER,
+  RUN_FILTER_PARAM,
+  parseRunFilter,
+  runFilteringOptions,
+  runFilteringProperties,
+  serializeRunFilter,
+  type RunFilterKey,
+} from './runFilter';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -135,17 +147,143 @@ const TextCell = ({ text }: { text: string }): React.JSX.Element => (
 const TIME_PERIOD_STORAGE_KEY = 'testResultsTimePeriodHours';
 const PREFERENCES_STORAGE_KEY = 'testResultsPreferences';
 
-// Server-side hard ceiling on getTestRuns (must match
-// ``_GET_TEST_RUNS_ABSOLUTE_MAX`` in the resolver). If a user chooses a
-// pageSize × pages product above this, we still cap the request here so
-// the UI accurately signals what the server will honor.
-const MAX_ITEMS_CEILING = 100;
-
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
-const NUM_PAGES_OPTIONS = [1, 2, 5, 10];
 
 const DEFAULT_PAGE_SIZE = 10;
-const DEFAULT_NUM_PAGES = 10; // 10 x 10 = 100, matches the historical cap
+
+const messages = defineMessages<
+  Record<`column.${RunFilterKey}`, NoMessageValues> & {
+    ceilingReached: { readonly count: number };
+    listIncomplete: NoMessageValues;
+    filterAriaLabel: NoMessageValues;
+    filterPlaceholder: NoMessageValues;
+    filterConstraint: NoMessageValues;
+    matchCount: { readonly shown: number; readonly total: number };
+    emptyTitle: NoMessageValues;
+    emptyBody: NoMessageValues;
+    title: NoMessageValues;
+    counter: { readonly count: number };
+    refresh: NoMessageValues;
+    download: NoMessageValues;
+    deleteSelected: NoMessageValues;
+  }
+>({
+  title: {
+    id: 'testStudio.resultsList.title',
+    defaultMessage: 'Test Results',
+    description: 'Heading of the Test Studio list of test runs.',
+  },
+  refresh: {
+    id: 'testStudio.resultsList.refresh',
+    defaultMessage: 'Refresh test runs',
+    description: 'Screen-reader label of the icon button that reloads the Test Studio list of test runs.',
+  },
+  download: {
+    id: 'testStudio.resultsList.download',
+    defaultMessage: 'Download test runs as CSV',
+    description:
+      'Screen-reader label of the icon button that downloads the test runs the Test Studio list shows, filtered as shown, as a CSV file.',
+  },
+  deleteSelected: {
+    id: 'testStudio.resultsList.deleteSelected',
+    defaultMessage: 'Delete selected test runs',
+    description: 'Screen-reader label of the icon button that deletes the selected test runs, after a confirmation.',
+  },
+  counter: {
+    id: 'testStudio.resultsList.counter',
+    defaultMessage: '({count, number})',
+    description: 'Count beside the heading of the Test Studio list of test runs: how many runs the list loaded.',
+  },
+  ceilingReached: {
+    id: 'testStudio.resultsList.ceilingReached',
+    defaultMessage: 'Showing the newest {count, number} runs in this range. Narrow the range to see older ones.',
+    description:
+      'Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000.',
+  },
+  listIncomplete: {
+    id: 'testStudio.resultsList.listIncomplete',
+    defaultMessage: 'Some runs in this range could not be read, so this list leaves them out. Refresh the list, or narrow the range.',
+    description:
+      'Warning above the Test Studio list of test runs when the server ran out of time, or failed to read part of the range, and returned only some of the runs in the selected date range.',
+  },
+  'column.testRunId': {
+    id: 'testStudio.resultsList.column.testRunId',
+    defaultMessage: 'Test Run ID',
+    description: 'Column header of the Test Studio list of test runs, and the name of that field in its filter.',
+  },
+  'column.testSetName': {
+    id: 'testStudio.resultsList.column.testSetName',
+    defaultMessage: 'Test Set Name',
+    description: 'Column header of the Test Studio list of test runs, and the name of that field in its filter.',
+  },
+  'column.filesCount': {
+    id: 'testStudio.resultsList.column.filesCount',
+    defaultMessage: 'Files Count',
+    description:
+      'Column header of the Test Studio list of test runs (how many documents the run processed), and the name of that field in its filter.',
+  },
+  'column.configVersion': {
+    id: 'testStudio.resultsList.column.configVersion',
+    defaultMessage: 'Config Profile',
+    description:
+      'Column header of the Test Studio list of test runs (the configuration profile the run used), and the name of that field in its filter.',
+  },
+  'column.status': {
+    id: 'testStudio.resultsList.column.status',
+    defaultMessage: 'Status',
+    description: 'Column header of the Test Studio list of test runs, and the name of that field in its filter.',
+  },
+  'column.context': {
+    id: 'testStudio.resultsList.column.context',
+    defaultMessage: 'Context',
+    description:
+      'Column header of the Test Studio list of test runs (the free-text note given when the run was started), and the name of that field in its filter.',
+  },
+  'column.createdAt': {
+    id: 'testStudio.resultsList.column.createdAt',
+    defaultMessage: 'Created At',
+    description: 'Column header of the Test Studio list of test runs (when the run started), and the name of that field in its filter.',
+  },
+  'column.completedAt': {
+    id: 'testStudio.resultsList.column.completedAt',
+    defaultMessage: 'Completed At',
+    description: 'Column header of the Test Studio list of test runs (when the run finished), and the name of that field in its filter.',
+  },
+  filterAriaLabel: {
+    id: 'testStudio.resultsList.filterAriaLabel',
+    defaultMessage: 'Filter test runs',
+    description: 'Screen-reader label of the filter above the Test Studio list of test runs.',
+  },
+  filterPlaceholder: {
+    id: 'testStudio.resultsList.filterPlaceholder',
+    defaultMessage: 'Find test runs',
+    description: 'Placeholder of the filter above the Test Studio list of test runs.',
+  },
+  filterConstraint: {
+    id: 'testStudio.resultsList.filterConstraint',
+    defaultMessage: 'In text, * matches any characters and ? matches one, for example Test Run ID = invoices-2026*.',
+    description:
+      'Hint under the filter of the Test Studio list of test runs. The * and ? are typed by the user and stay as they are; "Test Run ID" is the column name and "invoices-2026*" an example value.',
+  },
+  matchCount: {
+    id: 'testStudio.resultsList.matchCount',
+    defaultMessage: '{shown, number} of {total, plural, one {# run} other {# runs}}',
+    description:
+      'Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded.',
+  },
+  emptyTitle: {
+    id: 'testStudio.resultsList.emptyTitle',
+    defaultMessage: 'No test runs found',
+    description: 'Heading of the Test Studio list of test runs when the selected date range holds none.',
+  },
+  emptyBody: {
+    id: 'testStudio.resultsList.emptyBody',
+    defaultMessage: 'No test runs available for the selected time period.',
+    description: 'Text of the Test Studio list of test runs when the selected date range holds none.',
+  },
+});
+
+const column = (key: RunFilterKey) => messages[`column.${key}`];
 
 const TestResultsList = ({
   timePeriodHours,
@@ -155,12 +293,16 @@ const TestResultsList = ({
   activeTestRuns = [],
   onTestComplete,
 }: TestResultsListProps): React.JSX.Element => {
+  const intl = useIntl();
   const { versions } = useConfigurationVersions();
   // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
   const { groups } = useUserRole();
   const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   const { formatDateTime } = useFormatters();
   const paginationLabels = usePaginationLabels();
+  const propertyFilterI18nStrings = usePropertyFilterI18nStrings();
+  const valuesLabel = usePropertyFilterValuesLabel();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [testRuns, setTestRuns] = useState<TestRunItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -172,19 +314,21 @@ const TestResultsList = ({
   const [customDateRange, setCustomDateRange] = useState<DateRange | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [abortLoading, setAbortLoading] = useState(false);
-  // Persisted display preferences: pageSize (client-side rows per page)
-  // and numPages (how many pages worth of data to fetch). Their product,
-  // clamped at MAX_ITEMS_CEILING, is sent to the server as ``maxItems``.
+  // Rows per page, persisted. Display only: the list loads every run in the range.
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const [numPages, setNumPages] = useState<number>(DEFAULT_NUM_PAGES);
-  // The server caps ``getTestRuns`` at MAX_ITEMS_CEILING rows (see
-  // ``_GET_TEST_RUNS_ABSOLUTE_MAX`` in
-  // ``nested/api-resolvers/src/lambda/test_results_resolver/index.py``).
-  // Surfacing it here so an operator whose window has more runs sees a
-  // "narrow your range" hint rather than silently wondering where an
-  // older run went.
-  const [truncated, setTruncated] = useState(false);
-  const maxItems = Math.min(MAX_ITEMS_CEILING, pageSize * numPages);
+  // The list loads every run in the range up to TEST_RUNS_CEILING, the newest first.
+  // When that many come back the range may hold older ones, and the user is told to
+  // narrow it rather than left wondering where a run went.
+  const [reachedCeiling, setReachedCeiling] = useState(false);
+  // The server could not read the whole range (it ran out of time, or a read failed) and
+  // marks every run it returned, so a short list is not taken for the whole range.
+  const [listIncomplete, setListIncomplete] = useState(false);
+  // Narrows the table to the selected runs, pausing the filter, whose tokens stay as they were.
+  const [showOnlySelected, setShowOnlySelected] = useState(false);
+  // Nothing left to show only, so the toggle switches itself off.
+  useEffect(() => {
+    if (selectedItems.length === 0) setShowOnlySelected(false);
+  }, [selectedItems.length]);
 
   // Load saved time period from localStorage on mount
   useEffect(() => {
@@ -201,9 +345,6 @@ const TestResultsList = ({
         const parsed = JSON.parse(savedPrefs);
         if (typeof parsed.pageSize === 'number' && PAGE_SIZE_OPTIONS.includes(parsed.pageSize)) {
           setPageSize(parsed.pageSize);
-        }
-        if (typeof parsed.numPages === 'number' && NUM_PAGES_OPTIONS.includes(parsed.numPages)) {
-          setNumPages(parsed.numPages);
         }
       } catch {
         // Ignore malformed prefs — fall back to defaults.
@@ -224,16 +365,93 @@ const TestResultsList = ({
     }
   };
 
-  // Remove the URL effect since we're using props now
-  // Use collection hook for pagination, filtering, and sorting
-  const { items, collectionProps, paginationProps, filterProps } = useCollection(testRuns, {
-    filtering: {
-      empty: 'No test runs found',
-      noMatch: 'No test runs match the filter',
+  // The filter runs in the browser over every loaded run: compound (and/or, with groups),
+  // with * and ? in text values (runFilter.ts). It lives in the URL, so a filtered list can
+  // be shared and survives a reload. The selection is the parent's, outside the collection,
+  // so a filter change never drops it: find run A, select it, find run B, select it, compare.
+  const urlFilter = searchParams.get(RUN_FILTER_PARAM);
+  const filteringProperties = useMemo(
+    () =>
+      runFilteringProperties(
+        {
+          properties: {
+            testRunId: intl.formatMessage(column('testRunId')),
+            testSetName: intl.formatMessage(column('testSetName')),
+            configVersion: intl.formatMessage(column('configVersion')),
+            status: intl.formatMessage(column('status')),
+            context: intl.formatMessage(column('context')),
+            filesCount: intl.formatMessage(column('filesCount')),
+            createdAt: intl.formatMessage(column('createdAt')),
+            completedAt: intl.formatMessage(column('completedAt')),
+          },
+          valuesOf: valuesLabel,
+        },
+        PropertyFilterDateForm,
+      ),
+    [intl, valuesLabel],
+  );
+  const filteringOptions = useMemo(() => runFilteringOptions(testRuns as unknown as Record<string, unknown>[]), [testRuns]);
+
+  const list = useCollection(testRuns, {
+    propertyFiltering: {
+      filteringProperties,
+      defaultQuery: parseRunFilter(urlFilter) ?? EMPTY_RUN_FILTER,
+      empty: <TableEmptyState title={intl.formatMessage(messages.emptyTitle)} description={intl.formatMessage(messages.emptyBody)} />,
+      noMatch: <TableNoMatchState onClearFilter={() => applyFilter(EMPTY_RUN_FILTER)} />,
     },
     pagination: { pageSize },
     sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
   });
+  const { actions, filteredItemsCount, propertyFilterProps } = list;
+
+  // A selection outlives the range it was made in: select run A, load another range to find
+  // run B, select it, compare. A selected run the loaded range does not hold stays selected
+  // with the row it had when it was selected, which is all the strip, Compare (by id), Delete
+  // and Abort need. "Show only selected" lists every selected run: the loaded row where there
+  // is one, the held row otherwise. It is its own collection, so its sorting and page are its
+  // own and turning it off returns to the list exactly as it was.
+  const loadedRunIds = useMemo(() => new Set(testRuns.map((run) => run.testRunId)), [testRuns]);
+  const selectedRuns = useMemo(() => {
+    const loaded = new Map(testRuns.map((run) => [run.testRunId, run]));
+    return selectedItems.map((item) => loaded.get(item.testRunId) ?? item);
+  }, [testRuns, selectedItems]);
+  const selectedOnly = useCollection(selectedRuns, {
+    pagination: { pageSize },
+    sorting: { defaultState: { sortingColumn: { sortingField: 'createdAt' }, isDescending: true } },
+  });
+  const showingOnlySelected = showOnlySelected && selectedItems.length > 0;
+  const { items, collectionProps, paginationProps } = showingOnlySelected ? selectedOnly : list;
+  // Every row the table shows across its pages, filtered and sorted as it shows them: what the
+  // download exports, so a filtered list downloads the runs it lists.
+  const shownRuns = showingOnlySelected ? selectedOnly.allPageItems : list.allPageItems;
+
+  /** Filters the list, and writes the filter to the URL (or removes it, when there is none). */
+  function applyFilter(query: PropertyFilterQuery): void {
+    actions.setPropertyFiltering(query);
+    const serialized = serializeRunFilter(query);
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (serialized) next.set(RUN_FILTER_PARAM, serialized);
+        else next.delete(RUN_FILTER_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }
+
+  // A filter the URL gains while the list is open (Back, Forward, a link opened in place) is
+  // applied too. One that cannot be read is ignored and taken out of the URL.
+  useEffect(() => {
+    const fromUrl = parseRunFilter(urlFilter);
+    if (urlFilter && !fromUrl) {
+      applyFilter(propertyFilterProps.query);
+      return;
+    }
+    if (serializeRunFilter(fromUrl ?? EMPTY_RUN_FILTER) !== serializeRunFilter(propertyFilterProps.query)) {
+      actions.setPropertyFiltering(fromUrl ?? EMPTY_RUN_FILTER);
+    }
+  }, [urlFilter]);
 
   const handleTestRunSelect = (testRunId: string): void => {
     window.location.hash = `#/test-studio?tab=results&testRunId=${testRunId}`;
@@ -278,19 +496,16 @@ const TestResultsList = ({
     try {
       setLoading(true);
       const variables = customDateRange
-        ? { startDateTime: customDateRange.startDateTime, endDateTime: customDateRange.endDateTime, maxItems }
-        : { timePeriodHours, maxItems };
+        ? { startDateTime: customDateRange.startDateTime, endDateTime: customDateRange.endDateTime, maxItems: TEST_RUNS_CEILING }
+        : { timePeriodHours, maxItems: TEST_RUNS_CEILING };
       const result = (await client.graphql({
         query: getTestRuns,
         variables,
       })) as GqlResult;
 
       const completedRuns = result.data.getTestRuns || [];
-      // Resolver returns at most ``maxItems`` rows (server clamps to
-      // MAX_ITEMS_CEILING). If we received exactly the requested count,
-      // there may be older runs the user can't see without either
-      // narrowing the date range or raising the preferences.
-      setTruncated(completedRuns.length >= maxItems);
+      setReachedCeiling(completedRuns.length >= TEST_RUNS_CEILING);
+      setListIncomplete(completedRuns.some((run: { listIncomplete?: boolean | null } | null) => run?.listIncomplete === true));
 
       // Add active test runs with progress
       const activeRunsWithProgress = activeTestRuns.map((run) => ({
@@ -329,12 +544,12 @@ const TestResultsList = ({
 
   useEffect(() => {
     fetchTestRuns();
-  }, [timePeriodHours, activeTestRuns, customDateRange, maxItems]);
+  }, [timePeriodHours, activeTestRuns, customDateRange]);
 
   const downloadToExcel = () => {
     // Convert test runs data to CSV format
     const headers = ['Test Run ID', 'Test Set', 'Context', 'Config Profile', 'Status', 'Files Count', 'Created At', 'Completed At'];
-    const csvData = testRuns.map((run) => [
+    const csvData = shownRuns.map((run) => [
       run.testRunId,
       run.testSetName || '',
       run.context || '',
@@ -468,34 +683,15 @@ const TestResultsList = ({
           ]}
         />
       )}
-      {truncated && (
-        <Flashbar
-          items={[
-            {
-              type: 'info',
-              header: `Showing the ${maxItems} most recent test runs`,
-              content:
-                maxItems >= MAX_ITEMS_CEILING
-                  ? `The selected time range contains more than ${MAX_ITEMS_CEILING} completed test runs. The server returns at most ${MAX_ITEMS_CEILING} — narrow the date range to see older runs.`
-                  : `You configured ${maxItems} rows in preferences (${numPages} pages × ${pageSize}). Raise page size or page count in preferences (max ${MAX_ITEMS_CEILING}), or narrow the date range, to see more.`,
-              dismissible: true,
-              onDismiss: () => setTruncated(false),
-            },
-          ]}
-        />
-      )}
+      {listIncomplete && <Alert type="warning">{intl.formatMessage(messages.listIncomplete)}</Alert>}
+      {reachedCeiling && <Alert type="info">{intl.formatMessage(messages.ceilingReached, { count: TEST_RUNS_CEILING })}</Alert>}
       <TableHeader
-        // ``Test Results (K of N)`` when any row is selected — matches
-        // Cloudscape's counter convention and makes the "why is this row
-        // already checked?" state legible after tab switches. The parent
-        // ``TestStudioLayout`` holds ``selectedTestItems`` in React state,
-        // so selections persist across the Sets / Executions / Results /
-        // Comparison tabs of Test Studio until the user clears them or
-        // the whole Test Studio unmounts. The "Clear selection" button
-        // below is the easy escape.
-        title={
-          selectedItems.length > 0 ? `Test Results (${selectedItems.length} of ${testRuns.length})` : `Test Results (${testRuns.length})`
-        }
+        // The counter is the runs loaded, and nothing else: the filter shows how many of them
+        // match, and the strip under it how many are selected. The parent ``TestStudioLayout``
+        // holds the selection, so it persists across the Sets / Executions / Results /
+        // Comparison tabs until the user clears it or Test Studio unmounts.
+        title={intl.formatMessage(messages.title)}
+        counter={intl.formatMessage(messages.counter, { count: testRuns.length })}
         actionButtons={
           <SpaceBetween direction="horizontal" size="xs">
             <ButtonDropdown loading={loading} onItemClick={handleTimePeriodChange} items={TIME_PERIOD_OPTIONS}>
@@ -509,10 +705,23 @@ const TestResultsList = ({
                   })()
                 : `Load: ${TIME_PERIOD_OPTIONS.find((opt) => opt.hours === timePeriodHours)?.text || ''}`}
             </ButtonDropdown>
-            <Button iconName="refresh" variant="normal" loading={loading} onClick={handleRefresh} />
-            <Button iconName="download" variant="normal" loading={loading} onClick={downloadToExcel} />
+            <Button
+              iconName="refresh"
+              variant="normal"
+              loading={loading}
+              onClick={handleRefresh}
+              ariaLabel={intl.formatMessage(messages.refresh)}
+            />
+            <Button
+              iconName="download"
+              variant="normal"
+              loading={loading}
+              onClick={downloadToExcel}
+              ariaLabel={intl.formatMessage(messages.download)}
+            />
             <Button
               iconName="remove"
+              ariaLabel={intl.formatMessage(messages.deleteSelected)}
               variant="normal"
               onClick={() => setIsDeleteModalVisible(true)}
               disabled={selectedItems.length === 0}
@@ -551,76 +760,87 @@ const TestResultsList = ({
         columnDefinitions={[
           {
             id: 'testRunId',
-            header: 'Test Run ID',
+            header: intl.formatMessage(column('testRunId')),
             cell: getTestRunIdCell,
             sortingField: 'testRunId',
             width: 300,
           },
           {
             id: 'testSetName',
-            header: 'Test Set Name',
+            header: intl.formatMessage(column('testSetName')),
             cell: getTestSetNameCell,
             sortingField: 'testSetName',
             width: 150,
           },
           {
             id: 'filesCount',
-            header: 'Files Count',
+            header: intl.formatMessage(column('filesCount')),
             cell: (item) => item.filesCount,
             sortingField: 'filesCount',
             width: 100,
           },
           {
             id: 'configVersion',
-            header: 'Config Profile',
+            header: intl.formatMessage(column('configVersion')),
             cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
             sortingField: 'configVersion',
             width: 150,
           },
           {
             id: 'status',
-            header: 'Status',
+            header: intl.formatMessage(column('status')),
             cell: getStatusCell,
             sortingField: 'status',
             width: 200,
           },
           {
             id: 'context',
-            header: 'Context',
+            header: intl.formatMessage(column('context')),
             cell: getContextCell,
             sortingField: 'context',
             width: 200,
           },
           {
             id: 'createdAt',
-            header: 'Created At',
+            header: intl.formatMessage(column('createdAt')),
             cell: (item) => formatDateTime(new Date(item.createdAt)),
             sortingField: 'createdAt',
           },
           {
             id: 'completedAt',
-            header: 'Completed At',
+            header: intl.formatMessage(column('completedAt')),
             cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : 'N/A'),
             sortingField: 'completedAt',
           },
         ]}
         selectionType="multi"
         filter={
-          <TextFilter
-            filteringText={filterProps.filteringText}
-            onChange={filterProps.onChange}
-            filteringAriaLabel="Filter test runs"
-            filteringPlaceholder="Find test runs"
-          />
+          <SpaceBetween size="s">
+            <PropertyFilter
+              query={propertyFilterProps.query}
+              onChange={({ detail }) => applyFilter(detail)}
+              filteringProperties={propertyFilterProps.filteringProperties}
+              filteringOptions={filteringOptions}
+              enableTokenGroups
+              i18nStrings={propertyFilterI18nStrings}
+              filteringAriaLabel={intl.formatMessage(messages.filterAriaLabel)}
+              filteringPlaceholder={intl.formatMessage(messages.filterPlaceholder)}
+              filteringConstraintText={intl.formatMessage(messages.filterConstraint)}
+              countText={intl.formatMessage(messages.matchCount, { shown: filteredItemsCount ?? testRuns.length, total: testRuns.length })}
+              expandToViewport
+              disabled={showingOnlySelected}
+            />
+            {selectedItems.length > 0 && (
+              <SelectedRunsStrip
+                runs={selectedItems.map((item) => ({ runId: item.testRunId, inRange: loadedRunIds.has(item.testRunId) }))}
+                onDeselect={(index) => setSelectedItems(selectedItems.filter((_, i) => i !== index))}
+                showOnlySelected={showingOnlySelected}
+                onShowOnlySelectedChange={setShowOnlySelected}
+              />
+            )}
+          </SpaceBetween>
         }
-        empty={
-          <Box textAlign="center" color="inherit">
-            <b>No test runs found</b>
-            <Box variant="p" color="inherit">
-              No test runs available for the selected time period.
-            </Box>
-          </Box>
-        }
+        empty={collectionProps.empty}
         loading={loading}
         stickyHeader
         pagination={
@@ -636,38 +856,15 @@ const TestResultsList = ({
             title="Preferences"
             confirmLabel="Confirm"
             cancelLabel="Cancel"
-            preferences={{ pageSize, custom: numPages }}
+            preferences={{ pageSize }}
             pageSizePreference={{
               title: 'Rows per page',
               options: PAGE_SIZE_OPTIONS.map((v) => ({ value: v, label: `${v} rows` })),
             }}
-            customPreference={(customValue: number, setCustomValue) => (
-              <FormField
-                label="Number of pages to fetch"
-                description={`Sends maxItems = rows × pages to the server (capped at ${MAX_ITEMS_CEILING}). Narrow the date range if you need to see runs older than the fetched window.`}
-              >
-                <Select
-                  selectedOption={{
-                    value: String(customValue),
-                    label: `${customValue} pages`,
-                  }}
-                  options={NUM_PAGES_OPTIONS.map((v) => ({ value: String(v), label: `${v} pages` }))}
-                  onChange={({ detail }) => setCustomValue(Number(detail.selectedOption.value))}
-                />
-              </FormField>
-            )}
             onConfirm={({ detail }) => {
-              // ``preferences.custom = numPages`` is seeded above, so
-              // detail.custom is guaranteed to be present. Validate the
-              // value against NUM_PAGES_OPTIONS anyway — a Cloudscape
-              // version bump or a stale localStorage read shouldn't be
-              // able to slip an out-of-range value into the setting.
               const nextPageSize = detail.pageSize ?? pageSize;
-              const rawCustom = (detail as { custom: number }).custom;
-              const nextNumPages = NUM_PAGES_OPTIONS.includes(rawCustom) ? rawCustom : DEFAULT_NUM_PAGES;
               setPageSize(nextPageSize);
-              setNumPages(nextNumPages);
-              localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ pageSize: nextPageSize, numPages: nextNumPages }));
+              localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ pageSize: nextPageSize }));
             }}
           />
         }
