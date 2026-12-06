@@ -101,6 +101,18 @@ if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
         tracing=os.environ.get("WORKFLOW_TRACING", "false") == "true",
     )
 
+# Triggers: approval maps an sqs trigger's queue to the trigger function and
+# retirement unmaps it (idp_common.workflows.triggers).
+if os.environ.get("WORKFLOW_TRIGGER_FUNCTION_ARN"):
+    from idp_common.workflows.triggers import TriggerWiring
+
+    _API.triggers = TriggerWiring(
+        lambda_client=boto3.client("lambda"),
+        sqs_client=boto3.client("sqs"),
+        function_arn=os.environ["WORKFLOW_TRIGGER_FUNCTION_ARN"],
+        function_timeout=int(os.environ.get("WORKFLOW_TRIGGER_FUNCTION_TIMEOUT", "60")),
+    )
+
 # Approval refuses an agent step naming a model the step function may not invoke.
 _API.agent_model_id = os.environ.get("WORKFLOWS_AGENT_MODEL_ID", "")
 

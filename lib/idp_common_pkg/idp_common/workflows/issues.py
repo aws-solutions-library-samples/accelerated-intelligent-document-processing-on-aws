@@ -74,6 +74,17 @@ CODES: dict[str, str] = {
     "agent.unknown_placeholder": "a prompt places a path the step does not read",
     "agent.output_not_object": "an agent step's output schema is not an object schema",
     "agent.output_property_name": "an output property name Bedrock tool use refuses",
+    # Triggers.
+    "trigger.duplicate_id": "two triggers of one definition have the same id",
+    "trigger.prefix_outside_root": "an s3 trigger's prefix is not under the intake "
+    "root",
+    "trigger.prefix_invalid": "an s3 trigger's prefix is not a usable key prefix",
+    "trigger.prefix_overlap": "two s3 triggers of one definition claim the same "
+    "objects",
+    "trigger.unknown_input": "a trigger maps an input the input schema does not "
+    "declare",
+    "trigger.queue_not_sqs": "an sqs trigger names a binding that is not an SQS queue",
+    "trigger.duplicate_queue": "two sqs triggers of one definition name the same queue",
     # Rule sets.
     "accumulator.term_not_money": "an accumulator's term is not a money term",
     "requires.missing_term": "a term the template requires is absent",
