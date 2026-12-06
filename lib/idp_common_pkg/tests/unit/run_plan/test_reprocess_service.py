@@ -803,11 +803,12 @@ class TestDeleteOutputDataArgPassing:
 
 
 class TestTheForwardDirectionStaysInScope:
-    """Omitting ``version`` must not move a document OUT of the caller's scope.
+    """Omitting ``version`` must not move a document off its own profile.
 
     An unpinned reprocess reaches ``queue_processor`` with no ``config_version``,
-    which resolves the **globally active** profile, a value nothing scope-checks.
-    A scoped caller's reprocess is therefore pinned to the document's own profile.
+    which resolves the **globally active** profile, a value nothing scope-checks
+    and whose preprocessing hook the document may never have run under. Every
+    caller's reprocess is therefore pinned to the document's own profile.
     """
 
     def test_a_scoped_caller_is_pinned_to_the_documents_own_profile(self, harness):
@@ -828,11 +829,41 @@ class TestTheForwardDirectionStaysInScope:
         assert harness.created() == [(KEY, "tenant-a2", "explicit-request")]
 
     @pytest.mark.parametrize("allowed", [None, []])
-    def test_an_unscoped_caller_is_not_pinned(self, harness, allowed):
-        """No pin, so the active profile is resolved when the run starts."""
+    def test_an_unscoped_caller_is_pinned_to_the_documents_own_profile(
+        self, harness, allowed
+    ):
+        """Not only a scoped caller: re-resolving would move the document onto
+        whichever profile is active when the run starts."""
         harness.documents.add(_document(profile="tenant-a"))
 
         harness.service.reprocess([KEY], allowed_versions=allowed)
+
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]
+
+    def test_a_document_stays_off_an_active_pii_initiating_profile(self, harness):
+        """The case that deletes data: with a "Redact copy and stop" profile
+        active, a document from another profile reprocessed without naming one
+        must not move onto it, or its preprocessing hook deletes the original."""
+        harness.manager = _Manager(active="claims__pii_stop")
+        harness.documents.add(_document(profile="claims"))
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "claims", "document-pin")]
+
+    @pytest.mark.parametrize("allowed", [None, []])
+    def test_a_named_profile_is_still_used(self, harness, allowed):
+        harness.documents.add(_document(profile="tenant-a"))
+
+        harness.service.reprocess([KEY], version="other", allowed_versions=allowed)
+
+        assert harness.created() == [(KEY, "other", "explicit-request")]
+
+    def test_a_document_with_no_profile_resolves_the_active_one(self, harness):
+        """Nothing to keep, so it is assigned one the way a new upload is."""
+        harness.documents.add(_document(profile=None, revision=None))
+
+        harness.service.reprocess([KEY])
 
         assert harness.created() == [(KEY, None, "active-profile")]
 
@@ -905,16 +936,30 @@ class TestTheServiceKeepsACallerInScope:
 
 
 class TestConfigPrefixMappingsOnReprocess:
-    """Moving a mapping and reprocessing is how a backlog is re-run under a new
-    profile, but the mapping must never override the scope pin.
+    """A mapping assigns a profile on reprocess only where the document has none
+    of its own or the caller names one, and it must never override the pin.
 
     That ordering is the easy thing to get backwards: the pin exists for exactly
     the case "no explicit profile was requested", which is also the case a mapping
     wants to fill.
     """
 
-    def test_an_unscoped_caller_picks_up_the_mapping(self, harness, monkeypatch):
+    def test_the_documents_own_profile_beats_the_mapping(self, harness, monkeypatch):
+        """For an unscoped caller too. To re-run it under the mapping's profile,
+        name that profile."""
         harness.documents.add(_document(profile="tenant-a"))
+        harness.mappings(
+            monkeypatch, {"prefix": "acme/", "configProfile": "mapped-profile"}
+        )
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]
+
+    def test_a_document_with_no_profile_picks_up_the_mapping(
+        self, harness, monkeypatch
+    ):
+        harness.documents.add(_document(profile=None, revision=None))
         harness.mappings(
             monkeypatch, {"prefix": "acme/", "configProfile": "mapped-profile"}
         )
@@ -994,7 +1039,7 @@ class TestConfigPrefixMappingsOnReprocess:
         message = str(excinfo.value)
         assert "acme/" in message, "the refusal must name the mapping to edit"
         assert "upload metadata" not in message
-        assert "Reprocess without naming a profile" in message
+        assert "without naming a profile to keep the document's own" in message
 
     def test_a_refusal_for_one_document_queues_none_of_the_batch(
         self, harness, monkeypatch
@@ -1143,7 +1188,7 @@ class TestConfigPrefixMappingsOnReprocess:
     def test_no_mapping_leaves_the_reprocess_unpinned_as_before(
         self, harness, monkeypatch
     ):
-        harness.documents.add(_document(profile="tenant-a"))
+        harness.documents.add(_document(profile=None, revision=None))
         harness.mappings(monkeypatch)
 
         harness.service.reprocess([KEY])
@@ -1152,7 +1197,7 @@ class TestConfigPrefixMappingsOnReprocess:
         assert harness.created() == [(KEY, None, "active-profile")]
 
     def test_the_mapping_fields_reach_the_recreated_row(self, harness, monkeypatch):
-        harness.documents.add(_document(profile="tenant-a"))
+        harness.documents.add(_document(profile=None, revision=None))
         harness.mappings(
             monkeypatch, {"prefix": "acme/", "configProfile": "mapped-profile"}
         )

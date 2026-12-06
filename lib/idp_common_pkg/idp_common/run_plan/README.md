@@ -511,7 +511,7 @@ order:
 
 | Run | Profile | Revision |
 |---|---|---|
-| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for a caller with a configuration scope; the profile a prefix mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
+| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for every caller; for a document with no recorded profile, the profile a prefix or attribute mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
 | Reprocess from a later step | The document's own. Naming another is refused (`OTHER_PROFILE_BEGINNING_ONLY`), and prefix mappings are not consulted | The named revision, else the profile's published revision, else the pinned one |
 | Send-back, restart of a failed run | The document's own | The pinned one. `version` and `revision` are ignored |
 

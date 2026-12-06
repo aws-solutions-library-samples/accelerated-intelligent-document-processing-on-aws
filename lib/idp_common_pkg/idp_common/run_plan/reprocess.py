@@ -563,8 +563,11 @@ class ReprocessService:
     ) -> _Pins:
         """The configuration one accepted document runs under.
 
-        A reprocess from the beginning is assigned a configuration the way a
-        new upload is: see ``_version_for_document``. A later start keeps the
+        A reprocess from the beginning that names a profile is assigned a
+        configuration the way a new upload naming one is, and one that names no
+        profile keeps the document's own: see ``_version_for_document``. A
+        document with no recorded profile is assigned one the way a new upload
+        is. A later start keeps the
         document's own profile, which ``eligibility.check`` has enforced, at the
         revision the caller named or else the profile's published revision.
         Prefix mappings are not consulted for it: they assign a profile, and a
@@ -573,11 +576,13 @@ class ReprocessService:
         """
         document = answer.document
         if chooses and answer.start == BEGINNING:
-            # A scoped caller's reprocess stays pinned to the document's own
-            # profile, which `_refuse_outside_scope` has just verified.
-            pinned = (
-                getattr(document, "config_version", None) if allowed_versions else None
-            )
+            # A reprocess that names no profile stays on the document's own
+            # (for a scoped caller, `_refuse_outside_scope` has just verified it).
+            # Resolving it again could move the document onto whichever profile
+            # is active or mapped now, and that profile's preprocessing hook
+            # would then run on it: on a PII-initiating profile in "Redact copy
+            # and stop" mode, that deletes the original.
+            pinned = getattr(document, "config_version", None)
             return _Pins(
                 *self._version_for_document(
                     requested_version,
@@ -695,18 +700,19 @@ class ReprocessService:
            ``resolve_config_assignment`` as the metadata profile, which applies
            the same three modes the upload path applies, including refusing the
            reprocess outright under ``reject``.
-        2. **A scoped caller's reprocess stays pinned to the document's own
-           profile** (``pinned``), which the scope check has just verified.
-           ⚠️ This step must come *before* the prefix mapping, and the reason is
-           easy to get backwards: the pin exists for exactly the case "no
-           explicit profile was requested", which is also the case a mapping
-           would like to fill. Consulting the mapping first would let a
-           reprocess move a scoped caller's own document out of their scope.
-        3. **Then a prefix mapping**, so that moving a mapping and reprocessing
-           is how an operator re-runs a backlog under a new profile. Only
-           reachable for an unscoped caller or an Admin, and the resolved
-           profile is scope-checked anyway so the rule holds even if (2) ever
-           stops producing a pin.
+        2. **A reprocess that names no profile stays pinned to the document's
+           own profile** (``pinned``), for every caller. ⚠️ This step must come
+           *before* the prefix mapping, and the reason is easy to get backwards:
+           the pin exists for exactly the case "no explicit profile was
+           requested", which is also the case a mapping would like to fill.
+           Consulting the mapping first would let a reprocess move a scoped
+           caller's own document out of their scope, and move anyone's document
+           onto a profile whose preprocessing hook it never ran under -- a
+           PII-initiating profile in "Redact copy and stop" mode deletes the
+           original. To re-run a document under another profile, name it.
+        3. **Then a prefix mapping**, for a document with no recorded profile.
+           The resolved profile is scope-checked anyway, so the rule holds even
+           if (2) ever stops producing a pin.
         4. **Otherwise unpinned**, and ``queue_processor`` resolves the active
            profile.
 
@@ -781,8 +787,9 @@ class ReprocessService:
                     f"Refused: {object_key!r} is governed by the configuration "
                     f"prefix mapping for {decided.mapping_prefix!r}, which is set "
                     f"to refuse a conflicting profile rather than choose between "
-                    f"them. Reprocess without naming a profile to use the "
-                    f"mapping's own, or change that mapping's conflict mode."
+                    f"them. Name the mapping's own profile, reprocess without "
+                    f"naming a profile to keep the document's own, or change "
+                    f"that mapping's conflict mode."
                 )
             if decided.scope_denied:
                 # A mapping may resolve a profile outside the caller's scope even
@@ -866,7 +873,8 @@ class ReprocessService:
             # unrestricted.
             allowed_profiles=list(allowed_versions) if allowed_versions else None,
             # The document's stored attributes and the attribute mappings (#1851),
-            # so a reprocess from the beginning is routed as its upload would be.
+            # so a document with no recorded profile is routed as its upload
+            # would be.
             attributes=attributes,
             attribute_mappings=attribute_mappings,
         )

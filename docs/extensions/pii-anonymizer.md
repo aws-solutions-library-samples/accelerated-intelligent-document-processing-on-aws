@@ -153,15 +153,22 @@ A route that chooses the initiating profile runs the redaction hook, subject to 
 [supported formats](#formats). So to redact everything that lands under a prefix, point
 that prefix's mapping at the initiating profile rather than relying on activation.
 
-⚠️ **A reprocess can move a document onto the initiating profile.** A reprocess
-from the beginning that names no profile resolves the profile again: a caller
-restricted to a set of profiles keeps the document's own profile, but for anyone else
-a matching prefix mapping applies, and otherwise the active profile. So a document
-that ran under another profile, and was not redacted, is redacted when it is
-reprocessed that way while the initiating profile is active. In **Redact copy and
-stop** mode its original is then deleted. Name the profile in the Reprocess dialog to
-keep a document where it is. A reprocess from a later step does not run
-preprocessing, so it neither redacts a document nor deletes one. A document's **Config source** shows which route chose its
+**A reprocess request that names no profile keeps a document on its own profile.**
+Such a request, from the SDK, `idp-cli reprocess` without `--config-profile`, or the
+MCP `reprocess` tool, runs each document under the profile it was last processed
+under, for every caller. So activating the initiating profile does not pull earlier
+documents onto it, and a document that was not redacted is not redacted, or in
+**Redact copy and stop** mode deleted, by such a reprocess. A document with no
+recorded profile is assigned one the way a new upload is.
+
+⚠️ **The Reprocess dialog always names a profile.** It preselects the first selected
+document's profile, or the active profile when that one is not listed, and applies
+the choice to **every** selected document. A reprocess that names the initiating
+profile runs the hook, with the same effect as an upload naming it. So when the
+initiating profile is in Redact copy and stop mode, check the profile in the dialog
+before you confirm, and do not reprocess documents from several profiles in one
+selection. A reprocess from a later step does not run preprocessing, so it neither
+redacts a document nor deletes one. A document's **Config source** shows which route chose its
 profile.
 
 ## RBAC — how access works
