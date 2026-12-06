@@ -480,7 +480,16 @@ class TestDependencyMoves:
         def fetch(name):
             when = published.get(name, self.OLD)
             # Every version any case moves to, so only the rule under test decides.
-            versions = ["1.3.2", "2.0.0", "0.3.1", "0.4.0", "2.8.2", "2.0.3", "5.12.1"]
+            versions = [
+                "1.3.2",
+                "2.0.0",
+                "0.3.1",
+                "0.4.0",
+                "2.8.2",
+                "2.0.3",
+                "1.3.0",
+                "5.12.1",
+            ]
             return _meta(**{v: when for v in versions})
 
         return fetch
@@ -551,6 +560,86 @@ class TestDependencyMoves:
 
         item, _lock, _before = self._apply(tmp_path, fetch=fetch)
         assert item["class"] == "review"
+
+    def test_a_major_jump_is_judged_against_the_copy_it_replaced(self, tmp_path):
+        """Another copy already on the new major does not make the jump a
+        same-line move: each lockfile key is judged against its own past."""
+        other = {
+            "node_modules/other": {"version": "1.0.0"},
+            "node_modules/other/node_modules/fast-xml-builder": {"version": "2.0.0"},
+        }
+        lock = self._tree(tmp_path)
+        data = json.loads(lock.read_text())
+        data["packages"].update(other)
+        lock.write_text(json.dumps(data))
+        items = [dict(self.ITEM)]
+        dep_steward.apply_items(
+            items,
+            "auto",
+            root=tmp_path,
+            lock=self._relock(builder="2.0.3"),
+            fetch=self._fetch(),
+            now=NOW,
+        )
+        assert items[0]["class"] == "review"
+        assert "fast-xml-builder@2.0.3" in items[0]["reason"]
+
+    def test_a_copy_moving_to_a_version_another_copy_had_is_still_a_move(self):
+        before = _fxp_before()
+        before["packages"]["node_modules/x/node_modules/fast-xml-builder"] = {
+            "version": "2.0.0"
+        }
+        after = json.loads(json.dumps(before))
+        after["packages"]["node_modules/fast-xml-builder"]["version"] = "2.0.0"
+        assert dep_steward.unplanned_moves(before, after, [dict(self.ITEM)]) == [
+            "fast-xml-builder@2.0.0"
+        ]
+
+    def test_a_copy_outside_the_bumps_tree_goes_to_review(self, tmp_path):
+        """The same move at a key the bump does not reach is not the bump's."""
+        extra = {
+            "node_modules/tslib": {
+                "version": "2.8.1",
+                "dependencies": {"fast-xml-builder": "^1.3.2"},
+            },
+            "node_modules/tslib/node_modules/fast-xml-builder": {"version": "1.3.2"},
+        }
+        lock = self._tree(tmp_path)
+        data = json.loads(lock.read_text())
+        data["packages"]["node_modules/tslib/node_modules/fast-xml-builder"] = {
+            "version": "1.3.1"
+        }
+        lock.write_text(json.dumps(data))
+        items = [dict(self.ITEM)]
+        dep_steward.apply_items(
+            items,
+            "auto",
+            root=tmp_path,
+            lock=self._relock(extra=extra),
+            fetch=self._fetch(),
+            now=NOW,
+        )
+        assert items[0]["class"] == "review"
+        assert "fast-xml-builder@1.3.2" in items[0]["reason"]
+
+    def test_a_dependency_moving_down_goes_to_review(self, tmp_path):
+        item, _lock, _before = self._apply(tmp_path, naming="0.3.0", builder="1.3.0")
+        assert item["class"] == "review"
+        assert "fast-xml-builder@1.3.0" in item["reason"]
+
+    def test_a_peer_is_reached_but_nothing_beneath_it(self):
+        packages = {
+            "node_modules/a": {"version": "1.0.0", "peerDependencies": {"p": "*"}},
+            "node_modules/p": {"version": "1.0.0", "dependencies": {"q": "^1"}},
+            "node_modules/q": {"version": "1.0.0"},
+            "node_modules/o": {"version": "1.0.0"},
+        }
+        packages["node_modules/a"]["optionalDependencies"] = {"o": "^1"}
+        assert dep_steward.reachable(packages, ["node_modules/a"]) == {
+            "node_modules/a",
+            "node_modules/p",
+            "node_modules/o",
+        }
 
     def test_reachability_follows_nested_node_modules(self):
         """A nested copy resolves before the hoisted one, as node resolves it."""
@@ -911,7 +1000,7 @@ class TestPublishing:
                 "lockfile": "src/ui/package-lock.json",
             }
         ]
-        dep_steward.close_superseded_dependabot("9", items)
+        dep_steward.close_superseded_dependabot("9", items, "o/r")
         assert [c[3] for c in gh.ran("gh", "pr", "close")] == ["3"]
 
 
@@ -1007,9 +1096,12 @@ class TestTheTokenStaysOutOfArgvAndLogs:
         patch.write_text("diff\n")
         dep_steward.open_pr("auto", patch, [], "develop")
         _env, secrets = dep_steward.git_auth_env()
-        [(argv, env)] = [c for c in calls if "push" in c[0]]
-        assert not any(s in " ".join(argv) for s in secrets)
-        assert env.get("GIT_CONFIG_VALUE_0", "").endswith(secrets[1])
+        authed = [(argv, env) for argv, env in calls if argv[1] in ("fetch", "push")]
+        assert [argv[1] for argv, _env in authed] == ["fetch", "push"]
+        for argv, env in calls:
+            assert not any(s in " ".join(argv) for s in secrets)
+        for argv, env in authed:
+            assert env.get("GIT_CONFIG_VALUE_0", "").endswith(secrets[1])
 
     def test_the_base64_form_is_masked_in_actions(self, monkeypatch, capsys):
         monkeypatch.setenv("GH_TOKEN", self.TOKEN)
@@ -1137,7 +1229,7 @@ class TestDependabotTitles:
     def _close(self, monkeypatch, prs, to="7.1.2"):
         gh = _FakeGh(existing=prs)
         monkeypatch.setattr(dep_steward, "_run", gh)
-        dep_steward.close_superseded_dependabot("9", [{**self.AUTO, "to": to}])
+        dep_steward.close_superseded_dependabot("9", [{**self.AUTO, "to": to}], "o/r")
         return [c[3] for c in gh.ran("gh", "pr", "close")]
 
     def test_a_grouped_bump_closes_only_when_every_package_is_covered(
@@ -1209,7 +1301,7 @@ class TestDependabotTitles:
         gh = _FakeGh(existing=prs)
         monkeypatch.setattr(dep_steward, "_run", gh)
         items = [{**self.AUTO, "to": "6.0.6"}, {**self.AUTO, "to": "7.1.2"}]
-        dep_steward.close_superseded_dependabot("9", items)
+        dep_steward.close_superseded_dependabot("9", items, "o/r")
         assert sorted(c[3] for c in gh.ran("gh", "pr", "close")) == ["12", "13"]
 
     def test_a_single_bump_with_no_readable_target_stays_open(self, monkeypatch):

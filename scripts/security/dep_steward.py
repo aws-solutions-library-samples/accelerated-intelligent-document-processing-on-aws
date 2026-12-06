@@ -582,27 +582,53 @@ def landed(lock: Dict[str, Any], item: Dict[str, Any]) -> bool:
     return bool(on_line) and set(on_line) == {item["to"]}
 
 
-def unplanned_moves(
-    before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
-) -> List[str]:
-    """``package@version`` the relock brought in that the plan did not name.
+def _name(key: str) -> str:
+    return key.split("node_modules/")[-1]
 
-    A planned package may land only on its planned ``to``; every other package
-    may only stay as it was or drop out.
+
+def moved_copies(
+    before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
+) -> List[Tuple[str, str, Optional[str]]]:
+    """``(lockfile key, new version, version it replaced)`` for every copy the
+    relock moved that the plan did not name, judged per lockfile key.
+
+    A copy at a key that existed before has moved when its version changed,
+    even to a version another copy already had. A key new to the lockfile has
+    moved only when its version is one no copy of that name had before (one
+    that did is the same release placed elsewhere); what it replaced is then
+    the highest earlier version of that name, if any. A planned package may
+    land only on its planned ``to``; a copy that drops out is not a move.
     """
-    old, new = lock_snapshot(before), lock_snapshot(after)
+    old_pkgs = before.get("packages") or {}
+    old = lock_snapshot(before)
     names = {it["package"]: it for it in planned}
-    moved = []
-    for name, versions in sorted(new.items()):
-        for version in sorted(versions - old.get(name, set())):
-            it = names.get(name)
-            if it is None or version != it.get("to"):
-                moved.append(f"{name}@{version}")
+    moved: List[Tuple[str, str, Optional[str]]] = []
+    for key, entry in sorted((after.get("packages") or {}).items()):
+        if not key:
+            continue
+        name, version = _name(key), entry.get("version", "")
+        it = names.get(name)
+        if it is not None and version == it.get("to"):
+            continue
+        was = (old_pkgs.get(key) or {}).get("version")
+        if was is not None:
+            if was != version:
+                moved.append((key, version, was))
+        elif version not in old.get(name, set()):
+            earlier = sorted(
+                (v, x) for x in old.get(name, set()) if (v := parse_version(x))
+            )
+            moved.append((key, version, earlier[-1][1] if earlier else None))
     return moved
 
 
-#: Sections of a lockfile entry that name a package npm installs for it.
-_EDGE_SECTIONS = ("dependencies", "optionalDependencies", "peerDependencies")
+def unplanned_moves(
+    before: Dict[str, Any], after: Dict[str, Any], planned: List[Dict[str, Any]]
+) -> List[str]:
+    """``package@version`` for each copy ``moved_copies`` reports, deduplicated."""
+    return sorted(
+        {f"{_name(k)}@{v}" for k, v, _was in moved_copies(before, after, planned)}
+    )
 
 
 def _resolve(packages: Dict[str, Any], parent: str, name: str) -> Optional[str]:
@@ -619,22 +645,33 @@ def _resolve(packages: Dict[str, Any], parent: str, name: str) -> Optional[str]:
         base = base[:cut].rstrip("/") if cut > 0 else ""
 
 
+#: Edges ``reachable`` walks through. A peer is the consumer's to provide, so it
+#: is reached as a leaf: the peer itself may move with the bump, but nothing
+#: under it is the bump's doing.
+_WALKED = ("dependencies", "optionalDependencies")
+
+
 def reachable(packages: Dict[str, Any], roots: List[str]) -> set:
     """Every lockfile key in the dependency tree under ``roots``, inclusive."""
-    seen: set = set()
+    walked: set = set()
+    leaves: set = set()
     todo = [r for r in roots if r in packages]
     while todo:
         key = todo.pop()
-        if key in seen:
+        if key in walked:
             continue
-        seen.add(key)
+        walked.add(key)
         entry = packages.get(key) or {}
-        for section in _EDGE_SECTIONS:
+        for section in _WALKED:
             for dep in entry.get(section) or {}:
                 child = _resolve(packages, key, dep)
-                if child and child not in seen:
+                if child and child not in walked:
                     todo.append(child)
-    return seen
+        for dep in entry.get("peerDependencies") or {}:
+            child = _resolve(packages, key, dep)
+            if child:
+                leaves.add(child)
+    return walked | leaves
 
 
 def _published(meta: Dict[str, Any], version: str) -> Optional[dt.datetime]:
@@ -655,35 +692,34 @@ def judge_moves(
     fetch: Fetcher,
     now: dt.datetime,
 ) -> Tuple[List[str], Dict[str, List[str]]]:
-    """(moves that need a person, accepted moves per planned package).
+    """(moves that need a person, carried moves per planned package).
 
-    A package the plan did not name may move with an ``auto`` bump only when
-    all three hold, and each is checked against the relocked lockfile:
+    A copy the plan did not name (``moved_copies``) may move with an ``auto``
+    bump only when all of these hold, checked against the relocked lockfile:
 
-    - every copy of it at the new version is in the dependency tree of a planned
-      bump (``packages[*].dependencies`` from the bumped package's landed copy),
-      so it moved because the bumped release requires it;
-    - the lockfile held it before on the same compatibility line (``line_of``:
-      the major, or ``0.minor`` below 1.0) at a lower version;
+    - its key is in the dependency tree of a planned bump's landed copy, walked
+      through ``packages[*].dependencies`` (and optional ones; a peer only as a
+      leaf). This is what can be derived from the lockfile: the copy sits under
+      the bumped release. It does not prove the bump forced that copy's move;
+      the line and age rules below bound what such a move may be;
+    - it replaced an earlier version on the same compatibility line (``line_of``:
+      the major, or ``0.minor`` below 1.0) and moved upwards;
     - its new release is at least ``age_days`` old by the registry's own date.
 
     Anything else, including a registry that cannot be read, needs a person.
     """
-    moved = unplanned_moves(before, after, planned)
+    moved = moved_copies(before, after, planned)
     if not moved:
         return [], {}
-    old = lock_snapshot(before)
     packages = after.get("packages") or {}
-    by_name = {it["package"]: it for it in planned}
+    planned_names = {it["package"] for it in planned}
     trees = {
         it["package"]: reachable(
             packages,
             [
                 k
                 for k, v in packages.items()
-                if k
-                and k.split("node_modules/")[-1] == it["package"]
-                and v.get("version") == it["to"]
+                if k and _name(k) == it["package"] and v.get("version") == it["to"]
             ],
         )
         for it in planned
@@ -692,28 +728,18 @@ def judge_moves(
     meta: Dict[str, Dict[str, Any]] = {}
     refused: List[str] = []
     carried: Dict[str, List[str]] = {}
-    for spec in moved:
-        name, version = spec.rsplit("@", 1)
-        new = parse_version(version)
-        holders = {
-            k
-            for k, v in packages.items()
-            if k
-            and k.split("node_modules/")[-1] == name
-            and v.get("version") == version
-        }
-        owners = [p for p, tree in trees.items() if holders and holders <= tree]
-        prior = sorted(
-            v
-            for v in (parse_version(x) for x in old.get(name, set()))
-            if v is not None and new is not None and line_of(v) == line_of(new)
-        )
+    for key, version, was in moved:
+        name = _name(key)
+        spec = f"{name}@{version}"
+        new, prior = parse_version(version), parse_version(was or "")
+        owners = [p for p, tree in trees.items() if key in tree]
         if (
-            name in by_name
+            name in planned_names
             or new is None
+            or prior is None
+            or line_of(prior) != line_of(new)
+            or prior >= new
             or not owners
-            or not prior
-            or prior[-1] >= new
         ):
             refused.append(spec)
             continue
@@ -726,10 +752,11 @@ def judge_moves(
         if when is None or when > cutoff:
             refused.append(spec)
             continue
-        was = ".".join(map(str, prior[-1]))
         for owner in owners:
-            carried.setdefault(owner, []).append(f"{spec} (from {was})")
-    return refused, carried
+            line = f"{spec} (from {was})"
+            if line not in carried.setdefault(owner, []):
+                carried[owner].append(line)
+    return sorted(set(refused)), carried
 
 
 def apply_items(
@@ -1096,7 +1123,9 @@ def open_pr(klass: str, patch: Path, items: List[Dict[str, Any]], base: str) -> 
     # Forced deliberately, and only ever onto the steward's own branch: each run
     # rebuilds ``dep-steward/<class>`` from the base as one fresh commit, so the
     # branch's previous head (yesterday's batch) is meant to be replaced, and
-    # the open pull request on it updated in place. No other ref is forced.
+    # the open pull request on it updated in place. No other ref is forced. A
+    # person's commit pushed onto this branch is replaced too, so a fix to a
+    # steward pull request belongs on a branch of its own.
     _run(
         "git", "push", "--force", url, f"HEAD:refs/heads/{branch}",
         env=env, secrets=secrets,
@@ -1189,11 +1218,12 @@ def merge_when_green(
 
     if required is None:
         required = required_contexts(base)
+    repo = github_repo()
     end = time.monotonic() + deadline_minutes * 60
     while True:
         pr = json.loads(
             _run(
-                "gh", "pr", "view", number, "--json",
+                "gh", "pr", "view", number, "--repo", repo, "--json",
                 "state,headRefOid,files,statusCheckRollup",
             )
         )  # fmt: skip
@@ -1218,11 +1248,11 @@ def merge_when_green(
         print(f"✅ every check passed on #{number}")
         return 0
     _run(
-        "gh", "pr", "merge", number, "--merge", "--delete-branch",
+        "gh", "pr", "merge", number, "--repo", repo, "--merge", "--delete-branch",
         "--match-head-commit", pr["headRefOid"],
     )  # fmt: skip
     print(f"✅ merged #{number}")
-    close_superseded_dependabot(number, items)
+    close_superseded_dependabot(number, items, repo)
     return 0
 
 
@@ -1295,7 +1325,9 @@ def superseded(title: str, body: str, merged: Dict[Tuple[str, str], List[str]]) 
     return True
 
 
-def close_superseded_dependabot(number: str, items: List[Dict[str, Any]]) -> None:
+def close_superseded_dependabot(
+    number: str, items: List[Dict[str, Any]], repo: str
+) -> None:
     # Every version merged per package and directory: one lockfile can hold
     # two copies of a package on different lines, each bumped separately.
     # See `superseded` for when that covers a Dependabot pull request.
@@ -1309,14 +1341,15 @@ def close_superseded_dependabot(number: str, items: List[Dict[str, Any]]) -> Non
             merged.setdefault(key, []).append(it["to"])
     open_prs = json.loads(
         _run(
-            "gh", "pr", "list", "--author", "app/dependabot", "--state", "open",
+            "gh", "pr", "list", "--repo", repo, "--author", "app/dependabot",
+            "--state", "open",
             "--json", "number,title,body",
         )
     )  # fmt: skip
     for pr in open_prs:
         if superseded(pr["title"], pr.get("body") or "", merged):
             _run(
-                "gh", "pr", "close", str(pr["number"]), "--comment",
+                "gh", "pr", "close", str(pr["number"]), "--repo", repo, "--comment",
                 f"Superseded by #{number}, which the dependency steward merged.",
             )  # fmt: skip
 
