@@ -583,6 +583,10 @@ class ReprocessService:
             # would then run on it: on a PII-initiating profile in "Redact copy
             # and stop" mode, that deletes the original.
             pinned = getattr(document, "config_version", None)
+            if pinned and not requested_version:
+                # Kept, so no mapping can apply: they are not read, and a mapping
+                # table that cannot be read is no reason to report a failure.
+                return _Pins(pinned, requested_revision, SOURCE_DOCUMENT_PIN, None)
             return _Pins(
                 *self._version_for_document(
                     requested_version,

@@ -2498,3 +2498,51 @@ class TestAttributeMappingsOnReprocess:
         with pytest.raises(ValueError, match="name different profiles"):
             harness.service.reprocess([KEY])
         assert harness.queue.sent == []
+
+
+class TestAKeptProfileReadsNoMapping:
+    """A reprocess that keeps the document's profile cannot apply a mapping, so it
+    reads none and reports no mapping-table failure."""
+
+    def test_no_mapping_is_read(self, harness, monkeypatch):
+        reads = []
+        monkeypatch.setattr(
+            harness.service, "_prefix_mappings", lambda _m: reads.append(1) or []
+        )
+        monkeypatch.setattr(
+            harness.service,
+            "_attribute_mappings",
+            lambda _m: reads.append(2) or [],
+        )
+        harness.documents.add(_document(profile="tenant-a", attributes={"k": "v"}))
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]
+        assert reads == []
+
+    def test_an_unreadable_mapping_table_publishes_nothing(self):
+        h = _Harness()
+        h.documents.add(_document(profile="tenant-a"))
+
+        class Boom:
+            @property
+            def table(self):
+                raise RuntimeError("throttled")
+
+        h.manager = Boom()
+        h.service.reprocess([KEY])
+
+        assert h.created() == [(KEY, "tenant-a", "document-pin")]
+        assert "PrefixMappingLookupFailed" not in [name for name, _ in h.metrics]
+
+    def test_a_named_profile_still_reads_the_mappings(self, harness, monkeypatch):
+        reads = []
+        monkeypatch.setattr(
+            harness.service, "_prefix_mappings", lambda _m: reads.append(1) or []
+        )
+        harness.documents.add(_document(profile="tenant-a"))
+
+        harness.service.reprocess([KEY], version="other")
+
+        assert reads == [1]

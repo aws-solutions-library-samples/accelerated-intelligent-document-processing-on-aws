@@ -166,12 +166,16 @@ one the document ran under. A document with no recorded profile is assigned one 
 way a new upload is.
 
 ⚠️ **The Reprocess dialog always names a profile.** It preselects the first selected
-document's profile, or the active profile when that one is not listed, and applies
-the choice to **every** selected document. A reprocess that names the initiating
-profile runs the hook, with the same effect as an upload naming it. So when the
-initiating profile is in Redact copy and stop mode, check the profile in the dialog
-before you confirm, and do not reprocess documents from several profiles in one
-selection. A reprocess from a later step does not run preprocessing, so it neither
+document's profile, or the active profile when that one is not listed, or else the
+first profile you may use, and applies the choice to **every** selected document. A
+reprocess that names the initiating profile runs the hook, with the same effect as an
+upload naming it. A named profile is also subject to any
+[prefix mapping](../configuration-profiles.md#reprocessing) that governs the
+document's key: under **Mapping wins**, a mapping that points at the initiating
+profile moves the document onto it whatever the dialog shows. So when the initiating
+profile is in Redact copy and stop mode, check the profile in the dialog and the
+mappings for the documents' prefixes before you confirm, and do not reprocess
+documents from several profiles in one selection. A reprocess from a later step does not run preprocessing, so it neither
 redacts a document nor deletes one. A document's **Config source** shows which route chose its
 profile.
 
