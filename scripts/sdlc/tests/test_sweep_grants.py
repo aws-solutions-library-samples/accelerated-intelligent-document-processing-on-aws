@@ -54,6 +54,14 @@ def _covers_any_pool(resource) -> bool:
     return text == "*" or text.endswith(":userpool/*")
 
 
+#: The upgrade driver's user and group snapshot, on a pool ARN.
+POOL_READ_ACTIONS = (
+    "cognito-idp:ListUsers",
+    "cognito-idp:ListUsersInGroup",
+    "cognito-idp:DescribeResourceServer",
+)
+
+
 @pytest.fixture(scope="module")
 def statements():
     template = load_template(TEMPLATE)
@@ -75,3 +83,23 @@ def test_the_sweep_can_delete_a_leftover_pool(statements, action):
         and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))
         for s in statements
     ), f"{ROLE} no longer grants {action} on every user pool"
+
+
+@pytest.mark.parametrize("action", POOL_READ_ACTIONS)
+def test_the_upgrade_snapshot_can_read_a_pools_users(statements, action):
+    assert any(
+        _grants(s, action)
+        and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))
+        for s in statements
+    ), f"{ROLE} no longer grants {action} on every user pool"
+
+
+def test_the_sweep_can_restore_the_api_gateway_account_role(statements):
+    assert any(
+        _grants(s, "apigateway:PATCH")
+        and any(
+            _resource_text(r).endswith("::/account")
+            for r in _as_list(s.get("Resource"))
+        )
+        for s in statements
+    ), f"{ROLE} no longer grants apigateway:PATCH on the Region's account resource"
