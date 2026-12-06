@@ -1576,11 +1576,19 @@ _GET_TEST_RUNS_CEILING = 5000
 
 # Hydrating the keys. BatchGetItem takes at most 100 keys a call, so the ceiling
 # is 50 calls; they run on ``_HYDRATE_WORKERS`` threads sharing ``ddb_bounded``.
-# ``_HYDRATE_BUDGET_SECONDS`` keeps the whole hydrate inside the dispatcher's
-# 20 s: a chunk still running then is left out of the list, and logged.
 _HYDRATE_CHUNK_KEYS = 100
 _HYDRATE_WORKERS = 8
-_HYDRATE_BUDGET_SECONDS = 14.0
+
+# One time budget for the whole of ``getTestRuns``, under the dispatcher's 20 s
+# read timeout with room left to scope, build and serialise the list. It is a
+# single deadline, set once in ``get_test_runs`` and passed to every step (the
+# key query, the partition probe, the hydrate and the fallback scan), each of
+# which spends only what is left of it: per-step budgets would sum past the
+# dispatcher's 20 s when the key query is slow, and the caller would get an error
+# instead of a partial list. A step that finds the deadline passed stops and the
+# list is returned with what was read, and logged. A DynamoDB call already in
+# flight is not interrupted, so a slow one can overrun by its own read timeout.
+_GET_TEST_RUNS_BUDGET_SECONDS = 15.0
 
 # Why ``getTestRuns`` can still scan. ``TypeDateIndex`` lists a run once its row
 # carries ``ItemType`` and ``InitialEventTime``. The test runner has written both
@@ -1601,10 +1609,9 @@ _INDEX_UNAVAILABLE_PHRASES = (
     "backfilling global secondary index",
     "does not have the specified index",
 )
-# The fallback scan reads the whole table, so it stops here and lists what it
-# found rather than outlive the dispatcher's 20 s and keep reading after the
-# caller has gone.
-_FALLBACK_SCAN_BUDGET_SECONDS = 12.0
+# The fallback scan reads the whole table, so it stops at the deadline and lists
+# what it found rather than outlive the dispatcher's 20 s and keep reading after
+# the caller has gone.
 
 
 def _index_unavailable(error):
@@ -1618,13 +1625,21 @@ def _index_unavailable(error):
     )
 
 
-def _query_test_run_keys(table_name, start_iso, end_iso, max_items):
+def _deadline():
+    """The monotonic time by which ``getTestRuns`` must have read its list."""
+    return time.monotonic() + _GET_TEST_RUNS_BUDGET_SECONDS
+
+
+def _query_test_run_keys(table_name, start_iso, end_iso, max_items, deadline=None):
     """Keys of the newest ``max_items`` runs in the range, newest first.
 
     Keys only, typed as BatchGetItem takes them, from the ``TypeDateIndex``
     partition of test runs, following ``LastEvaluatedKey`` until the range is
-    exhausted or ``max_items`` are found.
+    exhausted, ``max_items`` are found, or ``deadline`` passes (the keys found by
+    then are returned, newest first, so the list is the newest part of the range).
     """
+    if deadline is None:
+        deadline = _deadline()
     query_kwargs = {
         "TableName": table_name,
         "IndexName": _TYPE_DATE_INDEX,
@@ -1649,6 +1664,13 @@ def _query_test_run_keys(table_name, start_iso, end_iso, max_items):
         )
         if "LastEvaluatedKey" not in response:
             break
+        if len(keys) < max_items and time.monotonic() >= deadline:
+            logger.warning(
+                f"Listing test run keys stopped at the "
+                f"{_GET_TEST_RUNS_BUDGET_SECONDS}s budget with {len(keys)} found; "
+                f"older runs in the range are left out of this list"
+            )
+            break
         query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
         query_kwargs["Limit"] = max_items - len(keys)
     return keys[:max_items]
@@ -1668,7 +1690,7 @@ def _index_holds_a_test_run(table_name):
     return bool(response.get("Items"))
 
 
-def _hydrate_test_runs(keys, table_name):
+def _hydrate_test_runs(keys, table_name, deadline=None):
     """The list fields of the rows ``keys`` name, in the order of ``keys``.
 
     Chunks of 100 keys run concurrently; each chunk retries its own
@@ -1678,8 +1700,11 @@ def _hydrate_test_runs(keys, table_name):
 
     Deliberately not ``with ThreadPoolExecutor(...)``: its ``__exit__`` waits for
     running futures, which would let one hung chunk hold the response past the
-    dispatcher's 20 s. See ``compare_test_runs`` for the same pattern.
+    dispatcher's 20 s. See ``compare_test_runs`` for the same pattern. A chunk
+    still running at ``deadline`` is left out of the list, and logged.
     """
+    if deadline is None:
+        deadline = _deadline()
     chunks = [
         keys[i : i + _HYDRATE_CHUNK_KEYS]
         for i in range(0, len(keys), _HYDRATE_CHUNK_KEYS)
@@ -1692,7 +1717,9 @@ def _hydrate_test_runs(keys, table_name):
             for chunk in chunks
         ]
         _, not_done = futures_wait(
-            futures, timeout=_HYDRATE_BUDGET_SECONDS, return_when=ALL_COMPLETED
+            futures,
+            timeout=max(0.0, deadline - time.monotonic()),
+            return_when=ALL_COMPLETED,
         )
         for future in futures:
             if future in not_done:
@@ -1704,8 +1731,8 @@ def _hydrate_test_runs(keys, table_name):
         if not_done:
             logger.warning(
                 f"{len(not_done)} of {len(chunks)} chunks of test runs were still "
-                f"being read after {_HYDRATE_BUDGET_SECONDS}s; they are left out "
-                f"of this list"
+                f"being read at the {_GET_TEST_RUNS_BUDGET_SECONDS}s budget; they "
+                f"are left out of this list"
             )
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
@@ -1717,7 +1744,7 @@ def _hydrate_test_runs(keys, table_name):
     return rows
 
 
-def _scan_test_runs(table_name, start_iso, end_iso, max_items):
+def _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline=None):
     """The newest ``max_items`` runs created in the range, from a full-table scan.
 
     Only for the states described above ``_TYPE_DATE_INDEX``. Reads the list
@@ -1741,7 +1768,8 @@ def _scan_test_runs(table_name, start_iso, end_iso, max_items):
             ":end": {"S": end_iso},
         },
     }
-    deadline = time.monotonic() + _FALLBACK_SCAN_BUDGET_SECONDS
+    if deadline is None:
+        deadline = _deadline()
     rows = []
     while True:
         response = ddb_bounded.scan(**scan_kwargs)
@@ -1750,8 +1778,8 @@ def _scan_test_runs(table_name, start_iso, end_iso, max_items):
             break
         if time.monotonic() >= deadline:
             logger.warning(
-                f"Fallback scan stopped after {_FALLBACK_SCAN_BUDGET_SECONDS}s with "
-                f"{len(rows)} test runs found; older ones may be missing"
+                f"Fallback scan stopped at the {_GET_TEST_RUNS_BUDGET_SECONDS}s "
+                f"budget with {len(rows)} test runs found; older ones may be missing"
             )
             break
         scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
@@ -1764,16 +1792,23 @@ def _scan_test_runs(table_name, start_iso, end_iso, max_items):
     return items[:max_items]
 
 
-def _query_test_runs_from_gsi(table_name, start_iso, end_iso, max_items):
+def _query_test_runs_from_gsi(
+    table_name, start_iso, end_iso, max_items, deadline=None
+):
     """The list fields of the newest ``max_items`` runs in the range.
 
     Finds the keys on ``TypeDateIndex`` and reads the rows' list fields with
     BatchGetItem (the index does not project ``Context``, ``ConfigVersion`` and
     the rest). Scans instead only while the index cannot answer; see the
-    comment above ``_TYPE_DATE_INDEX``.
+    comment above ``_TYPE_DATE_INDEX``. Every step spends from the one
+    ``deadline``; see ``_GET_TEST_RUNS_BUDGET_SECONDS``.
     """
+    if deadline is None:
+        deadline = _deadline()
     try:
-        keys = _query_test_run_keys(table_name, start_iso, end_iso, max_items)
+        keys = _query_test_run_keys(
+            table_name, start_iso, end_iso, max_items, deadline
+        )
     except ClientError as e:
         if not _index_unavailable(e):
             raise
@@ -1782,20 +1817,20 @@ def _query_test_runs_from_gsi(table_name, start_iso, end_iso, max_items):
             f"({e.response.get('Error', {}).get('Message')}); listing test runs "
             f"from a scan"
         )
-        return _scan_test_runs(table_name, start_iso, end_iso, max_items)
+        return _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline)
 
     logger.info(f"GSI query returned {len(keys)} test run keys (cap {max_items})")
     if keys:
-        items = _hydrate_test_runs(keys, table_name)
+        items = _hydrate_test_runs(keys, table_name, deadline)
         logger.info(f"BatchGetItem returned {len(items)} test run records")
         return items
-    if _index_holds_a_test_run(table_name):
+    if time.monotonic() >= deadline or _index_holds_a_test_run(table_name):
         return []
     logger.info(
         f"{_TYPE_DATE_INDEX} holds no test run; listing test runs from a scan "
         f"in case the upgrade backfill has not reached them"
     )
-    return _scan_test_runs(table_name, start_iso, end_iso, max_items)
+    return _scan_test_runs(table_name, start_iso, end_iso, max_items, deadline)
 
 
 def _build_test_run_list(items):
@@ -1845,6 +1880,7 @@ def get_test_runs(start_iso, end_iso, max_items=None):
     ``max_items`` is a caller-driven cap, clamped to
     ``[1, _GET_TEST_RUNS_CEILING]``; ``None`` (or omitted) means the ceiling.
     """
+    deadline = _deadline()
     table_name = os.environ["TRACKING_TABLE"]
 
     if max_items is None:
@@ -1860,7 +1896,9 @@ def get_test_runs(start_iso, end_iso, max_items=None):
         f"Fetching test runs between: {start_iso} and {end_iso} "
         f"(effective_max={effective_max})"
     )
-    items = _query_test_runs_from_gsi(table_name, start_iso, end_iso, effective_max)
+    items = _query_test_runs_from_gsi(
+        table_name, start_iso, end_iso, effective_max, deadline
+    )
     logger.info(f"Test runs found: {len(items)}")
 
     return _build_test_run_list(items)

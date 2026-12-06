@@ -1106,12 +1106,55 @@ def test_the_fallback_scan_stops_at_its_time_budget():
         "Items": [],
         "LastEvaluatedKey": {"PK": {"S": "doc#x"}, "SK": {"S": "none"}},
     }
-    with (
-        patch.object(index, "ddb_bounded", fake_client),
-        patch.object(index, "_FALLBACK_SCAN_BUDGET_SECONDS", 0),
-    ):
-        assert index._scan_test_runs("T", "a", "b", 10) == []
+    with patch.object(index, "ddb_bounded", fake_client):
+        assert index._scan_test_runs("T", "a", "b", 10, deadline=0) == []
     assert fake_client.scan.call_count == 1
+
+
+@pytest.mark.unit
+def test_the_key_query_stops_paging_at_the_deadline():
+    """A slow index is read only until the deadline; the keys found by then are
+    listed rather than the whole request failing at the dispatcher."""
+    fake_client = Mock()
+    fake_client.query.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    with patch.object(index, "ddb_bounded", fake_client):
+        keys = index._query_test_run_keys("T", "a", "b", 10, deadline=0)
+    assert len(keys) == 1
+    assert fake_client.query.call_count == 1
+
+
+@pytest.mark.unit
+def test_get_test_runs_spends_one_budget_across_its_steps():
+    """The hydrate gets what the key query left of the budget, not a fresh
+    allowance of its own, so a slow key query cannot push the list past the
+    dispatcher's 20 s."""
+    clock = {"now": 1000.0}
+    seen = {}
+
+    def slow_keys(table_name, start_iso, end_iso, max_items, deadline):
+        seen["keys_deadline"] = deadline
+        clock["now"] += 9.0
+        return [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]
+
+    def hydrate(keys, table_name, deadline):
+        seen["hydrate_remaining"] = deadline - clock["now"]
+        return []
+
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+        patch.object(index, "_query_test_run_keys", slow_keys),
+        patch.object(index, "_hydrate_test_runs", hydrate),
+    ):
+        index.get_test_runs("a", "b")
+
+    budget = index._GET_TEST_RUNS_BUDGET_SECONDS
+    assert seen["keys_deadline"] == 1000.0 + budget
+    assert seen["hydrate_remaining"] == pytest.approx(budget - 9.0)
+    assert budget < 20, "the budget must sit under the dispatcher's 20 s"
 
 
 # Lambda's limit on a synchronous response, which both hops of getTestRuns are:
