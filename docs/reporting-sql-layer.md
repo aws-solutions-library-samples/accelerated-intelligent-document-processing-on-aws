@@ -75,11 +75,16 @@ total that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
 metering cost, leave the Lambda rows out of the metering side:
 
 ```sql
-SELECT SUM(sum_cost) AS api_cost
+SELECT SUM(COALESCE(sum_cost, 0)) AS api_cost,
+       COUNT_IF(sum_cost IS NULL) AS unpriced_groups
 FROM metering_hourly
 WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
   AND service_api NOT LIKE 'lambda/%'
 ```
+
+`sum_cost` is NULL for a group with no pricing entry, so a bare `SUM(sum_cost)`
+understates the total without saying so; `unpriced_groups` says how many groups the
+figure leaves out.
 
 The same predicate applies to raw `metering` and to `metering_daily`. It does not
 exclude LambdaHook OCR rows (`service_api` `lambda_hook/<function>`, whose seventh

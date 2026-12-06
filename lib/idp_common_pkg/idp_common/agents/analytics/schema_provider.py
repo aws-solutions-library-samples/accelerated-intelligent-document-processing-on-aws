@@ -501,7 +501,9 @@ FROM (
 -- Metering cost for an all-in total that also adds control_plane_hourly and
 -- data_plane_lambda_hourly: leave out metering's Lambda rows, which
 -- data_plane_lambda_hourly already prices, or pipeline compute counts twice.
-SELECT SUM("sum_cost") AS api_cost
+-- sum_cost is NULL for an unpriced group: COALESCE it, and report how many.
+SELECT SUM(COALESCE("sum_cost", 0)) AS api_cost,
+       COUNT_IF("sum_cost" IS NULL) AS unpriced_groups
 FROM metering_hourly
 WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
   AND "service_api" NOT LIKE 'lambda/%'
