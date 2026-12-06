@@ -92,7 +92,6 @@ TRACKING_ISSUES: Dict[int, str] = {
     2314: "Reviewers and Annotators are refused the configuration profile list",
     2315: "The configuration page offers actions the signed-in role cannot perform",
     2316: "A Reviewer can open document-area pages outside their navigation",
-    2317: "Viewers can open pages whose operations are Admin and Author only",
 }
 ISSUES_URL = (
     "https://github.com/aws-solutions-library-samples/"
@@ -945,40 +944,6 @@ OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
         "Reviewer.",
         2316,
     ),
-    ("/documents/custom-models", "Reviewer"): (
-        "Custom models reads the test sets on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/custom-models", "Viewer"): (
-        "Custom models reads the test sets on mount, refused to a Viewer.",
-        2317,
-    ),
-    ("/documents/custom-models/:jobId", "Reviewer"): (
-        "A fine-tuning job's page offers Delete and Create profile, both refused to a "
-        "Reviewer.",
-        2316,
-    ),
-    ("/documents/custom-models/:jobId", "Viewer"): (
-        "A fine-tuning job's page offers Delete and Create profile to a Viewer, and "
-        "both are refused.",
-        2317,
-    ),
-    ("/documents/discovery", "Reviewer"): (
-        "Discovery lists its jobs on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/discovery", "Viewer"): (
-        "Discovery lists its jobs on mount, refused to a Viewer.",
-        2317,
-    ),
-    ("/documents/discovery/job/:jobId", "Reviewer"): (
-        "A discovery job's page lists the jobs on mount, refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/discovery/job/:jobId", "Viewer"): (
-        "A discovery job's page lists the jobs on mount, refused to a Viewer.",
-        2317,
-    ),
     ("/documents/mcp", "Reviewer"): (
         "The MCP page reads the profile list on mount, refused to a Reviewer.",
         2316,
@@ -994,15 +959,6 @@ OPEN_PAGE_FINDINGS: Dict[Tuple[str, str], Tuple[str, int]] = {
     ("/documents/pricing", "Reviewer"): (
         "Pricing reads the prices on mount, refused to a Reviewer.",
         2316,
-    ),
-    ("/documents/upload", "Reviewer"): (
-        "Upload reads the profile list and the samples on mount, and its upload is "
-        "refused to a Reviewer.",
-        2316,
-    ),
-    ("/documents/upload", "Viewer"): (
-        "Upload's purpose, uploading a document, is refused to a Viewer.",
-        2317,
     ),
     ("/documents/users", "Reviewer"): (
         "User management reads the profile list on mount before its Admin check, "

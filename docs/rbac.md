@@ -405,7 +405,7 @@ Chat with agent, Code intelligence: Reviewers and Annotators are refused on the 
 Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, and only an Admin may create one (Save as Profile), so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
 Delete a document version: deleteDocumentVersion, Admin only; listing and viewing versions follow View document details (see docs/document-versions.md)
 List/declare/delete tenants: listTenants, putTenant and deleteTenant, Admin only (see docs/multi-tenancy.md)
-List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY); the navigation offers Custom Models to Admin and Author only, and an Annotator-only console has no route to it
+List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY), but the Custom Models page and a fine-tuning job's page open for Admins and Authors only, because they exist to create and delete jobs (see Layer 3 below)
 ```
 
 ## Configuration-Profile Scoping (Use Case Isolation)
@@ -1609,6 +1609,16 @@ uses the profile's model.
 
 The UI adapts based on the user's role and scope:
 - Navigation sidebar shows only relevant features per role
+- **Pages open for the roles that can use them.** A page whose purpose, or whose reads when it opens, the API refuses to a role shows that role *You don't have access to this page* instead, with a link to their home page, rather than a page of refused reads. A user holding several groups opens a page when any of them does. Each page's roles are the groups that every one of its operations admits, set in `PAGE_ACCESS` (`src/ui/src/routes/page-roles.ts`) and checked against `scripts/api_rbac_expectations.yaml` by its test:
+
+  | Page | Opens for | Operations |
+  |------|-----------|------------|
+  | Upload Documents | Admin, Author | `uploadDocument` |
+  | Discovery, and a discovery job's page | Admin, Author | `listDiscoveryJobs`, `uploadDiscoveryDocument` |
+  | Custom Models, and a fine-tuning job's page | Admin, Author | `getTestSets`, `createFinetuningJob`, `deleteFinetuningJob`, `updateConfiguration` |
+  | Test Studio | Admin, Author, Annotator | the groups that have Test Studio (see [Test Studio run documents](#test-studio-run-documents)) |
+
+  The Document List, a document's page and its edit page, and the Knowledge Base query open for every role.
 - Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or BDA mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)

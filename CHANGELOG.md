@@ -55,6 +55,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
+- **Viewers no longer open Upload Documents, Discovery or Custom Models.** These pages, and a discovery job's or fine-tuning job's page, now open for Admins and Authors only, the roles the API serves them to; anyone else sees the access notice instead of a page of refused reads. Test Studio already opened for Admins, Authors and Annotators only. See [Layer 3: UI Adaptation](docs/rbac.md#layer-3-ui-adaptation-ux-convenience).
+
 - **Tighter log levels for model requests.** The prompt itself (system prompt, messages and tool configuration) is logged only at `DEBUG`. In the handlers that read a `BEDROCK_LOG_LEVEL` environment variable, the Bedrock client's logger now defaults to the function's `LogLevel` instead of `INFO`, and the variable still overrides it. When a model's output cannot be parsed, extraction, evaluation, assessment and rule validation (including Z3 value extraction) log the error without a preview of the output, which is logged at `DEBUG`. The LLM comparator's reason, class discovery's responses, Z3 extracted values, agent message and tool content, and the BDA HITL item are logged at `DEBUG` too. See [`LogLevel` — what `WARN` turns off](docs/monitoring.md#loglevel--what-warn-turns-off).
 
 - **The Review information panel shows the routing rule and its reason first.** The failed policy rules and the confidence alerts are behind one **Show details (n)**, where n counts both and is the panel's only count; it opens expanded for an item no routing rule placed and nobody sent to review. A document's earlier reviews moved from the panel to **Reports › History › Review Results**. See the [Annotator guide](docs/review-queues.md#annotator-guide).

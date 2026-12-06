@@ -14,6 +14,11 @@ import { mapNotificationsToFlashbar } from '../common/notification-flashbar';
 import useGraphQlApi from '../../hooks/use-graphql-api';
 import useAppContext from '../../contexts/app';
 
+import { useAppLayoutLabels } from '../common/labels';
+
+import Navigation from './navigation';
+import Breadcrumbs from './breadcrumbs';
+import ToolsPanel from './tools-panel';
 import DocumentList from '../document-list';
 import DocumentDetails from '../document-details';
 import DocumentsQueryLayout from '../document-kb-query-layout';
@@ -24,17 +29,14 @@ import DiscoveryJobDetails from '../discovery/DiscoveryJobDetails';
 import UserManagementLayout from '../user-management/UserManagementLayout';
 import ConfigPrefixMappingsLayout from '../config-prefix-mappings/ConfigPrefixMappingsLayout';
 import McpConfigurationLayout from '../mcp-configuration/McpConfigurationLayout';
-import { useAppLayoutLabels } from '../common/labels';
-
-import Navigation from './navigation';
-import Breadcrumbs from './breadcrumbs';
-import ToolsPanel from './tools-panel';
 import { ConfigurationProfileRoute, ConfigurationProfilesRoute } from '../../routes/ConfigurationRoutes';
 import PricingLayout from '../pricing-layout';
 import ModelConfigLimitsLayout from '../model-config-limits-layout';
 import CapacityPlanningLayout from '../capacity-planning/CapacityPlanningLayout';
 import CustomModelsLayout from '../custom-models/CustomModelsLayout';
 import { FinetuningJobDetail } from '../custom-models';
+import RequireRole from '../../routes/RequireRole';
+import { CUSTOM_MODELS_ROLES, CUSTOM_MODEL_JOB_ROLES, DISCOVERY_JOB_ROLES, DISCOVERY_ROLES, UPLOAD_ROLES } from '../../routes/page-roles';
 
 import { LATEST_PERIODS, PERIODS_TO_LOAD_STORAGE_KEY, resolveInitialPeriodsToLoad } from '../document-list/documents-table-config';
 
@@ -132,11 +134,46 @@ const GenAIIDPLayout = ({ children, tools }: GenAIIDPLayoutProps): React.JSX.Ele
               <Route path="pricing" element={<PricingLayout />} />
               <Route path="model-limits" element={<ModelConfigLimitsLayout />} />
               <Route path="capacity-planning" element={<CapacityPlanningLayout />} />
-              <Route path="custom-models" element={<CustomModelsLayout />} />
-              <Route path="custom-models/:jobId" element={<FinetuningJobDetail />} />
-              <Route path="upload" element={<UploadDocumentPanel />} />
-              <Route path="discovery" element={<DiscoveryPage />} />
-              <Route path="discovery/job/:jobId" element={<DiscoveryJobDetails />} />
+              <Route
+                path="custom-models"
+                element={
+                  <RequireRole roles={CUSTOM_MODELS_ROLES}>
+                    <CustomModelsLayout />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="custom-models/:jobId"
+                element={
+                  <RequireRole roles={CUSTOM_MODEL_JOB_ROLES}>
+                    <FinetuningJobDetail />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="upload"
+                element={
+                  <RequireRole roles={UPLOAD_ROLES}>
+                    <UploadDocumentPanel />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="discovery"
+                element={
+                  <RequireRole roles={DISCOVERY_ROLES}>
+                    <DiscoveryPage />
+                  </RequireRole>
+                }
+              />
+              <Route
+                path="discovery/job/:jobId"
+                element={
+                  <RequireRole roles={DISCOVERY_JOB_ROLES}>
+                    <DiscoveryJobDetails />
+                  </RequireRole>
+                }
+              />
               <Route path="users" element={<UserManagementLayout />} />
               {/* Above the path="*" catch-all below, or it never matches. */}
               <Route path="prefix-mappings" element={<ConfigPrefixMappingsLayout />} />
