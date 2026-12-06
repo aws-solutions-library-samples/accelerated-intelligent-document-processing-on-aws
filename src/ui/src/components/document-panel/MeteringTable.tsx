@@ -208,11 +208,14 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
 
   // Group items by context and add subtotals
   const tableItems: MeteringRowItem[] = [];
-  const contextGroups: Record<string, MeteringRowItem[]> = {};
+  // A null-prototype record, because the context comes from stored metering keys:
+  // on a plain object a context named `constructor`, `toString` or `__proto__`
+  // reads the inherited member, and `.push` on it throws.
+  const contextGroups: Record<string, MeteringRowItem[]> = Object.create(null) as Record<string, MeteringRowItem[]>;
 
   // Group raw items by context
   rawTableItems.forEach((item) => {
-    if (!contextGroups[item.context]) {
+    if (!Object.prototype.hasOwnProperty.call(contextGroups, item.context)) {
       contextGroups[item.context] = [];
     }
     contextGroups[item.context].push(item);

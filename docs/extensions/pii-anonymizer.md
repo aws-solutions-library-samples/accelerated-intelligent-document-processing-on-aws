@@ -55,7 +55,11 @@ for how it is kept in sync with upstream.
    `(REDACTED)` marker** in its name (e.g. `report(REDACTED).pdf`), tagged with S3
    metadata pointing at a **companion** configuration profile. When the original
    carries [document attributes](../document-attributes.md#where-attributes-appear),
-   the copy carries the same attributes.
+   the copy carries the same attributes, as a sidecar beside the copy, or as
+   inline metadata when a sidecar cannot be used (the copy's key is not printable
+   ASCII, or the sidecar cannot be written) and the set fits there. This is
+   best-effort: a set that fits neither is dropped, and the Redaction Report
+   shows that (see below).
 3. That upload re-triggers processing: the redacted copy is processed under the
    companion profile (which has no preprocessing hook, so it is not redacted
    again — a `(REDACTED)`-marker guard prevents any loop).
@@ -112,12 +116,53 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
    - `<base>__pii_target` — the *companion*, which processes the redacted copy.
-4. Click **Activate** to make the initiating profile active.
+
+   Both start as a copy of the base's configuration. If the base
+   cannot be read, the wizard shows the error and saves nothing. If the host
+   saves a profile but warns that part of its configuration will not take
+   effect (for example a routing rule that can never match), the wizard lists
+   those warnings under the created pair.
+4. Click **Activate** to make the initiating profile active. Activation does not
+   reach every document; see [Which documents are redacted](#which-documents-are-redacted).
 
 The preprocessing step is **generic** — a Lambda ARN plus key/value args — so the
 `preprocessing` section in **View/Edit Configuration** works for any preprocessing
 job, not just PII. This feature's settings (mode, model, redaction, companion,
 store_mapping) live in that hook's `args`.
+
+### Which documents are redacted
+
+⚠️ **Redaction follows the profile a document is processed under, not the active
+profile.** The preprocessing hook belongs to the initiating profile, so a document is
+redacted only when it resolves to that profile. Activating it sets only the fallback,
+the profile a document gets when nothing else chooses one. Each of these chooses a
+profile ahead of the active one, and a document it routes to any other profile is
+**not redacted**:
+
+- its upload names a profile, for example with the profile selector in **Upload
+  Documents** or `--config-profile` in the CLI;
+- a [prefix mapping](../configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+  governs its key;
+- an [attribute mapping](../configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute)
+  matches its attributes;
+- a Test Studio run submits it under the profile the run selects; or
+- it is [reprocessed](../configuration-profiles.md#reprocessing) under another
+  profile.
+
+A route that chooses the initiating profile runs the redaction hook, subject to the
+[supported formats](#formats). So to redact everything that lands under a prefix, point
+that prefix's mapping at the initiating profile rather than relying on activation.
+
+⚠️ **A reprocess can move a document onto the initiating profile.** A reprocess
+from the beginning that names no profile resolves the profile again: a caller
+restricted to a set of profiles keeps the document's own profile, but for anyone else
+a matching prefix mapping applies, and otherwise the active profile. So a document
+that ran under another profile, and was not redacted, is redacted when it is
+reprocessed that way while the initiating profile is active. In **Redact copy and
+stop** mode its original is then deleted. Name the profile in the Reprocess dialog to
+keep a document where it is. A reprocess from a later step does not run
+preprocessing, so it neither redacts a document nor deletes one. A document's **Config source** shows which route chose its
+profile.
 
 ## RBAC — how access works
 
@@ -152,8 +197,11 @@ Access follows the accelerator's existing **configuration-profile scoping**
 ## Redaction Report
 
 The **Redaction Report** tab shows a metadata-only audit (no PII by default):
-per-document PII count, mode, companion profile, redacted-copy location, and
-timestamp. When a mapping was stored, a **View mapping** action opens the
+per-document PII count, mode, whether the original's document attributes reached
+the redacted copy (**Attributes**: *Carried*, *Dropped*, or — when the original
+had none or the row was recorded before this column existed), companion profile, redacted-copy location, and timestamp. In
+*redact copy and stop* mode a *Dropped* copy is the only record left of the
+document, so look up its attributes from the producer. When a mapping was stored, a **View mapping** action opens the
 original→synthetic table — subject to the RBAC gate above.
 
 ## Cost and latency

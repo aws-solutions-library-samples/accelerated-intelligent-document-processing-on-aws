@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 describe('the Production adapter', () => {
-  it('completes an item that asks nothing with exactly the arguments it sent before questionnaires', async () => {
+  it('completes an item that asks nothing with no questionnaire argument', async () => {
     // An API from before questionnaires refuses an argument it does not know: answers and
     // channel must not be sent for an item without a questionnaire.
     type Seed = NonNullable<Parameters<typeof useProductionItemEdit>[1]>;
@@ -55,7 +55,11 @@ describe('the Production adapter', () => {
     const hook = renderHook(() => useProductionItemEdit('in/w2.pdf', seed));
     await act(() => hook.result.current.complete(undefined));
     const call = graphql.mock.calls.find(([a]) => (a as { query: unknown }).query === completeReviewItem)!;
-    expect(JSON.parse(JSON.stringify((call[0] as { variables: unknown }).variables))).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1' });
+    expect(JSON.parse(JSON.stringify((call[0] as { variables: unknown }).variables))).toEqual({
+      objectKey: 'in/w2.pdf',
+      cycleId: 'c1',
+      reviewResult: 'accepted',
+    });
   });
 
   it('Refresh reads the item, then the document', async () => {

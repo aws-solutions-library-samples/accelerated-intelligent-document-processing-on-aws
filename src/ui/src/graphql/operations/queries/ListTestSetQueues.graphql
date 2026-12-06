@@ -14,7 +14,7 @@ query ListTestSetQueues {
     priority
     eligibleAnnotators
     checklist
-    skipReasons
+    releaseReasons
     claimLeaseMinutes
     queueCountsAt
     updatedAt

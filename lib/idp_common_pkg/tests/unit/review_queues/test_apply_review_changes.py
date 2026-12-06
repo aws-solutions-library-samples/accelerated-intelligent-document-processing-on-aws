@@ -27,7 +27,11 @@ from idp_common.review_queues.apply_review import (
     review_record,
 )
 from idp_common.review_queues.exceptions import ReviewConflict
-from idp_common.review_queues.models import DraftRecord, ReviewItemRecord
+from idp_common.review_queues.models import (
+    DraftRecord,
+    ReviewItemRecord,
+    ReviewResultEntry,
+)
 from idp_common.review_queues.routing_inputs import build_inputs
 from idp_common.review_queues.service import BASE_KEY_FORMAT
 from idp_common.review_queues.store import ReviewStore, item_to_dynamo
@@ -119,6 +123,18 @@ def _document(*sections):
         config_version="lending",
         config_revision=4,
     )
+
+
+#: The review fields of a record whose item has no review results of its own.
+PRE_RESULTS_RECORD = {
+    "review_result": "accepted",
+    "review_reason": None,
+    "review_reason_label": None,
+    "review_target": None,
+    "review_note": None,
+    "review_queue": "default",
+    "review_results": [],
+}
 
 
 def _item(env, **overrides):
@@ -214,13 +230,15 @@ class TestCorrections:
         _apply(env, _document(_section(env, "1")))
 
         assert _stored(env, "1")["review"] == {
-            "v": 1,
+            "v": 2,
             "cycle_id": CYCLE,
             "reviewed_by": REVIEWER,
             "reviewed_at": DISPOSED_AT,
             "confirmed": True,
             "changed_paths": ["Vendor", "Total"],
             "changed_paths_truncated": False,
+            # An item written before review results: its disposition reads as one.
+            **PRE_RESULTS_RECORD,
         }
 
 
@@ -520,7 +538,7 @@ class TestASectionExtractedAgain:
         _apply(env, _document(_extracted_section(env)))
 
         assert _stored(env, "1")["review"] == {
-            "v": 1,
+            "v": 2,
             "cycle_id": CYCLE,
             "reviewed_by": REVIEWER,
             "reviewed_at": DISPOSED_AT,
@@ -529,6 +547,7 @@ class TestASectionExtractedAgain:
             "changed_paths": ["Date", "Vendor"],
             "changed_paths_truncated": False,
             "unapplied_paths": ["Lines[1].Amount", "Notes"],
+            **PRE_RESULTS_RECORD,
         }
 
     def test_alerts_on_corrected_paths_are_removed_and_the_others_kept(self, env):
@@ -605,7 +624,7 @@ class TestASectionExtractedAgain:
         ]
         stored = _stored(env, "1")
         assert stored["review"] == {
-            "v": 1,
+            "v": 2,
             "cycle_id": CYCLE,
             "reviewed_by": REVIEWER,
             "reviewed_at": DISPOSED_AT,
@@ -614,6 +633,7 @@ class TestASectionExtractedAgain:
             "changed_paths": [],
             "changed_paths_truncated": False,
             "unapplied_paths": [],
+            **PRE_RESULTS_RECORD,
         }
         # Nothing else of the result changed.
         assert {k: v for k, v in stored.items() if k != "review"} == before
@@ -829,3 +849,46 @@ class TestTheExtractedRecord:
 
     def test_short_lists_are_not_flagged(self):
         assert self._record(["A"], ["B"])["changed_paths_truncated"] is False
+
+
+class TestTheReviewResult:
+    def test_record_v2_carries_review_result(self, env):
+        earlier = ReviewResultEntry(
+            review_result="rerouted",
+            review_reason="fraud_team",
+            review_reason_label="Reroute to Fraud team",
+            review_target="Fraud team",
+            review_note="forged",
+            reviewed_by="ann@example.com",
+            reviewed_at="2026-11-16T08:00:00.000Z",
+            review_queue="default",
+        )
+        latest = ReviewResultEntry(
+            review_result="accepted",
+            review_reason="checked",
+            review_reason_label="Checked",
+            review_note="confirmed with the bank",
+            reviewed_by=REVIEWER,
+            reviewed_at=DISPOSED_AT,
+            review_queue="fraud",
+        )
+        _item(env, recorded_results=[earlier, latest])
+        _draft(env, "1", CORRECTED, ["Total"])
+
+        _apply(env, _document(_section(env, "1")))
+
+        record = _stored(env, "1")["review"]
+        assert record["v"] == 2
+        assert {k: record[k] for k in PRE_RESULTS_RECORD} == {
+            "review_result": "accepted",
+            "review_reason": "checked",
+            "review_reason_label": "Checked",
+            "review_target": None,
+            "review_note": "confirmed with the bank",
+            "review_queue": "fraud",
+            "review_results": [earlier.model_dump()],
+        }
+        assert (record["reviewed_by"], record["reviewed_at"]) == (
+            REVIEWER,
+            DISPOSED_AT,
+        )

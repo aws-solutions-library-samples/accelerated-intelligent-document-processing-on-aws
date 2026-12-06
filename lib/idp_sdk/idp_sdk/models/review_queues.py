@@ -10,6 +10,24 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 
+class ReviewReasonEntry(BaseModel):
+    """One accepted or reroute reason of a queue.
+
+    ``key`` is stable: routing rules test it as ``review_reason``.
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    key: str = Field(
+        description="Lower-case letters, digits and underscores, at most 64"
+    )
+    label: str = Field(description="What the reviewer chooses")
+    target: Optional[str] = Field(
+        default=None,
+        description="A reroute reason's target: a queue or a named external team",
+    )
+
+
 class ReviewQueueDefinition(BaseModel):
     """A production review queue.
 
@@ -66,8 +84,20 @@ class ReviewQueueDefinition(BaseModel):
     reject_reasons: Optional[List[str]] = Field(
         default=None, description="Reasons a reviewer can reject a document for"
     )
-    skip_reasons: Optional[List[str]] = Field(
-        default=None, description="Reasons a reviewer can skip a document for"
+    release_reasons: Optional[List[str]] = Field(
+        default=None,
+        description="Reasons a reviewer can release a document back to the queue for",
+    )
+    accepted_reasons: Optional[List[ReviewReasonEntry]] = Field(
+        default=None,
+        description="Reasons a reviewer can give on Complete (empty: none asked)",
+    )
+    rerouted_reasons: Optional[List[ReviewReasonEntry]] = Field(
+        default=None,
+        description=(
+            "Reasons a reviewer can reroute a document for, each with a target "
+            "(empty: the queue offers no reroute)"
+        ),
     )
     time_limit_minutes: Optional[int] = Field(
         default=None, description="Minutes a claimed document is held for its reviewer"

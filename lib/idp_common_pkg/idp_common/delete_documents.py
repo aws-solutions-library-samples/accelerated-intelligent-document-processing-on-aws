@@ -702,12 +702,25 @@ def delete_list_entries_robust(
 
 
 def _delete_run_records(tracking_table, object_key: str) -> int:
-    """
-    Delete all document version (run) items for a document.
+    """Delete all document version (run) items (``SK=run#<run_id>``) for a document."""
+    return _delete_partition_records(tracking_table, object_key, "run#", "run")
 
-    Run items are keyed PK=doc#<key>, SK=run#<run_id>. Returns the number of
-    run items deleted. Idempotent — safe on documents with no runs, and safe to run
-    again over a document whose run items a previous pass already removed.
+
+def _delete_history_records(tracking_table, object_key: str) -> int:
+    """Delete all document history items (``SK=hist#…``, IDP-0015) for a document."""
+    return _delete_partition_records(tracking_table, object_key, "hist#", "history")
+
+
+def _delete_partition_records(
+    tracking_table, object_key: str, prefix: str, what: str
+) -> int:
+    """
+    Delete every item of a document's partition whose sort key starts ``prefix``.
+
+    The items are keyed PK=doc#<key>, SK=<prefix>…; ``what`` names them in logs.
+    Returns the number of items deleted. Idempotent — safe on documents with none,
+    and safe to run again over a document whose items a previous pass already
+    removed.
 
     Raises:
         botocore.exceptions.ClientError: the query, or a run item's delete, was rejected
@@ -716,7 +729,7 @@ def _delete_run_records(tracking_table, object_key: str) -> int:
 
     ⚠️ **An AWS fault propagates; any other exception from one item's delete is logged
     and the remaining items are still attempted.** The two directions have different
-    costs. Run items are numerous and independent, so abandoning the rest of them over
+    costs. These items are numerous and independent, so abandoning the rest of them over
     one unexpected error leaves more behind than it cleans up — but a fault is a fault
     for the next item too, and the count this returns is the only thing the caller
     records, so swallowing a throttle reports a partial cleanup as a complete one.
@@ -727,18 +740,20 @@ def _delete_run_records(tracking_table, object_key: str) -> int:
     while True:
         query_kwargs: Dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(doc_pk)
-            & Key("SK").begins_with("run#"),
+            & Key("SK").begins_with(prefix),
             "ProjectionExpression": "PK, SK",
         }
         if exclusive_start_key:
             query_kwargs["ExclusiveStartKey"] = exclusive_start_key
         response = _call_with_retry(
-            f"run-record query for {object_key}", tracking_table.query, **query_kwargs
+            f"{what}-record query for {object_key}",
+            tracking_table.query,
+            **query_kwargs,
         )
         for item in response.get("Items", []):
             try:
                 _call_with_retry(
-                    f"run-record delete for {object_key}",
+                    f"{what}-record delete for {object_key}",
                     tracking_table.delete_item,
                     Key={"PK": item["PK"], "SK": item["SK"]},
                 )
@@ -746,14 +761,14 @@ def _delete_run_records(tracking_table, object_key: str) -> int:
             except (ClientError, BotoCoreError):
                 raise
             except Exception as e:
-                logger.error(f"Error deleting run item {item.get('SK')}: {str(e)}")
+                logger.error(f"Error deleting {what} item {item.get('SK')}: {str(e)}")
         # Membership rather than ``.get()``, for the reason given in
         # ``_query_shard_for_object_key``: against a bare mock the other form never ends.
         if "LastEvaluatedKey" not in response:
             break
         exclusive_start_key = response["LastEvaluatedKey"]
     if deleted:
-        logger.info(f"Deleted {deleted} run records for {object_key}")
+        logger.info(f"Deleted {deleted} {what} records for {object_key}")
     return deleted
 
 
@@ -913,6 +928,7 @@ def delete_single_document(
             "list_entries": False,
             "document_record": False,
             "run_records": 0,
+            "history_records": 0,
             "review_items": 0,
         },
         "errors": [],
@@ -1142,6 +1158,17 @@ def delete_single_document(
         result["deleted"]["run_records"] = run_count
     except Exception as e:
         error_msg = f"Error deleting run records: {str(e)}"
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+
+    # Delete the document's history entries (IDP-0015), which share its partition.
+    # Here rather than through review_store, so every delete path removes them.
+    try:
+        result["deleted"]["history_records"] = _delete_history_records(
+            tracking_table, object_key
+        )
+    except Exception as e:
+        error_msg = f"Error deleting history records: {type(e).__name__}"
         logger.error(error_msg)
         result["errors"].append(error_msg)
 

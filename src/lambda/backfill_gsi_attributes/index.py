@@ -144,7 +144,7 @@ def lambda_handler(event, context):
             pk = item.get("PK", "")
             
             # Determine what updates are needed
-            updates = _determine_updates(item, pk, run_exists)
+            updates = _determine_updates(item, pk, run_exists, sk=item.get("SK"))
             
             if not updates:
                 stats["skipped"] += 1
@@ -179,13 +179,22 @@ def lambda_handler(event, context):
     return stats
 
 
+#: ``SubmissionSource`` on a document the Test Studio copier submitted; the value
+#: ``idp_common.testrun_documents`` defines, restated because this handler carries
+#: no ``idp_common`` layer (a test pins the two together).
+SUBMISSION_SOURCE_TEST_STUDIO = "test-studio"
+
 _TEST_RUN_KEY_RE = re.compile(r"^doc#([^/]+-\d{8}-\d{6})/")
 
 
 def _looks_like_test_run_document(pk, item, run_exists=None):
     """True when this document item was submitted by a test run.
 
-    SubmissionSource/TestSetId are definitive when present. For documents stored
+    A TestSetId, or a SubmissionSource of ``test-studio``, is definitive when
+    present: the same markers ``idp_common.testrun_documents.has_test_run_marker``
+    reads, so a row is retyped exactly when the document APIs treat it as a test-run
+    document. Another source (the PII anonymizer's redacted copies) is production
+    work and is not retyped. For documents stored
     before those were recorded, the only signal is key shape
     ("<testSetId>-<YYYYMMDD>-<HHMMSS>/", written by the test file copier) — and a
     real upload can share it, since nothing stops a customer from organising a
@@ -194,7 +203,9 @@ def _looks_like_test_run_document(pk, item, run_exists=None):
     the shape alone is not enough: ``run_exists`` must confirm the prefix names an
     actual test run. Without a verifier the document is left as it is.
     """
-    if item.get("SubmissionSource") or item.get("TestSetId"):
+    if item.get("TestSetId") or item.get("SubmissionSource") == (
+        SUBMISSION_SOURCE_TEST_STUDIO
+    ):
         return True
     match = _TEST_RUN_KEY_RE.match(pk)
     if not match or run_exists is None:
@@ -247,11 +258,18 @@ def _status_rules_out_pending(hitl_status):
     )
 
 
-def _determine_updates(item, pk, run_exists=None):
+def _determine_updates(item, pk, run_exists=None, sk="none"):
     """
     Determine which attributes need to be set on this item.
     Returns a dict of {attribute_name: value} or empty dict if no updates needed.
+
+    In a ``doc#`` partition only the document row (``SK = "none"``) is a document:
+    the run (``run#``), attribute lookup (``attr#``) and history (``hist#``) items
+    beside it must never gain ``ItemType`` or ``ConfidenceAlertCount``, which would
+    put them on the document-list GSI.
     """
+    if pk.startswith("doc#") and sk != "none":
+        return {}
     updates = {}
     
     # 1. Check if ItemType needs to be set

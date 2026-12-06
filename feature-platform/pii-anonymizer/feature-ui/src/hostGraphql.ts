@@ -85,6 +85,7 @@ const UPDATE_CONFIGURATION = /* GraphQL */ `
     ) {
       success
       message
+      warnings
       error { message }
     }
   }
@@ -148,9 +149,35 @@ export async function listConfigVersions(): Promise<ConfigVersion[]> {
 }
 
 /**
- * Fetch a version's *effective* config as a plain object. The resolver returns
- * Custom (overrides) and Default (built-in) as JSON strings; we merge shallowly
- * with Custom winning, matching how the host presents an "effective" config.
+ * Parse one of getConfigVersion's `Custom` / `Default` values into an object.
+ *
+ * Over the host's REST dispatcher these arrive as JSON objects (the resolver
+ * returns dicts and nothing re-encodes them); a string is accepted too, because
+ * that is the declared AWSJSON shape. Anything that is neither an object nor a
+ * JSON string holding one is a failed read and throws — returning `{}` here
+ * would let the wizard save an empty base as if it were the chosen profile.
+ */
+function parseConfigValue(value: unknown, label: string): Record<string, unknown> {
+  if (value === undefined || value === null || value === '') return {};
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      throw new Error(`${label} is not valid JSON`);
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} is not a configuration object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Fetch a version's *effective* config as a plain object: Default (the stack
+ * baseline) with the version's Custom overrides layered on top, shallowly, Custom
+ * winning. Throws when the read fails or yields no configuration at all, so a
+ * failed read can never become a write.
  */
 export async function getConfig(versionName: string): Promise<Record<string, unknown>> {
   const result = await getClient().graphql({
@@ -160,47 +187,53 @@ export async function getConfig(versionName: string): Promise<Record<string, unk
   const data = unwrap<{
     getConfigVersion?: {
       success: boolean;
-      Custom?: string;
-      Default?: string;
+      Custom?: unknown;
+      Default?: unknown;
       error?: { message?: string };
     };
   }>(result);
   const r = data.getConfigVersion;
   if (!r?.success) throw new Error(r?.error?.message || `Could not read ${versionName}`);
-  const parse = (s?: string): Record<string, unknown> => {
-    if (!s) return {};
-    try {
-      const v = JSON.parse(s) as unknown;
-      return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
+  const config = {
+    ...parseConfigValue(r.Default, `${versionName}: Default`),
+    ...parseConfigValue(r.Custom, `${versionName}: Custom`),
   };
-  return { ...parse(r.Default), ...parse(r.Custom) };
+  if (Object.keys(config).length === 0) {
+    throw new Error(`Could not read ${versionName}: the host returned an empty configuration`);
+  }
+  return config;
 }
 
 /**
  * Create (or overwrite) a configuration profile with the given full config object.
  * Sets saveAsVersion:true so the host writes it as a NEW non-active version.
+ *
+ * Returns the host's warnings: what the saved configuration will not do although
+ * the save was accepted (empty when there are none).
  */
 export async function saveConfigVersion(
   versionName: string,
   config: Record<string, unknown>,
   description: string,
-): Promise<void> {
+): Promise<string[]> {
   const customConfig = JSON.stringify({ ...config, saveAsVersion: true });
   const result = await getClient().graphql({
     query: UPDATE_CONFIGURATION,
     variables: { versionName, customConfig, description },
   });
   const data = unwrap<{
-    updateConfiguration?: { success: boolean; error?: { message?: string } };
+    updateConfiguration?: {
+      success: boolean;
+      warnings?: string[] | null;
+      error?: { message?: string };
+    };
   }>(result);
   if (!data.updateConfiguration?.success) {
     throw new Error(
       data.updateConfiguration?.error?.message || `Could not save ${versionName}`,
     );
   }
+  return data.updateConfiguration.warnings ?? [];
 }
 
 export async function activateVersion(versionName: string): Promise<void> {

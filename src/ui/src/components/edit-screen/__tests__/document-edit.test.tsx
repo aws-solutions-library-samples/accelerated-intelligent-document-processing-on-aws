@@ -9,9 +9,11 @@
  * edits; Reprocess confirms, then calls processChanges with no section changes; an Author can save but not process; a
  * document in a review queue, or still processing, is read-only (with no way to the
  * queue from here: the edit page itself opens the queue for those who work it); the
- * `?field=` field opens and links to the edit page; a finished queue review's activity
- * is in History; an Annotator-only user gets no link into the documents app; and the
- * evaluation baseline reaches the editor.
+ * `?field=` field opens and links to the edit page; Reports › History opens the
+ * document's History report, read from the server; an Annotator-only user gets no link
+ * into the documents app; the evaluation baseline reaches the editor; and an Admin's save
+ * goes through saveDocumentSectionEdits from the hash of the text loaded, a stale one
+ * asking for a reload.
  */
 
 import React from 'react';
@@ -25,7 +27,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const graphql = vi.fn();
 const setSuccessMessage = vi.fn();
 const controller = { save: vi.fn(), discard: vi.fn(), isDirty: vi.fn() };
-const evaluation = { available: true, baseline: { inference_result: { Name: 'X' } }, marker: 'evaluation' };
+const evaluation = {
+  available: true,
+  baseline: { inference_result: { Name: 'X' } },
+  originalBaseline: { inference_result: { Name: 'X' } },
+  markBaselineSaved: vi.fn(),
+  marker: 'evaluation',
+};
 const role = {
   isAdmin: true,
   isAuthor: false,
@@ -88,6 +96,7 @@ import DocumentEdit from '../DocumentEdit';
 import { BDA_REGROUP_REASON, EDIT_ROLE_REASON, MIRROR_LAG_REASON, PROCESS_OWNER_REASON, REGROUP_ROLE_REASON } from '../direct-edit-model';
 import type { DirectEditOptions } from '../direct-edit-model';
 import { inReviewQueueEditReason } from '../../common/review-status';
+import { STALE_SAVE_REFUSED, sha256Hex } from '../document-edit-save';
 import { regroupItem } from './regroup-stand-in';
 
 /** Where the screen has navigated to. */
@@ -349,24 +358,42 @@ describe('the direct edit', () => {
     expect(link).toBe(`${window.location.origin}/#/documents/in%2Fdoc.pdf/edit?field=LineItems%5B0%5D.Rate`);
   });
 
-  it('lists a finished queue review’s activity under History, then the document’s own', async () => {
-    server.doc = rawDoc({
-      HITLStatus: 'complete',
-      HITLReviewHistory: JSON.stringify([{ action: 'skipped', timestamp: '2026-10-20T09:00:00Z', user: 'rev@example.com' }]),
+  it('opens the document’s History report from Reports › History, read from the server', async () => {
+    server.doc = rawDoc({ HITLStatus: 'complete' });
+    graphql.mockImplementation(async (req: { query: string }) => {
+      if (req.query.includes('listDocumentHistory')) {
+        return {
+          data: {
+            listDocumentHistory: {
+              entries: [
+                { id: 'h2', at: '2026-10-21T09:00:00Z', event: 'completed', actor: 'ann@example.com', source: 'queue', legacy: false },
+                { id: 'h1', at: '2026-10-20T09:00:00Z', event: 'skip_all', actor: 'rev@example.com', source: 'legacy', legacy: true },
+              ],
+              nextToken: null,
+            },
+          },
+        };
+      }
+      return { data: { getDocument: server.doc } };
     });
-    await renderEditor({
-      document: server.doc as never,
-      reviewActivity: [{ at: '2026-10-21T09:00:00Z', event: 'completed', actor: 'ann@example.com', details: null }],
-    });
+    await renderEditor({ document: server.doc as never });
     chooseMenuItem('Reports', 'History');
-    createWrapper(document.body).findTabs()!.findTabLinkByIndex(2)!.click();
-    const content = createWrapper(document.body)
+    const modal = createWrapper(document.body)
       .findAllModals()
-      .find((m) => m.findHeader().getElement().textContent === 'History')!
-      .findContent()
-      .getElement().textContent;
-    expect(content).toContain('ann@example.com');
+      .find((m) => m.findHeader().getElement().textContent === 'History')!;
+    expect(
+      createWrapper(modal.getElement())
+        .findTabs()!
+        .findTabLinks()
+        .map((t) => t.getElement().textContent),
+    ).toEqual(['Timeline', 'Field Edits', 'Review Results']);
+    await waitFor(() => expect(modal.findContent().getElement().textContent).toContain('ann@example.com'));
+    const content = modal.findContent().getElement().textContent;
     expect(content).toContain('rev@example.com');
+    expect(content).toContain('Review skipped (Skip All Reviews)');
+    expect(content).toContain('From the earlier review records');
+    const reads = graphql.mock.calls.filter((c) => queryOf(c).includes('listDocumentHistory')).map((c) => c[0].variables);
+    expect(reads).toEqual([expect.objectContaining({ objectKey: 'in/doc.pdf', kind: 'ALL' })]);
   });
 
   it('gives an Annotator-only user no link into the documents app', async () => {
@@ -389,24 +416,6 @@ describe('the direct edit', () => {
     await renderEditor();
     expect(header().findHeadingText().getElement().textContent).toBe('doc.pdf (COMPLETED)');
     expect(header().findDescription()?.getElement().textContent).toBe('in/doc.pdf');
-  });
-
-  it('lists the document review history under History › Review Activity', async () => {
-    server.doc = rawDoc({
-      HITLReviewHistory: JSON.stringify([
-        { action: 'skipped', timestamp: '2026-10-20T09:00:00Z', user: 'rev@example.com', reason: 'Duplicate document' },
-      ]),
-    });
-    await renderEditor();
-    chooseMenuItem('Reports', 'History');
-    const tabGroup = createWrapper(document.body).findTabs()!;
-    tabGroup.findTabLinkByIndex(2)!.click();
-    const history = createWrapper(document.body)
-      .findAllModals()
-      .find((m) => m.findHeader().getElement().textContent === 'History')!;
-    const content = history.findContent().getElement().textContent;
-    expect(content).toContain('rev@example.com');
-    expect(content).toContain('Duplicate document');
   });
 
   it('passes the evaluation baseline to the editor', async () => {
@@ -576,5 +585,66 @@ describe('the direct edit', () => {
     expect(sent.filter((q) => q.includes('saveSectionReviewEdits'))).toHaveLength(1);
     expect(sent.some((q) => q.includes('uploadDocument'))).toBe(false);
     expect(sent.some((q) => q.includes('completeSectionReview'))).toBe(false);
+  });
+  it('saves an Admin’s edits through saveDocumentSectionEdits, from the hash of the text loaded, then of the text saved', async () => {
+    const raw = JSON.stringify({ inference_result: { Name: 'A' } }, null, 2);
+    const savedText = JSON.stringify({ inference_result: { Name: 'B' }, _editHistory: [{ historyId: 'h1' }] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, text: async () => raw })),
+    );
+    graphql.mockImplementation(async (req: { query: string }) => {
+      if (req.query.includes('getFilePresignedUrl')) return { data: { getFilePresignedUrl: { presignedUrl: 'https://get/result.json' } } };
+      if (req.query.includes('saveDocumentSectionEdits')) {
+        return {
+          data: {
+            saveDocumentSectionEdits: { sectionId: '1', savedData: savedText, baseHash: 'next-hash', historyRecorded: true },
+          },
+        };
+      }
+      return { data: { getDocument: server.doc } };
+    });
+    await renderEditor();
+    const load = editorProps!.loadSection as (id: string) => Promise<unknown>;
+    const save = editorProps!.onSave as (id: string, d: Record<string, unknown>) => Promise<unknown>;
+    await act(async () => {
+      await load('1');
+    });
+    let stored: unknown;
+    await act(async () => {
+      stored = await save('1', { inference_result: { Name: 'B' } });
+    });
+    expect(stored).toEqual(JSON.parse(savedText));
+    await act(async () => {
+      await save('1', { inference_result: { Name: 'C' } });
+    });
+    const saves = graphql.mock.calls.filter((c) => queryOf(c).includes('saveDocumentSectionEdits')).map((c) => c[0].variables);
+    expect(saves.map((v) => v.baseHash)).toEqual([await sha256Hex(raw), 'next-hash']);
+    expect(JSON.parse(saves[0].editedData)).toEqual({ inference_result: { Name: 'B' } });
+    const sent = graphql.mock.calls.map(queryOf);
+    expect(sent.some((q) => q.includes('uploadDocument'))).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('asks for a reload when the section was saved by someone else since it was loaded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, text: async () => '{"inference_result":{"Name":"A"}}' })),
+    );
+    graphql.mockImplementation(async (req: { query: string }) => {
+      if (req.query.includes('getFilePresignedUrl')) return { data: { getFilePresignedUrl: { presignedUrl: 'https://get/result.json' } } };
+      if (req.query.includes('saveDocumentSectionEdits')) {
+        throw { errors: [{ message: 'STALE_EDIT: the section was saved since you opened it; reload it', errorType: 'BadRequest' }] };
+      }
+      return { data: { getDocument: server.doc } };
+    });
+    await renderEditor();
+    await act(async () => {
+      await (editorProps!.loadSection as (id: string) => Promise<unknown>)('1');
+    });
+    await expect(
+      (editorProps!.onSave as (id: string, d: Record<string, unknown>) => Promise<unknown>)('1', { inference_result: { Name: 'B' } }),
+    ).rejects.toThrow(STALE_SAVE_REFUSED);
+    vi.unstubAllGlobals();
   });
 });

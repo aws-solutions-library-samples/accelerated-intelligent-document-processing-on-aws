@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { Box, SpaceBetween, Header, Button, Badge, Icon, Container } from '@cloudscape-design/components';
+import { Box, SpaceBetween, Header, Button, Badge, Icon, Container, StatusIndicator } from '@cloudscape-design/components';
+import { FormattedMessage } from 'react-intl';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { getTypeColor, getTypeBadgeText } from './utils/badgeHelpers';
+import { findingFor, specificityFlag, specificityMessages, type PolicyRuleFindings, type SpecificityFlag } from './utils/specificity';
+import { X_AWS_IDP_SPECIFICITY_REVIEWED } from '../../constants/schemaConstants';
 
 interface SchemaAttribute {
   type?: string;
@@ -42,6 +45,8 @@ interface SortableAttributeItemProps {
   onNavigateToClass?: ((classId: string) => void) | null;
   onNavigateToAttribute?: ((classId: string, attributeName: string | null) => void) | null;
   availableClasses?: AvailableClass[];
+  /** Whether the rule may hold values from one document (Policy Schema only). */
+  specificity?: SpecificityFlag;
 }
 
 interface SelectedClass {
@@ -65,6 +70,8 @@ interface SchemaCanvasProps {
   onAddAttribute?: (() => void) | null;
   availableClasses?: AvailableClass[];
   isRuleSchema?: boolean;
+  /** The server's document-specific findings, for the Policy Schema tab. */
+  specificityFindings?: PolicyRuleFindings | null;
 }
 
 const SortableAttributeItem = ({
@@ -78,6 +85,7 @@ const SortableAttributeItem = ({
   onNavigateToClass,
   onNavigateToAttribute,
   availableClasses,
+  specificity = 'none',
 }: SortableAttributeItemProps) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
@@ -180,6 +188,15 @@ const SortableAttributeItem = ({
       compositionType = 'anyOf';
     }
     return <Badge color="blue">{compositionType}</Badge>;
+  };
+
+  const getSpecificityBadge = (): React.JSX.Element | null => {
+    if (specificity !== 'flagged') return null;
+    return (
+      <StatusIndicator type="warning">
+        <FormattedMessage {...specificityMessages.badge} />
+      </StatusIndicator>
+    );
   };
 
   const getConditionalBadge = (): React.JSX.Element | null => {
@@ -301,6 +318,7 @@ const SortableAttributeItem = ({
                     { key: 'enum', component: getEnumBadge() },
                     { key: 'composition', component: getCompositionBadge() },
                     { key: 'conditional', component: getConditionalBadge() },
+                    { key: 'specificity', component: getSpecificityBadge() },
                   ]
                     .filter((item) => item.component)
                     .map((item) => (
@@ -347,6 +365,7 @@ const SchemaCanvas = ({
   onAddAttribute = null,
   availableClasses = [],
   isRuleSchema = false,
+  specificityFindings = null,
 }: SchemaCanvasProps) => {
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -421,6 +440,16 @@ const SchemaCanvas = ({
                   onNavigateToClass={onNavigateToClass}
                   onNavigateToAttribute={onNavigateToAttribute}
                   availableClasses={availableClasses}
+                  specificity={
+                    isRuleSchema
+                      ? specificityFlag(
+                          findingFor(specificityFindings, selectedClass.name, attributeName),
+                          attributeName,
+                          attribute.description,
+                          (attribute as Record<string, unknown>)[X_AWS_IDP_SPECIFICITY_REVIEWED],
+                        )
+                      : 'none'
+                  }
                 />
               ))}
             </SortableContext>

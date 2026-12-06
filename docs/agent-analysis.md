@@ -218,7 +218,9 @@ selected answers that it is not available instead of running. One that is used
 before any data agent has returned a result runs normally, and one selected on its
 own always runs, because no data-agent result can reach it. So "Select All Agents"
 still works; to get both a code answer and an answer about your data, ask them as
-two separate queries.
+two separate queries. While the selection holds a data agent together with another
+agent, which "Select All Agents" does whenever the deployment has both, a note under
+the agent list says so before you submit.
 
 **Agent Selection Tips:**
 

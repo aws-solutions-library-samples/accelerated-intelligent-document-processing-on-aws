@@ -12,6 +12,8 @@ when it wants downstream processing; this module never does.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -130,6 +132,35 @@ def _is_condition_failure(exc: BaseException) -> bool:
     ) == "ConditionalCheckFailedException"
 
 
+def _record_skip(history: Any, object_key: str, review_record: dict) -> None:
+    """Record ``skip_all`` in the document history, keyed on ``historyId``."""
+    from idp_common.document_history import DocumentHistoryEntry, history_store_from_env
+
+    store = history if history is not None else history_store_from_env()
+    if store is None:
+        return
+    at = datetime.fromisoformat(review_record["reviewedAt"])
+    details = {
+        "skipped_sections": review_record["skippedSections"],
+        "via": review_record["source"],
+        "resubmitted": review_record["resubmitted"],
+    }
+    for raw, name in (("reason", "reason"), ("note", "note"), ("jobId", "job_id")):
+        if review_record.get(raw):
+            details[name] = review_record[raw]
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "skip_all",
+            source="doc",
+            source_id=review_record["historyId"],
+            actor=review_record["reviewedByEmail"] or review_record["reviewedBy"],
+            details=details,
+            now_ms=int(at.timestamp() * 1000),
+        )
+    )
+
+
 def skip_legacy_review(
     table: Any,
     get_document: Callable[[str], Any],
@@ -145,6 +176,7 @@ def skip_legacy_review(
     source: str = "ui",
     job_id: Optional[str] = None,
     resubmitted: bool = True,
+    history: Any = None,
 ) -> LegacySkipResult:
     """Skip every pending section and mark the review skipped.
 
@@ -154,6 +186,11 @@ def skip_legacy_review(
     the write (bulk). ``owner_rule`` refuses a review another reviewer holds.
     ``reason``, ``note``, ``source``, ``job_id`` and ``resubmitted`` are kept with
     the skip in ``HITLReviewHistory``.
+
+    The skip is recorded as ``skip_all`` in the document history too, after the
+    row is written (best-effort), in ``history`` (a ``DocumentHistoryStore``; by
+    default the one ``history_store_from_env`` gives, and none records nothing).
+    Its ``HITLReviewHistory`` record carries the entry's ``historyId``.
     """
     document = get_document(object_key)
     if not document:
@@ -197,6 +234,11 @@ def skip_legacy_review(
         **({"jobId": job_id} if job_id else {}),
         "resubmitted": bool(resubmitted),
     }
+    # The document history entry recording the same skip has this id, so a read
+    # of the review history does not show it twice.
+    review_record["historyId"] = hashlib.sha256(
+        json.dumps([object_key, review_record], sort_keys=True).encode("utf-8")
+    ).hexdigest()[:32]
     # Appended by DynamoDB: a reviewer finishing a section while someone skips
     # the rest would otherwise have their entry overwritten by whichever of the
     # two wrote last.
@@ -259,6 +301,7 @@ def skip_legacy_review(
         f"All sections skipped for document {object_key}. Skipped: {all_skipped}, "
         f"Completed: {list(completed)}"
     )
+    _record_skip(history, object_key, review_record)
     return LegacySkipResult(
         object_key=object_key,
         skipped_sections=all_skipped,

@@ -363,7 +363,8 @@ class ClassesDiscovery:
             from idp_common import bedrock as bedrock_mod
 
             content_text = bedrock_mod.extract_text_from_response(response)
-            logger.info(f"Auto-detect response: {content_text}")
+            # Model output about the document: DEBUG only.
+            logger.debug(f"Auto-detect response: {content_text}")
 
             # Parse the JSON response
             sections = json.loads(self._extract_json(content_text))
@@ -380,7 +381,9 @@ class ClassesDiscovery:
                         f"Each section must be a dict, got: {type(section).__name__}"
                     )
                 if "start" not in section or "end" not in section:
-                    raise ValueError(f"Section missing 'start' or 'end': {section}")
+                    raise ValueError(
+                        f"Section missing 'start' or 'end' (keys: {sorted(section)})"
+                    )
 
             logger.info(f"Auto-detected {len(sections)} sections")
             return sections
@@ -459,7 +462,9 @@ class ClassesDiscovery:
                 class_name_hint=class_name_hint,
                 model_id=model_id,
             )
-            logger.info(f"Extracted data from document: {model_response}")
+            # The schema the model wrote from the document can quote it, so it is
+            # logged at DEBUG only.
+            logger.debug(f"Extracted data from document: {model_response}")
 
             if model_response is None:
                 raise Exception("Failed to extract data from document")

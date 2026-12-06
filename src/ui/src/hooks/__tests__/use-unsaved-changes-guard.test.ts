@@ -123,6 +123,40 @@ describe('useUnsavedChangesGuard', () => {
     expect(addListener.mock.calls.filter(([type]) => type === 'click')).toHaveLength(1);
   });
 
+  it('asks again on every link click after each one is declined', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+    const events = [clickAnchor('#/documents'), clickAnchor('#/documents'), clickAnchor('#/test-studio')];
+
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(events.map((e) => e.defaultPrevented)).toEqual([true, true, true]);
+  });
+
+  it('holds the tab open on every close or reload attempt, not only the first', () => {
+    renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+    const attempts = [0, 1, 2].map(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+
+    expect(attempts).toEqual([true, true, true]);
+  });
+
+  it('guards again when the edits are saved and then edited once more', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { rerender } = renderHook(({ dirty }) => useUnsavedChangesGuard(dirty, 'discard?'), { initialProps: { dirty: true } });
+    clickAnchor('#/documents');
+    rerender({ dirty: false });
+    expect(clickAnchor('#/documents').defaultPrevented).toBe(false);
+    rerender({ dirty: true });
+
+    expect(clickAnchor('#/documents').defaultPrevented).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('stops guarding once unmounted', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { unmount } = renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
@@ -132,5 +166,28 @@ describe('useUnsavedChangesGuard', () => {
 
     expect(confirm).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  describe('confirmLeave', () => {
+    it('asks before a programmatic navigation and returns the answer', () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+      const { result } = renderHook(() => useUnsavedChangesGuard(true, 'discard?'));
+
+      expect(result.current()).toBe(false);
+      expect(result.current()).toBe(true);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(confirm).toHaveBeenCalledWith('discard?');
+    });
+
+    it('returns true without asking when nothing is unsaved', () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const { result, rerender } = renderHook(({ dirty }) => useUnsavedChangesGuard(dirty, 'discard?'), {
+        initialProps: { dirty: true },
+      });
+      rerender({ dirty: false });
+
+      expect(result.current()).toBe(true);
+      expect(confirm).not.toHaveBeenCalled();
+    });
   });
 });

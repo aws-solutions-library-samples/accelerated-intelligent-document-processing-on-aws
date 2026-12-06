@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 import terraform_migration_test as tmt
 import terraform_upgrade_test as tut
+from botocore.exceptions import ClientError
 
 pytestmark = pytest.mark.unit
 
@@ -635,7 +636,19 @@ def _preflight_clients(account="123456789012", roles=None, buckets=()):
             {"get_account_summary": {"SummaryMap": {"RolesQuota": 1000, "Roles": 10}}},
             {"list_roles": [{"Roles": [{"RoleName": r} for r in roles or ()]}]},
         ),
-        "cloudformation": _Client({"describe_stacks": Exception("does not exist")}),
+        "cloudformation": _Client(
+            {
+                "describe_stacks": ClientError(
+                    {
+                        "Error": {
+                            "Code": "ValidationError",
+                            "Message": "Stack with id x does not exist",
+                        }
+                    },
+                    "DescribeStacks",
+                )
+            }
+        ),
         "s3": _Client({"list_buckets": {"Buckets": [{"Name": b} for b in buckets]}}),
         "dynamodb": _Client(pages={"list_tables": [{"TableNames": []}]}),
         "logs": _Client(pages={"describe_log_groups": [{"logGroups": []}]}),

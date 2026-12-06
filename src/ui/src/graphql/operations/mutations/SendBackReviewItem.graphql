@@ -1,5 +1,5 @@
-mutation SendBackReviewItem($objectKey: String!, $cycleId: String!, $note: String) {
-  sendBackReviewItem(objectKey: $objectKey, cycleId: $cycleId, note: $note) {
+mutation SendBackReviewItem($objectKey: String!, $cycleId: String!, $reviewNote: String) {
+  sendBackReviewItem(objectKey: $objectKey, cycleId: $cycleId, reviewNote: $reviewNote) {
     objectKey
     status
     startStep

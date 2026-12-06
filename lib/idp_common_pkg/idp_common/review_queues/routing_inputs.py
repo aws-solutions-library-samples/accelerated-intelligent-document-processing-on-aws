@@ -40,6 +40,7 @@ from idp_common.field_paths import FieldPathError, extract_path
 from idp_common.field_values import collect_missing_required_fields
 from idp_common.section_exclusion import is_section_excluded
 
+from .models import ReviewResultEntry
 from .reasons import (
     count_confidence_reasons,
     failed_extraction_issue,
@@ -259,7 +260,11 @@ class InputReader:
         mode: str,
         s3: Any = None,
         max_workers: int = MAX_WORKERS,
+        review_result: Optional[ReviewResultEntry] = None,
     ):
+        """``review_result`` is the review that just ended (accepted or rerouted),
+        on the run after it; ``None`` otherwise, and ``review_result`` and
+        ``review_reason`` then read as nothing."""
         self.document = document
         self.config = config
         self.mode = mode
@@ -271,6 +276,7 @@ class InputReader:
         self._facts: Optional[Dict[str, SectionFacts]] = None
         self._summary: Any = None
         self._summary_read = False
+        self._review_result = review_result
 
     def _note_stale(self, reference: str) -> None:
         if reference not in self.stale:
@@ -517,6 +523,12 @@ class InputReader:
             return self._reviewed()
         if name == "processing_mode":
             return self.mode
+        if name == "review_result":
+            result = self._review_result
+            return result.review_result if result is not None else None
+        if name == "review_reason":
+            result = self._review_result
+            return result.review_reason if result is not None else None
         # Refused when the rules were saved. An input this code does not know
         # reads as nothing, so a test on it does not hold.
         self._note_stale(f"input:{name}")

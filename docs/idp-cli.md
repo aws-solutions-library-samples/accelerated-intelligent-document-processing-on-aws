@@ -43,6 +43,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [download-results](#download-results)
   - [use-as-baseline](#use-as-baseline)
   - [list-versions](#list-versions)
+  - [document-history](#document-history)
   - [delete-documents](#delete-documents)
   - [generate-manifest](#generate-manifest)
   - [validate-manifest](#validate-manifest)
@@ -968,9 +969,9 @@ With `--from-code`, `deploy --terraform` first builds and publishes the template
 
 `deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role both the `aws` and `awscc` providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
 
-When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. That is a consistency check of the copy idp-cli reads, against the manifest beside it: Terraform downloads the module again itself, and that download is not checked. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
+When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. Terraform runs the copy idp-cli checked: the zip is extracted into `.idp-module/` in the deployment directory and `main.tf` names that local path as the module `source`, so `terraform init` downloads nothing. Keep `.idp-module/` with the directory: `delete --terraform` needs it. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
 
-The command writes `main.tf` (the aws and awscc providers in the region and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module source changed since the last deploy from that directory, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. Output streams to stderr. State is local in that directory by default. With `--terraform-state s3` it is kept in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory that already holds a local state is refused. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is written as an `s3::` source so Terraform downloads it with your AWS credentials.
+The command writes `main.tf` (the aws and awscc providers in the region and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module source changed since the last deploy from that directory, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. Output streams to stderr. State is local in that directory by default. With `--terraform-state s3` it is kept in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory that already holds a local state is refused. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is read with your AWS credentials first, so a private bucket works; if S3 refuses that read (`AccessDenied` or 403) the object is read again unsigned, so a public module deploys even when your identity policy grants no `s3:GetObject` on its bucket, and if both fail the error names both attempts.
 
 `delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve`, and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
 
@@ -1621,7 +1622,14 @@ FINAL STATUS: COMPLETED | Duration: 125.4s | Exit Code: 0
 
 `review_queue`, `routed_by`, `routing_reason`, `policy_failures` and
 `policy_failure_count` are present only for a document that was placed in a review
-queue and has that value. `policy_failures` lists the first failed policy rules and
+queue and has that value. Once a review has ended, the status also shows the latest
+[review result](./review-queues.md#review-results): the review result, the review
+reason (with a reroute's target), the review note, who reviewed it and when, and the
+earlier reviews. The note and the earlier reviews come from the document's review
+status object, so they appear for a single document only. In `--format json` these
+are `review_result`, `review_reason`, `review_reason_label`, `review_target`,
+`review_note`, `reviewed_by`, `reviewed_at` and `review_results` (each earlier
+result carries its own `review_queue`). `policy_failures` lists the first failed policy rules and
 `policy_failure_count` counts all of them.
 
 **Scripting Examples:**
@@ -1813,6 +1821,52 @@ Output is a table of `Run ID`, `Completed`, `Config Profile`, `Pages`, and `File
 
 ---
 
+### `document-history`
+
+Print a document's [History](human-review.md#review-history), newest first, a page at
+a time: every upload, processing run, review event, review result and saved field
+edit the server recorded, then the history the document recorded before durable
+history existed, marked `(legacy)`. The entries, event codes and labels are the ones
+**Reports › History** shows in the web UI, read through the SDK's
+[`document.get_history()`](idp-sdk.md#documentget_history).
+
+It runs with your AWS credentials, which a Cognito user's configuration-profile scope
+does not limit. Entries can hold review notes and field values.
+
+**Usage:**
+```bash
+idp-cli document-history [OPTIONS]
+```
+
+**Options:**
+- `--stack-name` (required): CloudFormation stack name
+- `--document-id` (required): Document ID (its S3 input key)
+- `--kind`: `all` (default), `field_edits`, `review` (every review event) or
+  `review_results` (the events that ended a review)
+- `--limit`: Entries read per page (default 50, at most 200). A page can list fewer,
+  because the limit bounds the entries read before `--kind` is applied
+- `--next-token`: Continue from the token a previous page printed
+- `--all`: Read every page
+- `--json`: Print the result (`document_id`, `entries`, `next_token`) as JSON to
+  stdout
+- `--region`: AWS region (optional)
+
+Without `--json` the entries are printed as a table (**Time**, **Event**, **By**,
+**Details**, **Run or cycle**) on stderr, followed by `More entries: --next-token …`
+when there are more. With `--json`, stdout holds only the JSON, so it can be piped;
+everything else goes to stderr. An unknown kind, a bad token or a failed read prints
+the error and exits 1.
+
+**Examples:**
+```bash
+# The latest entries of a document
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf
+
+# Every review result, with its reason and review note, as JSON
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf \
+    --kind review_results --all --json
+```
+
 ### `delete-documents`
 
 Delete documents and all associated data from the IDP system.
@@ -1843,8 +1897,11 @@ idp-cli delete-documents [OPTIONS]
   versioned, so the uploaded file is not kept as a recoverable noncurrent version; a
   deleted upload cannot be restored from the bucket afterwards.
 - Processed outputs from output bucket, including every version (document version history)
-- DynamoDB tracking records
+- DynamoDB tracking records, including the document's run records and its
+  [History](human-review.md#review-history) entries
 - List entries in tracking table
+- The document's review queue items (the item, its drafts and its history), on a
+  stack with review queues
 
 The input purge needs `s3:ListBucketVersions` on the input bucket and
 `s3:DeleteObjectVersion` on its objects, in addition to the unversioned permissions. With
@@ -3331,6 +3388,10 @@ idp-cli review-queues create --stack-name my-stack \
 # Replace a queue's definition from a file; options given with it override it
 idp-cli review-queues update --stack-name my-stack --file approvals.yaml --disabled
 
+# Give a queue a reroute reason, so a reviewer can hand a document to another team
+idp-cli review-queues update --stack-name my-stack --id approvals \
+    --rerouted-reason fraud_team "Reroute to Fraud team" "Fraud team"
+
 # Delete a queue; the documents in it move to the Default queue
 idp-cli review-queues delete --stack-name my-stack --id approvals --yes
 
@@ -3349,10 +3410,14 @@ idp-cli review-queues questionnaire --stack-name my-stack --queue approvals --ve
 
 `create` and `update` take the definition from `--file` (YAML or JSON), from options
 (`--id`, `--name`, `--description`, `--priority`, `--time-limit-minutes`, `--annotator`,
-`--checklist-item`, `--reject-reason`, `--skip-reason`, `--enabled` / `--disabled`), or
-both. Only the id is required to create a queue. An update replaces the definition: a
-setting left out is reset to its default, except Enabled, the skip reasons, the
-questionnaire, and the extracted-data and document-pages settings, which are kept.
+`--checklist-item`, `--reject-reason`, `--release-reason`, `--accepted-reason KEY LABEL`,
+`--rerouted-reason KEY LABEL TARGET`, `--no-accepted-reasons`, `--no-rerouted-reasons`,
+`--enabled` / `--disabled`), or both; the reason options repeat. Only the id is
+required to create a queue. An update replaces the definition: a setting left out is
+reset to its default, except Enabled, the reason lists, the questionnaire, and the
+extracted-data and document-pages settings, which keep their stored values.
+`--no-accepted-reasons` and `--no-rerouted-reasons` clear those lists. See
+[Creating a queue](./review-queues.md#creating-a-queue) for what each list does.
 `update --expected-version <n>` refuses the update if the queue has been written since
 it was at version `n` (the `version` that `review-queues list --json` shows), so two
 editors cannot overwrite each other unnoticed; without it the update replaces
