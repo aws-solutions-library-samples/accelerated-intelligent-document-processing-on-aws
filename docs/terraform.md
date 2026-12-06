@@ -733,8 +733,8 @@ It then runs, in that directory:
    directory or, without it, from `.idp-module/`. When an update can read neither (a
    new directory pointed at an existing state), the command warns
    that the check did not run and, if the deployment was ever on a module before
-   0.6.16, asks you to run `terraform plan` yourself. It says so once per directory
-   (it records that in `.idp-cli-role-policy-check-warned` beside `main.tf`). If the
+   0.6.16, asks you to run `terraform plan` yourself. A directory a deploy has run in
+   keeps `.idp-module/`, so it decides the check on every later deploy. If the
    follow-up plan itself fails, that is a warning too: the apply has already
    succeeded.
 

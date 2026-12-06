@@ -2235,19 +2235,13 @@ def role_policy_check_undecided(
     )
 
 
-#: Written beside ``main.tf`` once :func:`warn_role_policy_check_undecided` has
-#: warned, so a directory that never reads its previous module (an S3 state
-#: used from a new directory) is told once rather than on every deploy. Not
-#: under ``.idp-module/``: every deploy replaces that directory whole.
-ROLE_POLICY_WARNED_FILE = ".idp-cli-role-policy-check-warned"
-
-
 def warn_role_policy_check_undecided(directory: Path) -> None:
-    """Warn, once per deployment directory, that the pre-0.6.16 check could not
-    be decided."""
-    marker = Path(directory) / ROLE_POLICY_WARNED_FILE
-    if marker.exists():
-        return
+    """Warn that the pre-0.6.16 check could not be decided.
+
+    Reached only from a directory holding neither ``.terraform/modules`` nor
+    ``.idp-module/`` (a new directory pointed at an existing state): a deploy
+    leaves ``.idp-module/`` behind, so a kept directory decides the check on
+    every later deploy and never warns."""
     logger.warning(
         "If this deployment was ever on a module before 0.6.16, run `terraform "
         "plan` in %s after this apply; if it shows an aws_iam_role_policy to "
@@ -2255,17 +2249,12 @@ def warn_role_policy_check_undecided(directory: Path) -> None:
         "such a module can finish with a role missing one of its inline policies, "
         "and this deploy could not check for that itself, because neither "
         "%s/.terraform/modules nor %s/%s records the module it was on. A "
-        "deployment that started on 0.6.16 or later is not affected. This is said "
-        "once per directory.",
+        "deployment that started on 0.6.16 or later is not affected.",
         directory,
         directory,
         directory,
         LOCAL_MODULE_DIR,
     )
-    try:
-        marker.write_text("warned\n")
-    except OSError as e:
-        logger.debug("could not record the warning in %s: %s", marker, e)
 
 
 def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
