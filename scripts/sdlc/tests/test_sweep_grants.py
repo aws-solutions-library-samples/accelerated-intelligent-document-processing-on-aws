@@ -1,9 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The CI CodeBuild role must allow the six leftover-sweep calls named below,
-which no idp-* resource scope can cover: two account-wide listings and the four
-calls that delete a leftover user pool. Other sweep calls are not pinned here.
+"""The CI CodeBuild role must allow the Terraform test drivers' calls named
+below: two account-wide listings, the four calls that delete a leftover user pool,
+and the three user-pool reads. Other calls are not pinned here.
 
 The weekly Terraform-upgrade run's preflight failed because the role's DynamoDB
 grant was scoped to ``table/idp-*``, which ``ListTables`` (no resource ARN)
@@ -92,14 +92,3 @@ def test_the_upgrade_snapshot_can_read_a_pools_users(statements, action):
         and any(_covers_any_pool(r) for r in _as_list(s.get("Resource")))
         for s in statements
     ), f"{ROLE} no longer grants {action} on every user pool"
-
-
-def test_the_sweep_can_restore_the_api_gateway_account_role(statements):
-    assert any(
-        _grants(s, "apigateway:PATCH")
-        and any(
-            _resource_text(r).endswith("::/account")
-            for r in _as_list(s.get("Resource"))
-        )
-        for s in statements
-    ), f"{ROLE} no longer grants apigateway:PATCH on the Region's account resource"

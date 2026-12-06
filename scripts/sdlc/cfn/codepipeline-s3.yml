@@ -529,22 +529,15 @@ Resources:
                   - cognito-idp:UpdateUserPool
                   - cognito-idp:DeleteUserPool
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
-              # The upgrade driver's before/after snapshot of a deployment's users
-              # and groups, and its check of the API resource servers: read only.
+              # The Terraform test drivers' reads of a deployment's users, groups
+              # and API resource servers (the upgrade driver's before/after snapshot
+              # among them): read only.
               - Effect: Allow
                 Action:
                   - cognito-idp:ListUsers
                   - cognito-idp:ListUsersInGroup
                   - cognito-idp:DescribeResourceServer
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
-              # The sweep puts the Region's API Gateway CloudWatch role setting back
-              # to what it was when the run started (clearing it when it was unset),
-              # since a deployed module sets it account-wide. That setting is one
-              # PATCH on the Region's API Gateway account resource.
-              - Effect: Allow
-                Action:
-                  - apigateway:PATCH
-                Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/account'
               # Step Functions
               - Effect: Allow
                 Action:
