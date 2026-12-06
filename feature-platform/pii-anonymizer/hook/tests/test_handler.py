@@ -662,6 +662,19 @@ def test_no_sidecar_padded_values_go_inline_trimmed(monkeypatch, caplog):
         assert value not in message
 
 
+def test_no_sidecar_the_size_is_the_trimmed_sets(monkeypatch):
+    """A set over S3's limit as written but within it once trimmed is carried:
+    the size that matters is what the copy's metadata holds."""
+    audit = []
+    attributes = dict(_boundary_set(0))
+    attributes["note1"] = " " + attributes["note1"]
+    calls = _run_with_attributes(
+        monkeypatch, attributes, input_key="in/résumé.pdf", audit=audit
+    )
+    assert calls[0][1]["Metadata"] != _BASE
+    assert [row["attributesCarried"] for row in audit] == ["inline-trimmed"]
+
+
 def test_no_sidecar_a_set_too_large_for_inline_is_still_dropped(monkeypatch):
     """Path 3 of 3: trimming does not help a set that does not fit at all."""
     audit = []

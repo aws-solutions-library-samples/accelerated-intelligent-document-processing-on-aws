@@ -208,7 +208,7 @@ copy's key is not printable ASCII, or the sidecar cannot be written), it puts
 them in the copy's inline metadata instead, if the set fits there by the rules
 the SDK uses, except that a value with leading, trailing or repeated whitespace is
 inlined with it collapsed rather than losing the set (the Redaction Report shows
-**Carried, trimmed**). Intake reads them back by the same rules. The attributes are carried unchanged: they are
+**Carried, trimmed**). Intake reads them back by the same rules. The attributes are carried without redaction: they are
 producer-supplied identifiers, not document content, so the anonymizer does not
 redact them. Carrying them is best-effort: a set that does not fit inline
 metadata is lost when a sidecar cannot be used. The copy then processes without

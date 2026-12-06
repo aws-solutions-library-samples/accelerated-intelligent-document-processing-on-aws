@@ -40,7 +40,7 @@ the re-sync procedure.
    keys (never the values). Otherwise the
    redacted copy's results carry the same attributes, and intake validates them
    again by the usual rules. Attributes are producer-supplied identifiers, not
-   document content, so they are carried unchanged rather than redacted.
+   document content, so they are carried without redaction.
    Carrying them is best-effort: a set that fits neither route is dropped and the
    copy is written and processed without it, with a warning in the hook's log. The audit row
    records the outcome as `attributesCarried` (`none`, `inline`, `inline-trimmed`,
