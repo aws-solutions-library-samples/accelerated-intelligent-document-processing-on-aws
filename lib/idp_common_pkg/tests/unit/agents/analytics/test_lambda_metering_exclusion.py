@@ -11,8 +11,9 @@ rows built the way the writer builds them: ``calculate_lambda_metering`` produce
 the metering keys, ``iter_metering_rows`` splits them into the ``context`` and
 ``service_api`` columns ``SaveReportingData`` writes, and ``metering_hourly`` is
 the rollup's ``GROUP BY service_api, unit`` over raw ``metering``, which drops
-``context``. SQLite's ``LIKE`` has Athena's ``%`` and ``_`` wildcards; every value
-here is lower case, so its case-insensitivity does not matter.
+``context``. SQLite's ``LIKE`` has Athena's ``%`` and ``_`` wildcards and no
+default escape character, and ``case_sensitive_like`` makes it case-sensitive as
+Athena's is, so a mis-cased pattern fails here as it would there.
 """
 
 from __future__ import annotations
@@ -37,7 +38,9 @@ _OLD_PATTERN = "%/lambda/%"
 
 #: ``service_api NOT LIKE '<p>'``, ``"service_api" NOT LIKE '<p>'`` and the
 #: rollup docstring's "exclude ``service_api LIKE '<p>'``".
-_PREDICATE = re.compile(r"\"?service_api\"?\s+(?:NOT\s+)?LIKE\s+'([^']*lambda[^']*)'")
+_PREDICATE = re.compile(
+    r"\"?service_api\"?\s+(?:NOT\s+)?LIKE\s+'([^']*lambda[^']*)'", re.IGNORECASE
+)
 
 
 def _metering() -> dict:
@@ -62,6 +65,7 @@ def _metering() -> dict:
 
 def _tables() -> sqlite3.Connection:
     db = sqlite3.connect(":memory:")
+    db.execute("PRAGMA case_sensitive_like = ON")
     db.execute(
         "CREATE TABLE metering (context TEXT, service_api TEXT, unit TEXT, value REAL)"
     )
@@ -118,23 +122,27 @@ def _agent_prompt() -> str:
     return agent.call_args.kwargs["system_prompt"]
 
 
-def _sources() -> dict:
-    stub = MagicMock()
-    stub.classes = []
-    return {
-        "agent prompt": _agent_prompt(),
-        "rollup description": schema_provider.get_rollup_tables_description(),
-        "database overview": schema_provider.get_database_overview(config=stub),
-        "docs/reporting-sql-layer.md": (
-            _REPO / "docs/reporting-sql-layer.md"
-        ).read_text(),
-        "docs/reporting-database.md": (
-            _REPO / "docs/reporting-database.md"
-        ).read_text(),
-        "data_mart_rollup docstring": (
-            _REPO / "src/lambda/data_mart_rollup/index.py"
-        ).read_text(),
-    }
+def _source(name: str) -> str:
+    """The text one publisher of the predicate shows, read when a test runs."""
+    if name == "agent prompt":
+        return _agent_prompt()
+    if name == "rollup description":
+        return schema_provider.get_rollup_tables_description()
+    if name == "database overview":
+        stub = MagicMock()
+        stub.classes = []
+        return schema_provider.get_database_overview(config=stub)
+    return (_REPO / name).read_text(encoding="utf-8")
+
+
+_SOURCES = (
+    "agent prompt",
+    "rollup description",
+    "database overview",
+    "docs/reporting-sql-layer.md",
+    "docs/reporting-database.md",
+    "src/lambda/data_mart_rollup/index.py",
+)
 
 
 @pytest.mark.unit
@@ -157,10 +165,10 @@ def test_the_old_predicate_excludes_nothing(table):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("source", sorted(_sources()))
+@pytest.mark.parametrize("source", _SOURCES)
 @pytest.mark.parametrize("table", ["metering", "metering_hourly"])
 def test_each_published_predicate_excludes_exactly_the_lambda_rows(source, table):
-    patterns = set(_PREDICATE.findall(_sources()[source]))
+    patterns = set(_PREDICATE.findall(_source(source)))
     assert patterns, f"{source} states no service_api LIKE predicate"
     for pattern in patterns:
         assert _kept(pattern, table) == _OTHER_ROWS, (source, pattern)
