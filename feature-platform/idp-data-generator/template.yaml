@@ -57,8 +57,12 @@ Parameters:
 
   GeneratorModelId:
     Type: String
-    Default: us.anthropic.claude-sonnet-4-6
-    Description: Bedrock model ID the generator uses for synthesis.
+    Default: ''
+    Description: >-
+      Bedrock model ID the generator uses for synthesis, schema authoring and
+      suggestions. Leave empty for Claude Sonnet 4.6 through the inference profile
+      of the stack's Region (eu. in an EU Region, us. elsewhere). A value set here is
+      used as given, so it must be callable from the stack's Region.
 
   BedrockMaxAttempts:
     Type: Number

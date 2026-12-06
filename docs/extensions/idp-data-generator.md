@@ -132,7 +132,7 @@ three below were hit on a real stack while building a 100-document set.
 |---|---|---|
 | `SeedNodeTimeoutSeconds` | 10800 (3h) | A run fails with `Node 'doc_loop' execution timed out`. The cap is per *stage*, and one stage renders the whole batch, so its cost scales with document count x quality x augmentation — not per document. Because the stage is all-or-nothing, exceeding it discards every document generated so far. |
 | `BedrockMaxAttempts` | 10 | Rarely. Retries transient Bedrock faults in botocore, beneath SEED and strands. |
-| `GeneratorModelId` | Sonnet | Cost or quality trade-offs. |
+| `GeneratorModelId` | Empty: Claude Sonnet 4.6, through the stack's Region's inference profile (`eu.` in an EU Region) | Cost or quality trade-offs. A value you set is used as given for generation and schema authoring, so name a model callable from the stack's Region. The generator's critic, augmentation and batch stages keep their own models, translated for the Region the same way. |
 
 ### "Node 'doc_loop' execution timed out"
 

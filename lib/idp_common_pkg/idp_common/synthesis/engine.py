@@ -34,8 +34,16 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from idp_common.regional_models import (
+    AGENT_MODEL_ID,
+    SONNET_4_6_MODEL_ID,
+    regional_default,
+    stack_region,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +166,92 @@ def generator_available() -> Tuple[bool, str]:
     except Exception as e:  # pragma: no cover - defensive
         logger.warning("Unexpected error probing generator availability: %s", e)
         return False, str(e)
+
+
+#: SEED's model roles, with the registry key each defaults to
+#: (``seed_data.stages.base.ModelConfig``). Read from SEED when it is importable;
+#: this copy is used only when it is not.
+_SEED_ROLE_DEFAULTS = {
+    "data": "sonnet",
+    "doc": "sonnet",
+    "critic": "haiku",
+    "aug": "sonnet",
+    "batch": "sonnet",
+}
+#: The roles a job's own model replaces. The critic, augmentation and batch
+#: roles keep SEED's defaults.
+_JOB_MODEL_ROLES = ("data", "doc")
+
+_GEO_PREFIX = re.compile(r"^(us|eu|ca|apac|jp|au|us-gov|global)\.")
+
+
+def _base_model_id(model_id: str) -> str:
+    return _GEO_PREFIX.sub("", model_id)
+
+
+def _regional_registry_ids(region: str) -> Dict[str, str]:
+    """SEED's default ``us.`` ids -> the id callable from ``region``.
+
+    SEED's registry names only ``us.`` profiles, which an EU Region rejects, and
+    the roles a job does not set run on them. Its default roles use Claude Haiku
+    4.5 and Sonnet 4.6, the two ids translated here.
+    """
+    return {
+        AGENT_MODEL_ID: regional_default(AGENT_MODEL_ID, region),
+        SONNET_4_6_MODEL_ID: regional_default(SONNET_4_6_MODEL_ID, region),
+    }
+
+
+def _registered_key(models: Dict[str, Any], key: str, model_id: str) -> str:
+    """A registry key for ``model_id`` that keeps ``key``'s output budget."""
+    if models[key].get("model_id") == model_id:
+        return key
+    regional_key = f"{key}@{model_id}"
+    models.setdefault(regional_key, {**models[key], "model_id": model_id})
+    return regional_key
+
+
+def _seed_role_models(model_id: Optional[str], region: str) -> Dict[str, str]:
+    """``ModelConfig`` arguments for every SEED role, callable from ``region``.
+
+    Each role gets a registry key, so it keeps the registry's output budget: a
+    raw id falls back to SEED's 8192, which truncates large documents. A job's
+    model that is not in the registry but is a Region's profile of a model that
+    is (``eu.anthropic.claude-sonnet-4-6``) is registered under a key that copies
+    that entry. Without SEED's registry, the job's model is passed as it is and
+    the other roles are left to SEED.
+    """
+    try:
+        from seed_data.utils import MODELS
+    except Exception:  # pragma: no cover - defensive
+        return {role: model_id for role in _JOB_MODEL_ROLES} if model_id else {}
+    try:
+        from seed_data import ModelConfig
+
+        defaults = {
+            role: ModelConfig.model_fields[role].default for role in _SEED_ROLE_DEFAULTS
+        }
+    except Exception:
+        defaults = dict(_SEED_ROLE_DEFAULTS)
+
+    translated = _regional_registry_ids(region)
+    roles: Dict[str, str] = {}
+    for role, key in defaults.items():
+        if key not in MODELS:
+            continue
+        current = MODELS[key].get("model_id", "")
+        roles[role] = _registered_key(MODELS, key, translated.get(current, current))
+    if model_id:
+        job_key = _seed_model_key(model_id)
+        if job_key == model_id:
+            base = _base_model_id(model_id)
+            for key, entry in list(MODELS.items()):
+                if "@" not in key and _base_model_id(entry.get("model_id", "")) == base:
+                    job_key = _registered_key(MODELS, key, model_id)
+                    break
+        for role in _JOB_MODEL_ROLES:
+            roles[role] = job_key
+    return roles
 
 
 def _seed_model_key(model_id: str) -> str:
@@ -323,8 +417,7 @@ def synthesize(
     from seed_data import Generator, ModelConfig
 
     batch_out = os.path.join(job.out_dir, "_batch")
-    model_key = _seed_model_key(job.model_id) if job.model_id else None
-    model_kwargs = {"data": model_key, "doc": model_key} if model_key else {}
+    model_kwargs = _seed_role_models(job.model_id, stack_region())
 
     # Share one boto3 Session across SEED's concurrent workers. Without it SEED
     # creates a fresh Session per worker thread, which races botocore's

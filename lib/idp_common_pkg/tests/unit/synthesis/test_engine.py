@@ -377,3 +377,83 @@ class TestSynthesisUsage:
         usage = engine.SynthesisUsage()
         engine._accumulate_usage(usage, self._doc(10, 5, 1, score=None))
         assert usage.as_dict()["meanScore"] is None
+
+
+# ----- every SEED role is callable from the stack's Region -------------------
+
+
+def _fake_registry(monkeypatch):
+    """A ``seed_data`` with SEED 0.0.7's registry shape and role defaults."""
+    models = {
+        "haiku": {
+            "model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "max_tokens": 63999,
+        },
+        "sonnet": {"model_id": "us.anthropic.claude-sonnet-4-6", "max_tokens": 63999},
+        "opus": {"model_id": "us.anthropic.claude-opus-4-6-v1", "max_tokens": 63999},
+    }
+    fields = {
+        role: SimpleNamespace(default=key)
+        for role, key in engine._SEED_ROLE_DEFAULTS.items()
+    }
+    fake = types.ModuleType("seed_data")
+    fake.ModelConfig = SimpleNamespace(model_fields=fields)
+    utils = types.ModuleType("seed_data.utils")
+    utils.MODELS = models
+    monkeypatch.setitem(sys.modules, "seed_data", fake)
+    monkeypatch.setitem(sys.modules, "seed_data.utils", utils)
+    return models
+
+
+def _resolved(models, roles):
+    return {role: models[key]["model_id"] for role, key in roles.items()}
+
+
+@pytest.mark.parametrize("region", ["eu-central-1", "eu-west-1"])
+def test_every_role_resolves_to_an_eu_profile_in_an_eu_region(monkeypatch, region):
+    """The critic, augmentation and batch roles are not set from the job; left to
+    SEED they call its ``us.`` registry ids, which an EU Region rejects."""
+    models = _fake_registry(monkeypatch)
+    roles = engine._seed_role_models("eu.anthropic.claude-sonnet-4-6", region)
+    assert set(roles) == set(engine._SEED_ROLE_DEFAULTS)
+    resolved = _resolved(models, roles)
+    assert all(m.startswith("eu.") for m in resolved.values()), resolved
+    assert resolved["critic"] == "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+def test_a_regional_job_model_keeps_the_registry_output_budget(monkeypatch):
+    """A raw id falls back to SEED's 8192 tokens, which truncates large documents."""
+    models = _fake_registry(monkeypatch)
+    roles = engine._seed_role_models("eu.anthropic.claude-sonnet-4-6", "eu-west-1")
+    assert models[roles["data"]]["max_tokens"] == 63999
+    assert models[roles["doc"]]["max_tokens"] == 63999
+
+
+def test_a_us_region_uses_the_registry_keys_as_they_are(monkeypatch):
+    models = _fake_registry(monkeypatch)
+    roles = engine._seed_role_models("us.anthropic.claude-sonnet-4-6", "us-east-1")
+    assert roles == {
+        "data": "sonnet",
+        "doc": "sonnet",
+        "critic": "haiku",
+        "aug": "sonnet",
+        "batch": "sonnet",
+    }
+    assert set(models) == {"haiku", "sonnet", "opus"}
+
+
+def test_an_unknown_job_model_is_passed_as_it_is(monkeypatch):
+    _fake_registry(monkeypatch)
+    roles = engine._seed_role_models("custom.model-x", "eu-west-1")
+    assert roles["data"] == roles["doc"] == "custom.model-x"
+
+
+def test_a_regional_profile_of_any_registry_model_keeps_its_budget(monkeypatch):
+    """Not only the defaults' models: a job naming another Region's profile of a
+    registry model is registered under a key that copies that entry."""
+    models = _fake_registry(monkeypatch)
+    roles = engine._seed_role_models("eu.anthropic.claude-opus-4-6-v1", "eu-west-1")
+    assert models[roles["data"]] == {
+        "model_id": "eu.anthropic.claude-opus-4-6-v1",
+        "max_tokens": 63999,
+    }

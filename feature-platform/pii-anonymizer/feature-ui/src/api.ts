@@ -12,6 +12,8 @@ import type { RedactionReportResponse, RedactionRow } from './types';
 export interface FeatureConfig {
   feature: string;
   hookFunctionArn: string | null;
+  /** The stack's Region, so the wizard can offer models callable from it. */
+  region?: string | null;
 }
 
 export interface MappingResponse {

@@ -111,7 +111,10 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
 2. Choose a mode, a PII-detection model (Claude Haiku is the default — dense
    forms like W2s need a large output budget; Nova Lite is cheaper but can
    truncate and fail closed), a redaction style, and whether to store the PII
-   mapping (see below).
+   mapping (see below). The models are offered through the inference profile of
+   the stack's Region: `eu.` in an EU Region, `ca.` for Nova Lite in Canada, and
+   `us.` elsewhere. The `pii-anonymizer` preset the feature installs is translated
+   the same way when it is applied.
 3. Click **Create config pair**. The wizard creates two **non-active** profiles:
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
