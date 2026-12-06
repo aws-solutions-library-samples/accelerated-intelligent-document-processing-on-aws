@@ -315,13 +315,13 @@ scratch.
 A [config prefix mapping](configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
 assigns a Configuration Profile to everything arriving under an S3 prefix. Because
 that decision happens at ingest and is then invisible in the document's own result,
-it is instrumented: five metrics in the stack's own namespace (`<StackName>`). Three of them have **more than one emitter** — the queue sender on upload ingest and the reprocess resolver on a re-run — publishing into the same namespace with the same dimension schema, so one alarm covers both paths; `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below. `PrefixMappingRejected` and `PrefixMappingConflict` are ingest-only, because a reprocess carries no upload metadata to conflict with.
+it is instrumented: five metrics in the stack's own namespace (`<StackName>`). All five have **more than one emitter** — the queue sender on upload ingest, and the reprocess resolver on a re-run that reads the mappings: one that names a profile, or one of a document with no recorded profile (a re-run that keeps the document's own profile reads no mapping and publishes none of them). Both publish into the same namespace with the same dimension schema, so one alarm covers both paths. `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below.
 
 | Metric | Published when | Dimensions |
 |---|---|---|
 | `PrefixMappingApplied` | A mapping **matched** the object's key | `Prefix` |
-| `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
-| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
+| `PrefixMappingConflict` | A mapping and the upload's own metadata, or the profile a re-run names, disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
+| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest, or refused a re-run that names another profile | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
 | `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
@@ -329,7 +329,10 @@ All five publish only on the event, so no data means it has not happened.
 
 [Attribute mappings](document-attributes.md) have two metrics of their own, each
 published by the queue sender on upload ingest and by the reprocess resolver on a
-re-run, with no dimensions:
+re-run that reads the attribute mappings, with no dimensions. A re-run reads them
+only for a document that has attributes and either names a profile or has no
+recorded profile; one that keeps the document's own profile reads none and publishes
+neither:
 
 | Metric | Published when | Alarmed |
 |---|---|---|
@@ -341,7 +344,9 @@ mapping overrode, or agreed with, is not counted, and neither is one that refuse
 document, so it counts documents whose profile an attribute mapping chose. The
 upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
 mappings to scope-check an upload. A document with no attributes never reads the
-attribute mappings, so it publishes neither. Both are graphed beside the prefix-mapping
+attribute mappings, so it publishes neither, and on a re-run `AttributeMappingApplied`
+is published only for a document with no recorded profile, because a named profile
+is the claim and attribute mappings do not decide against it. Both are graphed beside the prefix-mapping
 metrics on the dashboard.
 
 [Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,

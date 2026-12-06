@@ -57,8 +57,12 @@ Parameters:
 
   GeneratorModelId:
     Type: String
-    Default: us.anthropic.claude-sonnet-4-6
-    Description: Bedrock model ID the generator uses for synthesis.
+    Default: ''
+    Description: >-
+      Bedrock model ID the generator uses for synthesis, schema authoring and
+      suggestions. Leave empty for Claude Sonnet 4.6 through the inference profile
+      of the stack's Region (eu. in an EU Region, us. elsewhere). A value set here is
+      used as given, so it must be callable from the stack's Region.
 
   BedrockMaxAttempts:
     Type: Number
@@ -88,6 +92,9 @@ Parameters:
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
+  # An empty GeneratorModelId is not sent to the AgentCore control API at all: the
+  # runtime then resolves Sonnet 4.6 for the stack's Region itself.
+  HasGeneratorModelId: !Not [!Equals [!Ref GeneratorModelId, '']]
 
 Globals:
   Function:
@@ -596,7 +603,10 @@ Resources:
         CONFIGURATION_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
         BOOTSTRAP_TRACKING_TABLE: !Ref BootstrapTrackingTable
         HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
-        GENERATOR_MODEL_ID: !Ref GeneratorModelId
+        GENERATOR_MODEL_ID: !If [HasGeneratorModelId, !Ref GeneratorModelId, !Ref AWS::NoValue]
+        # The Region the generator's SEED roles must be callable from; the
+        # AgentCore runtime need not set AWS_REGION.
+        STACK_REGION: !Ref AWS::Region
         SEED_NODE_TIMEOUT_S: !Ref SeedNodeTimeoutSeconds
         # Retry transient Bedrock faults in botocore, beneath every library in this
         # container. The generator reaches Bedrock through SEED, which calls it through
