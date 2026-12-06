@@ -14,6 +14,7 @@ import PagesPanel from '../pages-panel';
 import ChatPanel from '../chat-panel';
 import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useAppContext from '../../contexts/app';
 import useSettingsContext from '../../contexts/settings';
 import { getDocumentConfidenceAlertCount } from '../common/confidence-alerts-utils';
@@ -415,6 +416,8 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
 export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentAttributesProps): React.JSX.Element => {
   const intl = useIntl();
   const { formatDateTime } = useFormatters();
+  // A Reviewer's or an Annotator's profile name is text: the Configuration page is not theirs.
+  const { groups } = useUserRole();
   const skipAll = isHitlSkippedStatus(item.hitlStatus) ? lastSkipAllReason(item.hitlReviewHistory) : null;
   return (
     <ColumnLayout columns={4} minColumnWidth={160} variant="text-grid">
@@ -424,7 +427,7 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
       <Field label={intl.formatMessage(fieldLabels.completed)}>{formatStoredTime(item.completionTime, formatDateTime)}</Field>
       <Field label={intl.formatMessage(fieldLabels.duration)}>{item.duration}</Field>
       <Field label={intl.formatMessage(fieldLabels.configProfile)}>
-        {formatConfigVersionLink(item.configVersion, versions)}
+        {formatConfigVersionLink(item.configVersion, versions, undefined, undefined, opensPage(CONFIGURATION_ROLES, groups))}
         {/*
           WHERE that profile came from. There are several possible sources and
           the name alone does not say which applied, so a profile that

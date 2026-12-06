@@ -298,6 +298,49 @@ class TestAnAdminCanChangeRouting:
         assert _stored_routing(stack) == RoutingConfig()
 
 
+class TestACopiedProfile:
+    """Create profile: the source's whole configuration, with `copyOf` (#2365)."""
+
+    @pytest.fixture
+    def stale_source(self, stack):
+        # A save that replaced the classes left a routing rule naming one.
+        routing = _routing()
+        routing["tables"][0]["rules"][0]["conditions"] = [
+            {"input": "class_present", "path": "Bank-checks", "test": "true"}
+        ]
+        stack.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(routing=routing), version=PROFILE
+        )
+        full = stack.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        return full.model_dump(mode="python", exclude={"config_type"})
+
+    def test_routing_copied_unchanged_is_saved_with_a_warning(
+        self, stack, stale_source
+    ):
+        result = _save(
+            {**stale_source, "saveAsVersion": True, "copyOf": PROFILE},
+            "Admin",
+            version="lending-copy",
+        )
+
+        assert result["success"] is True
+        (warning,) = result["warnings"]
+        assert "copied unchanged from 'lending'" in warning
+        assert "'Bank-checks' is not a class of this profile" in warning
+        assert _stored_routing(stack, "lending-copy") == _stored_routing(stack)
+
+    def test_without_copy_of_the_refusal_names_the_reason(self, stack, stale_source):
+        result = _save(
+            {**stale_source, "saveAsVersion": True}, "Admin", version="lending-copy"
+        )
+
+        assert result["success"] is False
+        assert result["error"]["type"] == "ValidationError"
+        message = result["error"]["message"]
+        assert message.startswith("Routing table 'review-routing', rule 'everything'")
+        assert "'Bank-checks' is not a class of this profile" in message
+
+
 class TestTheQueueLookup:
     def test_with_no_review_table_a_custom_queue_id_is_accepted(self, stack):
         assert index._routing_queue_lookup() is None

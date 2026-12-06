@@ -17,11 +17,11 @@
  * getConfigVersion). The feature contributes the UI; the host owns the
  * discovery pipeline and the config it writes to.
  *
- * NOTE on auth: uploadDiscoveryDocument is restricted to the Admin/Author
- * Cognito groups (enforced server-side in the host's resolvers). A
- * Reviewer-role user will get an authorization error — the RulesDiscoveryView
- * surfaces that as a friendly "needs Admin or Author" message rather than a
- * raw GraphQL error.
+ * NOTE on auth: listDiscoveryJobs and uploadDiscoveryDocument are restricted
+ * to the Admin/Author Cognito groups (enforced server-side by the host), so the
+ * Rules Discovery tab is shown to those groups only (discoveryAccess.ts). If a
+ * call is refused anyway, the RulesDiscoveryView surfaces that as a friendly
+ * "needs Admin or Author" message rather than a raw GraphQL error.
  */
 
 // Minimal structural type for the bits of the host client we use.
