@@ -300,6 +300,11 @@ Request `{"input": {"caseId": "c-01JF…"}}`. The response is a case with its `v
 the case has closed, plus `pendingSteps` (`[{"stepId", "kind", "since", "expiresAt",
 "dueAt", "taskId"}]`) while it is waiting.
 
+The case has no top-level `inputs`: the inputs a case started with are the output of its
+first event, `case_started`, whatever started it (`startCase` or a trigger). That event's
+`actor` says which: a person or service for `startCase`, and
+`{"kind": "system", "id": "trigger:<workflowId>/<triggerId>"}` for a trigger.
+
 An `action` step records `action_sent` (`{target, kind, messageId, idempotencyKey,
 captured, payloadSha256, payloadBytes}`, and `payload` when it is at most 64 KB; a test
 case's message is `captured` and has no `messageId`). An `agent` step records
