@@ -1031,7 +1031,10 @@ may instead emit a worse value that fits the schema, so this is not a free
 accuracy win and it is not yet proven on real corpora. Measure completeness and
 field accuracy on your own documents before enabling it.
 
-**Bedrock structured outputs** is a separate opt-in, `extraction.structured_output`, which guarantees the reply's shape on Claude models and also works on Claude Sonnet 5.5 and Opus 5.5. See [Schema Enforcement](schema-enforcement.md).
+**Bedrock structured outputs** is a separate opt-in, `extraction.structured_output`,
+which guarantees the reply's shape on Claude models. It needs no forced tool
+choice, so it also works on the two models the forced tool cannot reach, Claude
+Sonnet 5.5 and Opus 5.5. See [Schema Enforcement](schema-enforcement.md).
 
 **When it is skipped automatically.** Two different things can make forcing
 unavailable, and both fall back to the prompt with the reason recorded — so a
@@ -1044,12 +1047,14 @@ ran", which are very different results.
   **Claude Opus 5.5** and **Claude Sonnet 5.5**. Both answer `toolChoice: auto`
   with a `toolUse` block and both return a 400 for `{"any": {}}` and
   `{"tool": {...}}` (`tool_choice: type "tool" and "any" are not supported for this
-  model`), so schema enforcement is simply not available on them and the prose
-  schema is used instead.
+  model`), so the forced tool is not available on them and the prose schema is
+  used instead. Bedrock structured outputs does not need a forced choice, so it is
+  the schema enforcement that works on these two models (see
+  [Schema Enforcement](schema-enforcement.md)).
 
 ⚠️ **This is per model id, not per family.** Claude **Sonnet 5** and **Opus 5**
 both accept a forced choice, as does **Haiku 5.5** — so switching from Sonnet 5 to
-Sonnet 5.5 silently turns schema enforcement off, and `metadata.forced_tool.skipped`
+Sonnet 5.5 silently turns the forced tool off, and `metadata.forced_tool.skipped`
 is where that shows up. Check it before reading a Sonnet 5 → Sonnet 5.5 comparison
 as a model difference.
 
