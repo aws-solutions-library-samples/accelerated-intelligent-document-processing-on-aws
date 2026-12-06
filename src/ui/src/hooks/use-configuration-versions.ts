@@ -33,11 +33,12 @@ interface UseConfigurationVersionsReturn {
   fetchVersions: () => Promise<ConfigVersion[] | null>;
   fetchVersion: (versionName: string) => Promise<{ schema: unknown; default: unknown; custom: unknown }>;
   setActiveVersion: (versionName: string) => Promise<Record<string, unknown>>;
+  /** `warnings`: what the saved profile will not do, although the save was accepted. */
   saveAsNewVersion: (
     configuration: Record<string, unknown>,
     versionName: string,
     description: string,
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; error?: string; warnings?: string[] }>;
   getVersionOptions: () => VersionOption[];
   deleteVersion: (versionName: string, skipRefresh?: boolean) => Promise<Record<string, unknown>>;
 }
@@ -158,7 +159,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
     configuration: Record<string, unknown>,
     versionName: string,
     description: string,
-  ): Promise<{ success: boolean; error?: string }> => {
+  ): Promise<{ success: boolean; error?: string; warnings?: string[] }> => {
     try {
       // Check if version name is "default"
       if (versionName === 'default') {
@@ -197,17 +198,28 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
         saveAsVersion: true,
       };
 
-      // Use the same format as regular updateConfiguration calls with saveAsVersion flag
-      const success = await updateConfiguration(versionName, configWithFlag, description);
+      // Use the same format as regular updateConfiguration calls with saveAsVersion flag.
+      // The reason a save fails (a validation refusal, for example) and the
+      // warnings of one that succeeds are returned to the caller to show (#2365).
+      const reported: { error?: string; warnings?: string[] } = {};
+      const success = await updateConfiguration(versionName, configWithFlag, description, {
+        onError: (message) => {
+          reported.error = message;
+        },
+        onWarnings: (warnings) => {
+          reported.warnings = warnings;
+        },
+      });
 
+      // Every caller has its own message for a failure that gives no reason.
       if (!success) {
-        throw new Error('Failed to save as new version');
+        return { success: false, error: reported.error };
       }
 
       // Refresh versions list after saving new version
       await fetchVersions();
 
-      return { success: true };
+      return { success: true, warnings: reported.warnings };
     } catch (err) {
       logger.error('Error saving as new version for', versionName, ':', err);
       throw err;
