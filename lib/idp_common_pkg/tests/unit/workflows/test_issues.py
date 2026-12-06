@@ -140,6 +140,22 @@ def _agent(**fields: Any) -> dict:
 
 
 #: (kind, document, code, pointer, the value the pointer must land on, stepId).
+def _s3(trigger_id: str, prefix: str, inputs: Any = None) -> dict:
+    return {
+        "id": trigger_id,
+        "kind": "s3",
+        "prefix": prefix,
+        **({"inputs": inputs} if inputs is not None else {}),
+    }
+
+
+def _with_triggers(*triggers: dict) -> Callable[[dict], None]:
+    def mutate(d: dict) -> None:
+        d["triggers"] = list(triggers)
+
+    return mutate
+
+
 CASES = [
     # --- schema -------------------------------------------------------------------
     (
@@ -619,6 +635,122 @@ CASES = [
         "/steps/5/output/schema/properties/a~1b",
         {"type": "string"},
         "think",
+    ),
+    # --- triggers -------------------------------------------------------------------
+    (
+        "workflow",
+        _wf(
+            _with_triggers(
+                _s3("a", "workflow-intake/a/"), _s3("a", "workflow-intake/b/")
+            )
+        ),
+        "trigger.duplicate_id",
+        "/triggers/1/id",
+        "a",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(_with_triggers(_s3("a", "claims/"))),
+        "trigger.prefix_outside_root",
+        "/triggers/0/prefix",
+        "claims/",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(_with_triggers(_s3("a", "workflow-intake/claims"))),
+        "trigger.prefix_invalid",
+        "/triggers/0/prefix",
+        "workflow-intake/claims",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(
+            _with_triggers(
+                _s3("a", "workflow-intake/claims/"),
+                _s3("b", "workflow-intake/claims/vet/"),
+            )
+        ),
+        "trigger.prefix_overlap",
+        "/triggers/1/prefix",
+        "workflow-intake/claims/vet/",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(
+            lambda d: (
+                d.update(
+                    input={
+                        "schema": {
+                            "type": "object",
+                            "properties": {"policy_number": {"type": "string"}},
+                        }
+                    }
+                ),
+                _with_triggers(
+                    _s3("a", "workflow-intake/a/", {"clam": {"from": "key"}})
+                )(d),
+            )
+        ),
+        "trigger.unknown_input",
+        "/triggers/0/inputs/clam",
+        {"from": "key"},
+        None,
+    ),
+    (
+        "workflow",
+        _wf(_with_triggers({"id": "q", "kind": "sqs", "queue": "ghost"})),
+        "ref.unknown_binding",
+        "/triggers/0/queue",
+        "ghost",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(
+            lambda d: (
+                d.update(
+                    bindings={
+                        "hook": {
+                            "kind": "https",
+                            "apiDestinationArn": "arn:aws:events:us-east-1:"
+                            "111122223333:api-destination/hook",
+                        }
+                    }
+                ),
+                _with_triggers({"id": "q", "kind": "sqs", "queue": "hook"})(d),
+            )
+        ),
+        "trigger.queue_not_sqs",
+        "/triggers/0/queue",
+        "hook",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(
+            lambda d: (
+                d.update(
+                    bindings={
+                        "intake": {
+                            "kind": "sqs",
+                            "queueArn": "arn:aws:sqs:us-east-1:111122223333:intake",
+                        }
+                    }
+                ),
+                _with_triggers(
+                    {"id": "q", "kind": "sqs", "queue": "intake"},
+                    {"id": "r", "kind": "sqs", "queue": "intake"},
+                )(d),
+            )
+        ),
+        "trigger.duplicate_queue",
+        "/triggers/1/queue",
+        "intake",
+        None,
     ),
     # --- rule sets ------------------------------------------------------------------
     (

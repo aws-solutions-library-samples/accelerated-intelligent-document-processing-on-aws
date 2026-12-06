@@ -143,9 +143,12 @@ def index_building(error: Exception, index: str) -> Optional[Unavailable]:
 
 @dataclass(frozen=True)
 class Principal:
-    """Who is calling. ``id`` is the Cognito sub or the IAM role ARN."""
+    """Who is calling. ``id`` is the Cognito sub or the IAM role ARN.
 
-    kind: str  # "user" or "service"
+    ``kind`` ``system`` is a trigger (``triggers.TriggerRunner``), which calls
+    ``start_case`` directly; ``call`` refuses it, so no route can claim to be one."""
+
+    kind: str  # "user", "service" or "system"
     id: str
     groups: frozenset[str] = frozenset()
     roles: frozenset[str] = frozenset()
@@ -351,6 +354,10 @@ class Api:
     #: The workflow metrics (``CasesStarted``, ``TaskWaitSeconds``, …); disabled unless
     #: given.
     metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
+    #: A ``triggers.TriggerWiring``: approval maps a revision's sqs trigger queues to the
+    #: trigger function with it. None where the stack has no trigger function; a
+    #: revision with an sqs trigger is then refused, and s3 triggers are only claimed.
+    triggers: Optional[Any] = None
     operations: dict[str, Operation] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -476,6 +483,19 @@ class Api:
             self.metrics.case_metric(case, "CasesStarted", 1)
             case = self._execute(case, rev)
         return {**_case_summary(case), "created": created}
+
+    def start_case_for_trigger(
+        self, actor: Mapping[str, str], args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """``start_case`` as a trigger's system actor (``triggers.trigger_actor``): the
+        same validation, identifiers, idempotency and execution. A refusal is returned
+        as ``{"refused": <errorType>}`` rather than raised, and its message, which may
+        quote an input, is not returned."""
+        principal = Principal(kind="system", id=str(actor["id"]))
+        try:
+            return self.start_case(principal, args)
+        except WorkflowApiError as error:
+            return {"refused": error.error_type}
 
     def _execute(
         self, case: Mapping[str, Any], rev: Mapping[str, Any]
@@ -1013,8 +1033,11 @@ class Api:
                 raise Conflict(
                     f"Step Functions refused the state machine: {error}"
                 ) from error
+        plan = None
+        if kind == "workflow":
+            plan = self._wire_triggers(item_id, revision, definition)
         try:
-            return self.definitions.approve(
+            approved = self.definitions.approve(
                 kind,
                 item_id,
                 revision,
@@ -1026,9 +1049,61 @@ class Api:
                     if kind == "workflow"
                     else {}
                 ),
+                **(
+                    {
+                        "triggers": plan.record(),
+                        "previous_triggers": plan.previous,
+                        "trigger_entries": plan.entries(),
+                    }
+                    if plan is not None and plan.changes_anything
+                    else {}
+                ),
             )
-        except DefinitionConflict as error:
-            raise Conflict(str(error)) from error
+        except BaseException as error:
+            if plan is not None:
+                from .triggers import unwire_created
+
+                unwire_created(plan, self.triggers)
+            if isinstance(error, DefinitionConflict):
+                raise Conflict(str(error)) from error
+            raise
+        if plan is not None and plan.changes_anything:
+            from .triggers import unwire_dropped
+
+            left = unwire_dropped(plan, self.triggers)
+            if left:
+                approved["triggerMappingsLeft"] = left
+        return approved
+
+    def _wire_triggers(self, workflow_id: str, revision: int, definition: Any) -> Any:
+        """The trigger plan for approving ``revision``, with the event source mappings
+        of its newly claimed queues created. Raises ``Conflict`` when another workflow
+        claims a prefix or queue, or a queue cannot be wired; nothing is then left
+        wired."""
+        from .triggers import TriggerStore, TriggerWiringError, plan_for, wire
+
+        plan = plan_for(
+            workflow_id,
+            revision,
+            definition,
+            self.definitions.triggers_of(workflow_id),
+        )
+        if not plan.changes_anything:
+            return plan
+        claimed = TriggerStore(self.definitions.table).claimed_by_others(
+            workflow_id, sorted(plan.s3), sorted(plan.sqs)
+        )
+        if claimed:
+            raise Conflict(
+                "this revision's triggers cannot be approved: " + "; ".join(claimed[:5])
+            )
+        try:
+            wire(plan, self.triggers)
+        except TriggerWiringError as error:
+            raise Conflict(
+                f"this revision's triggers cannot be wired: {error}"
+            ) from error
+        return plan
 
     def retire_revision(
         self, principal: Principal, args: Mapping[str, Any]
@@ -1045,12 +1120,33 @@ class Api:
                 f"revision {revision} of {item_id} is {rev['status']}; only an approved "
                 "revision is retired"
             )
+        plan = None
+        if kind == "workflow":
+            from .triggers import plan_for
+
+            live = self.definitions.get("workflow", item_id)["liveRevision"]
+            if live == revision:
+                # The workflow has no live revision afterwards: nothing starts it.
+                plan = plan_for(
+                    item_id, revision, None, self.definitions.triggers_of(item_id)
+                )
         try:
-            return self.definitions.retire(
-                kind, item_id, revision, by=principal.actor()
+            retired = self.definitions.retire(
+                kind,
+                item_id,
+                revision,
+                by=principal.actor(),
+                trigger_entries=plan.entries() if plan is not None else None,
             )
         except DefinitionConflict as error:
             raise Conflict(str(error)) from error
+        if plan is not None and plan.changes_anything:
+            from .triggers import unwire_dropped
+
+            left = unwire_dropped(plan, self.triggers)
+            if left:
+                retired["triggerMappingsLeft"] = left
+        return retired
 
     def validate_draft(
         self, principal: Principal, args: Mapping[str, Any]

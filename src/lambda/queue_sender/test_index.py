@@ -794,6 +794,84 @@ class TestValidationObjectIsNotADocument:
 
 
 @pytest.mark.unit
+class TestWorkflowIntakeIsNotADocument:
+    """An upload under the workflow intake root starts a workflow case (the workflows
+    stack's trigger function), and the case's run_profile step submits a copy under
+    workflows/. Processing the upload here too would process the document twice."""
+
+    INTAKE = "workflow-intake/"
+
+    def _upload(self, key, prefix):
+        import index
+
+        doc = _mock_document(key)
+        with (
+            patch.object(index, "WORKFLOW_INTAKE_PREFIX", prefix),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=doc) as build,
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            response = index.handler(make_event(key), None)
+        return response, mock_sqs, mock_doc_service, build
+
+    def test_an_upload_under_the_root_is_skipped(self):
+        response, mock_sqs, mock_doc_service, build = self._upload(
+            "workflow-intake/pet-claims/claim.pdf", self.INTAKE
+        )
+        assert response["skipped"] == "workflow_intake"
+        build.assert_not_called()
+        mock_doc_service.create_document.assert_not_called()
+        mock_sqs.send_message.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            # The case's own submission, and every ordinary upload: processed, so a
+            # wait_document step still correlates documents outside the root.
+            "workflows/c-1/read/claim.pdf",
+            "inbox/vet-notes.pdf",
+            # Compared as the literal key, as the trigger's EventBridge rule is.
+            "workflow-intake-other/claim.pdf",
+            "/workflow-intake/claim.pdf",
+        ],
+    )
+    def test_an_upload_outside_the_root_is_processed(self, key):
+        response, mock_sqs, mock_doc_service, _ = self._upload(key, self.INTAKE)
+        assert "skipped" not in response
+        mock_doc_service.create_document.assert_called_once()
+        mock_sqs.send_message.assert_called_once()
+
+    def test_with_workflows_off_the_root_is_an_ordinary_prefix(self):
+        response, mock_sqs, _, _ = self._upload(
+            "workflow-intake/pet-claims/claim.pdf", ""
+        )
+        assert "skipped" not in response
+        mock_sqs.send_message.assert_called_once()
+
+    def test_a_verdict_for_an_intake_object_is_ignored_not_raised(self):
+        """The plan scans the whole bucket; with no row for the upload, handling its
+        verdict as a document's would raise on every retry. The case's copy under
+        workflows/ is scanned and gated on its own."""
+        import index
+
+        with (
+            patch.object(index, "WORKFLOW_INTAKE_PREFIX", self.INTAKE),
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "document_service") as mock_doc_service,
+        ):
+            response = index.handler(
+                make_scan_result_event(key="workflow-intake/pet-claims/claim.pdf"),
+                None,
+            )
+        assert response["skipped"] == "workflow_intake"
+        mock_doc_service.get_document.assert_not_called()
+        mock_doc_service.update_document_status.assert_not_called()
+
+
+@pytest.mark.unit
 class TestAdmissionPolicy:
     """`decide_admission` is the policy, and it DEFAULT-DENIES.
 

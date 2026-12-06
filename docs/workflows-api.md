@@ -220,10 +220,16 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 
 ### `startCase`
 
-`startCase` is the only way a case starts in this release, on either route. The S3-prefix
-and SQS triggers in the design are not built: a document uploaded to the InputBucket is
-processed as an ordinary document and starts no case. A calibration run starts its own
-sandboxed cases.
+`startCase` starts a case on request, on either route. A case also starts without a
+call when a definition declares a trigger: an object uploaded under an `s3` trigger's
+prefix in the InputBucket (every such prefix is under `workflow-intake/`), or a message
+on the SQS queue an `sqs` trigger names. A trigger starts its case through the same
+code as `startCase`, as the system actor `trigger:<workflowId>/<triggerId>`, so the
+input schema, the `identifiers` the definition reads from inputs, the idempotency rule
+and the execution are the same; see
+[Triggers](workflows-design.md#triggers) for the syntax and the wiring. A document
+uploaded anywhere else in the InputBucket is processed as an ordinary document and
+starts no case. A calibration run starts its own sandboxed cases.
 
 ```json
 {"input": {
@@ -601,6 +607,18 @@ with `approver`, `approvedAt` and, for a workflow, `stateMachineArn` and
 `approvedBindings`. The previously live revision stays approved, because running cases
 pin it.
 
+For a workflow revision that declares `triggers`, approval also wires them, and the
+previous revision's wiring is replaced in the same step: it records the revision's
+claims on its `s3` prefixes and `sqs` queues in the same conditional write that makes
+the revision live, creates an event source mapping from each newly named queue to the
+workflows stack's trigger function before that write, and deletes the mappings of
+queues the previous live revision read and this one does not after it. If any of that
+fails, the mappings it created are deleted again and the previous revision stays live
+and wired. A mapping that cannot be deleted afterwards is named in the response's
+`triggerMappingsLeft` and logged; it starts nothing, because the trigger function
+refuses a message from a queue no live revision claims. See
+[Triggers](workflows-design.md#triggers).
+
 `approvedBindings` is the allowlist of the revision's action targets,
 `{"<targetId>": {"kind": "sqs", "arn": "arn:aws:sqs:…"}}`, one entry per key of the
 definition's `bindings`. It is written in the same conditional write that approves the
@@ -618,6 +636,14 @@ It answers `Conflict` when:
   and so do `action` steps to SQS targets;
 * a binding names an SQS queue in another partition, Region or account than the
   stack's;
+* an `s3` trigger's prefix is claimed by another workflow's live revision (the same
+  prefix; a prefix nested inside another workflow's is allowed, and the longer one
+  wins), or an `sqs` trigger's queue is read by another workflow's live revision;
+* an `sqs` trigger's queue cannot be read by the stack (it does not exist in the
+  stack's account and Region, or does not carry the tag `idp:workflow-source` =
+  `true`), has no redrive policy, or has a visibility timeout shorter than the trigger
+  function's 60 seconds, or Lambda refuses the event source mapping, or the stack has no
+  trigger function;
 * an `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the
   one inference profile the step function's role may invoke;
 * the workflow or rule set has a calibration set holding at least one case, whatever the
@@ -647,8 +673,11 @@ It answers `Conflict` when:
 
 Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`, Admin only. It marks
 an approved revision `retired` and returns it. If the revision was live, the workflow or
-rule set has no live revision afterwards. `startCase` refuses a retired revision; cases
-already running on it continue. A revision that is not approved answers `Conflict`.
+rule set has no live revision afterwards, and a workflow's triggers are unwired: its
+claims are removed in the same write, then its event source mappings are deleted (one
+that cannot be is named in `triggerMappingsLeft`, as for approval). `startCase` refuses a
+retired revision; cases already running on it continue. A revision that is not approved
+answers `Conflict`.
 
 ### Human tasks
 
@@ -841,11 +870,12 @@ sketch these operations; the differences are:
 ## Metrics
 
 The workflows runtime publishes CloudWatch metrics in the embedded metric format: the
-step function, the Workflow API function and the document signal function each print one
-JSON line per value to stdout, and CloudWatch Logs turns it into a metric from the
-function's own log group (`/<StackName>/lambda/WorkflowStepsFunction`,
-`/<StackName>/lambda/WorkflowsApiFunction` and
-`/<StackName>/lambda/DocumentSignalFunction`). No function holds
+step function, the Workflow API function, the document signal function and the trigger
+function each print one JSON line per value to stdout, and CloudWatch Logs turns it into
+a metric from the function's own log group (`/<StackName>/lambda/WorkflowStepsFunction`,
+`/<StackName>/lambda/WorkflowsApiFunction`,
+`/<StackName>/lambda/DocumentSignalFunction` and
+`/<StackName>/lambda/WorkflowTriggerFunction`). No function holds
 `cloudwatch:PutMetricData`.
 
 **Namespace and dimensions.** The namespace is `IDP/Workflows`. Each metric has exactly
@@ -870,7 +900,7 @@ counted.
 
 | Metric | Dimensions (after `StackName`) | Unit | Emitted |
 |---|---|---|---|
-| `CasesStarted` | `WorkflowId` | Count | By `startCase`, when a new case on an approved revision is about to start its execution. A repeated `idempotencyKey` is not counted again |
+| `CasesStarted` | `WorkflowId` | Count | By `startCase` or a trigger, when a new case on an approved revision is about to start its execution. A repeated `idempotencyKey`, or a redelivered upload or message, is not counted again |
 | `CasesClosed` | `WorkflowId`, `Verdict` | Count | When a verdict step, or the built-in `refer` or `info_not_found`, closes the case. A case that ends `failed` is not closed; it is counted by `StepErrors` with `StepKind` `execution` |
 | `StraightThrough` | `WorkflowId` | Count | With `CasesClosed`, when the case's history has no `task_created` event: no human task took part. A case closed by a refer verdict with no task is straight through by this definition |
 | `TasksCreated` | `WorkflowId`, `TaskType` | Count | When a `human_task` step creates its task. A retried invoke that takes over the live task is not counted again |
@@ -883,6 +913,8 @@ counted.
 | `DocumentWaitSeconds` | `WorkflowId` | Seconds | When the host's result for a document a `run_profile` step submitted is recorded: from the submission to the result, whether the document completed or failed. A document that timed out or was never tracked has no result and is not counted, and a `wait_document` step, which submits nothing, is not counted |
 | `CaseCostUsd` | `WorkflowId` | None (USD) | Once per case, when it closes or its execution ends `failed`: what the runtime's own model calls for the case cost (see below) |
 | `WorkflowCorrelationAmbiguous` | none | Count | When a document matched waiting steps of more than one case and was attached to none |
+| `TriggerRefused` | `WorkflowId` | Count | When a trigger's upload or message did not start a case: its inputs or message body failed the input schema or are not a JSON object, or its revision can no longer start one |
+| `TriggerUnmatched` | none | Count | When an object under `workflow-intake/`, or a message from a mapped queue, is claimed by no live revision's trigger, so it starts nothing |
 
 **Straight-through rate.** `StraightThrough` and `CasesClosed` are counted at the same
 moment, so the share of closed cases no person took part in, per workflow, is the metric

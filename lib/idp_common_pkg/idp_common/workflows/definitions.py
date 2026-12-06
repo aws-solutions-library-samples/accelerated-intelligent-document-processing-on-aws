@@ -362,11 +362,20 @@ class DefinitionStore:
         expected_updated_at: str,
         state_machine_arn: Optional[str] = None,
         approved_bindings: Optional[Mapping[str, Any]] = None,
+        triggers: Optional[Mapping[str, Any]] = None,
+        previous_triggers: Optional[Mapping[str, Any]] = None,
+        trigger_entries: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """Mark a draft approved and make it live, in one transaction.
 
         ``approved_bindings`` (``{targetId: {kind, arn}}``) is the allowlist the step
         function checks an action's target against; it is written once, here.
+
+        ``triggers`` is the workflow's new META ``triggers`` record, and
+        ``trigger_entries`` the claim items that move to it (``triggers.TriggerPlan``),
+        written in the same transaction and conditional on META still holding
+        ``previous_triggers`` (the record the plan was made from), so the claims and
+        the record never disagree. None leaves both alone.
 
         Conditional on the revision still being the draft it was when the caller read it
         (status ``draft``, the same ``updatedAt``) and on META still pointing its draft at
@@ -397,24 +406,61 @@ class DefinitionStore:
                 **({":bindings": dict(approved_bindings)} if approved_bindings else {}),
             },
         }
-        meta_update = {
+        meta_update: dict[str, Any] = {
             "Key": {"PK": pk, "SK": "META"},
             "UpdateExpression": "SET liveRevision = :rev, updatedAt = :now REMOVE draftRevision",
             "ConditionExpression": "draftRevision = :rev",
             "ExpressionAttributeValues": {":rev": revision, ":now": now},
         }
+        conflict = (
+            f"revision {revision} of {item_id!r} is no longer the draft that was read"
+        )
+        if triggers is not None:
+            meta_update["UpdateExpression"] = (
+                "SET liveRevision = :rev, updatedAt = :now, triggers = :trig "
+                "REMOVE draftRevision"
+            )
+            meta_update["ExpressionAttributeValues"][":trig"] = dict(triggers)
+            if previous_triggers:
+                meta_update["ConditionExpression"] += (
+                    " AND triggers.revision = :prevtrig"
+                )
+                meta_update["ExpressionAttributeValues"][":prevtrig"] = int(
+                    previous_triggers["revision"]
+                )
+            else:
+                meta_update["ConditionExpression"] += (
+                    " AND attribute_not_exists(triggers)"
+                )
+            conflict += (
+                ", its workflow's triggers changed, or another workflow claimed one of "
+                "its trigger prefixes or queues"
+            )
         self._transact(
-            [{"Update": rev_update}, {"Update": meta_update}],
+            [{"Update": rev_update}, {"Update": meta_update}, *(trigger_entries or [])],
             ClientError,
-            f"revision {revision} of {item_id!r} is no longer the draft that was read",
+            conflict,
         )
         return self.get_revision(kind, item_id, revision)
 
+    def triggers_of(self, workflow_id: str) -> dict[str, Any]:
+        """The live revision's trigger record (``triggers.TriggerPlan.record``), or {}."""
+        meta = self._meta("workflow", workflow_id) or {}
+        return dict(meta.get("triggers") or {})
+
     def retire(
-        self, kind: str, item_id: str, revision: int, *, by: Mapping[str, str]
+        self,
+        kind: str,
+        item_id: str,
+        revision: int,
+        *,
+        by: Mapping[str, str],
+        trigger_entries: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """Retire an approved revision: no new case starts on it. Cases already running
-        on it continue. If it was live, the workflow or rule set has no live revision."""
+        on it continue. If it was live, the workflow or rule set has no live revision,
+        and a workflow's trigger record is removed with ``trigger_entries`` (the claims
+        it held) in the same transaction."""
         from botocore.exceptions import ClientError
 
         pk = f"{KINDS[kind]}#{item_id}"
@@ -441,12 +487,14 @@ class DefinitionStore:
                 {
                     "Update": {
                         "Key": {"PK": pk, "SK": "META"},
-                        "UpdateExpression": "SET updatedAt = :now REMOVE liveRevision",
+                        "UpdateExpression": "SET updatedAt = :now REMOVE liveRevision"
+                        + (", triggers" if kind == "workflow" else ""),
                         "ConditionExpression": "liveRevision = :rev",
                         "ExpressionAttributeValues": {":rev": revision, ":now": now},
                     }
                 }
             )
+            entries.extend(trigger_entries or [])
         self._transact(
             entries,
             ClientError,

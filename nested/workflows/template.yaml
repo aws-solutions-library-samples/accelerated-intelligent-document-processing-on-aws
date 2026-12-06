@@ -663,8 +663,10 @@ Resources:
                   - !Sub "${CasesTable.Arn}/index/AllCases"
                   - !GetAtt PoliciesTable.Arn
               # deleteServicePrincipal removes an Admin-registered principal
-              # (SVC#<role key>) and deleteCalibrationCase a calibration case
-              # (CAL#<kind>#<id>); no other item of any table is deleted.
+              # (SVC#<role key>), deleteCalibrationCase a calibration case
+              # (CAL#<kind>#<id>), and approval and retirement a workflow's trigger
+              # claims (TRIG#S3#<prefix>, TRIG#SQS#<queue ARN>); no other item of
+              # any table is deleted.
               - Effect: Allow
                 Action: dynamodb:DeleteItem
                 Resource: !GetAtt WorkflowsTable.Arn
@@ -673,6 +675,7 @@ Resources:
                     dynamodb:LeadingKeys:
                       - "SVC#*"
                       - "CAL#*"
+                      - "TRIG#*"
               # Extensions' service-role registrations on the feature platform's
               # InstalledFeatures table: read to decide what a role may call, and
               # written only to approve one (approveFeatureServiceRoles), which
@@ -765,6 +768,11 @@ Resources:
           # is not in a VPC, so it reaches it over Lambda's default egress.
           COGNITO_ISSUER: !Ref CognitoIssuer
           USER_POOL_CLIENT_ID: !Ref UserPoolClientId
+          # Approval maps sqs trigger queues to this function
+          # (WorkflowTriggersApiPolicy), and checks each queue's visibility timeout
+          # against its timeout.
+          WORKFLOW_TRIGGER_FUNCTION_ARN: !GetAtt WorkflowTriggerFunction.Arn
+          WORKFLOW_TRIGGER_FUNCTION_TIMEOUT: "60"
       LoggingConfig:
         LogGroup: !Ref WorkflowsApiFunctionLogGroup
 
@@ -1272,6 +1280,213 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: !Sub "events.${AWS::URLSuffix}"
       SourceArn: !GetAtt DocumentSweepRule.Arn
+  ###########################################################################
+  # Triggers (docs/workflows-design.md, "Triggers"). An object created under
+  # InputBucket/workflow-intake/ reaches WorkflowTriggerFunction through
+  # WorkflowIntakeRule, and a message on a customer queue an approved
+  # revision's sqs trigger names reaches it through an event source mapping
+  # the Workflow API function creates at approval. The host's queue sender
+  # does not process an object under workflow-intake/ itself: the case's own
+  # run_profile step submits it under workflows/, so it is processed once.
+  ###########################################################################
+  WorkflowTriggerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${StackName}/lambda/WorkflowTriggerFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  WorkflowTriggerFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Write-only, for the function's active tracing.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: WorkflowTriggers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Definitions and trigger claims are only read.
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:BatchGetItem
+                  - dynamodb:Query
+                Resource: !GetAtt WorkflowsTable.Arn
+              # A case is started as startCase starts one: the idempotency item,
+              # the case, its identifier items and its case_started event.
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource: !GetAtt CasesTable.Arn
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:Encrypt
+                  - kms:GenerateDataKey*
+                  - kms:DescribeKey
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${StackName}-wf-*"
+              # An arriving object's metadata and attributes sidecar, under the
+              # intake root only.
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/workflow-intake/*"
+              # Any queue name, because bindings are data; only queues their
+              # owner tagged as workflow sources. These are the three actions an
+              # SQS event source mapping polls with.
+              - Sid: ReadTaggedSourceQueues
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:*"
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/idp:workflow-source: "true"
+              # A queue encrypted with a customer managed key: data keys through
+              # SQS only.
+              - Sid: SourceQueueKeysThroughSqs
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "sqs.${AWS::Region}.${AWS::URLSuffix}"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTriggerFunctionLogGroup}:*"
+
+  WorkflowTriggerFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_116: "Invoked asynchronously by EventBridge, which retries, and by SQS event source mappings, whose queues carry their own dead-letter queues"
+    # checkov:skip=CKV_AWS_117: "Calls DynamoDB, S3, SQS and Step Functions only; VPC isolation is planned with deployment hardening"
+    # checkov:skip=CKV_AWS_115: "Scales with arriving documents and messages"
+    # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names, an ARN prefix and the log level"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      Description: Workflow triggers - starts a case for an object under workflow-intake/ or a message on a mapped queue
+      Handler: index.handler
+      Runtime: python3.12
+      CodeUri: src/workflow_triggers/
+      # No Architectures: the IDP common base layer is built for x86_64 (see
+      # WorkflowsApiFunction).
+      MemorySize: 512
+      # A source queue's visibility timeout must be at least this; approval
+      # checks it against WORKFLOW_TRIGGER_FUNCTION_TIMEOUT below.
+      Timeout: 60
+      Role: !GetAtt WorkflowTriggerFunctionRole.Arn
+      Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          CASES_TABLE: !Ref CasesTable
+          WORKFLOWS_TABLE: !Ref WorkflowsTable
+          INPUT_BUCKET: !Ref InputBucketName
+          # The StackName dimension of the workflow metrics (IDP/Workflows), written
+          # in the embedded metric format to the function's own log group.
+          STACK_NAME: !Ref StackName
+          STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:"
+      LoggingConfig:
+        LogGroup: !Ref WorkflowTriggerFunctionLogGroup
+
+  # Every object created under the intake root; the function finds the trigger
+  # whose prefix claims it. The InputBucket sends EventBridge notifications
+  # (its EventBridgeConfiguration in the main template).
+  WorkflowIntakeRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Start workflow cases for objects created under the InputBucket's workflow-intake/ prefix
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - Object Created
+        detail:
+          bucket:
+            name:
+              - !Ref InputBucketName
+          object:
+            key:
+              - prefix: workflow-intake/
+      Targets:
+        - Id: WorkflowTriggers
+          Arn: !GetAtt WorkflowTriggerFunction.Arn
+
+  WorkflowIntakePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WorkflowTriggerFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt WorkflowIntakeRule.Arn
+
+  # Approval maps an sqs trigger's queue to the trigger function, and retirement
+  # or a later approval unmaps it: event source mappings of that one function
+  # only, and only queues tagged as workflow sources are read to check them.
+  WorkflowTriggersApiPolicy:
+    Type: AWS::IAM::Policy
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W12
+            reason: "lambda:CreateEventSourceMapping accepts no resource ARN; the statement is conditioned on lambda:FunctionArn naming the trigger function"
+    Properties:
+      PolicyName: WorkflowTriggerWiring
+      Roles:
+        - !Ref WorkflowsApiFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: MapQueuesToTheTriggerFunction
+            Effect: Allow
+            Action: lambda:CreateEventSourceMapping
+            Resource: "*"
+            Condition:
+              StringEquals:
+                lambda:FunctionArn: !GetAtt WorkflowTriggerFunction.Arn
+          - Sid: UnmapQueuesFromTheTriggerFunction
+            Effect: Allow
+            Action:
+              - lambda:DeleteEventSourceMapping
+              - lambda:UpdateEventSourceMapping
+            Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*"
+            Condition:
+              StringEquals:
+                lambda:FunctionArn: !GetAtt WorkflowTriggerFunction.Arn
+          # Approval reads a source queue's redrive policy and visibility timeout;
+          # an untagged queue answers AccessDenied, which approval reports.
+          - Sid: CheckTaggedSourceQueues
+            Effect: Allow
+            Action:
+              - sqs:GetQueueUrl
+              - sqs:GetQueueAttributes
+            Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:*"
+            Condition:
+              StringEquals:
+                aws:ResourceTag/idp:workflow-source: "true"
+
   # Case-level human tasks (docs/workflows-design.md, "Human tasks"). The step
   # function writes tasks to the case table with the grants it already has; the
   # Workflow API function lists them through the Tasks index and resumes the

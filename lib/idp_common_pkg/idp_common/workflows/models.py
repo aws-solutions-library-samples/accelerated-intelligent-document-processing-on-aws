@@ -400,6 +400,84 @@ def binding_arn(binding: Any) -> str:
     )
 
 
+#: The InputBucket prefix every ``s3`` trigger's prefix lies under. The host does not
+#: process an upload under it as an ordinary document (the case's own ``run_profile``
+#: step submits it), and one EventBridge rule on this prefix feeds the trigger function
+#: (``triggers``, ``docs/workflows-design.md``, "Triggers").
+TRIGGER_INTAKE_ROOT = "workflow-intake/"
+#: The most folders a trigger prefix may have, the root included: the trigger function
+#: looks a key's claim up among this many of its folders in one read.
+TRIGGER_MAX_DEPTH = 100
+#: An input name a trigger maps: a JSON Schema property name a JSONata path can read.
+TRIGGER_INPUT_NAME = r"^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+#: A document attribute key (``idp_common.document_attributes.KEY_PATTERN``).
+ATTRIBUTE_KEY_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,62}$"
+
+
+class ObjectUriSource(_Strict):
+    """The arriving object as ``s3://<bucket>/<key>``, the form a run_profile step's
+    ``document`` takes."""
+
+    source: Literal["object_uri"] = Field(alias="from")
+
+
+class KeySource(_Strict):
+    """The arriving object's key."""
+
+    source: Literal["key"] = Field(alias="from")
+
+
+class KeySegmentSource(_Strict):
+    """One ``/``-separated segment of the key: ``0`` is the first (the intake root's own
+    name), ``-1`` the last (the file name). An index the key does not have leaves the
+    input unset."""
+
+    source: Literal["key_segment"] = Field(alias="from")
+    index: int = Field(ge=-32, le=31)
+
+
+class AttributeSource(_Strict):
+    """A document attribute the object carries: ``x-amz-meta-idp-attr-<name>`` user
+    metadata (``-`` in the metadata name is ``_`` in the attribute name) or its
+    attributes sidecar, read as the host's intake reads them. An attribute the object
+    does not carry leaves the input unset."""
+
+    source: Literal["attribute"] = Field(alias="from")
+    name: str = Field(pattern=ATTRIBUTE_KEY_PATTERN)
+
+
+InputSource = Annotated[
+    Union[ObjectUriSource, KeySource, KeySegmentSource, AttributeSource],
+    Field(discriminator="source"),
+]
+
+
+class S3Trigger(_Strict):
+    """Starts a case when an object is created under ``prefix`` in the InputBucket."""
+
+    id: str = Field(pattern=ID_PATTERN)
+    kind: Literal["s3"]
+    #: Under ``TRIGGER_INTAKE_ROOT`` and ending ``/``.
+    prefix: str = Field(min_length=1, max_length=512)
+    #: Each workflow input the case starts with, and where its value comes from.
+    inputs: dict[Annotated[str, Field(pattern=TRIGGER_INPUT_NAME)], InputSource] = (
+        Field(default_factory=dict, max_length=50)
+    )
+
+
+class SqsTrigger(_Strict):
+    """Starts a case for each message on an SQS queue the definition binds; the message
+    body is the case's ``inputs``."""
+
+    id: str = Field(pattern=ID_PATTERN)
+    kind: Literal["sqs"]
+    #: A key of the definition's ``bindings`` whose binding is an SQS queue.
+    queue: str = Field(pattern=ID_PATTERN)
+
+
+Trigger = Annotated[Union[S3Trigger, SqsTrigger], Field(discriminator="kind")]
+
+
 class TaskOverride(_Strict):
     """When a person's answer to a task of this type overrides what the workflow routed.
 
@@ -481,6 +559,9 @@ class WorkflowDefinition(_Strict):
     bindings: dict[Annotated[str, Field(pattern=ID_PATTERN)], Binding] = Field(
         default_factory=dict, max_length=20
     )
+    #: What starts a case besides ``startCase``: an object under an InputBucket prefix,
+    #: or a message on a bound SQS queue. Wired when the revision is approved.
+    triggers: list[Trigger] = Field(default_factory=list, max_length=10)
     #: The step a refer goes to when a step names none. Empty means the runtime's built-in
     #: ``refer`` verdict.
     refer: str = ""
@@ -1108,6 +1189,128 @@ def _check_actions_and_agents(definition: WorkflowDefinition, found: _Found) -> 
                 )
 
 
+def trigger_prefix_problem(prefix: str) -> Optional[tuple[str, str]]:
+    """``(code, message)`` when ``prefix`` is not a usable ``s3`` trigger prefix.
+
+    A prefix lies under ``TRIGGER_INTAKE_ROOT``, below it rather than equal to it,
+    ends ``/`` (so the objects it claims are exactly the keys under one folder, and the
+    trigger function finds a key's trigger among the key's own folders), and is written
+    in the canonical form host prefix mappings use: S3 treats ``a//b`` and ``a/./b`` as
+    other keys, which the EventBridge rule's literal prefix would not match."""
+    from ..config.prefix_mappings import canonical_key, prefix_rejection_reason
+
+    if not prefix.startswith(TRIGGER_INTAKE_ROOT) or prefix == TRIGGER_INTAKE_ROOT:
+        return (
+            "trigger.prefix_outside_root",
+            f"prefix {prefix!r} must be a folder under {TRIGGER_INTAKE_ROOT}, such as "
+            f"{TRIGGER_INTAKE_ROOT}claims/",
+        )
+    reason = prefix_rejection_reason(prefix)
+    if reason:
+        return "trigger.prefix_invalid", f"prefix {prefix!r}: {reason}"
+    if not prefix.endswith("/"):
+        return (
+            "trigger.prefix_invalid",
+            f"prefix {prefix!r} must end with '/': a trigger claims a folder",
+        )
+    if canonical_key(prefix) != prefix:
+        return (
+            "trigger.prefix_invalid",
+            f"prefix {prefix!r} is not in canonical form ({canonical_key(prefix)!r})",
+        )
+    if prefix.count("/") > TRIGGER_MAX_DEPTH:
+        return (
+            "trigger.prefix_invalid",
+            f"prefix {prefix!r} has more than {TRIGGER_MAX_DEPTH} folders",
+        )
+    return None
+
+
+def _declared_inputs(definition: WorkflowDefinition) -> Optional[set[str]]:
+    """The input names the input schema declares, or None when it does not close them
+    (no object schema with properties, or additionalProperties that admits others)."""
+    if definition.input is None:
+        return None
+    schema = _resolve_schema(definition, definition.input)
+    if not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
+        return None
+    extra = schema.get("additionalProperties")
+    if extra is True or isinstance(extra, dict):
+        return None
+    return set(schema["properties"])
+
+
+def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
+    seen: dict[str, int] = {}
+    prefixes: list[tuple[int, str]] = []
+    queues: dict[str, int] = {}
+    declared = _declared_inputs(definition)
+    for index, trigger in enumerate(definition.triggers):
+        if trigger.id in seen:
+            found.add(
+                pointer("triggers", index, "id"),
+                "trigger.duplicate_id",
+                f"trigger id {trigger.id!r} is used more than once",
+            )
+        seen.setdefault(trigger.id, index)
+        if isinstance(trigger, S3Trigger):
+            problem = trigger_prefix_problem(trigger.prefix)
+            if problem:
+                found.add(
+                    pointer("triggers", index, "prefix"),
+                    problem[0],
+                    f"trigger {trigger.id!r} {problem[1]}",
+                )
+            else:
+                for other_index, other in prefixes:
+                    if other.startswith(trigger.prefix) or trigger.prefix.startswith(
+                        other
+                    ):
+                        found.add(
+                            pointer("triggers", index, "prefix"),
+                            "trigger.prefix_overlap",
+                            f"trigger {trigger.id!r} prefix {trigger.prefix!r} "
+                            f"overlaps trigger "
+                            f"{definition.triggers[other_index].id!r} prefix "
+                            f"{other!r}: an object under both would match two triggers",
+                        )
+                        break
+                prefixes.append((index, trigger.prefix))
+            for name in trigger.inputs:
+                if declared is not None and name not in declared:
+                    found.add(
+                        pointer("triggers", index, "inputs", name),
+                        "trigger.unknown_input",
+                        f"trigger {trigger.id!r} maps input {name!r}, which the "
+                        "workflow's input schema does not declare",
+                    )
+        else:
+            binding = definition.bindings.get(trigger.queue)
+            if binding is None:
+                found.add(
+                    pointer("triggers", index, "queue"),
+                    "ref.unknown_binding",
+                    f"trigger {trigger.id!r} names queue {trigger.queue!r}, which is "
+                    "not one of this definition's bindings",
+                )
+            elif not isinstance(binding, SqsBinding):
+                found.add(
+                    pointer("triggers", index, "queue"),
+                    "trigger.queue_not_sqs",
+                    f"trigger {trigger.id!r} names binding {trigger.queue!r}, which "
+                    "is not an SQS queue",
+                )
+            elif trigger.queue in queues:
+                found.add(
+                    pointer("triggers", index, "queue"),
+                    "trigger.duplicate_queue",
+                    f"trigger {trigger.id!r} names queue {trigger.queue!r}, which "
+                    f"trigger {definition.triggers[queues[trigger.queue]].id!r} "
+                    "already reads",
+                )
+            queues.setdefault(trigger.queue, index)
+
+
 def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
     """``validate_definition``'s problems as issues, one each and in the same order.
 
@@ -1231,6 +1434,7 @@ def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
 
     _check_task_types(definition, found)
     _check_actions_and_agents(definition, found)
+    _check_triggers(definition, found)
 
     _check_expressions(definition, found)
     _check_forks(definition.steps, found)

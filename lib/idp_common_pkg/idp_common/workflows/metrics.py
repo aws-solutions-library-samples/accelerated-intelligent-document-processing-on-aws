@@ -66,6 +66,12 @@ METRICS: dict[str, tuple[tuple[str, ...], str]] = {
     # A document matched waiting steps of more than one case, so it belongs to no
     # workflow in particular (``correlation``).
     "WorkflowCorrelationAmbiguous": ((), COUNT),
+    # A trigger's arrival did not start a case: its inputs or message body were
+    # refused, or its revision cannot start one (``triggers``).
+    "TriggerRefused": (("WorkflowId",), COUNT),
+    # An object under the intake root, or a message from a mapped queue, that no live
+    # trigger claims, so it starts nothing.
+    "TriggerUnmatched": ((), COUNT),
 }
 
 #: Definition ids, task type ids and verdicts (``models.ID_PATTERN``).

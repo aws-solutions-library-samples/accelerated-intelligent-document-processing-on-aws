@@ -224,6 +224,28 @@
       "title": "AgentStep",
       "type": "object"
     },
+    "AttributeSource": {
+      "additionalProperties": false,
+      "description": "A document attribute the object carries: ``x-amz-meta-idp-attr-<name>`` user\nmetadata (``-`` in the metadata name is ``_`` in the attribute name) or its\nattributes sidecar, read as the host's intake reads them. An attribute the object\ndoes not carry leaves the input unset.",
+      "properties": {
+        "from": {
+          "const": "attribute",
+          "title": "From",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "name"
+      ],
+      "title": "AttributeSource",
+      "type": "object"
+    },
     "Citation": {
       "additionalProperties": false,
       "description": "Where in a source document a term, row or step comes from.",
@@ -723,6 +745,45 @@
       "title": "HumanTaskStep",
       "type": "object"
     },
+    "KeySegmentSource": {
+      "additionalProperties": false,
+      "description": "One ``/``-separated segment of the key: ``0`` is the first (the intake root's own\nname), ``-1`` the last (the file name). An index the key does not have leaves the\ninput unset.",
+      "properties": {
+        "from": {
+          "const": "key_segment",
+          "title": "From",
+          "type": "string"
+        },
+        "index": {
+          "maximum": 31,
+          "minimum": -32,
+          "title": "Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from",
+        "index"
+      ],
+      "title": "KeySegmentSource",
+      "type": "object"
+    },
+    "KeySource": {
+      "additionalProperties": false,
+      "description": "The arriving object's key.",
+      "properties": {
+        "from": {
+          "const": "key",
+          "title": "From",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "title": "KeySource",
+      "type": "object"
+    },
     "LookupStep": {
       "additionalProperties": false,
       "description": "Reads a core service: a policy, accumulators, or prior cases.",
@@ -798,6 +859,22 @@
         "args"
       ],
       "title": "LookupStep",
+      "type": "object"
+    },
+    "ObjectUriSource": {
+      "additionalProperties": false,
+      "description": "The arriving object as ``s3://<bucket>/<key>``, the form a run_profile step's\n``document`` takes.",
+      "properties": {
+        "from": {
+          "const": "object_uri",
+          "title": "From",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "title": "ObjectUriSource",
       "type": "object"
     },
     "Requirements": {
@@ -928,6 +1005,67 @@
       "title": "RunProfileStep",
       "type": "object"
     },
+    "S3Trigger": {
+      "additionalProperties": false,
+      "description": "Starts a case when an object is created under ``prefix`` in the InputBucket.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "inputs": {
+          "maxProperties": 50,
+          "patternProperties": {
+            "^[A-Za-z_][A-Za-z0-9_]{0,63}$": {
+              "discriminator": {
+                "mapping": {
+                  "attribute": "#/$defs/AttributeSource",
+                  "key": "#/$defs/KeySource",
+                  "key_segment": "#/$defs/KeySegmentSource",
+                  "object_uri": "#/$defs/ObjectUriSource"
+                },
+                "propertyName": "from"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ObjectUriSource"
+                },
+                {
+                  "$ref": "#/$defs/KeySource"
+                },
+                {
+                  "$ref": "#/$defs/KeySegmentSource"
+                },
+                {
+                  "$ref": "#/$defs/AttributeSource"
+                }
+              ]
+            }
+          },
+          "title": "Inputs",
+          "type": "object"
+        },
+        "kind": {
+          "const": "s3",
+          "title": "Kind",
+          "type": "string"
+        },
+        "prefix": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Prefix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "prefix"
+      ],
+      "title": "S3Trigger",
+      "type": "object"
+    },
     "SchemaRef": {
       "additionalProperties": false,
       "description": "A JSON Schema (2020-12), inline or by reference to a file in the revision.",
@@ -982,6 +1120,34 @@
         "queueArn"
       ],
       "title": "SqsBinding",
+      "type": "object"
+    },
+    "SqsTrigger": {
+      "additionalProperties": false,
+      "description": "Starts a case for each message on an SQS queue the definition binds; the message\nbody is the case's ``inputs``.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "sqs",
+          "title": "Kind",
+          "type": "string"
+        },
+        "queue": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Queue",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "queue"
+      ],
+      "title": "SqsTrigger",
       "type": "object"
     },
     "SwitchCase": {
@@ -1531,6 +1697,28 @@
       },
       "title": "Tasktypes",
       "type": "object"
+    },
+    "triggers": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "s3": "#/$defs/S3Trigger",
+            "sqs": "#/$defs/SqsTrigger"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/S3Trigger"
+          },
+          {
+            "$ref": "#/$defs/SqsTrigger"
+          }
+        ]
+      },
+      "maxItems": 10,
+      "title": "Triggers",
+      "type": "array"
     },
     "version": {
       "default": "1.0.0",
