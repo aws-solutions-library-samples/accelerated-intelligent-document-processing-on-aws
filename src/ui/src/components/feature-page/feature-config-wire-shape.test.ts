@@ -16,8 +16,7 @@
  * `{ data }` object. Extension UIs have no test runner of their own.
  */
 
-import { resolve } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../aws-exports', () => ({ apiBaseUrl: 'https://api.example.test' }));
 vi.mock('../../api/auth-session', () => ({
@@ -27,23 +26,15 @@ vi.mock('../../api/auth-session', () => ({
 import { createRestClient } from '../../api/rest-client';
 
 /**
- * The extensions are imported by a path built at run time, not by a static
- * import. The deployed stack builds the web UI from `src/ui` alone
- * (`UICodeBuildProject` in template.yaml), and its `npm run build` lints and
- * type-checks this file too, so a static import of a module outside `src/ui`
- * fails that build with "Unable to resolve path to module".
+ * The extensions are imported through `@feature-platform/`, an alias only the
+ * Vitest configuration defines (vite.config.js `test.alias`). The deployed stack
+ * builds the web UI from `src/ui` alone (`UICodeBuildProject` in template.yaml),
+ * and its `npm run build` lints and type-checks this file too, so a relative
+ * import that leaves `src/ui` fails that build with "Unable to resolve path to
+ * module". The types come from src/test-utils/feature-platform.d.ts.
  */
-const FEATURE_PLATFORM = resolve(__dirname, '../../../../../feature-platform');
-// Vite serves a file outside the project root under `/@fs/<absolute path>`.
-const extension = (path: string) => `/@fs/${resolve(FEATURE_PLATFORM, path).replace(/\\/g, '/').replace(/^\//, '')}`;
-
-let getConfig: (versionName: string) => Promise<Record<string, unknown>>;
-let getPolicyClasses: (versionName: string) => Promise<unknown[]>;
-
-beforeAll(async () => {
-  ({ getConfig } = await import(/* @vite-ignore */ extension('pii-anonymizer/feature-ui/src/hostGraphql.ts')));
-  ({ getPolicyClasses } = await import(/* @vite-ignore */ extension('sample-health-insurance-review/feature-ui/src/hostGraphql.ts')));
-});
+import { getConfig } from '@feature-platform/pii-anonymizer/feature-ui/src/hostGraphql';
+import { getPolicyClasses } from '@feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql';
 
 type Body = Record<string, unknown>;
 

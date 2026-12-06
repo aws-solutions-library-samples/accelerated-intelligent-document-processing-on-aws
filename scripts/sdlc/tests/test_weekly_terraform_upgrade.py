@@ -613,10 +613,49 @@ def test_a_publish_with_no_from_writes_no_pointer(monkeypatch):
     assert s3.objects == {}
 
 
+def test_an_unresolvable_from_is_reported_as_itself(monkeypatch):
+    def refuse(region):
+        raise ValueError("pointer names no release version: 'latest'")
+
+    monkeypatch.setattr(cbd, "resolve_terraform_upgrade_from", refuse)
+    source, refusal = cbd.resolve_upgrade_source("us-east-1")
+    assert source is None
+    assert refusal == (
+        "the release to upgrade from could not be resolved: "
+        "pointer names no release version: 'latest'"
+    )
+    assert "publish" not in refusal
+
+
+def test_a_resolvable_from_is_returned_with_no_refusal(monkeypatch):
+    monkeypatch.setattr(
+        cbd, "resolve_terraform_upgrade_from", lambda region: {"version": region}
+    )
+    assert cbd.resolve_upgrade_source("eu-central-1") == (
+        {"version": "eu-central-1"},
+        None,
+    )
+
+
+def test_main_does_not_publish_when_from_cannot_be_resolved():
+    """An unresolvable FROM fails the run before the publish, under its own name:
+    the summary does not call it a build failure and no publish analysis runs."""
+    source = (REPO_ROOT / "scripts" / "sdlc" / "codebuild_deployment.py").read_text()
+    main = source.split("\ndef main():", 1)[1]
+    step = main.split("# Step 1: Publish templates to S3", 1)[1]
+    step = step.split("# A weekly Terraform-migration run ends here", 1)[0]
+    refused = step.index("if upgrade_refusal:")
+    assert refused < step.index("artifacts = publish_artifacts(")
+    branch = main.split("# A weekly Terraform-migration run ends here", 1)[1]
+    branch = branch.split("os._exit(", 1)[0]
+    assert "elif upgrade_refusal:" in branch
+    assert branch.index("elif upgrade_refusal:") < branch.index("❌ publish failed")
+
+
 def test_main_resolves_from_before_publishing_and_hands_it_to_both():
     source = (REPO_ROOT / "scripts" / "sdlc" / "codebuild_deployment.py").read_text()
     main = source.split("\ndef main():", 1)[1]
-    resolve = main.index("resolve_terraform_upgrade_from(")
+    resolve = main.index("resolve_upgrade_source(")
     publish = main.index("artifacts = publish_artifacts(")
     assert resolve < publish
     assert "previous_terraform=upgrade_from" in main[publish : publish + 200]

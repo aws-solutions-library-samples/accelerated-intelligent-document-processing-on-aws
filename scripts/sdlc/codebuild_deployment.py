@@ -14061,6 +14061,17 @@ def _fetch_public_https(url: str) -> bytes:
         return resp.read()
 
 
+def resolve_upgrade_source(region: str) -> tuple[dict | None, str | None]:
+    """``(source, None)`` from :func:`resolve_terraform_upgrade_from`, or
+    ``(None, reason)`` when the release cannot be resolved. main() resolves it
+    before publishing, so a failure here is reported as itself rather than as a
+    failed build."""
+    try:
+        return resolve_terraform_upgrade_from(region), None
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        return None, f"the release to upgrade from could not be resolved: {e}"
+
+
 def resolve_terraform_upgrade_from(
     region: str, fetch: Callable[[str], bytes] | None = None
 ) -> dict:
@@ -14673,28 +14684,36 @@ def main():
     ux_nightly_executor = None
 
     # Step 1: Publish templates to S3
-    try:
-        # The module an upgrade run deploys is translated against the release it
-        # upgrades from, as a release publish is (seed_previous_terraform_pointer).
-        upgrade_from = resolve_terraform_upgrade_from(ci_region()) if upgrade else None
-        artifacts = publish_artifacts(
-            IAC_TERRAFORM if migration or upgrade else iac,
-            previous_terraform=upgrade_from,
-        )
-        template_url = artifacts["template_url"]
-        print(f"Publish script ran successfully template url {template_url}")
-        if iac == IAC_TERRAFORM:
-            terraform = TerraformRun(
-                module_url=artifacts["terraform_module_url"],
-                directory=terraform_work_directory(stack_name),
-                binary=terraform_bin,
-                state_bucket=_terraform_state_bucket(),
+    # The module an upgrade run deploys is translated against the release it
+    # upgrades from, as a release publish is (seed_previous_terraform_pointer),
+    # so that release is resolved first, and a run that cannot resolve it stops
+    # here under that name rather than as a failed build.
+    upgrade_refusal = None
+    if upgrade:
+        upgrade_from, upgrade_refusal = resolve_upgrade_source(ci_region())
+    if upgrade_refusal:
+        print(f"❌ {upgrade_refusal}")
+        failure_reason = upgrade_refusal
+    else:
+        try:
+            artifacts = publish_artifacts(
+                IAC_TERRAFORM if migration or upgrade else iac,
+                previous_terraform=upgrade_from,
             )
-        publish_success = True
-    except Exception as e:
-        print(f"❌ Publish failed: {e}")
-        failure_reason = f"publish/build failed: {e}"
-        ai_summary = generate_publish_failure_summary(str(e))
+            template_url = artifacts["template_url"]
+            print(f"Publish script ran successfully template url {template_url}")
+            if iac == IAC_TERRAFORM:
+                terraform = TerraformRun(
+                    module_url=artifacts["terraform_module_url"],
+                    directory=terraform_work_directory(stack_name),
+                    binary=terraform_bin,
+                    state_bucket=_terraform_state_bucket(),
+                )
+            publish_success = True
+        except Exception as e:
+            print(f"❌ Publish failed: {e}")
+            failure_reason = f"publish/build failed: {e}"
+            ai_summary = generate_publish_failure_summary(str(e))
 
     # A weekly Terraform-migration run ends here, and so does a weekly
     # Terraform-upgrade run: the driver replaces the primary suite, the headless
@@ -14715,6 +14734,8 @@ def main():
                 started=main_started,
                 source=upgrade_from,
             )
+        elif upgrade_refusal:
+            ok, migration_summary = False, f"❌ {upgrade_refusal}"
         else:
             # The publish analysis main() already ran (generate_publish_failure_
             # summary) is the only diagnosis this run gets; keep it.
