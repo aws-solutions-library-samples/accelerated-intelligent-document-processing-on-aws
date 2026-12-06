@@ -16,12 +16,27 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from idp_tf import translate
 from idp_tf.awscc_schema import AwsccSchema, awscc_type_name, tag_attribute_of
 from idp_tf.cli import TEMPLATE_VARIANTS, VENDORED_SCHEMA, main
 from idp_tf.translate import TranslationError, Translator
+
+#: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
+#: both CIs) once the gate has filled the cache. There a missing binary or provider
+#: is a failure, not a skip: a skip would let these tests stop running unnoticed,
+#: which is how they came to run in neither CI.
+REQUIRE_TERRAFORM_CACHE = os.environ.get("IDP_REQUIRE_TERRAFORM_CACHE") == "1"
+
+
+def _no_terraform(reason: str) -> NoReturn:
+    """Skip for want of the binary cache, or fail where it is required."""
+    if REQUIRE_TERRAFORM_CACHE:
+        pytest.fail(f"IDP_REQUIRE_TERRAFORM_CACHE=1, but {reason}")
+    pytest.skip(reason)
+
 
 REPO = Path(__file__).resolve().parents[3]
 CREATE_ONLY = VENDORED_SCHEMA.parent / "create_only.json"
@@ -312,8 +327,14 @@ def _cached_terraform() -> Path | None:
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
-    found = sorted(cache.glob("bin/terraform/*/*/terraform"))
-    return found[-1] if found else None
+    # The oldest cached release, by version number (a string sort puts 1.7.5
+    # after 1.17.1): the floor `required_version` admits, which is the release
+    # the deployments still to be upgraded are most likely to be running.
+    found = sorted(
+        cache.glob("bin/terraform/*/*/terraform"),
+        key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
+    )
+    return found[0] if found else None
 
 
 def _expression(main_tf: str, attr: str = "tags") -> str:
@@ -332,7 +353,7 @@ def test_the_merge_evaluates_to_the_unmerged_value_when_there_are_no_tags(
     ``make terraform-check`` leaves; skipped without it."""
     exe = _cached_terraform()
     if exe is None:
-        pytest.skip("no cached terraform binary; run `make terraform-check`")
+        _no_terraform("no cached terraform binary; run `make terraform-check`")
     cases = {
         # (cfn type, props) -> value before the merge, and with tags {Name, Team}
         "kv_none": ("AWS::SQS::Queue", {}, None),

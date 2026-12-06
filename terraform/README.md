@@ -650,8 +650,13 @@ between the two runs.
 `govcloud` variants (the translator's `TEMPLATE_VARIANTS`) and runs `init` and
 `validate` on each under every Terraform and OpenTofu release it pins
 (`TERRAFORM_CHECK_BINARIES` in the `Makefile`: the oldest release `versions.tf` admits
-and a recent one, of each). It plans and applies nothing. It then runs
-`make terraform-scan-diff`, below.
+and a recent one, of each). Nothing it runs reaches AWS: the generated module is
+never planned or applied. It then runs, in
+order, `make terraform-binary-tests` (the tests that need a real Terraform binary,
+which fail rather than skip when the cache lacks a pinned binary or provider; they
+run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS),
+`make terraform-scan-diff` (below) and `make terraform-replay-releases` (which replays
+the translator over each listed release's templates).
 
 ### Three ways the translation is checked
 
