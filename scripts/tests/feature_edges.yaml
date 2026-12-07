@@ -371,10 +371,10 @@ edges:
     between: [review-queues, configuration]
     summary: >-
       Skip All Reviews by profile offers the profiles the caller may choose from by
-      calling the configuration API's getConfigVersions. Reviewers can open the
-      dialog, but that operation admits Admin, Author and Viewer only, so today a
-      Reviewer's list is refused and reads "No configuration profiles in your scope"
-      (GitHub issue #2314).
+      calling the configuration API's getConfigVersions. Reviewers open the dialog,
+      so that operation admits Reviewer (and Annotator) as well as Admin, Author and
+      Viewer, filtered to the caller's configuration scope; narrowing its groups
+      again would show a Reviewer "No configuration profiles in your scope".
     contract:
       - kind: api-permission
         detail: getConfigVersions, called from the bulk skip dialog that Reviewers open
@@ -569,7 +569,11 @@ edges:
     summary: >-
       The hourly rollup prices an installed extension's Lambdas. It finds them by
       the stack name the feature CLI computes by default, and labels their cost
-      from the idp:feature-id tag the extension's own template stamps.
+      by TWO paths that can disagree: Lambda compute from the idp:feature-id tag
+      the extension's own template stamps, giving feature:<id>, and Athena and
+      Bedrock spend from the Component dimension the extension's own code emits,
+      which is whatever label that code chose. So an extension's total is not
+      WHERE component LIKE 'feature:%' alone - that captures its compute only.
       On a Terraform deployment the feature stacks are queried under the
       CloudFormation key while the host's own functions are queried under
       idp:stack-name, so both halves hold there. An extension installed under a
@@ -579,6 +583,9 @@ edges:
         detail: the <host>-feature-<id> stack name idp-feature-cli defaults to
       - kind: metadata-value
         detail: the idp:feature-id tag a feature template applies to its resources
+      - kind: metadata-value
+        detail: the Component dimension an extension emits on its own cost metrics,
+          which outranks the tag for the Athena and Bedrock columns
     sides:
       feature-sdk:
         - lib/idp_feature_sdk/idp_feature_sdk/cli.py

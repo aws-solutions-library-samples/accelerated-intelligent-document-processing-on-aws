@@ -1,6 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import yaml from 'js-yaml';
 import { describe, it, expect } from 'vitest';
 
 import { toPricingLookup } from '../../pricing-layout/price-format';
@@ -129,6 +132,24 @@ describe('priceMetering', () => {
     expect(contextTotals.OCR).toBeCloseTo(0.006, 12);
     expect(contextTotals.Extraction).toBeCloseTo(0.2235, 12);
     expect(contextTotals.Extraction).not.toBeCloseTo(0.0045, 6);
+  });
+
+  // The context is the first part of a stored metering key, so it is data. A
+  // context named after an `Object.prototype` key must be summed like any other:
+  // on a plain object, `contextTotals[name] ?? 0` starts from the inherited member
+  // and the subtotal becomes a string (`constructor`, `toString`) or is lost
+  // (`__proto__`, whose assignment of a string is ignored).
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])('sums a context named %s into its own subtotal', (context) => {
+    const { contextTotals, totalCost } = priceMetering(
+      { [`${context}/textract/detect_document_text`]: { pages: 4 }, 'OCR/textract/detect_document_text': { pages: 2 } },
+      PRICING,
+      DECLARED,
+    );
+    expect(Object.keys(contextTotals)).toEqual([context, 'OCR']);
+    expect(Object.prototype.hasOwnProperty.call(contextTotals, context)).toBe(true);
+    expect(contextTotals[context]).toBeCloseTo(0.006, 12);
+    expect(contextTotals.OCR).toBeCloseTo(0.003, 12);
+    expect(totalCost).toBeCloseTo(0.009, 12);
   });
 
   it('totals the subtotals', () => {
@@ -279,5 +300,91 @@ describe('an entry whose every price is invalid', () => {
       // Non-vacuity: the shorter key is live.
       ['GENAIIDP-hook', 0.01],
     ]);
+  });
+});
+
+describe('a unit listed with an invalid price', () => {
+  // The same two cases as lib/idp_common_pkg/tests/unit/reporting/
+  // test_invalid_price_is_unpriced.py (#1964). Left out of the lookup, the unit
+  // read as unlisted, and an unlisted unit is 0 when the backend declares it free
+  // or its count is 0 — so a price the user wrote and nobody could read showed
+  // as $0.00. The entry is a shipped one from config_library/pricing.yaml.
+  const shipped = (
+    yaml.load(readFileSync(resolve(__dirname, '../../../../../../config_library/pricing.yaml'), 'utf-8')) as {
+      pricing: { name: string; units: { name: string; price: string }[] }[];
+    }
+  ).pricing;
+  const entry = shipped.find((e) => e.name.startsWith('bedrock/') && e.units.length > 1);
+  if (!entry) throw new Error('no shipped bedrock entry with two units');
+  const withPrice = (unit: string, price: string) => ({
+    pricing: [{ name: entry.name, units: [...entry.units.filter((u) => u.name !== unit), { name: unit, price }] }],
+  });
+  const meteringKey = `Extraction/${entry.name}`;
+
+  it.each(['0x10', 'nan', '1_000', ''])('is unpriced on a unit the backend declares free, for %j', (invalidPrice) => {
+    // `totalTokens` is what the getPricing response declares free for a bedrock key.
+    const declared: NonChargeableUnits = { [entry.name]: ['totalTokens'] };
+    const unlisted = toPricingLookup({ pricing: [entry] }) ?? {};
+    expect(priceMetering({ [meteringKey]: { totalTokens: 5 } }, unlisted, declared).rows[0].unitPrice).toBe(0);
+
+    const lookup = toPricingLookup(withPrice('totalTokens', invalidPrice)) ?? {};
+    expect(priceMetering({ [meteringKey]: { totalTokens: 5 } }, lookup, declared).rows[0].unitPrice).toBeNull();
+  });
+
+  it.each(['0x10', 'nan', '1_000', ''])('is unpriced with a count of 0, for %j', (invalidPrice) => {
+    const unit = entry.units[0].name;
+    const unlisted = toPricingLookup({ pricing: [{ name: entry.name, units: entry.units.slice(1) }] }) ?? {};
+    expect(priceMetering({ [meteringKey]: { [unit]: 0 } }, unlisted).rows[0].unitPrice).toBe(0);
+
+    const lookup = toPricingLookup(withPrice(unit, invalidPrice)) ?? {};
+    const { rows } = priceMetering({ [meteringKey]: { [unit]: 0, [entry.units[1].name]: 10 } }, lookup);
+    expect(rows.map((r) => [r.unit, r.unitPrice])).toEqual([
+      [unit, null],
+      // Non-vacuity: the entry's other unit still prices.
+      [entry.units[1].name, Number(entry.units[1].price)],
+    ]);
+  });
+});
+
+describe('a repeated pricing entry name', () => {
+  // The same tables as TestRepeatedPricingName in
+  // lib/idp_common_pkg/tests/unit/lambdas/test_data_mart_rollup.py (#1964). The
+  // cost reports combine same-named entries, a later row winning for a unit both
+  // list; this lookup kept only the last entry, so a unit only the first listed
+  // showed as unpriced here and priced in the reports.
+  const shipped = (
+    yaml.load(readFileSync(resolve(__dirname, '../../../../../../config_library/pricing.yaml'), 'utf-8')) as {
+      pricing: { name: string; units: { name: string; price: string }[] }[];
+    }
+  ).pricing;
+  const entry = shipped.find(
+    (e) => e.name.startsWith('bedrock/') && ['inputTokens', 'outputTokens'].every((n) => e.units.some((u) => u.name === n)),
+  );
+  if (!entry) throw new Error('no shipped bedrock entry with input and output tokens');
+  const rate = (name: string) => Number(entry.units.find((u) => u.name === name)?.price);
+  const relisted = entry.units.find((u) => u.name === 'outputTokens')!;
+  const metering = { [`Extraction/${entry.name}`]: { inputTokens: 1000, outputTokens: 200 } };
+  const unitPrices = (pricing: unknown) =>
+    Object.fromEntries(priceMetering(metering, toPricingLookup(pricing) ?? {}).rows.map((r) => [r.unit, r.unitPrice]));
+
+  it('combines the entries, the later row winning for a unit both list', () => {
+    const first = { name: entry.name, units: entry.units.map((u) => (u.name === 'outputTokens' ? { ...u, price: '9.0' } : u)) };
+    expect(unitPrices({ pricing: [first, { name: entry.name, units: [relisted] }] })).toEqual({
+      inputTokens: rate('inputTokens'),
+      outputTokens: rate('outputTokens'),
+    });
+  });
+
+  it('leaves a unit unpriced when the later row lists it with an invalid price', () => {
+    expect(unitPrices({ pricing: [entry, { name: entry.name, units: [{ ...relisted, price: '0x10' }] }] })).toEqual({
+      inputTokens: rate('inputTokens'),
+      outputTokens: null,
+    });
+  });
+
+  it('does not read a name that matches an object property as an entry', () => {
+    expect(toPricingLookup({ pricing: [{ name: 'constructor', units: [{ name: 'pages', price: '0.01' }] }] })).toEqual({
+      constructor: { pages: 0.01 },
+    });
   });
 });

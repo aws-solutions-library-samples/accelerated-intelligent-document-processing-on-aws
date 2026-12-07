@@ -23,8 +23,6 @@
  * server-side in configuration_resolver.py). A non-Admin sees a friendly error.
  */
 
-import { baseConfig, saveWarnings } from './hostConfig';
-
 interface GraphqlClient {
   graphql: (operation: {
     query: string;
@@ -151,9 +149,35 @@ export async function listConfigVersions(): Promise<ConfigVersion[]> {
 }
 
 /**
- * Fetch a version's *effective* config as a plain object, Custom over Default as
- * the host presents it. Throws, before anything is saved, when a profile other
- * than `default` reads as empty (see `baseConfig`).
+ * Parse one of getConfigVersion's `Custom` / `Default` values into an object.
+ *
+ * Over the host's REST dispatcher these arrive as JSON objects (the resolver
+ * returns dicts and nothing re-encodes them); a string is accepted too, because
+ * that is the declared AWSJSON shape. Anything that is neither an object nor a
+ * JSON string holding one is a failed read and throws — returning `{}` here
+ * would let the wizard save an empty base as if it were the chosen profile.
+ */
+function parseConfigValue(value: unknown, label: string): Record<string, unknown> {
+  if (value === undefined || value === null || value === '') return {};
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      throw new Error(`${label} is not valid JSON`);
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} is not a configuration object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Fetch a version's *effective* config as a plain object: Default (the stack
+ * baseline) with the version's Custom overrides layered on top, shallowly, Custom
+ * winning. Throws when the read fails or yields no configuration at all, so a
+ * failed read can never become a write.
  */
 export async function getConfig(versionName: string): Promise<Record<string, unknown>> {
   const result = await getClient().graphql({
@@ -170,15 +194,22 @@ export async function getConfig(versionName: string): Promise<Record<string, unk
   }>(result);
   const r = data.getConfigVersion;
   if (!r?.success) throw new Error(r?.error?.message || `Could not read ${versionName}`);
-  const read = baseConfig(versionName, r.Default, r.Custom);
-  if ('problem' in read) throw new Error(read.problem);
-  return read.config;
+  const config = {
+    ...parseConfigValue(r.Default, `${versionName}: Default`),
+    ...parseConfigValue(r.Custom, `${versionName}: Custom`),
+  };
+  if (Object.keys(config).length === 0) {
+    throw new Error(`Could not read ${versionName}: the host returned an empty configuration`);
+  }
+  return config;
 }
 
 /**
  * Create (or overwrite) a configuration profile with the given full config object.
  * Sets saveAsVersion:true so the host writes it as a NEW non-active version.
- * Returns the warnings the host gives about what the saved config will not do.
+ *
+ * Returns the host's warnings: what the saved configuration will not do although
+ * the save was accepted (empty when there are none).
  */
 export async function saveConfigVersion(
   versionName: string,
@@ -193,7 +224,7 @@ export async function saveConfigVersion(
   const data = unwrap<{
     updateConfiguration?: {
       success: boolean;
-      warnings?: unknown;
+      warnings?: string[] | null;
       error?: { message?: string };
     };
   }>(result);
@@ -202,7 +233,7 @@ export async function saveConfigVersion(
       data.updateConfiguration?.error?.message || `Could not save ${versionName}`,
     );
   }
-  return saveWarnings(data.updateConfiguration.warnings);
+  return data.updateConfiguration.warnings ?? [];
 }
 
 export async function activateVersion(versionName: string): Promise<void> {

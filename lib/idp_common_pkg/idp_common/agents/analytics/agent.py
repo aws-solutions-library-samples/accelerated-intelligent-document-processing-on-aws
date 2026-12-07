@@ -151,6 +151,7 @@ def create_analytics_agent(
     - Control-plane Lambdas (dashboards, agents, resolvers) → `control_plane_hourly`.
     - Data-plane pipeline Lambdas (OCR/Classification/Extraction/etc.) compute → `data_plane_lambda_hourly`.
     - Total Lambda compute = `SUM(est_lambda_cost)` UNIONed across both.
+    - `metering`, `metering_hourly` and `metering_daily` also hold per-document Lambda rows: `service_api` `lambda/requests` (unit `requests`) and `lambda/duration` (unit `gb_seconds`). The step that wrote them is the separate `context` column, on raw `metering` only; the rollups do not carry `context`. `data_plane_lambda_hourly` prices that compute too, so for an all-in total that adds both hourly tables to metering cost, exclude them from the metering side: `AND service_api NOT LIKE 'lambda/%'`. Never add those rows to `data_plane_lambda_hourly`.
 
     Full detail, including tier-picker sample SQL: `get_table_info(['metering_hourly'])`.
     

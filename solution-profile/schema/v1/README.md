@@ -29,6 +29,7 @@ solution-profile/
   sizing.yaml               the inputs that size a deployment (optional)
   deployment.yaml           how it is deployed, where and what it needs (required)
   delivery.yaml             how a delivery usually starts: day 1, the first week, typical work (optional)
+  evaluation.yaml           the metrics a delivery measures, and how the solution measures each (optional)
   changes.yaml              what each release changed, and what it requires users to act on (required)
   skills/<name>/SKILL.md    optional Agent Skills that use the profile
 ```
@@ -60,6 +61,8 @@ support:
   statement: >-
     A sample from the AWS Solutions Library. The customer deploys, owns and operates it.
 docs_url: https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/
+maturity: stable                     # optional: experimental | preview | stable
+data_classes: [pii, financial]       # optional: the kinds of customer data it can process
 files:
   capabilities: capabilities.yaml
   extension_points: extension-points.yaml
@@ -68,9 +71,12 @@ files:
   sizing: sizing.yaml
   deployment: deployment.yaml
   delivery: delivery.yaml
+  evaluation: evaluation.yaml
   changes: changes.yaml
 skills: [skills/idp-solution-fit]
 ```
+
+`maturity` is the solution's own maturity as a whole, separate from each item's `status`. `data_classes` lists the kinds of customer data the solution can process, so a consumer can match it to a data-handling policy before the solution is deployed. Which of them a deployment handles is decided by the customer's documents, not by the solution. The values are `pii`, `phi`, `financial`, `payment-card`, `government-id`, `credentials`, `public` and `other`. Both are optional.
 
 ## Common item fields
 
@@ -200,7 +206,35 @@ prerequisites:
     title: Bedrock model access in the deployment Region
     description: ...
     evidence: [docs/deployment.md]
+aws_services:                        # optional
+  - id: glue
+    service: AWS Glue
+    service_prefix: glue             # the IAM action prefix
+    required: feature                # always | feature
+    needed_by: [capability:reporting-database]   # capability: or deployment: refs; required for feature
+    alternative: Set the stack parameter that turns reporting off.
+    if_blocked: feature              # optional: deploy | processing | feature | none
+    evidence: [template.yaml]
 ```
+
+A deployment file can also list commands, for a consumer whose action guard asks a person before a step that reaches AWS (optional):
+
+```yaml
+live_commands:
+  - id: cli-deploy
+    pattern: '\bidp-cli\s+deploy\b'   # searched for in the whole command line
+    description: Create or update the stack
+    effect: deploy                   # deploy | update | delete | process | upload | invoke | read | other
+    evidence: [docs/idp-cli.md#deploy]
+offline_commands:
+  - id: cli-config-validate
+    pattern: '\bidp-cli\s+config-validate\b'
+    description: Validate a configuration file locally
+```
+
+A live command calls AWS and an offline one makes no AWS call. The lists fail closed: a command matching no entry is live, and one matching both is live. Patterns are regular expressions in the syntax Python `re` and ECMAScript share. `effect` is required on a live command and absent on an offline one.
+
+`aws_services` lists every AWS service a deployment uses, so a consumer can compare it with an account's allowed and blocked services before deploying. `always` means every deployment uses it. `feature` means only some deployments do, and `needed_by` says which capabilities or deployment options need it. `alternative` says what to do if an account blocks the service. `if_blocked` (optional) says what an account that denies the service gets, for a deployment that uses it (for a `feature` service, with the feature on): `deploy` means stack creation fails, `processing` that the stack deploys but cannot process documents, `feature` that only the capabilities in `needed_by` stop working (so `needed_by` is then required), and `none` that nothing a deployment relies on breaks. A readiness check should treat only `deploy` and `processing` as blockers.
 
 ## `delivery.yaml`
 
@@ -210,6 +244,9 @@ What a typical delivery does first, for a consumer that builds a project plan. D
 day_one:
   - id: deploy-nearest-preset
     title: Deploy the stack with the configuration preset nearest the customer's documents
+    kind: deploy                     # optional: deploy | configure | extend | integrate | validate
+    acceptance:                      # optional: checkable criteria, each testable by a person or a script
+      - The stack reaches CREATE_COMPLETE
     evidence: [config_library/README.md]
 walking_skeleton:
   description: One document class from upload to result in the customer's own account.
@@ -219,10 +256,52 @@ typical_work:
     title: Measure accuracy against ground truth for the hardest document class
     category: configuration          # the gap taxonomy above
     effort: M
+    kind: validate
+    acceptance:
+      - Field-level accuracy is reported per class against at least 20 labelled documents
     depends_on: [deploy-nearest-preset]
     prerequisites: [Ground-truth labels for at least 20 documents of the class]
     evidence: [docs/evaluation.md]
 ```
+
+`decisions` (optional) lists the design decisions every delivery makes, each with the common item fields plus `options` (at least two, each with `id`, `title`, `choose_when` and optional `refs`), an optional `default` naming the option the published solution starts from, and `refs`. A decision can be referenced as `decision:<id>`.
+
+```yaml
+decisions:
+  - id: processing-mode
+    title: Processing mode
+    description: ...
+    evidence: [docs/pattern-2.md]
+    default: pipeline
+    options:
+      - id: pipeline
+        title: Pipeline mode
+        choose_when: Prompts, few-shot examples or step hooks are needed.
+      - id: bda
+        title: Bedrock Data Automation
+        choose_when: The managed service's blueprints cover the documents.
+```
+
+`kind` and `acceptance` are optional on `day_one` and `typical_work` items. `kind` says what sort of work an item is, for a consumer that turns items into units of work. Each `acceptance` entry is one criterion that a person or a script can check.
+
+## `evaluation.yaml`
+
+The metrics a delivery measures, and how the solution measures each. Optional. Each metric has the common item fields plus:
+
+```yaml
+metrics:
+  - id: field-accuracy
+    title: Field-level extraction accuracy
+    description: ...
+    evidence: [docs/evaluation.md]
+    metric_type: accuracy            # accuracy | latency | throughput | cost | quality | reliability | operational
+    unit: "%"
+    measured_by: [capability:evaluation]   # capability: or extension: refs
+    how: The command or UI path that measures it.
+    typical_target: A planning value, labelled as one (optional).
+```
+
+`operational` is a counted share or volume of the workflow's own outcomes, such as the share of documents routed to human review, where `quality` is a judged score. A metric can be referenced as `metric:<id>`.
 
 ## `changes.yaml`
 
@@ -233,14 +312,16 @@ releases:
   - version: 0.6.15
     date: 2026-11-13
     summary: Terraform and OpenTofu deployment (experimental), ...
-    action_required:                 # anything a user must act on when upgrading
+    action_required:                 # the release's upgrade notes
       - text: EnableMCP now defaults to false; set it to true to keep the MCP server.
+        kind: action                 # optional: action | expect | recovery
+        applies_if: the MCP server is used   # optional: always, or a short condition
         affects: [capability:mcp-server]
     affects: [deployment:terraform]
     evidence: [CHANGELOG.md]
 ```
 
-`action_required` mirrors the solution's own "action required" CHANGELOG items. Keep at least the last ten releases.
+`action_required` mirrors the solution's own "action required" CHANGELOG items. Most of them do not apply to every deployment, so each can say what it is and when it applies (both optional). `kind` is `action` (something to do), `expect` (a change to expect, with nothing to do) or `recovery` (a repair for a deployment an earlier release left in a bad state). `applies_if` is `always`, or a short condition such as a feature, setting, extension or custom integration. A consumer can then show, for a standard update, only the notes whose `applies_if` is `always`, plus those whose condition matches the engagement. A note without `applies_if` should be read as possibly applying to every deployment. Keep at least the last ten releases.
 
 ## Skills
 
@@ -251,7 +332,7 @@ releases:
 A conforming validator checks:
 
 1. Every file against `solution-profile.schema.json`.
-2. Ids unique within each file, and every `<kind>:<id>` reference resolving. The kinds are `capability`, `extension`, `limitation`, `question`, `deployment`, `prerequisite` and `delivery`.
+2. Ids unique within each file, and every `<kind>:<id>` reference resolving. The kinds are `capability`, `extension`, `limitation`, `question`, `deployment`, `prerequisite`, `delivery`, `metric` and `decision`. `aws_services` ids, and command ids across `live_commands` and `offline_commands`, are unique within `deployment.yaml`, every command `pattern` compiles, and each decision's option ids are unique and its `default` is one of them.
 3. Every repository path in `evidence` existing at the commit being built.
 4. `version` equal to the solution's own version file.
 5. At release (a tag build): `reviewed_for_version == version`, and `changes.yaml` holding an entry for `version`.

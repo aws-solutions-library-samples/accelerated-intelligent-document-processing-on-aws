@@ -712,6 +712,20 @@ class _Pages:
         return [{self.key: self.items}]
 
 
+def _stack_missing(name):
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {
+            "Error": {
+                "Code": "ValidationError",
+                "Message": f"Stack with id {name} does not exist",
+            }
+        },
+        "DescribeStacks",
+    )
+
+
 class _FakeClients:
     """Just enough of each AWS client for a sweep that finds one owned bucket."""
 
@@ -741,7 +755,7 @@ class _FakeClients:
         self.deleted.append(Bucket)
 
     def describe_stacks(self, StackName):
-        raise RuntimeError("no such stack")
+        raise _stack_missing(StackName)
 
 
 def test_a_sweep_runs_and_deletes_only_what_the_run_owns(tmp_path, monkeypatch):
@@ -2815,7 +2829,7 @@ class _FeatureClients:
         return {}
 
     def describe_stacks(self, StackName):
-        raise RuntimeError("Stack does not exist")
+        raise _stack_missing(StackName)
 
     def get_gateway(self, gatewayIdentifier):
         if not self.gateway_left:
@@ -3080,3 +3094,147 @@ def test_the_inventory_rides_out_a_throttled_log_group_listing(tmp_path, monkeyp
     sweeper = tmt.Sweeper(tmt.Run(_settings(tmp_path)), {})
     assert sweeper.inventory() == ["log group /aws/lambda/left"]
     assert len(attempts) == 3
+
+
+class _ThrottledLogs(_FakeClients):
+    """A sweep whose log-group listing is throttled, as in the weekly run."""
+
+    def get_paginator(self, name):
+        if name == "describe_log_groups":
+            raise _throttle()
+        return super().get_paginator(name)
+
+
+def test_a_failed_listing_does_not_end_the_sweep(tmp_path, monkeypatch):
+    """Measured in a weekly run: a throttled log-group listing raised out of the
+    sweep, so the retained buckets after it were never deleted. The throttle here
+    outlasts every retry, which is the case the retries cannot absorb."""
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    fake = _ThrottledLogs()
+    monkeypatch.setattr(run, "boto", fake)
+    deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert fake.deleted == ["gitf2-input-x"]
+    assert deleted == ["bucket gitf2-input-x"]
+    assert len(errors) == 1 and errors[0].startswith("cannot list log groups:")
+
+
+def test_an_unlistable_kind_is_a_leftover_not_a_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    monkeypatch.setattr(run, "boto", _ThrottledLogs())
+    left = tmt.Sweeper(run, {}).inventory()
+    assert "bucket gitf2-input-x" in left
+    assert any(x.startswith("log groups (cannot list:") for x in left)
+
+
+class _CountingLogs(_FakeClients):
+    def __init__(self):
+        super().__init__()
+        self.described = []
+
+    def describe_log_groups(self, logGroupNamePrefix):
+        self.described.append(logGroupNamePrefix)
+        return {"logGroups": [{"logGroupName": logGroupNamePrefix}]}
+
+
+def test_only_recorded_log_groups_outside_the_prefixes_are_described(
+    tmp_path, monkeypatch
+):
+    run = tmt.Run(_settings(tmp_path))
+    fake = _CountingLogs()
+    monkeypatch.setattr(run, "boto", fake)
+    old, new = run.s.old_name, run.s.new_name
+    recorded = [f"/aws/lambda/{old}-a", f"/{new}/lambda/B", "/upstream/odd-name"]
+    found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
+    assert fake.described == ["/upstream/odd-name"]
+    assert found == ["/upstream/odd-name"]
+
+
+class _ScanningLogs(_CountingLogs):
+    """The prefix scan returns every name the run's prefixes cover."""
+
+    def __init__(self, existing):
+        super().__init__()
+        self.existing = existing
+
+    def get_paginator(self, name):
+        if name != "describe_log_groups":
+            return super().get_paginator(name)
+        existing = self.existing
+
+        class _ByPrefix:
+            def paginate(self, logGroupNamePrefix):
+                return [
+                    {
+                        "logGroups": [
+                            {"logGroupName": n}
+                            for n in existing
+                            if n.startswith(logGroupNamePrefix)
+                        ]
+                    }
+                ]
+
+        return _ByPrefix()
+
+
+def test_a_recorded_log_group_under_a_prefix_is_still_found_without_a_describe(
+    tmp_path, monkeypatch
+):
+    """The skip is safe only because the prefix scan finds the same name: a
+    recorded group under a prefix must still be returned, from the scan."""
+    run = tmt.Run(_settings(tmp_path))
+    old = run.s.old_name
+    recorded = [f"/aws/lambda/{old}-a"]
+    fake = _ScanningLogs(existing=recorded)
+    monkeypatch.setattr(run, "boto", fake)
+    found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
+    assert fake.described == []
+    assert found == recorded
+
+
+@pytest.mark.parametrize(
+    "error, absent",
+    [
+        (lambda: _stack_missing("x"), True),
+        (lambda: _throttle(), False),
+        (lambda: _throttle("AccessDenied"), False),
+    ],
+)
+def test_a_stack_probe_reads_only_not_found_as_absent(
+    tmp_path, monkeypatch, error, absent
+):
+    """A throttled or denied describe once read as "no stack", so preflight
+    passed with a stack carrying the run's name still standing."""
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    fake = _FakeClients()
+
+    def describe_stacks(StackName):
+        raise error()
+
+    fake.describe_stacks = describe_stacks
+    monkeypatch.setattr(run, "boto", fake)
+    left = tmt.Sweeper(run, {}).inventory()
+    unlisted = [x for x in left if x.startswith("stacks (cannot list:")]
+    assert (unlisted == []) is absent
+
+
+def test_a_kms_probe_reads_only_not_found_as_absent(tmp_path, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    fake = _FakeClients()
+    calls = {"code": "NotFoundException"}
+
+    def describe_key(KeyId):
+        raise ClientError({"Error": {"Code": calls["code"]}}, "DescribeKey")
+
+    fake.describe_key = describe_key
+    monkeypatch.setattr(run, "boto", fake)
+    sweeper = tmt.Sweeper(run, {"kms_keys": ["k1"]})
+    assert sweeper._keys() == []
+    calls["code"] = "AccessDeniedException"
+    with pytest.raises(ClientError):
+        sweeper._keys()

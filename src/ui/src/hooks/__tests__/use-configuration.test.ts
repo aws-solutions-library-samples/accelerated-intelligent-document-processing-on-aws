@@ -162,3 +162,64 @@ describe('useConfiguration — overlapping requests', () => {
     expect(result.current.mergedConfig).toEqual({ profile: 'lending' });
   });
 });
+
+describe('useConfiguration — updateConfiguration', () => {
+  // #2365: the copy-profile dialog renders its own message, so it needs the
+  // server's reason handed to it rather than left in this hook's `error`.
+  it('hands the reason a save was refused to onError', async () => {
+    const reason = "Routing table 'review-routing', rule 'r1': 'Bank-checks' is not a class of this profile";
+    graphql.mockResolvedValue({ data: { updateConfiguration: { success: false, error: { message: reason } } } });
+    const { result } = renderHook(() => useConfiguration(null));
+    const onError = vi.fn();
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.updateConfiguration('new-profile', { saveAsVersion: true }, 'desc', { onError });
+    });
+
+    expect(saved).toBe(false);
+    expect(onError).toHaveBeenCalledWith(reason);
+    expect(result.current.error).toBe(`Failed to update configuration for version new-profile: ${reason}`);
+  });
+
+  it('does not call onError when the save succeeds', async () => {
+    graphql.mockImplementation(({ query }: { query: string }) =>
+      Promise.resolve(
+        query === 'updateConfiguration' ? { data: { updateConfiguration: { success: true } } } : { data: { getConfigVersion: PROFILE } },
+      ),
+    );
+    const { result } = renderHook(() => useConfiguration(null));
+    const onError = vi.fn();
+    const onWarnings = vi.fn();
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.updateConfiguration('new-profile', { saveAsVersion: true }, 'desc', { onError, onWarnings });
+    });
+
+    expect(saved).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+    expect(onWarnings).not.toHaveBeenCalled();
+  });
+
+  it('hands the warnings of a save that succeeds to onWarnings', async () => {
+    const warning = "The routing rules copied unchanged from 'lending' do not pass the save checks: …";
+    graphql.mockImplementation(({ query }: { query: string }) =>
+      Promise.resolve(
+        query === 'updateConfiguration'
+          ? { data: { updateConfiguration: { success: true, warnings: [warning] } } }
+          : { data: { getConfigVersion: PROFILE } },
+      ),
+    );
+    const { result } = renderHook(() => useConfiguration(null));
+    const onWarnings = vi.fn();
+
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await result.current.updateConfiguration('new-profile', { saveAsVersion: true }, 'desc', { onWarnings });
+    });
+
+    expect(saved).toBe(true);
+    expect(onWarnings).toHaveBeenCalledWith([warning]);
+  });
+});

@@ -72,6 +72,14 @@ axes:
   forcing:
     'off': {extraction.forced_tool.enabled: false}
     'on':  {extraction.forced_tool.enabled: true}
+  # extraction.structured_output.enabled (#1785). Bedrock structured outputs:
+  # constrained decoding guarantees schema-valid JSON, Claude models only. Read
+  # structured_output_applied_rate (and structured_output_skips for a class whose
+  # schema exceeds the limits) before comparing arms: an arm in which the format
+  # never applied measured nothing. Same unchanged-prompt rule as forcing.
+  structured_outputs:
+    'off': {extraction.structured_output.enabled: false}
+    'on':  {extraction.structured_output.enabled: true}
   # extraction.agentic.restate_schema_in_system_prompt (#710). Advanced extraction
   # sends the class schema THREE times per request; copies 2 and 3 are the same
   # JSON string, so copy 2 (the system-prompt restatement) is pure duplication —
@@ -358,6 +366,7 @@ default_cell:
   reasoning_effort: low
   enforcement: warn
   forcing: 'off'             # shipped default; the sweep varies it
+  structured_outputs: 'off'  # shipped default; the sweep varies it
   schema_restatement: 'on'   # current behaviour; the sweep varies it
   section_splitting: llm_determined   # the shipped default; the sweep varies it
   boundary_prompt: current            # the shipped prompt; boundaryctl uses `legacy`
@@ -390,6 +399,10 @@ core_cells:
   # WS-05 pair. SIMPLE mode: forcing only applies to the non-agentic path.
   - {id: force-off,            ocr: textract_tables, extraction_mode: simple,   assessment: separate, forcing: 'off'}
   - {id: force-on,             ocr: textract_tables, extraction_mode: simple,   assessment: separate, forcing: 'on'}
+  # #1785 pair. SIMPLE mode: structured outputs only applies to the non-agentic
+  # path, and the matrix's default extraction model (sonnet46) takes it.
+  - {id: so-off,               ocr: textract_tables, extraction_mode: simple,   assessment: separate, structured_outputs: 'off'}
+  - {id: so-on,                ocr: textract_tables, extraction_mode: simple,   assessment: separate, structured_outputs: 'on'}
   - {id: core-tt-simple-sep,   ocr: textract_tables, extraction_mode: simple,   assessment: separate}
   - {id: core-tt-simple-int,   ocr: textract_tables, extraction_mode: simple,   assessment: integrated}
   - {id: core-tt-simple-off,   ocr: textract_tables, extraction_mode: simple,   assessment: "off"}
@@ -519,6 +532,7 @@ control_cells:
 # -----------------------------------------------------------------------------
 sweeps:
   forcing: ['off', 'on']
+  structured_outputs: ['off', 'on']
   schema_restatement: ['on', 'off']
   enforcement:
   - 'off'
@@ -676,6 +690,22 @@ suites:
     - valuenoise_100    # typed per-row truth -> cell_accuracy (value fidelity)
     - longdesc_100      # list-heavy -> completeness_recall (does forcing lose rows?)
     - kv_form           # typed scalar truth; DIFFERENT class, so run with --class kv_form
+    repeats: 3
+  # #1785: does constraining the reply with Bedrock structured outputs change
+  # extraction? Same question and same documents as `forcing`, and the same
+  # judgement: values (cell_accuracy, typed_accuracy) and rows
+  # (completeness_recall), not "did it parse". longdesc_100 matters most: on long
+  # invoices structured outputs was measured losing line items. Read
+  # structured_output_applied_rate first — an arm in which the format never
+  # applied measured nothing.
+  structuredoutputs:
+    cells:
+    - so-off
+    - so-on
+    docs:
+    - valuenoise_100
+    - longdesc_100
+    - kv_form           # DIFFERENT class, so run with --class kv_form
     repeats: 3
   # #710: does dropping the duplicated schema copy cost completeness?
   # The gate is COMPLETENESS, not tokens — #710 warns the prose restatement may be

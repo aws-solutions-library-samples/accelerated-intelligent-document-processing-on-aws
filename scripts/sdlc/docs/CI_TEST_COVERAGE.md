@@ -149,7 +149,7 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | Eight **parallel** jobs, every one `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory) | No | critical path ≈ the slowest job |
+| **fast_checks** | Eight **parallel** jobs, every one `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory) | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
@@ -866,6 +866,17 @@ overwrites. The bytes there must hash to the pointer's `sha256`, and a pointer w
 `moduleUrl` is not that key is refused rather than followed. The summary's first lines
 name the release and the URL. **TO** is the module this build published.
 
+**TO is translated against FROM.** FROM is resolved once, before the publish, and
+`seed_previous_terraform_pointer` writes it as the latest pointer under the build's
+fresh prefix, so `idp-cli publish --terraform` translates against it and writes the
+`moved` blocks a release publish would write against the previous release. Without
+that the publish finds no pointer, the module carries no `moved` blocks, and an
+upgrade from a module that labelled inline role policies by position (0.6.16) plans
+to destroy each old address and create the same role and policy name at a new one;
+destroying the old address deletes the policy the new one has just written, so the
+apply leaves roles without their permissions. The driver then deploys the same
+FROM it was translated against.
+
 **What it records and fails on.** The upgrade plan's add, change and destroy counts
 and every address it destroys or replaces (`destructive_changes`), whether or not the
 deploy guard refused the plan; a refusal fails the run, because the run never passes
@@ -1346,8 +1357,15 @@ SDK could fall back on (a profile, the shared files, container and web-identity
 credentials, instance metadata), so the model process inherits only the review
 role's session. An assume that fails, or an unset variable, exits 1 before any
 review runs. The first role's credential values stay registered with the posting
-check. The UX test jobs keep the integration-test role and its own Bedrock grant.
-GitHub's OIDC session already is the review role and takes no assume step.
+check. A session assumed from another role's session lasts an hour at most, so
+before each review the script renews it, from the job's own credentials, when it
+would end within that review's timeout plus a margin. A renewal STS refuses stops
+the reviews that remain, each listed with the reason, and the job exits 1. A
+renewal is signed with the job's own session, so it can only succeed while that
+session is valid: a run that outlasts the session the runner gives the job still
+stops there. The UX test jobs keep the
+integration-test role and its own Bedrock grant. GitHub's OIDC session already is
+the review role and takes no assume step.
 
 **Neither job runs the checkout's copy of the reviewer.** Each extracts
 `REVIEW_HARNESS_PATHS` (in `ai_mr_review.py`) from the target branch with
@@ -1982,14 +2000,36 @@ artifact, `edge-sweep/`.
   record (no token, no earlier sweep, a head that is not an ancestor or is more than
   a week old) it is the last 24 hours of `develop`'s first-parent history, and the
   report says which. An edge is touched when a changed path matches one of its
-  `sides` globs, with the map gate's own glob semantics, or when the range changes a
-  template resource one of its `grant:` sites names. Touched edges are ranked by how
+  `sides` globs, with the map gate's own glob semantics, is one of its `docs` pages,
+  or is the story or flow catalogue when the edge cites a story or flow (the review
+  judges those too), or when the range changes a template resource one of its
+  `grant:` sites names. A catalogue is one file, so a change anywhere in it touches
+  every edge that cites one of its entries. Touched edges are ranked by how
   many changed lines fell on them and capped; an edge that is touched but not
   reviewed (over the cap, out of budget, failed) leaves the recorded head where it
   was, so the next night covers its changes again. That holds until the recorded
   head is older than `--max-window-hours`: the sweep then refuses it and falls back
   to the last day, and the summary line ends `NOT SWEPT:` naming the head it refused,
   because what merged in between is not swept by any run.
+- **An unfixed finding stays listed.** `state.json` also remembers each edge's last
+  review: the head it read, when, its verdict and its text. Every remembered edge
+  none of whose sides, docs pages or cited catalogues changed since that head,
+  whether or not the night's range touched it, is not reviewed again; its earlier findings are carried into each
+  night's report under "Still open from earlier sweeps" (with no row in the Edges
+  table unless the range touched it), screened again on the way (what is written and
+  remembered is the screened text), and counted in the summary line as carried
+  forward, and it counts as covered. An edge whose sides, docs pages or cited
+  catalogues changed is reviewed again, and its new review replaces the old one, so
+  a finding leaves the list when the edge changes and the next review no longer
+  makes it, or when the weekly full sweep reviews the edge and no longer makes it. A
+  fix in a file the edge does not name waits for one of those.
+  Edges never reviewed, or changed since, are reviewed before any carried edge is.
+  A night that cannot read the earlier sweeps' states carries nothing, says so in
+  its summary line and report, and writes `memoryRead: false`; the next night reads
+  past that state to the newest one whose memory was read, so one bad night does
+  not erase the list. A night that reads them only in part, because one state on
+  the way could not be read, carries what it found, says the memory was read only
+  in part, and also writes `memoryRead: false`.
 - **The weekly full sweep** reviews every edge, touched or not, on the UTC weekday
   `IDP_EDGE_SWEEP_FULL_WEEKDAY` names (`sun` by default; empty turns it off).
   `IDP_EDGE_SWEEP_SCOPE=all` on Run pipeline for `develop` does the same on demand.
@@ -2007,7 +2047,9 @@ artifact, `edge-sweep/`.
   `ai_mr_review` posts through.
 - **Credentials** are `ai_mr_review`'s: the job assumes `idp-sdlc-GitLabReview` with
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
-  same pinned CLI and model.
+  same pinned CLI and model. That session lasts an hour, so it is renewed before a
+  review that would outlive it, and a renewal STS refuses stops the run, naming
+  each edge it did not reach.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it

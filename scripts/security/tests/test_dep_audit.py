@@ -1353,3 +1353,109 @@ class TestNpmNamesInTheUnmappedMatch:
             [("npm", "decimal.js", "1.0.0")],
         )
         assert found == []
+
+
+@pytest.mark.unit
+class TestAllowlistExpiry:
+    """An entry with ``expires`` is a holding position: it suppresses until that
+    date and gates the day after, so the follow-up it records cannot be lost."""
+
+    ENTRY = {"id": "GHSA-aaaa", "reason": "fix too new to install", "expires": ""}
+
+    def _run(self, tmp_path, monkeypatch, expires, on, severity="HIGH"):
+        _manifests(tmp_path, monkeypatch)
+        _osv(
+            monkeypatch,
+            {"PyPI|pillow|12.3.0": ["GHSA-aaaa"]},
+            {"GHSA-aaaa": _advisory(severity)},
+            allowlist={"GHSA-aaaa": {**self.ENTRY, "expires": expires}},
+        )
+        monkeypatch.setattr(dep_audit, "today", lambda: on)
+        return dep_audit.main(["--no-generate"])
+
+    def test_it_suppresses_through_its_date(self, tmp_path, monkeypatch, capsys):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "2026-12-06", dt.date(2026, 12, 6)) == 0
+        out = capsys.readouterr().out
+        assert "ALLOWLISTED" in out and "EXPIRING" in out and "2026-12-06" in out
+
+    def test_it_gates_the_day_after(self, tmp_path, monkeypatch, capsys):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "2026-12-06", dt.date(2026, 12, 7)) == 1
+        out = capsys.readouterr().out
+        assert "GATING" in out and "EXPIRED on 2026-12-06" in out
+        assert "fix too new to install" in out
+        assert "stale allowlist" in out and "0 stale allowlist" in out
+
+    def test_an_expired_entry_below_the_threshold_does_not_gate(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        rc = self._run(
+            tmp_path, monkeypatch, "2026-12-06", dt.date(2026, 12, 9), "MODERATE"
+        )
+        assert rc == 0
+        assert "BELOW THRESHOLD" in capsys.readouterr().out
+
+    def test_a_distant_expiry_is_not_listed_as_expiring(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "2027-01-31", dt.date(2026, 12, 4)) == 0
+        assert "EXPIRING" not in capsys.readouterr().out
+
+    def test_a_malformed_date_means_the_audit_did_not_run(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        assert self._run(tmp_path, monkeypatch, "Dec 6", dt.date(2026, 12, 4)) == 2
+        assert "not YYYY-MM-DD" in capsys.readouterr().err
+
+    def test_the_json_report_lists_the_expiring_entries(self, tmp_path, monkeypatch):
+        import datetime as dt
+
+        out = tmp_path / "r.json"
+        _manifests(tmp_path, monkeypatch)
+        _osv(
+            monkeypatch,
+            {"PyPI|pillow|12.3.0": ["GHSA-aaaa"]},
+            {"GHSA-aaaa": _advisory("HIGH")},
+            allowlist={"GHSA-aaaa": {**self.ENTRY, "expires": "2026-12-08"}},
+        )
+        monkeypatch.setattr(dep_audit, "today", lambda: dt.date(2026, 12, 6))
+        assert dep_audit.main(["--no-generate", "--json", str(out)]) == 0
+        rows = json.loads(out.read_text())["expiring_allowlist"]
+        assert [(r["key"], r["expires"]) for r in rows] == [("GHSA-aaaa", "2026-12-08")]
+
+    def test_every_ash_twin_carries_the_same_expiry(self):
+        import yaml
+
+        ash = yaml.safe_load(
+            (dep_audit.REPO_ROOT / ".ash" / ".ash.yaml").read_text(encoding="utf-8")
+        )
+        # Compared both ways, and as strings: an unquoted YAML date loads as a
+        # date, and a bare mismatch should still name the advisory and both sides.
+        ash_side = {
+            (s["rule_id"], str(s["expiration"]))
+            for s in ash["global_settings"]["suppressions"]
+            if str(s.get("rule_id", "")).startswith(("GHSA-", "CVE-", "PYSEC-"))
+            and s.get("expiration") is not None
+        }
+        gating_side = {
+            (e["id"], str(e["expires"]))
+            for e in dep_audit.load_allowlist().values()
+            if e.get("expires")
+        }
+        assert ash_side == gating_side, (
+            f"only in .ash/.ash.yaml: {sorted(ash_side - gating_side)}; "
+            f"only in dep_audit_allowlist.json: {sorted(gating_side - ash_side)}"
+        )
+
+    def test_every_committed_expiry_parses(self):
+        for entry in dep_audit.load_allowlist().values():
+            dep_audit.entry_expiry(entry)

@@ -315,13 +315,13 @@ scratch.
 A [config prefix mapping](configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
 assigns a Configuration Profile to everything arriving under an S3 prefix. Because
 that decision happens at ingest and is then invisible in the document's own result,
-it is instrumented: five metrics in the stack's own namespace (`<StackName>`). Three of them have **more than one emitter** — the queue sender on upload ingest and the reprocess resolver on a re-run — publishing into the same namespace with the same dimension schema, so one alarm covers both paths; `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below. `PrefixMappingRejected` and `PrefixMappingConflict` are ingest-only, because a reprocess carries no upload metadata to conflict with.
+it is instrumented: five metrics in the stack's own namespace (`<StackName>`). All five have **more than one emitter** — the queue sender on upload ingest, and the reprocess resolver on a re-run that reads the mappings: one that names a profile, or one of a document with no recorded profile (a re-run that keeps the document's own profile reads no mapping and publishes none of them). Both publish into the same namespace with the same dimension schema, so one alarm covers both paths. `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below.
 
 | Metric | Published when | Dimensions |
 |---|---|---|
 | `PrefixMappingApplied` | A mapping **matched** the object's key | `Prefix` |
-| `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
-| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
+| `PrefixMappingConflict` | A mapping and the upload's own metadata, or the profile a re-run names, disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
+| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest, or refused a re-run that names another profile | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
 | `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
@@ -329,7 +329,10 @@ All five publish only on the event, so no data means it has not happened.
 
 [Attribute mappings](document-attributes.md) have two metrics of their own, each
 published by the queue sender on upload ingest and by the reprocess resolver on a
-re-run, with no dimensions:
+re-run that reads the attribute mappings, with no dimensions. A re-run reads them
+only for a document that has attributes and either names a profile or has no
+recorded profile; one that keeps the document's own profile reads none and publishes
+neither:
 
 | Metric | Published when | Alarmed |
 |---|---|---|
@@ -341,7 +344,9 @@ mapping overrode, or agreed with, is not counted, and neither is one that refuse
 document, so it counts documents whose profile an attribute mapping chose. The
 upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
 mappings to scope-check an upload. A document with no attributes never reads the
-attribute mappings, so it publishes neither. Both are graphed beside the prefix-mapping
+attribute mappings, so it publishes neither, and on a re-run `AttributeMappingApplied`
+is published only for a document with no recorded profile, because a named profile
+is the claim and attribute mappings do not decide against it. Both are graphed beside the prefix-mapping
 metrics on the dashboard.
 
 [Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,
@@ -776,6 +781,26 @@ recommended `WARN` or `ERROR` for production and why the default was changed fro
 `INFO` (AppSec finding #9). An **existing** stack keeps whatever value it was
 deployed with — CloudFormation preserves the previous parameter value on update —
 so this only affects new stacks and updates that re-specify the parameter.
+
+The Bedrock client's logger follows the same level. The prompt itself (the system
+prompt, the messages with the page's OCR text, and the tool configuration) is logged
+only at `DEBUG`, so `INFO` shows each request's model, inference settings, duration
+and token usage but not the document. When a model's output cannot be parsed, the
+error line no longer carries a preview of that output; the preview is logged at
+`DEBUG`. The same holds for the other places a model's output used to reach the logs
+above `DEBUG`: the LLM comparator's reason, class discovery's responses, the
+assessment and Z3 value-extraction errors, Z3's extracted values, the agents' message
+and tool content, and the BDA human-review item.
+
+Some functions also read a `BEDROCK_LOG_LEVEL` environment variable, which overrides
+the Bedrock client's level for that function. A function reads it only if its
+`index.py` names `BEDROCK_LOG_LEVEL`, so
+`git grep -l BEDROCK_LOG_LEVEL -- '*/index.py'` lists them; any other function, such
+as the evaluation function or the agent chat processor, follows `LOG_LEVEL` only. No
+stack parameter sets the variable, so add it to the function's environment variables
+in the Lambda console. A value set there lasts only until the next stack update,
+which rewrites the function's environment from the template, so set it again after
+an update.
 
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
