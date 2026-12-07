@@ -171,7 +171,17 @@ stages:
 .node_setup: &node_setup
   - NODE_ARCH=$(case "$(uname -m)" in x86_64) echo x64;; aarch64|arm64) echo arm64;; *) echo x64;; esac)
   - echo "Runner arch $(uname -m) -> node $NODE_ARCH"
-  - curl -fsSL https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$NODE_ARCH.tar.xz | tar -xJ -C /usr/local --strip-components=1
+  - |
+    (
+      NODE_ARCHIVE=$(mktemp)
+      trap 'rm -f "$NODE_ARCHIVE"' EXIT
+      # Retry a dropped transfer into a file so tar never sees a partial download.
+      curl -fsSL --http1.1 --retry 3 --retry-all-errors --retry-max-time 360 \
+        --connect-timeout 15 --max-time 180 --output "$NODE_ARCHIVE" \
+        "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$NODE_ARCH.tar.xz"
+      xz -t "$NODE_ARCHIVE"
+      tar -xJf "$NODE_ARCHIVE" -C /usr/local --strip-components=1
+    )
   - node --version && npm --version
 
 # Paths whose change can actually affect a real stack deploy / its behavior.
