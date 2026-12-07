@@ -9,6 +9,8 @@ SPDX-License-Identifier: MIT-0
 
 The GenAI IDP Accelerator includes a comprehensive reporting database that captures detailed metrics about document processing. This database is implemented as AWS Glue tables over Amazon S3 data in Parquet format, making it queryable through Amazon Athena for analytics and reporting purposes.
 
+Every data column of the evaluation, review, metering and rollup tables carries a one-line description in the Glue Data Catalog, so the meaning of a column is visible wherever the catalog is read: Athena, Amazon Quick, Amazon SageMaker Catalog or AWS Context. The `date` and `hour` partition keys have none, and the rule validation and `document_sections_*` tables, which the reporting step creates when it first needs them, are not covered by these descriptions. The tables on this page cover the columns most queries use, some in more detail than the catalog's one line.
+
 ## Table of Contents
 
 - [Evaluation Tables](#evaluation-tables)
@@ -21,6 +23,7 @@ The GenAI IDP Accelerator includes a comprehensive reporting database that captu
 - [Document Reviews Table](#document-reviews-table)
 - [Metering Table](#metering-table)
 - [Document Sections Tables](#document-sections-tables)
+  - [Table and Column Descriptions](#table-and-column-descriptions)
   - [Dynamic Section Tables](#dynamic-section-tables)
   - [Crawler Configuration](#crawler-configuration)
 - [Using the Reporting Database with Athena](#using-the-reporting-database-with-athena)
@@ -39,7 +42,7 @@ The `document_evaluations` table contains document-level evaluation metrics:
 |--------|------|-------------|
 | document_id | string | Unique identifier for the document |
 | input_key | string | S3 key of the input document |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | accuracy | double | Overall accuracy score (0-1) |
 | precision | double | Precision score (0-1) |
 | recall | double | Recall score (0-1) |
@@ -66,7 +69,7 @@ The `section_evaluations` table contains section-level evaluation metrics:
 | f1_score | double | Section F1 score (0-1) |
 | false_alarm_rate | double | Section false alarm rate (0-1) |
 | false_discovery_rate | double | Section false discovery rate (0-1) |
-| evaluation_date | timestamp | When the evaluation was performed |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
 This table is partitioned by date (YYYY-MM-DD format).
@@ -87,9 +90,9 @@ The `attribute_evaluations` table contains attribute-level evaluation metrics:
 | score | double | Match score (0-1) |
 | reason | string | Explanation for the match result |
 | evaluation_method | string | Method used for comparison |
-| confidence | string | Confidence score from extraction |
-| confidence_threshold | string | Confidence threshold used |
-| evaluation_date | timestamp | When the evaluation was performed |
+| confidence | string | Confidence score from assessment for the extracted value |
+| confidence_threshold | string | Confidence threshold configured for the attribute |
+| evaluation_date | timestamp | When the document was first queued, which also sets the `date` partition; the time of reporting when that is unknown |
 | config_version | string | Configuration profile used for processing |
 
 This table is partitioned by date (YYYY-MM-DD format).
@@ -142,15 +145,18 @@ In `rule_validation_summary`, `pass_count`, `fail_count` and `information_not_fo
 ## Document Reviews Table
 
 The `document_reviews` table records the reviews of documents held in a review
-queue (see [Review Queues](./review-queues.md)). A row is written when a document is
-placed in a queue, with `review_status` `in_review`, and another when its review ends,
-with `complete` or `rejected`. The two rows of a review share `document_id` and
-`cycle_id`; take the latest by `timestamp` for a review's current state.
+queue (see [Review Queues](./review-queues.md)). The row is written when a document is
+placed in a queue, with `review_status` `in_review`, and written again when its review
+ends, with `complete` or `rejected`. Both writes go to the same object, keyed by the
+document and the date partition, so the second replaces the first and a review has one
+row holding its current state. A document processed again later can land in another
+date partition and so have more than one row; take the latest by `timestamp` for its
+current state.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | document_id | string | Unique identifier for the document |
-| cycle_id | string | The review cycle. A document that is reviewed more than once has one row per cycle |
+| cycle_id | string | The review cycle the row describes. The end of a review replaces the row written when it began, so a document has one row per date partition, for its most recent cycle |
 | review_status | string | `in_review`, `complete` or `rejected` |
 | disposition | string | How the review ended: `complete`, `rejected`, `removed` or `skipped`. Null while the document is in review |
 | profile | string | The configuration profile the document was processed with |
@@ -246,7 +252,7 @@ metering is ~10× more expensive than the equivalent daily rollup query:
 | `metering_docs_hourly` | hour × config_version | Hourly rollup Lambda, alongside `metering_hourly` | Ranges of `2h` to `24h` — doc counts and pages |
 | `metering_docs_daily` | day × config_version | Daily rollup Lambda, alongside `metering_daily` | Ranges of `> 24h` — doc counts and pages |
 | `control_plane_hourly` | hour × function_name × component × bedrock_model | Same rollup Lambda, from CloudWatch metrics | Per-Lambda control-plane cost attribution |
-| `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, from CloudWatch `AWS/Lambda` metrics for `idp:plane=data` Lambdas | Per-Lambda data-plane compute cost — Lambda GB-seconds only (Bedrock/Textract API costs are already in `metering_hourly` per-doc, omitted here to avoid double-count) |
+| `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, from CloudWatch `AWS/Lambda` metrics for `idp:plane=data` Lambdas | Per-Lambda data-plane compute cost — Lambda GB-seconds and requests only. `metering_hourly` also carries most of this compute, per document, as rows with `service_api` `lambda/duration` and `lambda/requests`, so an all-in total that adds this table excludes `service_api LIKE 'lambda/%'` from the metering side (see [reporting-sql-layer.md](reporting-sql-layer.md#2-tables)) |
 
 Aggregate columns on `metering_hourly` / `metering_daily` (cost per
 service/unit): `sum_value, sum_cost`.
@@ -421,6 +427,24 @@ When a document is processed and a new section type (classification) is detected
 The table's columns accumulate across documents. A field that one document of a class has and the next does not stays a column, so queries written against it keep working; columns are never removed or renamed by processing. Glue stores column names in lowercase, and the comparison with a document's field names ignores case, so a document whose fields the table already has causes no table update. When a column's type in the table differs from the type the reporting step writes to the Parquet files (for example a `timestamp` column recorded as `string`), the next document of that class corrects the column's type in place. A new table likewise gets one column per name ignoring case, so two field names in one document that differ only by case become a single column. An update keeps the table-level parameters already on the table, such as those the document sections crawler records, and sets only the ones the reporting step manages (the Parquet classification and the partition projection settings).
 
 **Important:** Section type names are normalized to lowercase for consistency with case-sensitive S3 paths. For example, a section classified as "W2" will create a table named `document_sections_w2` with data stored in `document_sections/w2/`.
+
+### Table and Column Descriptions
+
+Each section table and its columns carry descriptions in the Glue Data Catalog, so that anything reading the catalog sees what the data means as well as its names: Athena, Amazon Quick, Amazon SageMaker Catalog and AWS Context.
+
+- **Table description**: a sentence naming the document class and what a row is, followed by the class's `description` from the configuration. A class with no description gets the generic text `Document sections table for type: <class>`.
+- **Attribute columns**: each `inference_result.*` column's comment is the attribute's `description` from the class schema, including attributes inside groups and attributes reached through `$ref`. A list attribute's comment starts with `JSON array.`, because the list is stored as one JSON string. An attribute with no description gets no comment.
+- **Standard columns**: `document_id`, `section_id`, `section_classification`, `section_confidence`, `timestamp`, `config_version`, `record_index`, `document_class.type`, `explainability_info`, `value` (a section whose result is a single value) and the review columns get fixed descriptions.
+
+Glue holds a comment on one line and up to 255 characters, so line breaks in a description become spaces and a longer description is shortened.
+
+Descriptions are **filled in, never rewritten**. The reporting step sets a column's comment only when the column has none, and replaces a table's description only when it is empty or is the generic text. Each document is reported with the configuration version that processed it, and two versions can describe the same attribute differently; rewriting on every difference would update the table, and archive a table version, every time documents of the two versions alternate. A description written in the catalog by hand is kept for the same reason. So editing a description in the configuration does not change a comment that is already there: remove the comment in Glue, and the next document of that class writes the current one.
+
+A table created by a release that did not write descriptions is backfilled by the next document of its class, in one table update.
+
+A description is configuration text, and a class created by [Discovery](./discovery.md) has descriptions a model wrote from an uploaded document. Treat them like any other document-derived text when an agent reads the catalog.
+
+To use these tables from AWS Context, see the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
 
 ### Dynamic Section Tables
 

@@ -527,7 +527,11 @@ The same Default/Custom pattern is used for auxiliary records:
   Custom unit replaces the Default unit of the same name on the entry of the same
   name, a unit or entry Default lacks is added, and a Default entry or unit Custom
   does not mention is kept. A name repeated in Custom is applied in order, so the
-  last occurrence wins for each unit it names. The Pricing page saves
+  last occurrence wins for each unit it names. The cost readers
+  (`reporting.pricing.build_pricing_map`, the control-plane rollup and the web
+  UI's `toPricingLookup`) read a name the merged table repeats the same way:
+  the entries' units are combined and the last row wins for a unit more than
+  one of them lists. The Pricing page saves
   the full table, so a stack that has saved it gets prices for models a later
   release adds, keeps its saved rate for every unit the table held (including ones
   it never edited), and cannot delete a Default row: Custom records no deletions.

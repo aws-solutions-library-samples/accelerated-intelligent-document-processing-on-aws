@@ -75,17 +75,17 @@ _TRACKING_TABLE = os.environ.get("BOOTSTRAP_TRACKING_TABLE", "")
 _HOST_TRACKING_TABLE = os.environ.get("HOST_TRACKING_TABLE", "")
 _CONFIG_TABLE = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 _FEATURE_VERSION = os.environ.get("FEATURE_VERSION", "")
-#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Haiku
-#: 4.5. ``template.yaml`` always sets it from the ``GeneratorModelId`` parameter, so
-#: in a deployed stack this runs only when that parameter is left empty; the
-#: parameter's own default is a ``us.`` model and is not translated here. A ``us.``
-#: profile cannot be invoked from an EU Region, so the Region family's own profile
-#: is used there. This function cannot import ``idp_common``, so the row is
-#: a copy of ``idp_common.regional_models``' for the same id, held equal to it by
+#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Sonnet
+#: 4.6, the model the generator itself falls back to. ``template.yaml`` sets it from
+#: the ``GeneratorModelId`` parameter, whose default is empty, so a deployed stack
+#: reaches this unless an operator names a model. A ``us.`` profile cannot be
+#: invoked from an EU Region, so the Region family's own profile is used there.
+#: This function cannot import ``idp_common``, so the row is a copy of
+#: ``idp_common.regional_models``' for the same id, held equal to it by
 #: ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py``. Canada keeps the
 #: ``us.`` profile, which is callable there.
-_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-sonnet-4-6"
+_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-sonnet-4-6"}
 
 
 def _regional_suggest_model_id() -> str:

@@ -32,8 +32,9 @@ What it does, per document:
      REDACTED marker in its name (e.g. report(REDACTED).pdf), stamping S3
      metadata `config-version=<companion version>` so the spawned execution
      processes it normally (no preprocessing hook). When the original carries
-     caller-supplied attributes, they are written as a sidecar beside the copy
-     first and named in its metadata, so the copy carries them too.
+     caller-supplied attributes, the copy carries them too: as a sidecar written
+     beside the copy first and named in its metadata, or as inline S3 metadata
+     when a sidecar cannot be used and the set fits there.
   5b. OPTIONAL (store_mapping=true): persist the original->synthetic mapping,
      CMK-encrypted, in the FEATURE-OWNED mapping DynamoDB table (never a
      host-proxyable bucket) for the RBAC-gated Redaction Report view.
@@ -103,15 +104,34 @@ _VALID_MODES = {_MODE_STOP, _MODE_CONTINUE}
 
 # Caller-supplied document attributes (#1851). The redacted copy is processed as
 # a document of its own, so it carries the original's attributes the way any
-# producer attaches them: as a JSON sidecar beside the copy, named by S3 metadata.
-# These two names are the published upload contract in
-# ``idp_common.document_attributes`` (SIDECAR_URI_METADATA_KEY, SIDECAR_SUFFIX).
-# This hook does not depend on ``idp_common``, so they are spelled here and held
-# equal to the library's by ``tests/test_handler.py``. The rules themselves
+# producer attaches them: as a JSON sidecar beside the copy, named by S3
+# metadata, and, where a sidecar cannot be used, as inline ``idp-attr-*`` user
+# metadata when the set fits there by the rule
+# ``idp_common.document_attributes.encode_for_upload`` applies. The sidecar comes
+# first because it holds any valid set byte for byte. These names and the inline
+# limit are the published upload contract in ``idp_common.document_attributes``
+# (METADATA_PREFIX, SIDECAR_URI_METADATA_KEY, SIDECAR_SUFFIX,
+# S3_METADATA_LIMIT_BYTES). This hook does not depend on ``idp_common``, so they
+# are spelled here and held equal to the library's, and the inline decision to
+# ``encode_for_upload``'s, by ``tests/test_handler.py``. The rules themselves
 # (key pattern, value types, bounds) are NOT restated: intake re-validates the
-# sidecar with the library, exactly as it does for any producer.
+# attributes with the library, exactly as it does for any producer.
+_ATTRIBUTES_INLINE_PREFIX = "idp-attr-"
 _ATTRIBUTES_URI_METADATA_KEY = "idp-attributes-uri"
 _ATTRIBUTES_SIDECAR_SUFFIX = ".idp-attributes.json"
+_S3_METADATA_LIMIT_BYTES = 2 * 1024
+
+# How the original's attributes reached the redacted copy, recorded in the audit
+# row as ``attributesCarried`` so a copy that lost them is visible in the
+# Redaction Report rather than only in this hook's log.
+_ATTRIBUTES_NONE = "none"  # the original carries no attributes
+_ATTRIBUTES_INLINE = "inline"
+# Inline, with the leading, trailing and repeated whitespace of some values
+# collapsed: a header cannot carry it, and a trimmed value is a smaller loss than
+# dropping the whole set.
+_ATTRIBUTES_INLINE_TRIMMED = "inline-trimmed"
+_ATTRIBUTES_SIDECAR = "sidecar"
+_ATTRIBUTES_DROPPED = "dropped"
 
 _s3 = boto3.client("s3")
 _dynamodb = boto3.resource("dynamodb")
@@ -474,59 +494,123 @@ def _is_redacted_key(input_key: str) -> bool:
     return stem.endswith(_REDACTED_SUFFIX)
 
 
-def _carry_attributes(document: Dict[str, Any], redacted_key: str) -> Dict[str, str]:
-    """Write the original's attributes beside the redacted copy; return the metadata.
+def _collapsed(value: str) -> str:
+    return " ".join(value.split())
 
-    Returns the S3 metadata to add to the copy: ``{}`` when the original carries
-    no attributes, so a document without them produces exactly the copy it did
-    before. Otherwise the set is written to ``<redacted key>.idp-attributes.json``
-    in the Input bucket and the returned metadata names it. The sidecar is written
-    BEFORE the copy, because the copy's arrival is what starts intake, and intake
-    reads the sidecar once. Its key is derived from the redacted key, so a retry
-    overwrites the same object, and the host deletes it with the copy. The key
-    contains the REDACTED marker, which is what the role's Input-bucket
-    ``s3:PutObject`` grant (``*${RedactedSuffix}*``) requires.
 
-    Best-effort, like the rest of the stack's attribute handling: when the set
-    cannot be carried, the copy is still written and processes without
-    attributes, with a warning here. Two such cases. A document key that is not
-    printable ASCII cannot go into S3 user metadata, which is ASCII-only, so it is
-    not attempted. A failed sidecar write (for example a throttle) is caught; if
-    that write did land and the copy then fails, the sidecar is left behind until
-    the retry overwrites it or the Input bucket's lifecycle rule expires it.
+def _inline_attribute_metadata(
+    attributes: Dict[str, Any], base_metadata: Dict[str, str]
+) -> Optional[tuple[Dict[str, str], list[str]]]:
+    """The inline ``idp-attr-*`` metadata for ``attributes`` and the keys whose
+    values it trims, or None if inline metadata won't do.
+
+    ``encode_for_upload`` inlines only a set intake will read back exactly: every
+    value a printable-ASCII string with no leading, trailing or repeated
+    whitespace (a header's surrounding whitespace is stripped in transit), no key
+    holding ``-`` (the inline route turns ``-`` into ``_``), and the copy's whole
+    metadata block, ``base_metadata`` included, within S3's limit. This hook
+    reaches inline metadata only when it cannot write a sidecar, so it relaxes
+    the whitespace rule: such a value is inlined with its whitespace collapsed
+    and its key is returned, because a trimmed value loses less than dropping the
+    set. Every other condition is the library's.
+    """
+    if not all(
+        isinstance(v, str) and v.isascii() and v.isprintable() and "-" not in k
+        for k, v in attributes.items()
+    ):
+        return None
+    trimmed = sorted(k for k, v in attributes.items() if _collapsed(v) != v)
+    inline = {
+        _ATTRIBUTES_INLINE_PREFIX + k.replace("_", "-"): _collapsed(v)
+        for k, v in attributes.items()
+    }
+    size = sum(len(n) + len(v) for n, v in {**base_metadata, **inline}.items())
+    return (inline, trimmed) if size <= _S3_METADATA_LIMIT_BYTES else None
+
+
+def _carry_attributes(
+    document: Dict[str, Any], redacted_key: str, base_metadata: Dict[str, str]
+) -> tuple[Dict[str, str], str]:
+    """Carry the original's attributes onto the redacted copy.
+
+    Returns ``(metadata, outcome)``: the S3 metadata to add to the copy, and one
+    of the ``_ATTRIBUTES_*`` outcomes for the audit row. A document without
+    attributes gets ``({}, "none")``, so it produces exactly the copy it did
+    before.
+
+    The set is written to ``<redacted key>.idp-attributes.json`` in the Input
+    bucket and the returned metadata names it. A sidecar holds any valid set
+    byte for byte. It is written BEFORE the copy, because the copy's arrival is
+    what starts intake, and intake reads the sidecar once. Its key is derived
+    from the redacted key, so a retry overwrites the same object, and the host
+    deletes it with the copy. The key contains the REDACTED marker, which is what
+    the role's Input-bucket ``s3:PutObject`` grant (``*${RedactedSuffix}*``)
+    requires.
+
+    Two cases cannot use a sidecar: a URI that is not printable ASCII (the copy's
+    key is not), since S3 user metadata is ASCII-only, and a failed sidecar write
+    (for example a throttle; if that write did land and the copy then fails, the
+    sidecar is left behind until the retry overwrites it or the Input bucket's
+    lifecycle rule expires it). Then the set goes inline as ``idp-attr-*``
+    metadata when it fits there by ``encode_for_upload``'s rule
+    (``_inline_attribute_metadata``), which does not depend on the key, except
+    that a value with leading, trailing or repeated whitespace is inlined with it
+    collapsed; the outcome is then ``"inline-trimmed"`` and a warning names the
+    keys.
+
+    Best-effort, like the rest of the stack's attribute handling: a set that fits
+    neither is dropped, the copy is still written and processes without
+    attributes, the outcome is ``"dropped"`` (shown in the Redaction Report) and a
+    warning is logged here.
 
     The values are the original's stored attributes, already validated at the
     original's intake; they are never logged here.
     """
     attributes = document.get("attributes")
     if not isinstance(attributes, dict) or not attributes:
-        return {}
+        return {}, _ATTRIBUTES_NONE
     sidecar_key = redacted_key + _ATTRIBUTES_SIDECAR_SUFFIX
     uri = f"s3://{_INPUT_BUCKET}/{sidecar_key}"
     if not (uri.isascii() and uri.isprintable()):
+        reason = (
+            "the copy's key is not printable ASCII, which the S3 user metadata "
+            "naming a sidecar cannot carry"
+        )
+    else:
+        body = json.dumps(
+            attributes, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        try:
+            _s3.put_object(
+                Bucket=_INPUT_BUCKET,
+                Key=sidecar_key,
+                Body=body,
+                ContentType="application/json",
+            )
+            return {_ATTRIBUTES_URI_METADATA_KEY: uri}, _ATTRIBUTES_SIDECAR
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            reason = (
+                f"the attributes sidecar could not be written ({type(exc).__name__})"
+            )
+    carried = _inline_attribute_metadata(attributes, base_metadata)
+    if carried is not None:
+        inline, trimmed = carried
+        if not trimmed:
+            return inline, _ATTRIBUTES_INLINE
+        # Keys only: the values are producer data and are never logged.
         logger.warning(
-            "Redacted copy written without the original's attributes: its key is "
-            "not printable ASCII, which S3 user metadata cannot carry"
+            "Redacted copy carries the original's attributes inline with the "
+            "whitespace of %s collapsed: %s, and inline metadata cannot carry it",
+            ", ".join(repr(k) for k in trimmed),
+            reason,
         )
-        return {}
-    body = json.dumps(
-        attributes, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
-    try:
-        _s3.put_object(
-            Bucket=_INPUT_BUCKET,
-            Key=sidecar_key,
-            Body=body,
-            ContentType="application/json",
-        )
-    except Exception as exc:  # noqa: BLE001 - see docstring
-        logger.warning(
-            "Redacted copy written without the original's attributes: the "
-            "attributes sidecar could not be written (%s)",
-            type(exc).__name__,
-        )
-        return {}
-    return {_ATTRIBUTES_URI_METADATA_KEY: uri}
+        return inline, _ATTRIBUTES_INLINE_TRIMMED
+    logger.warning(
+        "Redacted copy written without the original's attributes: %s, and the set "
+        "does not fit inline metadata",
+        reason,
+    )
+    return {}, _ATTRIBUTES_DROPPED
 
 
 def _redacted_input_key(input_key: str, out_ext: Optional[str] = None) -> str:
@@ -655,39 +739,41 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # the REDACTED marker, stamping the companion config-version as S3 metadata
     # so the spawned execution processes it normally (no preprocessing hook).
     redacted_key = _redacted_input_key(input_key, redaction.get("out_ext"))
-    attribute_metadata = _carry_attributes(document, redacted_key)
+    copy_metadata = {
+        "config-version": companion_version,
+        # ``submission-source`` marks this as a submission the deployment made
+        # itself, which exempts it from config prefix mappings
+        # (idp_common.config.prefix_mappings). Without it the copy is an
+        # ordinary upload as far as ingest is concerned, and because
+        # ``_redacted_input_key`` writes it BESIDE the original, any mapping
+        # governing the original's prefix governs the copy too. Two outcomes,
+        # both wrong:
+        #
+        #  * under a mapping's default precedence the copy is processed under
+        #    the mapped profile instead of the companion one, so it runs with
+        #    whatever hooks that profile registers rather than with none;
+        #  * under a mapping in ``reject`` mode the copy is REFUSED at ingest —
+        #    and in ``redactcopy_and_stop`` this hook returns ``halt=true``,
+        #    after which the host deletes the original. The original is gone and
+        #    the redacted copy never processes, which is unrecoverable loss of
+        #    the document from one mapping an admin typed.
+        #
+        # The re-entrancy guard at step (2) is unaffected either way: it is the
+        # ``_is_redacted_key`` filename check, which is a hard stop that does not
+        # depend on the configuration the copy runs under.
+        "submission-source": "pii-anonymizer",
+    }
+    # The original's caller-supplied attributes, by sidecar or inline (nothing
+    # when it has none). See _carry_attributes.
+    attribute_metadata, attributes_carried = _carry_attributes(
+        document, redacted_key, copy_metadata
+    )
     _s3.copy_object(
         CopySource={"Bucket": _WORKING_BUCKET, "Key": redaction["scratch_key"]},
         Bucket=_INPUT_BUCKET,
         Key=redacted_key,
         MetadataDirective="REPLACE",
-        Metadata={
-            "config-version": companion_version,
-            # ``submission-source`` marks this as a submission the deployment made
-            # itself, which exempts it from config prefix mappings
-            # (idp_common.config.prefix_mappings). Without it the copy is an
-            # ordinary upload as far as ingest is concerned, and because
-            # ``_redacted_input_key`` writes it BESIDE the original, any mapping
-            # governing the original's prefix governs the copy too. Two outcomes,
-            # both wrong:
-            #
-            #  * under a mapping's default precedence the copy is processed under
-            #    the mapped profile instead of the companion one, so it runs with
-            #    whatever hooks that profile registers rather than with none;
-            #  * under a mapping in ``reject`` mode the copy is REFUSED at ingest —
-            #    and in ``redactcopy_and_stop`` this hook returns ``halt=true``,
-            #    after which the host deletes the original. The original is gone and
-            #    the redacted copy never processes, which is unrecoverable loss of
-            #    the document from one mapping an admin typed.
-            #
-            # The re-entrancy guard at step (2) is unaffected either way: it is the
-            # ``_is_redacted_key`` filename check, which is a hard stop that does not
-            # depend on the configuration the copy runs under.
-            "submission-source": "pii-anonymizer",
-            # The original's caller-supplied attributes, by sidecar (empty when
-            # it has none). See _carry_attributes.
-            **attribute_metadata,
-        },
+        Metadata={**copy_metadata, **attribute_metadata},
     )
     logger.info(
         "Wrote redacted copy s3://%s/%s (config-version=%s, pii_count=%s, mode=%s)",
@@ -730,6 +816,9 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             "replacements": int(redaction.get("replacements") or 0),
             "halted": halt,
             "mappingStored": mapping_stored,
+            # How the original's attributes reached the copy (none, inline,
+            # sidecar or dropped): never the attributes themselves.
+            "attributesCarried": attributes_carried,
             "executionArn": event.get("executionArn") or "",
         }
     )

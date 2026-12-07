@@ -34,8 +34,16 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from idp_common.regional_models import (
+    AGENT_MODEL_ID,
+    SONNET_4_6_MODEL_ID,
+    regional_default,
+    stack_region,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +83,9 @@ class SynthesisJob:
     extra: Optional[str] = None
     model_id: Optional[str] = None
     sample_pdfs: List[str] = field(default_factory=list)
+    #: The Region the run's Bedrock calls must be callable from. When unset it is
+    #: derived (see :func:`_job_region`).
+    region: Optional[str] = None
 
 
 @dataclass
@@ -158,6 +169,162 @@ def generator_available() -> Tuple[bool, str]:
     except Exception as e:  # pragma: no cover - defensive
         logger.warning("Unexpected error probing generator availability: %s", e)
         return False, str(e)
+
+
+#: SEED's model roles in the pinned release, with the registry key each defaults
+#: to (``seed_data.stages.base.ModelConfig``). The roles and their defaults are
+#: read from SEED; a value here is used only for a declared role whose default
+#: cannot be read.
+_SEED_ROLE_DEFAULTS = {
+    "data": "sonnet",
+    "doc": "sonnet",
+    "critic": "haiku",
+    "aug": "sonnet",
+    "batch": "sonnet",
+}
+#: The roles a job's own model replaces. The critic, augmentation and batch
+#: roles keep SEED's defaults.
+_JOB_MODEL_ROLES = ("data", "doc")
+
+#: The ``seed-data`` release the data generator's image pins
+#: (``feature-platform/idp-data-generator/Dockerfile``), and the model ids that
+#: release's registry gives the keys SEED's roles default to. Read from that
+#: release's ``seed_data/model_registry.py``. ``_regional_registry_ids`` must
+#: translate each of them, and ``tests/unit/synthesis/test_engine.py`` fails when
+#: the Dockerfile pins another release, so a bump has to re-read the registry.
+SEED_DATA_VERSION = "0.0.7"
+SEED_DEFAULT_REGISTRY_IDS = {
+    "sonnet": SONNET_4_6_MODEL_ID,
+    "haiku": AGENT_MODEL_ID,
+}
+
+_GEO_PREFIX = re.compile(r"^(us|eu|ca|apac|jp|au|us-gov|global)\.")
+
+
+def _base_model_id(model_id: str) -> str:
+    return _GEO_PREFIX.sub("", model_id)
+
+
+def _regional_registry_ids(region: str) -> Dict[str, str]:
+    """SEED's default ``us.`` ids -> the id callable from ``region``.
+
+    SEED's registry names only ``us.`` profiles, which an EU Region rejects, and
+    the roles a job does not set run on them. Its default roles use Claude Haiku
+    4.5 and Sonnet 4.6, the two ids translated here.
+    """
+    return {
+        AGENT_MODEL_ID: regional_default(AGENT_MODEL_ID, region),
+        SONNET_4_6_MODEL_ID: regional_default(SONNET_4_6_MODEL_ID, region),
+    }
+
+
+def _registered_key(models: Dict[str, Any], key: str, model_id: str) -> str:
+    """A registry key for ``model_id`` that keeps ``key``'s output budget."""
+    if models[key].get("model_id") == model_id:
+        return key
+    regional_key = f"{key}@{model_id}"
+    models.setdefault(regional_key, {**models[key], "model_id": model_id})
+    return regional_key
+
+
+def _seed_role_defaults() -> Dict[str, str]:
+    """Each role SEED's ``ModelConfig`` declares -> the registry key it defaults to.
+
+    The roles are SEED's own, so a role a ``seed-data`` release adds is translated
+    too. Only declared roles: ``ModelConfig`` silently ignores a role it does not
+    declare, so passing one would look like a setting that took effect. A role
+    whose default cannot be read takes ``_SEED_ROLE_DEFAULTS``' value, and a role
+    with neither is left to SEED with a warning, because its model is then not
+    translated. When the declarations cannot be read, no role is returned, and
+    the caller passes only the job's own roles, which is what the engine passed
+    before it set every role.
+    """
+    try:
+        from seed_data import ModelConfig
+
+        fields = ModelConfig.model_fields
+    except Exception:
+        return {}
+    roles: Dict[str, str] = {}
+    for role, field_info in fields.items():
+        default = getattr(field_info, "default", None)
+        if not isinstance(default, str):
+            default = _SEED_ROLE_DEFAULTS.get(role)
+        if default is None:
+            logger.warning(
+                "SEED role %s has no readable default model; it is left to SEED "
+                "and its model is not translated for the Region",
+                role,
+            )
+            continue
+        roles[role] = default
+    return roles
+
+
+def _seed_role_models(model_id: Optional[str], region: str) -> Dict[str, str]:
+    """``ModelConfig`` arguments for every SEED role, callable from ``region``.
+
+    Each role gets a registry key, so it keeps the registry's output budget: a
+    raw id falls back to SEED's 8192, which truncates large documents. A job's
+    model that is not in the registry but is a Region's profile of a model that
+    is (``eu.anthropic.claude-sonnet-4-6``) is registered under a key that copies
+    that entry. Without SEED's registry, the job's model is passed as it is and
+    the other roles are left to SEED. A role whose registry id has no
+    translation is logged, because in a Region that needs one it will fail.
+    """
+    try:
+        from seed_data.utils import MODELS
+    except Exception:  # pragma: no cover - defensive
+        return {role: model_id for role in _JOB_MODEL_ROLES} if model_id else {}
+
+    translated = _regional_registry_ids(region)
+    needs_translation = any(v != k for k, v in translated.items())
+    roles: Dict[str, str] = {}
+    for role, key in _seed_role_defaults().items():
+        if key not in MODELS:
+            continue
+        current = MODELS[key].get("model_id", "")
+        if needs_translation and current not in translated:
+            logger.warning(
+                "SEED role %s defaults to %s, which has no translation for %s; "
+                "its Bedrock calls may be refused there",
+                role,
+                current,
+                region,
+            )
+        roles[role] = _registered_key(MODELS, key, translated.get(current, current))
+    if model_id:
+        job_key = _seed_model_key(model_id)
+        if job_key == model_id:
+            base = _base_model_id(model_id)
+            for key, entry in list(MODELS.items()):
+                if "@" not in key and _base_model_id(entry.get("model_id", "")) == base:
+                    job_key = _registered_key(MODELS, key, model_id)
+                    break
+        for role in _JOB_MODEL_ROLES:
+            roles[role] = job_key
+    return roles
+
+
+def _job_region(job: "SynthesisJob") -> str:
+    """The Region a run's model ids must be callable from.
+
+    The job's own, else ``AWS_REGION`` / ``AWS_DEFAULT_REGION``, else the
+    ``region`` of a shared config file, which is all ``boto3.Session`` adds.
+    ``synthesize`` hands the result to SEED's session, so its Bedrock client calls
+    the Region the roles were translated for.
+    """
+    if job.region:
+        return job.region
+    region = stack_region()
+    if region:
+        return region
+    try:
+        import boto3
+
+        return boto3.Session().region_name or ""
+    except Exception:  # pragma: no cover - defensive
+        return ""
 
 
 def _seed_model_key(model_id: str) -> str:
@@ -323,8 +490,8 @@ def synthesize(
     from seed_data import Generator, ModelConfig
 
     batch_out = os.path.join(job.out_dir, "_batch")
-    model_key = _seed_model_key(job.model_id) if job.model_id else None
-    model_kwargs = {"data": model_key, "doc": model_key} if model_key else {}
+    region = _job_region(job)
+    model_kwargs = _seed_role_models(job.model_id, region)
 
     # Share one boto3 Session across SEED's concurrent workers. Without it SEED
     # creates a fresh Session per worker thread, which races botocore's
@@ -340,7 +507,9 @@ def synthesize(
         renderer=SEED_RENDERER,
         output_dir=batch_out,
         augment=job.augment,
-        session=boto3.Session(),
+        # The Region the roles were translated for, so SEED's Bedrock client
+        # calls it: strands takes the session's Region before AWS_REGION.
+        session=boto3.Session(region_name=region or None),
         timeout=_seed_pipeline_timeout_s(),
     )
 

@@ -658,11 +658,12 @@ route adds to the trust model:
   readable by their owner only (`write_private` in
   `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`); protecting a remote backend is
   the operator's responsibility.
-- **Module integrity.** `idp-cli` checks the archive it reads against the pointer's
-  `sha256`, but the pointer sits in the same bucket as the archive, so the check
-  detects corruption rather than a writer of that bucket. `terraform init`
-  downloads the module again and checks nothing; deploying exactly verified bytes
-  means extracting the archive into a local module directory.
+- **Module integrity.** `idp-cli` reads the archive once (a signed read, retried
+  unsigned if S3 refuses it), checks it against the pointer's `sha256`, and
+  extracts those bytes into `.idp-module/` in the working directory; `main.tf`
+  points at that local directory, so `terraform init` downloads no module and the
+  bytes checked are the bytes deployed. The pointer sits in the same bucket as the
+  archive, so the check detects corruption rather than a writer of that bucket.
 - **Custom-resource bridge.** CloudFormation custom resources run through a bridge
   Lambda (`<stack>-cfn-bridge`) that calls each handler as CloudFormation would. Its
   own policy grants no `lambda:InvokeFunction`; each handler grants it through a

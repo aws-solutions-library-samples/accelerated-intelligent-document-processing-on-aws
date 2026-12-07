@@ -387,15 +387,36 @@ def loggable_metadata(metadata: Mapping[str, str]) -> Dict[str, str]:
     }
 
 
+def _survives_inline(value: Any) -> bool:
+    """True when ``value`` reads back unchanged from an ``idp-attr-*`` header.
+
+    Printable ASCII is what S3 user metadata can hold. Whitespace is the other
+    loss: botocore sends a padded header as it is, but HTTP receivers strip a
+    header's leading and trailing whitespace, so ``" ACME "`` arrives as
+    ``"ACME"``, and SigV4 signs the space-collapsed form, so a run of spaces is
+    not guaranteed either. A value is inlined only when collapsing its whitespace
+    leaves it as it is; anything else goes in the sidecar, which holds it byte
+    for byte.
+    """
+    return (
+        isinstance(value, str)
+        and value.isascii()
+        and value.isprintable()
+        and " ".join(value.split()) == value
+    )
+
+
 def encode_for_upload(
     attributes: Mapping[str, Any], base_metadata: Optional[Mapping[str, str]] = None
 ) -> Tuple[Dict[str, str], Optional[bytes]]:
     """How to send ``attributes`` with an upload: ``(metadata, sidecar_body)``.
 
     ``attributes`` must already be validated. Inline metadata is used when it
-    reproduces the set exactly at intake: every value a printable-ASCII string,
-    no key containing ``-`` (which the inline route turns into ``_``), and the
-    whole metadata block within S3's limit. Otherwise the set goes in a sidecar
+    reproduces the set exactly at intake: every value a printable-ASCII string
+    with no leading, trailing or repeated whitespace (see
+    :func:`_survives_inline`), no key containing ``-`` (which the inline route
+    turns into ``_``), and the whole metadata block within S3's limit. Otherwise
+    the set goes in a sidecar
     and ``sidecar_body`` is its JSON; the caller uploads it to
     ``sidecar_key_for(<document key>)`` *before* the document and adds
     :data:`SIDECAR_URI_METADATA_KEY` to the returned metadata.
@@ -403,10 +424,7 @@ def encode_for_upload(
     metadata = dict(base_metadata or {})
     if not attributes:
         return metadata, None
-    inline = all(
-        isinstance(v, str) and v.isascii() and v.isprintable() and "-" not in k
-        for k, v in attributes.items()
-    )
+    inline = all(_survives_inline(v) and "-" not in k for k, v in attributes.items())
     if inline:
         trial = dict(metadata)
         for k, v in attributes.items():

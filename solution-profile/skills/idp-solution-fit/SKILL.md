@@ -23,9 +23,10 @@ a person last reviewed it against (`reviewed_for_version`).
 | `limitations.yaml` | Where it stops, with numbers, how much each limit matters (`impact`), the questions that detect it (`detect_with`) and what mitigates it |
 | `extension-points.yaml` | Every documented way to change its behaviour, with a gap category, effort and upgrade risk |
 | `discovery-questions.yaml` | The questions that decide fit and configuration, and what each answer implies |
-| `deployment.yaml` | How and where it deploys, and the prerequisites |
+| `deployment.yaml` | How and where it deploys, the prerequisites, `aws_services` (every AWS service a deployment uses) and `live_commands`/`offline_commands` (which commands call AWS) |
 | `sizing.yaml` | The inputs that size a deployment and the accelerator's own estimators |
-| `delivery.yaml` | How a delivery usually starts, and typical work items with effort |
+| `delivery.yaml` | The design decisions a delivery makes, with options; how a delivery usually starts, and typical work items with effort, kind and acceptance criteria |
+| `evaluation.yaml` | The metrics a delivery measures, and how the accelerator measures each |
 | `changes.yaml` | What each release changed, and what an upgrade requires someone to act on |
 
 Capabilities, extension points, limitations and deployment options carry
