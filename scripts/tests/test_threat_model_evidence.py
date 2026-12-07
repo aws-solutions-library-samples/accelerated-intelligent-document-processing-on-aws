@@ -50,7 +50,7 @@ import test_agent_capabilities as capabilities  # noqa: E402
 # The eleven entries added in the 0.6.16 review, and the three added after it
 # (HITL.T06, PM.T10, FEAT.T06), carry UNVERIFIED markers, as does HITL.T07 (the
 # document history, IDP-0015), whose live behaviour is not yet exercised.
-PINNED_UNVERIFIED_MITIGATIONS = 124
+PINNED_UNVERIFIED_MITIGATIONS = 123
 
 _CITATION = re.compile(r"`([^`]+)`")
 _UNVERIFIED = "UNVERIFIED:"

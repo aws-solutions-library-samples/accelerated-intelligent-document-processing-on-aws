@@ -2397,8 +2397,8 @@ Resources:
                         dependsOn: { field: "enabled", value: true }
               forced_tool:
                 type: object
-                sectionLabel: Schema Enforcement (experimental)
-                description: "Send the document schema to the model as a required tool rather than describing it in the prompt, so the response structure is enforced by the API. EXPERIMENTAL and off by default: this constrains the SHAPE of the reply, not the accuracy of the values in it, and whether it helps is still being measured. Models reached through a custom Lambda hook or the GPT-5.x route cannot use it and fall back to the prompt automatically. Applies to Simple extraction only (Advanced already sends a tool schema), so this is shown only when Extraction mode is 'simple'."
+                sectionLabel: "Schema Enforcement: Forced Tool (experimental)"
+                description: "Best-effort schema enforcement: send the document schema to the model as a tool it must call, rather than describing it in the prompt. The model can still answer in prose, which is then read as usual. For a reply that is guaranteed to match the schema on Claude models, use Schema Enforcement: Structured Outputs instead; where it applies, it replaces the forced tool for that request. EXPERIMENTAL and off by default: this constrains the SHAPE of the reply, not the accuracy of the values in it. Models reached through a custom Lambda hook or the GPT-5.x route, and Claude Sonnet 5.5 and Opus 5.5, cannot use it and fall back to the prompt automatically. Applies to Simple extraction only (Advanced already sends a tool schema), so this is shown only when Extraction mode is 'simple'. [Learn more](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/schema-enforcement/)"
                 order: 4.05
                 dependsOn: { field: "extraction.mode", value: "simple" }
                 properties:
@@ -2413,6 +2413,18 @@ Resources:
                     default: true
                     order: 1
                     dependsOn: { field: "enabled", value: true }
+              structured_output:
+                type: object
+                sectionLabel: "Schema Enforcement: Structured Outputs (experimental)"
+                description: "Guaranteed schema enforcement: send the document schema to a Claude model as a Bedrock structured-outputs JSON Schema (constrained decoding), so the reply is always valid JSON that matches it. Unlike Schema Enforcement: Forced Tool, the model cannot answer in prose. EXPERIMENTAL and off by default: on long invoices it lost line items unless the list's description asked for every row. Where it applies it replaces the forced tool for that request; other models, a custom Lambda hook, or a schema beyond its limits run as if it were off. Simple extraction only. [Learn more](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/schema-enforcement/)"
+                order: 4.06
+                dependsOn: { field: "extraction.mode", value: "simple" }
+                properties:
+                  enabled:
+                    type: boolean
+                    description: "Constrain the reply to your document schema with Bedrock structured outputs. Claude models only. Off by default — measure on your own documents before enabling it."
+                    default: false
+                    order: 0
               multi_instance_detection:
                 type: object
                 sectionLabel: Multi-instance Section Detection

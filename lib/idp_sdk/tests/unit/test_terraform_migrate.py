@@ -2610,8 +2610,8 @@ class TestDestroyPlanCheck:
 class TestPlanOperation:
     @pytest.fixture
     def wired(self, monkeypatch, fake_tf, tmp_path):
-        manifest = json.loads((FIXTURES / "module" / "idp-terraform.json").read_text())
-        monkeypatch.setattr(tf, "load_module_manifest", lambda url, sha=None: manifest)
+        module_zip = tf.deterministic_module_zip(FIXTURES / "module")
+        monkeypatch.setattr(tf, "load_module_zip", lambda url, sha=None: module_zip)
         monkeypatch.setattr(tm, "module_dir_from_root", lambda d: FIXTURES / "module")
         monkeypatch.setattr(
             "idp_sdk.operations.stack.StackOperation._describe_stack",
@@ -2659,6 +2659,22 @@ class TestPlanOperation:
         )
         assert ("init", directory.resolve()) in fake_tf.calls
 
+    def test_init_reads_the_module_the_plan_checked(self, wired, tmp_path, fake_tf):
+        directory = tmp_path / "new"
+        migration().plan(
+            str(wired),
+            ADMIN,
+            module_url="https://example.com/m.zip",
+            terraform_dir=str(directory),
+        )
+        main_tf = (directory / "main.tf").read_text()
+        assert f'"{tf.LOCAL_MODULE_SOURCE}"' in main_tf
+        installed = directory / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME
+        assert (
+            installed.read_text()
+            == (FIXTURES / "module" / tf.MANIFEST_NAME).read_text()
+        )
+
     def test_a_refusal_writes_no_adoption_files(self, wired, tmp_path):
         state = json.loads(wired.read_text())
         add_resource(state, "aws_dynamodb_table", "mystery", {"name": "data"})
@@ -2686,6 +2702,21 @@ class TestPlanOperation:
                 terraform_dir=str(directory),
             )
         assert (directory / tm.ADOPT_FILE).read_text() == "import {}\n"
+
+    def test_a_foreign_main_tf_leaves_no_staged_module(self, wired, tmp_path):
+        """The module is staged before main.tf is written for it; a refused
+        main.tf must not leave the staged copy behind."""
+        directory = tmp_path / "new"
+        directory.mkdir()
+        (directory / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            migration().plan(
+                str(wired),
+                ADMIN,
+                module_url="https://example.com/m.zip",
+                terraform_dir=str(directory),
+            )
+        assert sorted(p.name for p in directory.iterdir()) == ["main.tf"]
 
 
 class TestUserLookup:
@@ -2769,8 +2800,8 @@ class TestTerraformCredentials:
     def test_the_plan_phase_looks_up_users_as_the_role(
         self, monkeypatch, fake_tf, tmp_path, aws_credentials
     ):
-        manifest = json.loads((FIXTURES / "module" / "idp-terraform.json").read_text())
-        monkeypatch.setattr(tf, "load_module_manifest", lambda url, sha=None: manifest)
+        module_zip = tf.deterministic_module_zip(FIXTURES / "module")
+        monkeypatch.setattr(tf, "load_module_zip", lambda url, sha=None: module_zip)
         monkeypatch.setattr(tm, "module_dir_from_root", lambda d: FIXTURES / "module")
         monkeypatch.setattr(
             "idp_sdk.operations.stack.StackOperation._describe_stack",

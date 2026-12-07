@@ -184,6 +184,13 @@ def test_config_route(mod):
     assert json.loads(resp["body"])["feature"] == "pii-anonymizer"
 
 
+def test_config_route_reports_the_region(mod, monkeypatch):
+    """The Config Pairing wizard translates its ``us.`` model options with it."""
+    monkeypatch.setenv("AWS_REGION", "eu-central-1")
+    resp = _get(mod, "/config")
+    assert json.loads(resp["body"])["region"] == "eu-central-1"
+
+
 def test_report_list_and_aggregate(mod):
     table = _make_table()
     _make_users_table()

@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 from pathlib import Path
 
 import codebuild_deployment as cbd
@@ -359,7 +360,9 @@ def test_only_https_is_read():
 # -- the run -----------------------------------------------------------------------
 
 
-def _run_upgrade_with_fakes(monkeypatch, tmp_path, returncode=0, resolve=None):
+def _run_upgrade_with_fakes(
+    monkeypatch, tmp_path, returncode=0, resolve=None, source=None
+):
     seen: dict = {"cleanup": [], "prompts": []}
     monkeypatch.setattr(
         cbd, "_invoke_bedrock", lambda prompt: seen["prompts"].append(prompt) or "• a"
@@ -414,7 +417,10 @@ def _run_upgrade_with_fakes(monkeypatch, tmp_path, returncode=0, resolve=None):
 
     monkeypatch.setattr(cbd.subprocess, "run", fake_run)
     seen["result"] = cbd.run_terraform_upgrade(
-        "idp-1111-235959", "https://ci/0.6.16/terraform/idp-terraform-0.6.16.zip", "tf"
+        "idp-1111-235959",
+        "https://ci/0.6.16/terraform/idp-terraform-0.6.16.zip",
+        "tf",
+        source=source,
     )
     return seen
 
@@ -478,6 +484,183 @@ def test_an_unresolvable_from_fails_before_any_iam_is_made(monkeypatch, tmp_path
     assert "pointer names no release version" in summary
     assert "iam" not in seen and "cmd" not in seen
     assert seen["cleanup"] == []
+
+
+def test_a_resolved_from_is_used_without_reading_the_pointer_again(
+    monkeypatch, tmp_path
+):
+    """main() resolves FROM once, before publishing, and the driver deploys that
+    same release rather than whatever the pointer names by then."""
+
+    def refuse(region):
+        raise AssertionError("FROM was resolved a second time")
+
+    monkeypatch.setattr(cbd, "resolve_terraform_upgrade_from", refuse)
+    source = {
+        "module_url": f"{BASE}/0.6.14/terraform/idp-terraform-0.6.14.zip",
+        "version": "0.6.14",
+        "sha256": "b" * 64,
+        "pointer_url": POINTER_URL,
+    }
+    seen = _run_upgrade_with_fakes(monkeypatch, tmp_path, resolve=refuse, source=source)
+    ok, summary = seen["result"]
+    assert ok
+    assert _arg(seen["cmd"], "--from-module-url") == source["module_url"]
+    assert "FROM: release 0.6.14" in summary
+
+
+# -- TO: translated against FROM --------------------------------------------------------
+
+
+class _FakeS3:
+    """``put_object`` / ``get_object`` over a dict keyed by (bucket, key)."""
+
+    def __init__(self, objects=None):
+        self.objects = dict(objects or {})
+
+    def put_object(self, Bucket, Key, Body, **kwargs):
+        self.objects[(Bucket, Key)] = Body if isinstance(Body, bytes) else Body.encode()
+
+    def get_object(self, Bucket, Key, **kwargs):
+        import io
+
+        if (Bucket, Key) not in self.objects:
+            from botocore.exceptions import ClientError
+
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
+
+
+def _module_zip(version):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "idp-terraform.json",
+            json.dumps({"formatVersion": 2, "version": version, "resources": []}),
+        )
+    return buf.getvalue()
+
+
+def test_an_upgrade_publish_translates_against_the_from_release(monkeypatch):
+    """The module under test is the one a release publish would produce: its
+    translation reads FROM as the previous release, so it carries the ``moved``
+    blocks for every address FROM's state holds that changed since.
+
+    A CI prefix is new on every build, so without this the publish finds no
+    previous pointer there, translates with no previous module, and the upgrade
+    plan destroys every inline role policy FROM labelled by position and creates
+    it again under its name-derived address. Destroying the old address deletes
+    the policy the new one has just written (an inline policy is its role and its
+    name), which left 89 policies missing after the 0.6.16 upgrade run."""
+    from idp_sdk._core import terraform_deploy as tf
+
+    body = _module_zip("0.6.16")
+    from_url = f"{BASE}/0.6.16/terraform/idp-terraform-0.6.16.zip"
+    source = {
+        "module_url": from_url,
+        "version": "0.6.16",
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "pointer_url": POINTER_URL,
+    }
+    s3 = _FakeS3(
+        {
+            (
+                "aws-ml-blog-us-east-1",
+                "artifacts/genai-idp/0.6.16/terraform/idp-terraform-0.6.16.zip",
+            ): body
+        }
+    )
+    monkeypatch.setattr(cbd, "ci_account_id", lambda: "123456789012")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setattr(cbd.boto3, "client", lambda service, **k: s3)
+    seen = {}
+
+    def fake_publish(cmd, **kwargs):
+        prefix = shlex.split(cmd)[shlex.split(cmd).index("--prefix") + 1]
+        bucket = "genaiic-sdlc-sourcecode-123456789012-us-east-1"
+        # What `idp-cli publish --terraform` reads before it translates.
+        seen["previous"] = tf.previous_release_module(s3, bucket, prefix)
+        seen["prefix"] = prefix
+
+        class _R:
+            stdout = (
+                f"https://s3.us-east-1.amazonaws.com/{bucket}/{prefix}/idp-main.yaml\n"
+                "🧱 Terraform module source:\n"
+                f"  https://s3.us-east-1.amazonaws.com/{bucket}/{prefix}/0.6.17.dev1/"
+                "terraform/idp-terraform-0.6.17.dev1.zip\n"
+            )
+
+        return _R()
+
+    monkeypatch.setattr(cbd, "run_command", fake_publish)
+    artifacts = cbd.publish_artifacts(cbd.IAC_TERRAFORM, previous_terraform=source)
+    assert seen["previous"] == body
+    assert artifacts["terraform_module_url"].endswith("idp-terraform-0.6.17.dev1.zip")
+
+
+def test_a_publish_with_no_from_writes_no_pointer(monkeypatch):
+    s3 = _FakeS3()
+    monkeypatch.setattr(cbd.boto3, "client", lambda service, **k: s3)
+
+    class _R:
+        stdout = "https://s3.us-east-1.amazonaws.com/b/p/idp-main.yaml\n"
+
+    monkeypatch.setattr(cbd, "run_command", lambda cmd, **k: _R())
+    cbd.publish_artifacts()
+    assert s3.objects == {}
+
+
+def test_an_unresolvable_from_is_reported_as_itself(monkeypatch):
+    def refuse(region):
+        raise ValueError("pointer names no release version: 'latest'")
+
+    monkeypatch.setattr(cbd, "resolve_terraform_upgrade_from", refuse)
+    source, refusal = cbd.resolve_upgrade_source("us-east-1")
+    assert source is None
+    assert refusal == (
+        "the release to upgrade from could not be resolved: "
+        "pointer names no release version: 'latest'"
+    )
+    assert "publish" not in refusal
+
+
+def test_a_resolvable_from_is_returned_with_no_refusal(monkeypatch):
+    monkeypatch.setattr(
+        cbd, "resolve_terraform_upgrade_from", lambda region: {"version": region}
+    )
+    assert cbd.resolve_upgrade_source("eu-central-1") == (
+        {"version": "eu-central-1"},
+        None,
+    )
+
+
+def test_main_does_not_publish_when_from_cannot_be_resolved():
+    """An unresolvable FROM fails the run before the publish, under its own name:
+    the summary does not call it a build failure and no publish analysis runs."""
+    source = (REPO_ROOT / "scripts" / "sdlc" / "codebuild_deployment.py").read_text()
+    main = source.split("\ndef main():", 1)[1]
+    step = main.split("# Step 1: Publish templates to S3", 1)[1]
+    step = step.split("# A weekly Terraform-migration run ends here", 1)[0]
+    refused = step.index("if upgrade_refusal:")
+    assert refused < step.index("artifacts = publish_artifacts(")
+    branch = main.split("# A weekly Terraform-migration run ends here", 1)[1]
+    branch = branch.split("os._exit(", 1)[0]
+    assert "elif upgrade_refusal:" in branch
+    assert branch.index("elif upgrade_refusal:") < branch.index("❌ publish failed")
+
+
+def test_main_resolves_from_before_publishing_and_hands_it_to_both():
+    source = (REPO_ROOT / "scripts" / "sdlc" / "codebuild_deployment.py").read_text()
+    main = source.split("\ndef main():", 1)[1]
+    resolve = main.index("resolve_upgrade_source(")
+    publish = main.index("artifacts = publish_artifacts(")
+    assert resolve < publish
+    assert "previous_terraform=upgrade_from" in main[publish : publish + 200]
+    driver = main.index("ok, migration_summary = run_terraform_upgrade(")
+    assert "source=upgrade_from" in main[driver : driver + 300]
 
 
 # -- the driver's record of the upgrade -------------------------------------------------

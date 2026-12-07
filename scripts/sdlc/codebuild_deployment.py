@@ -944,8 +944,47 @@ def ci_account_id(environ: dict | None = None) -> str:
     return env.get("IDP_ACCOUNT_ID", "020432867916")
 
 
-def publish_artifacts(iac=None):
-    """Run `idp-cli publish` and return what it uploaded (parse_publish_output)."""
+def seed_previous_terraform_pointer(bucket, prefix, region, source):
+    """Name ``source`` as the latest Terraform module under ``prefix``, before
+    the publish that writes this build's module there.
+
+    `idp-cli publish --terraform` translates against the module the prefix's
+    latest pointer names, and writes ``moved`` blocks for every address that
+    changed since it (``previous_release_module`` in the SDK). A release
+    publish finds the previous release there. A CI prefix is new on every
+    build, so without this its publish finds no pointer and translates with no
+    previous module, and an upgrade from ``source`` plans to destroy and create
+    every resource whose address changed instead of moving it. Inline role
+    policies are where that does damage: 0.6.16 labelled them by position and
+    later modules by name, and destroying an old address deletes the policy the
+    new address has just written, because an inline policy is identified by its
+    role and its name.
+
+    ``source`` is :func:`resolve_terraform_upgrade_from`'s result. The publish
+    overwrites the pointer with this build's module afterwards.
+    """
+    from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
+
+    key = tf.pointer_key(prefix)
+    body = tf.build_pointer(source["version"], source["module_url"], source["sha256"])
+    boto3.client("s3", region_name=region).put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=(json.dumps(body, indent=2) + "\n").encode(),
+        ContentType="application/json",
+    )
+    print(
+        f"🧱 Terraform module translated against release {source['version']} "
+        f"(s3://{bucket}/{key} names it until this build's module replaces it)"
+    )
+
+
+def publish_artifacts(iac=None, previous_terraform=None):
+    """Run `idp-cli publish` and return what it uploaded (parse_publish_output).
+
+    ``previous_terraform`` (a :func:`resolve_terraform_upgrade_from` result) is
+    the release the Terraform module is translated against; see
+    :func:`seed_previous_terraform_pointer`."""
     print("📦 Publishing templates to S3...")
 
     # Get AWS account ID and region
@@ -955,6 +994,10 @@ def publish_artifacts(iac=None):
     # Generate bucket name and prefix
     bucket_basename = f"genaiic-sdlc-sourcecode-{account_id}"
     prefix = f"codebuild-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    if previous_terraform:
+        seed_previous_terraform_pointer(
+            f"{bucket_basename}-{region}", prefix, region, previous_terraform
+        )
 
     # Run idp-cli publish — cold-cache Docker/UI builds can run long
     cmd = build_publish_command(bucket_basename, prefix, region, iac)
@@ -5655,9 +5698,10 @@ def stage_terraform_root(stack_name, admin_email, terraform, param_pairs, s3=Non
     `idp-cli deploy --terraform` would write main.tf and terraform.tfvars itself,
     but only once it starts; a build killed during the apply would then leave
     state in S3 with nothing to destroy it from. Writing them first with the
-    SDK's own writer (the deploy rewrites the same content, and keeps the
-    tfvars) and copying them up means the reaper always has the configuration
-    the state belongs to. `run.json` records what it needs beside them.
+    SDK's own writer (the deploy then rewrites main.tf to point at the module it
+    extracts locally, and keeps the tfvars) and copying them up means the reaper
+    always has the configuration the state belongs to. `run.json` records what it
+    needs beside them.
     """
     # Private SDK module on purpose: the writer `deploy --terraform` itself uses.
     from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
@@ -14017,6 +14061,17 @@ def _fetch_public_https(url: str) -> bytes:
         return resp.read()
 
 
+def resolve_upgrade_source(region: str) -> tuple[dict | None, str | None]:
+    """``(source, None)`` from :func:`resolve_terraform_upgrade_from`, or
+    ``(None, reason)`` when the release cannot be resolved. main() resolves it
+    before publishing, so a failure here is reported as itself rather than as a
+    failed build."""
+    try:
+        return resolve_terraform_upgrade_from(region), None
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        return None, f"the release to upgrade from could not be resolved: {e}"
+
+
 def resolve_terraform_upgrade_from(
     region: str, fetch: Callable[[str], bytes] | None = None
 ) -> dict:
@@ -14116,10 +14171,14 @@ def terraform_upgrade_driver_command(
     ]
 
 
-def run_terraform_upgrade(stack_name, module_url, terraform_bin, started=None):
+def run_terraform_upgrade(
+    stack_name, module_url, terraform_bin, started=None, source=None
+):
     """Run the upgrade driver from the newest published release's module to
     ``module_url`` (this build's). Returns ``(success, summary_text)``; never
-    raises. ``started`` is the build's ``time.monotonic()`` at start."""
+    raises. ``started`` is the build's ``time.monotonic()`` at start. ``source``
+    is the release main() resolved before publishing, which ``module_url`` was
+    translated against; without it the release is resolved here."""
     region = ci_region()
     work_dir = terraform_work_directory(f"upgrade-{stack_name}")
     os.makedirs(work_dir, exist_ok=True)
@@ -14127,7 +14186,7 @@ def run_terraform_upgrade(stack_name, module_url, terraform_bin, started=None):
     success = False
     iam_created = False
     try:
-        source = resolve_terraform_upgrade_from(region)
+        source = source or resolve_terraform_upgrade_from(region)
         summary += (
             f"FROM: release {source['version']} ({source['module_url']}, sha256 "
             f"{source['sha256'][:12]}…, named by {source['pointer_url']})\n"
@@ -14474,6 +14533,7 @@ def main():
     terraform = None
     migration = False
     upgrade = False
+    upgrade_from = None
     parity = False
     parity_twin = None
     try:
@@ -14624,22 +14684,36 @@ def main():
     ux_nightly_executor = None
 
     # Step 1: Publish templates to S3
-    try:
-        artifacts = publish_artifacts(IAC_TERRAFORM if migration or upgrade else iac)
-        template_url = artifacts["template_url"]
-        print(f"Publish script ran successfully template url {template_url}")
-        if iac == IAC_TERRAFORM:
-            terraform = TerraformRun(
-                module_url=artifacts["terraform_module_url"],
-                directory=terraform_work_directory(stack_name),
-                binary=terraform_bin,
-                state_bucket=_terraform_state_bucket(),
+    # The module an upgrade run deploys is translated against the release it
+    # upgrades from, as a release publish is (seed_previous_terraform_pointer),
+    # so that release is resolved first, and a run that cannot resolve it stops
+    # here under that name rather than as a failed build.
+    upgrade_refusal = None
+    if upgrade:
+        upgrade_from, upgrade_refusal = resolve_upgrade_source(ci_region())
+    if upgrade_refusal:
+        print(f"❌ {upgrade_refusal}")
+        failure_reason = upgrade_refusal
+    else:
+        try:
+            artifacts = publish_artifacts(
+                IAC_TERRAFORM if migration or upgrade else iac,
+                previous_terraform=upgrade_from,
             )
-        publish_success = True
-    except Exception as e:
-        print(f"❌ Publish failed: {e}")
-        failure_reason = f"publish/build failed: {e}"
-        ai_summary = generate_publish_failure_summary(str(e))
+            template_url = artifacts["template_url"]
+            print(f"Publish script ran successfully template url {template_url}")
+            if iac == IAC_TERRAFORM:
+                terraform = TerraformRun(
+                    module_url=artifacts["terraform_module_url"],
+                    directory=terraform_work_directory(stack_name),
+                    binary=terraform_bin,
+                    state_bucket=_terraform_state_bucket(),
+                )
+            publish_success = True
+        except Exception as e:
+            print(f"❌ Publish failed: {e}")
+            failure_reason = f"publish/build failed: {e}"
+            ai_summary = generate_publish_failure_summary(str(e))
 
     # A weekly Terraform-migration run ends here, and so does a weekly
     # Terraform-upgrade run: the driver replaces the primary suite, the headless
@@ -14658,7 +14732,10 @@ def main():
                 artifacts["terraform_module_url"],
                 terraform_bin,
                 started=main_started,
+                source=upgrade_from,
             )
+        elif upgrade_refusal:
+            ok, migration_summary = False, f"❌ {upgrade_refusal}"
         else:
             # The publish analysis main() already ran (generate_publish_failure_
             # summary) is the only diagnosis this run gets; keep it.

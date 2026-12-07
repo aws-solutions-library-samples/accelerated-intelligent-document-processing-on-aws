@@ -262,11 +262,8 @@ _NOVA_OVER_LIMIT = (
     "The maximum tokens you requested exceeds the model limit of 10000. "
     "Try again with a maximum tokens value that is lower than 10000."
 )
-_CONVERSE_TIMEOUTS = (
-    "(ReadTimeoutError, ConnectTimeoutError, EndpointConnectionError, "
-    "ConnectionClosedError, Urllib3ReadTimeoutError, RequestsReadTimeout, "
-    "RequestsConnectTimeout)"
-)
+#: Both client ladders catch the one transport tuple (#2386).
+_TRANSPORT_ERRORS = "_TRANSPORT_RETRYABLE_ERRORS"
 
 #: (ladder, where the retry is decided, route name) -> (runner, outcomes, expected
 #: exception). The first two parts are what the closure test derives from the source;
@@ -295,17 +292,17 @@ ROUTES: dict[tuple[str, str, str], tuple[Callable[[_Transport], None], list, typ
         ],
         ClientError,
     ),
-    ("_invoke_with_retry", _CONVERSE_TIMEOUTS, "read timeout, rewrapped"): (
+    ("_invoke_with_retry", _TRANSPORT_ERRORS, "read timeout, rewrapped"): (
         _run_converse,
         [_rewrapped_timeout(ReadTimeoutError)] * (RETRIES + 1),
         ReadTimeoutError,
     ),
-    ("_invoke_with_retry", _CONVERSE_TIMEOUTS, "connect timeout, rewrapped"): (
+    ("_invoke_with_retry", _TRANSPORT_ERRORS, "connect timeout, rewrapped"): (
         _run_converse,
         [_rewrapped_timeout(ConnectTimeoutError)] * (RETRIES + 1),
         ConnectTimeoutError,
     ),
-    ("_invoke_with_retry", _CONVERSE_TIMEOUTS, "connection closed, request kwarg"): (
+    ("_invoke_with_retry", _TRANSPORT_ERRORS, "connection closed, request kwarg"): (
         _run_converse,
         [_connection_closed()] * (RETRIES + 1),
         ConnectionClosedError,
@@ -314,6 +311,20 @@ ROUTES: dict[tuple[str, str, str], tuple[Callable[[_Transport], None], list, typ
         _run_embedding,
         [_raise(lambda: _throttle("InvokeModel"))] * (RETRIES + 1),
         ClientError,
+    ),
+    ("_generate_embedding_with_retry", _TRANSPORT_ERRORS, "read timeout, rewrapped"): (
+        _run_embedding,
+        [_rewrapped_timeout(ReadTimeoutError)] * (RETRIES + 1),
+        ReadTimeoutError,
+    ),
+    (
+        "_generate_embedding_with_retry",
+        _TRANSPORT_ERRORS,
+        "connection closed, request kwarg",
+    ): (
+        _run_embedding,
+        [_connection_closed()] * (RETRIES + 1),
+        ConnectionClosedError,
     ),
     ("_invoke_lambda_hook_with_retry", "<try body>", "function error"): (
         _run_lambda_hook,

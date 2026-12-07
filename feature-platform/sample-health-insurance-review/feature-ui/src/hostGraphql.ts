@@ -17,11 +17,11 @@
  * getConfigVersion). The feature contributes the UI; the host owns the
  * discovery pipeline and the config it writes to.
  *
- * NOTE on auth: uploadDiscoveryDocument is restricted to the Admin/Author
- * Cognito groups (enforced server-side in the host's resolvers). A
- * Reviewer-role user will get an authorization error — the RulesDiscoveryView
- * surfaces that as a friendly "needs Admin or Author" message rather than a
- * raw GraphQL error.
+ * NOTE on auth: listDiscoveryJobs and uploadDiscoveryDocument are restricted
+ * to the Admin/Author Cognito groups (enforced server-side by the host), so the
+ * Rules Discovery tab is shown to those groups only (discoveryAccess.ts). If a
+ * call is refused anyway, the RulesDiscoveryView surfaces that as a friendly
+ * "needs Admin or Author" message rather than a raw GraphQL error.
  */
 
 // Minimal structural type for the bits of the host client we use.
@@ -85,8 +85,9 @@ const UPLOAD_DISCOVERY_DOCUMENT = /* GraphQL */ `
 // NOTE: select only fields that exist on DiscoveryJobListItem in the host
 // schema. There is NO `discoveryType` field on that type — rules jobs are
 // distinguished by `jobType == 'rules'` (the host's discovery_upload_resolver
-// sets jobType='rules' for discoveryType='rules'). Selecting a non-existent
-// field makes AppSync reject the whole query with a validation error.
+// sets jobType='rules' for discoveryType='rules'). The REST transport returns
+// the resolver's whole result regardless of the selection set, so the list
+// below documents what this view reads rather than restricting the response.
 const LIST_DISCOVERY_JOBS = /* GraphQL */ `
   query ListDiscoveryJobs {
     listDiscoveryJobs {
@@ -111,6 +112,7 @@ const GET_CONFIG_VERSION = /* GraphQL */ `
       success
       Custom
       Default
+      error { message }
     }
   }
 `;
@@ -233,10 +235,34 @@ export interface PolicyClass {
 }
 
 /**
+ * Parse one of getConfigVersion's `Custom` / `Default` values into an object.
+ * Over the host's REST dispatcher these arrive as JSON objects (the resolver
+ * returns dicts and nothing re-encodes them); a JSON string is accepted too,
+ * because that is the declared AWSJSON shape. Anything else throws, so a bad
+ * read is reported rather than shown as "no policy classes".
+ */
+function parseConfigValue(value: unknown, label: string): Record<string, unknown> {
+  if (value === undefined || value === null || value === '') return {};
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      throw new Error(`${label} is not valid JSON`);
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} is not a configuration object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
  * Read the config version the discovery job wrote into and pull out the
  * `policy_classes`. Each class carries `x-aws-idp-policy-type` plus a
- * `rule_properties` map (ruleName -> { description }). The configuration
- * resolver returns Custom/Default as JSON-encoded strings.
+ * `rule_properties` map (ruleName -> { description }). `Custom` holds the
+ * version's own overrides and `Default` the stack baseline, so the version's
+ * `policy_classes` win when it has them. A refusal (`success: false`) throws.
  */
 export async function getPolicyClasses(versionName: string): Promise<PolicyClass[]> {
   const result = await getClient().graphql({
@@ -244,16 +270,21 @@ export async function getPolicyClasses(versionName: string): Promise<PolicyClass
     variables: { versionName },
   });
   const data = unwrap<{
-    getConfigVersion?: { success: boolean; Custom?: string; Default?: string };
+    getConfigVersion?: {
+      success: boolean;
+      Custom?: unknown;
+      Default?: unknown;
+      error?: { message?: string };
+    };
   }>(result);
-  const raw = data.getConfigVersion?.Custom || data.getConfigVersion?.Default;
-  if (!raw) return [];
-  let config: Record<string, unknown>;
-  try {
-    config = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return [];
+  const r = data.getConfigVersion;
+  if (!r?.success) {
+    throw new Error(r?.error?.message || `Could not read ${versionName}`);
   }
+  const custom = parseConfigValue(r.Custom, `${versionName}: Custom`);
+  const config = Array.isArray(custom.policy_classes)
+    ? custom
+    : parseConfigValue(r.Default, `${versionName}: Default`);
   const policyClasses = config.policy_classes;
   if (!Array.isArray(policyClasses)) return [];
   return policyClasses.map((pc) => {

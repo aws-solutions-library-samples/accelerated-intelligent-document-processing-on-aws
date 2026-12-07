@@ -31,6 +31,8 @@ import { useCollection } from '@cloudscape-design/collection-hooks';
 import yaml from 'js-yaml';
 import { generateClient } from '../../api/client-shim';
 import { getTestRun, startTestRun, getTestSets } from '../../graphql/generated';
+import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import TestStudioHeader from './TestStudioHeader';
 import useAppContext from '../../contexts/app';
@@ -1057,6 +1059,9 @@ interface SelectedRange {
 const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): React.JSX.Element => {
   const { addTestRun } = useAppContext();
   const { versions } = useConfigurationVersions();
+  // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
+  const { groups } = useUserRole();
+  const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   const { formatFixed, formatPercent, formatUsDollars } = useFormatters();
   const [results, setResults] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1585,7 +1590,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           {Boolean(results.configVersion) && (
             <Box>
               <Box variant="awsui-key-label">Config Profile</Box>
-              <Box fontSize="heading-l">{formatConfigVersionLink(results.configVersion as string, versions)}</Box>
+              <Box fontSize="heading-l">
+                {formatConfigVersionLink(results.configVersion as string, versions, undefined, undefined, linkConfiguration)}
+              </Box>
             </Box>
           )}
         </ColumnLayout>

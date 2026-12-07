@@ -284,7 +284,7 @@ class StackOperation:
         ``./idp-terraform/<stack_name>``) — ``main.tf`` calling the published
         module as ``module "idp"`` with the aws and awscc providers in the
         client's region, and ``terraform.tfvars`` — then runs ``init``
-        (``-upgrade`` only when the module source changed since the last
+        (``-upgrade`` only when the module changed since the last
         deploy from this directory), ``plan -out``, checks the saved plan, and
         applies exactly that plan, streaming output to stderr. The check
         refuses a plan that deletes or replaces a resource CloudFormation
@@ -293,6 +293,13 @@ class StackOperation:
         ``allow_replace_stateful`` is set. State is local in that
         directory unless a backend is configured in another file there, or
         ``terraform_state`` is ``"s3"``. Always waits.
+
+        An upgrade from a module before 0.6.16 onto 0.6.16 or later plans once
+        more after the apply and logs a warning naming any inline IAM policy
+        that plan would create, with the remedy (deploy again). It never
+        applies that plan, and a failure of that plan is a warning, not an
+        error. An update whose previous module version cannot be read logs a
+        warning that the check did not run.
 
         A parameter not in ``parameters`` keeps the value the deployment has,
         as on a CloudFormation update: the label stack records every
@@ -387,17 +394,18 @@ class StackOperation:
         module_url, sha = tf.resolve_module_source(
             module_url, pointer_url, module_version
         )
-        manifest = tf.load_module_manifest(
+        module_zip = tf.load_module_zip(
             module_url,
             sha,
             checksum_source="the versions index" if module_version else "its pointer",
         )
+        manifest = tf.manifest_from_zip(module_zip)
+        # Finish or undo a module install an interrupted deploy left, so the
+        # installed module read next is the one main.tf was written for.
+        tf.recover_module_dir(directory)
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
-        try:
-            previous_manifest = tf.read_manifest_from_dir(directory)
-        except IDPConfigurationError:
-            previous_manifest = {}
+        previous_manifest = tf.read_installed_manifest(directory)
         previous_defaults = tf.read_module_defaults_from_dir(directory)
         # Before anything is written, so a refused bucket leaves the directory
         # as it was.
@@ -409,18 +417,37 @@ class StackOperation:
         # The label stack records every parameter's value in effect, so a
         # parameter not passed keeps it, as on a CloudFormation update, and a
         # second operator deploying from another directory reads the same values.
-        values = tf.write_root_config(
-            directory,
-            region=region,
-            module_url=module_url,
-            stack_name=name,
-            admin_email=admin_email,
-            parameters=parameters or {},
-            manifest=manifest,
-            assume_role_arn=assume_role_arn,
-            recorded=tf.label_parameter_values(stack),
-            tags=tags,
-        )
+        # Terraform reads the module from .idp-module instead of downloading it
+        # again, so init needs no access to the module's bucket. It is staged
+        # first, main.tf is written for it (the commit point recovery reads),
+        # and only then is it swapped in.
+        module_sha256 = tf.stage_module(directory, module_zip)
+        try:
+            values = tf.write_root_config(
+                directory,
+                region=region,
+                module_url=module_url,
+                stack_name=name,
+                admin_email=admin_email,
+                parameters=parameters or {},
+                manifest=manifest,
+                assume_role_arn=assume_role_arn,
+                recorded=tf.label_parameter_values(stack),
+                tags=tags,
+                module_source=tf.LOCAL_MODULE_SOURCE,
+                module_sha256=module_sha256,
+            )
+        except BaseException:
+            # A refused directory (a main.tf idp-cli did not write, a value it
+            # cannot accept) keeps no staged copy; one main.tf was already
+            # written for is rolled forward, as the next run would. A failure
+            # of that cleanup must not hide the refusal the user needs to read.
+            try:
+                tf.recover_module_dir(directory)
+            except OSError as cleanup:
+                logger.warning("Could not clean up %s: %s", directory, cleanup)
+            raise
+        tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
             operation = "UPDATE" if backend["state_exists"] else "CREATE"
@@ -428,8 +455,8 @@ class StackOperation:
             operation = (
                 "UPDATE" if (directory / tf.LOCAL_STATE_FILE).exists() else "CREATE"
             )
-        runner.init(upgrade=tf.needs_upgrade(directory, module_url))
-        tf.record_module_source(directory, module_url)
+        runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))
+        tf.record_module_sha256(directory, module_sha256)
         defaults = tf.read_module_defaults_from_dir(directory)
         for level, line in tf.parameter_report(
             values, manifest, defaults, previous_defaults
@@ -451,6 +478,12 @@ class StackOperation:
         finally:
             plan_path.unlink(missing_ok=True)
         tf.record_effective_parameters(directory, manifest, values, defaults)
+        if tf.crosses_role_policy_rename(previous_manifest, manifest):
+            tf.check_role_policies_converged(runner, directory)
+        elif operation == "UPDATE" and tf.role_policy_check_undecided(
+            previous_manifest, manifest
+        ):
+            tf.warn_role_policy_check_undecided(directory)
 
         outputs: Dict[str, str] = {}
         stack = self._describe_stack(deployer, name)
@@ -519,6 +552,10 @@ class StackOperation:
         role = tf.check_assume_role_arn(assume_role_arn)
         if role:
             tf.set_assume_role(directory / "main.tf", role, self._client._region)
+        # A module swap an interrupted deploy left half done is finished or
+        # undone first, so init finds a whole module.
+        tf.recover_module_dir(directory)
+        tf.check_local_module_present(directory)
         # Plain init: the module and providers are the ones the deployment was
         # applied with, recorded in the lock file; nothing should float here.
         runner.init()

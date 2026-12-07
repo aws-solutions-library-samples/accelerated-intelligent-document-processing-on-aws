@@ -591,6 +591,10 @@
     "defaultMessage": "No query",
     "description": "Shown in place of a previous question on the agents page when the question has no text."
   },
+  "agents.queryInput.optInAgentsHint": {
+    "defaultMessage": "Code Intelligence and External MCP agents stop answering in a query once Analytics or Error Analyzer has returned results. To use them, ask them in a separate query.",
+    "description": "Note under the list of agents on the agents page, shown while the selection holds the Analytics or Error Analyzer agent together with another agent. Code Intelligence and External MCP are kinds of agent; Analytics and Error Analyzer are agent names, left in English as in the chat."
+  },
   "agents.queryInput.placeholder": {
     "defaultMessage": "Enter your question here...",
     "description": "Placeholder of the question box on the agents page when the first selected agent has no sample question to show instead."
@@ -1647,6 +1651,178 @@
     "defaultMessage": "the model",
     "description": "Stands for the model in a prompt-cache note when the summary names no model id, as in \"the model's minimum cacheable prefix\"."
   },
+  "common.propertyFilter.addFilterActions": {
+    "defaultMessage": "Add filter actions",
+    "description": "Screen-reader label of the menu of ways to add a filter to the group being edited."
+  },
+  "common.propertyFilter.addNewFilter": {
+    "defaultMessage": "Add new filter",
+    "description": "Action in the filter editor that adds a filter to the group being edited."
+  },
+  "common.propertyFilter.addTokenToGroup": {
+    "defaultMessage": "Add filter {token} to group",
+    "description": "Action in the filter editor that moves another filter into the group being edited. {token} reads that filter."
+  },
+  "common.propertyFilter.allProperties": {
+    "defaultMessage": "All properties",
+    "description": "Shown in place of a column for a filter that searches every column (free text)."
+  },
+  "common.propertyFilter.and": {
+    "defaultMessage": "and",
+    "description": "Joins two filters of a table filter: a row must match both. Lower case, shown between filters."
+  },
+  "common.propertyFilter.apply": {
+    "defaultMessage": "Apply",
+    "description": "Button that saves the filter editor."
+  },
+  "common.propertyFilter.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the filter editor unchanged."
+  },
+  "common.propertyFilter.clear": {
+    "defaultMessage": "Clear",
+    "description": "Screen-reader label of the button that clears the text typed into a table filter."
+  },
+  "common.propertyFilter.clearFilters": {
+    "defaultMessage": "Clear filters",
+    "description": "Button that removes every filter of a table."
+  },
+  "common.propertyFilter.contains": {
+    "defaultMessage": "Contains",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.date": {
+    "defaultMessage": "Date",
+    "description": "Screen-reader label of the date field in the filter editor of a date column."
+  },
+  "common.propertyFilter.dismiss": {
+    "defaultMessage": "Dismiss",
+    "description": "Screen-reader label of the button that closes the filter suggestions of a table filter."
+  },
+  "common.propertyFilter.doesNotContain": {
+    "defaultMessage": "Does not contain",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.doesNotEqual": {
+    "defaultMessage": "Does not equal",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.doesNotStartWith": {
+    "defaultMessage": "Does not start with",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.editFilter": {
+    "defaultMessage": "Edit filter",
+    "description": "Heading of the pop-up that edits one filter of a table filter."
+  },
+  "common.propertyFilter.editGroup": {
+    "defaultMessage": "Edit filter group {tokens}",
+    "description": "Screen-reader label of the button that edits a group of filters. {tokens} lists them, joined by \"and\" or \"or\"."
+  },
+  "common.propertyFilter.equals": {
+    "defaultMessage": "Equals",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.formatToken": {
+    "defaultMessage": "{operator, select, equals {{property} equals {value}} not_equals {{property} does not equal {value}} greater_than {{property} is greater than {value}} greater_than_equal {{property} is greater than or equal to {value}} less_than {{property} is less than {value}} less_than_equal {{property} is less than or equal to {value}} contains {{property} contains {value}} not_contains {{property} does not contain {value}} starts_with {{property} starts with {value}} not_starts_with {{property} does not start with {value}} other {{property} {value}}}",
+    "description": "One filter read out for screen readers. {property} is the column (or \"All properties\"), {value} the value; {operator} picks the comparison and is never shown."
+  },
+  "common.propertyFilter.greaterThan": {
+    "defaultMessage": "Greater than",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.greaterThanOrEqual": {
+    "defaultMessage": "Greater than or equal",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.lessThan": {
+    "defaultMessage": "Less than",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.lessThanOrEqual": {
+    "defaultMessage": "Less than or equal",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.nextMonth": {
+    "defaultMessage": "Next month",
+    "description": "Screen-reader label of the calendar button that shows the next month, in the filter editor of a date column."
+  },
+  "common.propertyFilter.operation": {
+    "defaultMessage": "Boolean operator",
+    "description": "Screen-reader label of the and/or picker between two filters of a table filter."
+  },
+  "common.propertyFilter.operator": {
+    "defaultMessage": "Operator",
+    "description": "Label of the field that picks the comparison (equals, contains, …) of a filter, in the pop-up that edits it."
+  },
+  "common.propertyFilter.operators": {
+    "defaultMessage": "Operators",
+    "description": "Heading over the comparison operators (equals, contains, …) suggested in a table filter."
+  },
+  "common.propertyFilter.or": {
+    "defaultMessage": "or",
+    "description": "Joins two filters of a table filter: a row may match either. Lower case, shown between filters."
+  },
+  "common.propertyFilter.previousMonth": {
+    "defaultMessage": "Previous month",
+    "description": "Screen-reader label of the calendar button that shows the previous month, in the filter editor of a date column."
+  },
+  "common.propertyFilter.properties": {
+    "defaultMessage": "Properties",
+    "description": "Heading over the columns a table filter can filter on, in its suggestions."
+  },
+  "common.propertyFilter.property": {
+    "defaultMessage": "Property",
+    "description": "Label of the field that picks the column a filter applies to, in the pop-up that edits it."
+  },
+  "common.propertyFilter.removeFilter": {
+    "defaultMessage": "Remove filter",
+    "description": "Action in the filter editor that deletes the filter."
+  },
+  "common.propertyFilter.removeFilterFromGroup": {
+    "defaultMessage": "Remove filter from group",
+    "description": "Action in the filter editor that takes a filter out of a group of filters joined by and/or."
+  },
+  "common.propertyFilter.removeToken": {
+    "defaultMessage": "Remove filter, {token}",
+    "description": "Screen-reader label of the button that deletes one filter. {token} reads the filter, for example \"Status equals COMPLETE\"."
+  },
+  "common.propertyFilter.showFewer": {
+    "defaultMessage": "Show fewer",
+    "description": "Link that hides some filters again when a table filter has many."
+  },
+  "common.propertyFilter.showMore": {
+    "defaultMessage": "Show more",
+    "description": "Link that shows the filters hidden when a table filter has many."
+  },
+  "common.propertyFilter.startsWith": {
+    "defaultMessage": "Starts with",
+    "description": "Comparison operator of a table filter."
+  },
+  "common.propertyFilter.today": {
+    "defaultMessage": "Today",
+    "description": "Screen-reader label of today's date in the calendar of the filter editor of a date column."
+  },
+  "common.propertyFilter.tokenActions": {
+    "defaultMessage": "Filter actions, {token}",
+    "description": "Screen-reader label of the menu of actions on one filter in the editor. {token} reads the filter."
+  },
+  "common.propertyFilter.useText": {
+    "defaultMessage": "Use: \"{text}\"",
+    "description": "Suggestion that turns the typed text into a filter on every column. {text} is what was typed."
+  },
+  "common.propertyFilter.value": {
+    "defaultMessage": "Value",
+    "description": "Label of the field that holds the value a filter compares with, in the pop-up that edits it."
+  },
+  "common.propertyFilter.values": {
+    "defaultMessage": "Values",
+    "description": "Heading over the values suggested in a table filter."
+  },
+  "common.propertyFilter.valuesOf": {
+    "defaultMessage": "{property} values",
+    "description": "Heading over the values a table filter suggests for one column. {property} is the column name."
+  },
   "common.reasonListEditor.add": {
     "defaultMessage": "Add reason",
     "description": "Button under a list of review reasons in the queue settings that adds a reason."
@@ -2641,7 +2817,7 @@
   },
   "configuration.promptPreview.divergence.forcedTool": {
     "defaultMessage": "<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.",
-    "description": "Line of the warning in the Preview prompts dialog when Schema Enforcement is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten."
+    "description": "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten."
   },
   "configuration.promptPreview.divergence.header": {
     "defaultMessage": "The real prompt differs from this preview",
@@ -2731,6 +2907,10 @@
     "defaultMessage": "Covers the task prompt and the schema restated in the system prompt. Excludes the agent's built-in system prompt and the schema of its extraction tool, which the request carries as well, document text and page images, few-shot examples, and the model's reply.",
     "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, in Advanced extraction mode when the class schema is appended to the agent's system prompt. The tool schema is sent in addition to that restated copy."
   },
+  "configuration.promptPreview.stat.coversStructuredOutput": {
+    "defaultMessage": "Covers the system prompt and task prompt. Excludes the class schema, which structured outputs sends with the request as the reply's format, document text and page images, few-shot examples, and the model's reply.",
+    "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when Schema Enforcement: Structured Outputs applies: the request then carries the class schema as the format the reply must follow, and the preview does not count it. 'structured outputs' is the Amazon Bedrock feature of that name."
+  },
   "configuration.promptPreview.stat.coversTool": {
     "defaultMessage": "Covers the system prompt, task prompt and tool schema. Excludes document text and page images, few-shot examples, and the model's reply.",
     "description": "Small print at the end of the statistics row of the Preview prompts dialog, saying what the token total counts, when a tool definition is sent with the request."
@@ -2765,7 +2945,7 @@
   },
   "configuration.promptPreview.stat.toolSchema": {
     "defaultMessage": "Tool schema",
-    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement is on."
+    "description": "Badge in the statistics row of the Preview prompts dialog, before the estimated token count of the tool definition sent with the request when Schema Enforcement: Forced Tool is on."
   },
   "configuration.promptPreview.stat.total": {
     "defaultMessage": "Total (est.)",
@@ -2861,7 +3041,7 @@
   },
   "configuration.promptPreview.tab.toolSchema": {
     "defaultMessage": "{count, plural, one {Tool Schema (~# token)} other {Tool Schema (~# tokens)}}",
-    "description": "Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement is on, with its estimated token count."
+    "description": "Tab of the Preview prompts dialog showing the tool definition sent with the request when Schema Enforcement: Forced Tool is on, with its estimated token count."
   },
   "configuration.promptPreview.toolSchemaNote": {
     "defaultMessage": "Sent as a Converse <code>toolConfig</code> alongside the prompts above, with <code>{toolChoice}</code> so the model must call it. Its tokens are billed as input like any other part of the request, which is why they are in the total above — counted from the compact form actually serialized onto the request, not from the indentation added here for readability. Property names are shown <strong>as you authored them</strong>: names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored in the stored result{count, plural, =0 { — none on this class} one { — # name on this class ({names})} other { — # names on this class ({names})}}. The <code>x-aws-idp-*</code> extensions and the schema-document keywords (<code>$id</code>, <code>$schema</code>) are stripped, as they are on the wire.",
@@ -15163,6 +15343,114 @@
     "defaultMessage": "{sections, plural, one {# older section not scored} other {# older sections not scored}}",
     "description": "Appended to the empty-predictions value when some sections were evaluated before this measure existed."
   },
+  "testStudio.resultsList.ceilingReached": {
+    "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
+    "description": "Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000."
+  },
+  "testStudio.resultsList.column.completedAt": {
+    "defaultMessage": "Completed At",
+    "description": "Column header of the Test Studio list of test runs (when the run finished), and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.configVersion": {
+    "defaultMessage": "Config Profile",
+    "description": "Column header of the Test Studio list of test runs (the configuration profile the run used), and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.context": {
+    "defaultMessage": "Context",
+    "description": "Column header of the Test Studio list of test runs (the free-text note given when the run was started), and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.createdAt": {
+    "defaultMessage": "Created At",
+    "description": "Column header of the Test Studio list of test runs (when the run started), and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.filesCount": {
+    "defaultMessage": "Files Count",
+    "description": "Column header of the Test Studio list of test runs (how many documents the run processed), and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.status": {
+    "defaultMessage": "Status",
+    "description": "Column header of the Test Studio list of test runs, and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.testRunId": {
+    "defaultMessage": "Test Run ID",
+    "description": "Column header of the Test Studio list of test runs, and the name of that field in its filter."
+  },
+  "testStudio.resultsList.column.testSetName": {
+    "defaultMessage": "Test Set Name",
+    "description": "Column header of the Test Studio list of test runs, and the name of that field in its filter."
+  },
+  "testStudio.resultsList.counter": {
+    "defaultMessage": "({count, number})",
+    "description": "Count beside the heading of the Test Studio list of test runs: how many runs the list loaded."
+  },
+  "testStudio.resultsList.deleteSelected": {
+    "defaultMessage": "Delete selected test runs",
+    "description": "Screen-reader label of the icon button that deletes the selected test runs, after a confirmation."
+  },
+  "testStudio.resultsList.download": {
+    "defaultMessage": "Download test runs as CSV",
+    "description": "Screen-reader label of the icon button that downloads the test runs the Test Studio list shows, filtered as shown, as a CSV file."
+  },
+  "testStudio.resultsList.emptyBody": {
+    "defaultMessage": "No test runs available for the selected time period.",
+    "description": "Text of the Test Studio list of test runs when the selected date range holds none."
+  },
+  "testStudio.resultsList.emptyTitle": {
+    "defaultMessage": "No test runs found",
+    "description": "Heading of the Test Studio list of test runs when the selected date range holds none."
+  },
+  "testStudio.resultsList.filterAriaLabel": {
+    "defaultMessage": "Filter test runs",
+    "description": "Screen-reader label of the filter above the Test Studio list of test runs."
+  },
+  "testStudio.resultsList.filterConstraint": {
+    "defaultMessage": "In text, * matches any characters and ? matches one, for example Test Run ID = invoices-2026*.",
+    "description": "Hint under the filter of the Test Studio list of test runs. The * and ? are typed by the user and stay as they are; \"Test Run ID\" is the column name and \"invoices-2026*\" an example value."
+  },
+  "testStudio.resultsList.filterPlaceholder": {
+    "defaultMessage": "Find test runs",
+    "description": "Placeholder of the filter above the Test Studio list of test runs."
+  },
+  "testStudio.resultsList.listIncomplete": {
+    "defaultMessage": "Some runs in this range could not be read, so this list leaves them out. Refresh the list, or narrow the range.",
+    "description": "Warning above the Test Studio list of test runs when the server ran out of time, or failed to read part of the range, and returned only some of the runs in the selected date range."
+  },
+  "testStudio.resultsList.matchCount": {
+    "defaultMessage": "{shown, number} of {total, plural, one {# run} other {# runs}}",
+    "description": "Beside the filter of the Test Studio list of test runs, while it filters. {shown} is how many runs match, {total} how many the list loaded."
+  },
+  "testStudio.resultsList.refresh": {
+    "defaultMessage": "Refresh test runs",
+    "description": "Screen-reader label of the icon button that reloads the Test Studio list of test runs."
+  },
+  "testStudio.resultsList.title": {
+    "defaultMessage": "Test Results",
+    "description": "Heading of the Test Studio list of test runs."
+  },
+  "testStudio.selectedRuns.count": {
+    "defaultMessage": "{count, plural, one {# selected} other {# selected}}",
+    "description": "Start of the strip of selected test runs, under the Test Studio run list filter. {count} is how many runs are selected."
+  },
+  "testStudio.selectedRuns.deselect": {
+    "defaultMessage": "Deselect {runId}",
+    "description": "Screen-reader label of the button on a selected run’s token that deselects it. {runId} is the test run ID."
+  },
+  "testStudio.selectedRuns.notInRange": {
+    "defaultMessage": "Not in the current date range",
+    "description": "Under the token of a selected test run that the loaded date range does not hold. The run stays selected."
+  },
+  "testStudio.selectedRuns.outsideRange": {
+    "defaultMessage": "{count, plural, one {# selected run is outside the current date range} other {# selected runs are outside the current date range}}",
+    "description": "Hint in the strip of selected test runs: runs selected while another date range was loaded stay selected. {count} is how many are outside the loaded range."
+  },
+  "testStudio.selectedRuns.region": {
+    "defaultMessage": "Selected test runs",
+    "description": "Screen-reader name of the strip under the Test Studio run list filter that lists the selected runs."
+  },
+  "testStudio.selectedRuns.showOnlySelected": {
+    "defaultMessage": "Show only selected",
+    "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
+  },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",
     "description": "Error shown on the Test Sets page when none of the selected test sets was deleted. {reason} is the server’s message."
@@ -15174,6 +15462,34 @@
   "testStudio.testSets.delete.partlyDeleted": {
     "defaultMessage": "Deleted {deleted} of {total, plural, one {# test set} other {# test sets}}. {reason}",
     "description": "Error shown on the Test Sets page when a delete of several test sets removed some and not others. {reason} is the server’s message naming each test set that was refused (busy) or failed, and why."
+  },
+  "testStudio.testSets.generation.completed": {
+    "defaultMessage": "Synthetic data generation complete: \"{name}\".",
+    "description": "Success message on the Test Sets page when a synthetic-document generation job finishes. {name} is the test set name or generation label the job runs under."
+  },
+  "testStudio.testSets.generation.failed": {
+    "defaultMessage": "Synthetic data generation failed for \"{name}\": {reason}",
+    "description": "Error shown on the Test Sets page when a synthetic-document generation job fails. {name} is the test set name or generation label the job runs under; {reason} is the generator’s error message, untranslated, or the unknown-error text when it gave none."
+  },
+  "testStudio.testSets.generation.generating": {
+    "defaultMessage": "Generating…",
+    "description": "Status of a test set row on the Test Sets page while synthetic documents are being generated for it and the generator has not yet reported its progress."
+  },
+  "testStudio.testSets.generation.started": {
+    "defaultMessage": "Synthetic data generation started for \"{label}\". The test set is listed with its progress until generation completes.",
+    "description": "Success message on the Test Sets page after a synthetic-document generation job is submitted. {label} is the test set name or generation label the user chose. The set is listed straight away with a Generating status."
+  },
+  "testStudio.testSets.generation.starting": {
+    "defaultMessage": "Starting generation",
+    "description": "Status of a test set row on the Test Sets page in the moment after a synthetic-document generation job is submitted, before the generator reports its progress."
+  },
+  "testStudio.testSets.generation.unknownError": {
+    "defaultMessage": "unknown error",
+    "description": "The reason given, in lower case after a colon, in the Test Sets page’s generation-failed message when the generator reported no error message."
+  },
+  "testStudio.testSets.generation.unnamedJob": {
+    "defaultMessage": "Synthetic documents",
+    "description": "Name a test set row on the Test Sets page is listed under while a synthetic-document generation job started elsewhere (for example from Quick Start) runs without a test set name or configuration version."
   },
   "topNavigation.feedback.ariaLabel": {
     "defaultMessage": "Feedback and issue reporting",
