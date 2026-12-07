@@ -1906,9 +1906,10 @@ def _evaluate_rule_set_case(
     step requires its outputs, so a missing input gives ``info_not_found``.
 
     The case has no policy lookup, so ``facts.Parameters`` is filled from the revision
-    under test (``steps.rule_set_parameters``, reading the case's ``policy`` for a lookup
-    with no default). A parameter the facts give wins, so a case can test a value of its
-    own. What was filled is recorded in ``actual.parametersFilled``."""
+    under test (``steps.rule_set_parameters``; a lookup reads the case's ``policy`` first
+    and falls back to its default, as at runtime). A parameter the facts give wins, so a
+    case can test a value of its own. What was filled is recorded in
+    ``actual.parametersFilled``."""
     from .calibration import (
         DEFAULT_AMOUNT_DECISION,
         DEFAULT_VERDICT_DECISION,

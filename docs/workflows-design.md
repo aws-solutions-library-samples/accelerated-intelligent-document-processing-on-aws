@@ -1033,8 +1033,8 @@ as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`
 case of a rule set set** carries `facts` (the model's input data by name, amounts as
 decimal text), optionally `model` (needed when the rule set has more than one),
 `outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
-default) and `policy` (an object, such as `{declarations}`, for lookup parameters with no
-default), and `expected`. `expected` is `{verdict, amount?, missing?, ruleHits?}`;
+default) and `policy` (an object, such as `{declarations}`, that lookup parameters
+read), and `expected`. `expected` is `{verdict, amount?, missing?, ruleHits?}`;
 `rules` (rule ids, or `<decision>/<rule>`) is accepted beside `ruleHits`.
 
 #### A workflow run
@@ -1129,8 +1129,9 @@ KIE engine on each case's `facts`, in the request, with the verdict decision req
 a decision step requires its outputs: a missing input gives `info_not_found` and names
 the input, and any other null or error gives `refer`. There is no policy lookup, so the
 run fills `facts.Parameters` from the revision under test: `document` and `owner`
-values, and each lookup's default. A lookup with no default reads its field from the
-case's `policy` when the case has one, and is left out otherwise. A parameter the case's
+values, and for each lookup, its field from the case's `policy` when the case has one,
+else its default, as a real case reads the policy record. A lookup with neither is left
+out. A parameter the case's
 `facts.Parameters` gives wins, so a case can test a value of its own. Each result's
 `actual.parametersFilled` records what was filled, in the `lookup_result` event's shape
 (see [Parameters](#parameters)). The run is complete when

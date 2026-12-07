@@ -319,11 +319,12 @@ def rule_set_parameters(
     which has no policy lookup: ``{name: {value, source, field?, usedDefault?}}``, as
     ``resolved_parameters`` writes them.
 
-    ``document`` and ``owner`` terms take their value, and a ``lookup`` term (or a term in
-    ``declarationsOverride``) its default. A lookup with no default reads its field
-    from ``policy``, the case's own policy when it carries one, and is left out when
-    that has none; so is a ``computed`` term. A value of the wrong type in ``policy``
-    refuses, naming the parameter and the field, never the value."""
+    ``document`` and ``owner`` terms take their value. A ``lookup`` term (or a term in
+    ``declarationsOverride``) reads its field from ``policy``, the case's own policy
+    when it carries one, as a real case reads the policy record, and falls back to its
+    default; with neither it is left out, and so is a ``computed`` term. A value of the
+    wrong type in ``policy`` refuses, naming the parameter and the field, never the
+    value."""
     out: dict[str, dict[str, Any]] = {}
     for name, term in rule_set.terms.items():
         if term.source == "computed":
@@ -337,12 +338,8 @@ def rule_set_parameters(
                 else (term.lookup.field if term.lookup is not None else "")
             )
             entry = {"source": "lookup", "field": field_path}
-            if value is not None:
-                entry["usedDefault"] = True
-            else:
-                found = _at_path(policy, field_path) if policy and field_path else None
-                if found is None:
-                    continue
+            found = _at_path(policy, field_path) if policy and field_path else None
+            if found is not None:
                 found = plain(found)
                 if term_value_error(term.type, found) is not None:
                     raise StepRefusal(
@@ -350,6 +347,10 @@ def rule_set_parameters(
                         f"{field_path} is not {_a_value(term.type)}"
                     )
                 value = found
+            elif value is not None:
+                entry["usedDefault"] = True
+            else:
+                continue
         elif value is None:
             continue
         if term.type in _DECIMAL_TERMS:

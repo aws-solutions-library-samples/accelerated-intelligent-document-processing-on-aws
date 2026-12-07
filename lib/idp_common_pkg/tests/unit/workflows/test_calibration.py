@@ -1013,7 +1013,9 @@ def test_a_rule_set_run_fills_the_parameters_the_facts_do_not_give(world):
                 "name": "own values",
                 **_case_of(
                     {"Parameters": {"reimbursement_rate": "80", "extra": "1"}},
-                    policy={"declarations": {"filing_days": 30}},
+                    policy={
+                        "declarations": {"filing_days": 30, "deductible_annual": "250"}
+                    },
                 ),
             },
         ],
@@ -1029,10 +1031,10 @@ def test_a_rule_set_run_fills_the_parameters_the_facts_do_not_give(world):
         "reimbursement_rate": Decimal("90"),
         "large_claim_review_over": Decimal("5000.00"),
     }
-    # A parameter the facts give wins, key by key; the case's policy answers the
-    # lookup with no default.
+    # A parameter the facts give wins, key by key. A lookup reads the case's policy
+    # first, as at runtime: over the deductible's default, and for the lookup with none.
     assert own["context"]["Parameters"] == {
-        "deductible_annual": Decimal("100.00"),
+        "deductible_annual": Decimal("250"),
         "annual_limit": Decimal("15000.00"),
         "reimbursement_rate": Decimal("80"),
         "large_claim_review_over": Decimal("5000.00"),
@@ -1053,6 +1055,11 @@ def test_a_rule_set_run_fills_the_parameters_the_facts_do_not_give(world):
     }
     filled = by_name["own values"]["actual"]["parametersFilled"]
     assert "reimbursement_rate" not in filled
+    assert filled["deductible_annual"] == {
+        "value": "250",
+        "source": "lookup",
+        "field": "declarations.deductible_annual",
+    }
     assert filled["filing_window_days"] == {
         "value": 30,
         "source": "lookup",

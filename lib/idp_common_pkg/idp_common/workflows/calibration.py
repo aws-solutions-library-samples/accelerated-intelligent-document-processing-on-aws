@@ -284,12 +284,12 @@ def validate_case(kind: str, case: Any) -> dict[str, Any]:
                 "{verdict?, amount?}"
             )
         out["outputs"] = outputs
-        # Read only for a lookup parameter with no default (api._evaluate_rule_set_case),
-        # so any object will do: a policy record, or just {declarations}.
+        # Read only by lookup parameters (api._evaluate_rule_set_case), so any object
+        # will do: a policy record, or just {declarations}.
         if "policy" in case and not isinstance(case["policy"], Mapping):
             raise CalibrationError(
                 "policy must be an object: the policy record (or its declarations) "
-                "a lookup parameter with no default reads"
+                "lookup parameters read"
             )
     text = json.dumps(out, separators=(",", ":"), default=str)
     if len(text) > MAX_CASE_CHARS:
