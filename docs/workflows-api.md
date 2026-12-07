@@ -173,7 +173,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 * A **definition** is an `idp-workflow/1` document. Its JSON Schema is
   `lib/idp_common_pkg/idp_common/workflows/schemas/idp-workflow-1.schema.json`.
 * A **rule set** is an `idp-ruleset/1` document. Its schema is `idp-ruleset-1.schema.json`
-  beside the first.
+  beside the first. Its `terms` are its parameters (see
+  [Parameters](workflows-design.md#parameters)).
 * A **revision** is `{"workflowId" | "ruleSetId", "revision": <n>, "status":
   "draft" | "approved" | "retired", "source": "manual" | "designer" | "import", "author",
   "approver", "approvedAt", "parentRevision", "stateMachineArn", "approvedBindings",
@@ -305,6 +306,13 @@ first event, `case_started`, whatever started it (`startCase` or a trigger). Tha
 `actor` says which: a person or service for `startCase`, and
 `{"kind": "system", "id": "trigger:<workflowId>/<triggerId>"}` for a trigger.
 
+A policy `lookup` step records `lookup_result` (`{service, found, ruleSet,
+parameters}`). `parameters` holds each parameter that applied, as `{<name>: {value,
+source, field?, usedDefault?}}`: `field` is the policy record field a lookup read, and
+`usedDefault` is `true` when the record had none (see
+[Parameters](workflows-design.md#parameters)). Computed parameters are not in it; the
+`decision_evaluated` event records what each decision read and worked out.
+
 An `action` step records `action_sent` (`{target, kind, messageId, idempotencyKey,
 captured, payloadSha256, payloadBytes}`, and `payload` when it is at most 64 KB; a test
 case's message is `captured` and has no `messageId`). An `agent` step records
@@ -368,8 +376,8 @@ Response:
 
 Each value is the running total of an amount **used** in that policy year, as a decimal
 string; a total never written is `"0"`. What remains is not stored. It is the plan amount
-(a term of the rule set, which the policy's declarations may override) minus the used
-total, and the case runtime computes it when a step needs it.
+(a parameter of the rule set, as the policy lookup resolves it) minus the used total,
+and the case runtime computes it when a step needs it.
 
 ### `getCaseState`
 
@@ -451,8 +459,9 @@ nothing.
                        "Reimbursement rate": "90", "Limit remaining": "15000.00"}}}
 ```
 
-Context values that are decimal strings are converted to FEEL numbers when the input is
-typed `number`.
+Every decimal string in the context (`"640.00"`, at any depth) becomes a FEEL number,
+whatever the input's type, so text that looks like a number (a ZIP code) arrives as a
+number. A decision step's `inputs` are converted the same way.
 
 Response:
 
@@ -513,8 +522,9 @@ so `issues[i].message == problems[i]` always holds. An issue has these members:
   than its alias (`on_error` for `onError`; both are accepted), the pointer uses the
   spelling the document used.
 * For a member that is required and absent (`schema.required`, a missing step `type`
-  under `schema.discriminator`, and `requires.missing_term`), the pointer names where the
-  member belongs: its parent resolves and its last token does not. `""` is the whole
+  under `schema.discriminator`, `requires.missing_term`, and a `term.missing_*` code
+  whose member is absent), the pointer names where the member belongs: its parent
+  resolves and its last token does not. `""` is the whole
   document. It is the pointer of a document that is not a JSON object, and of
   `requires.missing_decision`, because no single model is where a missing decision
   belongs.
@@ -570,7 +580,20 @@ Where a problem involves more than one place, the pointer names one of them:
 | `agent.unknown_placeholder` | A prompt places a path the step does not read |
 | `agent.output_not_object` | An agent step's output schema is not an object schema |
 | `agent.output_property_name` | An output property name Bedrock tool use refuses |
+| `term.name` | A term name that is not a lowercase word (letters, digits and `_`, starting with a letter, at most 64 characters); the pointer names the term |
+| `term.missing_value` | A `document` or `owner` term with no `value` |
+| `term.missing_cite` | A `document` term with no `cite`, or a `cite` whose `section` is empty |
+| `term.missing_note` | An `owner` term with no `note` |
+| `term.missing_lookup` | A `lookup` term with no `lookup` |
+| `term.lookup_service` | A `lookup` term whose `service` is not `policy` |
+| `term.lookup_field` | A `lookup` term whose `field` is not a dotted path |
+| `term.computed_value` | A `computed` term with a `value` |
+| `term.missing_expression` | A `computed` term with no `expression` |
+| `term.missing_decision` | A `computed` term that no model has a decision of the same name for; the pointer names the term |
+| `term.unused_member` | A `lookup` on a term that is not a lookup, or an `expression` on one that is not computed |
+| `term.override_source` | `declarationsOverride` names a computed term, or a lookup of a field other than `declarations.<name>` |
 | `accumulator.term_not_money` | An accumulator's term is not a money term |
+| `accumulator.term_computed` | An accumulator's term is computed, so it has no plan amount at the policy lookup |
 | `requires.missing_term` | A term the workflow template requires is absent |
 | `requires.term_type` | A term the workflow template requires has another type |
 | `requires.missing_decision` | A decision the workflow template requires is in no model |

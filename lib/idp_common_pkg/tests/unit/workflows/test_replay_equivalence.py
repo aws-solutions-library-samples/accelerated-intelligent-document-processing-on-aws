@@ -39,6 +39,7 @@ from .workflow_fixtures import (
     StubStepFunctions,
     claim_definition,
     make_table,
+    parameters_rule_set,
     policy,
     rule_set,
 )
@@ -207,6 +208,64 @@ def test_the_fold_equals_the_execution_context_at_every_step(world):
     assert totals["values"] == {"deductible": "100", "limit": "486"}
     applied = next(e for e in state["events"] if e["type"] == "accumulator_applied")
     assert applied["output"]["deltas"]["wellness"] == "0"
+
+
+def test_a_decision_reads_the_parameters_the_policy_lookup_resolved(world):
+    """``'Parameters': $context.policy.terms`` reaches the engine as FEEL numbers, the
+    looked-up deductible is both the parameter and the accumulator's plan, and the
+    lookup_result event records what applied. The fold equals the context throughout."""
+    api, sfn, runner, engine = world
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": parameters_rule_set()})
+    approved = api.call(
+        ADMIN, "approveRevision", {"ruleSetId": "hpm-params", "revision": 1}
+    )
+    assert approved["status"] == "approved"
+    record = policy(ruleSet={"id": "hpm-params", "revision": 1})
+    definition = claim_definition()
+    definition["steps"][3]["inputs"] = (
+        "{% {'Billed amount': $input.billed, 'Deductible remaining': "
+        "$context.totals.deductible.remaining, 'Reimbursement rate': "
+        "$context.policy.terms.reimbursement_rate, 'Limit remaining': "
+        "$context.totals.limit.remaining, 'Parameters': $context.policy.terms} %}"
+    )
+    api.policies.put_policy(record, by={"kind": "user", "id": "x"})
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": definition})
+    api.call(ADMIN, "approveRevision", {"workflowId": "claim", "revision": 1})
+    started, output, _, checks = _run(api, sfn, runner)
+    assert checks[0] == "lookup:policy" and checks[-1] == "verdict:approve"
+    assert output["output"]["amount"] == {"value": "486", "currency": "USD"}
+
+    parameters = {
+        "deductible_annual": Decimal("250.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("90"),
+        "large_claim_review_over": Decimal("5000.00"),
+        "filing_window_days": 90,
+    }
+    payable_request = engine.requests[-1]
+    assert payable_request["context"]["Parameters"] == parameters
+    assert payable_request["context"]["Deductible remaining"] == Decimal("250")
+
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    events = state["events"]
+    lookup = next(e for e in events if e["type"] == "lookup_result")
+    assert lookup["output"]["parameters"]["deductible_annual"] == {
+        "value": "250.00",
+        "source": "lookup",
+        "field": "declarations.deductible_annual",
+    }
+    assert lookup["output"]["parameters"]["large_claim_review_over"]["source"] == (
+        "owner"
+    )
+    assert "days_since_treatment" not in lookup["output"]["parameters"]
+    assess = next(
+        e
+        for e in events
+        if e["type"] == "decision_evaluated" and e["stepId"] == "assess"
+    )
+    assert assess["inputsUsed"]["Parameters"] == parameters
+    assert state["context"]["policy"]["terms"]["deductible_annual"] == "250.00"
+    assert state["context"]["accumulators"]["deductible"]["plan"] == "250.00"
 
 
 def test_a_missing_value_in_a_branch_ends_the_case_in_info_not_found(world):

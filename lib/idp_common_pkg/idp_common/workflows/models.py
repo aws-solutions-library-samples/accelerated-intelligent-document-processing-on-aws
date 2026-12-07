@@ -568,38 +568,84 @@ class WorkflowDefinition(_Strict):
     steps: list[Step] = Field(min_length=1)
 
 
-class Term(_Strict):
-    """A typed policy value with the citation it came from."""
+TermType = Literal[
+    "money", "percent", "number", "integer", "string", "boolean", "date", "list"
+]
+#: Where a term's value comes from. A term that names none is ``document``.
+TermSource = Literal["document", "owner", "lookup", "computed"]
+#: A term name: a lowercase word, as a DMN model reads it (``Parameters.<name>``).
+TERM_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+#: A ``lookup`` term's field: a dotted path through the record's objects.
+LOOKUP_FIELD = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
+#: The record services a ``lookup`` term can read.
+LOOKUP_SERVICES = ("policy",)
 
-    type: Literal[
-        "money", "percent", "number", "integer", "string", "boolean", "date", "list"
-    ]
-    value: Any
-    cite: Citation
+
+def term_value_error(type_: str, value: Any) -> Optional[str]:
+    """Why ``value`` is not a value of a ``type_`` term, or None when it is. The message
+    quotes the value, so it is for a rule set's author, never for a case's record."""
+    if type_ in ("money", "percent", "number"):
+        if isinstance(value, bool) or isinstance(value, float):
+            return (
+                f"a {type_} term is a decimal string or an integer, not {value!r}; "
+                "a float cannot hold an amount exactly"
+            )
+        try:
+            Decimal(str(value))
+        except InvalidOperation:
+            return f"{value!r} is not a decimal"
+    elif type_ == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+        return f"an integer term needs an integer, not {value!r}"
+    elif type_ == "boolean" and not isinstance(value, bool):
+        return f"a boolean term needs true or false, not {value!r}"
+    elif type_ in ("string", "date") and not isinstance(value, str):
+        return f"a {type_} term needs text, not {value!r}"
+    elif type_ == "list" and not isinstance(value, list):
+        return f"a list term needs a list, not {value!r}"
+    return None
+
+
+class TermLookup(_Strict):
+    """Where a ``lookup`` term's value is read when a case runs."""
+
+    service: str = Field(description="The record service: policy.")
+    field: str = Field(
+        description="A dotted path into the record, such as declarations.deductible_annual."
+    )
+
+
+class Term(_Strict):
+    """A parameter: a named, typed value the rules read, and where it comes from.
+
+    ``document`` (the default) holds a value from a source document and its ``cite``;
+    ``owner`` holds a value the rule set's owner set, with a ``note`` saying why;
+    ``lookup`` is read from a record when a case runs, with ``value`` as the default;
+    ``computed`` has no value, and a DMN decision of the term's name works it out.
+    Which members each source needs is checked by ``rule_set_issues``."""
+
+    type: TermType
+    value: Any = None
+    cite: Optional[Citation] = None
+    label: str = Field(default="", description="The name people see.")
+    source: TermSource = "document"
+    note: str = Field(default="", description="Why an owner set this value.")
+    set_by: str = Field(
+        default="", alias="setBy", description="Who set an owner-set value."
+    )
+    set_at: str = Field(
+        default="", alias="setAt", description="When, as ISO 8601 date and time."
+    )
+    lookup: Optional[TermLookup] = None
+    expression: str = Field(
+        default="", description="A computed term's FEEL expression, shown to people."
+    )
 
     @model_validator(mode="after")
     def _typed(self) -> "Term":
-        value = self.value
-        if self.type in ("money", "percent", "number"):
-            if isinstance(value, bool) or isinstance(value, float):
-                raise ValueError(
-                    f"a {self.type} term is a decimal string or an integer, not {value!r}; "
-                    "a float cannot hold an amount exactly"
-                )
-            try:
-                Decimal(str(value))
-            except InvalidOperation as error:
-                raise ValueError(f"{value!r} is not a decimal") from error
-        elif self.type == "integer" and (
-            isinstance(value, bool) or not isinstance(value, int)
-        ):
-            raise ValueError(f"an integer term needs an integer, not {value!r}")
-        elif self.type == "boolean" and not isinstance(value, bool):
-            raise ValueError(f"a boolean term needs true or false, not {value!r}")
-        elif self.type in ("string", "date") and not isinstance(value, str):
-            raise ValueError(f"a {self.type} term needs text, not {value!r}")
-        elif self.type == "list" and not isinstance(value, list):
-            raise ValueError(f"a list term needs a list, not {value!r}")
+        if self.value is not None:
+            problem = term_value_error(self.type, self.value)
+            if problem:
+                raise ValueError(problem)
         return self
 
 
@@ -626,15 +672,20 @@ class RuleSet(_Strict):
     format: Literal["idp-ruleset/1"] = Field(alias="schema")
     id: str = Field(pattern=ID_PATTERN)
     policy_form: str = Field(min_length=1, alias="policyForm")
+    #: The parameters the rules read, by name. A decision step passes their values in
+    #: (``'Parameters': $context.policy.terms``); see ``Term``.
     terms: dict[str, Term] = Field(default_factory=dict)
     #: DMN models by name; a decision step names one as ``ruleset:<name>``.
     dmn: dict[str, str] = Field(default_factory=dict)
+    #: Terms the policy's declaration of the same name replaces: a ``lookup`` of
+    #: ``declarations.<name>`` with the term's value as the default.
     declarations_override: list[str] = Field(
         default_factory=list, alias="declarationsOverride"
     )
-    #: Running totals by accumulator name. The plan amount is the named money term (or
-    #: the policy's declaration of it, when the term is in ``declarationsOverride``); the
-    #: policy service stores the amount used; remaining is derived, never stored.
+    #: Running totals by accumulator name. The plan amount is the named money term's
+    #: resolved value (a lookup's value, or the policy's declaration of it when the term
+    #: is in ``declarationsOverride``); the policy service stores the amount used;
+    #: remaining is derived, never stored.
     accumulators: dict[
         Annotated[str, Field(pattern=ACCUMULATOR_NAME)], AccumulatorDeclaration
     ] = Field(default_factory=dict)
@@ -1450,6 +1501,106 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
     return [issue.message for issue in definition_issues(definition)]
 
 
+def _check_term(name: str, term: Term, decisions: set[str], found: _Found) -> None:
+    """What a term's source needs: see ``Term``. Each message names the term and the
+    member, never the term's value."""
+    at = ("terms", name)
+    if not TERM_NAME.match(name):
+        found.add(
+            pointer(*at),
+            "term.name",
+            f"term {name!r} is not a term name (a lowercase word of letters, digits "
+            "and _, at most 64 characters, starting with a letter)",
+        )
+    source = term.source
+    if source != "lookup" and term.lookup is not None:
+        found.add(
+            pointer(*at, "lookup"),
+            "term.unused_member",
+            f"term {name!r} has lookup, which only a lookup term reads; "
+            f"its source is {source}",
+        )
+    if source != "computed" and term.expression:
+        found.add(
+            pointer(*at, "expression"),
+            "term.unused_member",
+            f"term {name!r} has an expression, which only a computed term has; "
+            f"its source is {source}",
+        )
+    if source in ("document", "owner") and term.value is None:
+        found.add(
+            pointer(*at, "value"),
+            "term.missing_value",
+            f"term {name!r} has no value; a {source} term holds its value",
+        )
+    if source == "document":
+        if term.cite is None:
+            found.add(
+                pointer(*at, "cite"),
+                "term.missing_cite",
+                f"term {name!r} has no cite; a document term cites the section "
+                "its value comes from",
+            )
+        elif not term.cite.section.strip():
+            found.add(
+                pointer(*at, "cite", "section"),
+                "term.missing_cite",
+                f"term {name!r} cites no section; a document term cites the section "
+                "its value comes from",
+            )
+    elif source == "owner" and not term.note.strip():
+        found.add(
+            pointer(*at, "note"),
+            "term.missing_note",
+            f"term {name!r} has no note; an owner-set term says why it has its value",
+        )
+    elif source == "lookup":
+        if term.lookup is None:
+            found.add(
+                pointer(*at, "lookup"),
+                "term.missing_lookup",
+                f"term {name!r} has no lookup; a lookup term names the service and "
+                "field its value is read from",
+            )
+        else:
+            if term.lookup.service not in LOOKUP_SERVICES:
+                found.add(
+                    pointer(*at, "lookup", "service"),
+                    "term.lookup_service",
+                    f"term {name!r} looks up service {term.lookup.service!r}; a term "
+                    "can look up only " + ", ".join(LOOKUP_SERVICES),
+                )
+            if not LOOKUP_FIELD.match(term.lookup.field):
+                found.add(
+                    pointer(*at, "lookup", "field"),
+                    "term.lookup_field",
+                    f"term {name!r} looks up field {term.lookup.field!r}, which is "
+                    "not a dotted path (names of letters, digits, _ or -, joined by .)",
+                )
+    elif source == "computed":
+        if term.value is not None:
+            found.add(
+                pointer(*at, "value"),
+                "term.computed_value",
+                f"term {name!r} is computed and has a value; the DMN decision "
+                f"{name!r} works it out, so it has none",
+            )
+        if not term.expression.strip():
+            found.add(
+                pointer(*at, "expression"),
+                "term.missing_expression",
+                f"term {name!r} is computed and has no expression; it is shown to "
+                "people as how the value is worked out",
+            )
+        if name not in decisions:
+            found.add(
+                pointer(*at),
+                "term.missing_decision",
+                f"term {name!r} is computed, and no model in the rule set has a "
+                f"decision named {name!r} to work it out",
+            )
+
+
 def rule_set_issues(
     rule_set: RuleSet, requires: Optional[Requirements] = None
 ) -> list[Issue]:
@@ -1462,12 +1613,30 @@ def rule_set_issues(
     found = _Found()
     for finding in check_models(rule_set.dmn):
         found.add(pointer("dmn", finding.model), f"dmn.{finding.code}", finding.message)
+    decisions: set[str] = set()
+    for xml in rule_set.dmn.values():
+        decisions.update(decision_names(xml))
+    for name, term in rule_set.terms.items():
+        _check_term(name, term, decisions, found)
     for index, name in enumerate(rule_set.declarations_override):
-        if name not in rule_set.terms:
+        term = rule_set.terms.get(name)
+        if term is None:
             found.add(
                 pointer("declarationsOverride", index),
                 "ref.unknown_term",
                 f"declarationsOverride names {name!r}, which is not a term",
+            )
+        elif term.source == "computed" or (
+            term.source == "lookup"
+            and term.lookup is not None
+            and term.lookup.field != f"declarations.{name}"
+        ):
+            found.add(
+                pointer("declarationsOverride", index),
+                "term.override_source",
+                f"declarationsOverride names {name!r}, which is a {term.source} term; "
+                f"declarationsOverride reads declarations.{name}, so it can name only "
+                "a document, owner-set or lookup term that reads that field",
             )
     for name, declaration in rule_set.accumulators.items():
         term = rule_set.terms.get(declaration.term)
@@ -1483,6 +1652,14 @@ def rule_set_issues(
                 "accumulator.term_not_money",
                 f"accumulator {name!r} names term {declaration.term!r}, which is "
                 f"{term.type}; an accumulator's plan amount is a money term",
+            )
+        elif term.source == "computed":
+            found.add(
+                pointer("accumulators", name, "term"),
+                "accumulator.term_computed",
+                f"accumulator {name!r} names term {declaration.term!r}, which is "
+                "computed by the DMN; an accumulator's plan amount needs a value when "
+                "the policy is looked up",
             )
     if requires is not None:
         for name, type_ in requires.terms.items():
@@ -1500,11 +1677,8 @@ def rule_set_issues(
                     f"the template requires term {name!r} as {type_}; the rule set has {term.type}",
                 )
         # Reported alongside any term problem, so one refusal names everything missing.
-        available = set()
-        for xml in rule_set.dmn.values():
-            available.update(decision_names(xml))
         for name in requires.decisions:
-            if name not in available:
+            if name not in decisions:
                 found.add(
                     "",
                     "requires.missing_decision",

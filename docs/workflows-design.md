@@ -191,10 +191,11 @@ approving a rule set revision checks the revision against the `requires` of the 
 revision of each workflow whose calibration cases name the rule set. Either way the
 approval answers `Conflict` naming each pairing and each required term the rule set
 lacks, each term it has as another type (both types are named), and each required
-decision no model of the rule set defines. The message names terms, types and decisions,
-never a term's value. Saving a draft does not run this check. A pairing no calibration
-case records is not checked at approval: such a case refers at the decision step that
-needs the missing term or decision.
+decision no model of the rule set defines. A required term may have any source (see
+[Parameters](#parameters)); only its type is checked. The message names terms, types and
+decisions, never a term's value. Saving a draft does not run this check. A pairing no
+calibration case records is not checked at approval: such a case refers at the decision
+step that needs the missing term or decision.
 
 `retireRevision` marks an approved revision `retired`. If it was the live revision, the
 workflow or rule set has no live revision afterwards. `startCase` refuses a retired
@@ -299,7 +300,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | Step | State machine | What the step function does |
 |---|---|---|
 | `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
-| `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the terms, with the policy's declarations replacing the terms the rule set lists in `declarationsOverride`; records `lookup_result` and binds the case to the rule set |
+| `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |
 | `accumulate` | `Task` and a routing `Choice` | Applies the deltas, and records `accumulator_applied` |
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
@@ -312,9 +313,10 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `agent` | `Task` and a routing `Choice` | Sends the step's declared context values and prompt to the stack's agent model, validates the answer against the output schema (retrying once), and records `agent_output`. See [Agent steps](#agent-steps) |
 
 A policy lookup's output is the policy record itself, with `ruleSet` resolved to
-`{id, revision}` and a `terms` object (`{name: value}`) added, so a definition reads
-`$context.policy.policyNumber` and `$context.policy.terms.<name>` after exporting it as
-`policy`. An accumulator lookup takes `{policyNumber, on}` and returns
+`{id, revision}` and a `terms` object (`{name: value}`, every parameter but the computed
+ones) added, so a definition reads `$context.policy.policyNumber` and
+`$context.policy.terms.<name>` after exporting it as `policy`. An accumulator lookup takes
+`{policyNumber, on}` and returns
 `{periodStart, accumulators: {<name>: {plan, used, remaining}}}`; the conventional
 export is `{'accumulators': $output.accumulators}`, which keeps the runtime's write
 after an accumulate step in the same place.
@@ -332,15 +334,55 @@ raises an error that the `Parallel` state's `Catch` sends to the built-in verdic
 **The built-in verdicts.** `Refer` and `InfoNotFound` are verdict tasks with the verdict
 `refer` or `info_not_found`, the reason, and the missing items when there are any.
 
+### Parameters
+
+A rule set's `terms` are its **parameters**: named, typed values the rules read by name
+when a case runs, instead of numbers written into a DMN model. Each one says where its
+value comes from in `source`:
+
+| `source` | Value | The term also holds |
+|---|---|---|
+| `document` (the default) | In the rule set | `cite`, with a non-empty `section` |
+| `owner` | In the rule set | `note`, saying why; `setBy` and `setAt`; `cite` is optional, for the document value it replaced |
+| `lookup` | Read from the policy record when the case runs | `lookup: {service: "policy", field}`, where `field` is a dotted path such as `declarations.deductible_annual`; `value`, if given, is the default |
+| `computed` | Worked out by the DMN | `expression`, the FEEL shown to people, and no `value`. Some model of the rule set has a decision named after the parameter |
+
+Any parameter can have a `label`, the name people see. Parameter names are lowercase
+words: letters, digits and `_`, starting with a letter, at most 64 characters. A term in
+`declarationsOverride` is a lookup of `declarations.<name>` with its value as the
+default, so it cannot be computed, or a lookup of another field. A parameter that lacks
+what its source needs is a validation issue with a `term.` code (see
+[`validateDraft`](workflows-api.md#validatedraft)). A term that names no source is a
+`document` term, so rule sets written before sources existed validate and run as they
+did.
+
+**At the policy lookup** the step resolves the parameters. `document` and `owner` take
+their value, `lookup` reads its field from the policy record and falls back to its
+value, and `computed` is left to the DMN. A lookup that finds nothing and has no default
+refers the case, and the reason names the parameter by its label (or its name). So does
+a looked-up value of the wrong type.
+
+**Into the DMN.** The lookup's output carries the values at `terms`, so a decision step
+passes them all with `'Parameters': $context.policy.terms` in its `inputs`, and the
+model reads `Parameters.<name>`. Decimal text becomes a FEEL number, as for any input. A
+computed parameter is the decision named `<name>`.
+
+**What the case records.** The `lookup_result` event holds every resolved parameter in
+`parameters` (`{<name>: {value, source, field?, usedDefault?}}`): `field` is the one a
+lookup read (a term in `declarationsOverride` shows as a lookup of
+`declarations.<name>`), and `usedDefault` is `true` when the record had no value.
+`decision_evaluated` records the `Parameters` each decision read. Like every case value,
+parameters are never logged.
+
 ### Accumulators and amounts
 
 A rule set declares its running totals in `accumulators`, a map from an accumulator name
 (a lowercase word, such as `deductible` or `dental_illness`) to `{term: <term name>}`.
-Validation refuses an accumulator whose term is missing or is not a `money` term. The
-policy service stores only the amount **used**, per accumulator, per policy year. The
-plan amount is the term's value, or the policy's declaration of that term when the term
-is in `declarationsOverride`. **Remaining is derived** (plan minus used) every time it is
-read, and is never stored.
+Validation refuses an accumulator whose term is missing, is not a `money` term, or is
+computed. The policy service stores only the amount **used**, per accumulator, per
+policy year. The plan amount is the term's value as the policy lookup resolves it (see
+[Parameters](#parameters)), so a looked-up deductible is also the deductible's plan.
+**Remaining is derived** (plan minus used) every time it is read, and is never stored.
 
 An `accumulate` step's `deltas` are amounts of used, keyed by accumulator name. They are
 computed by a DMN decision, not in JSONata, and the step accepts decimal text and integer

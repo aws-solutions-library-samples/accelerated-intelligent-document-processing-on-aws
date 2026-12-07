@@ -27,7 +27,7 @@ from idp_common.workflows.models import (
 )
 
 from .conftest import model
-from .workflow_fixtures import claim_definition, rule_set
+from .workflow_fixtures import claim_definition, decision_model, rule_set
 
 pytestmark = pytest.mark.unit
 
@@ -152,6 +152,39 @@ def _s3(trigger_id: str, prefix: str, inputs: Any = None) -> dict:
 def _with_triggers(*triggers: dict) -> Callable[[dict], None]:
     def mutate(d: dict) -> None:
         d["triggers"] = list(triggers)
+
+    return mutate
+
+
+def _term(**fields: Any) -> dict:
+    return {"type": "money", "value": "1.00", "cite": {"section": "9"}, **fields}
+
+
+def _computed(name: str) -> Callable[[dict], None]:
+    """Make ``name`` a computed integer term (adding it when absent), with no decision."""
+
+    def mutate(d: dict) -> None:
+        d["terms"][name] = {
+            "type": d["terms"].get(name, {}).get("type", "integer"),
+            "source": "computed",
+            "expression": "Date received - Date of service",
+        }
+
+    return mutate
+
+
+def _with_decision(name: str) -> Callable[[dict], None]:
+    def mutate(d: dict) -> None:
+        d["dmn"]["computed"] = decision_model(name)
+
+    return mutate
+
+
+def _looked_up(name: str, service: str, field: str) -> Callable[[dict], None]:
+    def mutate(d: dict) -> None:
+        d["terms"][name].update(
+            source="lookup", lookup={"service": service, "field": field}
+        )
 
     return mutate
 
@@ -759,6 +792,149 @@ CASES = [
         "accumulator.term_not_money",
         "/accumulators/limit/term",
         "reimbursement_rate",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_both(_computed("annual_limit"), _with_decision("annual_limit"))),
+        "accumulator.term_computed",
+        "/accumulators/limit/term",
+        "annual_limit",
+        None,
+    ),
+    # --- rule set terms (parameters) -------------------------------------------------
+    (
+        "ruleSet",
+        _rs(lambda d: d["terms"].update({"Bad-Name": _term()})),
+        "term.name",
+        "/terms/Bad-Name",
+        _term(),
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _delete(d, "/terms/annual_limit/value")),
+        "term.missing_value",
+        "/terms/annual_limit/value",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _delete(d, "/terms/reimbursement_rate/cite")),
+        "term.missing_cite",
+        "/terms/reimbursement_rate/cite",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/annual_limit/cite/section", " ")),
+        "term.missing_cite",
+        "/terms/annual_limit/cite/section",
+        " ",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/reimbursement_rate/source", "owner")),
+        "term.missing_note",
+        "/terms/reimbursement_rate/note",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/annual_limit/source", "lookup")),
+        "term.missing_lookup",
+        "/terms/annual_limit/lookup",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_looked_up("annual_limit", "claims", "declarations.annual_limit")),
+        "term.lookup_service",
+        "/terms/annual_limit/lookup/service",
+        "claims",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_looked_up("annual_limit", "policy", "declarations..annual_limit")),
+        "term.lookup_field",
+        "/terms/annual_limit/lookup/field",
+        "declarations..annual_limit",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(
+            _both(
+                _computed("days_since_treatment"),
+                lambda d: _set(d, "/terms/days_since_treatment/value", 3),
+                _with_decision("days_since_treatment"),
+            )
+        ),
+        "term.computed_value",
+        "/terms/days_since_treatment/value",
+        3,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(
+            _both(
+                _computed("days_since_treatment"),
+                lambda d: _delete(d, "/terms/days_since_treatment/expression"),
+                _with_decision("days_since_treatment"),
+            )
+        ),
+        "term.missing_expression",
+        "/terms/days_since_treatment/expression",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_computed("days_since_treatment")),
+        "term.missing_decision",
+        "/terms/days_since_treatment",
+        {
+            "type": "integer",
+            "source": "computed",
+            "expression": "Date received - Date of service",
+        },
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/reimbursement_rate/expression", "90")),
+        "term.unused_member",
+        "/terms/reimbursement_rate/expression",
+        "90",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(
+            lambda d: _set(
+                d,
+                "/terms/annual_limit/lookup",
+                {"service": "policy", "field": "declarations.annual_limit"},
+            )
+        ),
+        "term.unused_member",
+        "/terms/annual_limit/lookup",
+        {"service": "policy", "field": "declarations.annual_limit"},
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_looked_up("deductible_annual", "policy", "declarations.deductible")),
+        "term.override_source",
+        "/declarationsOverride/0",
+        "deductible_annual",
         None,
     ),
     # --- DMN guard findings ---------------------------------------------------------

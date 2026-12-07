@@ -11,7 +11,7 @@ from moto import mock_aws
 from pydantic import ValidationError
 
 from idp_common.workflows.cases import CaseStore, fold
-from idp_common.workflows.definitions import DefinitionStore
+from idp_common.workflows.definitions import DefinitionNotFound, DefinitionStore
 from idp_common.workflows.models import RuleSet, parse_rule_set, validate_rule_set
 from idp_common.workflows.policies import AccumulatorConflict, PolicyStore
 from idp_common.workflows.steps import StepRunner, VerdictRefused
@@ -22,6 +22,7 @@ from .workflow_fixtures import (
     claim_definition,
     emitted,
     make_table,
+    parameters_rule_set,
     policy,
     recorded_metrics,
     rule_set,
@@ -177,6 +178,265 @@ def test_a_policy_whose_rule_set_is_not_approved_refers(world):
         {"policyNumber": "HPM-2"},
     )
     assert out["status"] == "refer" and "does not exist" in out["reason"]
+
+
+# --- parameters ------------------------------------------------------------------------
+
+
+def _approve_rule_set(runner, document):
+    draft = runner.definitions.put_draft("ruleSet", document, author=WHO)
+    assert draft["problems"] == []
+    runner.definitions.approve(
+        "ruleSet",
+        document["id"],
+        draft["revision"],
+        approver=WHO,
+        expected_updated_at=draft["updatedAt"],
+    )
+
+
+def _params_policy(runner, number="PRM-1", declarations=None):
+    """A policy on the parameters rule set (``hpm-params`` revision 1, approved here
+    unless a test approved its own), a case, and the case's policy lookup. Returns
+    (case id, the lookup's result); an ``ok`` lookup has bound the case."""
+    try:
+        runner.definitions.get("ruleSet", "hpm-params")
+    except DefinitionNotFound:
+        _approve_rule_set(runner, parameters_rule_set())
+    runner.policies.put_policy(
+        policy(
+            policyNumber=number,
+            declarations=(
+                {"deductible_annual": "250.00"}
+                if declarations is None
+                else declarations
+            ),
+            ruleSet={"id": "hpm-params", "revision": 1},
+        ),
+        by=WHO,
+    )
+    case_id = _case(runner, rule_set_bound=False)
+    out = _step(
+        runner, case_id, "lookup", {"service": "policy"}, {"policyNumber": number}
+    )
+    return case_id, out
+
+
+def _lookup_event(runner, case_id):
+    return next(
+        e["output"]
+        for e in runner.cases.events(case_id)
+        if e["type"] == "lookup_result" and e["output"]["service"] == "policy"
+    )
+
+
+def test_a_policy_lookup_resolves_each_kind_of_parameter_and_records_it(world):
+    runner, _ = world
+    case_id, out = _params_policy(runner)
+    assert out["status"] == "ok"
+    # Computed parameters are left to the DMN; every other one has its value.
+    assert out["output"]["terms"] == {
+        "deductible_annual": "250.00",  # looked up from the policy's declarations
+        "annual_limit": "15000.00",  # document
+        "reimbursement_rate": "90",  # document
+        "large_claim_review_over": "5000.00",  # owner
+        "filing_window_days": 90,  # looked up, the record has none: the default
+    }
+    assert _lookup_event(runner, case_id) == {
+        "service": "policy",
+        "found": True,
+        "ruleSet": {"id": "hpm-params", "revision": 1},
+        "parameters": {
+            "deductible_annual": {
+                "value": "250.00",
+                "source": "lookup",
+                "field": "declarations.deductible_annual",
+            },
+            "annual_limit": {"value": "15000.00", "source": "document"},
+            "reimbursement_rate": {"value": "90", "source": "document"},
+            "large_claim_review_over": {"value": "5000.00", "source": "owner"},
+            "filing_window_days": {
+                "value": 90,
+                "source": "lookup",
+                "field": "declarations.filing_days",
+                "usedDefault": True,
+            },
+        },
+    }
+    # The context the next step reads is the lookup's output, as before.
+    assert runner.cases.get_case(case_id)["ruleSet"] == {
+        "id": "hpm-params",
+        "revision": 1,
+    }
+
+
+def test_a_lookup_parameter_falls_back_to_its_default_and_reads_any_dotted_path(world):
+    runner, _ = world
+    document = parameters_rule_set()
+    document["terms"]["insured_name"] = {
+        "type": "string",
+        "source": "lookup",
+        "lookup": {"service": "policy", "field": "insured.name"},
+    }
+    _approve_rule_set(runner, document)
+    # The record's integer (a DynamoDB number) is the integer parameter's value.
+    case_id, out = _params_policy(runner, declarations={"filing_days": 30})
+    terms = out["output"]["terms"]
+    assert terms["deductible_annual"] == "100.00"  # no declaration: the default
+    assert terms["filing_window_days"] == 30
+    assert terms["insured_name"] == "Biscuit"
+    parameters = _lookup_event(runner, case_id)["parameters"]
+    assert parameters["deductible_annual"] == {
+        "value": "100.00",
+        "source": "lookup",
+        "field": "declarations.deductible_annual",
+        "usedDefault": True,
+    }
+    assert "usedDefault" not in parameters["filing_window_days"]
+
+
+def test_a_lookup_parameter_with_no_value_and_no_default_refers_naming_it(world):
+    runner, _ = world
+    document = parameters_rule_set()
+    del document["terms"]["deductible_annual"]["value"]
+    _approve_rule_set(runner, document)
+    case_id, out = _params_policy(runner, declarations={})
+    assert out["status"] == "refer"
+    assert out["reason"] == (
+        "parameter 'Annual deductible' has no value: the policy record has no "
+        "declarations.deductible_annual, and the rule set gives no default"
+    )
+    events = runner.cases.events(case_id)
+    assert events[-1]["type"] == "error"
+    assert events[-1]["output"]["message"] == out["reason"]
+    assert "lookup_result" not in [e["type"] for e in events]
+    assert not runner.cases.get_case(case_id).get("ruleSet")
+
+
+def test_an_overridden_lookup_with_no_declaration_and_no_default_refers(world):
+    runner, _ = world
+    document = parameters_rule_set()
+    del document["terms"]["deductible_annual"]["value"]
+    document["declarationsOverride"] = ["deductible_annual"]
+    _approve_rule_set(runner, document)
+    _, out = _params_policy(runner, declarations={})
+    assert out["status"] == "refer"
+    assert out["reason"].startswith("parameter 'Annual deductible' has no value")
+
+
+def test_a_parameter_with_no_label_is_named_by_its_key(world):
+    runner, _ = world
+    document = parameters_rule_set()
+    term = document["terms"]["filing_window_days"]
+    del term["value"], term["label"]
+    _approve_rule_set(runner, document)
+    _, out = _params_policy(runner)
+    assert out["status"] == "refer"
+    assert out["reason"].startswith("parameter 'filing_window_days' has no value")
+
+
+def test_a_looked_up_value_of_another_type_refers_without_quoting_it(world):
+    runner, _ = world
+    _, out = _params_policy(runner, declarations={"deductible_annual": "a lot"})
+    assert out["status"] == "refer"
+    assert out["reason"] == (
+        "parameter 'Annual deductible': the policy record's "
+        "declarations.deductible_annual is not a money value"
+    )
+    assert "a lot" not in out["reason"]
+
+
+def test_no_log_line_carries_a_parameter_value(world, caplog):
+    runner, _ = world
+    caplog.set_level("DEBUG", logger="idp_common")
+    _params_policy(runner, declarations={"deductible_annual": "7777.77"})
+    _params_policy(runner, number="PRM-2", declarations={"deductible_annual": "oops"})
+    ours = [r for r in caplog.records if r.name.startswith("idp_common")]
+    assert any("(lookup): ok" in r.getMessage() for r in ours)
+    assert any("(lookup): refer" in r.getMessage() for r in ours)
+    text = " ".join(r.getMessage() for r in ours)
+    for value in ("7777.77", "oops", "5000.00", "Annual deductible"):
+        assert value not in text
+
+
+def test_a_looked_up_deductible_is_the_accumulator_plan(world):
+    runner, _ = world
+    case_id, _ = _params_policy(runner)
+    out = _step(
+        runner,
+        case_id,
+        "lookup",
+        {"service": "accumulator"},
+        {"policyNumber": "PRM-1", "on": "2026-03-04"},
+        step_id="totals",
+    )
+    assert out["output"]["accumulators"]["deductible"] == {
+        "plan": "250.00",
+        "used": "0",
+        "remaining": "250.00",
+    }
+    # A policy with no declaration: the lookup's default is the plan.
+    case_id, _ = _params_policy(runner, number="PRM-2", declarations={})
+    out = _step(
+        runner,
+        case_id,
+        "lookup",
+        {"service": "accumulator"},
+        {"policyNumber": "PRM-2", "on": "2026-03-04"},
+        step_id="totals",
+    )
+    assert out["output"]["accumulators"]["deductible"]["plan"] == "100.00"
+
+
+def test_todays_rule_set_records_its_terms_as_parameters(world):
+    """A rule set written before parameters: the same terms, and the event says the
+    overridden deductible came from the policy's declarations."""
+    runner, _ = world
+    case_id = _case(runner, rule_set_bound=False)
+    _step(runner, case_id, "lookup", {"service": "policy"}, {"policyNumber": "HPM-1"})
+    assert _lookup_event(runner, case_id)["parameters"] == {
+        "deductible_annual": {
+            "value": "250.00",
+            "source": "lookup",
+            "field": "declarations.deductible_annual",
+        },
+        "annual_limit": {"value": "15000.00", "source": "document"},
+        "reimbursement_rate": {"value": "90", "source": "document"},
+    }
+    runner.policies.put_policy(policy(policyNumber="HPM-3", declarations={}), by=WHO)
+    case_id = _case(runner, rule_set_bound=False)
+    out = _step(
+        runner, case_id, "lookup", {"service": "policy"}, {"policyNumber": "HPM-3"}
+    )
+    assert out["output"]["terms"]["deductible_annual"] == "100.00"
+    assert _lookup_event(runner, case_id)["parameters"]["deductible_annual"] == {
+        "value": "100.00",
+        "source": "lookup",
+        "field": "declarations.deductible_annual",
+        "usedDefault": True,
+    }
+
+
+def test_a_decision_reads_the_parameters_as_feel_numbers(world):
+    runner, engine = world
+    case_id, lookup = _params_policy(runner)
+    step = {"model": "ruleset:claim-assessment", "decisions": ["Payable amount"]}
+    out = _step(
+        runner,
+        case_id,
+        "decision",
+        step,
+        {"Billed amount": "640", "Parameters": lookup["output"]["terms"]},
+        step_id="assess",
+    )
+    assert out["status"] == "ok"
+    assert engine.requests[-1]["context"]["Parameters"] == {
+        "deductible_annual": Decimal("250.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("90"),
+        "large_claim_review_over": Decimal("5000.00"),
+        "filing_window_days": 90,
+    }
 
 
 def test_an_accumulator_lookup_reports_plan_used_and_remaining_as_decimal_text(world):

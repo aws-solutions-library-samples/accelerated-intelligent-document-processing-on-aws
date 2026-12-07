@@ -74,6 +74,88 @@ def rule_set() -> dict[str, Any]:
     }
 
 
+def decision_model(*names: str) -> str:
+    """A small DMN model with one literal decision per name, each answering 1."""
+    decisions = "".join(
+        f'<decision id="d{i}" name="{name}">'
+        f'<variable id="v{i}" name="{name}" typeRef="number"/>'
+        f'<literalExpression id="e{i}"><text>1</text></literalExpression></decision>'
+        for i, name in enumerate(names)
+    )
+    return (
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" '
+        'id="computed" name="computed" namespace="urn:idp:workflows:test:computed">'
+        f"{decisions}</definitions>"
+    )
+
+
+def parameters_rule_set() -> dict[str, Any]:
+    """A rule set with a parameter of every source: the deductible is looked up from
+    the policy's declarations (default $100), the reimbursement rate is from the
+    policy, the large-claim threshold is the owner's, the filing window is looked up
+    with a default the record does not replace, and days since treatment is computed."""
+    return {
+        "schema": "idp-ruleset/1",
+        "id": "hpm-params",
+        "policyForm": "HPM-COMPLETE-2026",
+        "terms": {
+            "deductible_annual": {
+                "type": "money",
+                "value": "100.00",
+                "label": "Annual deductible",
+                "source": "lookup",
+                "lookup": {
+                    "service": "policy",
+                    "field": "declarations.deductible_annual",
+                },
+                "cite": {"doc": "policy", "section": "2.1", "page": 2},
+            },
+            "annual_limit": {
+                "type": "money",
+                "value": "15000.00",
+                "label": "Annual limit",
+                "cite": {"section": "2.3"},
+            },
+            "reimbursement_rate": {
+                "type": "percent",
+                "value": "90",
+                "label": "Reimbursement rate",
+                "cite": {"section": "2.2", "quote": "We pay 90%."},
+            },
+            "large_claim_review_over": {
+                "type": "money",
+                "value": "5000.00",
+                "label": "Large claims go to an adjuster above",
+                "source": "owner",
+                "note": "Internal practice: a second look at large payouts.",
+                "setBy": "owner@example.com",
+                "setAt": "2026-12-07T20:00:00Z",
+            },
+            "filing_window_days": {
+                "type": "integer",
+                "value": 90,
+                "label": "Days allowed to send a claim",
+                "source": "lookup",
+                "lookup": {"service": "policy", "field": "declarations.filing_days"},
+            },
+            "days_since_treatment": {
+                "type": "integer",
+                "label": "Days from treatment to claim",
+                "source": "computed",
+                "expression": "Date received - Date of service",
+            },
+        },
+        "dmn": {
+            "claim-assessment": model("payable.dmn"),
+            "computed": decision_model("days_since_treatment"),
+        },
+        "accumulators": {
+            "deductible": {"term": "deductible_annual"},
+            "limit": {"term": "annual_limit"},
+        },
+    }
+
+
 def policy(**overrides: Any) -> dict[str, Any]:
     record = {
         "policyNumber": "HPM-1",

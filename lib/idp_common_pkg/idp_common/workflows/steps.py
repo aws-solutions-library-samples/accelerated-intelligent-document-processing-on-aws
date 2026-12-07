@@ -44,7 +44,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
@@ -59,7 +59,7 @@ from .metrics import (
     error_code,
     is_straight_through,
 )
-from .models import RESERVED_CONTEXT_KEYS, RULESET_REF, RuleSet
+from .models import RESERVED_CONTEXT_KEYS, RULESET_REF, RuleSet, term_value_error
 from .policies import (
     AccumulatorConflict,
     PolicyError,
@@ -232,19 +232,92 @@ def engine_values(value: Any, path: str = "inputs") -> Any:
     return value
 
 
-def resolved_terms(rule_set: RuleSet, policy: Mapping[str, Any]) -> dict[str, Any]:
-    """Each term's value for this policy: the policy's declaration replaces a term the rule
-    set lists in ``declarationsOverride``. Decimal terms are decimal text."""
+def _at_path(record: Mapping[str, Any], path: str) -> Any:
+    """The value at a dotted path through a record's objects, or None."""
+    node: Any = record
+    for part in path.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def resolved_parameters(
+    rule_set: RuleSet,
+    policy: Mapping[str, Any],
+    names: Optional[Collection[str]] = None,
+) -> dict[str, dict[str, Any]]:
+    """Each parameter's value for this policy, with where it came from:
+    ``{name: {value, source, field?, usedDefault?}}``. Decimal values are decimal text.
+
+    A ``document`` or ``owner`` term has its own value. A ``lookup`` term reads its
+    ``field`` from the policy record and falls back to its value (``usedDefault``); with
+    neither, the step refers, naming the parameter. A term in ``declarationsOverride``
+    is a lookup of ``declarations.<name>``: the declaration replaces its value when the
+    policy has one. A ``computed`` term is left to the DMN, so it is not here. ``names``
+    limits the result to those terms. A refusal's reason names the parameter and the
+    field, never a value."""
     declarations = policy.get("declarations") or {}
-    out: dict[str, Any] = {}
+    out: dict[str, dict[str, Any]] = {}
     for name, term in rule_set.terms.items():
+        if (names is not None and name not in names) or term.source == "computed":
+            continue
+        label = term.label or name
         value = term.value
-        if name in rule_set.declarations_override and name in declarations:
-            value = declarations[name]
+        entry: dict[str, Any] = {"source": term.source}
+        if name in rule_set.declarations_override:
+            entry = {"source": "lookup", "field": f"declarations.{name}"}
+            if name in declarations:
+                value = declarations[name]
+            elif value is None:
+                raise StepRefusal(
+                    f"parameter {label!r} has no value: the policy record has no "
+                    f"declarations.{name}, and the rule set gives no default"
+                )
+            else:
+                entry["usedDefault"] = True
+        elif term.source == "lookup":
+            field_path = term.lookup.field if term.lookup is not None else ""
+            entry["field"] = field_path
+            found = _at_path(policy, field_path) if field_path else None
+            if found is not None:
+                found = plain(found)
+                if term_value_error(term.type, found) is not None:
+                    raise StepRefusal(
+                        f"parameter {label!r}: the policy record's {field_path} is "
+                        f"not a {term.type} value"
+                    )
+                value = found
+            elif value is not None:
+                entry["usedDefault"] = True
+            else:
+                raise StepRefusal(
+                    f"parameter {label!r} has no value: the policy record has no "
+                    f"{field_path or 'field to look up'}, and the rule set gives no "
+                    "default"
+                )
+        elif value is None:
+            # A document or owner-set term with no value fails validation; one that
+            # reached a case anyway refers rather than pass null to the rules.
+            raise StepRefusal(f"parameter {label!r} has no value")
         if term.type in _DECIMAL_TERMS:
             value = decimal_text(amount(plain(value), f"term {name}"))
-        out[name] = plain(value)
+        entry["value"] = plain(value)
+        out[name] = entry
     return out
+
+
+def resolved_terms(
+    rule_set: RuleSet,
+    policy: Mapping[str, Any],
+    names: Optional[Collection[str]] = None,
+) -> dict[str, Any]:
+    """Each parameter's value for this policy, ``{name: value}``, as
+    ``resolved_parameters`` resolves it: what ``$context.policy.terms`` holds."""
+    return {
+        name: entry["value"]
+        for name, entry in resolved_parameters(rule_set, policy, names).items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -689,7 +762,7 @@ class StepRunner:
             return self._not_found(case_id, step_id, "policy")
         reference = policy.get("ruleSet") or {}
         resolved: Optional[dict[str, Any]] = None
-        terms: dict[str, Any] = {}
+        parameters: dict[str, dict[str, Any]] = {}
         if reference.get("id"):
             rule_set_id = str(reference["id"])
             revision = reference.get("revision")
@@ -717,22 +790,32 @@ class StepRunner:
                     f"{rev['status']}, not approved"
                 )
             resolved = {"id": rule_set_id, "revision": int(revision)}
-            terms = resolved_terms(RuleSet.model_validate(rev["ruleSet"]), policy)
+            parameters = resolved_parameters(
+                RuleSet.model_validate(rev["ruleSet"]), policy
+            )
         bound = case.get("ruleSet") or {}
         if bound.get("id") and bound != resolved:
             raise StepRefusal(
                 f"the case is bound to rule set {bound['id']} revision "
                 f"{bound.get('revision')}, and this policy names another"
             )
+        # The parameters that applied, with where each came from, so the case record
+        # shows what the rules were given. Case data: recorded, never logged.
         self.cases.append_event(
             case_id,
             "lookup_result",
             actor=SYSTEM,
             step_id=step_id,
-            output={"service": "policy", "found": True, "ruleSet": resolved},
+            output={
+                "service": "policy",
+                "found": True,
+                "ruleSet": resolved,
+                "parameters": storable(parameters),
+            },
         )
         if resolved and not bound.get("id"):
             self.cases.update_meta(case_id, ruleSet=resolved)
+        terms = {name: entry["value"] for name, entry in parameters.items()}
         output = {**plain(policy), "ruleSet": resolved, "terms": terms}
         return {"status": "ok", "output": output}
 
@@ -750,9 +833,18 @@ class StepRunner:
         terms_of: Mapping[str, str],
         used: Mapping[str, Any],
     ) -> dict[str, dict[str, str]]:
-        terms = resolved_terms(rule_set, policy) if rule_set is not None else {}
+        terms = (
+            resolved_terms(rule_set, policy, {terms_of[name] for name in used})
+            if rule_set is not None
+            else {}
+        )
         out = {}
         for name, used_value in used.items():
+            if terms_of[name] not in terms:
+                raise StepRefusal(
+                    f"accumulator {name!r} has no plan amount: its term "
+                    f"{terms_of[name]!r} has no value when the policy is looked up"
+                )
             plan = Decimal(terms[terms_of[name]])
             spent = Decimal(str(used_value))
             out[name] = {
