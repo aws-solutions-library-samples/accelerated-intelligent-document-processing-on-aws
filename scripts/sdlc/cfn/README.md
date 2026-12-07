@@ -104,8 +104,10 @@ For an account with a manually created role of the default name, either import
 it into CloudFormation as `RunnerRole` using its `RoleName` as the identifier,
 or deploy with a different `RunnerRoleName` and switch both GitLab variables
 after ongoing jobs finish. For an import, supply the current trust parameters,
-check for drift after import, and run the deployment command to apply policy
-changes. Deleting the bootstrap stack retains the runner role. To retire it,
+use a copy of the template that matches the existing policies, and remove its
+`Outputs` section. Check for drift after import, then run the deployment
+command with the complete template to apply policy changes and add the role ARN
+output. Deleting the bootstrap stack retains the runner role. To retire it,
 disable the GitLab jobs, wait for teardown, and remove the role explicitly.
 
 The application template tags each CI-created KMS key with `idp:stack-name`.

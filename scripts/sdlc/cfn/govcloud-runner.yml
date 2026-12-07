@@ -200,6 +200,10 @@ Resources:
                 Effect: Allow
                 Action: ssm:GetParameter
                 Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/idp-????-??????-govcloud*'
+              - Sid: MonitorTestDocumentProcessing
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:idp-????-??????-govcloud-LookupFunction-*'
               - Sid: TestNotifications
                 Effect: Allow
                 Action:

@@ -534,6 +534,27 @@ def test_govcloud_runner_can_clean_up_retained_keys_by_stack_tag():
     }
 
 
+def test_govcloud_runner_can_invoke_only_test_stack_lookup_functions():
+    runner = load_template(REPO_ROOT / "scripts/sdlc/cfn/govcloud-runner.yml")
+    policies = runner["Resources"]["RunnerRole"]["Properties"]["Policies"]
+    grants = [
+        statement
+        for policy in policies
+        for statement in policy["PolicyDocument"]["Statement"]
+        if "lambda:InvokeFunction" in statement["Action"]
+    ]
+
+    assert len(grants) == 1
+    assert grants[0]["Effect"] == "Allow"
+    assert grants[0]["Action"] == "lambda:InvokeFunction"
+    assert grants[0]["Resource"] == {
+        "Fn::Sub": (
+            "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:"
+            "function:idp-????-??????-govcloud-LookupFunction-*"
+        )
+    }
+
+
 # ---------------------------------------------------------------------------
 # Finding from review: the AWS_PARTITION env-var wiring had nothing pinning it.
 #
