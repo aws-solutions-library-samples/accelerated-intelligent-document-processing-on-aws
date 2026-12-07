@@ -879,8 +879,10 @@ prefix and the missing profile, and it is not processed under the profile its up
 named or under the active profile. The routing policy for that prefix is known and
 says the documents belong to a profile that cannot run, so processing them under any
 other profile is exactly the re-routing a mapping exists to prevent. The same holds
-on reprocess, which refuses the request, and in the **Test a key** dry run, which
-reports the refusal.
+on a reprocess that reads the mappings (one that names a profile, or one of a
+document with no recorded profile), which refuses the request, and in the **Test a
+key** dry run, which reports the refusal. A reprocess that keeps a document's
+recorded profile reads no mapping, so no mapping refuses it.
 
 It cannot normally happen: creating a mapping refuses a profile that does not exist,
 and deleting a profile is refused while any mapping names it. Reaching it means the
@@ -897,8 +899,12 @@ applied, and `PrefixMappingLookupFailed` is published. Each such document (other
 the Test Studio and PII-anonymizer documents mappings never apply to) also carries
 a **warning processing issue** (`config_prefix_mapping_lookup_failed`), shown beside its
 configuration in the Document Details panel and counted in the document list's issue
-badge, so the documents affected by the window can be found and reprocessed once the
-mappings are readable. The issue records the error's type, never its message, because
+badge, so the documents affected by the window can be found once the mappings are
+readable. Each one normally has a recorded profile, which a reprocess that names no
+profile keeps (one with none is assigned a profile through the mappings), so to apply
+the mapping it missed, reprocess it **naming the mapping's
+profile** (in the Reprocess dialog, or with `--config-profile`), which the mapping
+reads as agreement rather than a conflict. The issue records the error's type, never its message, because
 an AWS error message can carry a role ARN.
 
 ### Change history
@@ -940,8 +946,19 @@ destination is not theirs.
 
 ### Reprocessing
 
-Reprocessing a document re-resolves the mappings, so moving a mapping and reprocessing
-is how you re-run a backlog under a new profile.
+A reprocess request that names no profile (the SDK, `idp-cli reprocess` without
+`--config-profile`, the MCP `reprocess` tool) keeps each document on the profile it was
+last processed under, so it does not re-resolve prefix or attribute mappings or pick
+up a newly active profile. To re-run a backlog under a new profile, name that profile:
+in the Reprocess dialog, which always names one, or with `--config-profile`. A
+document with no recorded profile is assigned one the way a new upload is, mappings
+included. On such a reprocess from the beginning, a document whose recorded profile
+has since been deleted is refused, with a result naming the profile
+(`PROFILE_NOT_FOUND`), while the other documents in the request still run; name a
+profile to reprocess it. A reprocess from a later step, a send-back and a restart of
+a failed run also keep the document's profile, but they are not checked this way:
+on a deleted profile they are queued and fail when the run loads its configuration. The MCP `reprocess` tool takes no
+profile, so it cannot move a document to another profile.
 
 ⚠️ **A reprocess is not a way around a mapping.** A profile chosen explicitly in the
 Reprocess dialog is adjudicated by the same conflict mode that governs a profile named
@@ -953,9 +970,9 @@ rather than skipping the offending documents, so a partly-applied routing policy
 cannot be the outcome.
 
 One thing does still take precedence over a mapping, and it is a restriction rather
-than a bypass: for a user restricted by `allowedConfigVersions`, the profile the
-document already carries, which keeps a reprocess from moving their own document out
-of their scope.
+than a bypass: when no profile is named, the profile the document already carries. For
+a user restricted by `allowedConfigVersions` that is also what keeps a reprocess from
+moving their own document out of their scope.
 
 A mapping that applies on reprocess supplies its **pinned revision** along with its
 profile — both, or neither. A `revision` argument is honoured only where the *profile*
@@ -966,15 +983,17 @@ onto a different profile reads a configuration nobody asked for.
 ### Monitoring
 
 Five CloudWatch metrics in the stack's namespace. They do **not** all come from one
-place: three have more than one emitter, so an alarm on them can fire for a datum the
-queue sender never published. [Monitoring](monitoring.md) has the per-metric list; the
-short form is the queue sender at ingest, the reprocess resolver on a re-run, and the
+place: every one has more than one emitter, so an alarm on them can fire for a datum
+the queue sender never published. [Monitoring](monitoring.md) has the per-metric list;
+the short form is the queue sender at ingest, the reprocess resolver on a re-run that
+names a profile or is of a document with no recorded profile (one that keeps the
+document's own profile reads no mapping), and, for `PrefixMappingLookupFailed`, the
 upload resolver when it mints a presigned POST.
 
 | Metric | Meaning |
 |---|---|
 | `PrefixMappingApplied` | A mapping **matched** this key. Read it as "a mapping was consulted", not "the mapping decided": it is also published when the conflict mode handed the decision to the upload's own metadata |
-| `PrefixMappingConflict` | A mapping and upload metadata disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
+| `PrefixMappingConflict` | A mapping and upload metadata, or the profile a re-run names, disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document |
 | `PrefixMappingLookupFailed` | The mapping set could not be read, so documents fell back to previous behaviour. Each such document carries a warning processing issue |
 | `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused. It is not also counted as `PrefixMappingRejected`. A missing **revision** is not detected — see below |
@@ -1020,7 +1039,8 @@ make, and the existing rules then decide:
 
 So an attribute cannot move a document out from under a prefix mapping that does not
 defer to its producer, and **every scope check that applies to a named profile applies
-to an attribute-claimed one**: an upload, a reprocess, an MCP submission and the
+to an attribute-claimed one**: an upload, a reprocess of a document with no recorded
+profile, an MCP submission and the
 **Test a key** preview are refused for a scoped caller when an attribute mapping would
 claim a profile outside the caller's scope. The tenant boundary at ingest applies to the
 resolved profile whatever chose it, so an attribute mapping cannot carry a document

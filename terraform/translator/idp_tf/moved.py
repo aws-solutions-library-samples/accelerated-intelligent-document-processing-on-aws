@@ -27,7 +27,9 @@ derived from the name (``aws_mappers.inline_policy_label``). Modules before
 format 3 labelled them by position (``<role>_<n>``) and record no names, so for
 those the names are read from the previous module's own files
 (``--previous-module``); each positional address moves to the address that now
-holds the same name, which Terraform then updates in place.
+holds the same name, which Terraform then updates in place. The previous
+module's files also say which of its stacks it called with ``count``, which is
+how the source end of a move between modules is keyed (:func:`place_moves`).
 
 A resource whose Terraform type changed cannot be moved (the state formats
 differ) and is reported instead; the plan guard is what stops it. Moves are
@@ -98,10 +100,13 @@ def inline_policy_names(text: str, prefix: str = "") -> dict[str, str]:
     return out
 
 
-def module_policy_names(source: Path) -> dict[str, str]:
-    """Every inline policy name in a generated module tree (a directory or the
-    published zip), keyed by its address from the root module. A nested module
-    ``x`` is ``modules/x/`` and is called as ``module.x``."""
+def _module_files(source: Path) -> dict[tuple[str, ...], list[str]]:
+    """The ``.tf`` files of a generated module tree (a directory or the
+    published zip), keyed by the module path that holds them. A nested module
+    ``x`` is ``modules/x/`` and is called as ``module.x``.
+
+    Raises ``OSError``, ``zipfile.BadZipFile`` or ``UnicodeDecodeError`` for a
+    source that is missing or is not a module tree."""
     files: dict[str, str] = {}
     if source.is_dir():
         for f in source.rglob("*.tf"):
@@ -111,13 +116,38 @@ def module_policy_names(source: Path) -> dict[str, str]:
             for n in zf.namelist():
                 if n.endswith(".tf"):
                     files[n] = zf.read(n).decode()
-    out: dict[str, str] = {}
+    out: dict[tuple[str, ...], list[str]] = {}
     for rel, text in files.items():
         parts = rel.split("/")[:-1]
         if len(parts) % 2 or any(p != "modules" for p in parts[::2]):
             continue
-        prefix = "".join(f"module.{name}." for name in parts[1::2])
-        out.update(inline_policy_names(text, prefix))
+        out.setdefault(tuple(parts[1::2]), []).append(text)
+    return out
+
+
+def module_policy_names(source: Path) -> dict[str, str]:
+    """Every inline policy name in a generated module tree (a directory or the
+    published zip), keyed by its address from the root module."""
+    out: dict[str, str] = {}
+    for path, texts in _module_files(source).items():
+        prefix = "".join(f"module.{name}." for name in path)
+        for text in texts:
+            out.update(inline_policy_names(text, prefix))
+    return out
+
+
+_MODULE_CALL = re.compile(r'^module "([A-Za-z0-9_-]+)" \{\n(.*?)^\}', re.M | re.S)
+_COUNT = re.compile(r"^  count\s*=", re.M)
+
+
+def module_calls(source: Path) -> dict[tuple[str, ...], bool]:
+    """``{module path: called with count}`` for every module call in a
+    generated module tree (a directory or the published zip)."""
+    out: dict[tuple[str, ...], bool] = {}
+    for path, texts in _module_files(source).items():
+        for text in texts:
+            for name, body in _MODULE_CALL.findall(text):
+                out[(*path, name)] = bool(_COUNT.search(body))
     return out
 
 
@@ -334,8 +364,17 @@ def _container(address: str) -> tuple[tuple[str, ...], str]:
     return tuple(path), ".".join(parts)
 
 
-def _keyed(address: str, counted: set[tuple[str, ...]]) -> str:
-    """``address`` with ``[0]`` after each module call created with ``count``."""
+def _keyed(
+    address: str,
+    counted: set[tuple[str, ...]],
+    previous_calls: dict[tuple[str, ...], bool] | None = None,
+) -> str:
+    """``address`` with ``[0]`` after each module call created with ``count``.
+
+    ``previous_calls`` (:func:`module_calls` of the previous module) decides for
+    every call it has: ``address`` is then one the previous release's state
+    holds, keyed as that release created its modules. A call it does not have
+    is decided by ``counted``, the current tree's calls."""
     parts = address.split(".")
     out: list[str] = []
     path: list[str] = []
@@ -343,7 +382,12 @@ def _keyed(address: str, counted: set[tuple[str, ...]]) -> str:
     while i < len(parts):
         if parts[i] == "module" and i + 1 < len(parts):
             path.append(parts[i + 1])
-            key = "[0]" if tuple(path) in counted else ""
+            here = tuple(path)
+            if previous_calls is not None and here in previous_calls:
+                is_counted = previous_calls[here]
+            else:
+                is_counted = here in counted
+            key = "[0]" if is_counted else ""
             out.append(f"module.{parts[i + 1]}{key}")
             i += 2
         else:
@@ -353,7 +397,9 @@ def _keyed(address: str, counted: set[tuple[str, ...]]) -> str:
 
 
 def place_moves(
-    moves: list[tuple[str, str]], counted: set[tuple[str, ...]]
+    moves: list[tuple[str, str]],
+    counted: set[tuple[str, ...]],
+    previous_calls: dict[tuple[str, ...], bool] | None = None,
 ) -> dict[tuple[str, ...], list[tuple[str, str]]]:
     """``{module path: moves}``: where each ``moved`` block is written.
 
@@ -364,15 +410,30 @@ def place_moves(
     ends are in the same module is written in that module's own ``moved.tf``,
     with module-relative addresses, which Terraform applies to every instance;
     a move between modules stays in the root, with ``[0]`` for each module the
-    module tree creates with ``count`` (those are 0 or 1 instances)."""
+    module tree creates with ``count`` (those are 0 or 1 instances).
+
+    The source of a move, and a destination that is itself the source of a
+    later move, is an address in the state of an earlier release, so its keys
+    follow that release's module calls (``previous_calls``, from
+    ``--previous-module``): a release that stops calling a stack with
+    ``count``, or renames one, would otherwise write a source that names
+    nothing in the state, and the move would be ignored. Without
+    ``previous_calls`` both ends are keyed by the current calls."""
     out: dict[tuple[str, ...], list[tuple[str, str]]] = {}
+    sources = {src for src, _ in moves}
     for src, dst in moves:
         s_path, s_local = _container(src)
         d_path, d_local = _container(dst)
         if s_path == d_path:
             out.setdefault(s_path, []).append((s_local, d_local))
         else:
-            out.setdefault((), []).append((_keyed(src, counted), _keyed(dst, counted)))
+            dst_calls = previous_calls if dst in sources else None
+            out.setdefault((), []).append(
+                (
+                    _keyed(src, counted, previous_calls),
+                    _keyed(dst, counted, dst_calls),
+                )
+            )
     return out
 
 

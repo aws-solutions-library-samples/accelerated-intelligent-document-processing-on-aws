@@ -16,11 +16,11 @@
  *
  * "Not affected" means their filter sees everything they have **fetched**, which is
  * not the same as everything there is: `AddProcessedDocumentsModal` accumulates
- * pages behind a Load more button, and `TestResultsList` fetches one bounded window
- * capped at 100 rows. Both are milder than #1323 — the control that bounds them is
- * on screen and client-side pagination does not pretend otherwise — and both are out
- * of scope here. Do not read this paragraph as a claim that either searches a whole
- * corpus.
+ * pages behind a Load more button, and `TestResultsList` loads every run in its date
+ * range up to 5,000 and says so when a range holds more. Both are milder than #1323 —
+ * the control that bounds them is on screen and client-side pagination does not
+ * pretend otherwise — and both are out of scope here. Do not read this paragraph as a
+ * claim that either searches a whole corpus.
  *
  * ⚠️ The direction that matters is the *absence* of the client-side filter. Adding a
  * server `search` argument while leaving the local `.filter` in place passes every

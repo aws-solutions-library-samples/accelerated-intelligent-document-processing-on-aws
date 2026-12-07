@@ -580,6 +580,11 @@ class _FakeOrchestrator:
         return _stream()
 
 
+def _display_name(agent_id: str) -> str:
+    """The stand-in registry's ``agent_name`` for ``agent_id``: never the id itself."""
+    return agent_id.replace("-", " ")
+
+
 class _FakeAgentFactory:
     """Records how the orchestrator was composed."""
 
@@ -589,10 +594,18 @@ class _FakeAgentFactory:
         self.calls: list[dict] = []
 
     def list_available_agents(self) -> list[dict]:
+        """Entries in the shape ``IDPAgentFactory.list_available_agents`` returns.
+
+        Each ``agent_name`` differs from its ``agent_id`` (:func:`_display_name`),
+        so a test asserting names fails when the processor reads the wrong key and
+        falls back to the id.
+        """
         return [
             {
                 "agent_id": agent_id,
-                "name": agent_id,
+                "agent_name": _display_name(agent_id),
+                "agent_description": f"Stand-in for {agent_id}.",
+                "sample_queries": [],
                 "opt_in": OPT_IN_KINDS.get(agent_id),
             }
             for agent_id in self._agent_ids
@@ -854,7 +867,7 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND):
             reply = _chat_processor().send_message("hi")
 
-            assert reply.agent_names == ["Analytics-Agent", "Error-Analyzer-Agent"]
+            assert reply.agent_names == ["Analytics Agent", "Error Analyzer Agent"]
 
     def test_the_processor_exposes_the_sessions_agent_names(
         self, aws_credentials, monkeypatch
@@ -865,9 +878,9 @@ class TestOrchestratorComposition:
             proc._ensure_orchestrator(enable_code_intelligence=True)
 
             assert proc.agent_names == [
-                "Analytics-Agent",
-                "Error-Analyzer-Agent",
-                "Code-Intelligence-Agent",
+                "Analytics Agent",
+                "Error Analyzer Agent",
+                "Code Intelligence Agent",
             ]
 
     def test_the_orchestrator_gets_the_session_gate(self, aws_credentials, monkeypatch):

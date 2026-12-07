@@ -267,6 +267,64 @@ def _inject_preprocessing_hook(preset: Dict[str, Any]) -> None:
     logger.info("Filled preprocessing hook ARN %s into the preset", _HOOK_FUNCTION_ARN)
 
 
+#: Region-name prefix -> {US id: the id callable from that Region}, for the
+#: detection models the preset and the Config Pairing wizard offer. The preset
+#: ships ``us.`` ids, which an EU Region rejects, and this function, not the host's
+#: deploy-time swap, is what writes the preset into the configuration table, so it
+#: translates them. The rows are what ``src/lambda/update_configuration``'s
+#: ``MODEL_MAPPINGS`` (EU) and ``CA_MODEL_MAPPINGS`` (Canada) produce for the same
+#: ids, held equal to them by ``ui-deployer/tests/test_regional_models.py``; the
+#: wizard's copy in ``feature-ui/src/ConfigPairingView.tsx`` is held equal to this
+#: one by the same file. An id absent from a row is callable there as it is.
+_REGIONAL_MODEL_IDS: Dict[str, Dict[str, str]] = {
+    "eu-": {
+        "us.anthropic.claude-haiku-4-5-20251001-v1:0": (
+            "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+        ),
+        "us.anthropic.claude-sonnet-5": "eu.anthropic.claude-sonnet-5",
+        "us.amazon.nova-lite-v1:0": "eu.amazon.nova-lite-v1:0",
+    },
+    "ca-": {
+        "us.amazon.nova-lite-v1:0": "ca.amazon.nova-lite-v1:0",
+    },
+}
+
+
+def _regional_model_id(model_id: str, region: str) -> str:
+    """``model_id``, or its equivalent callable from ``region``."""
+    for prefix, row in _REGIONAL_MODEL_IDS.items():
+        if region.startswith(prefix):
+            return row.get(model_id, model_id)
+    return model_id
+
+
+def _translate_preset_models(preset: Dict[str, Any], region: str) -> None:
+    """Rewrite the preset's ``model_id`` hook arg for ``region``, in place.
+
+    The bundled preset stays a US preset; only the copy written to this stack's
+    configuration table is translated.
+    """
+    pp = preset.get("preprocessing")
+    args = pp.get("args") if isinstance(pp, dict) else None
+    if not isinstance(args, list):
+        return
+    for arg in args:
+        if (
+            isinstance(arg, dict)
+            and arg.get("key") == "model_id"
+            and isinstance(arg.get("value"), str)
+        ):
+            translated = _regional_model_id(arg["value"], region)
+            if translated != arg["value"]:
+                logger.info(
+                    "Preset detection model %s -> %s for %s",
+                    arg["value"],
+                    translated,
+                    region,
+                )
+                arg["value"] = translated
+
+
 def _apply_config_preset() -> None:
     """Download the bundled preset, inject this feature's pipeline hook, and
     hand it to the host.
@@ -291,6 +349,7 @@ def _apply_config_preset() -> None:
     if not isinstance(preset, dict):
         raise RuntimeError(f"Config preset at {preset_key} did not parse to a mapping")
     _inject_preprocessing_hook(preset)
+    _translate_preset_models(preset, os.environ.get("AWS_REGION", ""))
     result = _invoke_resolver(
         _APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN,
         "applyFeatureConfigPreset",

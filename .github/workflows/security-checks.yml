@@ -164,6 +164,8 @@ jobs:
       # keeps it skipped if a later change puts a token in the environment, since
       # the script also reads GH_TOKEN and `gh auth token`. GitLab's dep_audit
       # job runs the report with its own token. It never changes the exit code.
+      # On GitHub only the daily dependency steward (dep-steward.yml) runs it, once
+      # a day, with the Actions token: that run spends from the same hourly budget.
       - name: Run dependency audit
         run: python3 scripts/security/dep_audit.py --no-unmapped --json dep-audit-report.json
 

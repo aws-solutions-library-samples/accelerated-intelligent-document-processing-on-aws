@@ -71,9 +71,22 @@ describe('CreateConfigProfileModal', () => {
     const [config, name, description] = saveAsNewVersion.mock.calls[0];
     // The custom layer wins over the default, and untouched default keys survive.
     expect(config).toMatchObject({ extraction: { model: 'tuned-model', temperature: 0 } });
+    // The server compares the copy's routing rules with the source's (#2365).
+    expect(config.copyOf).toBe('lending');
     expect(name).toBe('lending-experiment');
     expect(description).toBe('Copied from lending');
-    expect(onCreated).toHaveBeenCalledWith('lending-experiment');
+    expect(onCreated).toHaveBeenCalledWith('lending-experiment', []);
+  });
+
+  it("passes the save's warnings to onCreated", async () => {
+    const warning = "The routing rules copied unchanged from 'lending' do not pass the save checks: …";
+    saveAsNewVersion.mockResolvedValue({ success: true, warnings: [warning] });
+    const onCreated = vi.fn();
+    render(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={onCreated} />);
+
+    await typeName('lending-experiment');
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('lending-experiment', [warning]));
   });
 
   it('refuses a name that is already taken instead of overwriting that profile', async () => {

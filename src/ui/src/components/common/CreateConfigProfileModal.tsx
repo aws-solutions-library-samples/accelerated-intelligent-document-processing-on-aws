@@ -28,8 +28,11 @@ interface CreateConfigProfileModalProps {
   onDismiss: () => void;
   /** Profile to preselect as the source to copy from (e.g. the currently selected profile). */
   defaultSourceVersion?: string | null;
-  /** Called with the new profile name after it is successfully created. */
-  onCreated: (versionName: string) => void;
+  /**
+   * Called with the new profile name after it is successfully created, and the
+   * save's warnings: what the profile will not do, although it was saved.
+   */
+  onCreated: (versionName: string, warnings: string[]) => void;
   /** Replaces the default info-alert wording for callers with extra context. */
   infoText?: React.ReactNode;
 }
@@ -95,11 +98,17 @@ const CreateConfigProfileModal = ({
       const fullConfig = deepMerge(defaultConfig, customConfig);
 
       const name = newVersionName.trim();
-      const result = await saveAsNewVersion(fullConfig, name, description.trim() || `Copied from ${selectedSource!.value}`);
+      // `copyOf` names the source, so routing rules copied from it unchanged
+      // are saved with a warning where the save checks would refuse them (#2365).
+      const result = await saveAsNewVersion(
+        { ...fullConfig, copyOf: selectedSource!.value },
+        name,
+        description.trim() || `Copied from ${selectedSource!.value}`,
+      );
       if (!result.success) {
         throw new Error(result.error || 'Failed to create configuration profile.');
       }
-      onCreated(name);
+      onCreated(name, result.warnings ?? []);
     } catch (err) {
       console.error('Error creating configuration profile:', err);
       setError(err instanceof Error ? err.message : 'An unexpected error occurred.');

@@ -134,9 +134,19 @@ class ChatProcessor:
                 enable_code_intelligence=enable_code_intelligence,
                 enable_external_mcp_agents=enable_external_mcp_agents,
             ),
-            # The SDK keeps no per-session flag, so a session starts holding no
-            # data-agent results. The opt-in agents are reachable only through
-            # the CLI's flags, and the CLI starts a new session on every run.
+            # The SDK keeps no per-session flag, so every orchestrator starts
+            # as if its session held no data-agent results. That is correct
+            # only while no caller can build an orchestrator with an opt-in
+            # agent for a session id that has been used before: memory is read
+            # back by session id, so an earlier turn's Analytics or Error
+            # Analyzer results would reach the opt-in agent. Today the opt-in
+            # agents are reachable only through the CLI's flags, and the CLI
+            # starts a new session id on every run; `send_message`, which does
+            # accept a session id, builds no opt-in agent. A route that lets a
+            # caller opt in and also resume a session must record and read the
+            # flag (`idp_common.chat_session_owner`), as the Agent Chat
+            # processors do, or start a new session when the request opts in
+            # (`chat_session_agents.needs_new_session`).
             holds_data_results=False,
         )
         self._agent_ids = agent_ids

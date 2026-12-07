@@ -687,7 +687,12 @@ class RuleValidationService:
 
                     response_dict = json.loads(response_text)
                 except json.JSONDecodeError:
-                    logger.error(f"Failed to parse response as JSON: {response_text}")
+                    # The response restates facts from the document: DEBUG only.
+                    logger.error(
+                        f"Failed to parse the rule validation response as JSON "
+                        f"({len(response_text)} characters)"
+                    )
+                    logger.debug(f"Unparsed response: {response_text}")
                     response_dict = {
                         "policy_type": policy_type,
                         "rule": rule,
