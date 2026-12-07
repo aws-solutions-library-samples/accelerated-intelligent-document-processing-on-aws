@@ -7,8 +7,9 @@
 features couple, the contract between them, each side's paths, and the docs, tests,
 stories and flows that cover the edge. ``scripts/tests/test_feature_edges.py`` keeps
 that map current. This script uses it to look for drift between merges, one model
-review per edge, and writes a report. It is advisory: it files nothing, posts
-nothing and gates nothing.
+review per edge, and writes a report. It is advisory: it files nothing and gates
+nothing. On the scheduled ``develop`` pipeline :mod:`edge_sweep_slack` posts the
+night's summary to Slack.
 
 Selection (deterministic)
 -------------------------
@@ -136,10 +137,15 @@ from typing import Any
 import yaml
 
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1]
-for _entry in (str(_SCRIPTS_DIR), str(_SCRIPTS_DIR / "tests")):
+for _entry in (
+    str(_SCRIPTS_DIR),
+    str(_SCRIPTS_DIR / "tests"),
+    str(_SCRIPTS_DIR / "sdlc"),
+):
     if _entry not in sys.path:
         sys.path.append(_entry)
 
+import edge_sweep_slack as slack  # noqa: E402
 import gate_premises  # noqa: E402
 import test_feature_edges as edge_gate  # noqa: E402
 from ux_runner import gitlab_api  # noqa: E402
@@ -1298,8 +1304,8 @@ def compose_report(
         f"Model `{model}`.",
         "",
         "Advisory. One model review per edge of `scripts/tests/feature_edges.yaml`, "
-        f"following `{SKILL_PATH}`. It files nothing, posts nothing and gates "
-        "nothing.",
+        f"following `{SKILL_PATH}`. It files nothing and gates nothing; on the "
+        "nightly schedule a summary of it is posted to Slack.",
         "",
     ]
     lines += [f"- {note}" for note in notes]
@@ -1634,8 +1640,10 @@ def main(
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
     global REPO_ROOT
+    started = clock()
     args = parse_args(argv)
     environ = os.environ if environ is None else environ
+    webhook = slack.take_webhook(environ)
     now = now or datetime.datetime.now(datetime.timezone.utc)
     if args.checkout is not None:
         REPO_ROOT = args.checkout.resolve()
@@ -1702,6 +1710,24 @@ def main(
             memory_note=memory_note,
         )
         print(f"\n{line}")
+        slack.post_summary(
+            webhook,
+            environ,
+            slack.Night(
+                base=base,
+                head=head,
+                plan=plan,
+                outcomes=tuple(outcomes),
+                memory=memory,
+                edge_map=edge_map,
+                max_usd=bounds.max_usd,
+                minutes=(clock() - started) / 60,
+                covered=covered_through(head, base, plan, outcomes) == head,
+                gap=gap,
+                memory_note=memory_note,
+            ),
+            read=lambda rel: read_blob(head, rel),
+        )
         return line
 
     if not plan.order:
