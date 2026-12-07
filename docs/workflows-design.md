@@ -1031,8 +1031,9 @@ answer with), `answers` (by human task step id: `{answers, drafts?}`, or the ans
 themselves), `agentOutputs` (by agent step id), `policy` (a fixture policy record, checked
 as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
 case of a rule set set** carries `facts` (the model's input data by name, amounts as
-decimal text), optionally `model` (needed when the rule set has more than one) and
+decimal text), optionally `model` (needed when the rule set has more than one),
 `outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
+default) and `policy` (an object, such as `{declarations}`, for lookup parameters with no
 default), and `expected`. `expected` is `{verdict, amount?, missing?, ruleHits?}`;
 `rules` (rule ids, or `<decision>/<rule>`) is accepted beside `ruleHits`.
 
@@ -1126,7 +1127,13 @@ whose script did not answer a task cannot pass by being referred.
 A rule set run starts no execution. It evaluates the rule set revision's model with the
 KIE engine on each case's `facts`, in the request, with the verdict decision required as
 a decision step requires its outputs: a missing input gives `info_not_found` and names
-the input, and any other null or error gives `refer`. The run is complete when
+the input, and any other null or error gives `refer`. There is no policy lookup, so the
+run fills `facts.Parameters` from the revision under test: `document` and `owner`
+values, and each lookup's default. A lookup with no default reads its field from the
+case's `policy` when the case has one, and is left out otherwise. A parameter the case's
+`facts.Parameters` gives wins, so a case can test a value of its own. Each result's
+`actual.parametersFilled` records what was filled, in the `lookup_result` event's shape
+(see [Parameters](#parameters)). The run is complete when
 `startCalibrationRun` answers. `facts` are the model's inputs, not a document's extracted
 fields: a mapping from extracted fields to inputs is what a workflow's decision step
 does, so testing that mapping needs a workflow run.

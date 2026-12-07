@@ -51,6 +51,7 @@ from .workflow_fixtures import (
     GoldenEngine,
     StubStepFunctions,
     claim_definition,
+    parameters_rule_set,
     policy,
     recorded_metrics,
     rule_set,
@@ -975,6 +976,146 @@ def test_resent_cases_keep_an_expected_a_person_edited(world):
     )
     assert run["status"] == "passed"
     assert run["cases"][0]["expected"]["amount"] == "486.00"
+
+
+def _parameters_run(world, cases):
+    from idp_common.decision_tables.kie import KieEngine
+
+    api = world["api"]
+    engine = OutcomeEngine()
+    api.engine = KieEngine(invoke=engine)
+    document = parameters_rule_set()
+    del document["terms"]["filing_window_days"]["value"]  # a lookup with no default
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": document})
+    run = api.call(
+        DESIGNER,
+        "startCalibrationRun",
+        {"ruleSetId": "hpm-params", "revision": 1, "cases": cases},
+    )
+    return run, engine
+
+
+def _case_of(model_facts, **fields):
+    return {
+        "model": "claim-assessment",
+        "facts": {"Billed amount": "586.00", **model_facts},
+        "expected": {"verdict": "approve", "amount": "486.00"},
+        **fields,
+    }
+
+
+def test_a_rule_set_run_fills_the_parameters_the_facts_do_not_give(world):
+    run, engine = _parameters_run(
+        world,
+        [
+            {"name": "plain", **_case_of({})},
+            {
+                "name": "own values",
+                **_case_of(
+                    {"Parameters": {"reimbursement_rate": "80", "extra": "1"}},
+                    policy={"declarations": {"filing_days": 30}},
+                ),
+            },
+        ],
+    )
+    assert run["status"] == "passed"
+    # Cases run in name order: "own values", then "plain".
+    own, plain = engine.requests
+    # Document and owner values and the lookup's default; the lookup with no default
+    # is left out when the case has no policy, and computed parameters are the DMN's.
+    assert plain["context"]["Parameters"] == {
+        "deductible_annual": Decimal("100.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("90"),
+        "large_claim_review_over": Decimal("5000.00"),
+    }
+    # A parameter the facts give wins, key by key; the case's policy answers the
+    # lookup with no default.
+    assert own["context"]["Parameters"] == {
+        "deductible_annual": Decimal("100.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("80"),
+        "large_claim_review_over": Decimal("5000.00"),
+        "filing_window_days": 30,
+        "extra": Decimal("1"),
+    }
+    by_name = {c["name"]: c for c in run["cases"]}
+    assert by_name["plain"]["actual"]["parametersFilled"] == {
+        "deductible_annual": {
+            "value": "100.00",
+            "source": "lookup",
+            "field": "declarations.deductible_annual",
+            "usedDefault": True,
+        },
+        "annual_limit": {"value": "15000.00", "source": "document"},
+        "reimbursement_rate": {"value": "90", "source": "document"},
+        "large_claim_review_over": {"value": "5000.00", "source": "owner"},
+    }
+    filled = by_name["own values"]["actual"]["parametersFilled"]
+    assert "reimbursement_rate" not in filled
+    assert filled["filing_window_days"] == {
+        "value": 30,
+        "source": "lookup",
+        "field": "declarations.filing_days",
+    }
+
+
+def test_a_case_that_gives_every_parameter_records_nothing_filled(world):
+    every = {
+        "deductible_annual": "250.00",
+        "annual_limit": "15000.00",
+        "reimbursement_rate": "90",
+        "large_claim_review_over": "5000.00",
+    }
+    run, engine = _parameters_run(
+        world,
+        [
+            {"name": "all given", **_case_of({"Parameters": every})},
+            {"name": "not an object", **_case_of({"Parameters": "none"})},
+        ],
+    )
+    given, odd = engine.requests
+    assert given["context"]["Parameters"]["deductible_annual"] == Decimal("250.00")
+    assert odd["context"]["Parameters"] == "none"  # left as the case wrote it
+    for case in run["cases"]:
+        assert "parametersFilled" not in case["actual"]
+
+
+def test_a_wrong_type_in_the_case_policy_is_an_error_that_names_no_value(world):
+    run, engine = _parameters_run(
+        world,
+        [
+            {
+                "name": "bad policy",
+                **_case_of({}, policy={"declarations": {"filing_days": "soon"}}),
+            }
+        ],
+    )
+    (case,) = run["cases"]
+    assert case["status"] == "error" and engine.requests == []
+    assert case["mismatches"][0] == (
+        "parameter 'Days allowed to send a claim': the case's policy "
+        "declarations.filing_days is not an integer value"
+    )
+    assert not any("soon" in m for m in case["mismatches"])
+
+
+def test_a_rule_set_case_policy_must_be_an_object():
+    with pytest.raises(CalibrationError, match="policy must be an object"):
+        validate_case(
+            "ruleSet",
+            {"name": "a", "facts": {}, "policy": "P-1", "expected": {"verdict": "x"}},
+        )
+    stored = validate_case(
+        "ruleSet",
+        {
+            "name": "a",
+            "facts": {},
+            "policy": {"declarations": {"filing_days": 30}},
+            "expected": {"verdict": "x"},
+        },
+    )
+    assert stored["policy"] == {"declarations": {"filing_days": 30}}
 
 
 def test_a_rule_set_run_needs_the_engine(world):

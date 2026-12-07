@@ -232,6 +232,11 @@ def engine_values(value: Any, path: str = "inputs") -> Any:
     return value
 
 
+def _a_value(type_: str) -> str:
+    """``a money value``, ``an integer value``."""
+    return f"{'an' if type_[:1] in 'aeiou' else 'a'} {type_} value"
+
+
 def _at_path(record: Mapping[str, Any], path: str) -> Any:
     """The value at a dotted path through a record's objects, or None."""
     node: Any = record
@@ -285,7 +290,7 @@ def resolved_parameters(
                 if term_value_error(term.type, found) is not None:
                     raise StepRefusal(
                         f"parameter {label!r}: the policy record's {field_path} is "
-                        f"not a {term.type} value"
+                        f"not {_a_value(term.type)}"
                     )
                 value = found
             elif value is not None:
@@ -300,6 +305,53 @@ def resolved_parameters(
             # A document or owner-set term with no value fails validation; one that
             # reached a case anyway refers rather than pass null to the rules.
             raise StepRefusal(f"parameter {label!r} has no value")
+        if term.type in _DECIMAL_TERMS:
+            value = decimal_text(amount(plain(value), f"term {name}"))
+        entry["value"] = plain(value)
+        out[name] = entry
+    return out
+
+
+def rule_set_parameters(
+    rule_set: RuleSet, policy: Optional[Mapping[str, Any]] = None
+) -> dict[str, dict[str, Any]]:
+    """The parameters a rule set gives on its own, for a rule-set calibration case,
+    which has no policy lookup: ``{name: {value, source, field?, usedDefault?}}``, as
+    ``resolved_parameters`` writes them.
+
+    ``document`` and ``owner`` terms take their value, and a ``lookup`` term (or a term in
+    ``declarationsOverride``) its default. A lookup with no default reads its field
+    from ``policy``, the case's own policy when it carries one, and is left out when
+    that has none; so is a ``computed`` term. A value of the wrong type in ``policy``
+    refuses, naming the parameter and the field, never the value."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, term in rule_set.terms.items():
+        if term.source == "computed":
+            continue
+        value = term.value
+        entry: dict[str, Any] = {"source": term.source}
+        if term.source == "lookup" or name in rule_set.declarations_override:
+            field_path = (
+                f"declarations.{name}"
+                if name in rule_set.declarations_override
+                else (term.lookup.field if term.lookup is not None else "")
+            )
+            entry = {"source": "lookup", "field": field_path}
+            if value is not None:
+                entry["usedDefault"] = True
+            else:
+                found = _at_path(policy, field_path) if policy and field_path else None
+                if found is None:
+                    continue
+                found = plain(found)
+                if term_value_error(term.type, found) is not None:
+                    raise StepRefusal(
+                        f"parameter {term.label or name!r}: the case's policy "
+                        f"{field_path} is not {_a_value(term.type)}"
+                    )
+                value = found
+        elif value is None:
+            continue
         if term.type in _DECIMAL_TERMS:
             value = decimal_text(amount(plain(value), f"term {name}"))
         entry["value"] = plain(value)

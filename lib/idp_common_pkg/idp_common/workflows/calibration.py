@@ -32,7 +32,8 @@ documents. The step function records each case's result when the case reaches it
 verdict (or when its execution fails), and the run's status when the last case is in.
 
 A **rule set** run evaluates the rule set's DMN model on each case's ``facts`` with the
-KIE engine, in the request, and records every result before it answers.
+KIE engine, in the request, and records every result before it answers. The revision's
+parameters fill ``facts.Parameters`` where the facts do not give them.
 
 Amounts are compared as decimals: ``"486.00"`` and ``"486"`` are the same amount, and a
 binary float is never an expected amount.
@@ -283,6 +284,13 @@ def validate_case(kind: str, case: Any) -> dict[str, Any]:
                 "{verdict?, amount?}"
             )
         out["outputs"] = outputs
+        # Read only for a lookup parameter with no default (api._evaluate_rule_set_case),
+        # so any object will do: a policy record, or just {declarations}.
+        if "policy" in case and not isinstance(case["policy"], Mapping):
+            raise CalibrationError(
+                "policy must be an object: the policy record (or its declarations) "
+                "a lookup parameter with no default reads"
+            )
     text = json.dumps(out, separators=(",", ":"), default=str)
     if len(text) > MAX_CASE_CHARS:
         raise CalibrationError(f"a case is at most {MAX_CASE_CHARS} characters")

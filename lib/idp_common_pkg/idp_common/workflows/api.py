@@ -1892,13 +1892,23 @@ class _TaskGone(Exception):
     """The execution no longer waits for this task (it timed out or ended)."""
 
 
+#: The decision input a rule set's parameters reach a DMN model under, as a decision
+#: step passes them (``'Parameters': $context.policy.terms``).
+PARAMETERS_INPUT = "Parameters"
+
+
 def _evaluate_rule_set_case(
     rule_set: Any, case: Mapping[str, Any], engine: Any
 ) -> tuple[dict[str, Any], list[str]]:
     """Evaluate one rule-set case: ``(actual, problems)``. ``facts`` are the model's
     input data by name, with amounts as decimal text; the verdict is the result of the
     decision ``outputs.verdict`` names (``Outcome`` by default), required as a decision
-    step requires its outputs, so a missing input gives ``info_not_found``."""
+    step requires its outputs, so a missing input gives ``info_not_found``.
+
+    The case has no policy lookup, so ``facts.Parameters`` is filled from the revision
+    under test (``steps.rule_set_parameters``, reading the case's ``policy`` for a lookup
+    with no default). A parameter the facts give wins, so a case can test a value of its
+    own. What was filled is recorded in ``actual.parametersFilled``."""
     from .calibration import (
         DEFAULT_AMOUNT_DECISION,
         DEFAULT_VERDICT_DECISION,
@@ -1906,7 +1916,7 @@ def _evaluate_rule_set_case(
         rule_hits,
     )
     from .decision import evaluate_decision_step
-    from .steps import StepRefusal, engine_values, wire
+    from .steps import StepRefusal, engine_values, rule_set_parameters, wire
 
     models = dict(rule_set.dmn)
     model = str(case.get("model") or "")
@@ -1921,8 +1931,22 @@ def _evaluate_rule_set_case(
     outputs = case.get("outputs") or {}
     verdict_name = str(outputs.get("verdict") or DEFAULT_VERDICT_DECISION)
     amount_name = str(outputs.get("amount") or DEFAULT_AMOUNT_DECISION)
+    facts = dict(case.get("facts") or {})
+    given = facts.get(PARAMETERS_INPUT)
+    filled: dict[str, Any] = {}
     try:
-        inputs = engine_values(dict(case.get("facts") or {}), "facts")
+        if given is None or isinstance(given, Mapping):
+            policy = case.get("policy")
+            defaults = rule_set_parameters(
+                rule_set, policy if isinstance(policy, Mapping) else None
+            )
+            filled = {k: v for k, v in defaults.items() if k not in (given or {})}
+        if filled:
+            facts[PARAMETERS_INPUT] = {
+                **{k: v["value"] for k, v in filled.items()},
+                **(given or {}),
+            }
+        inputs = engine_values(facts, "facts")
     except StepRefusal as refusal:
         return {"verdict": None}, [refusal.reason]
     outcome = evaluate_decision_step(
@@ -1944,15 +1968,17 @@ def _evaluate_rule_set_case(
             "missing": [],
             "ruleHits": hits,
         }
-        return actual, []
-    actual = {
-        "verdict": outcome.status,
-        "amount": None,
-        "missing": [m["item"] for m in outcome.missing],
-        "ruleHits": hits,
-    }
-    if outcome.status == "refer":
-        actual["reason"] = outcome.reason
+    else:
+        actual = {
+            "verdict": outcome.status,
+            "amount": None,
+            "missing": [m["item"] for m in outcome.missing],
+            "ruleHits": hits,
+        }
+        if outcome.status == "refer":
+            actual["reason"] = outcome.reason
+    if filled:
+        actual["parametersFilled"] = filled
     return actual, []
 
 

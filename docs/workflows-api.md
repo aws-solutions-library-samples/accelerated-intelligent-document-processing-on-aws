@@ -817,9 +817,9 @@ calibration case and what a run does not isolate, is in
 | `documents` | workflow | By step id. A `run_profile` step processes an `s3://` URI given here (a string, or `{uri}`) in place of the document its definition names; the URI must be in the stack's TestSetBucket, InputBucket or OutputBucket. `{class, facts, key?}` answers a `run_profile` or `wait_document` step at once with that result, and nothing is processed. A `wait_document` step needs one |
 | `answers` | workflow | By human task step id: `{answers, drafts?}`, or the answers themselves. Checked against the task's questionnaire. A human task needs one |
 | `agentOutputs` | workflow | By agent step id: the output, checked against the step's output schema. Without one, the model is called |
-| `policy` | workflow | The fixture policy record policy lookups read, in `putPolicy`'s shape. Without one, a policy lookup finds no policy |
+| `policy` | both | Workflow: the fixture policy record policy lookups read, in `putPolicy`'s shape; without one, a policy lookup finds no policy. Rule set: any object, such as `{declarations}`, that a lookup parameter with no default reads its field from |
 | `accumulatorsBefore` | workflow | The used totals, by accumulator name, the case starts from; a total not named starts at `"0"` |
-| `facts` | rule set | The rule set model's input data, by name; amounts as decimal text |
+| `facts` | rule set | The rule set model's input data, by name; amounts as decimal text. The run fills `Parameters` with the revision's parameters the facts do not give (see [A rule set run](workflows-design.md#a-rule-set-run)) |
 | `model` | rule set | The rule set model to evaluate; needed when the rule set has more than one |
 | `outputs` | rule set | `{verdict?, amount?}`: the decisions the verdict and the amount are read from, `Outcome` and `Payable amount` by default |
 | `expected` | both | `{verdict, amount?, missing?, ruleHits?}`. `amount` is decimal text or null (no amount expected); `missing` names the missing items; `ruleHits` lists `{decision, rule}` rows the case's decisions must match. `rules`, a list of rule ids or `<decision>/<rule>`, is accepted beside `ruleHits`. A field not given is not compared |
@@ -867,7 +867,9 @@ verdict that differs from `expected`, or its script was missing an answer a step
 needed; `mismatches` says how) or `error` (it could not start, or its execution failed,
 timed out or was aborted). Amounts are compared as decimals, so `"486.00"` and `"486"`
 are equal. A rule set run adds `ruleSetId` and `ruleSet` (`"<id>@<revision>"`), has no
-`caseId`s, and is complete in the `startCalibrationRun` response; a workflow run is
+`caseId`s, records the parameters it filled in each case's `actual.parametersFilled`
+(`{<name>: {value, source, field?, usedDefault?}}`), and is complete in the
+`startCalibrationRun` response; a workflow run is
 `running` in that response and completes as its cases reach their verdicts.
 
 `startCalibrationRun` answers `Conflict` for a revision that is retired or has problems,
