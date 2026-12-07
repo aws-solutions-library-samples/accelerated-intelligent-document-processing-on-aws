@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from idp_common.config.models import PreprocessingConfig
+
 MODULE = (
     Path(__file__).resolve().parents[2] / "feature-ui" / "src" / "companionConfig.ts"
 )
@@ -26,9 +28,12 @@ HARNESS = """
 import * as m from %s;
 let input = '';
 process.stdin.on('data', (d) => (input += d)).on('end', () => {
-  const out = JSON.parse(input).map(([fn, args]) => {
+  const out = JSON.parse(input).map(([name, args]) => {
+    if (typeof m[name] !== 'function') return { value: m[name] };
+    const before = structuredClone(args);
     try {
-      return { value: m[fn](...args) };
+      const value = m[name](...args);
+      return { value, argsUnchanged: JSON.stringify(args) === JSON.stringify(before) };
     } catch (e) {
       return { error: String(e && e.message) };
     }
@@ -71,17 +76,26 @@ def test_the_companion_switches_preprocessing_off_explicitly() -> None:
     (companion,) = _run(
         [("companionConfig", [{"classes": [1], "preprocessing": hook}])]
     )
-    assert companion == {"value": {"classes": [1], "preprocessing": OFF}}
+    assert companion["value"] == {"classes": [1], "preprocessing": OFF}
 
 
 @pytest.mark.unit
 def test_a_base_without_preprocessing_still_gets_the_off_section() -> None:
     (companion,) = _run([("companionConfig", [{"classes": [1]}])])
-    assert companion == {"value": {"classes": [1], "preprocessing": OFF}}
+    assert companion["value"] == {"classes": [1], "preprocessing": OFF}
 
 
 @pytest.mark.unit
 def test_the_base_is_not_changed() -> None:
-    base = {"classes": [1], "extraction": {"model": "m"}}
+    hook = {"enabled": True, "arn": "arn:x"}
+    base = {"classes": [1], "extraction": {"model": "m"}, "preprocessing": hook}
     (companion,) = _run([("companionConfig", [base])])
-    assert {k: v for k, v in companion["value"].items() if k != "preprocessing"} == base
+    assert companion["argsUnchanged"] is True
+    assert companion["value"]["extraction"] == base["extraction"]
+
+
+@pytest.mark.unit
+def test_the_host_reads_the_off_section_as_switched_off() -> None:
+    (off,) = _run([("PREPROCESSING_OFF", [])])
+    assert set(off["value"]) <= set(PreprocessingConfig.model_fields)
+    assert PreprocessingConfig(**off["value"]).enabled is False

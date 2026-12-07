@@ -9,8 +9,8 @@
 /**
  * The preprocessing section a companion profile saves: the hook switched off and
  * emptied. The host saves a new profile on top of the stack's `default` profile, so
- * leaving the section out would keep whatever preprocessing `default` has, and a
- * companion that runs a redaction hook would redact its own redacted copy again.
+ * leaving the section out would keep whatever preprocessing hook `default` has, and
+ * the redacted copy would run through that hook under `default`'s error policy.
  */
 export const PREPROCESSING_OFF = {
   enabled: false,

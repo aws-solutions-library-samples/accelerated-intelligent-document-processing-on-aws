@@ -250,7 +250,7 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly edge sweep no longer stops reviewing about an hour into a run.** Its Bedrock review role is assumed from the CI job's own session, which limits it to an hour, so later reviews failed with an API error. The sweep and the MR review now renew that session before a review that would outlive it. A renewal that is refused stops the run with that reason and fails the job; renewal works only while the CI job's own session lasts.
 
-- **The PII Anonymizer's Config Pairing wizard switches preprocessing off on the companion profile instead of leaving the section out.** The host saves a new profile on top of the `default` profile, so a companion without the section kept `default`'s preprocessing, and a `default` profile with a preprocessing hook would have made the companion redact its own redacted copy. The extension's version is 0.2.15 ([#2387](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2387)).
+- **The PII Anonymizer's Config Pairing wizard switches preprocessing off on the companion profile instead of leaving the section out.** The host saves a new profile on top of the `default` profile, so a companion without the section kept any preprocessing hook `default` had, and the redacted copy ran through that hook. To fix a pair made with an earlier version, run the wizard again on the same base profile; it rewrites both profiles of the pair. The extension's version is 0.2.15 ([#2387](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2387)).
 
 ## [0.6.16]
 

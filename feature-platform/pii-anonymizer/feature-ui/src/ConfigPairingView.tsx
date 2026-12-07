@@ -10,8 +10,8 @@
  *       a copy of the base + a `preprocessing` block (mode, model, redaction,
  *       companion pointer) and this feature's preprocessing.preHook entry.
  *   - companion profile   (<base>__pii_target):
- *       a copy of the base with NO preprocessing block/hook — the redacted copy
- *       is processed under this profile.
+ *       a copy of the base with its `preprocessing` section switched off — the
+ *       redacted copy is processed under this profile.
  *
  * Both are written NON-ACTIVE via the host updateConfiguration mutation. The
  * admin then activates the initiating profile (optionally in one click here).
@@ -174,7 +174,7 @@ const ConfigPairingView: React.FC<{
       const companionWarnings = await saveConfigVersion(
         companionName,
         companion,
-        `PII companion of ${base.value} — processes the redacted copy (no preprocessing hook).`,
+        `PII companion of ${base.value} — processes the redacted copy (preprocessing off).`,
       );
 
       // Initiating: base + a GENERIC preprocessing hook (single, flat: arn/args
