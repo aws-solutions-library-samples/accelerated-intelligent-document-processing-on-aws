@@ -1881,6 +1881,7 @@ export const getTestRuns = /* GraphQL */ `
       configRevision
       testSetVersion
       testSetDraftVersion
+      listIncomplete
     }
   }
 ` as GeneratedQuery<GetTestRunsQueryVariables, GetTestRunsQuery>;

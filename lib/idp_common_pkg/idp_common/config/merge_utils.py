@@ -107,9 +107,11 @@ def overlay_pricing_rows(
       earlier, and a default row deleted in the editor reappears.
 
     Entries are matched on ``name`` and units on ``name`` within an entry, the
-    keys the cost readers price by. Those readers build a name-keyed dict, so of
-    two rows with the same name the **last** one prices; a saved row is therefore
-    applied to the last default entry, and the last unit within it, of that name.
+    keys the cost readers price by. Those readers (``build_pricing_map``, the
+    control-plane rollup and the web UI's ``toPricingLookup``) combine the units
+    of entries that share a name, the **last** row winning for a unit more than
+    one of them lists; a saved row is therefore applied to the last default entry,
+    and the last unit within it, of that name, which is the one that prices.
     Saved rows are applied in order, so when a name repeats in them the later row
     wins for each unit it names. A saved entry the defaults lack is added once.
 

@@ -33,12 +33,16 @@ const App: React.FC<FeatureContext> = ({
   );
   const [activeTab, setActiveTab] = useState('pairing');
   const [hookArn, setHookArn] = useState<string | null>(null);
+  const [region, setRegion] = useState<string | null>(null);
 
   useEffect(() => {
     if (!uiAccessAllowed) return;
     api
       .getConfig()
-      .then((c) => setHookArn(c.hookFunctionArn))
+      .then((c) => {
+        setHookArn(c.hookFunctionArn);
+        setRegion(c.region ?? null);
+      })
       .catch(() => setHookArn(null));
   }, [api, uiAccessAllowed]);
 
@@ -78,6 +82,7 @@ const App: React.FC<FeatureContext> = ({
                 <ConfigPairingView
                   enabled={uiAccessAllowed}
                   hookFunctionArn={hookArn}
+                  region={region}
                 />
               ),
             },

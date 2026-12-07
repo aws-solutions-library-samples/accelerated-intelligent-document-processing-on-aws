@@ -556,6 +556,11 @@ ui_tests:
 # SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
 # the providers. See scripts/terraform_check.py for what it does and does not prove.
 #
+# This is also the only job with those binaries, so `make terraform-check` runs the
+# tests that need a real Terraform here (`make terraform-binary-tests`), with a
+# missing binary or provider failing rather than skipping. Every other job
+# skips them.
+#
 # Its own job, mirroring GitHub's `terraform_checks`, so that a release host or
 # registry outage reds this job alone. No Node and no UI dependencies: the
 # translator needs only aws-sam-translator and PyYAML, both in the lock.

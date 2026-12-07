@@ -603,6 +603,12 @@ schema, a policy rule in the Policy Schema and a `class_present` class among the
 profile's classes, that every outcome's actions and reason are valid, and, on a
 stack that has review queues, that every queue a routing rule names exists.
 
+These checks run when a save writes the routing table. A save that changes
+something else, such as the classes, can leave a routing rule that names a class
+the profile no longer has. **Create profile** still copies that profile: when the
+copy's routing rules are the source's, unchanged, a failed check is a warning and
+the copy is saved.
+
 ## Warnings
 
 **On the Routing Rules tab.**
@@ -633,6 +639,15 @@ configuration was saved, `idp-cli config-upload` prints them in its `Warnings:`
 block on standard output, after any validation warnings (see
 [config-upload](./idp-cli.md#config-upload)), and the SDK returns them in
 `ConfigUploadResult.warnings`.
+
+A **Create profile** copy is also accepted with a warning when the routing rules it
+copies unchanged from the source profile do not pass the save checks (see
+[Editing the table](#editing-the-table)). The warning names the source profile and the check
+that failed:
+
+```
+The routing rules copied unchanged from 'source-profile' do not pass the save checks: ...
+```
 
 ## Testing a table
 
