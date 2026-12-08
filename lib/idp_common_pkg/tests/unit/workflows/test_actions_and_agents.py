@@ -4,7 +4,8 @@
 """``action`` and ``agent`` steps: bindings and their allowlist, the message an action
 sends (moto SQS), the model call an agent makes (a stub Bedrock client), the provenance
 an agent output leaves, and the request-for-information chain agent -> human task with a
-draft -> action, run by ``asl_sim`` with the replay check at every step."""
+draft -> action, run by ``asl_sim`` with the replay check at every step and the task
+answered in the host's review queues."""
 
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ from idp_common.workflows.steps import StepRunner, _comparable
 from idp_common.workflows.tasks import TaskStore
 
 from .asl_sim import Machine
-from .workflow_fixtures import STEP_FUNCTION_ARN, StubStepFunctions
+from .workflow_fixtures import STEP_FUNCTION_ARN, ReviewDesk, StubStepFunctions
 
 pytestmark = pytest.mark.unit
 
@@ -299,11 +300,15 @@ def world(monkeypatch):
             agent_model_id=MODEL,
         )
         bedrock = StubBedrock([])
+        # The approval task's queue is the workflow's own, which asks its questions.
+        questions = rfi_definition()["taskTypes"]["approve_letter"]["questionnaire"]
+        desk = ReviewDesk(monkeypatch, cases, callbacks, {"wf-rfi": questions})
         runner = StepRunner(
             cases,
             definitions,
             actions=ActionSender(sqs),
             agents=AgentCaller(bedrock, MODEL),
+            review_items=desk.items,
         )
         yield {
             "api": api,
@@ -312,6 +317,7 @@ def world(monkeypatch):
             "bedrock": bedrock,
             "sqs": sqs,
             "callbacks": callbacks,
+            "desk": desk,
         }
 
 
@@ -985,7 +991,7 @@ def test_a_decision_reading_an_agent_export_records_it():
 # --- the request-for-information chain ----------------------------------------------------
 
 
-def _run_chain(world, drafts: dict[str, str]):
+def _run_chain(world):
     api, sfn, runner = world["api"], world["sfn"], world["runner"]
     api.call(AUTHOR, "startCase", {"workflowId": "rfi", "inputs": dict(INPUTS)})
     execution = sfn.executions[-1]
@@ -1015,35 +1021,20 @@ def _run_chain(world, drafts: dict[str, str]):
             return run_and_check(arguments)
         payload = arguments["Payload"]
         run_and_check(payload)
-        (task,) = api.call(ADMIN, "listTasks", {})["items"]
-        (draft,) = [p for p in task["content"] if p["type"] == "draft"]
-        assert draft["data"]["text"] == "Dear clinic, please send the notes."
-        api.call(
-            ADMIN,
-            "answerTask",
-            {"taskId": task["taskId"], "answers": {"send": True}, "drafts": drafts},
-        )
+        case_id, step_id = payload["caseId"], payload["stepId"]
+        assert world["desk"].answer(case_id, step_id, {"send": True}) == "answered"
         return world["callbacks"].sent[-1]["output"]
 
     output = Machine(asl, invoke).run(json.loads(execution["input"]))
     return execution["name"], output, checks
 
 
-@pytest.mark.parametrize(
-    ("drafts", "letter"),
-    [
-        (
-            {"letter": "Dear clinic, edited by a person."},
-            "Dear clinic, edited by a person.",
-        ),
-        ({}, "Dear clinic, please send the notes."),
-    ],
-)
-def test_the_request_for_information_chain(world, drafts, letter):
+def test_the_request_for_information_chain(world):
     url = _queue(world)
     _approve(world)
-    world["bedrock"].answers = [{"text": "Dear clinic, please send the notes."}]
-    case_id, _, checks = _run_chain(world, drafts)
+    letter = "Dear clinic, please send the notes."
+    world["bedrock"].answers = [{"text": letter}]
+    case_id, _, checks = _run_chain(world)
     assert checks == [
         "agent:draft",
         "human_task:review",

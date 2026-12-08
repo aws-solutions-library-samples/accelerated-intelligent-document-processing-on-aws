@@ -17,6 +17,8 @@ document (``idp_common.workflows.documents.DocumentSubmitter``) and returns, and
 ``DocumentSignalFunction`` resolves the token when the document is processed. A
 ``wait_document`` step registers a waiter for a document that arrives on its own
 (``idp_common.workflows.correlation.WaitRegistrar``), and the same function resolves it.
+A ``human_task`` step puts its review item in the host's review queues
+(``HITL_TABLE_NAME``), and the same function resumes it from the item's result.
 
 An ``action`` step sends to an SQS queue its approved revision binds
 (``idp_common.workflows.actions``), and an ``agent`` step calls the stack's one agent
@@ -47,6 +49,7 @@ from typing import Any
 import boto3
 
 from idp_common.decision_tables.kie import KieEngine
+from idp_common.review_queues.service import create_case_item_service
 from idp_common.utils.transient_errors import raise_if_transient
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.correlation import WaitRegistrar
@@ -129,6 +132,7 @@ _RUNNER = StepRunner(
     actions=_actions(),
     agents=_agents(),
     callbacks=TaskTokens(boto3.client("stepfunctions")),
+    review_items=create_case_item_service(),
     metrics=WorkflowMetrics.for_stack(os.environ.get("STACK_NAME", "")),
     pricing=PricingCache(
         os.environ["CONFIGURATION_TABLE"], region=os.environ.get("AWS_REGION")

@@ -100,6 +100,15 @@ def test_a_step_event_runs_the_step_and_answers_its_status(handler):
     assert handler._RUNNER.cases.get_case(case_id)["status"] == "closed"
 
 
+def test_human_tasks_go_to_the_review_table_the_stack_names(handler, monkeypatch):
+    assert handler._RUNNER.review_items is None
+    monkeypatch.setenv("HITL_TABLE_NAME", "hitl")
+    spec = importlib.util.spec_from_file_location("workflow_steps_index_hitl", HANDLER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._RUNNER.review_items.store.table_name == "hitl"
+
+
 def test_an_unknown_kind_raises_so_the_state_machine_catches_it(handler):
     with pytest.raises(ValueError, match="unknown step kind"):
         handler.handler({"caseId": _case(handler), "kind": "shell"})

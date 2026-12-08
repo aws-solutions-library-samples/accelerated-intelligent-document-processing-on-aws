@@ -35,7 +35,7 @@ import base64
 import datetime as dt
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -614,6 +614,18 @@ def task_view(task: Mapping[str, Any], *, now: Optional[str] = None) -> dict[str
         view["expiredAt"] = task.get("expiredAt")
         view["expiryReason"] = task.get("expiryReason")
     return view
+
+
+def live_tasks(events: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The ``task_created`` events of a case's tasks that still wait, one per step: a
+    later ``task_answered`` or ``task_expired`` of the step ends its task."""
+    waiting: dict[str, Mapping[str, Any]] = {}
+    for event in events:
+        if event["type"] == "task_created":
+            waiting[event["stepId"]] = event
+        elif event["type"] in ("task_answered", "task_expired"):
+            waiting.pop(event["stepId"], None)
+    return list(waiting.values())
 
 
 def waiting_on_task(task: Mapping[str, Any]) -> dict[str, Any]:
