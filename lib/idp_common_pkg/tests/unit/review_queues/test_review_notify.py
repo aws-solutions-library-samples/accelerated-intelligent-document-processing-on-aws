@@ -183,6 +183,14 @@ class TestNotices:
             assert f"**{title}**" in kwargs["body"]
         assert kwargs["link"] == case_item_link(CASE_KEY)
 
+    def test_a_reminder_asks_for_answers_on_a_case_item(self):
+        with patch(NOTIFY) as sent:
+            review_notify.task_reminder(_item())
+            review_notify.task_reminder(_item(doc_key=CASE_KEY, case=case_subject()))
+        document, case = (c.kwargs["body"] for c in sent.call_args_list)
+        assert document.endswith("Annotate and complete it from My Work › Tasks.")
+        assert case.endswith("still open. Answer it from My Work › Tasks.")
+
     def test_a_case_item_link_is_an_internal_route_to_its_page(self):
         link = case_item_link(CASE_KEY)
         assert link == "/review-queues/cases/" + CASE_KEY.replace("#", "%23")

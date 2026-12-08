@@ -36,8 +36,8 @@ def case_subject(**overrides) -> CaseSubject:
         correlation_id="tk-example",
         title="Claim 1042: dental cleaning",
         reason="Dental cleaning, $95: no rule covers it",
-        due_at="2026-12-09T10:00:00.000Z",
-        timeout_at="2026-12-15T10:00:00.000Z",
+        due_at="2099-12-09T10:00:00.000Z",
+        timeout_at="2099-12-15T10:00:00.000Z",
         documents=[
             CaseDocument(object_key="claims/1042/bill.pdf", label="Bill"),
             CaseDocument(object_key="claims/1042/notes.pdf"),

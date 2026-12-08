@@ -23,7 +23,10 @@ import pytest
 from idp_common.review_queues import keys
 from idp_common.review_queues.api_models import CreateQueueArgs
 from idp_common.review_queues.directory import QueueDirectory
-from idp_common.review_queues.exceptions import ReviewValidationError
+from idp_common.review_queues.exceptions import (
+    ReviewConflict,
+    ReviewValidationError,
+)
 from idp_common.review_queues.models import (
     CallerContext,
     QueueRef,
@@ -33,7 +36,6 @@ from idp_common.review_queues.models import (
 )
 from idp_common.review_queues.queue_defs import (
     DEFAULT_QUEUE_ID,
-    DEFAULT_REJECT_REASONS,
     DEFAULT_RELEASE_REASONS,
     QueueDefinition,
 )
@@ -274,13 +276,9 @@ WORKS = [
 ]
 
 #: The per-item operations only a document's review has: (name, held, call).
+#: Submit, Reject and Move end or move a case item in its own way
+#: (``test_case_item_endings``).
 REFUSED = [
-    ("complete", True, lambda s: s.complete(ANNOTATOR, KEY, CYCLE, answers=ANSWERS)),
-    (
-        "reject",
-        True,
-        lambda s: s.reject(ANNOTATOR, KEY, CYCLE, DEFAULT_REJECT_REASONS[0]),
-    ),
     (
         "skip_review",
         False,
@@ -300,7 +298,6 @@ REFUSED = [
         True,
         lambda s: s.save_draft(ANNOTATOR, KEY, CYCLE, "1", {"a": 1}, None),
     ),
-    ("move", False, lambda s: s.move(ADMIN, KEY, CYCLE, DEFAULT_QUEUE_ID)),
     ("document_results", False, lambda s: s.document_results(ADMIN, KEY)),
 ]
 
@@ -341,18 +338,21 @@ class TestPerItemOperations:
         _put_case(env, owner=ANNOTATOR, case=None)
 
         env.service.get_item_detail(ANNOTATOR, KEY)
-        with pytest.raises(ReviewValidationError, match="DOCUMENT_ONLY"):
+        with pytest.raises(ReviewConflict, match="CASE_UNREADABLE"):
             env.service.complete(ANNOTATOR, KEY, CYCLE, answers=ANSWERS)
 
         assert _used(env) == []
 
-    def test_deleting_its_queue_leaves_it_where_it_is(self, env):
+    def test_deleting_its_queue_moves_it_with_its_questions(self, env):
         _put_case(env)
-        before = _stored(env.store)
 
-        assert env.service.delete_queue(ADMIN, "adjusters") == 0
+        assert env.service.delete_queue(ADMIN, "adjusters") == 1
 
-        assert _stored(env.store) == before
+        moved = env.store.get_item(KEY)
+        assert (moved.queue, moved.questionnaire_queue) == (
+            DEFAULT_QUEUE_ID,
+            "adjusters",
+        )
         assert _used(env) == []
 
 
@@ -369,10 +369,10 @@ class TestSweep:
             lease_expires_at_ms=now_ms - 1,
             **due,
         )
-        # A case item is never held or finalized; one that were is left alone.
+        # A case item is never held; one that were is left alone. A finalizing
+        # one has its result published (test_case_item_endings).
         held = _put_case(env, case_id="c-held", state="HOLDING", **due)
-        ending = _put_case(env, case_id="c-ending", state="FINALIZING", **due)
-        untouched = {r.doc_key: _stored(env.store, r.doc_key) for r in (held, ending)}
+        untouched = {held.doc_key: _stored(env.store, held.doc_key)}
         sweeper = ReviewSweeper(
             env.store,
             sfn_client=_Tripwire("sfn"),
@@ -392,7 +392,7 @@ class TestSweep:
 
         assert _used(env) == []
         assert sweeper.sfn.calls == sweeper.lambda_client.calls == []
-        assert (report.visited, report.warned, report.expired) == (4, 1, 1)
+        assert (report.visited, report.warned, report.expired) == (3, 1, 1)
         assert (report.withdrawn, report.holds_reaped, report.finalize_resent) == (
             0,
             0,
@@ -456,8 +456,8 @@ class TestTheItemView:
             "correlationId": "tk-example",
             "title": "Claim 1042: dental cleaning",
             "reason": "Dental cleaning, $95: no rule covers it",
-            "dueAt": "2026-12-09T10:00:00.000Z",
-            "timeoutAt": "2026-12-15T10:00:00.000Z",
+            "dueAt": "2099-12-09T10:00:00.000Z",
+            "timeoutAt": "2099-12-15T10:00:00.000Z",
             "documents": [
                 {"objectKey": "claims/1042/bill.pdf", "label": "Bill"},
                 {"objectKey": "claims/1042/notes.pdf", "label": None},

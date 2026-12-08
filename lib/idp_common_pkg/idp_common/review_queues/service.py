@@ -117,6 +117,7 @@ from .results import (
     build_result,
     current_refs,
     document_part,
+    publish_case_result,
     resolve_results,
     result_json,
 )
@@ -578,7 +579,7 @@ class ReviewQueueService:
         if not record.questionnaire_version:
             return None
         questionnaire = self.directory.queue_defs.get_questionnaire(
-            record.queue, record.questionnaire_version
+            record.questionnaire_queue or record.queue, record.questionnaire_version
         )
         if questionnaire is None:
             logger.error(
@@ -1721,18 +1722,20 @@ class ReviewQueueService:
             mode="submit" if outcome == "complete" else "reject",
         )
         _, _, now_iso = self._now()
-        if document is _UNREAD:
-            document = self._document(record.doc_key)
-        content = [
-            document_part(
-                s3=self.s3,
-                doc_key=record.doc_key,
-                document=document,
-                section_ids=record.sections,
-                extracted_data=record.extracted_data_mode,
-                input_bucket=os.environ.get("INPUT_BUCKET"),
+        content = []
+        if record.subject == "document":
+            if document is _UNREAD:
+                document = self._document(record.doc_key)
+            content.append(
+                document_part(
+                    s3=self.s3,
+                    doc_key=record.doc_key,
+                    document=document,
+                    section_ids=record.sections,
+                    extracted_data=record.extracted_data_mode,
+                    input_bucket=os.environ.get("INPUT_BUCKET"),
+                )
             )
-        ]
         result = build_result(
             queue=record.queue,
             cycle_id=record.cycle_id,
@@ -1932,13 +1935,14 @@ class ReviewQueueService:
         new.disposition = disposition
         new.disposed_by = caller.email
         new.disposed_at = now_iso
-        new.finalize_attempt = 1
-        new.finalize_token = finalize_token(object_key, old.cycle_id, 1)
-        new.finalize_execution_name = finalize_execution_name(
-            object_key, new.finalize_token
-        )
-        new.finalize_requested_at = now_iso
-        new.finalize_resend_count = 0
+        if new.subject == "document":
+            new.finalize_attempt = 1
+            new.finalize_token = finalize_token(object_key, old.cycle_id, 1)
+            new.finalize_execution_name = finalize_execution_name(
+                object_key, new.finalize_token
+            )
+            new.finalize_requested_at = now_iso
+            new.finalize_resend_count = 0
         owner = old.owner_key
         self._release_fields(new)
         new.sweep_at_ms = now_ms + FINALIZE_SWEEP_MS
@@ -1979,7 +1983,12 @@ class ReviewQueueService:
                 ) from None
             self._raise_lease_failure(object_key, owner or caller.reviewer_key)
         self._republish_in_review(new, now, document=document)
-        sent = self._send_finalize(new)
+        if new.subject == "case":
+            # No run: the result goes to the workflow, and the item ends.
+            new = self.finish_case_item(new)
+            sent = new.state != FINALIZING
+        else:
+            sent = self._send_finalize(new)
         if not sent and access == "skip":
             try:
                 _, ms, iso_now = self._now()
@@ -2129,7 +2138,6 @@ class ReviewQueueService:
         # Access first: a caller who may not work this item learns nothing about its
         # queue's checklist or reasons from the argument checks below.
         self._check_access(caller, record)
-        self._document_only(object_key, "Submit")
         rq = self._rq(record.profile)
         definition = rq.queue(record.queue)
         reason_entry = resolve_reason(
@@ -2143,6 +2151,18 @@ class ReviewQueueService:
         # Refused here as the write below refuses it, before anything is read
         # or copied for a caller who cannot complete the item.
         self._check_disposable(caller, record, cycle_id)
+        if record.subject == "case":
+            return self._complete_case(
+                caller,
+                record,
+                result,
+                reason_entry,
+                review_note,
+                answers=answers,
+                channel=channel,
+                checklist=checklist,
+                template=template,
+            )
         document = self._document(object_key)
         result_txn, result_details = self._result_txn(
             caller,
@@ -2378,7 +2398,6 @@ class ReviewQueueService:
         # Access first: a caller who may not work this item learns nothing about its
         # queue's reject reasons from the argument check below.
         self._check_access(caller, record)
-        self._document_only(object_key, "Reject")
         rq = self._rq(record.profile)
         definition = rq.queue(record.queue)
         reason_entry = resolve_reason(
@@ -2387,6 +2406,8 @@ class ReviewQueueService:
             result=ReviewResult.REJECTED,
         )
         self._check_disposable(caller, record, cycle_id)
+        if record.subject == "case":
+            self._check_case_open(record)
         result_txn, result_details = self._result_txn(
             caller, record, answers=answers, channel=channel, outcome="rejected"
         )
@@ -2613,9 +2634,21 @@ class ReviewQueueService:
         review_note: Optional[str] = None,
     ) -> ReviewItemView:
         old = self._supervised(caller, object_key, cycle_id)
-        self._document_only(object_key, "Move")
         if old.state not in (OPEN, CLAIMED):
             raise ReviewConflict("INVALID_STATE", f"the item is {old.state}")
+        return self._move(caller, old, target_queue, review_note)
+
+    def _move(
+        self,
+        caller: CallerContext,
+        old: ReviewItemRecord,
+        target_queue: str,
+        review_note: Optional[str],
+        *,
+        reroute: Optional[ReasonEntry] = None,
+    ) -> ReviewItemView:
+        """Put the item OPEN in another queue: an Admin's Move, or, with
+        ``reroute``, the reroute of a case item by its holder."""
         target = self._rq(old.profile).queue(target_queue)
         if target is None:
             raise ReviewValidationError(
@@ -2637,35 +2670,44 @@ class ReviewQueueService:
         self._release_fields(new)
         new.queue = target.id
         new.priority = target.priority
+        result = ReviewResult.REROUTED if reroute else ReviewResult.MOVED
         moved = record_result(
             new,
-            ReviewResult.MOVED,
+            result,
             by=caller.email,
             at=now_iso,
             queue=old.queue,
+            reason=reroute,
             note=review_note,
         )
         new.status_sequence += 1
-        # The item answers the target queue's questionnaire and shows what that
-        # queue shows. Answers saved for the old queue's questions are discarded
-        # (keeping them across a move is a later increment).
-        for name, value in presentation(target).items():
-            setattr(new, name, value)
         extra = (
             [self.store.counter_txn_item(former_key, -1, now_iso=now_iso)]
             if former_key
             else []
         )
-        extra.append({"Delete": {"Key": keys.answers_key(object_key, old.cycle_id)}})
+        if new.subject == "case":
+            # A case item keeps the questions it was asked, and the answers saved.
+            new.questionnaire_queue = old.questionnaire_queue or old.queue
+        else:
+            # The item answers the target queue's questionnaire and shows what that
+            # queue shows. Answers saved for the old queue's questions are discarded
+            # (keeping them across a move is a later increment).
+            for name, value in presentation(target).items():
+                setattr(new, name, value)
+            extra.append(
+                {"Delete": {"Key": keys.answers_key(old.doc_key, old.cycle_id)}}
+            )
         extra.extend(
             self._history(
                 new,
-                "moved",
+                "rerouted" if reroute else "moved",
                 caller.email,
                 {
                     "from": old.queue,
                     "to": target.id,
-                    "result": ReviewResult.MOVED.value,
+                    "result": result.value,
+                    **({"reason": reroute.key} if reroute else {}),
                     **({"note": review_note} if review_note else {}),
                     "review": _review_details(moved),
                 },
@@ -2673,22 +2715,25 @@ class ReviewQueueService:
                 now_iso,
             )
         )
+        condition, values = (
+            self._disposition_condition(caller, old, now_ms)
+            if reroute
+            else ("#st = :st", {":st": old.state})
+        )
         try:
-            self._write(
-                old,
-                new,
-                condition="#st = :st",
-                values={":st": old.state},
-                extra_txn=extra,
-            )
+            self._write(old, new, condition=condition, values=values, extra_txn=extra)
         except DynamoDBTransactionCanceledError:
+            if reroute:
+                self._raise_lease_failure(
+                    old.doc_key, old.owner_key or caller.reviewer_key
+                )
             raise ReviewConflict(
                 "INVALID_STATE", "the item changed; reload it"
             ) from None
         self._republish_in_review(new, now)
         groups, emails = self.directory.members(new.profile, new.queue)
         self._safe_registry(new.ref, groups, emails, now_iso)
-        if former_email:
+        if former_email and not reroute:
             self.notify.claim_released(new, former_email, "move")
         return item_view(new, caller)
 
@@ -2943,7 +2988,7 @@ class ReviewQueueService:
                 moved += 1
             except (ReviewConflict, ReviewItemNotFound, ReviewValidationError) as exc:
                 # Changed since the listing (disposed, withdrawn, already moved):
-                # it no longer needs moving. A case item stays: Move refuses it.
+                # it no longer needs moving.
                 logger.info("event=review_queue_delete_item_skipped code=%s", exc.code)
         default = self._rq("").queue(DEFAULT_QUEUE_ID)
         _, _, now_iso = self._now()
@@ -3296,6 +3341,136 @@ class ReviewQueueService:
             ) from None
         logger.info("event=review_case_item_created queue=%s", definition.id)
         return record
+
+    def _check_case_open(self, record: ReviewItemRecord) -> None:
+        """Refuse a case item's ending once its step has timed out, or when the
+        item has lost the case its result is published for."""
+        case = record.case
+        if case is None:
+            raise ReviewConflict("CASE_UNREADABLE", "the item has lost its case")
+        if case.timeout_at and self._now()[2] >= case.timeout_at:
+            raise ReviewConflict("CASE_TIMED_OUT", "the case's step has timed out")
+
+    def _complete_case(
+        self,
+        caller: CallerContext,
+        record: ReviewItemRecord,
+        result: ReviewResult,
+        reason_entry: Optional[ReasonEntry],
+        review_note: Optional[str],
+        *,
+        answers: Any,
+        channel: Optional[str],
+        checklist: Optional[Sequence[bool]],
+        template: list[str],
+    ) -> ReviewItemView:
+        """Submit a case item, or reroute it (CR-11); no document is processed.
+
+        Submit saves its result as a document's item does, then publishes it for
+        the workflow (:meth:`finish_case_item`). A reroute moves it to its reason's
+        target queue, with its questions and saved answers.
+        """
+        self._check_case_open(record)
+        if result is ReviewResult.REROUTED:
+            if answers is not None:
+                raise ReviewValidationError(
+                    "BAD_ARGUMENT", "a reroute keeps the saved answers; save them first"
+                )
+            return self._move(
+                caller, record, reason_entry.target, review_note, reroute=reason_entry
+            )
+        result_txn, result_details = self._result_txn(
+            caller, record, answers=answers, channel=channel, outcome="complete"
+        )
+
+        def apply(r: ReviewItemRecord) -> None:
+            r.checklist = list(checklist) if checklist is not None else None
+            r.checklist_template = template
+            _same_presentation(record, r)
+            if result_txn:
+                r.result_outcome = "complete"
+
+        return self._finalize(
+            caller,
+            record.doc_key,
+            record.cycle_id,
+            disposition="complete",
+            apply=apply,
+            result=result,
+            reason_entry=reason_entry,
+            review_note=review_note,
+            details=result_details,
+            extra_txn=result_txn,
+        )
+
+    def finish_case_item(self, record: ReviewItemRecord) -> ReviewItemRecord:
+        """Publish a finalizing case item's result for its workflow, then end it.
+
+        A put that fails leaves the item FINALIZING, and the sweeper calls this
+        again. Returns the item as it then is.
+        """
+        try:
+            result = self.store.get_result(record.doc_key, record.cycle_id)
+            publish_case_result(self.s3, self.output_bucket, record, result)
+        except Exception:  # noqa: BLE001 — the sweeper publishes it again
+            logger.error("event=review_case_result_publish_failed", exc_info=True)
+            _put_metric("ReviewCaseResultPublishFailures")
+            return record
+        done = record.model_copy(deep=True)
+        done.state = (
+            QueueItemState.REJECTED.value
+            if record.disposition == "rejected"
+            else QueueItemState.COMPLETE.value
+        )
+        done.sweep_at_ms = None
+        done.finalized_at = self._now()[2]
+        try:
+            return self._write(record, done)
+        except DynamoDBTransactionCanceledError:
+            logger.info("event=review_case_end_skipped reason=state_changed")
+            return record
+
+    def expire_case_item(self, key: str, cycle_id: str) -> bool:
+        """Withdraw a case item, as ``expired``, when its step times out (CR-13).
+
+        For the workflows stack: the step's ``TimeoutSeconds`` is the item's clock
+        and the workflow is the one told, so nothing is published. An open or
+        claimed item is withdrawn and its holder's claim freed (True); an item of
+        another cycle, one being finished and one that has ended are left (False).
+        """
+        if not keys.is_case_key(key):
+            raise ReviewValidationError("BAD_ARGUMENT", "the key isn't a case item's")
+        for _ in range(3):
+            old = self.store.get_item(key)
+            if (
+                old is None
+                or old.cycle_id != cycle_id
+                or old.state not in (OPEN, CLAIMED)
+            ):
+                return False
+            _, now_ms, now_iso = self._now()
+            new = old.model_copy(deep=True)
+            new.state = WITHDRAWN
+            self._release_fields(new)
+            new.withdrawn_reason = "expired"
+            new.withdrawn_at = now_iso
+            extra = (
+                [self.store.counter_txn_item(old.owner_key, -1, now_iso=now_iso)]
+                if old.state == CLAIMED and old.owner_key
+                else []
+            )
+            extra.extend(
+                self._history(
+                    new, "withdrawn", None, {"reason": "expired"}, now_ms, now_iso
+                )
+            )
+            try:
+                self._write(old, new, extra_txn=extra)
+            except DynamoDBTransactionCanceledError:
+                continue  # Another writer won: read the item again.
+            logger.info("event=review_case_item_expired")
+            return True
+        raise ReviewConflict("INVALID_STATE", "the item keeps changing; try again")
 
 
 # ------------------------------------------------------------------ factory

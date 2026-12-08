@@ -27,6 +27,10 @@ the S3 version of the document and of each shown section's extracted data, so th
 item can be reopened as it was while the stack's data retention keeps those
 versions. A version that cannot be read is ``null``; the result is still saved.
 
+A case item's result is also published for its workflow, as
+``s3://<OutputBucket>/cases/<caseId>/<stepId>/review/result-<cycleId>.json``
+(:func:`publish_case_result`); the object's S3 event resumes the step.
+
 ``submitted_by.kind`` is ``person`` (only signed-in users submit results today)
 and ``via`` is the channel the client declared: ``web_ui`` or ``api``. ``sdk`` and
 ``cli`` are reserved for a later increment. The channel is self-reported; the user
@@ -168,6 +172,51 @@ def result_json(result: Mapping[str, Any]) -> str:
             "RESULT_TOO_LARGE", "the result is too large to save"
         )
     return text
+
+
+def case_result_key(record: Any) -> str:
+    """Where a case item's result is published, in the Output bucket."""
+    case = record.case
+    return f"cases/{case.case_id}/{case.step_id}/review/result-{record.cycle_id}.json"
+
+
+def publish_case_result(
+    s3: Any, bucket: str, record: Any, result: Mapping[str, Any]
+) -> str:
+    """Write a case item's saved result for its workflow; return the object's key.
+
+    The result with the correlation id, the case and the item, and the reason the
+    reviewer chose. Never the review note, which stays out of events.
+    """
+    case = record.case
+    latest = record.recorded_results[-1] if record.recorded_results else None
+    body = {
+        "correlation_id": case.correlation_id,
+        "case": case.model_dump(
+            include={"case_id", "workflow_id", "workflow_revision", "step_id", "seq"}
+        ),
+        "item": {"key": record.doc_key, "cycle_id": record.cycle_id},
+        "outcome": result["outcome"],
+        "reason": (
+            {"key": latest.review_reason, "label": latest.review_reason_label}
+            if latest is not None and latest.review_reason
+            else None
+        ),
+        "queue": result["queue"],
+        "questionnaire": result["questionnaire"],
+        "submitted_by": result["submitted_by"],
+        "submitted_at": result["submitted_at"],
+        "answers": result["answers"],
+        "labels": result["labels"],
+    }
+    key = case_result_key(record)
+    s3.write_content(
+        json.dumps(body, separators=(",", ":"), ensure_ascii=False),
+        bucket,
+        key,
+        "application/json",
+    )
+    return key
 
 
 # ------------------------------------------------------------- references

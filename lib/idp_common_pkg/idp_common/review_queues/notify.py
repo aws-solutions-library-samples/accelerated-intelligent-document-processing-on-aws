@@ -199,12 +199,13 @@ def task_reminder(item: ReviewItemRecord) -> None:
     """An assigned item is still open after its queue's time limit."""
     if not item.owner_email:
         return
+    action = "Answer" if item.subject == "case" else "Annotate and complete"
     _post(
         type_id="review.task_reminder",
         title=f"{_title(item)}: still to complete",
         body=(
             f"**{_title(item)}** in queue **{item.queue}** was assigned to "
-            "you and is still open. Annotate and complete it from My Work › Tasks."
+            f"you and is still open. {action} it from My Work › Tasks."
         ),
         link=_link(item),
         users=[item.owner_email],

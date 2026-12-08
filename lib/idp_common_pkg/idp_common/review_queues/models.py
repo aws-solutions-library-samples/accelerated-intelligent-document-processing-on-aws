@@ -248,6 +248,7 @@ class CaseSubject(_Record):
     title: str = Field(min_length=1, max_length=200)
     reason: Optional[str] = Field(default=None, max_length=2000)
     due_at: Optional[str] = None
+    #: When the step times out: the item takes no ending after it.
     timeout_at: Optional[str] = None
     #: The documents the item names: none, one or several.
     documents: list[CaseDocument] = Field(default_factory=list, max_length=50)
@@ -375,6 +376,9 @@ class ReviewItemRecord(_Record):
     #: the queue asked no questions when it was queued, and on an item written
     #: before questionnaires existed or rewritten by a release that predates them.
     questionnaire_version: Optional[int] = None
+    #: The queue whose questionnaire that version is, when it is not ``queue``: a
+    #: case item keeps its questions when it is moved. ``None`` reads as ``queue``.
+    questionnaire_queue: Optional[str] = None
     #: ``edit``, ``view_only`` or ``hidden``; ``None`` reads as ``edit``.
     extracted_data: Optional[str] = None
     #: ``shown`` or ``not_shown``; ``None`` reads as ``shown``.

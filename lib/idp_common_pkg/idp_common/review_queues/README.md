@@ -119,17 +119,55 @@ A case item has no document, tracking row, status object or finalize run:
 
 - Opening it reads no document, so a missing one never withdraws it, and it shows
   no sections or earlier results.
-- Complete, Reject, Skip review, Skip All Reviews, Move, Send back, the completion
-  plan, section drafts and `listDocumentReviewResults` refuse it (`DOCUMENT_ONLY`).
-  Deleting its queue leaves it where it is, since Move refuses it.
+- Submit and Reject save its result (`RESULT#<cycleId>`, with no content parts)
+  in the write that makes it FINALIZING, then publish the result for its workflow
+  (`finish_case_item`; the object is shown below) and end it COMPLETE or
+  REJECTED; no document is processed. A put that fails leaves it FINALIZING, and the sweeper publishes it
+  again. Neither is taken once the step's `timeout_at` has passed
+  (`CASE_TIMED_OUT`).
+- Move, a reroute (Submit with a reroute reason, which moves it to the reason's
+  target queue) and deleting its queue put it OPEN in another queue with the
+  questions it was asked (`questionnaire_queue`) and its saved answers.
+- `expire_case_item(key, cycle_id)`, for the workflows stack, withdraws an open or
+  claimed item as `expired` when its step times out, freeing its holder's claim.
+  The workflow is the one told, so nothing is published; an item being finished is
+  left to finish.
+- Skip review, Skip All Reviews, Send back, the completion plan, section drafts
+  and `listDocumentReviewResults` refuse it (`DOCUMENT_ONLY`).
 - Claim, Claim next, Release, assignment, take over, saved answers and
   `getReviewResult` work as for a document's item, and write no status object or
   tracking row. The listings, counts and overview show it beside documents.
-- The sweeper sends its reminders and skips the tracking-row, phase-1 and finalize
-  checks. Its history has no document history twin, and its notices are titled
-  with the case's title.
+- The sweeper sends its reminders, publishes a finalizing one's result again,
+  and skips the tracking-row and phase-1 checks. Its history has no document
+  history twin, and its notices are titled with the case's title.
 - No document item is written under `CASE#`: both document writers refuse the key
   (`CASE_KEY`), and `withdraw` and `purge_document` change nothing for one.
+
+A case item's result is published to the Output bucket as
+`cases/<caseId>/<stepId>/review/result-<cycleId>.json`
+(`results.publish_case_result`). The bucket sends its S3 events to EventBridge,
+where the workflows stack resumes the step. The object is the saved result with
+the case and the item, and the reason the reviewer chose, never the review note:
+
+```json
+{
+  "correlation_id": "tk-...",
+  "case": {"case_id": "c-...", "workflow_id": "claim-review",
+           "workflow_revision": 3, "step_id": "adjust", "seq": 7},
+  "item": {"key": "CASE#c-...#adjust", "cycle_id": "..."},
+  "outcome": "complete",
+  "reason": null,
+  "queue": "adjusters",
+  "questionnaire": {"id": "adjusters", "version": 1},
+  "submitted_by": {"user": "...", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-12-08T10:42:08.000Z",
+  "answers": {"covered": true},
+  "labels": {}
+}
+```
+
+`outcome` is `complete` or `rejected`, and `reason` is the chosen reason's `key`
+and `label`, or `null`. A put retried after a failure writes the object again.
 
 ### History items and the document's history
 
