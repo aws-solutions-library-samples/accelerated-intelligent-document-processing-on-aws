@@ -49,7 +49,7 @@ the re-sync procedure.
    `sidecar` or `dropped`), and the Redaction Report shows it in its **Attributes**
    column.
 3. That upload re-triggers processing — the redacted copy is processed under the
-   **companion** configuration profile (which has **no** preprocessing hook, so it is
+   **companion** configuration profile (which has preprocessing switched off, so it is
    not redacted again; a `(REDACTED)`-marker guard is the belt-and-suspenders).
 4. Depending on **mode**, the hook either deletes the original or lets it run too.
 
@@ -76,8 +76,9 @@ configuration profile into a matched pair (base truncated to keep names ≤ 50 c
 
 - `<base>__pii_stop` / `<base>__pii_go` — *initiating* profile: base + the
   generic `preprocessing` hook (ARN + PII args, flat on the section).
-- `<base>__pii_target` — *companion* profile: base with **no** preprocessing
-  hook; the redacted copy is processed under it.
+- `<base>__pii_target` — *companion* profile: base with `preprocessing` switched
+  off (`enabled: false`), since a profile that leaves the section out inherits the
+  `default` profile's; the redacted copy is processed under it.
 
 Both are created **non-active**; the admin activates the initiating profile (one
 click). A minimal `config-preset/pii-preprocessing.yaml` is also installed as a

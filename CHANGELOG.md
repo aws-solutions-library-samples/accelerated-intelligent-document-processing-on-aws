@@ -254,6 +254,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly cross-feature edge sweep reviews three edges at once.** A run's reviews are bounded by the CI job's own session, which renewal of the review role's session cannot outlast, so three at a time a run reaches more edges before that limit; the rest are still marked not run. The edges are still reported in the plan's order.
 
+- **The PII Anonymizer's Config Pairing wizard switches preprocessing off on the companion profile instead of leaving the section out.** The host saves a new profile on top of the `default` profile, so a companion without the section kept any preprocessing hook `default` had, and the redacted copy ran through that hook. To fix a pair made with an earlier version, run the wizard again on the same base profile; it rewrites both profiles of the pair. The extension's version is 0.2.15 ([#2387](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2387)).
+
 ## [0.6.16]
 
 ### Added
