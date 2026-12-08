@@ -16786,6 +16786,11 @@ Resources:
         TestSetBucketName: !Ref TestSetBucket
         TrackingTableName: !Ref TrackingTable
         ConfigurationTableName: !Ref ConfigurationTable
+        # Where human_task steps put their review items, kept as long as the
+        # stack keeps its data.
+        HITLTableName: !Ref HITLTable
+        HITLTableArn: !GetAtt HITLTable.Arn
+        DataRetentionInDays: !Ref DataRetentionInDays
         # The host REST API, exported by the workflows stack as WorkflowsApiUrl.
         HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
         # The Workflow API verifies the ID token the dispatcher forwards against

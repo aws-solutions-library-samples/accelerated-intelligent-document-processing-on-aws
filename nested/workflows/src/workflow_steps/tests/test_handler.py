@@ -243,6 +243,40 @@ def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resou
     }
 
 
+def test_the_step_function_writes_review_items_only_in_case_partitions(resources):
+    policy = resources["WorkflowStepsReviewItemsPolicy"]["Properties"]
+    assert policy["Roles"] == [{"Ref": "WorkflowStepsFunctionRole"}]
+    items, reads = policy["PolicyDocument"]["Statement"]
+    assert items["Resource"] == reads["Resource"] == {"Ref": "HITLTableArn"}
+    # A case item and its history: CASE#<caseId>#<stepId>, and nothing else.
+    assert items["Action"] == ["dynamodb:GetItem", "dynamodb:PutItem"]
+    assert items["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CASE#*"]}
+    }
+    # Queue definitions and questionnaire versions, read only.
+    assert reads["Action"] == "dynamodb:GetItem"
+    assert reads["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["QDEF", "QNR#*"]}
+    }
+    others = {
+        k: v for k, v in resources.items() if k != "WorkflowStepsReviewItemsPolicy"
+    }
+    assert "HITLTableArn" not in repr(others)
+    env = resources["WorkflowStepsFunction"]["Properties"]["Environment"]["Variables"]
+    assert env["HITL_TABLE_NAME"] == {"Ref": "HITLTableName"}
+    assert env["DATA_RETENTION_IN_DAYS"] == {"Ref": "DataRetentionInDays"}
+
+
+def test_the_main_stack_passes_the_review_table():
+    main = yaml.load(  # noqa: S506 - SafeLoader subclass
+        (TEMPLATE.parents[2] / "template.yaml").read_text(), Loader=_Loader
+    )["Resources"]
+    params = main["WORKFLOWSSTACK"]["Properties"]["Parameters"]
+    assert params["HITLTableName"] == {"Ref": "HITLTable"}
+    assert params["HITLTableArn"] == {"GetAtt": "HITLTable.Arn"}
+    assert params["DataRetentionInDays"] == {"Ref": "DataRetentionInDays"}
+
+
 def test_the_live_check_definition_validates_and_compiles():
     from idp_common.workflows.compiler import compile, structural_problems
     from idp_common.workflows.models import parse_definition, unshipped_steps

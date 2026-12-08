@@ -102,7 +102,18 @@ its revision, the step and the seq of its `task_created` event, a correlation id
 title, a reason, due and timeout times, and the documents it names, which may be
 none or several. The API returns them as `ReviewItem.subject` and `ReviewItem.case`.
 A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
-see one. Nothing in the library creates one yet.
+see one.
+
+`ReviewQueueService.create_case_item(case, queue=, questionnaire_version=None)`
+creates one, for the workflows stack, from `create_case_item_service()`, which
+wires no document dependency. That stack's step function may write only `CASE#*`
+partitions and read `QDEF` and `QNR#*` (`nested/workflows/template.yaml`,
+`WorkflowStepsReviewItemsPolicy`). The queue must exist, be on and ask questions;
+the item answers the version given, which must exist, or the queue's current one.
+It is written OPEN, kept for the stack's data retention, with a `created` history
+entry in the same transaction. While the step's item is live, a create is refused
+(`LIVE_ITEM`), and `live_case_item(case_id, step_id)` finds that item for a
+retried call; once it has ended, a create starts a new cycle.
 
 A case item has no document, tracking row, status object or finalize run:
 

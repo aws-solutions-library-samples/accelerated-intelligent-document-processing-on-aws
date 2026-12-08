@@ -95,6 +95,18 @@ Parameters:
     Description: >-
       The main stack's ConfigurationTable, read to check that a run_profile step's
       profile exists
+  # The host's review queues, where human_task steps put their review items
+  # (idp_common.review_queues, "Case items").
+  HITLTableName:
+    Type: String
+    Description: The main stack's HITLTable, where a human_task step's review item is written
+  HITLTableArn:
+    Type: String
+    Description: The ARN of HITLTable
+  DataRetentionInDays:
+    Type: Number
+    Default: 365
+    Description: The main stack's data retention, which a review item is kept for
   HostApiUrl:
     Type: String
     Description: >-
@@ -893,6 +905,9 @@ Resources:
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
           # agent steps (WorkflowStepsActionsPolicy below).
           WORKFLOWS_AGENT_MODEL_ID: !Ref WorkflowsAgentModelId
+          # human_task steps' review items (WorkflowStepsReviewItemsPolicy below).
+          HITL_TABLE_NAME: !Ref HITLTableName
+          DATA_RETENTION_IN_DAYS: !Ref DataRetentionInDays
           # The stack's guardrail, which the host's Bedrock client applies.
           GUARDRAIL_ID_AND_VERSION:
             !If [
@@ -1123,6 +1138,45 @@ Resources:
               Action: bedrock:ApplyGuardrail
               Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
             - !Ref AWS::NoValue
+
+  ###########################################################################
+  # Review items (idp_common.review_queues, "Case items"). A human_task step
+  # puts its review item in the host's HITLTable itself, with this grant, as
+  # the MCP handler reads review results, rather than through the review
+  # queues resolver, whose direct invoke acts as an Admin. It writes only case
+  # items' own partitions (CASE#<caseId>#<stepId>: the item and its history),
+  # and reads the queue definitions and questionnaire versions an item is
+  # checked against. The table is encrypted with CustomerManagedEncryptionKeyArn,
+  # which the role already holds.
+  ###########################################################################
+  WorkflowStepsReviewItemsPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkflowReviewItems
+      Roles:
+        - !Ref WorkflowStepsFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CaseItemsOnly
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+            Resource: !Ref HITLTableArn
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys:
+                  - "CASE#*"
+          - Sid: ReadQueuesAndQuestionnaires
+            Effect: Allow
+            Action: dynamodb:GetItem
+            Resource: !Ref HITLTableArn
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys:
+                  - "QDEF"
+                  - "QNR#*"
 
   DocumentSignalFunctionLogGroup:
     Type: AWS::Logs::LogGroup
