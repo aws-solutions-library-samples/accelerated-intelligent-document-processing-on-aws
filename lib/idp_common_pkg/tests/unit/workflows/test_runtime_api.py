@@ -160,12 +160,11 @@ def test_approval_refuses_what_cannot_run(world, mutate, needle):
     assert api.definitions.get_revision("workflow", draft["id"], 1)["status"] == "draft"
 
 
-def test_a_designer_revision_waits_for_calibration(world):
+def test_a_designer_revision_is_approved_without_calibration(world):
     api, sfn = world
     _draft(api, who=DESIGNER)
-    with pytest.raises(wf.Conflict, match="calibration"):
-        _approve(api)
-    assert sfn.machines == {}
+    assert _approve(api)["status"] == "approved"
+    assert list(sfn.machines) == [ARN_PREFIX + "idp-wf-claim-r1"]
 
 
 def test_two_approvals_cannot_both_win(world):

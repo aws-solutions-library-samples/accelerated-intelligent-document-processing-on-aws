@@ -969,27 +969,8 @@ class Api:
                 f"revision {revision} of {item_id} has problems: "
                 + "; ".join(rev["problems"][:5])
             )
-        # D-23: a revision of a workflow or rule set that has a calibration set is
-        # measured before it goes live, whatever its source (a re-save can change the
-        # source), and so is a designer-sourced one, which needs a set to be measured.
-        calibration = self._calibration()
-        has_set = calibration.has_cases(kind, item_id)
-        if has_set or rev["source"] == "designer":
-            missing = calibration.evidence(
-                kind, item_id, revision, str(rev["updatedAt"])
-            )
-            if missing:
-                reason = (
-                    f"{item_id} has a calibration set"
-                    if has_set
-                    else f"revision {revision} of {item_id} was written by the designer"
-                )
-                raise Conflict(
-                    f"{reason}, so approving revision {revision} needs a passing "
-                    "calibration run of it that ran every case of the current "
-                    f"calibration set and started after the revision last changed; "
-                    f"{missing}"
-                )
+        # D-23: calibration runs are information for the approver, not a condition of
+        # approval, whatever the revision's source.
         unmet = self._unmet_requirements(kind, item_id, revision, rev)
         if unmet:
             raise Conflict(

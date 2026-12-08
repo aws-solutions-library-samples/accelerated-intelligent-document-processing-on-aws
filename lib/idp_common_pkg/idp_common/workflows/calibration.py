@@ -6,9 +6,8 @@
 A **calibration set** belongs to a workflow or to a rule set. It is a list of named
 **cases**, each with the outcome it should reach (``expected``). A **run** checks one
 revision (a draft or an approved one) against every case of the set, and records per
-case what it actually reached and how that differs. Approving a revision of a workflow or
-rule set whose set holds a case (``has_cases``), or a designer-sourced revision, needs a
-passing run of that revision (``evidence``).
+case what it actually reached and how that differs. A run is information for whoever
+approves the revision; approving needs none.
 
 ``WorkflowsTable`` holds:
 
@@ -573,19 +572,6 @@ class CalibrationStore:
                 return out
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
-    def has_cases(self, kind: str, item_id: str) -> bool:
-        """Whether the set holds at least one case: what makes a calibration run a
-        condition of approving any revision of the workflow or rule set."""
-        from boto3.dynamodb.conditions import Key
-
-        page = self.table.query(
-            KeyConditionExpression=Key("PK").eq(set_pk(kind, item_id))
-            & Key("SK").begins_with("CASE#"),
-            ConsistentRead=True,
-            Limit=1,
-        )
-        return bool(page.get("Items"))
-
     def rule_sets_named(self, workflow_id: str) -> set[str]:
         """The rule set ids a workflow's calibration cases bind through their fixture
         policy (``policy.ruleSet.id``): the rule sets the workflow is recorded as used
@@ -1043,48 +1029,3 @@ class CalibrationStore:
                 break
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
         return out
-
-    def evidence(
-        self, kind: str, item_id: str, revision: int, revision_updated_at: str
-    ) -> Optional[str]:
-        """None when a run satisfies D-23 for this revision: it passed, ran every case,
-        started after the revision last changed, and used the set's current version.
-        Otherwise what is missing, in a sentence."""
-        current = self.set_version(kind, item_id)
-        runs = self.list_runs(kind, item_id, revision=revision, limit=50)
-        for run in runs:
-            if (
-                run["status"] == "passed"
-                and not run["partial"]
-                and run["startedAt"] > revision_updated_at
-                and run["setVersion"] == current
-            ):
-                return None
-        if current == 0:
-            return "it has no calibration set: add calibration cases and run them"
-        if not runs:
-            return f"no calibration run of revision {revision} exists"
-        latest = runs[0]
-        if latest["status"] == "running":
-            return f"the latest calibration run ({latest['runId']}) is still running"
-        if latest["status"] == "failed":
-            return (
-                f"the latest calibration run ({latest['runId']}) failed "
-                f"{latest['counts']['failed'] + latest['counts']['error']} of "
-                f"{latest['counts']['total']} cases"
-            )
-        if latest["partial"]:
-            return (
-                f"the latest calibration run ({latest['runId']}) ran only some of the "
-                "set's cases"
-            )
-        if latest["startedAt"] <= revision_updated_at:
-            return (
-                f"the latest passing calibration run ({latest['runId']}) started before "
-                "the revision was last changed"
-            )
-        return (
-            f"the calibration set changed after the latest passing run "
-            f"({latest['runId']} used set version {latest['setVersion']}; the set is "
-            f"at version {current})"
-        )
