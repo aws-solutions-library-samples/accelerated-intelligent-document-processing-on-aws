@@ -805,8 +805,9 @@ back to `running`, and goes to the step's `onTimeout` (or refers, with "no answe
 within its time"). Any other failure of the state goes through the error task, which
 also withdraws the item. A failed, timed-out or aborted execution withdraws its case's
 open items. The review queues refuse a Submit or Reject after the item's timeout time.
-An item a person submitted just before its step timed out keeps its result; that
-result's event finds the token spent and records `task_expired`. There is no sweeper.
+The expiry also takes the step's task token, so an item a person submitted just before
+its step timed out keeps its result, and that result resumes nothing. There is no
+sweeper.
 
 **Who works a task.** The review queues' roles decide: Admins work and assign items,
 the Annotators listed on a queue work its items, and Reviewers work production queues
@@ -822,8 +823,9 @@ function's role may write only `CASE#*` partitions there, read queue definitions
 questionnaire versions, and give back a claim when it withdraws a claimed item
 (`WorkflowStepsReviewItemsPolicy` in `nested/workflows/template.yaml`). The case table
 keeps the task token as `CASE#<caseId>` / `TASKTOKEN#<stepId>`, with the sequence number
-of the `task_created` event it belongs to. The token carries no index keys, no
-operation returns it, and the document signal deletes it when it resumes the step.
+of the `task_created` event it belongs to. The token carries no index keys and no
+operation returns it. The step's resume or its expiry takes it, whichever comes first,
+and only that one records how the task ended.
 
 A step that runs again starts a new cycle of its item once the earlier one has ended,
 with a new `task_created` event. The task id encodes the case, the step and that event's

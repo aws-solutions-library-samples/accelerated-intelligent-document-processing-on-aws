@@ -639,19 +639,43 @@ def test_an_ended_execution_expires_its_item(world):
     assert world.desk.item(case_id, "ask").state == "WITHDRAWN"
 
 
-def test_an_item_whose_result_is_on_its_way_is_not_expired(world):
-    case_id, _ = _waiting(world)
-    world.callbacks.fail_with = "TaskTimedOut"
+def _submitted(world, case_id):
+    """The step's item, submitted; its result's event has not arrived yet."""
     item = world.desk.item(case_id, "ask")
     world.desk.service.claim(ReviewDesk.PERSON, item.doc_key, item.cycle_id)
     world.desk.service.complete(
         ReviewDesk.PERSON, item.doc_key, item.cycle_id, answers={"approve": True}
     )
-    # The step timed out before the result's event arrived.
+    return item
+
+
+def test_a_timeout_before_the_result_arrives_ends_the_task_once(world):
+    case_id, _ = _waiting(world)
+    item = _submitted(world, case_id)
     _timeout(world, case_id)
     assert world.desk.item(case_id, "ask").state == "COMPLETE"
-    assert world.desk.deliver(item) == "expired"
+    assert _types(world.runner, case_id)[-1] == "task_expired"
+    # The timeout took the token: the late result resumes nothing.
+    assert world.desk.deliver(item) == "already-resolved"
+    assert world.callbacks.sent == []
     assert _types(world.runner, case_id).count("task_expired") == 1
+
+
+def test_a_timeout_leaves_the_task_to_a_result_that_took_the_token(world):
+    case_id, tid = _waiting(world)
+    _submitted(world, case_id)
+    # The result's signal took the token and is resuming the step.
+    assert world.api.tasks.take_token(case_id, "ask", _seq(tid)) == "tok-1"
+    _timeout(world, case_id)
+    assert "task_expired" not in _types(world.runner, case_id)
+
+
+def test_a_timeout_withdraws_an_item_whose_token_was_never_kept(world):
+    case_id, tid = _waiting(world)
+    world.api.tasks.take_token(case_id, "ask", _seq(tid))
+    _timeout(world, case_id)
+    assert world.desk.item(case_id, "ask").state == "WITHDRAWN"
+    assert _types(world.runner, case_id)[-1] == "task_expired"
 
 
 # --- answering in Review Studio ----------------------------------------------------------

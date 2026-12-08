@@ -1471,14 +1471,19 @@ class StepRunner:
         self._resolve_token(token, {"status": "ok", "output": output})
         return {"status": "ok", "output": output}
 
-    def _expire_item(self, case_id: str, step_id: str) -> Optional[Any]:
-        """Withdraw the step's open or claimed review item as expired; the item, or
-        None when it has none (or its result is on its way)."""
+    def _end_task(self, case_id: str, created: Mapping[str, Any]) -> bool:
+        """End, unanswered, the task a ``task_created`` event made: take its token, so
+        its item's result resumes nothing afterwards, and withdraw its review item as
+        expired if it is open or claimed. False when neither was left to end: the
+        item's result took the token first and resumes the step."""
+        step_id = created["stepId"]
+        taken = self._tasks().take_token(case_id, step_id, created["seq"]) is not None
         items = self.review_items
         live = items.live_case_item(case_id, step_id) if items is not None else None
-        if live is None or not items.expire_case_item(live.doc_key, live.cycle_id):
-            return None
-        return live
+        withdrawn = live is not None and items.expire_case_item(
+            live.doc_key, live.cycle_id
+        )
+        return taken or withdrawn
 
     def _expire_task(
         self,
@@ -1488,28 +1493,28 @@ class StepRunner:
         reason: str,
         case: Optional[Mapping[str, Any]] = None,
     ) -> None:
-        expired = self._expire_item(case_id, step_id)
-        if expired is None:
+        waiting = {e["stepId"]: e for e in live_tasks(self.cases.events(case_id))}
+        created = waiting.get(step_id)
+        if created is None or not self._end_task(case_id, created):
             return
         self.metrics.case_metric(
-            case, "TasksExpired", 1, TaskType=self._task_type(case_id, expired.case)
+            case,
+            "TasksExpired",
+            1,
+            TaskType=str(created["output"].get("taskType") or ""),
         )
         self.cases.append_event(
             case_id,
             "task_expired",
             actor=SYSTEM,
             step_id=step_id,
-            title=title or expired.case.title,
-            output={"taskId": expired.case.correlation_id, "reason": reason},
+            title=title or created["title"],
+            output={
+                "taskId": task_id(case_id, step_id, created["seq"]),
+                "reason": reason,
+            },
         )
         self.cases.set_status(case_id, "running", waitingOn=None)
-
-    def _task_type(self, case_id: str, subject: Any) -> str:
-        """The task type the ``task_created`` event of a review item records."""
-        created = next(
-            (e for e in self.cases.events(case_id) if e["seq"] == subject.seq), {}
-        )
-        return str((created.get("output") or {}).get("taskType") or "")
 
     def _task_timeout(self, case, step_id, step, args) -> dict[str, Any]:
         """The step's ``timeoutSeconds`` passed with no answer."""
@@ -1598,7 +1603,7 @@ class StepRunner:
         if case["status"] in ("closed", "failed"):
             return None
         for created in live_tasks(self.cases.events(case_id)):
-            if self._expire_item(case_id, created["stepId"]) is not None:
+            if self._end_task(case_id, created):
                 self.metrics.case_metric(
                     case,
                     "TasksExpired",
