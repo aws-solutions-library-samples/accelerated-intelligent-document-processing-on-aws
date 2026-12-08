@@ -62,14 +62,15 @@ operation only when its role is registered with a **service role**:
 
 | Service role | Granted operations | Typical principal |
 |---|---|---|
-| `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, `evaluateDecision`, the workflow, rule-set and policy reads, the calibration operations | The Policy Workflow Designer extension's backend role |
+| `designer` | `putWorkflowDraft`, `putRuleSetDraft`, `validateDraft`, `compileRevision`, `evaluateDecision`, the workflow, rule-set and policy reads, the calibration operations | The Policy Workflow Designer extension's backend role |
 | `policy-librarian` | `putPolicy`, `getPolicy`, `listPolicies`, `getAccumulators` | An extension's policy library |
 | `case-starter` | `startCase`, and `getCase` and `getCaseState` for the cases it started | A customer system that submits claims |
 | `verdict-confirmer` | `confirmCaseVerdict`, `getCase` | The customer's claim system of record |
 
-No service role grants `approveRevision`, `retireRevision`, `reverseCaseVerdict`, the
-task operations, `approveFeatureServiceRoles` or the Admin principal operations below:
-only a signed-in person can approve, reverse, answer or register.
+No service role grants `activateRevision`, `approveRevision`, `retireRevision`,
+`reverseCaseVerdict`, the task operations, `approveFeatureServiceRoles` or the Admin
+principal operations below: only a signed-in person can activate, reverse, answer or
+register.
 A service cannot start a test case either.
 
 A role is registered with service roles in one of two ways, and the IAM route admits the
@@ -178,8 +179,10 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 * A **revision** is `{"workflowId" | "ruleSetId", "revision": <n>, "status":
   "draft" | "approved" | "retired", "source": "manual" | "designer" | "import", "author",
   "approver", "approvedAt", "parentRevision", "stateMachineArn", "approvedBindings",
-  "definition" | "ruleSet"}`. `approvedBindings` is `{}` except on an approved workflow
-  revision that binds action targets (see [`approveRevision`](#approverevision)).
+  "compiled", "activated", "definition" | "ruleSet"}`. `approvedBindings` is `{}` except
+  on an approved workflow revision that binds action targets, and `compiled` and
+  `activated` are null until the revision is compiled and activated (see
+  [`compileRevision`](#compilerevision) and [`activateRevision`](#activaterevision)).
 * A **case** is `{"caseId", "workflow": {"id", "revision"}, "ruleSet": {"id",
   "revision"}, "status": "running" | "waiting" | "closed" | "failed", "identifiers": {…},
   "startedAt", "closedAt", "verdict"}`.
@@ -198,7 +201,9 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `putWorkflowDraft` | Create or replace the draft of a workflow | Admin, Author | `designer` | S2 |
 | `putRuleSetDraft` | Create or replace the draft of a rule set | Admin, Author | `designer` | S2 |
 | `validateDraft` | Validate a draft without storing it | Admin, Author | `designer` | S2 |
-| `approveRevision` | Make a draft the live revision: compile it and create its state machine | Admin | none | S3 |
+| `compileRevision` | Check that a draft can run, compile its rules and build its state machine; record the result | Admin, Author | `designer` | S3 |
+| `activateRevision` | Make a compiled draft the live revision, with its triggers and bindings | Admin | none | S3 |
+| `approveRevision` | Deprecated: `compileRevision` when needed, then `activateRevision` | Admin | none | S3 |
 | `retireRevision` | Stop new cases on a revision | Admin | none | S3 |
 | `startCase` | Start a case, and its execution when the revision is approved | Admin, Author | `case-starter` | S2; executes from S3 |
 | `getCase` | A case's summary | Admin, Author, Viewer | `case-starter`, `verdict-confirmer` | S2 |
@@ -476,7 +481,7 @@ Response:
 A model that names code (a Java or PMML function, a FEEL external function, a foreign
 import or a DTD) is refused with `errorType: "ModelRefused"` and the findings.
 
-### Drafts and approval (S3)
+### Drafts (S3)
 
 `putWorkflowDraft` takes
 `{"input": {"definition": { idp-workflow/1 }, "source": "designer", "report": {…}}}`, and
@@ -484,7 +489,7 @@ import or a DTD) is refused with `errorType: "ModelRefused"` and the findings.
 `report` is free-form: the designer attaches its validation report and clause map there.
 Each operation validates, stores a new draft revision and returns
 `{"workflowId" | "ruleSetId", "revision", "status": "draft", "problems": [], "issues": []}`.
-A draft with problems is still stored; it cannot be approved until it has none. `issues`
+A draft with problems is still stored; it does not compile until it has none. `issues`
 is described under [`validateDraft`](#validatedraft). It is computed when the draft is
 stored and returned in this response only: a revision read
 (`getWorkflowRevision`) carries `problems` and not `issues`, so an editor that opens a
@@ -624,22 +629,77 @@ and its issue says why. For a decision step that names `ruleset:<name>`, call
 `validateDraft` with the rule set's document, read with `getWorkflowRevision`, to get
 its `decisionModels`.
 
-### `approveRevision`
+### `compileRevision`
+
+Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`, from an Admin, an
+Author or the `designer` service role. It checks that a draft can run and builds what it
+runs on, and records the result on the revision. It changes nothing else: no trigger,
+binding or live revision. It can be called again at any time on a draft, and a second
+call with nothing changed gives the same result. It returns the revision, with:
+
+```json
+"compiled": {"status": "ok" | "error",
+             "errors": [{"code": "requires.unmet", "message": "rule set hpm revision 2 does not meet …"}],
+             "warnings": [],
+             "at": "2026-12-08T20:00:00.000Z", "by": {"kind": "user", "id": "…"}}
+```
+
+and, for a workflow that compiled, `stateMachineArn`: the compile creates the revision's
+state machine `<StackName>-wf-<workflowId>-r<n>`, or updates it to the draft's current
+text. Saving the draft again (`putWorkflowDraft`, `putRuleSetDraft`) removes `compiled`,
+so a compile always describes the text it checked.
+
+Each error and warning has `code` and `message`; a problem with a place in the document
+adds `path` (a JSON Pointer, as in [`validateDraft`](#validatedraft)) and one of a step
+adds `stepId`. An error stops the compile: no state machine is built, and the revision
+cannot be activated. A warning does not stop it. The errors are:
+
+| Code | Meaning |
+|---|---|
+| A validation code | The revision's validation issues, as `validateDraft` reports them: a definition that does not match the format, a step that names no step, a last step that does not end the case (`flow.no_end`), and the others in the table above |
+| `engine.<code>` | The decision engine refused the DMN models (`dmn` of a rule set, `models` of a workflow). `<code>` is the engine's: `COMPILE_FAILED` when a model does not compile (an unknown variable, a type it cannot resolve), `MODEL_REFUSED` when a model names code. The message gives the engine's reason |
+| `requires.unmet` | A rule set does not meet a workflow's `requires`, for a pairing the workflow's calibration cases record through their fixture policy's `ruleSet.id`: a workflow revision is checked against the live revision of each rule set its cases name, and a rule set revision against the live revision of each workflow whose cases name it. The message names the workflow and rule set revisions and each required term the rule set lacks or has as another type (with both types), and each required decision no model of it defines, never a term's value |
+| `step.unshipped` | A step this release does not run: `collect_set`, an `action` whose target is an `https` binding, a `cases` lookup, a decision with `forEach`, or a `human_task` or `agent` step inside a fork branch. `run_profile`, `human_task`, `wait_document` and `agent` steps run, and so do `action` steps to SQS targets |
+| `binding.outside_stack` | A binding names an SQS queue in another partition, Region or account than the stack's |
+| `agent.model` | An `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the one inference profile the step function's role may invoke |
+| `flow.unreachable` | No step leads to the step. Step Functions refuses a state no transition reaches |
+| `machine.compile` | The state machine's name would be longer than Step Functions' 80 characters |
+| `machine.refused` | Step Functions refused the state machine |
+
+The one warning is `requires.unchecked`: a workflow declares `requires`, and no
+calibration case pairs it with a live rule set, so nothing was checked against it.
+
+It answers `Conflict` when the revision is not a draft, or when the draft was saved again
+while it compiled; `UnknownOperation` on a stack without the workflow runtime (a
+workflow) or the decision engine (a revision with DMN models).
+
+### `activateRevision`
 
 Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`. Only a signed-in
-person in the Admin group can call it. For a workflow it compiles the revision, creates
-its state machine `<StackName>-wf-<workflowId>-r<n>` (or updates it, when an earlier
-approval created it and then failed), and then marks the revision approved and live.
-For a rule set it marks the revision approved and live. It returns the approved revision,
-with `approver`, `approvedAt` and, for a workflow, `stateMachineArn` and
-`approvedBindings`. The previously live revision stays approved, because running cases
-pin it.
+person in the Admin group can call it. It makes a compiled draft the live revision, as
+activating a [configuration profile](configuration-profiles.md) makes that profile the
+one new documents are processed with. It needs a compile of the draft with
+`status: "ok"` and nothing else: no calibration run, whatever the revision's `source` and
+whatever its runs found. A run is information for the person activating (see
+[Calibration](#calibration)). The previously live revision stays approved, because
+running cases pin it.
 
-Approving chooses which revision is live. It needs no calibration run, whatever the
-revision's `source` and whatever its runs found: a run is information for the approver
-(see [Calibration](#calibration)).
+It returns the revision, now `approved` and live, with `approver`, `approvedAt`, for a
+workflow `stateMachineArn` and `approvedBindings`, and what it was activated with:
 
-For a workflow revision that declares `triggers`, approval also wires them, and the
+```json
+"activated": {"at": "2026-12-08T20:05:00.000Z", "by": {"kind": "user", "id": "…"},
+              "checks": {"compiled": { "…": "the revision's compiled record" },
+                         "tests": {"status": "failed", "runId": "cr-01JF…", "setVersion": 7,
+                                   "startedAt": "2026-12-08T20:02:00.000Z",
+                                   "counts": {"total": 9, "passed": 7, "failed": 2, "error": 0}}}}
+```
+
+`tests` is the latest calibration run of the revision that finished, ran the whole set
+at its current version, and started after the revision last changed. Without
+one it is `{"status": "not run", "setVersion": <the set's version>}`.
+
+For a workflow revision that declares `triggers`, activation also wires them, and the
 previous revision's wiring is replaced in the same step: it records the revision's
 claims on its `s3` prefixes and `sqs` queues in the same conditional write that makes
 the revision live, creates an event source mapping from each newly named queue to the
@@ -653,21 +713,18 @@ refuses a message from a queue no live revision claims. See
 
 `approvedBindings` is the allowlist of the revision's action targets,
 `{"<targetId>": {"kind": "sqs", "arn": "arn:aws:sqs:…"}}`, one entry per key of the
-definition's `bindings`. It is written in the same conditional write that approves the
-revision and never changes afterwards, and an `action` step sends only to a target
+definition's `bindings`. It is written in the same conditional write that makes the
+revision live and never changes afterwards, and an `action` step sends only to a target
 whose binding matches its entry (see
 [Action steps](workflows-design.md#action-steps)).
 
 It answers `Conflict` when:
 
-* the revision is not a draft, or has problems;
-* the revision uses a step this release does not run (`collect_set`, an `action`
-  whose target is an `https` binding, a `cases` lookup, a decision with `forEach`, or a
-  `human_task` or `agent` step inside a fork branch). There is no flag that approves
-  such a revision. `run_profile`, `human_task`, `wait_document` and `agent` steps run,
-  and so do `action` steps to SQS targets;
-* a binding names an SQS queue in another partition, Region or account than the
-  stack's;
+* the revision is not a draft, is not compiled, or its compile has errors (the message
+  gives the first of them);
+* a rule set revision does not meet the `requires` of a live workflow whose calibration
+  cases name the rule set. The compile checked this too, and activation checks it again,
+  because a workflow may have gone live since;
 * an `s3` trigger's prefix is claimed by another workflow's live revision (the same
   prefix; a prefix nested inside another workflow's is allowed, and the longer one
   wins), or an `sqs` trigger's queue is read by another workflow's live revision;
@@ -676,20 +733,18 @@ It answers `Conflict` when:
   `true`), has no redrive policy, or has a visibility timeout shorter than the trigger
   function's 60 seconds, or Lambda refuses the event source mapping, or the stack has no
   trigger function;
-* an `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the
-  one inference profile the step function's role may invoke;
-* a rule set does not meet a workflow template's `requires`, for a pairing the
-  workflow's calibration cases record through their fixture policy's `ruleSet.id`.
-  Approving a workflow revision checks its `requires` against the live revision of each
-  rule set its cases name; approving a rule set revision checks it against the live
-  revision of each workflow whose cases name it. The message names the workflow and rule
-  set revisions and each required term the rule set lacks or has as another type (with
-  both types), and each required decision no model of it defines, never a term's value.
-  `putWorkflowDraft` and `putRuleSetDraft` do not run this check (see
-  [Approval, retirement and naming](workflows-design.md#approval-retirement-and-naming));
-* the state machine's name would be longer than Step Functions' 80 characters;
-* Step Functions refuses the state machine, or another approval or an edit of the draft
-  won the race. Approval is one conditional write, so two approvals cannot both succeed.
+* another activation or an edit of the draft won the race. Activation is one conditional
+  write, so two activations cannot both succeed.
+
+### `approveRevision` (deprecated)
+
+`approveRevision` takes the same request and has the same roles as `activateRevision`.
+It is kept for one release, for callers written before compile and activation: it runs
+`compileRevision` when the draft has no compile result, then `activateRevision`, and
+answers as `activateRevision` does. A draft keeps its compile result until it is saved
+again, so approving a draft whose compile has errors answers `Conflict` without compiling
+it again; `compileRevision` compiles it again, for example after a rule set it is paired
+with has changed.
 
 ### `retireRevision`
 
@@ -697,7 +752,7 @@ Request `{"input": {"workflowId" | "ruleSetId", "revision": <n>}}`, Admin only. 
 an approved revision `retired` and returns it. If the revision was live, the workflow or
 rule set has no live revision afterwards, and a workflow's triggers are unwired: its
 claims are removed in the same write, then its event source mappings are deleted (one
-that cannot be is named in `triggerMappingsLeft`, as for approval). `startCase` refuses a
+that cannot be is named in `triggerMappingsLeft`, as for activation). `startCase` refuses a
 retired revision; cases already running on it continue. A revision that is not approved
 answers `Conflict`.
 
@@ -783,8 +838,8 @@ extension's API notes sketch the same operations. Four differences are deliberat
 
 A workflow or a rule set has one **calibration set**: up to 50 named cases, each with the
 outcome it should reach. A run checks a draft or approved revision against them, and
-its results are information for the approver: [`approveRevision`](#approverevision)
-needs no run. Every operation names the set's owner as `workflowId` or `ruleSetId`
+its results are information for the person who activates it:
+[`activateRevision`](#activaterevision) needs no run. Every operation names the set's owner as `workflowId` or `ruleSetId`
 (`ruleSetId` wins when both are given), which must exist. The design, including how each
 step behaves in a calibration case and what a run does not isolate, is in
 [Calibration](workflows-design.md#calibration).
@@ -1019,7 +1074,7 @@ document or a case (see [Cost calculator](cost-calculator.md)).
 | `Unauthorized` | 403 | The caller's groups or service roles do not admit the operation |
 | `BadRequest` | 400 | `input` does not match the operation's shape, or the definition fails validation |
 | `ResourceNotFound` | 404 | The workflow, revision or case does not exist, or is outside the caller's scope |
-| `Conflict` | 409 | A concurrent change, such as approving a revision that is no longer the draft |
+| `Conflict` | 409 | A concurrent change, such as activating a revision that is no longer the draft |
 | `ModelRefused` | 400 | A DMN model names code; the findings say where |
 | `UnknownOperation` | 404 | The operation is declared in the contract but its slice is not deployed on this stack; returned only to a caller whose groups or service roles admit it |
 | `Unavailable` | 503 | IAM route only: a listing (`listCases`, `listTasks`) reads an index that is still being built after a deploy added it; the message names the index. Retry in a few minutes. On the Cognito route the same condition is a 500 with `errorType: "InternalError"` and that message, because the host dispatcher passes a reported server error's message through |

@@ -161,38 +161,58 @@ ARN and the state machine's name, and the golden file
 `lib/idp_common_pkg/tests/unit/workflows/golden/claim.asl.json` records its output for a
 definition that uses every executable step type.
 
-### Approval, retirement and naming
+### Compile, activation, retirement and naming
 
-`approveRevision` compiles a workflow revision, creates its state machine (or updates
-it, when an earlier approval created it and then failed), and then marks the revision
-approved. The last write is one DynamoDB transaction, conditional on the revision still
-being the draft the caller read (same status and same `updatedAt`) and on the workflow
-still pointing its draft at it. Two approvals therefore cannot both win, and a draft
-edited after it was compiled cannot be approved under the state machine compiled from
-the earlier text. The previously live revision stays approved, because cases pin their
-revision for their whole life. A rule set revision is approved the same way, with no
-state machine.
+A revision is drafted, compiled, tested and activated, as software is built, checked and
+released.
 
-Approval refuses a revision that has problems or is not a draft, and a revision that
-uses a step this release cannot run (see below). It needs no calibration run, whatever
-the revision's `source` (decision D-23, see [Approval (D-23)](#approval-d-23)).
+`compileRevision` checks that a draft can run and builds what it runs on. It validates
+the document, has the decision engine compile its DMN models (the engine's `validate`
+action compiles them without inputs, so a model KIE cannot compile, such as one that reads
+a member of a variable typed `context`, fails here rather than at the first case), checks
+the template's `requires` (below), refuses a step this release cannot run, a binding
+outside the stack, an agent model other than the stack's and a step no transition
+reaches, and then, for a workflow, compiles the revision and creates its state machine
+`<StackName>-wf-<workflowId>-r<n>` (or updates it to the draft's current text). It
+records the result on the revision as `compiled`, with errors, which stop it, and
+warnings, which do not, and changes nothing else: no trigger, binding or live revision.
+The record is written only if the revision is still the draft it compiled, and saving
+the draft again removes it, so a compile always describes the text it checked. The
+designer may compile, as an Author may.
+
+`activateRevision` makes a compiled draft live: for a workflow it wires the triggers and
+writes the bindings, and it records `activated: {at, by, checks}`, where `checks` is the
+compile result and a summary of the latest calibration run of that text on the set's
+current version, or `not run`. It needs a compile without errors and nothing else
+(decision D-23, see [Activation (D-23)](#activation-d-23)), and only a person in the
+Admin group activates. The last write is one DynamoDB transaction, conditional on the
+revision still being the draft the caller read (same status and same `updatedAt`) and on
+the workflow still pointing its draft at it. Two activations therefore cannot both win,
+and a draft edited after it was compiled cannot go live under the state machine compiled
+from the earlier text. The previously live revision stays approved, because cases pin
+their revision for their whole life. A rule set revision is compiled and activated the
+same way, with no state machine. `approveRevision`, the operation that came before
+these, is kept for one release as an alias: it compiles a draft that has no compile
+result, then activates it.
 
 **A rule set against a template's `requires`.** A workflow definition's `requires`
 names the terms (each with its type) and the DMN decisions it needs from the rule set a
 case binds. A rule set reaches a case through a policy at the policy lookup, so no
-definition says which rule sets a workflow is used with; the pairings approval checks are
-the ones the workflow's calibration cases record, through the rule set each case's
-fixture policy names (`policy.ruleSet.id`). Approving a workflow revision checks its
+definition says which rule sets a workflow is used with; the pairings a compile checks
+are the ones the workflow's calibration cases record, through the rule set each case's
+fixture policy names (`policy.ruleSet.id`). Compiling a workflow revision checks its
 `requires` against the live revision of each rule set its calibration cases name, and
-approving a rule set revision checks the revision against the `requires` of the live
-revision of each workflow whose calibration cases name the rule set. Either way the
-approval answers `Conflict` naming each pairing and each required term the rule set
-lacks, each term it has as another type (both types are named), and each required
-decision no model of the rule set defines. A required term may have any source (see
-[Parameters](#parameters)); only its type is checked. The message names terms, types and
-decisions, never a term's value. Saving a draft does not run this check. A pairing no
-calibration case records is not checked at approval: such a case refers at the decision
-step that needs the missing term or decision.
+compiling a rule set revision checks the revision against the `requires` of the live
+revision of each workflow whose calibration cases name the rule set. Activating a rule set
+revision checks it again, because a workflow may have gone live since the compile. Either
+way the error names each pairing and each required term the rule set lacks, each term it
+has as another type (both types are named), and each required decision no model of the
+rule set defines. A required term may have any source (see [Parameters](#parameters));
+only its type is checked. The message names terms, types and decisions, never a term's
+value. Saving a draft does not run this check. A pairing no calibration case records is
+not checked: such a case refers at the decision step that needs the missing term or
+decision, and a workflow with `requires` and no such pairing compiles with a warning
+that says so.
 
 `retireRevision` marks an approved revision `retired`. If it was the live revision, the
 workflow or rule set has no live revision afterwards. `startCase` refuses a retired
@@ -201,8 +221,9 @@ for them.
 
 State machines are named `<StackName>-wf-<workflowId>-r<n>`, and the one a calibration
 run compiles from a draft `<StackName>-wf-<workflowId>-d<n>`. Step Functions allows 80
-characters, and approval (or the calibration run) refuses a revision whose name would be
-longer, with a `Conflict` naming the length; the remedy is a shorter workflow id.
+characters, and a compile records an error (and a calibration run answers `Conflict`) for
+a revision whose name would be longer, naming the length; the remedy is a shorter
+workflow id.
 
 ### Bindings
 
@@ -401,8 +422,8 @@ accumulate task). Step Functions retries a task inside the same state entry, so 
 invoke carries the same entry time and applies nothing twice, while a different
 accumulate step, or the same step reached again, has its own entry and applies. A state
 machine compiled before the entry time was passed sends none; its cases key their one
-entry on the bare case id and apply once per case, as they always did, until the revision
-is approved again.
+entry on the bare case id and apply once per case, as they always did, until a newer
+revision is compiled and activated.
 
 **Deltas are final at the accumulate step**: nothing confirms them later, and no later
 step changes them. `reverseCaseVerdict`, an Admin's operation on a case that has reached
@@ -709,8 +730,9 @@ completed document; a document that is not reviewed and has no manifest is not s
 `cases`, a decision with `forEach`, and a `human_task` or an `agent` step inside a fork
 branch validate, so a definition can be written ahead of them, but this release does not
 run them. The
-compiler turns each into a `Pass` state that refers with the reason, and approval refuses
-a revision that uses one. There is no override: no API flag approves such a revision. A
+compiler turns each into a `Pass` state that refers with the reason, and a compile records
+an error for a revision that uses one, so it cannot be activated. There is no override:
+no API flag activates such a revision. A
 human task inside a fork waits because two branches would both write `answers`, and the
 join does not merge that key per step as it does `decisions`. An agent step inside a fork waits
 for the same reason with `agentOutputs`.
@@ -852,8 +874,8 @@ action step names one as `target`; validation refuses a step whose target is not
 ```
 
 ⚠️ **Only SQS targets are sent to in this release.** An `https` binding (an EventBridge
-API destination) validates, but approval refuses a revision with an action that sends to
-one, and the compiler turns such a step into a refer. Sending through an API destination
+API destination) validates, but a compile records an error for a revision with an action
+that sends to one, and the compiler turns such a step into a refer. Sending through an API destination
 needs a stack-owned event bus with one rule per approved target and a role that invokes
 the destination, created and removed with the revision; that is left to a later
 release rather than shipped half-built.
@@ -861,11 +883,11 @@ release rather than shipped half-built.
 **Why a draft cannot send anywhere.** Three checks stand between a definition and a
 send, and each is independent of the others:
 
-1. `approveRevision` refuses a binding whose queue is in another partition, Region or
-   account than the stack's, and writes the revision's `approvedBindings`
-   (`{targetId: {kind, arn}}`) in the same conditional write that approves it. An
-   approved revision is never changed again, and only a person in the Admin group
-   approves.
+1. `compileRevision` records an error for a binding whose queue is in another
+   partition, Region or account than the stack's, and `activateRevision` writes the
+   revision's `approvedBindings` (`{targetId: {kind, arn}}`) in the same conditional
+   write that makes it live. An approved revision's bindings never change again, and
+   only a person in the Admin group activates.
 2. The step function reads the case's revision from the definitions table and sends
    only when the revision is approved (or retired, for the cases already running on
    it) and the step's target has a binding equal to its `approvedBindings` entry.
@@ -875,7 +897,7 @@ send, and each is independent of the others:
 3. The step function's role may call `sqs:SendMessage` only on queues in the stack's
    account and Region that carry the tag `idp:workflow-target` = `true`. The queue's
    owner sets that tag, so a binding to a queue nobody tagged fails with
-   `AccessDenied` even after approval.
+   `AccessDenied` even after activation.
 
 The definition supplies the ARN, so the role's resource is every queue name in the
 account and Region; the tag condition is what narrows it to the queues meant for
@@ -954,8 +976,8 @@ records an `error` event with the code `AgentOutputInvalid` and refers the case.
 
 **The model and its grant.** The step function's role may invoke only the inference
 profile `WorkflowsAgentModelId` names, and the foundation models only through that
-profile (`bedrock:InferenceProfileArn`). Approval therefore refuses an agent step whose
-`model` names another profile, and the step function refuses it again before calling
+profile (`bedrock:InferenceProfileArn`). A compile therefore records an error for an agent
+step whose `model` names another profile, and the step function refuses it again before calling
 Bedrock. The parameter is the workflows stack's, with a default; the main stack does not
 pass it. The stack's Bedrock guardrail (`BedrockGuardrailId` and `BedrockGuardrailVersion`)
 is passed and applied to the call as the pipeline's are; a guardrail intervention leaves
@@ -1018,8 +1040,8 @@ section 9; the operations are in [Workflow API](workflows-api.md#calibration).
   status, and per case the expected outcome copied at the start, the case it started, what
   it reached and the mismatches.
 
-Run records have no expiry, so the approval page can show them. The cases a run starts do
-expire (see below).
+Run records have no expiry, so they can be read when a revision is activated. The cases
+a run starts do expire (see below).
 
 **A case of a workflow set** carries `inputs` (the workflow input), `documents` (by step
 id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
@@ -1136,18 +1158,20 @@ out. A parameter the case's
 fields: a mapping from extracted fields to inputs is what a workflow's decision step
 does, so testing that mapping needs a workflow run.
 
-#### Approval (D-23)
+#### Activation (D-23)
 
-`approveRevision` chooses which revision is live, as activating a
+`activateRevision` chooses which revision is live, as activating a
 [configuration profile](configuration-profiles.md) chooses the profile new documents are
-processed with. It needs no calibration run, for a workflow or a rule set, whatever the
-revision's `source`: a revision the designer wrote, or one whose run failed, can be made
-live. A run is information for the approver. It records the revision it ran, the set
-version it read, whether it ran the whole set, when it started and which cases passed. A
-run whose `startedAt` is earlier than the revision's `updatedAt` tested an earlier text of
-the revision. Approval still refuses a revision that cannot run (see
-[Approval, retirement and naming](#approval-retirement-and-naming)), and no service role
-can approve.
+processed with. It needs a successful compile of the revision and no calibration run, for
+a workflow or a rule set, whatever the revision's `source`: a revision the designer
+wrote, or one whose run failed, can be made live. A run is information for the person
+activating. It records the revision it ran, the set version it read, whether it ran the
+whole set, when it started and which cases passed, and activation keeps a summary of the
+latest such run in `activated.checks`. A run whose `startedAt` is earlier than the
+revision's `updatedAt` tested an earlier text of the revision, and the summary leaves it
+out. Activation still refuses a revision that has not compiled (see
+[Compile, activation, retirement and naming](#compile-activation-retirement-and-naming)),
+and no service role can activate.
 
 #### What a run does not isolate
 
@@ -1165,7 +1189,7 @@ can approve.
   not at it, so a run's cases may be readable for a while after seven days. Run records do
   not expire.
 * **State machines.** A draft's `-d<n>` state machine is left in place after the run and
-  after approval; like the others, it is not deleted with the stack.
+  after activation; like the others, it is not deleted with the stack.
 
 ### Retries, errors and failed executions
 
@@ -1278,7 +1302,7 @@ mapping with partial-batch responses: a message that does not start its case (a 
 that is not a JSON object or fails the schema, a fault while starting) is reported as a
 batch item failure, so it returns to the queue, and after the queue's `maxReceiveCount`
 receives it moves to the queue's dead-letter queue. **The queue must have a redrive
-policy**, and approval refuses one without it, because without a dead-letter queue a
+policy**, and activation refuses one without it, because without a dead-letter queue a
 refused message would be received until it expires. Its visibility timeout must be at
 least the trigger function's 60 seconds, which Lambda itself requires. The queue's owner
 tags it `idp:workflow-source` = `true`; the trigger function's role may read only
@@ -1293,19 +1317,19 @@ arrival, so a redelivery returns the case the first delivery started:
 | `s3` | `trigger:<workflowId>/<triggerId>:` and a SHA-256 of the bucket, the key and the event's `sequencer` (the version id or ETag if it has none). An EventBridge redelivery carries the same `sequencer`; a new upload of the same key does not, and starts a new case |
 | `sqs` | `trigger:<workflowId>/<triggerId>:` and a SHA-256 of the queue ARN and the SQS `messageId`, which SQS keeps across redeliveries. Two messages with the same body are two cases |
 
-**Wiring.** Approving a revision with triggers writes a claim item per prefix
+**Wiring.** Activating a revision with triggers writes a claim item per prefix
 (`TRIG#S3#<prefix>`) and per queue (`TRIG#SQS#<queueArn>`) in the definitions table, and
 the workflow's META `triggers` record, in the same transaction that makes the revision
 live. A claim is written only where no other workflow holds it, so two workflows never
-both start a case for one object or one message; approval answers `Conflict` naming the
+both start a case for one object or one message; activation answers `Conflict` naming the
 workflow that holds it. Prefixes of different workflows may nest, and the trigger
 function then uses the longest claimed prefix of a key, looking each folder of the key
-up in one batch read. Before that transaction, approval checks each queue the revision
+up in one batch read. Before that transaction, activation checks each queue the revision
 newly names (readable, a redrive policy, a long enough visibility timeout) and creates
 its event source mapping (batch size 10, `ReportBatchItemFailures`); if the transaction
 fails, those mappings are deleted again and the previous revision stays live and wired.
 A queue the previous revision already read keeps its mapping. After the transaction,
-approval deletes the mappings of queues the previous revision read and the new one does
+activation deletes the mappings of queues the previous revision read and the new one does
 not. Retiring the live revision removes its claims in the retirement's transaction and
 then deletes its mappings. A mapping that cannot be deleted is reported in
 `triggerMappingsLeft` and starts nothing: the trigger function finds no claim for its
@@ -1400,8 +1424,8 @@ clients of the Cognito route.
   table also admits `TRIG#` items. The main stack sets the queue sender's
   `WORKFLOW_INTAKE_PREFIX` to `workflow-intake/` when workflows are enabled.
 
-State machines and trigger event source mappings are created by the Workflow API at
-approval, not by CloudFormation, so deleting the stack does not delete them.
+State machines and trigger event source mappings are created by the Workflow API (by a
+compile and at activation), not by CloudFormation, so deleting the stack does not delete them.
 
 ## Assumptions and open items
 
@@ -1412,7 +1436,7 @@ approval, not by CloudFormation, so deleting the stack does not delete them.
 | A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
 | — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
 | — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
-| — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at approval |
+| — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at compile |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |
 | — | A wait_document step resolves on a deployed stack | Unverified. The registrar, the correlator and the sweeper are tested against moto and a stub `SendTaskSuccess`, and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_wait.py` exercises a deployed stack and has not been run. That the EventBridge rule's `*/runs/*/manifest.json` wildcard matches keys at every depth of the OutputBucket is inferred from the EventBridge documentation |
@@ -1420,8 +1444,8 @@ approval, not by CloudFormation, so deleting the stack does not delete them.
 | — | Workflow queues have members | No. Every Reviewer sees every workflow queue's tasks (see [Human tasks](#human-tasks)) |
 | — | An action step's send and an agent step's model call work on a deployed stack | Unverified. The sender is tested against moto SQS and the agent step against a stub model and the host client over a stub Converse client; no model was called and nothing was deployed. `nested/workflows/scripts/e2e_rfi.py` exercises a deployed stack and has not been run. In particular, that `aws:ResourceTag/idp:workflow-target` conditions `sqs:SendMessage` and that `bedrock:InferenceProfileArn` admits the profile's foundation-model calls are inferred from the AWS documentation |
 | — | Agent steps work outside the US geography | No. The default `WorkflowsAgentModelId` is a `us.` profile and the main stack does not pass the parameter, so a stack in another geography refers its agent steps (the profile does not exist there) until the main stack gains a parameter for it |
-| — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval or by a calibration run of a draft; delete `<StackName>-wf-*` state machines by hand |
-| — | Triggers start cases on a deployed stack | Unverified. The trigger function's matching, input mapping, idempotency and partial-batch responses, and approval's wiring and rollback, are tested against moto (DynamoDB, S3, SQS) and a stub for Lambda's event source mapping calls, and one test runs a triggered case through the compiled state machine in the test interpreter. Nothing was deployed. In particular, that `aws:ResourceTag/idp:workflow-source` conditions the actions an SQS event source mapping polls with, that `lambda:FunctionArn` conditions `CreateEventSourceMapping` and `DeleteEventSourceMapping` as written, that Lambda accepts a mapping whose function role is tag-conditioned, and that S3's EventBridge events carry the key unencoded and a `sequencer` that a redelivery repeats, are inferred from the AWS documentation |
-| — | Deleting the stack removes trigger event source mappings | No. They are created through the API at approval; delete the trigger function's event source mappings by hand, or retire each live revision first |
+| — | Deleting the stack removes the workflow state machines | No. They are created through the API by a compile or by a calibration run of a draft; delete `<StackName>-wf-*` state machines by hand |
+| — | Triggers start cases on a deployed stack | Unverified. The trigger function's matching, input mapping, idempotency and partial-batch responses, and activation's wiring and rollback, are tested against moto (DynamoDB, S3, SQS) and a stub for Lambda's event source mapping calls, and one test runs a triggered case through the compiled state machine in the test interpreter. Nothing was deployed. In particular, that `aws:ResourceTag/idp:workflow-source` conditions the actions an SQS event source mapping polls with, that `lambda:FunctionArn` conditions `CreateEventSourceMapping` and `DeleteEventSourceMapping` as written, that Lambda accepts a mapping whose function role is tag-conditioned, and that S3's EventBridge events carry the key unencoded and a `sequencer` that a redelivery repeats, are inferred from the AWS documentation |
+| — | Deleting the stack removes trigger event source mappings | No. They are created through the API at activation; delete the trigger function's event source mappings by hand, or retire each live revision first |
 | — | A calibration run completes on a deployed stack | Unverified. Runs are tested through the ASL test interpreter with the real step runner, moto tables, a stub Step Functions client and the engine's recorded answers; `nested/workflows/scripts/e2e_calibration.py` exercises a deployed stack and has not been run. That a `.waitForTaskToken` state accepts `SendTaskSuccess` sent from inside the invoke it is waiting on is inferred from the Step Functions documentation; the refused-document path relies on the same |
 | — | A Test Studio submission source keeps a calibration document out of every review queue | Inferred from the host's code (`review_queues.routing_step.decide`, `routing.review_mode`), not observed on a deployed stack |
