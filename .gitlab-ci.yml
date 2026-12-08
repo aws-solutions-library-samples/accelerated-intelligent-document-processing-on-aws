@@ -336,6 +336,9 @@ unit_tests:
     KUBERNETES_MEMORY_REQUEST: "64Gi"
     KUBERNETES_MEMORY_LIMIT: "64Gi"
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
+    # Fail, rather than skip, scripts/sdlc/tests/test_failure_agent_session_scope.py
+    # when the CLI installed below is missing or is not the pinned version.
+    FAILURE_AGENT_REQUIRE_CLI: "1"
   tags:
     - arch:arm64
 
@@ -361,6 +364,12 @@ unit_tests:
     # block.
     - *node_setup
     - npm install -g basedpyright
+    # The pinned Claude Code CLI, for the same reason: the `scripts` suite runs the
+    # failure agent's real argv on it (test_failure_agent_session_scope.py), which
+    # skips without it. The spec is failure_agent.CLAUDE_CODE_NPM_SPEC, asserted equal
+    # by test_failure_agent.py. `claude --version` fails the job on a broken install.
+    - npm install -g "@anthropic-ai/claude-code@2.1.281"
+    - claude --version
     # PINNING, not availability — same reasoning as on `package_tests`: cfn-lint
     # arrives transitively via moto either way, and what the cfn-lint-gated
     # assertions in `lib/idp_sdk/tests/unit/` would otherwise run against is whatever

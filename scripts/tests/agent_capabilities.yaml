@@ -1327,7 +1327,7 @@ entries:
       git --output and aws --endpoint-url forms are denied, and on the pinned
       CLI a chained, piped, redirected or substituted command is refused
       (measured in scripts/sdlc/tests/test_failure_agent_session_scope.py, which
-      skips without that CLI, as it does in CI).
+      CI runs on the pinned CLI and fails rather than skips without it).
     reads: [ci_account_read_only, repository_checkout]
     inputs: [build_log, logs_and_records]
     outputs: [ci_job_log, shell_commands, team_notification]
