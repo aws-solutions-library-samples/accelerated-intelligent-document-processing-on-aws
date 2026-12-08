@@ -520,6 +520,47 @@ def test_the_cli_pin_is_the_ai_reviews():
     assert fa.CLAUDE_CODE_NPM_SPEC == f"@anthropic-ai/claude-code@{pinned}"
 
 
+def _flat(steps):
+    for step in steps:
+        if isinstance(step, list):
+            yield from _flat(step)
+        else:
+            yield str(step)
+
+
+def test_a_gating_job_in_each_ci_runs_the_session_scope_measurement():
+    """test_failure_agent_session_scope.py skips without the CLI, so each CI's
+    blocking job for the `scripts` suites installs the pinned one and requires it."""
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    install = f'npm install -g "{fa.CLAUDE_CODE_NPM_SPEC}"'
+
+    gitlab = yaml.safe_load((root / ".gitlab-ci.yml").read_text())["unit_tests"]
+    assert not gitlab.get("allow_failure"), "unit_tests must stay blocking"
+    assert str(gitlab["variables"].get("FAILURE_AGENT_REQUIRE_CLI")) == "1"
+    setup = list(_flat(gitlab["before_script"]))
+    assert install in setup, f"unit_tests does not run {install!r}"
+    assert "claude --version" in setup[setup.index(install) + 1 :]
+    assert any("make coverage-all-cicd" in line for line in _flat(gitlab["script"]))
+
+    job = yaml.safe_load((root / ".github/workflows/developer-tests.yml").read_text())[
+        "jobs"
+    ]["scripts_coverage"]
+    assert not job.get("continue-on-error"), "scripts_coverage must stay blocking"
+    runs = [str(step.get("run", "")) for step in job["steps"]]
+    installed = next(
+        (i for i, run in enumerate(runs) if install in run.splitlines()), None
+    )
+    assert installed is not None, f"scripts_coverage does not run {install!r}"
+    assert "claude --version" in runs[installed]
+    measured = next((i for i, run in enumerate(runs) if "--only scripts" in run), None)
+    assert measured is not None and measured > installed
+    step = job["steps"][measured]
+    assert str(step.get("env", {}).get("FAILURE_AGENT_REQUIRE_CLI")) == "1"
+    assert not step.get("continue-on-error")
+
+
 def test_the_session_never_outlasts_the_roles_ceiling(monkeypatch):
     import boto3
 
