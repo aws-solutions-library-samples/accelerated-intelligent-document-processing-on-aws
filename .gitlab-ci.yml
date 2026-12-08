@@ -1917,7 +1917,10 @@ ai_mr_review:
 # values, so a busy night reviews every edge it touched rather than the script's
 # much smaller defaults; the script's per-review timeout and a deadline that fires
 # before this job's timeout bound the rest, and a day that touches no edge runs no
-# model.
+# model. Reviews run three at a time (--concurrency 3): a renewal of the review
+# role's session is signed with this job's own session, which expires too, so that
+# session bounds how long the run can review, and one at a time a full sweep ran
+# out of it. Three Claude Code sessions fit the job's pod.
 edge_sweep:
   stage: ux_nightly
   interruptible: false
@@ -1970,6 +1973,7 @@ edge_sweep:
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
       --max-edges 25
       --max-usd 50
+      --concurrency 3
       --artifact-dir edge-sweep
   artifacts:
     when: always
