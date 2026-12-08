@@ -57,6 +57,8 @@ SPDX-License-Identifier: MIT-0
 
 - **Each reason list in the queue dialog has an info popover.** Accepted, Reroute, Reject and Release reasons each say when a reviewer is asked for a reason and what happens to it, and the accepted and reroute popovers say that routing rules test the key as `review_reason`. See [Creating a queue](docs/review-queues.md#creating-a-queue).
 
+- **The nightly cross-feature edge sweep posts a summary to Slack.** From the scheduled `develop` pipeline, with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set, it posts the night's high findings, each as the features it connects and the finding's first sentence, marked as found tonight or still open from an earlier night, with medium and low findings counted, what the night covered and its spend, and a link to the job. See `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+
 ### Changed
 
 - **`idp-cli deploy --terraform` checks an upgrade from before 0.6.16 for a missing inline IAM policy.** Such an upgrade can finish with a role missing one of its inline policies until a second apply. After the apply the command now plans once more and, if that plan would create an `aws_iam_role_policy`, warns, naming each one, and tells you to run the same deploy again. It never applies that plan itself. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
@@ -250,7 +252,7 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly edge sweep no longer stops reviewing about an hour into a run.** Its Bedrock review role is assumed from the CI job's own session, which limits it to an hour, so later reviews failed with an API error. The sweep and the MR review now renew that session before a review that would outlive it. A renewal that is refused stops the run with that reason and fails the job; renewal works only while the CI job's own session lasts.
 
-- **The nightly cross-feature edge sweep reviews three edges at once.** A run's reviews are bounded by the CI job's own session, which renewal of the review role's session cannot outlast, and one review at a time a busy night or the weekly full sweep stopped partway with the rest marked not run. The edges are still reported in the plan's order.
+- **The nightly cross-feature edge sweep reviews three edges at once.** A run's reviews are bounded by the CI job's own session, which renewal of the review role's session cannot outlast, so three at a time a run reaches more edges before that limit; the rest are still marked not run. The edges are still reported in the plan's order.
 
 ## [0.6.16]
 
