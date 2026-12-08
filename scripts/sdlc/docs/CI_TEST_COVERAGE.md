@@ -149,7 +149,7 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | Eight **parallel** jobs, every one `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory) | No | critical path ≈ the slowest job |
+| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
@@ -1187,11 +1187,11 @@ GitHub's own Merge button runs no code from this tree.
 
 **Trigger matrix** — what runs, when:
 
-| Event | fast_checks (7 parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ |
+| Event | fast_checks (parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ |
 |-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | Push to any branch, **no MR** | ✅ | — | — | — | — | — | — | — |
-| Push to branch with a **Draft** MR → `develop` | ✅ | — | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — |
-| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — |
+| Push to branch with a **Draft** MR → `develop` | ✅ | — (`ai_review_gate` is a blocking ▶️ **manual** job: press it once the MR is ready) | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — |
+| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto, then `ai_review_gate` | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — |
 | Push to **`develop`** | ✅ | — | ▶️ **manual** | ▶️ **manual** | — | — | ▶️ **manual** | — |
 | **Nightly schedule** | ✅ | — | ✅ auto | ✅ auto¹ | — | — | ✅ auto | ✅ auto, with `IDP_EDGE_SWEEP=true` |
 | **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — |
@@ -1294,9 +1294,37 @@ catches it.
 runs Claude Code (via Bedrock) over the MR diff with
 `.claude/skills/pr-review/SKILL.md` and posts the review as an MR note; it is
 `allow_failure: true`, has `needs: []` so it does not wait for `static_checks`, and
-it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES` — a
-model's opinion must not decide whether code merges, and a Bedrock throttle must
-not red-line an MR.
+it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES`, because a
+model's opinion must not decide whether code merges. Whether a review *exists* is
+what `ai_review_gate` below checks, and that gate fails closed: while the reviewer
+is down (a Bedrock outage, an expired token) the MR stays red until the gate job is
+retried and the review posts.
+
+**`ai_review_gate` is the gate beside it, and it reads only that a review exists.**
+On an MR to `develop` it fails when the pipeline's head commit has no review note
+posted by `GITLAB_REVIEW_TOKEN`'s user, and passes when it has one, whatever the
+review says: the verdict and the findings stay advisory, and the author decides
+which to act on. A withheld review counts, because its note carries the marker. A
+marker typed into a comment by anyone else does not. A head with nothing to review
+(already merged, or no changed files against the merge base) gets a short "No
+changes to review" note carrying the marker, so it passes too.
+- **Non-Draft MR:** it runs after `ai_mr_review`. If that review failed, it runs the
+  review itself once (`--force`) and checks again.
+- **Draft MR:** it is a manual job that does not allow failure, so the pipeline is
+  blocked. After marking the MR ready, press it: it reviews the head when no review
+  exists, then checks. GitLab starts no pipeline when an MR goes from Draft to
+  ready, which is the gap this closes.
+- **MR to another branch:** it does not run.
+
+⚠️ **It blocks a merge only once a maintainer turns on "Pipelines must succeed"**
+(Settings > Merge requests), and that setting makes every MR job without
+`allow_failure: true` blocking. `integration_tests` and `deployment_validation`
+stay optional, because their MR rules are manual with `allow_failure: true`. The
+check runs the target branch's copy of the reviewer, but an MR pipeline runs the
+MR's own `.gitlab-ci.yml`, so the gate holds against forgetting rather than
+against an MR that edits this file. It is GitLab-only: on GitHub a check blocks a
+merge only when branch protection or a ruleset requires it, and neither `develop`
+nor `main` has one.
 
 **The same reviewer also runs on GitHub**, as `ai_pr_review` in
 `.github/workflows/ai-pr-review.yml` (`scripts/sdlc/ai_mr_review.py --forge

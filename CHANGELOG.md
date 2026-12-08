@@ -59,6 +59,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly cross-feature edge sweep posts a summary to Slack.** From the scheduled `develop` pipeline, with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set, it posts the night's high findings, each as the features it connects and the finding's first sentence, marked as found tonight or still open from an earlier night, with medium and low findings counted, what the night covered and its spend, and a link to the job. See `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
+- **GitLab merge requests to `develop` can require that the AI review ran.** A new pipeline job, `ai_review_gate`, fails when the MR's head commit has no AI review and passes whenever one exists, whatever it says, so findings stay advisory. On a Draft MR it waits as a manual job: press it after marking the MR ready, and it runs the missing review first. It blocks a merge once a maintainer turns on "Pipelines must succeed". See [CI test coverage](scripts/sdlc/docs/CI_TEST_COVERAGE.md).
+
 ### Changed
 
 - **`idp-cli deploy --terraform` checks an upgrade from before 0.6.16 for a missing inline IAM policy.** Such an upgrade can finish with a role missing one of its inline policies until a second apply. After the apply the command now plans once more and, if that plan would create an `aws_iam_role_policy`, warns, naming each one, and tells you to run the same deploy again. It never applies that plan itself. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
