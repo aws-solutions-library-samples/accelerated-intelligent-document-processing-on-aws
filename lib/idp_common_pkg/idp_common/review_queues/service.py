@@ -534,6 +534,15 @@ class ReviewQueueService:
             raise ReviewAccessDenied("ROLE", "only Admins can do this")
 
     @staticmethod
+    def _document_only(object_key: str, action: str) -> None:
+        """Refuse, for a case item, an action that only a document's review has."""
+        if keys.is_case_key(object_key):
+            logger.warning("Rejecting %s on a case item: DOCUMENT_ONLY", action)
+            raise ReviewValidationError(
+                "DOCUMENT_ONLY", f"{action} isn't available for a case item"
+            )
+
+    @staticmethod
     def _require_person(caller: CallerContext) -> None:
         """Refuse a result from anything but a signed-in user.
 
@@ -648,10 +657,13 @@ class ReviewQueueService:
         Claimed: the holder's email. Back to open: cleared. Finished (finalizing,
         complete, rejected, removed): the last holder is kept, as the review's owner.
         Best-effort, like ``_clear_outputs``: the queue item is the source of truth, and a
-        tracking row that cannot be written must never undo an assignment.
+        tracking row that cannot be written must never undo an assignment. A case item
+        has no tracking row.
         """
-        if self.document_service is None or not hasattr(
-            self.document_service, "update_review_attributes"
+        if (
+            new.subject == "case"
+            or self.document_service is None
+            or not hasattr(self.document_service, "update_review_attributes")
         ):
             return
         held = new.owner_email if new.state == CLAIMED else None
@@ -962,7 +974,9 @@ class ReviewQueueService:
     ) -> ReviewItemDetail:
         record = self._load(object_key)
         self._check_access(caller, record)
-        document = self._document(object_key)
+        # A case item has no document to read, so none can be missing and withdraw
+        # it; with none, it has no sections and no earlier results.
+        document = self._document(object_key) if record.subject == "document" else None
         rq = self._rq(record.profile)
         definition = rq.queue(record.queue)
         drafts = {
@@ -1092,9 +1106,12 @@ class ReviewQueueService:
 
         Admin only (and a direct invoke). Read from the document's references; a
         result saved moments ago, whose item is still finalizing and whose run has
-        not yet recorded its reference, is included from the item itself.
+        not yet recorded its reference, is included from the item itself. A case
+        key is refused: a case item's result is read by key and cycle
+        (``get_result``).
         """
         self._require_admin(caller)
+        self._document_only(object_key, "A document's results list")
         document = self.document_loader(object_key) if self.document_loader else None
         record = self.store.get_item(object_key)
         refs = current_refs(
@@ -1380,9 +1397,9 @@ class ReviewQueueService:
         With the questionnaire results the document references (``document``, read
         here when the caller has not read it). Best effort: a failure is logged
         (with no note text) and never fails the action; the next publish writes a
-        later sequence.
+        later sequence. A case item has no status object.
         """
-        if not self.output_bucket:
+        if not self.output_bucket or record.subject == "case":
             return
         machine_ref = (
             RunRef(
@@ -1437,6 +1454,7 @@ class ReviewQueueService:
         base_revision: Optional[int],
     ) -> ReviewDraftView:
         old = self._owned_live(caller, object_key, cycle_id)
+        self._document_only(object_key, "A section draft")
         if not old.corrections_allowed:
             # The queue shows the extracted data read-only or not at all: the
             # service refuses the correction, not only the screen.
@@ -1833,9 +1851,11 @@ class ReviewQueueService:
         self, caller: CallerContext, object_key: str, cycle_id: str
     ) -> ReviewItemRecord:
         """The item Skip All Reviews applies to: OPEN, or CLAIMED by the caller (any
-        claim for an Admin), within the caller's scope and queues."""
+        claim for an Admin), within the caller's scope and queues. Never a case
+        item, which has no machine results to finish with."""
         record = self._load(object_key)
         self._check_access(caller, record)
+        self._document_only(object_key, "Skip review")
         self._check_cycle(record, cycle_id)
         if record.state not in (OPEN, CLAIMED):
             raise ReviewConflict("INVALID_STATE", f"the item is {record.state}")
@@ -2096,6 +2116,7 @@ class ReviewQueueService:
         # Access first: a caller who may not work this item learns nothing about its
         # queue's checklist or reasons from the argument checks below.
         self._check_access(caller, record)
+        self._document_only(object_key, "Submit")
         rq = self._rq(record.profile)
         definition = rq.queue(record.queue)
         reason_entry = resolve_reason(
@@ -2297,6 +2318,7 @@ class ReviewQueueService:
         exists is withdrawn, as opening it does.
         """
         record = self._holder_or_admin(caller, object_key, cycle_id)
+        self._document_only(object_key, "The completion plan")
         document = self._document(object_key)
         resolved = self._configuration(record)
         config = getattr(resolved, "config", None)
@@ -2343,6 +2365,7 @@ class ReviewQueueService:
         # Access first: a caller who may not work this item learns nothing about its
         # queue's reject reasons from the argument check below.
         self._check_access(caller, record)
+        self._document_only(object_key, "Reject")
         rq = self._rq(record.profile)
         definition = rq.queue(record.queue)
         reason_entry = resolve_reason(
@@ -2577,6 +2600,7 @@ class ReviewQueueService:
         review_note: Optional[str] = None,
     ) -> ReviewItemView:
         old = self._supervised(caller, object_key, cycle_id)
+        self._document_only(object_key, "Move")
         if old.state not in (OPEN, CLAIMED):
             raise ReviewConflict("INVALID_STATE", f"the item is {old.state}")
         target = self._rq(old.profile).queue(target_queue)
@@ -2906,7 +2930,7 @@ class ReviewQueueService:
                 moved += 1
             except (ReviewConflict, ReviewItemNotFound, ReviewValidationError) as exc:
                 # Changed since the listing (disposed, withdrawn, already moved):
-                # it no longer needs moving.
+                # it no longer needs moving. A case item stays: Move refuses it.
                 logger.info("event=review_queue_delete_item_skipped code=%s", exc.code)
         default = self._rq("").queue(DEFAULT_QUEUE_ID)
         _, _, now_iso = self._now()
@@ -3027,7 +3051,13 @@ class ReviewQueueService:
         With ``expected_cycle``, a live item of another cycle raises
         ``ReviewConflict`` (``CYCLE_CHANGED``) and nothing is changed: the caller
         acted on a review that has since been replaced.
+
+        A case key returns False and changes nothing: the callers are a document's
+        paths (reprocess, abort, delete, routing, the sweeper), and a document never
+        has an item under one.
         """
+        if keys.is_case_key(doc_key):
+            return False
         old = self.store.get_item(doc_key)
         if old is None or old.state not in {s.value for s in LIVE_ITEM_STATES}:
             return False
@@ -3104,9 +3134,12 @@ class ReviewQueueService:
         review that is being finalized or has ended cannot be sent back.
 
         This only authorises. The caller then asks the reprocess service for the
-        run, which withdraws the review.
+        run, which withdraws the review. A case item has no document to process,
+        so it is refused.
         """
-        return self._holder_or_admin(caller, object_key, cycle_id)
+        record = self._holder_or_admin(caller, object_key, cycle_id)
+        self._document_only(object_key, "Send back")
+        return record
 
     def _holder_or_admin(
         self, caller: CallerContext, object_key: str, cycle_id: str

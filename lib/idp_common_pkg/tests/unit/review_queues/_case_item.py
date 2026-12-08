@@ -49,18 +49,22 @@ def case_subject(**overrides) -> CaseSubject:
 
 def case_item(
     *,
-    key: str = KEY,
+    case_id: str = CASE_ID,
+    key: str = "",
     queue: str = "adjusters",
     state: str = "OPEN",
     owner=None,
     **extra,
 ) -> ReviewItemRecord:
-    """A case item in ``queue``; CLAIMED when ``owner`` (a ``CallerContext``) holds it."""
+    """A case item in ``queue``; CLAIMED when ``owner`` (a ``CallerContext``) holds it.
+
+    Keyed by ``case_id`` and ``STEP_ID`` unless ``key`` is given.
+    """
     _clock[0] += 1000
     now_ms = _clock[0]
     fields = dict(
-        doc_key=key,
-        case=case_subject(),
+        doc_key=key or keys.case_item_key(case_id, STEP_ID),
+        case=case_subject(case_id=case_id),
         cycle_id=CYCLE,
         profile="",
         queue=queue,

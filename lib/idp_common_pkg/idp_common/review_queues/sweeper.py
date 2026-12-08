@@ -19,8 +19,11 @@ FINALIZING         RUNNING                                     recheck in 10 min
 FINALIZING         SUCCEEDED but still FINALIZING              replay the event to the tracker
 FINALIZING         FAILED / TIMED_OUT                          new attempt (≤ 3), else FINALIZE_FAILED
 FINALIZING         ABORTED                                     withdraw
-any                tracking row missing                        withdraw
+any document       tracking row missing                        withdraw
 =================  ==========================================  =================================
+
+A case item has no tracking row, phase-1 run or finalize run, so it gets the
+CLAIMED rows only.
 
 Once per run it also refreshes each registry queue's member snapshot (read by the
 Document List filter) and emits ``ReviewQueueDepth``. Every write is conditional
@@ -213,8 +216,10 @@ class ReviewSweeper:
             return 0
 
     def _visit(self, item: ReviewItemRecord, report: SweepReport) -> None:
+        case = item.subject == "case"
         if (
-            self.document_service is not None
+            not case
+            and self.document_service is not None
             and self.document_service.get_document(item.doc_key) is None
         ):
             if self._service().withdraw(item.doc_key, "document_missing"):
@@ -222,6 +227,8 @@ class ReviewSweeper:
             return
         if item.state == CLAIMED:
             self._visit_claimed(item, report)
+        elif case:
+            logger.info("event=review_sweep_skipped reason=case_item")
         elif item.state == HOLDING:
             self._visit_holding(item, report)
         elif item.state == FINALIZING:
