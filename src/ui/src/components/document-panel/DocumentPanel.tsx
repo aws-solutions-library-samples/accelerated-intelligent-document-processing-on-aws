@@ -355,7 +355,7 @@ const messages = defineMessages<{
 
 const logger = new ConsoleLogger('DocumentPanel');
 
-// Detail-view polling cadence under the HTTP API transport (no subscriptions).
+// Detail-view polling cadence under the REST API transport (no subscriptions).
 const USE_POLLING = true;
 const DOCUMENT_DETAIL_POLL_INTERVAL_MS = 4000;
 // A document waiting on a reviewer changes on human time, not processing time.
@@ -677,7 +677,7 @@ export const DocumentPanel = ({
 
   // Detail-view polling (httpapi transport). Under AppSync the onUpdateDocument
   // subscription pushed live Sections/Pages updates into the open document.
-  // With the HTTP API there are no subscriptions, so while the open document is
+  // With the REST API there are no subscriptions, so while the open document is
   // still processing we re-fetch its rich detail (getDocument via the parent's
   // getDocumentDetailsFromIds, which merges into shared list state and flows back
   // as the `item` prop). Stops once the document reaches a terminal status, unless a

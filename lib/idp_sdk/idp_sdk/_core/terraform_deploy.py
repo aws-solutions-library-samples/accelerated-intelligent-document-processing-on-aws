@@ -2800,17 +2800,7 @@ def ensure_state_backend(
     table = state_lock_table_name(stack_name)
 
     created_bucket = False
-    try:
-        s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account)
-    except Exception as e:  # botocore ClientError
-        code = _error_code(e)
-        if code not in ("404", "NoSuchBucket", "NotFound"):
-            raise IDPConfigurationError(
-                f"state bucket {bucket} exists but is not readable as a bucket of "
-                f"account {account} ({code or e}): it belongs to another account, "
-                "or these credentials lack s3:ListBucket on it. Nothing was "
-                "written to it."
-            ) from e
+    if not _state_bucket_is_owned(s3, bucket, account):
         created_bucket = _create_state_bucket(s3, bucket, region)
     _complete_state_bucket(s3, bucket, partition, account)
     logger.info(
@@ -2854,6 +2844,86 @@ def ensure_state_backend(
         created_table=created_table,
         state_exists=state_exists,
     )
+
+
+def _state_bucket_is_owned(s3: Any, bucket: str, account: str) -> bool:
+    """``True`` when ``bucket`` is a bucket of ``account``, ``False`` when no
+    bucket has that name; refuses one that exists but is not provably the
+    account's (another account's, or one these credentials cannot list)."""
+    try:
+        s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account)
+    except Exception as e:  # botocore ClientError
+        code = _error_code(e)
+        if code not in ("404", "NoSuchBucket", "NotFound"):
+            raise IDPConfigurationError(
+                f"state bucket {bucket} exists but is not readable as a bucket of "
+                f"account {account} ({code or e}): it belongs to another account, "
+                "or these credentials lack s3:ListBucket on it. Nothing was "
+                "written to it."
+            ) from e
+        return False
+    return True
+
+
+_BACKEND_SETTING = re.compile(r'^\s*(bucket|key|region)\s*=\s*("(?:[^"\\]|\\.)*")\s*$')
+
+
+def read_managed_backend(directory: Path) -> Optional[Dict[str, str]]:
+    """``bucket``, ``key`` and ``region`` of the ``backend.tf`` idp-cli wrote in
+    ``directory``; ``None`` when there is none (local state, or a backend the
+    user wrote, which idp-cli leaves to them)."""
+    backend_tf = Path(directory) / BACKEND_FILE
+    if not backend_tf.is_file():
+        return None
+    text = backend_tf.read_text()
+    if ROOT_MARKER not in text:
+        return None
+    found: Dict[str, str] = {}
+    for line in text.splitlines():
+        m = _BACKEND_SETTING.match(line)
+        if m:
+            try:
+                found.setdefault(m.group(1), json.loads(m.group(2)))
+            except ValueError:
+                pass
+    if not found.get("bucket"):
+        raise IDPConfigurationError(
+            f"{backend_tf} was written by idp-cli but names no state bucket "
+            'idp-cli can read; restore its `bucket = "..."` line as idp-cli '
+            "wrote it, with nothing else on the line, and run the delete again"
+        )
+    return found
+
+
+def verify_state_backend(
+    directory: Path, region: str, *, s3: Any = None, sts: Any = None
+) -> Optional[str]:
+    """Before Terraform reads the state of ``directory``: the state bucket in
+    the ``backend.tf`` idp-cli wrote must be a bucket of the caller's account,
+    the check :func:`ensure_state_backend` makes on deploy.
+
+    Returns the bucket, or ``None`` when the directory has no such backend.
+    Refuses a bucket of another account, and one that does not exist, since
+    then there is no state of this deployment to destroy from.
+    """
+    backend = read_managed_backend(directory)
+    if backend is None:
+        return None
+    import boto3
+
+    bucket = backend["bucket"]
+    bucket_region = backend.get("region") or region
+    sts = sts or boto3.client("sts", region_name=region)
+    s3 = s3 or boto3.client("s3", region_name=bucket_region)
+    account = sts.get_caller_identity()["Account"]
+    if not _state_bucket_is_owned(s3, bucket, account):
+        raise IDPConfigurationError(
+            f"state bucket {bucket}, named in {Path(directory) / BACKEND_FILE}, "
+            f"does not exist in account {account}, so there is no state of this "
+            "deployment to destroy. Run the delete with credentials of the "
+            "account that deployed it."
+        )
+    return bucket
 
 
 def _create_state_bucket(s3: Any, bucket: str, region: str) -> bool:

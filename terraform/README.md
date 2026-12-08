@@ -323,12 +323,36 @@ module (`--previous-module`) rather than the current ones: a resource moving out
 of a stack that release called with `count` is named at the instance a
 deployment on that release holds, even when the current release removes or
 renames the stack or stops calling it with `count`. Without `--previous-module`,
-both ends follow the current calls. Two limits: a move carried from an earlier
-release is keyed by the previous release's calls, not by those of the release
+both ends follow the current calls.
+
+A stack that gains or loses its CloudFormation `Condition` is called with `count`
+in one release and without it in the other, so its call moves between
+`module.<name>` and `module.<name>[0]`. Terraform infers that move for a resource
+but not for a module call: without a block it plans every resource in the stack
+as a delete and a create. So, given `--previous-module`, the translator compares
+each module call with the previous release's call (found through any rename of it
+or of a stack above it) and writes a block for each one whose `count` changed, in
+the module that makes the call. A renamed stack is one move of the whole call when
+both releases call it alike; when the rename also changes `count`, that move would
+keep an instance key the new call does not have, so its two ends are keyed
+instead (`module.old[0]` to `module.new`). A stack inside a renamed stack moves
+with it and gets no block of its own by its previous address, because Terraform
+refuses two overlapping blocks as a cycle; if it was renamed too, its block is
+written in the renamed parent from where the parent's move puts it. The tests
+plan each of these shapes with Terraform, from the manifests through the blocks
+written. Without `--previous-module` a
+change of `count` cannot be seen, and no block is written for it.
+
+One limit remains: a move carried from an earlier release, and a change of
+`count`, are keyed by the previous release's calls, not by those of the release
 whose state it describes, so a deployment that skips releases across a change of
-`count` is not covered; and the translator writes no move for a stack that only
-gains or loses `count`, or for the stack itself when a renamed stack also changes
-it, so the resources that stay in such a stack are replaced.
+`count` is not covered.
+
+The previous manifest is checked before any move is planned: a `resources` or
+`moves` value that is not a list, an entry missing a string `stack`, `logicalId`
+or `cfnType`, or an address that is not a Terraform address fails the translation
+with a `translation failed:` message naming each value, rather than a traceback.
+An address is checked because a `moved` block is written from it.
 `tests/test_upgrade_safety.py` checks this against the
 published 0.6.16 module's inline policies
 (`tests/fixtures/0.6.16-inline-policies.json`, written by
