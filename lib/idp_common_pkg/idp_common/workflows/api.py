@@ -56,7 +56,7 @@ from .definitions import (
     DefinitionStore,
     validate_document_issues,
 )
-from .metrics import WorkflowMetrics, error_code, seconds_between
+from .metrics import WorkflowMetrics, error_code
 from .policies import AccumulatorConflict, PolicyError, PolicyNotFound, PolicyStore
 from .service_roles import (
     SERVICE_ROLES,
@@ -74,7 +74,6 @@ from .tasks import (
     TaskStore,
     editable_drafts,
     task_view,
-    waiting_on_task,
 )
 
 logger = logging.getLogger(__name__)
@@ -1733,7 +1732,7 @@ class Api:
             result_json,
         )
         from .cases import now_iso
-        from .steps import storable
+        from .documents import TaskTokens, resume_task
 
         if principal.kind != "user" or not principal.email:
             # The host's PERSON_REQUIRED rule: a result comes from a signed-in person.
@@ -1808,88 +1807,34 @@ class Api:
         if not token:
             store.expire_answered(answered, reason="the task has no live token")
             raise Conflict("the task can no longer be answered")
-        self.cases.set_status(task["caseId"], "running", waitingOn=None)
         try:
-            self._send_task_success(token, output)
-        except _TaskGone as error:
-            store.expire_answered(answered, reason=str(error))
-            self._task_metric(task, "TasksExpired", 1)
-            self.cases.append_event(
-                task["caseId"],
-                "task_expired",
+            if self.task_callbacks is None:
+                raise UnknownOperation(
+                    "answering a task needs the workflow runtime, which this stack "
+                    "does not have"
+                )
+            resumed = resume_task(
+                self.cases,
+                TaskTokens(self.task_callbacks),
+                self.metrics,
+                task,
+                token,
+                output,
                 actor=principal.actor(),
-                step_id=task["stepId"],
-                title=task.get("title") or "",
-                output={"taskId": task["taskId"], "reason": str(error)},
+                questionnaire={
+                    "id": questionnaire.id,
+                    "version": questionnaire.version,
+                },
             )
-            raise Conflict(
-                "the task expired before it was answered; the case has moved on"
-            ) from error
         except Exception:
             store.reopen(answered, previous)
-            self.cases.set_status(
-                task["caseId"], "waiting", waitingOn=waiting_on_task(task)
-            )
             raise
-        self.cases.append_event(
-            task["caseId"],
-            "task_answered",
-            actor=principal.actor(),
-            step_id=task["stepId"],
-            title=task.get("title") or "",
-            output=storable(
-                {
-                    "taskId": task["taskId"],
-                    "answers": answers,
-                    "answeredBy": output["answeredBy"],
-                    "answeredAt": answered_at,
-                    "questionnaire": {
-                        "id": questionnaire.id,
-                        "version": questionnaire.version,
-                    },
-                    "drafts": dict(drafts),
-                }
-            ),
-        )
-        waited = seconds_between(task.get("createdAt"), answered_at)
-        if waited is not None:
-            self._task_metric(task, "TaskWaitSeconds", waited)
+        if not resumed:
+            store.expire_answered(answered, reason="the step no longer waited for it")
+            raise Conflict(
+                "the task expired before it was answered; the case has moved on"
+            )
         return task_view(answered)
-
-    def _task_metric(self, task: Mapping[str, Any], name: str, value: float) -> None:
-        """A metric of a task's workflow and task type. A calibration case creates no
-        tasks, so every task here is a production (or test) case's."""
-        self.metrics.case_metric(
-            {"workflow": task.get("workflow") or {}},
-            name,
-            value,
-            TaskType=str(task.get("taskType") or ""),
-        )
-
-    def _send_task_success(self, token: str, output: Mapping[str, Any]) -> None:
-        if self.task_callbacks is None:
-            raise UnknownOperation(
-                "answering a task needs the workflow runtime, which this stack does "
-                "not have"
-            )
-        from botocore.exceptions import ClientError
-
-        try:
-            self.task_callbacks.send_task_success(
-                taskToken=token,
-                output=json.dumps(
-                    {"status": "ok", "output": dict(output)}, separators=(",", ":")
-                ),
-            )
-        except ClientError as error:
-            code = error.response.get("Error", {}).get("Code", "")
-            if code in ("TaskTimedOut", "TaskDoesNotExist", "InvalidToken"):
-                raise _TaskGone(f"Step Functions answered {code}") from error
-            raise
-
-
-class _TaskGone(Exception):
-    """The execution no longer waits for this task (it timed out or ended)."""
 
 
 #: The decision input a rule set's parameters reach a DMN model under, as a decision

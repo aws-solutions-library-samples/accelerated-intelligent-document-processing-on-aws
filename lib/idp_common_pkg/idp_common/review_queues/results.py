@@ -41,9 +41,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Literal, Mapping, Optional, Sequence
 
 from .exceptions import ReviewValidationError
+from .keys import CASE_PART_PATTERN, CYCLE_ID_RE
 from .questionnaire import Questionnaire, answer_labels, check_answers_size
 
 logger = logging.getLogger(__name__)
@@ -178,6 +180,19 @@ def case_result_key(record: Any) -> str:
     """Where a case item's result is published, in the Output bucket."""
     case = record.case
     return f"cases/{case.case_id}/{case.step_id}/review/result-{record.cycle_id}.json"
+
+
+_PART = CASE_PART_PATTERN.strip("^$")
+_CASE_RESULT_KEY = re.compile(
+    rf"cases/({_PART})/({_PART})/review/result-({CYCLE_ID_RE.pattern.strip('^$')})\.json"
+)
+
+
+def case_result_ids(key: str) -> Optional[tuple[str, str, str]]:
+    """The case, step and cycle ids of a key :func:`case_result_key` makes; ``None``
+    for any other key."""
+    match = _CASE_RESULT_KEY.fullmatch(key)
+    return match.groups() if match else None
 
 
 def publish_case_result(

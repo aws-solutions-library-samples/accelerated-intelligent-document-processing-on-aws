@@ -1263,7 +1263,7 @@ Resources:
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names and the log level"
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Description: Workflow documents - resolves run_profile and wait_document steps when the host has processed their document
+      Description: Workflow documents - resolves run_profile, wait_document and human_task steps when the host has processed their document or review item
       Handler: index.handler
       Runtime: python3.12
       CodeUri: src/document_signal/
@@ -1294,10 +1294,13 @@ Resources:
   # moves; a submitted document's key is workflows/<case>/<step>/<name>. Every
   # other document's objects are matched too, because any of them may be the one
   # a wait_document step waits for: the function correlates those by identifier.
+  # The review queues write cases/<case>/<step>/review/result-<cycle>.json when a
+  # human_task step's review item ends; the function resumes the step. A wildcard
+  # * also matches /, so the function checks the key and the result it holds.
   DocumentResultRule:
     Type: AWS::Events::Rule
     Properties:
-      Description: Resolve workflow run_profile and wait_document steps when the host records a document's run or review
+      Description: Resolve workflow run_profile, wait_document and human_task steps when the host records a document's run or review, or a review item's result
       State: ENABLED
       EventPattern:
         source:
@@ -1312,6 +1315,7 @@ Resources:
             key:
               - wildcard: "*/runs/*/manifest.json"
               - wildcard: "*/review/status.json"
+              - wildcard: "cases/*/review/result-*.json"
       Targets:
         - Id: DocumentSignal
           Arn: !GetAtt DocumentSignalFunction.Arn

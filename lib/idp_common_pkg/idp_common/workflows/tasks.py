@@ -294,6 +294,25 @@ class TaskStore:
             return None
         return str(item.get("token") or "") or None
 
+    def take_token(self, case_id: str, step_id: str, seq: int) -> Optional[str]:
+        """Delete and return the task token of the task created at ``seq``, so one
+        caller alone resumes its step; None once taken or replaced."""
+        from botocore.exceptions import ClientError
+
+        try:
+            taken = self.table.delete_item(
+                Key=_key(case_id, step_id, TOKEN_PREFIX),
+                ConditionExpression="#q = :seq",
+                ExpressionAttributeNames={"#q": "seq"},
+                ExpressionAttributeValues={":seq": int(seq)},
+                ReturnValues="ALL_OLD",
+            )
+        except ClientError as error:
+            if _condition_failed(error):
+                return None
+            raise
+        return str(taken["Attributes"].get("token") or "") or None
+
     def live_task(self, case_id: str, step_id: str) -> Optional[dict[str, Any]]:
         """The step's open or claimed task, if it has one."""
         item = self._item(case_id, step_id)
