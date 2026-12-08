@@ -791,12 +791,12 @@ beside the questionnaire; it does not show the other parts yet.
 
 A result can arrive twice: the review queues write it again when the item did not end
 after the first write, and EventBridge can deliver an event twice. The second resumes
-nothing, because the first took the token. If Step Functions
-answers `TaskTimedOut`, `TaskDoesNotExist` or `InvalidToken`, the execution no longer
-waits, and a `task_expired` event is recorded. Any other failure of `SendTaskSuccess`
-puts the token back and the case back to `waiting`, and the event's retry tries again.
-If recording `task_answered` fails after `SendTaskSuccess` succeeded, the answer is still
-in the item's result, and the next step's export recording records `answers` as
+nothing, because the first took the token. If Step Functions answers `TaskTimedOut`,
+`TaskDoesNotExist` or `InvalidToken`, the execution no longer waits, and a
+`task_expired` event is recorded. Any other failure of `SendTaskSuccess` puts the token
+back and the case back to `waiting`, and the event's retry tries again. If recording
+`task_answered` fails after `SendTaskSuccess` succeeded, the answer is still in the
+item's result, and the next step's export recording records `answers` as
 `context_exported`, so replay still matches the execution.
 
 **Expiry.** Step Functions' own timeout drives the case: `States.Timeout` goes to a task
@@ -996,7 +996,7 @@ approves before it is sent. The chain is three steps:
 
 `test_actions_and_agents.py` runs this chain in the ASL test interpreter with a stub
 model, moto SQS and the review queues, answering the task's review item, and checks
-replay against the execution's context at every step.
+replay against the execution's context at the agent, task, action and verdict steps.
 `nested/workflows/scripts/e2e_rfi.py` ran it against a deployed stack through
 `answerTask`, and does not run against review items yet. Nothing in the runtime
 requires the task between the agent and the action: the definition does, and the

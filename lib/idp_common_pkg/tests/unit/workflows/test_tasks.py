@@ -3,8 +3,8 @@
 
 """Case-level human tasks: task types in a definition, the compiled wait, the step that
 puts a task's review item in its queue, the item's result that resumes the step, and the
-task operations on the tasks earlier releases wrote, against moto tables (the review
-table among them) and a stub Step Functions callback client."""
+task operations on tasks kept in the case table, against moto tables (the review table
+among them) and a stub Step Functions callback client."""
 
 import copy
 import json

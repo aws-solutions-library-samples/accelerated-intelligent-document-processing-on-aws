@@ -728,7 +728,7 @@ def test_a_rejected_review_result_says_so(aws):
         {"case__case_id": "c-another"},
         {"case__step_id": "other"},
         {"item__cycle_id": "1765180800000ffffffff"},
-        {"case__seq": "1"},
+        {"case__seq": None},
         {"correlation_id": "tk-another"},
     ],
 )
