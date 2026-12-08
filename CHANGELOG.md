@@ -63,7 +63,13 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
-- **`stickler-eval` 1.1.0** (from 1.0.2). Evaluation results and the stored comparison results are unchanged for every bundled preset. A list of objects that sets `x-aws-idp-evaluation-clip-under-threshold: true` now scores an item below its match threshold as 0, as the flag already did for other fields. A threshold that is not a number from 0.0 to 1.0 still fails the section. **Action:** none.
+- **`stickler-eval` 1.1.0** (from 1.0.2). Scores move in four cases; other scores and verdicts are unchanged, and the stored comparison results keep the same keys.
+  - A `SEMANTIC` field now gets an embedding similarity score in a deployed stack. On 1.0.2 the evaluation Lambda, which has no scipy, fell back to exact string equality. Scores move for `bank-statement-sample` (`Transactions[].Description`) and for any configuration that uses `SEMANTIC`.
+  - A `threshold` in `x-aws-idp-evaluation-method-config` now sets the field's match threshold, and a value outside 0.0 to 1.0 fails the section. `x-aws-idp-evaluation-threshold` still takes precedence when both are set.
+  - A list of objects that sets `x-aws-idp-evaluation-clip-under-threshold: true` now scores an item below its match threshold as 0, as the flag already did for other fields.
+  - ECARB@30 in Test Studio no longer depends on input order when confidences tie at the 30% cutoff, so it can differ from a 1.0.2 run of the same data.
+
+  **Action:** re-baseline Test Studio comparisons for configurations that use `SEMANTIC`, a method-config `threshold`, or `x-aws-idp-evaluation-clip-under-threshold` on a list of objects. ECARB@30 can also differ when confidences tie at the 30% cutoff.
 
 - **`idp-cli deploy --terraform` checks an upgrade from before 0.6.16 for a missing inline IAM policy.** Such an upgrade can finish with a role missing one of its inline policies until a second apply. After the apply the command now plans once more and, if that plan would create an `aws_iam_role_policy`, warns, naming each one, and tells you to run the same deploy again. It never applies that plan itself. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
 
