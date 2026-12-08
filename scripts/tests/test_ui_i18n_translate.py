@@ -267,6 +267,29 @@ def test_it_sends_the_formal_register_and_only_sentences_with_text(
     }
 
 
+def test_korean_is_asked_for_in_the_formal_register_too(tmp_path, monkeypatch):
+    plan = _plan([_entry("a.one", "Hello")], locale="ko")
+    layout, _ = _canned_tree(tmp_path, monkeypatch, plan)
+    client = FakeTranslate(reply=lambda text: "안녕하세요")
+    _use_client(monkeypatch, client)
+
+    assert MODULE.FORMALITY["ko"] == "FORMAL"
+    assert MODULE.main(["--locale", "ko", "--region", "us-east-1"], layout=layout) == 0
+
+    assert client.requests == [
+        {
+            "Text": "Hello",
+            "SourceLanguageCode": "en",
+            "TargetLanguageCode": "ko",
+            "Settings": {"Formality": "FORMAL"},
+        }
+    ]
+    written = json.loads(layout.catalog("ko").read_text(encoding="utf-8"))
+    assert written == {
+        "a.one": {"message": "안녕하세요", "sourceHash": "0123456789abcdef"}
+    }
+
+
 def test_an_answer_without_the_formal_register_writes_nothing(
     tmp_path, monkeypatch, capsys
 ):
