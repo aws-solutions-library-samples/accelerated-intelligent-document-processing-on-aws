@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+from types import SimpleNamespace
 
 import boto3
 from pydantic import ValidationError
@@ -45,11 +46,17 @@ from idp_common.config.prefix_mappings import (
     resolve_config_assignment,
 )
 from idp_common.config.revisions import RevisionNotRecordedError
-from idp_common.config.routing_models import RoutingConfig
+from idp_common.config.routing_models import (
+    DEFAULT_TABLE_ID,
+    RoutingCondition,
+    RoutingConfig,
+)
 from idp_common.config.routing_references import (
     DEFAULT_PROFILES_PER_PAGE,
     find_queue_references,
 )
+from idp_common.config.routing_validation import check_routing_condition
+from idp_common.config.rule_specificity import find_document_specific_rules
 from idp_common.config.tenants import (
     TenantConflict,
     TenantStore,
@@ -83,7 +90,7 @@ from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 
 # DynamoDB resource for user scope lookups
@@ -235,8 +242,10 @@ _OPERATION_REQUIRED_GROUPS = {
     # RBAC object, via saveAsVersion) stays Admin-only.
     "restoreConfigProfileRevision": {"Admin", "Author"},
     "labelConfigProfileRevision": {"Admin", "Author"},
-    # Admin + Author + Viewer reads (everything except Reviewer)
-    "getConfigVersions": {"Admin", "Author", "Viewer"},
+    # The profile list, scope-filtered (handle_get_config_versions). Reviewer and
+    # Annotator are included for the profile pickers of the pages they work on; a row
+    # names a profile and its metadata, never its configuration.
+    "getConfigVersions": {"Admin", "Author", "Viewer", "Reviewer", "Annotator"},
     # Annotator included so the annotate view can populate its class dropdown, and
     # ONLY for that: the response is reduced to the class vocabulary for a caller who
     # is not otherwise entitled to the configuration. See _class_vocabulary_only.
@@ -261,7 +270,16 @@ _OPERATION_REQUIRED_GROUPS = {
     # nothing: what goes in comes from the caller and what comes out goes back to
     # them, so everyone who can open a configuration may use it.
     "convertRoutingDmn": {"Admin", "Author", "Viewer"},
+    # The routing condition editor's Validate: the check Save runs on one condition,
+    # over the classes the caller sends. It reads and writes nothing, and is
+    # Admin-only like testRoutingTable, because only an Admin edits routing.
+    "validateRoutingCondition": {"Admin"},
 }
+
+#: ``validateRoutingCondition``'s input bounds: the condition as JSON, and the
+#: classes plus policy classes together.
+MAX_CONDITION_CHECK_BYTES = 4 * 1024
+MAX_CONDITION_CLASSES_BYTES = 1024 * 1024
 
 #: ``convertRoutingDmn``'s two directions.
 _TO_DMN = "to_dmn"
@@ -443,6 +461,8 @@ def handler(event, context):
         )
     if operation == "convertRoutingDmn":
         return handle_convert_routing_dmn(event.get("arguments") or {})
+    if operation == "validateRoutingCondition":
+        return handle_validate_routing_condition(event.get("arguments") or {})
 
     try:
         if operation == "getConfigVersions":
@@ -935,6 +955,110 @@ def handle_convert_routing_dmn(args):
     raise ValueError(f"BAD_ARGUMENT: direction must be '{_TO_DMN}' or '{_FROM_DMN}'")
 
 
+def _json_argument(args, name):
+    """An AWSJSON argument as ``(value, size in bytes)``; ``(None, 0)`` when absent."""
+    raw = args.get(name)
+    if raw is None or raw == "":
+        return None, 0
+    text = raw if isinstance(raw, str) else json.dumps(raw)
+    size = len(text.encode("utf-8"))
+    if not isinstance(raw, str):
+        return raw, size
+    try:
+        return json.loads(raw), size
+    except ValueError:
+        raise ValueError(f"BAD_ARGUMENT: {name} is not valid JSON") from None
+
+
+def _size_checked(args, name, limit, what):
+    value, size = _json_argument(args, name)
+    if size > limit:
+        raise ValueError(
+            f"TOO_LARGE: {what} is {size} bytes; the limit is {limit} bytes"
+        )
+    return value, size
+
+
+def handle_validate_routing_condition(args):
+    """Check one routing condition as Save checks it (``check_routing_condition``).
+
+    ``condition`` is the condition as JSON; ``classes`` and ``policyClasses`` are
+    the editor's unsaved lists, so the answer is the one Save gives for the same
+    table. An invalid condition is an answer, ``{valid: false, message, column}``,
+    not an error; input that is not a condition is ``BAD_ARGUMENT`` and input over
+    the bounds is ``TOO_LARGE`` (both a 400). Nothing is read or saved.
+    """
+    condition, _ = _size_checked(
+        args, "condition", MAX_CONDITION_CHECK_BYTES, "the condition"
+    )
+    if not isinstance(condition, dict):
+        raise ValueError("BAD_ARGUMENT: condition must be a JSON object")
+    classes, classes_size = _json_argument(args, "classes")
+    policy_classes, policy_size = _json_argument(args, "policyClasses")
+    if classes_size + policy_size > MAX_CONDITION_CLASSES_BYTES:
+        raise ValueError(
+            f"TOO_LARGE: the classes and policy classes are "
+            f"{classes_size + policy_size} bytes; the limit is "
+            f"{MAX_CONDITION_CLASSES_BYTES} bytes"
+        )
+    for name, value in (("classes", classes), ("policyClasses", policy_classes)):
+        if value is not None and not isinstance(value, list):
+            raise ValueError(f"BAD_ARGUMENT: {name} must be a JSON list")
+    for name in ("tableId", "ruleId"):
+        if args.get(name) is not None and not isinstance(args.get(name), str):
+            raise ValueError(f"BAD_ARGUMENT: {name} must be a string")
+    try:
+        parsed = RoutingCondition.model_validate(condition)
+    except ValidationError as e:
+        raise ValueError(
+            f"BAD_ARGUMENT: the condition is not a routing condition "
+            f"({e.error_count()} problem(s), the first at "
+            f"{'.'.join(str(part) for part in e.errors()[0]['loc']) or 'the top'})"
+        ) from None
+    # check_routing_condition reads only these two attributes.
+    config = SimpleNamespace(classes=classes or [], policy_classes=policy_classes or [])
+    try:
+        check_routing_condition(
+            config,
+            parsed,
+            table_id=args.get("tableId") or DEFAULT_TABLE_ID,
+            rule_id=args.get("ruleId") or "",
+        )
+    except ConfigurationValidationError as e:
+        return {
+            "valid": False,
+            "message": str(e),
+            "column": getattr(e, "column", None),
+        }
+    return {"valid": True, "message": None, "column": None}
+
+
+def _policy_rule_findings(default_cfg, custom_cfg) -> dict:
+    """The policy rules of the effective configuration that may hold values from
+    one document (``policyRuleFindings``).
+
+    The effective list is the version's ``policy_classes`` when it sets the key,
+    otherwise Default's. A failure of the check is reported as ``CHECK_FAILED``
+    rather than as no findings, so the Policy Schema tab never shows a silent pass.
+    """
+    try:
+        custom = custom_cfg if isinstance(custom_cfg, dict) else {}
+        default = default_cfg if isinstance(default_cfg, dict) else {}
+        classes = (
+            custom.get("policy_classes")
+            if "policy_classes" in custom
+            else default.get("policy_classes")
+        )
+        findings = find_document_specific_rules(
+            classes if isinstance(classes, list) else []
+        )
+        return {"findings": [f.to_dict() for f in findings], "error": None}
+    except Exception:  # noqa: BLE001 — reported in the response, never fatal
+        # No rule text in the log: a rule may quote a document's values.
+        logger.warning("policy rule check failed", exc_info=True)
+        return {"findings": [], "error": "CHECK_FAILED"}
+
+
 def handle_get_configuration(manager, version: str):
     """
     Handle the getConfiguration GraphQL query
@@ -997,6 +1121,9 @@ def handle_get_configuration(manager, version: str):
             "Default": default_dict,
             "Custom": {} if version == "default" else version_dict,
         }
+        result["policyRuleFindings"] = json.dumps(
+            _policy_rule_findings(result["Default"], result["Custom"])
+        )
 
         logger.info("Returning configuration (default=full, Version=deltas only)")
         return result

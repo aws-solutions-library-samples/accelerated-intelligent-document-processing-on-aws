@@ -25,7 +25,7 @@
 > `scripts/api_rbac_expectations.yaml`, the dispatcher / queue-processor /
 > review-queue / MCP interceptor source, the Terraform translator
 > (`terraform/translator`) and `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`. The
-> main user pool has **five** groups; **198** operations are routable through the
+> main user pool has **five** groups; **201** operations are routable through the
 > dispatcher, with the group distribution in §5 taken from
 > `scripts/api_rbac_expectations.yaml`; §5 names what each layer does *not* cover;
 > §5.2 covers the three non-REST authenticated entry points (chat streaming, the
@@ -320,20 +320,20 @@ table.
 | In-process handlers (`ddb_direct`, 11 ops) | **Enforces `cognito:groups`** from its own `_REQUIRED_GROUPS` table before touching DynamoDB — the only group check at dispatcher level | Returns without denying for any field absent from that table, so the check is opt-in per field |
 | **Resolver Lambda** (~40 functions) | **Enforces `allowedConfigVersions` and `allowedTestSets` scope, per-object ownership and review-queue eligibility**, and repeats the group check | Nothing forces a per-object check to exist or to match the right object (AUTH.T16) |
 
-**198 operations** are routable — 44 mapped directly by the
+**201 operations** are routable — 44 mapped directly by the
 `FIELD_FUNCTION_MAP` published to SSM at
-`/${StackName}/http-api/field-function-map`, **144** aliased onto shared
+`/${StackName}/http-api/field-function-map`, **147** aliased onto shared
 resolvers by `FIELD_ALIASES`, and 11 served in process by `ddb_direct`. Those
-three sets sum to 199, not 198, because one field (`getCircuitBreakerStatus`)
+three sets sum to 202, not 201, because one field (`getCircuitBreakerStatus`)
 appears in both `FIELD_FUNCTION_MAP` and `ddb_direct._HANDLED`; the distinct
-union is 198, which is exactly the number of entries in
+union is 201, which is exactly the number of entries in
 `scripts/api_rbac_expectations.yaml`. Their required-group distribution:
 
 | Required groups | Ops |
 |---|---|
-| Admin only | 58 |
-| Admin + Author | 43 |
-| Any assigned group, whichever one (`ANY_GROUP`) | 27 |
+| Admin only | 59 |
+| Admin + Author | 44 |
+| Any assigned group, whichever one (`ANY_GROUP`) | 28 |
 | Admin + Author + Viewer | 17 |
 | Admin + Annotator + Reviewer | 17 |
 | Admin + Annotator + Author | 13 |
@@ -359,7 +359,7 @@ test-set document with a review copy the resolver refuses an Author every write 
 the labels, so there only Admin and the assigned Annotator edit them.
 
 `ANY_GROUP` is resolved at build time into every group `template.yaml` creates, so a
-group added there joins those 27 without an edit per operation; what they refuse is a
+group added there joins those 28 without an edit per operation; what they refuse is a
 caller an administrator has not placed in any group, which domain-scoped self-signup
 produces. Every document read is in that set, including the ones that return an object
 key, an `s3://` URI, a list of extracted attribute names or a model-written page
@@ -388,7 +388,7 @@ no profile and is refused every document. Per-user document ownership is not mod
 at all; per-*tenant* isolation is, through tenant declarations (see
 [Multi-Tenant Isolation](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/docs/multi-tenancy.md)).
 
-Beyond the group check, **68** operations verify config-version scope, **11** filter
+Beyond the group check, **70** operations verify config-version scope, **11** filter
 their result rows by it, and **23** verify per-object ownership.
 [`scripts/api_rbac_expectations.yaml`](../../../scripts/api_rbac_expectations.yaml)
 is the manifest of record for all of this and is asserted by
@@ -658,11 +658,12 @@ route adds to the trust model:
   readable by their owner only (`write_private` in
   `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`); protecting a remote backend is
   the operator's responsibility.
-- **Module integrity.** `idp-cli` checks the archive it reads against the pointer's
-  `sha256`, but the pointer sits in the same bucket as the archive, so the check
-  detects corruption rather than a writer of that bucket. `terraform init`
-  downloads the module again and checks nothing; deploying exactly verified bytes
-  means extracting the archive into a local module directory.
+- **Module integrity.** `idp-cli` reads the archive once (a signed read, retried
+  unsigned if S3 refuses it), checks it against the pointer's `sha256`, and
+  extracts those bytes into `.idp-module/` in the working directory; `main.tf`
+  points at that local directory, so `terraform init` downloads no module and the
+  bytes checked are the bytes deployed. The pointer sits in the same bucket as the
+  archive, so the check detects corruption rather than a writer of that bucket.
 - **Custom-resource bridge.** CloudFormation custom resources run through a bridge
   Lambda (`<stack>-cfn-bridge`) that calls each handler as CloudFormation would. Its
   own policy grants no `lambda:InvokeFunction`; each handler grants it through a

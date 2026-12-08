@@ -23,6 +23,7 @@
   },
   "overrides": {
     "js-cookie": ">=3.0.8",
-    "@babel/core": ">=7.29.7"
+    "@babel/core": ">=7.29.7",
+    "fast-xml-parser@^5.0.0": "5.12.1"
   }
 }

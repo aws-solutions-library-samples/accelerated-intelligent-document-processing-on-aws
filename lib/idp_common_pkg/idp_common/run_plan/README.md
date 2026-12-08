@@ -300,8 +300,11 @@ the code that queues a run first clears the output of the start step and of ever
 later step. The skip checks in the Lambdas stay, for a run with no plan.
 
 `clear_for_start(document, start, *, sections=(), s3=None, output_bucket=None,
-keep_objects=False)` clears the document object and deletes the matching objects
-from S3:
+keep_objects=False, before_delete=None)` clears the document object and deletes the
+matching objects from S3. `before_delete` is called with each section result's URI
+just before the result is deleted; `ReprocessService` and the `processChanges`
+resolver pass one that copies the result's pre-history field edits into the
+document history (`document_history.carry_section_edits`):
 
 | Start | Cleared |
 |---|---|
@@ -470,7 +473,7 @@ queued, from `beginning`.
 | `status` | Meaning | `reason` |
 |---|---|---|
 | `QUEUED` | The document was queued. `start_step` is the step the run starts at | |
-| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code |
+| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code, or `PROFILE_NOT_FOUND` when a reprocess from the beginning that names no profile would keep the document on a profile that no longer exists |
 | `FAILED` | Storing or sending failed, or the document's file is not in the input bucket | The error's class name |
 
 A refused or failed document does not stop the others. The service works in this
@@ -483,8 +486,11 @@ order:
 3. **Configuration.** For every accepted document, the profile and revision the
    run is pinned to (below). A prefix mapping set to refuse a conflicting profile
    raises `ValueError`, and a mapped profile outside the caller's scope raises
-   `PermissionError`. Steps 1 to 3 finish for the whole request before anything
-   is queued, so a call that raises has changed nothing.
+   `PermissionError`. A reprocess from the beginning that names no profile keeps
+   each document's own profile; when that profile no longer exists, only that
+   document is refused (`PROFILE_NOT_FOUND`) and the others continue. Steps 1 to 3
+   finish for the whole request before anything is queued, so a call that raises
+   has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
    bucket; read the tracking row's review record (`read_review_record`) when the
    row is recreated or the run supersedes a finished review; withdraw a live
@@ -508,7 +514,7 @@ order:
 
 | Run | Profile | Revision |
 |---|---|---|
-| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for a caller with a configuration scope; the profile a prefix mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
+| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for every caller; for a document with no recorded profile, the profile a prefix or attribute mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
 | Reprocess from a later step | The document's own. Naming another is refused (`OTHER_PROFILE_BEGINNING_ONLY`), and prefix mappings are not consulted | The named revision, else the profile's published revision, else the pinned one |
 | Send-back, restart of a failed run | The document's own | The pinned one. `version` and `revision` are ignored |
 
@@ -526,7 +532,7 @@ document's review history, the tracking row's `HITLReviewHistory`. A finished
 review is a legacy review completed or skipped, or a queue review that ended
 complete or rejected (`review_queues.statuses.is_review_finished`). The entry is in
 the shape of the legacy review's own entries, which the web UI's Review Activity
-lists:
+lists, with a `historyId`:
 
 | Key | Holds |
 |---|---|
@@ -550,6 +556,14 @@ entry (`append_review_history`) before the row is written for the run. The recor
 is part of the run: when the review record cannot be read or the entry cannot be
 written, the document is `FAILED` and nothing is queued, and the read comes before
 the purge and the withdrawal so that such a failure changes nothing.
+
+**The run is recorded in the document history.** After the run is queued, the
+service records a `reprocessed` entry in the
+[document history](../document_history/README.md), keyed on the run's message id
+(`details`: `start`, `skip`, `kind`, and `version` and `sections` when set), and,
+for a review the run superseded, a `superseded_by_reprocess` entry keyed on the
+review-history entry's `historyId` and stamped with its time
+(`superseded_history_entry`). Both are best-effort and never fail the run.
 
 `superseded_review_entry(record, document, *, actor, requested_via, run_kind,
 start)` builds the entry, and is the one builder of its shape. The service calls

@@ -1,4 +1,5 @@
 en,fr-CA,note
+accepted reasons,motifs d’acceptation,"Noun phrase, plural; a queue's reasons for a completed review."
 access key,clé d’accès,Noun.
 admin,administrateur,Role name; masculine generic. Alternative: administrateur ou administratrice.
 administrator,administrateur,Noun; masculine generic. Inclusive alternative: administrateur ou administratrice.
@@ -15,7 +16,7 @@ annotators,annotateurs,"Noun, plural; masculine generic. Translate matches whole
 API key,clé d’API,Noun phrase; alternative: clé API.
 assignment,attribution,Noun; feminine.
 assignments,attributions,"Noun, plural; feminine."
-attribute lookup,recherche par attribut,"Noun phrase; feminine. Finding documents by an indexed document attribute."
+attribute lookup,recherche par attribut,Noun phrase; feminine. Finding documents by an indexed document attribute.
 attribute mapping,mappage d’attribut,Noun phrase; a configuration attribute mapping.
 authentication,authentification,Noun.
 author,auteur,Role name; masculine generic.
@@ -39,6 +40,7 @@ confidence alert,alerte de confiance,Noun phrase; alternative: alerte de niveau 
 confidence score,score de confiance,Noun phrase; OQLF often prefers cote de confiance. Team to choose.
 confidence threshold,seuil de confiance,Noun phrase.
 configuration profile,profil de configuration,Noun phrase.
+configuration profiles,profils de configuration,"Noun phrase, plural."
 configuration version,version de la configuration,Noun phrase.
 conflict mode,mode de conflit,Noun phrase.
 credential,identifiant,"Noun, singular; alternative: justificatif d’identité (Termium)."
@@ -53,6 +55,7 @@ document class,classe de document,Noun phrase.
 document classes,classes de document,"Noun phrase, plural."
 document classification,classification de documents,Noun phrase.
 document extraction,extraction de documents,Noun phrase.
+document history,historique du document,Noun phrase; the History report of one document.
 document ID,identifiant de document,Noun phrase.
 document list,liste de documents,Noun phrase.
 document page,page de document,Noun phrase.
@@ -62,6 +65,7 @@ document viewer,visionneuse de documents,"Noun phrase (the viewer component, not
 downstream processing,traitement en aval,Noun phrase.
 e-mail,courriel,Noun; OQLF. Alternative: adresse courriel for e-mail address.
 e-mail address,adresse courriel,Noun phrase.
+earlier reviews,révisions précédentes,"Noun phrase, plural."
 end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
 error message,message d’erreur,Noun phrase.
@@ -71,7 +75,9 @@ evaluation results,résultats d’évaluation,Noun phrase.
 extracted data,données extraites,"Noun phrase, plural; feminine. Also the name of a queue setting (Edit, View only, Hidden)."
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
+failed policy rules,règles de politique non respectées,"Noun phrase, plural."
 few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sample documents shown to the model inside the prompt."
+field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
@@ -123,11 +129,17 @@ queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
 reason code,code de motif,Noun phrase; alternative: code de raison.
 Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
+reject reasons,motifs de rejet,"Noun phrase, plural."
+release reasons,motifs de libération,"Noun phrase, plural; Release hands an item back to its queue."
+reroute reasons,motifs de réacheminement,"Noun phrase, plural."
 review history,historique des révisions,Noun phrase.
+review information,informations de révision,Noun phrase; the review screen panel title.
 review management,gestion des révisions,Noun phrase.
+review note,note de révision,Noun phrase; feminine.
 review queue,file d’attente de révision,Noun phrase; alternative: file de révision.
-review result,résultat de révision,"Noun phrase; what a submitted review item records (its outcome and answers)."
-review results,résultats de révision,"Noun phrase, plural."
+review reason,motif de la révision,Noun phrase; a key from the queue's reason list.
+review result,résultat de la révision,"Noun phrase; never a bare Résultat, which clashes with the routing outcome."
+review results,résultats de la révision,"Noun phrase, plural."
 Review Studio,Studio de révision,Feature name. Team decides between translation and keeping English name Review Studio.
 review studio documents,documents du Studio de révision,Noun phrase; follows Review Studio decision.
 reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often means copy editor: vérificateur or personne chargée de la vérification are team options.
@@ -135,6 +147,7 @@ reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
 role,rôle,Noun.
 rule validation,validation des règles,Noun phrase.
+sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
 secret,secret,Noun (Secrets Manager); alternative: clé secrète.
 section,section,Noun (document section).
 sections,sections,"Noun, plural."
@@ -151,6 +164,7 @@ stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de r
 stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,date de début,Noun phrase.
 status,statut,Noun; alternative: état.
+structured outputs,sorties structurées,"Noun phrase, plural; the Amazon Bedrock feature that constrains a model's reply to a JSON Schema."
 summarization,synthèse,Noun; alternative: résumé automatique.
 system prompt,invite système,Noun phrase.
 tags,étiquettes,"Noun, plural; alternative: balises."
@@ -164,6 +178,7 @@ test set,jeu de tests,Noun phrase; alternative: ensemble de tests.
 test sets,jeux de tests,"Noun phrase, plural."
 Test Studio,Studio de test,Feature name. Team decides between translation and keeping English name Test Studio. Alternative: Studio d’essais.
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
+timeline,chronologie,Noun; the History report's tab of all events.
 token,jeton,Noun (a model token or an access token).
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.

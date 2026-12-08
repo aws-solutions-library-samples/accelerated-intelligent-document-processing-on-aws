@@ -5,6 +5,7 @@ import { useState, useEffect, useRef, useContext } from 'react';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { getConfigVersion, updateConfiguration as updateConfigurationOp } from '../graphql/generated';
+import { parsePolicyRuleFindings, type PolicyRuleFindings } from '../components/json-schema-builder/utils/specificity';
 import { deepMerge } from '../utils/configUtils';
 import { parseConfigurationData } from '../graphql/awsjson-parsers';
 import { AppContext } from '../contexts/app';
@@ -13,17 +14,37 @@ import { describeApiError, isAuthorizationError } from './utils/graphql-error';
 const client = generateClient();
 const logger = new ConsoleLogger('useConfiguration');
 
+/**
+ * Receives what a save reported. `error` holds a failure's reason too, but only
+ * for the component that owns this hook instance, and the next flash message
+ * replaces the app's; a caller that renders its own message (the copy-profile
+ * dialog, through saveAsNewVersion) needs it here.
+ */
+interface SaveReport {
+  /** The reason the save failed. */
+  onError?: (message: string) => void;
+  /** What the saved configuration will not do, although the save was accepted. */
+  onWarnings?: (warnings: string[]) => void;
+}
+
 /** Return type for the useConfiguration hook */
 interface UseConfigurationReturn {
   schema: Record<string, unknown> | null;
   defaultConfig: Record<string, unknown> | null;
   customConfig: Record<string, unknown> | null;
   mergedConfig: Record<string, unknown> | null;
+  /** Policy rules the server found may hold values from one document; null until loaded. */
+  policyRuleFindings: PolicyRuleFindings | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
   fetchConfiguration: (fetchVersionName: string, silent?: boolean) => Promise<void>;
-  updateConfiguration: (targetVersionName: string, newCustomConfig: unknown, description?: string | null) => Promise<boolean>;
+  updateConfiguration: (
+    targetVersionName: string,
+    newCustomConfig: unknown,
+    description?: string | null,
+    report?: SaveReport,
+  ) => Promise<boolean>;
   resetToDefault: (path: string) => { path: string; defaultValue: unknown } | false;
   isCustomized: (path: string) => boolean;
 }
@@ -244,6 +265,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
   const [defaultConfig, setDefaultConfig] = useState<Record<string, unknown> | null>(null);
   const [customConfig, setCustomConfig] = useState<Record<string, unknown> | null>(null);
   const [mergedConfig, setMergedConfig] = useState<Record<string, unknown> | null>(null);
+  const [policyRuleFindings, setPolicyRuleFindings] = useState<PolicyRuleFindings | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -280,6 +302,8 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       }
 
       const { Schema, Default, Custom } = response;
+      // Read on every load, a save's silent reload included, so the flags follow the saved rules.
+      setPolicyRuleFindings(parsePolicyRuleFindings((response as { policyRuleFindings?: unknown }).policyRuleFindings));
 
       // Log raw data types
       logger.debug('Raw data types:', {
@@ -386,6 +410,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
     targetVersionName: string,
     newCustomConfig: unknown,
     description: string | null = null,
+    report: SaveReport = {},
   ): Promise<boolean> => {
     setError(null);
     try {
@@ -419,6 +444,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
 
       if (response?.success && response.warnings?.length) {
         appContext?.setSuccessMessage(`Configuration saved. Note: ${response.warnings.join(' ')}`);
+        report.onWarnings?.(response.warnings);
       }
 
       if (!response?.success) {
@@ -437,7 +463,9 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       // A refusal (for example, a non-Admin changing review queue settings) is a
       // flash message; the editor stays so the user can undo the change.
       if (isAuthorizationError(err) && appContext) {
-        appContext.setErrorMessage(describeApiError(err, 'save the configuration'));
+        const message = describeApiError(err, 'save the configuration');
+        appContext.setErrorMessage(message);
+        report.onError?.(message);
         return false;
       }
       let errorMsg: string;
@@ -452,6 +480,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
         errorMsg = String(err);
       }
       setError(`Failed to update configuration for version ${targetVersionName}: ${errorMsg}`);
+      report.onError?.(errorMsg);
       return false;
     }
   };
@@ -577,6 +606,7 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
     defaultConfig,
     customConfig,
     mergedConfig,
+    policyRuleFindings,
     loading,
     refreshing,
     error,

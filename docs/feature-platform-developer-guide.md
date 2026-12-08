@@ -364,6 +364,13 @@ point; the mechanism is inert until a feature registers one.
   "args": [ { "key": "...", "value": "..." } ], "argsMap": { "...": "..." } }
 ```
 
+`document` is the document as the workflow carries it, which is normally a
+compressed reference rather than the document itself: a small object with
+`"compressed": true`, `document_id`, `status`, `num_pages`, the section ids and
+an `s3_uri` naming the full document in the stack's working bucket. Resolve it
+with `load_hook_document` (below) before reading pages, sections or results. It
+arrives as the full document only on a stack running without a working bucket.
+
 `args` is the hook entry's generic key/value settings (string values, opaque to
 the platform); `argsMap` is the same list flattened to `{key: value}` for
 convenience. Do your work and return any JSON result (surfaced to the workflow

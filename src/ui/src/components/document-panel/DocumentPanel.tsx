@@ -14,6 +14,7 @@ import PagesPanel from '../pages-panel';
 import ChatPanel from '../chat-panel';
 import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useAppContext from '../../contexts/app';
 import useSettingsContext from '../../contexts/settings';
 import { getDocumentConfidenceAlertCount } from '../common/confidence-alerts-utils';
@@ -28,7 +29,7 @@ import { DocumentVersionProvider } from '../../contexts/document-version';
 import usePolling from '../../hooks/use-polling';
 import useClassificationComparison from '../../hooks/use-classification-comparison';
 import { isProfileReadable } from '../../utils/readable-profile';
-import { lastSkipAllReason, normalizeHitlStatus } from '../common/review-status';
+import { lastSkipAllReason, normalizeHitlStatus, reviewResultLabel } from '../common/review-status';
 import { SLOW_POLL_STATUSES, TERMINAL_STATUSES } from '../common/document-statuses';
 import ActionBar from '../common/ActionBar';
 import DocumentPageHeader from '../common/DocumentPageHeader';
@@ -81,6 +82,11 @@ interface MappedDocument {
   /** The review queue the document is, or was last, in, and the routing rule that sent it there. */
   reviewQueue?: string | null;
   reviewQueueName?: string | null;
+  /** The latest review result (no note): its value, reason key and label, and a reroute target. */
+  reviewResult?: string | null;
+  reviewReason?: string | null;
+  reviewReasonLabel?: string | null;
+  reviewTarget?: string | null;
   reviewRoutedBy?: ReviewRoutedBy | null;
   mergedConfig?: Record<string, unknown>;
   // Declared rather than left to the index signature below, so a typo in one of
@@ -193,6 +199,9 @@ const fieldLabels = defineMessages<{
   reviewStatus: NoMessageValues;
   reviewOwner: NoMessageValues;
   reviewCompletedBy: NoMessageValues;
+  reviewResult: NoMessageValues;
+  reviewReason: NoMessageValues;
+  reviewTarget: NoMessageValues;
   skipReason: NoMessageValues;
   confidenceAlerts: NoMessageValues;
   missingRequiredFields: NoMessageValues;
@@ -255,6 +264,21 @@ const fieldLabels = defineMessages<{
     id: 'documents.panel.field.reviewCompletedBy',
     defaultMessage: 'Review Completed By',
     description: 'Document Details field label for the reviewer who finished the review.',
+  },
+  reviewResult: {
+    id: 'documents.panel.field.reviewResult',
+    defaultMessage: 'Review Result',
+    description: "Document Details field label for how the document's latest review ended, such as Accepted or Rerouted.",
+  },
+  reviewReason: {
+    id: 'documents.panel.field.reviewReason',
+    defaultMessage: 'Review Reason',
+    description: "Document Details field label for the reason the reviewer chose from the queue's list when the latest review ended.",
+  },
+  reviewTarget: {
+    id: 'documents.panel.field.reviewTarget',
+    defaultMessage: 'Review Target',
+    description: 'Document Details field label for where a reroute sent the document: a review queue or a named team.',
   },
   skipReason: {
     id: 'documents.panel.field.skipReason',
@@ -392,6 +416,8 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
 export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentAttributesProps): React.JSX.Element => {
   const intl = useIntl();
   const { formatDateTime } = useFormatters();
+  // A Reviewer's or an Annotator's profile name is text: the Configuration page is not theirs.
+  const { groups } = useUserRole();
   const skipAll = isHitlSkippedStatus(item.hitlStatus) ? lastSkipAllReason(item.hitlReviewHistory) : null;
   return (
     <ColumnLayout columns={4} minColumnWidth={160} variant="text-grid">
@@ -401,7 +427,7 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
       <Field label={intl.formatMessage(fieldLabels.completed)}>{formatStoredTime(item.completionTime, formatDateTime)}</Field>
       <Field label={intl.formatMessage(fieldLabels.duration)}>{item.duration}</Field>
       <Field label={intl.formatMessage(fieldLabels.configProfile)}>
-        {formatConfigVersionLink(item.configVersion, versions)}
+        {formatConfigVersionLink(item.configVersion, versions, undefined, undefined, opensPage(CONFIGURATION_ROLES, groups))}
         {/*
           WHERE that profile came from. There are several possible sources and
           the name alone does not say which applied, so a profile that
@@ -450,6 +476,14 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
       {item.reviewQueue && <ReviewQueueField item={item} />}
       {/* A Boolean, not the reason: an empty text would take a place in the grid. */}
       {!!item.reviewRoutedBy?.reason && <RoutingReasonField routedBy={item.reviewRoutedBy} />}
+      {/* How the latest review ended: the result, the reason chosen and a reroute's target (no note: see the edit page). */}
+      {item.reviewResult && (
+        <Field label={intl.formatMessage(fieldLabels.reviewResult)}>{reviewResultLabel(item.reviewResult, intl)}</Field>
+      )}
+      {(item.reviewReasonLabel || item.reviewReason) && (
+        <Field label={intl.formatMessage(fieldLabels.reviewReason)}>{item.reviewReasonLabel || item.reviewReason}</Field>
+      )}
+      {item.reviewTarget && <Field label={intl.formatMessage(fieldLabels.reviewTarget)}>{item.reviewTarget}</Field>}
       {skipAll && (
         <Field label={intl.formatMessage(fieldLabels.skipReason)}>
           {skipAll.reason}

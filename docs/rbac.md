@@ -117,7 +117,7 @@ the Annotator role.
 
 - **What an Annotator can call.**
   - Their queues: `getMyReviewQueues`, `listReviewQueueItems`, `claimReviewItem`,
-    `claimNextReviewItem` and `releaseReviewItem` (Skip) for Production queues, and
+    `claimNextReviewItem` and `releaseReviewItem` (Release) for Production queues, and
     `listTestSetQueues` and `claimTestSetDocument` for Test Studio queues. Each is
     limited to the queues that list the caller (otherwise `NOT_A_MEMBER` or
     `NOT_ELIGIBLE`), and only the holder may release an item (`NOT_LEASE_HOLDER`).
@@ -153,7 +153,7 @@ the Annotator role.
     in its `allowedTestSets`. A test-set save, made with `updateTestSetDocumentSections`,
     `completeSectionReview`, `saveTestSetDocumentSection` (documents with no review
     copy, such as authored ground truth) or `saveTestSetDocumentSectionDraft` (a draft,
-    which is not reviewed and starts nothing), and a `skipTestSetDocument`, are
+    which is not reviewed and starts nothing), and a `releaseTestSetDocument`, are
     accepted only from the document's assignee; Admins and Authors are exempt. An
     Author is refused every write to the labels of a document with a review copy,
     whose completion (`completeSectionReview`) excludes Authors: the draft, the
@@ -180,7 +180,7 @@ the Annotator role.
   - Assignment: `reassignReviewItem` (assign), `takeOverReviewItem` (take an item
     assigned to someone else), `forceReleaseReviewItem` (unassign),
     `assignTestSetDocuments`, `unassignTestSetDocuments`.
-  - `moveReviewItem`, `removeReviewItem` and `renewReviewLease`.
+  - `moveReviewItem`, `skipReviewItem` (Skip review) and `renewReviewLease`.
 - **What scopes it.**
   - A queue's **Eligible Annotators** list is its membership: an Annotator sees,
     claims and is assigned only in queues that list them. An empty list means no
@@ -331,7 +331,7 @@ REVIEW QUEUES
   Manage queues and assign work    ✅      ❌       ❌        ❌        ❌
 
 CONFIGURATION
-  View config profiles             ✅      ✅†      ❌        ✅†       ❌
+  View config profiles             ✅      ✅†      ✅†       ✅†       ✅†
   View configuration               ✅      ✅†      ❌        ✅†       ❌
   Edit configuration               ✅      ✅†      ❌        ❌        ❌
   Save as Profile (new profile)    ✅      ❌       ❌        ❌        ❌
@@ -400,12 +400,13 @@ Work Production queues: list, open, claim, save, skip, finish, send back and rej
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
 Edit configuration, Restore a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
 Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
+View config profiles: getConfigVersions answers a Reviewer or an Annotator with the profiles in their scope, for the profile pickers of the pages they work on (Skip All Reviews by profile, a document's page, the test-set item editor); each row carries a profile's name, description, timestamps, BDA sync state and write rule, never its configuration, and the Configuration page itself stays closed to them
 View configuration: getConfigVersion answers a Reviewer or an Annotator with the class names and descriptions only, for the annotation class dropdown; a Viewer gets the read-only Configuration page
 Chat with agent, Code intelligence: Reviewers and Annotators are refused on the REST API and on the chat-streaming Function URL, which verifies the caller's ID token (see the Agent Chat note below)
 Use Quick Start: a Quick Start turn (an agent chat message with method quick_start) creates and activates a configuration profile, and only an Admin may create one (Save as Profile), so both chat routes refuse a Quick Start turn from every other group, the UI offers Quick Start to Admins only, and neither Agent Chat nor Document Analytics lists or runs Quick Start's agent. On a stack deployed with EnableQuickStartWidget=false, both chat routes refuse it from an Admin too
 Delete a document version: deleteDocumentVersion, Admin only; listing and viewing versions follow View document details (see docs/document-versions.md)
 List/declare/delete tenants: listTenants, putTenant and deleteTenant, Admin only (see docs/multi-tenancy.md)
-List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY); the navigation offers Custom Models to Admin and Author only, and an Annotator-only console has no route to it
+List/view fine-tuning jobs: the API answers every signed-in user (listFinetuningJobs and getFinetuningJob are ANY), but the Custom Models page and a fine-tuning job's page open for Admins and Authors only, because they exist to create and delete jobs (see Layer 3 below)
 ```
 
 ## Configuration-Profile Scoping (Use Case Isolation)
@@ -705,7 +706,7 @@ document-list resolvers.
 | **Document List** (server-side) | Both `listDocuments` resolvers filter by the `ConfigVersion` field using `allowedConfigVersions` from UsersTable (fails closed on an unstamped document), and their page tokens reveal nothing outside the caller's scope ([Page tokens](#page-tokens)) |
 | **Document Count** (server-side) | `getDocumentCount` — the header figure beside that list — applies the same two filters, from the same helpers, so it cannot report documents the list does not show |
 | **Document Chat** (server-side) | The chat processor resolves the target document's `ConfigVersion` and refuses out-of-scope (and unstamped) documents. Applies on both chat paths: the REST API, and the streaming Lambda Function URL, which verifies the caller's Cognito ID token and forwards its claims |
-| **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
+| **Single-Document Operations** (server-side) | Every operation that acts on one document by key — `getDocument`, the three document-version operations, `listDocumentHistory`, the five review operations on a production document (`claimReview`, `releaseReview`, `skipAllSectionsReview`, `saveSectionReviewEdits`, `completeSectionReview`), `deleteDocument`, `abortWorkflow`, `copyToBaseline`, `processChanges`, `saveDocumentSectionEdits` and `updateDocumentSections` on a production document — refuses a scoped caller when the document's `ConfigVersion` is outside their scope, when it has none, or when no document is tracked for the key, with one non-disclosing message for all three. The shared check is `idp_common.document_scope`; Admins are never looked up. A multi-document request is refused whole if any one key is out of scope, except `bulkSkipAllReviews` and `sendToReview`, which report an out-of-scope document, a key no document is tracked for, and a document with no profile as the same per-document outcome **Not permitted** and act on the rest; a by-profile `bulkSkipAllReviews` is refused whole unless the profile itself is in scope |
 | **Raw Index Reads** (server-side) | `listDocumentsDateHour` and `listDocumentsDateShard` return index rows that carry no profile, so they are refused to any caller with a scope rather than filtered, and for the same reason they are declared for Admin, Author and Annotator only (see [Test Studio run documents](#test-studio-run-documents)). The web UI does not call them |
 | **Agent Tools** (server-side) | The Error Analyzer agent's tools apply the rules of the operations above to the user the agent answers, on both Agent Chat routes and on `submitAgentQuery`: a document's record, execution history, trace and logs take the single-document rule, a read across every document takes the raw-index rule, and a named profile takes the `getConfigVersion` rule. See [Agent tools answer as the caller](#agent-tools-answer-as-the-caller) |
 | **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. Admins are never looked up |
@@ -894,8 +895,8 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 161 |
-| `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 27 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 163 |
+| `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 28 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |
 
@@ -908,8 +909,8 @@ register themselves and hold a valid token whose `cognito:groups` claim is
 whichever role they were given". Every document read carries it (`getDocument`,
 `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
 `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
-`getStepFunctionExecution`, `getFileContents`, `getFilePresignedUrl`,
-`queryKnowledgeBase`) except the two raw index reads, `listDocumentsDateHour` and
+`listDocumentHistory`, `getStepFunctionExecution`, `getFileContents`,
+`getFilePresignedUrl`, `queryKnowledgeBase`) except the two raw index reads, `listDocumentsDateHour` and
 `listDocumentsDateShard`, which are narrower still: Admin, Author and Annotator
 (see [Test Studio run documents](#test-studio-run-documents)). So do the chat
 transcript read `getChatMessages`, the processing-breaker badge
@@ -1042,7 +1043,7 @@ names did not even have to be known. The Test Set bucket has never been on the r
 Both are reachable only through the three object-read operations above, where
 `key_scope` checks the key against the caller's scope.
 
-So the accurate statement of what `ANY_GROUP` buys is: **those 27 API
+So the accurate statement of what `ANY_GROUP` buys is: **those 28 API
 operations** now refuse a caller in no group, and since the document read path runs
 through three of them, the document bytes are behind that floor too. What the floor
 does **not** supply is per-document authorization; the profile scope supplies as much
@@ -1181,6 +1182,7 @@ enforcement itself is Layer 2.
 | `sendBackReviewItem` | Admin, Annotator, Reviewer. The item's holder, or an Admin, within their configuration scope |
 | `getReviewCompletionPlan` | Admin, Annotator, Reviewer. What completing the review, or sending the document back, would run: the step each run starts at, its steps and the sections extracted again. It starts no run. The item's holder, or an Admin on an item that is open or assigned, within their configuration scope |
 | `testRoutingTable`, `getReviewQueueReferences` | Admin |
+| `validateRoutingCondition` | Admin. Checks one routing condition with the check a profile save runs and answers whether Save would accept it, with the message and column when it would not. It reads no profile and no document and writes nothing; the condition is at most 4 KiB and the class lists at most 1 MiB |
 | `convertRoutingDmn` | Admin, Author, Viewer. A pure conversion between a routing section and DMN XML: it reads no profile and no document |
 | `addTestSet`, `addDocumentsToTestSet`, `listBucketFiles` (import by file pattern searches a whole bucket, so it is not offered to Authors) | Admin |
 | `startTestRun`, `addTestSetFromUpload` (the archive lands at `<test_set_id>/<fileName>`, and `fileName` must be a file name rather than a path), `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
@@ -1193,8 +1195,9 @@ enforcement itself is Layer 2.
 | `bulkSkipAllReviews` (by-profile requests refused unless the profile is in the caller's scope; selected documents scoped one by one, see below), `sendToReview` (each document scoped by its own profile) | Admin, Reviewer |
 | `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` (a Reviewer reads, cancels and deletes only the jobs they requested; another user's job reads as not found; an Admin can act on every job) | Admin, Reviewer |
 | `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document; on a production document all three refuse a finished review, and `completeSectionReview` requires a caller who is not an Admin to own the review) |
-| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `skipTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
+| `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `releaseTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
+| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`)) | Admin, Author |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |
 | `markInboxMessages`, `markAllInboxMessagesRead`, `deleteInboxMessages`, `clearReadInboxMessages`, `updateInboxPreferences` | Any assigned group (`ANY_GROUP`); every key is built from the caller's verified identity, so another user's message id is not found |
@@ -1212,10 +1215,12 @@ enforcement itself is Layer 2.
 | `lookupDocumentsByAttribute` | Admin, Author, Viewer. Each hit is filtered by the caller's `allowedConfigVersions`, and for a Viewer who holds neither Admin nor Author a Test Studio run's document is left out (see [Test Studio run documents](#test-studio-run-documents)); the `nextToken` is sealed, because its resume point can be a document either filter left out |
 | `listIndexedAttributeKeys` | Any assigned group (`ANY_GROUP`). Returns the indexed attribute key names only, no document |
 | `getDocumentVersion`, `compareDocumentVersions` | Any assigned group (`ANY_GROUP`) |
+| `listDocumentHistory` | Any assigned group (`ANY_GROUP`), scope-checked: the same document scope and Test Studio run rule as `listDocumentVersions`. Returns the document's history entries newest first, review notes included, for every group whose scope covers the document; the `nextToken` is sealed to the caller, the document and the kind |
 | `getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls` | Any assigned group (`ANY_GROUP`); bucket allow-list, **plus** per-document scope on the Input, Output and Evaluation Baseline buckets — the owning document's configuration profile must be within the caller's `allowedConfigVersions`, which narrows a **scoped** caller only, a caller whose row sets none being deliberately unrestricted. A bucket outside the allow-list, or a document outside a scoped caller's profiles, is **403** `Unauthorized`; the message names neither the bucket, the allow-list, the document, nor whether any of them exist |
 | `listDocumentsDateHour`, `listDocumentsDateShard` | Admin, Author, Annotator. Raw index rows carrying object keys, Test Studio run documents included, with nothing on the row to filter those on; also refused to any caller with a configuration scope |
 | `getDocumentCount`, `listDocumentVersions`, `getStepFunctionExecution` | Any assigned group (`ANY_GROUP`). These return no extracted value themselves, but they return the keys, section and page URIs, extracted-attribute names, model-written page descriptions and execution detail that lead to one, and that chain was measured composing end to end for a caller in no group. `getDocumentCount` and `getStepFunctionExecution` keep their config-version scope on top; both of the narrowings available to them stand down for a self-registered caller, who is not a Reviewer and whose absent UsersTable row means "unrestricted" |
-| `getConfigVersions`, `getPricing`, `getModelConfigLimits`, `calculateCapacity` | Admin, Author, Viewer |
+| `getPricing`, `getModelConfigLimits`, `calculateCapacity` | Admin, Author, Viewer |
+| `getConfigVersions` | Admin, Author, Viewer, Reviewer, Annotator, filtered to the caller's `allowedConfigVersions`. A row is a profile's name, description, timestamps, BDA project and sync state and whether only an Admin writes it, never its configuration |
 | `getConfigVersion` | Admin, Author, Viewer, Reviewer, Annotator. A Reviewer or an Annotator receives only the profile's class names and descriptions, which the annotation class dropdown reads, never the rest of the configuration |
 | `listConfigProfileRevisions`, `getConfigProfileRevision` | Admin, Author, Viewer |
 | `listAvailableAgents` | Admin, Author, Viewer (Reviewer and Annotator excluded; enforced server-side — see Agent Chat note above) |
@@ -1606,6 +1611,25 @@ uses the profile's model.
 
 The UI adapts based on the user's role and scope:
 - Navigation sidebar shows only relevant features per role
+- **Pages open for the roles that can use them.** A page whose purpose, or whose reads when it opens, the API refuses to a role shows that role *You don't have access to this page* instead, with a link to their home page, rather than a page of refused reads. A user holding several groups opens a page when any of them does. Most pages' roles are the groups that every one of the page's operations admits, set per page in `PAGE_ACCESS` (`src/ui/src/routes/page-roles.ts`) and checked against `scripts/api_rbac_expectations.yaml` by its test. Two rows below are not a single such entry: Test Studio's guard reads `TEST_STUDIO_GROUPS`, the groups the Test Studio run-document rule serves, rather than an operation intersection; and the Custom Models row combines two entries, the Custom Models page (`getTestSets`, `createFinetuningJob`, `deleteFinetuningJob`) and a fine-tuning job's page (`deleteFinetuningJob`, `updateConfiguration`), each of which admits Admin and Author:
+
+  | Page | Opens for | Operations |
+  |------|-----------|------------|
+  | Upload Documents | Admin, Author | `uploadDocument` |
+  | Discovery, and a discovery job's page | Admin, Author | `listDiscoveryJobs`, `uploadDiscoveryDocument` |
+  | Custom Models, and a fine-tuning job's page | Admin, Author | `getTestSets`, `createFinetuningJob`, `deleteFinetuningJob`, `updateConfiguration` |
+  | Test Studio | Admin, Author, Annotator | the groups that have Test Studio (see [Test Studio run documents](#test-studio-run-documents)) |
+  | Agent Chat | Admin, Author, Viewer | `listAvailableAgents`, `sendAgentChatMessage` |
+  | Document Analytics | Admin, Author, Viewer | `listAvailableAgents`, `listAgentJobs`, `submitAgentQuery` |
+  | Configuration, and a profile's page | Admin, Author, Viewer | `getConfigVersions`, `listConfigProfileRevisions` |
+  | Pricing | Admin, Author, Viewer | `getPricing` |
+  | Model Limits | Admin, Author, Viewer | `getModelConfigLimits` |
+  | Capacity Planning | Admin, Author, Viewer | `calculateCapacity` |
+  | User Management | Admin | `listUsers` |
+  | Configuration prefix mappings | Admin | `listConfigPrefixMappings` |
+  | MCP Configuration | Admin | `listMcpCredentials` |
+
+  The Document List, a document's page and its edit page, and the Knowledge Base query open for every role. An extension's own tabs follow the same rule: the Sample: Health Insurance Review extension shows its Rules Discovery tab, which lists and starts discovery jobs, to Admins and Authors only. So a Reviewer who holds no Admin, Author or Viewer group, whose navigation is Home, reaches these and the review pages, and is shown the notice on every page in the table that does not name Reviewer.
 - Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or BDA mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)

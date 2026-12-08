@@ -24,18 +24,21 @@ https://github.com/user-attachments/assets/9dfe2aac-f69e-4354-a44e-1fa2cf38fc6a
 ## Generating synthetic test sets
 
 When the [Test Set Generator](extensions/idp-data-generator.md) extension is
-installed, the **Test Sets** tab shows a **Generate Test Set** button. It
-opens a modal to generate labeled synthetic documents (PDF + ground-truth JSON)
-— either from a plain-language description of a document type, or from an
-existing configuration profile's document class. You can add an optional
+installed, you can generate labeled synthetic documents (PDF + ground-truth JSON)
+in two places: choose **Generate synthetic documents** in the
+[Create test set](#creating-test-sets) wizard, or open a test set and choose
+**Add documents → Generate synthetic documents** to generate into that set.
+Either way you generate from a plain-language description of a document type or
+from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
-Generation runs as a background job; the resulting test set appears in the list
-when it completes. A new set's name whose id is already taken is refused when
-the job is submitted, with the same message Test Studio gives. Click a test set's
-name to preview its generated documents without running a test execution. See the
-[Test Set Generator extension](extensions/idp-data-generator.md) for details and
-installation.
+Generation runs as a background job. A new set is listed straight away with a
+**Generating** status, and that status shows the job's progress until it
+completes. A new set's name whose id is already taken is refused when the job is
+submitted, with the same message Test Studio gives. Once generation completes,
+click a test set's name to preview its generated documents without running a test
+execution. See the [Test Set Generator extension](extensions/idp-data-generator.md)
+for details and installation.
 
 
 ## Deploying the ConfBench benchmark on demand
@@ -1727,7 +1730,10 @@ The abort waits a few seconds for each document's workflow to confirm it has sto
 The abort then waits for the run's documents to reach a final status. A document the wait did not see reach one is reported the same way, as not seen to reach a terminal state, even if its stop request was answered: a document can be reported stopped and still be processing, so the response describes what the wait read rather than what the stop requests answered. That includes a document whose status the wait could not read in time. When a stop request is still unanswered at the time by which the wait must end, the wait has no time left to read any status, so every document not already counted is reported this way, including one that had finished. A completed document counts as finished once its evaluation has a final status. Each document is counted at most once across the two counts. A document already reported as not confirmed stopped is not counted again. When the document abort reports that some of a stop request's documents failed without naming them, up to that many of the request's unfinished documents that no error names are taken to be those failures rather than counted a second time, so the two counts together are the fewest documents consistent with both readings, and the number still processing may be higher. If the wait itself fails, every document of the run is reported, because none was observed to finish.
 
 ### Results Management
-- Filter and paginate test runs
+- Lists every test run in the selected date range, up to 5,000. A range with more shows its newest 5,000 and says so; narrow the range to see older runs. If some runs in the range could not be read in time, the list warns that it leaves them out; refresh it or narrow the range
+- Filter on any column. Combine filters with **and**, **or** and groups, and use `*` for any characters and `?` for one in text, for example `Test Run ID = invoices-2026*`. Free text searches every text column
+- The filter stays in the page address, so you can share or reload a filtered list
+- Selected runs stay selected while you change the filter or the page, so you can find two runs one after the other and compare them. They are listed under the filter: dismiss one to deselect it, or turn on **Show only selected** to see just them. A selected run stays selected when you load another date range, marked as outside it, so you can compare runs from different ranges
 - Multi-select for comparison
 - Navigate to detailed results view
 - Abort running test runs

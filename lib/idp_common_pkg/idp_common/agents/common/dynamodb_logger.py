@@ -1003,7 +1003,8 @@ class DynamoDBMessageTracker:
             # Log to DynamoDB asynchronously
             self.db_logger.log_message_async(self.job_id, self.user_id, message_data)
 
-            # Log the message
+            # Log the message. Its content can quote documents, so INFO names
+            # the role only and the preview is logged at DEBUG.
             role = message_data["role"]
             content_preview = (
                 message_data["content"][:100] + "..."
@@ -1011,8 +1012,9 @@ class DynamoDBMessageTracker:
                 else message_data["content"]
             )
             self.logger.info(
-                f"📝 Message tracked: [{role}] {content_preview} (Total: {len(self.messages)})"
+                f"📝 Message tracked: [{role}] (Total: {len(self.messages)})"
             )
+            self.logger.debug(f"Tracked message preview: {content_preview}")
 
         except Exception as e:
             self.logger.error(f"Error tracking message: {e}")

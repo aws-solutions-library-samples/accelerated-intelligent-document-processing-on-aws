@@ -555,6 +555,11 @@ ui_tests:
 # SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
 # the providers. See scripts/terraform_check.py for what it does and does not prove.
 #
+# This is also the only job with those binaries, so `make terraform-check` runs the
+# tests that need a real Terraform here (`make terraform-binary-tests`), with a
+# missing binary or provider failing rather than skipping. Every other job
+# skips them.
+#
 # Its own job, mirroring GitHub's `terraform_checks`, so that a release host or
 # registry outage reds this job alone. No Node and no UI dependencies: the
 # translator needs only aws-sam-translator and PyYAML, both in the lock.
@@ -1906,7 +1911,8 @@ ai_mr_review:
 # job's own session with AI_REVIEW_GITLAB_ROLE_ARN and confirmed with STS before
 # any review runs, and the same pinned CLI and model. GITLAB_REVIEW_TOKEN is used
 # only to GET the earlier scheduled sweeps' edge-sweep/state.json, which says where
-# the last sweep stopped; it is stripped from the model's environment. The edge
+# the last sweep stopped and holds each edge's last verdict and review text; it is
+# stripped from the model's environment. The edge
 # and dollar caps are set on the command line below, at the weekly full sweep's
 # values, so a busy night reviews every edge it touched rather than the script's
 # much smaller defaults; the script's per-review timeout and a deadline that fires

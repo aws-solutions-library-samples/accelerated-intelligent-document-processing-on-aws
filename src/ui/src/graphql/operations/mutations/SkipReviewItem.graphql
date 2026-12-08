@@ -1,5 +1,5 @@
-mutation RemoveReviewItem($objectKey: String!, $cycleId: String!, $note: String) {
-  removeReviewItem(objectKey: $objectKey, cycleId: $cycleId, note: $note) {
+mutation SkipReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String) {
+  skipReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote) {
     objectKey
     cycleId
     profile
@@ -26,11 +26,10 @@ mutation RemoveReviewItem($objectKey: String!, $cycleId: String!, $note: String)
     draftUpdatedAt
     draftUpdatedBy
     escalated
-    escalationNote
-    disposition
-    disposedBy
-    disposedAt
-    rejectReason
+    reviewResult
+    reviewReason
+    reviewReasonLabel
+    reviewTarget
     version
   }
 }

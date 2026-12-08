@@ -171,7 +171,10 @@ beside it, left to right:
 - **Details | Source** — Source shows the original file in place of the page's panels;
   Details brings them back, as you left them.
 - **Reports** — read-only views, each in a dialog of the same width as the edit page's
-  Reports dialogs (Evaluation Report opens wider): **Summary**, **Evaluation Report**
+  Reports dialogs (Evaluation Report opens wider): **History** (the document's
+  [History](human-review.md#review-history): its **Timeline** of uploads, runs,
+  reviews and edits, the **Field Edits** of every section and its **Review
+  Results**, with their review notes), **Summary**, **Evaluation Report**
   (see [Evaluation report](#evaluation-report)), **Policy Rule Validation Summary**,
   **Estimated Cost** (the document's metering, priced, with the cost per page in the
   dialog's title; for the roles that may read the pricing, Admin, Author and Viewer) and
@@ -209,7 +212,9 @@ its details, beside **Review Owner** and **Review Completed By**: **Review queue
 the queue's name with the routing rule under it (**Routed by rule: …**, or **Routed
 by the default outcome**), and **Routing reason**, the reason that routing rule gave
 the reviewer, with this document's values in it. A long reason shows its beginning,
-with **Show more**.
+with **Show more**. Once a review has ended, the details also show **Review
+result**, **Review reason** and, for a reroute, **Review target**: the latest
+[review result](review-queues.md#review-results), without its note.
 
 An action your role can never perform is not shown. One your role may perform but that
 doesn't apply now is shown disabled, and hovering it says why: you are viewing a past
@@ -553,9 +558,32 @@ Automation produced the values, and the workflow skips it for any document that 
 has sections, so the affected sections would come back empty. **View Page Text** is
 always available and changes nothing.
 
+## Configuration Profiles and the profile page
+
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page
+(`#/documents/config`). Its table, **Configuration Profiles (n)**, lists the profiles
+you can see; here you compare, activate (only here), import, create and delete
+profiles and open a profile's revision history. Opening a profile goes to its page,
+**Configuration: <profile>** (`#/documents/config/<profile>`), with the breadcrumbs
+**Configuration Profiles › Configuration: <profile>**. The profile page holds its
+tabs (**Processing Settings**, **Document Schema** and, where they apply, **Policy
+Schema** and **Routing Rules**), **Save changes**, the **Actions** menu and an **Active** badge when the
+profile is the active one. Unsaved changes are guarded: leaving the page, by a link or
+the browser's **Back**, asks first. A profile that is not there shows **Configuration
+profile not found**, with a link to Configuration Profiles. Creating, importing or
+saving edits as a new profile opens the new profile's page. A link in the earlier
+form, `?version=<profile>` with `tab=` and `highlight=`, opens the profile's page on
+the same tab. See
+[Managing Profiles via Web UI](configuration-profiles.md#managing-profiles-via-web-ui).
+
+The profile page, **Pricing** and **View / Edit Model Limits** switch views with one
+**View** drop-down: **Form View**, **JSON View** and **YAML View** (Form View first)
+on the profile page and Pricing, and **Table View**, **JSON View** and **YAML View**
+(Table View first) on Model Limits.
+
 ## Document Schema Builder
 
-The **Document Schema** tab on the Configuration page provides a visual **Schema Builder** for defining the document types (classes) and fields (attributes) that extraction produces — a JSON Schema Draft 2020-12 editor that requires no hand-editing of JSON. (The same builder powers the **Policy Schema** tab for rule validation.)
+The **Document Schema** tab on a profile's Configuration page provides a visual **Schema Builder** for defining the document types (classes) and fields (attributes) that extraction produces — a JSON Schema Draft 2020-12 editor that requires no hand-editing of JSON. (The same builder powers the **Policy Schema** tab for rule validation.)
 
 ![Schema Builder with the Payslip document type selected: the class list, its attributes, and the class inspector](../images/webui-schema-builder.png)
 
@@ -576,9 +604,25 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 
+### Policy rules that may hold document values
+
+On the **Policy Schema** tab, a policy rule that looks specific to one document
+(an amount, a date, an account, card, invoice or reference number, or a person's
+name, rather than a limit the policy states) is flagged: a warning badge on the
+rule, and in its inspector a notice listing the text that triggered it, with
+**Mark as reviewed**. A summary notice at the top of the tab counts the flagged
+rules, and an error notice says when the check could not run. The check is the
+same one Policy Discovery runs (see
+[Policy Discovery](policy-discovery.md#document-specific-rules)); it runs when the
+profile loads and after each save, and changes nothing. **Mark as reviewed** keeps
+the rule as it is and silences its flag; the mark is saved with the profile, and
+the flag returns when the rule's name or description changes. Policy Discovery
+jobs show their warnings (a sample upload, rules that may hold document values)
+in a warning notice on the job.
+
 ## Routing Rules Tab
 
-The **Routing Rules** tab on the Configuration page, after **Policy Schema**, holds
+The **Routing Rules** tab on a profile's Configuration page, after **Policy Schema**, holds
 the profile's routing table: the routing rules that decide whether a processed
 document is reviewed and in which review queue. It lists the routing rules in the
 order they are tried, with each one's id, label, conditions, outcome and **Enabled**
@@ -601,6 +645,10 @@ rule's label opens it.
   value.
 - Other roles see the table read-only and can open a routing rule to read it: only
   Admins can change routing rules.
+- The inputs include **Review result** (`accepted` or `rerouted`) and **Review
+  reason** (a key from the queue's reason lists, typed as text), which have a value
+  on the run after a completed review: a routing rule on them sends a rerouted
+  document to another queue (see [Inputs](review-routing.md#inputs)).
 - The tab warns when **Review Routing** is off for the profile (with **Open
   Processing Settings**, where the switch is), when the Default review queue is off
   (Admins), when a routing rule reads a policy rule result while policy rule
@@ -619,7 +667,7 @@ DMN format are described in [Review Routing](review-routing.md).
 
 ## Prompt Preview
 
-The **Preview prompts** button on the Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
+The **Preview prompts** button on a profile's Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
 
 ![Prompt Preview for the classification step, with configuration-derived values highlighted in the task prompt](../images/webui-prompt-preview.png)
 
@@ -631,15 +679,15 @@ The **Preview prompts** button on the Configuration page (beside **Refresh**) op
 - **Per-class Model**: When the selected class sets its own [`x-aws-idp-extraction-model`](extraction-and-confidence.md#per-class-extraction-model-override), the Extraction step shows that model, marked as the class's own, because the backend uses it in place of `extraction.model`. Whether the **Tool Schema** tab appears follows that model too, since some models reject a forced tool. The Confidence Assessment step always shows `extraction.confidence.model`, which no class key replaces for that call
 - **Filled Placeholders**: Config-derived values (`{CLASS_NAMES_AND_DESCRIPTIONS}`, `{ATTRIBUTE_NAMES_AND_DESCRIPTIONS}`, `{DOCUMENT_CLASS}`) are replaced with actual values from your configuration
 - **Runtime Markers**: Document-specific placeholders (`{DOCUMENT_TEXT}`, `{DOCUMENT_IMAGE}`, etc.) are shown as highlighted yellow markers indicating where document content will be inserted at processing time
-- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when Schema Enforcement is on — the tool schema, so the total reflects everything your configuration puts on the wire. In Advanced extraction mode the agent is sent its own built-in system prompt rather than `extraction.system_prompt`; the preview does not display that prompt or the schema of the agent's extraction tool, so it leaves both out of the total and says so
-- **Tool Schema**: With Extraction mode Simple and [Schema Enforcement](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default) on, a **Tool Schema** tab shows the `toolSpec` (tool name, description, input schema) the model is forced to call
+- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when **Schema Enforcement: Forced Tool** is on — the tool schema, so the total includes the forced tool your configuration sends. In Advanced extraction mode the agent is sent its own built-in system prompt rather than `extraction.system_prompt`; the preview does not display that prompt or the schema of the agent's extraction tool, so it leaves both out of the total and says so. When [structured outputs](schema-enforcement.md) applies (Extraction mode Simple, `extraction.structured_output.enabled` on and a model that supports it), the request carries the class schema as an output format instead of a tool; the preview leaves that schema out of the total and says so in the note beside it, so the estimate is low by the schema's size; the section's `metadata.structured_output` records whether structured outputs was selected, and why it was skipped if it was
+- **Tool Schema**: With Extraction mode Simple and [Schema Enforcement: Forced Tool](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default) on, a **Tool Schema** tab shows the `toolSpec` (tool name, description, input schema) the model is forced to call. Where structured outputs applies it replaces the forced tool, so no tool is sent and the tab is not shown; the preview does not display the output-format schema that is sent instead
 - **Agentic System Prompt**: With Extraction mode Advanced, the System Prompt tab is labelled as built-in and says the agent's own system prompt is not displayed and `extraction.system_prompt` is not sent; the Raw System Template tab still shows what you typed, marked as not sent. The tab shows the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) appends to the built-in prompt, as a labelled approximation of the generated schema, and the token total counts that block
 - **Copy to Clipboard**: Copy rendered or raw prompt templates for use in external tools
 - **Substitution Details**: See the exact formatted class list or cleaned JSON Schema that gets inserted into the prompt
 
 ### How to Use
 
-1. Navigate to the Configuration page
+1. Open the profile's page from **Configuration › View/Edit Configuration**
 2. Choose **Preview prompts** in the editor's header, beside **Refresh**. It previews the values in the editor, saved or not, and opens over the **Processing Settings**, **Document Schema** and **Policy Schema** tabs
 3. Select a **Processing Step** from the dropdown: the classification step or steps your configured strategy makes (see above), Extraction, Confidence Assessment, or Summarization
 4. For Extraction or Confidence Assessment, select a **Document Class** to preview its schema in the prompt
@@ -772,7 +820,7 @@ For unattended or very large extractions, use the CLI instead — `idp-cli downl
 
 ## Document Versions
 
-The Document Details page includes a **Version History** panel listing every retained processing run of the document, newest first (with the current run badged). Re-uploading a document under the same key — or reprocessing it — no longer discards the prior results; each successful run is kept as an immutable version whose exact output bytes are pinned by S3 object version.
+The Document Details page includes a **Version History** panel listing every retained processing run of the document, newest first (with the current run badged). Re-uploading a document under the same key, or reprocessing it, keeps the prior results: each successful run is kept as an immutable version whose exact output bytes are pinned by S3 object version.
 
 From the panel you can, using each row's **⋮** menu:
 
@@ -867,14 +915,14 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   **Routing rules that use this queue**. Deleting a queue moves its
   items to Default; Default itself can't be deleted. On each queue's page, Admins
   select items and **Assign** them to an Annotator, **Unassign** them, **Move** them
-  to another queue, or **Remove from queue** (the document completes with
-  its machine output).
+  to another queue with an optional review note, or **Skip review** (with a Skip
+  All Reviews reason: the document completes with its machine output).
 - **Home › Queues** lists the queues you're listed on. On a queue's page you can
   open any item read-only and **Claim** one nobody holds, which assigns it to you.
 - **Home › Tasks** lists everything assigned to you, both Production review items
   and Test Studio documents, with their document, source, queue and age. Selecting
-  one opens it. The **Tasks** badge counts them; completing or skipping an item
-  removes it from the list and the count straight away (**Skip** gives the item back
+  one opens it. The **Tasks** badge counts them; completing or releasing an item
+  removes it from the list and the count straight away (**Release** gives the item back
   to its queue, unassigned and not finished), and work assigned to you by an Admin
   appears within about 30 seconds.
 - **The edit page** is the same for every edit, whether you open a queue item from
@@ -904,7 +952,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   field link, gets the role's usual trail: Review Management for an Admin's queue item,
   Tasks for an Annotator, Test Studio for an Author's test set item, and the document
   page for a direct edit. The title is the document's name with its status in
-  parentheses, over the full object key; a queue item's **Review Reason** follows, then
+  parentheses, over the full object key; a queue item's **Review information** panel follows, then
   the **Document Editor** panel. Its own buttons are right of its title: **Show
   Evaluation** (where the document has an evaluation baseline), the **Section**
   dropdown, **Show Fields** (all fields, confidence alerts only, or evaluation mismatches
@@ -913,12 +961,13 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   Reviewer on a direct edit, the item's holder on a queue item, Annotator or Admin;
   disabled with the reason otherwise, for example "Claim this item first"). They are hidden while the original file is shown.
   The page's actions are in one bar at the top, left to right: **Edit | View** (the original
-  file in the editor's place); **Reports** (**History**, field edits and review
-  activity; **Summary**; **Policy Rule Validation Summary**, the policy rules the
+  file in the editor's place); **Reports** (**History**, the document's
+  [History](human-review.md#review-history) with its Timeline, Field Edits and Review
+  Results; **Summary**; **Policy Rule Validation Summary**, the policy rules the
   document passed and failed with the reason for each; **Processing Report**; each in a
   dialog of the same width); **More Actions** (**Use As Evaluation
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
-  are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Reject**
+  are unsaved edits); then **Release** (queue items, for the assignee, with a reason), **Reject**
   (Production queue items: ends the document as rejected, with a reason), **Cancel**
   (leave, discarding unsaved edits after asking), **Save** and **Process Changes**
   (**Submit** on a queue item whose queue has a questionnaire or doesn't let its
@@ -929,7 +978,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   processes the corrected document again from the step the changes need; the steps
   before it are not repeated. It finishes a queue item. What it asks first depends on
   where you are: on a Production queue item it opens **Finish the review**, where you
-  choose **Complete review** or **Send back** (see
+  choose **Complete review**, **Reroute** or **Send back** (see
   [Finishing a review](#finishing-a-review)); on a direct edit it saves the
   edits and asks you to confirm the reprocessing (**Confirm Reprocessing**, which lists
   the steps the run will do; see
@@ -945,7 +994,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   the notice for an item nobody holds (*View only. Claim this item to work on it; it is
   then assigned to you and shows in Home › Tasks.*), or, for an Admin, **Take over** on
   an item assigned to someone else (*Assigned to {name}. Take over to edit it and process
-  its changes.*). Each alert under **Review Reason** is a link that moves to its field,
+  its changes.*). Each alert under **Review information** › **Show details (n)** is a link that moves to its field,
   and **Next alert** in its header steps through them (see
   [Why a document is in review](#why-a-document-is-in-review)). A direct edit also shows the evaluation
   baseline when the document has one: the class comparison, **Show Evaluation** to
@@ -967,9 +1016,9 @@ it, or a generated sentence when the routing rule has no reason (see
 
 | Where | What it shows |
 |---|---|
-| The **Review Reason** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it, then **Failed policy rules (n)**, then the alerts as chips. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages** |
+| The **Review information** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. **Show details (n)** holds **Failed policy rules (n)** and the alerts as chips, and n counts both; it opens expanded for an item no routing rule placed and nobody sent to review. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages**. The document's earlier review results, with their review notes, are in **Reports › History › Review Results** |
 | **Home › Tasks** and a queue's **Documents** table | The **Reason** column: the routing rule's reason, otherwise the first alert, then how many policy rules the document failed. A long reason is shortened, and choosing it shows the whole text |
-| **Reports › History › Review Activity** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
+| **Reports › History › Timeline** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
 | The document page | **Review queue**, with the routing rule under the queue's name, and **Routing reason** (see [Document Details](#document-details)) |
 
 Both work-item tables have **Preferences** (the gear icon), with the page size and
@@ -981,8 +1030,13 @@ described in the [Annotator guide](review-queues.md#annotator-guide).
 **Process Changes** on a Production queue item saves your latest edits and opens
 **Finish the review**. The dialog asks **How does this review end?** and offers
 **Complete the review** (your corrections are kept and processing continues with
-them) and **Send back for reprocessing** (the document is processed again without
-this review, and can return to a review queue). There is no step to choose: the
+them), **Reroute** (completes the review with a reroute reason, so a routing rule
+can send the document to another queue or team; offered when the queue has reroute
+reasons) and **Send back for reprocessing** (the document is processed again
+without this review, and can return to a review queue). When the queue lists
+reasons for the ending, a reason is required, and each reroute reason shows its
+target. Every ending takes an optional **Review note**, recorded with the
+[review result](review-queues.md#review-results). There is no step to choose: the
 system decides where the run starts.
 
 **Steps of the run**, under the choice, shows what the ending you chose will run
@@ -992,13 +1046,12 @@ processing mode in order, each marked **Runs**, **Skipped** or **Not enabled**, 
 result*) when the page grouping was changed during the review. If the list cannot
 be read, the dialog says so with **Retry**, and the review can still be finished.
 
-- **Complete review** starts at **Apply Review Changes**, or at **Extraction** for
+- **Complete review** and **Reroute** start at **Apply Review Changes**, or at **Extraction** for
   the sections that were added or whose pages were changed, with Apply Review
   Changes after it. Policy rule validation, Review Routing, summarization and
   evaluation follow.
 - **Send back** starts at **Classification** (the beginning in BDA mode). The
-  dialog warns that the corrections and any page regrouping are discarded, and
-  takes an optional note for the review history.
+  dialog warns that the corrections and any page regrouping are discarded.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
 

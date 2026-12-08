@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from idp_tf import completeness, create_only, moved, safety, translate
@@ -19,6 +20,20 @@ from idp_tf.awscc_schema import AwsccSchema, awscc_type_name
 from idp_tf.cli import VENDORED_SCHEMA, main, render_tree, tree_checks, tree_resources
 from idp_tf.hcl import norm
 from idp_tf.translate import Translator
+
+#: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
+#: both CIs) once the gate has filled the cache. There a missing binary or provider
+#: is a failure, not a skip: a skip would let these tests stop running unnoticed,
+#: which is how they came to run in neither CI.
+REQUIRE_TERRAFORM_CACHE = os.environ.get("IDP_REQUIRE_TERRAFORM_CACHE") == "1"
+
+
+def _no_terraform(reason: str) -> NoReturn:
+    """Skip for want of the binary cache, or fail where it is required."""
+    if REQUIRE_TERRAFORM_CACHE:
+        pytest.fail(f"IDP_REQUIRE_TERRAFORM_CACHE=1, but {reason}")
+    pytest.skip(reason)
+
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -465,17 +480,23 @@ def _cached_terraform():
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
-    found = sorted(cache.glob("bin/terraform/*/*/terraform"))
+    # The oldest cached release, by version number (a string sort puts 1.7.5
+    # after 1.17.1): the floor `required_version` admits, which is the release
+    # the deployments still to be upgraded are most likely to be running.
+    found = sorted(
+        cache.glob("bin/terraform/*/*/terraform"),
+        key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
+    )
     plugins = cache / "plugins"
     if not found or not (plugins / "registry.terraform.io").is_dir():
         return None
-    return found[-1], plugins
+    return found[0], plugins
 
 
 def _validate(root: Path) -> dict:
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe, plugins = cached
@@ -507,7 +528,9 @@ def _validate(root: Path) -> dict:
         check=False,
     )
     if init.returncode != 0:
-        pytest.skip(f"offline init failed (provider cache incomplete?): {init.stderr}")
+        _no_terraform(
+            f"offline init failed (provider cache incomplete?): {init.stderr}"
+        )
     out = subprocess.run(  # nosec B603 - fixed argv, no shell
         [str(exe), "validate", "-json", "-no-color"],
         cwd=root,
@@ -1398,7 +1421,7 @@ def test_moves_are_applied_inside_a_count_called_module(tmp_path):
     so the plan after them is empty."""
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe = cached[0]
@@ -1454,3 +1477,242 @@ def test_moves_are_applied_inside_a_count_called_module(tmp_path):
     assert "module.child[0].terraform_data.q has moved to terraform_data.q" in (
         plan.stdout
     )
+
+
+def test_a_policy_named_like_the_directory_read_grant_names_it(schema):
+    """A policy whose label is the translator's own resource-directory read
+    grant is refused with a message saying so (there is no second template
+    policy to name)."""
+    t = _role_template([_policy("SmRoleTfDirectory", "a:A")])
+    with pytest.raises(translate.TranslationError) as raised:
+        translated(t, schema)
+    message = str(raised.value)
+    assert "'SmRoleTfDirectory'" in message
+    assert "resource-directory read policy" in message
+    assert "None" not in message
+
+
+# --------------------------- the previous module's count calls key the source
+def _write_tree(root: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+
+
+#: A previous release calling a stack ``old`` with ``count`` and nesting ``inner``
+#: (no count) in it.
+PREVIOUS_CALLS_TREE = {
+    "main.tf": 'module "old" {\n  count  = local.c ? 1 : 0\n  source = "./x"\n}\n',
+    "modules/old/main.tf": (
+        'module "inner" {\n  source = "./y"\n  limits = {\n    count = 3\n  }\n}\n'
+    ),
+}
+
+
+def test_module_calls_read_count_from_a_directory_and_a_zip(tmp_path):
+    root = tmp_path / "prev"
+    _write_tree(root, PREVIOUS_CALLS_TREE)
+    calls = moved.module_calls(root)
+    assert calls == {("old",): True, ("old", "inner"): False}
+    zipped = tmp_path / "prev.zip"
+    with zipfile.ZipFile(zipped, "w") as zf:
+        for rel in PREVIOUS_CALLS_TREE:
+            zf.write(root / rel, rel)
+    assert moved.module_calls(zipped) == calls
+
+
+def test_a_move_out_of_a_stack_the_previous_release_counted_is_keyed_by_it():
+    """The current tree no longer calls ``old`` with ``count`` (here: has no
+    ``old`` at all). Its resources are still at ``module.old[0]`` in the state,
+    so the root block must say so; keyed by the current calls it names nothing
+    and Terraform ignores it."""
+    move = ("module.old.aws_x.q", "aws_x.q")
+    previous_calls = {("old",): True}
+    placed = moved.place_moves([move], set(), previous_calls)
+    assert placed == {(): [("module.old[0].aws_x.q", "aws_x.q")]}
+    # Without the previous module both ends follow the current calls.
+    assert moved.place_moves([move], set()) == {(): [move]}
+    # The destination is in the current tree, so the current calls key it even
+    # where the previous module had the same call without count.
+    placed = moved.place_moves(
+        [("aws_x.q", "module.new.aws_x.q")], {("new",)}, {("new",): False}
+    )
+    assert placed == {(): [("aws_x.q", "module.new[0].aws_x.q")]}
+
+
+def test_a_renamed_stack_moves_as_a_call_whatever_either_release_counted():
+    """A renamed stack is one move of the whole call, ``module.old`` to
+    ``module.new``, which Terraform applies to every instance (measured on
+    Terraform 1.7.5 with both called with ``count``: the plan is empty). Its
+    ends are in the same (root) module, so the previous calls do not key it."""
+    move = ("module.old", "module.new")
+    for previous_calls in (None, {("old",): True}, {("old",): False}):
+        placed = moved.place_moves([move], {("new",)}, previous_calls)
+        assert placed == {(): [move]}
+
+
+def test_a_chain_through_an_earlier_address_is_keyed_one_way_at_both_ends():
+    """A destination that is the source of a later move is not in the current
+    tree; both blocks must spell it alike, as the previous release keyed it."""
+    moves = [("aws_x.a", "module.old.aws_x.b"), ("module.old.aws_x.b", "aws_x.c")]
+    placed = moved.place_moves(moves, set(), {("old",): True})
+    assert placed == {
+        (): [
+            ("aws_x.a", "module.old[0].aws_x.b"),
+            ("module.old[0].aws_x.b", "aws_x.c"),
+        ]
+    }
+
+
+def test_a_move_out_of_a_previously_counted_stack_is_applied(tmp_path):
+    """Planned by Terraform: the previous release called ``old`` with ``count``
+    and the current one moves its resource to the root and no longer calls
+    ``old``. Keyed from the previous module's calls the move applies and the
+    plan is empty; keyed from the current calls, as before, Terraform ignored
+    the block and planned a destroy and a create."""
+    cached = _cached_terraform()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    exe = cached[0]
+    prev = tmp_path / "prev"
+    _write_tree(
+        prev,
+        {
+            "main.tf": 'module "old" {\n  source = "./modules/old"\n  count  = 1\n}\n',
+            "modules/old/main.tf": 'resource "terraform_data" "q" {\n  input = "b"\n}\n',
+        },
+    )
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+
+    def tf(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), *argv, "-input=false", "-no-color"],
+            cwd=prev,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert tf("init").returncode == 0
+    assert tf("apply", "-auto-approve").returncode == 0
+    previous_calls = moved.module_calls(prev)
+    assert previous_calls == {("old",): True}
+    shutil.rmtree(prev / "modules")
+    (prev / "main.tf").write_text('resource "terraform_data" "q" {\n  input = "b"\n}\n')
+    placed = moved.place_moves(
+        [("module.old.terraform_data.q", "terraform_data.q")], set(), previous_calls
+    )
+    (prev / "moved.tf").write_text(moved.moved_tf(placed[()]))
+    plan = tf("plan")
+    assert plan.returncode == 0, plan.stderr
+    assert "Plan: 0 to add, 0 to change, 0 to destroy." in plan.stdout, plan.stdout
+    assert "module.old[0].terraform_data.q has moved to terraform_data.q" in (
+        plan.stdout
+    )
+
+
+# --------------------------- an unreadable previous release is an input error
+@pytest.fixture
+def role_template_file(tmp_path) -> Path:
+    path = tmp_path / "template.json"
+    path.write_text(json.dumps(_role_template([_policy("SmRolePolicy0", "a:A")])))
+    return path
+
+
+def _not_a_zip(tmp_path: Path) -> Path:
+    path = tmp_path / "module.zip"
+    path.write_bytes(b"this is not a zip")
+    return path
+
+
+def _not_utf8_member(tmp_path: Path) -> Path:
+    path = tmp_path / "module.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("main.tf", b"\xff\xfe not utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("flag", "make", "says"),
+    [
+        ("--previous-module", lambda t: t / "absent.zip", "cannot be read"),
+        ("--previous-module", _not_a_zip, "cannot be read"),
+        ("--previous-module", _not_utf8_member, "cannot be read"),
+        ("--previous-manifest", lambda t: t / "absent.json", "cannot be read"),
+        (
+            "--previous-manifest",
+            lambda t: (t / "m.json").write_text("{not json") and t / "m.json",
+            "cannot be read",
+        ),
+        (
+            "--previous-manifest",
+            lambda t: (t / "m.json").write_text("[]") and t / "m.json",
+            "a JSON list",
+        ),
+    ],
+    ids=[
+        "module-missing",
+        "module-not-a-zip",
+        "module-not-utf8",
+        "manifest-missing",
+        "manifest-not-json",
+        "manifest-not-an-object",
+    ],
+)
+def test_an_unreadable_previous_release_is_a_translation_failure(
+    flag, make, says, role_template_file, tmp_path, capsys
+):
+    """It ends in the translator's ``translation failed:`` line naming the
+    option, not a traceback."""
+    source = make(tmp_path)
+    rc = main(
+        [str(role_template_file), "--out", str(tmp_path / "out"), flag, str(source)]
+    )
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.startswith(f"translation failed: {flag} {source}: "), err
+    assert says in err
+
+
+def test_the_cli_keys_a_move_by_the_previous_modules_calls(
+    role_template_file, tmp_path
+):
+    """End to end: the previous release had the role in a stack it called with
+    ``count``; the current template has it at the root. The root ``moved.tf``
+    names the state's ``[0]`` instance, read from ``--previous-module``."""
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps(
+            {
+                "resources": [
+                    entry(
+                        "OLDSTACK",
+                        "SmRole",
+                        "AWS::IAM::Role",
+                        ["module.oldstack.aws_iam_role.sm_role"],
+                    )
+                ]
+            }
+        )
+    )
+    prev_module = tmp_path / "prev"
+    _write_tree(
+        prev_module,
+        {"main.tf": 'module "oldstack" {\n  count  = 1\n  source = "./x"\n}\n'},
+    )
+    out = tmp_path / "out"
+    argv = [str(role_template_file), "--out", str(out)]
+    argv += [
+        "--previous-manifest",
+        str(previous),
+        "--previous-module",
+        str(prev_module),
+    ]
+    assert main(argv) == 0
+    assert _MOVED.findall((out / "moved.tf").read_text()) == [
+        ("module.oldstack[0].aws_iam_role.sm_role", "aws_iam_role.sm_role")
+    ]

@@ -284,7 +284,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "listTestSetQueues": "addDocumentsToTestSet",
     "saveTestSetDocumentSection": "addDocumentsToTestSet",
     "saveTestSetDocumentSectionDraft": "addDocumentsToTestSet",
-    "skipTestSetDocument": "addDocumentsToTestSet",
+    "releaseTestSetDocument": "addDocumentsToTestSet",
     "claimTestSetDocument": "addDocumentsToTestSet",
     "updateTestSetQueue": "addDocumentsToTestSet",
     # Single hop to a real SSM map entry (aliases do not chain). Advanced-tier
@@ -295,6 +295,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "getDraftLabelJob": "addDocumentsToTestSet",
     "updateDocumentSections": "processChanges",
     "getProcessChangesPlan": "processChanges",
+    "saveDocumentSectionEdits": "processChanges",
     "updateTestSetDocumentSections": "addDocumentsToTestSet",
     "getTestSetDocuments": "addDocumentsToTestSet",
     "getTestSets": "addDocumentsToTestSet",
@@ -310,6 +311,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "deleteDocumentVersion": "compareDocumentVersions",
     "getDocumentVersion": "compareDocumentVersions",
     "listDocumentVersions": "compareDocumentVersions",
+    "listDocumentHistory": "compareDocumentVersions",
     # Attribute lookups (#1851), served by the same function: they read the
     # tracking table and apply the same configuration scope.
     "lookupDocumentsByAttribute": "compareDocumentVersions",
@@ -351,6 +353,7 @@ FIELD_ALIASES: Dict[str, str] = {
     # Review routing, served by the same configuration resolver.
     "getReviewQueueReferences": "deleteConfigVersion",
     "convertRoutingDmn": "deleteConfigVersion",
+    "validateRoutingCondition": "deleteConfigVersion",
     # compareTestRuns (TestResultsResolverFunction)
     "getTestRun": "compareTestRuns",
     "getTestRunStatus": "compareTestRuns",
@@ -410,7 +413,7 @@ FIELD_ALIASES: Dict[str, str] = {
     "saveReviewAnswers": "getMyReviewQueues",
     "completeReviewItem": "getMyReviewQueues",
     "rejectReviewItem": "getMyReviewQueues",
-    "removeReviewItem": "getMyReviewQueues",
+    "skipReviewItem": "getMyReviewQueues",
     "getReviewQueuesOverview": "getMyReviewQueues",
     "forceReleaseReviewItem": "getMyReviewQueues",
     "reassignReviewItem": "getMyReviewQueues",

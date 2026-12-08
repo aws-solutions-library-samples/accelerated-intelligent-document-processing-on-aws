@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * History › Field Edits. What has to hold: it is a table like Review Activity (When,
- * By, then the change), with an empty table rather than an alert when nothing was
- * edited; it reads the entries every save path writes — the edit screen's own
- * (`buildEditEntry`, a direct edit or a production draft) and the review API's for a
- * Test Studio label (`baselineEdits`, by email) — one row per changed field, newest
- * first; an entry written to both the prediction and the baseline is listed once; and
- * an entry that changed no field (a confirmation) adds no row.
+ * History › Field Edits of the open section (the Test Studio label editor). What has to
+ * hold: it is a table like Review Activity (When, By, then the change), with an empty
+ * table rather than an alert when nothing was edited; it reads the `_editHistory` entries
+ * the server writes — a prediction edit, and the review API's for a Test Studio label
+ * (`baselineEdits`, by email) — one row per changed field, newest first; an entry written
+ * to both the prediction and the baseline is listed once; and an entry that changed no
+ * field (a confirmation) adds no row. Given rows (the document's History report), it adds
+ * a Section column and puts By last.
  */
 
 import React from 'react';
@@ -19,7 +20,6 @@ import { describe, expect, it } from 'vitest';
 
 import EditorHistoryModal from '../EditorHistoryModal';
 import FieldEditsTable, { fieldEditRows } from '../FieldEditsTable';
-import { buildEditEntry, diffLeafPaths } from '../document-edit-save';
 
 const English = ({ children }: { children: React.ReactNode }) => (
   <IntlProvider locale="en" defaultLocale="en">
@@ -29,14 +29,17 @@ const English = ({ children }: { children: React.ReactNode }) => (
 
 const savedWith = (entries: unknown[]) => ({ inference_result: { Name: 'Bob' }, _editHistory: entries });
 
-/** The entry a save on the edit screen writes, from the before and after of one section. */
+/** The entry the server writes for a save of one section that changed two fields. */
 const clientEntry = (timestamp: string) => ({
-  ...buildEditEntry(
-    'alice',
-    diffLeafPaths({ inference_result: { Name: 'Ann', Total: 10 } }, { inference_result: { Name: 'Bob', Total: 12 } }),
-    new Map(),
-  ),
   timestamp,
+  editedBy: 'alice',
+  historyId: `h-${timestamp}`,
+  predictionEdits: {
+    changedFields: ['Name', 'Total'],
+    changeCount: 2,
+    diffs: { Name: { originalValue: 'Ann', newValue: 'Bob' }, Total: { originalValue: 10, newValue: 12 } },
+  },
+  baselineEdits: { changedFields: [], changeCount: 0, diffs: {} },
 });
 
 /** The entry the review API writes for a Test Studio label. */
@@ -89,6 +92,13 @@ describe('History › Field Edits', () => {
   it('adds no row for an entry that changed no field', () => {
     const confirmed = { timestamp: '2026-10-22T10:00:00Z', editedBy: 'ann', source: 'annotation-review' };
     expect(fieldEditRows(savedWith([confirmed]))).toEqual([]);
+  });
+
+  it('lists given rows with a Section column, By last', () => {
+    const row = { id: 'h1-0', at: '2026-10-22T10:00:00Z', by: 'ann@example.com', section: '2', field: 'Name', from: 'Ann', to: 'Bob' };
+    render(<FieldEditsTable rows={[{ ...row, appliesTo: 'Prediction', hasValues: true }]} />, { wrapper: English });
+    expect(headers()).toEqual(['When', 'Section', 'Field', 'From', 'To', 'By']);
+    expect(table().findRows()[0].getElement().textContent).toMatch(/2.*Name.*Ann.*Bob.*ann@example\.com/);
   });
 
   it('is the Field Edits tab of History, beside Review Activity', () => {

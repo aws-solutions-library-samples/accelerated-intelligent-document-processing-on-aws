@@ -17,6 +17,8 @@ either.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -73,6 +75,14 @@ from .steps import BEGINNING, steps_for_mode
 
 logger = logging.getLogger(__name__)
 
+#: The reason a document is refused when the profile it would be kept on is gone.
+PROFILE_NOT_FOUND = "PROFILE_NOT_FOUND"
+
+
+class _ProfileGone(Exception):
+    """The profile a reprocess would keep a document on no longer exists."""
+
+
 __all__ = [
     "FAILED",
     "ORIGIN_KINDS",
@@ -84,6 +94,7 @@ __all__ = [
     "ReprocessOrigin",
     "ReprocessOutcome",
     "ReprocessService",
+    "superseded_history_entry",
     "superseded_review_entry",
 ]
 
@@ -278,6 +289,13 @@ class ReprocessService:
         indexed_keys_loader: returns the stack's indexed attribute keys
             (``idp_common.attribute_lookup``), so a recreated row's lookup items
             are re-synced. ``None``, or a loader returning nothing, re-syncs none.
+        history_store: the document history (``DocumentHistoryStore``), where a
+            queued run is recorded (``reprocessed``, and
+            ``superseded_by_reprocess`` for a superseded review) and where the
+            pre-history field edits of the section results a run deletes are
+            copied first. ``None`` builds it from the environment on first use
+            (``history_store_from_env``), which records nothing when no table
+            is named.
     """
 
     def __init__(
@@ -295,6 +313,7 @@ class ReprocessService:
         metrics: Optional[Metrics] = None,
         retention_days: int = 365,
         indexed_keys_loader: Optional[Callable[[], Sequence[str]]] = None,
+        history_store: Any = None,
     ):
         self._documents = document_service
         self._indexed_keys_loader = indexed_keys_loader
@@ -308,6 +327,8 @@ class ReprocessService:
         self._review_service_factory = review_service_factory
         self._metrics = metrics
         self._retention_days = retention_days
+        self._history_store = history_store
+        self._history_resolved = history_store is not None
 
     # ----- the two operations ------------------------------------------------
 
@@ -387,22 +408,39 @@ class ReprocessService:
         # here is for the request, and a part-applied routing policy is harder to
         # reason about than a refused request.
         pins: Dict[str, _Pins] = {}
+        gone: Dict[str, str] = {}
         for object_key, answer in checked:
             if isinstance(answer, Eligibility) and answer.ok:
-                pins[object_key] = self._pins_for(
-                    call,
-                    object_key,
-                    answer,
-                    requested_version,
-                    requested_revision,
-                    allowed_versions,
-                    chooses,
-                )
+                try:
+                    pins[object_key] = self._pins_for(
+                        call,
+                        object_key,
+                        answer,
+                        requested_version,
+                        requested_revision,
+                        allowed_versions,
+                        chooses,
+                    )
+                except _ProfileGone as refusal:
+                    # This document's own profile is gone; the others still run.
+                    gone[object_key] = str(refusal)
 
         outcomes: List[ReprocessOutcome] = []
         for object_key, answer in checked:
             if isinstance(answer, ReprocessOutcome):
                 outcomes.append(answer)
+                continue
+            if object_key in gone:
+                logger.warning("Not reprocessing %s: %s", object_key, gone[object_key])
+                outcomes.append(
+                    ReprocessOutcome(
+                        object_key=object_key,
+                        status=REFUSED,
+                        start_step=answer.start,
+                        reason=PROFILE_NOT_FOUND,
+                        message=gone[object_key],
+                    )
+                )
                 continue
             if not answer.ok:
                 logger.warning(
@@ -550,8 +588,19 @@ class ReprocessService:
     ) -> _Pins:
         """The configuration one accepted document runs under.
 
-        A reprocess from the beginning is assigned a configuration the way a
-        new upload is: see ``_version_for_document``. A later start keeps the
+        A reprocess from the beginning that names no profile keeps the
+        document's own, for every caller, and reads no mapping. ⚠️ That check
+        comes *before* any mapping, and the reason is easy to get backwards: the
+        pin exists for exactly the case "no explicit profile was requested",
+        which is also the case a mapping would like to fill. Consulting the
+        mapping first would let a reprocess move a scoped caller's own document
+        out of their scope, and move anyone's document onto a profile whose
+        preprocessing hook it never ran under -- a PII-initiating profile in
+        "Redact copy and stop" mode deletes the original. A kept profile that no
+        longer exists refuses that document (``_refuse_a_deleted_profile``).
+        One that names a profile, and one of a document with no recorded
+        profile, are assigned a configuration the way a new upload is: see
+        ``_version_for_document``. A later start keeps the
         document's own profile, which ``eligibility.check`` has enforced, at the
         revision the caller named or else the profile's published revision.
         Prefix mappings are not consulted for it: they assign a profile, and a
@@ -560,17 +609,23 @@ class ReprocessService:
         """
         document = answer.document
         if chooses and answer.start == BEGINNING:
-            # A scoped caller's reprocess stays pinned to the document's own
-            # profile, which `_refuse_outside_scope` has just verified.
-            pinned = (
-                getattr(document, "config_version", None) if allowed_versions else None
-            )
+            # A reprocess that names no profile stays on the document's own
+            # (for a scoped caller, `_refuse_outside_scope` has just verified it).
+            # Resolving it again could move the document onto whichever profile
+            # is active or mapped now, and that profile's preprocessing hook
+            # would then run on it: on a PII-initiating profile in "Redact copy
+            # and stop" mode, that deletes the original.
+            pinned = getattr(document, "config_version", None)
+            if pinned and not requested_version:
+                # Kept, so no mapping can apply: they are not read, and a mapping
+                # table that cannot be read is no reason to report a failure.
+                self._refuse_a_deleted_profile(call, object_key, pinned)
+                return _Pins(pinned, requested_revision, SOURCE_DOCUMENT_PIN, None)
             return _Pins(
                 *self._version_for_document(
                     requested_version,
                     requested_revision,
                     object_key,
-                    pinned,
                     allowed_versions,
                     mappings=call.mappings(),
                     manager=call.manager,
@@ -599,6 +654,38 @@ class ReprocessService:
             getattr(document, "config_source", None),
             getattr(document, "config_mapping_prefix", None),
         )
+
+    def _refuse_a_deleted_profile(
+        self, call: _Call, object_key: str, profile: str
+    ) -> None:
+        """Refuse to keep a document on a profile that no longer exists.
+
+        The run would otherwise fail in the queue processor, which cannot load it.
+        Moving the document to another profile instead is what the pin exists to
+        prevent, so the document is refused and the message says how to choose one.
+        A check that cannot be made (no configuration table, a failed read) keeps
+        the pin, as every other configuration read here fails open.
+        """
+        exists = _memo_exists(call.manager, call.seams)
+        if exists is None:
+            return
+        try:
+            present = exists(profile)
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "Could not check that Configuration Profile %r exists (%s); "
+                "keeping %s on it",
+                profile,
+                type(error).__name__,
+                object_key,
+            )
+            return
+        if not present:
+            raise _ProfileGone(
+                f"Cannot reprocess {object_key!r} under its Configuration Profile "
+                f"{profile!r}, which no longer exists. Name a profile to "
+                f"reprocess it under another one."
+            )
 
     def _prefix_mappings(self, manager: Any) -> List[Any]:
         """The deployment's config prefix mappings, or ``[]`` if unavailable.
@@ -653,7 +740,6 @@ class ReprocessService:
         requested_version: Optional[str],
         requested_revision: Optional[int],
         object_key: str,
-        pinned: Optional[str],
         allowed_versions: Optional[Sequence[str]] = None,
         mappings: Optional[List[Any]] = None,
         manager: Any = None,
@@ -682,19 +768,13 @@ class ReprocessService:
            ``resolve_config_assignment`` as the metadata profile, which applies
            the same three modes the upload path applies, including refusing the
            reprocess outright under ``reject``.
-        2. **A scoped caller's reprocess stays pinned to the document's own
-           profile** (``pinned``), which the scope check has just verified.
-           ⚠️ This step must come *before* the prefix mapping, and the reason is
-           easy to get backwards: the pin exists for exactly the case "no
-           explicit profile was requested", which is also the case a mapping
-           would like to fill. Consulting the mapping first would let a
-           reprocess move a scoped caller's own document out of their scope.
-        3. **Then a prefix mapping**, so that moving a mapping and reprocessing
-           is how an operator re-runs a backlog under a new profile. Only
-           reachable for an unscoped caller or an Admin, and the resolved
-           profile is scope-checked anyway so the rule holds even if (2) ever
-           stops producing a pin.
-        4. **Otherwise unpinned**, and ``queue_processor`` resolves the active
+        2. **Otherwise a prefix or attribute mapping.** Only a document with no
+           recorded profile reaches this step with no ``version``: a reprocess
+           that names no profile of a document that has one is pinned to it by
+           ``_pins_for`` before this method is called. The resolved profile is
+           scope-checked anyway, so the rule holds even if that pin ever stops
+           being taken.
+        3. **Otherwise unpinned**, and ``queue_processor`` resolves the active
            profile.
 
         ⚠️ **The revision travels with the profile it belongs to.** Revision
@@ -702,8 +782,7 @@ class ReprocessService:
         nothing against a profile the caller did not name. Passing one through
         alongside a mapping-supplied profile would stamp, say, r5 of profile A
         onto profile B. So a mapping supplies both or neither, and ``revision``
-        is honoured only where ``version`` came from the caller or from the
-        document's own pin.
+        is honoured only where ``version`` came from the caller.
         """
         if requested_version:
             # No mapping set, or no mapping governs this key: the request stands,
@@ -768,8 +847,9 @@ class ReprocessService:
                     f"Refused: {object_key!r} is governed by the configuration "
                     f"prefix mapping for {decided.mapping_prefix!r}, which is set "
                     f"to refuse a conflicting profile rather than choose between "
-                    f"them. Reprocess without naming a profile to use the "
-                    f"mapping's own, or change that mapping's conflict mode."
+                    f"them. Name the mapping's own profile, reprocess without "
+                    f"naming a profile to keep the document's own, or change "
+                    f"that mapping's conflict mode."
                 )
             if decided.scope_denied:
                 # A mapping may resolve a profile outside the caller's scope even
@@ -827,12 +907,6 @@ class ReprocessService:
                 decided.mapping_prefix,
             )
 
-        if pinned:
-            # The caller named no profile, so a `revision` argument is theirs to
-            # apply to the document's existing one -- the pair the UI's reprocess
-            # dialog sends.
-            return pinned, requested_revision, SOURCE_DOCUMENT_PIN, None
-
         if not mappings and not (attributes and attribute_mappings):
             # `active-profile`, not an empty source. The profile is left None so
             # the queue processor resolves whatever is active when the document
@@ -853,7 +927,8 @@ class ReprocessService:
             # unrestricted.
             allowed_profiles=list(allowed_versions) if allowed_versions else None,
             # The document's stored attributes and the attribute mappings (#1851),
-            # so a reprocess from the beginning is routed as its upload would be.
+            # so a document with no recorded profile is routed as its upload
+            # would be.
             attributes=attributes,
             attribute_mappings=attribute_mappings,
         )
@@ -1018,7 +1093,68 @@ class ReprocessService:
             prefix="reprocess",
         )
         logger.info("Successfully reprocessed document: %s", object_key)
+        self._record_run(object_key, message_id, plan, pins, origin, entries)
         return message_id
+
+    # ----- document history ---------------------------------------------------
+
+    def _history(self) -> Any:
+        """The document history store, or None (nothing is recorded)."""
+        if not self._history_resolved:
+            from idp_common.document_history import history_store_from_env
+
+            self._history_store = history_store_from_env()
+            self._history_resolved = True
+        return self._history_store
+
+    def _record_run(
+        self,
+        object_key: str,
+        message_id: str,
+        plan: RunPlan,
+        pins: _Pins,
+        origin: ReprocessOrigin,
+        superseded: Sequence[Dict[str, Any]],
+    ) -> None:
+        """Record the queued run in the document history (best-effort, after the
+        send): ``reprocessed`` keyed on the message id, and the review it
+        superseded, keyed on its review-history entry's ``historyId``."""
+        store = self._history()
+        if store is None or not message_id:
+            return
+        from idp_common.document_history import DocumentHistoryEntry
+
+        details: Dict[str, Any] = {
+            "start": plan.start,
+            "skip": list(plan.skip),
+            "kind": plan.kind.value,
+        }
+        if pins.version:
+            details["version"] = pins.version
+        if plan.sections:
+            details["sections"] = list(plan.sections)
+        store.record(
+            DocumentHistoryEntry.new(
+                object_key,
+                "reprocessed",
+                source="doc",
+                source_id=str(message_id),
+                actor=origin.actor or None,
+                cycle_id=plan.cycle_id or None,
+                details=details,
+            )
+        )
+        for entry in superseded:
+            store.record(superseded_history_entry(object_key, entry))
+
+    def _carry_edits(self, object_key: str, uris: Sequence[Optional[str]]) -> None:
+        """Copy the pre-history field edits of section results about to be deleted."""
+        store = self._history()
+        if store is None:
+            return
+        from idp_common.document_history import carry_section_edits
+
+        carry_section_edits(self._s3, store, object_key, uris)
 
     def _require_input_object(self, object_key: str) -> Dict[str, Any]:
         """Check the input object is there, and return what ``head_object`` says."""
@@ -1141,6 +1277,12 @@ class ReprocessService:
         of the document's reviews, so it is carried into the new row rather than
         dropped with the outputs.
         """
+        if existing is not None:
+            # Before the purge deletes the section results that hold them.
+            self._carry_edits(
+                object_key,
+                [s.extraction_result_uri for s in existing.sections or []],
+            )
         self._delete_output_data(object_key)
 
         # Caller-supplied attributes (#1851) are carried unchanged: the snapshot
@@ -1237,6 +1379,7 @@ class ReprocessService:
             sections=answer.sections,
             s3=self._s3,
             output_bucket=self._output_bucket,
+            before_delete=lambda uri: self._carry_edits(document.input_key, [uri]),
         )
         document.status = Status.QUEUED
         document.start_time = None
@@ -1334,7 +1477,47 @@ def superseded_review_entry(
     }
     # Only what is known: a direct invoke names no requester, a legacy review
     # has no queue cycle.
-    return {name: value for name, value in entry.items() if value}
+    entry = {name: value for name, value in entry.items() if value}
+    # The document history entry recording the same event has this id, so a
+    # read of the review history does not show it twice.
+    entry["historyId"] = hashlib.sha256(
+        json.dumps(entry, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:32]
+    return entry
+
+
+#: ``superseded_review_entry`` fields kept in the document history entry.
+_SUPERSEDED_DETAILS = {
+    "startStep": "start_step",
+    "runKind": "run_kind",
+    "requestedVia": "requested_via",
+    "supersededStatus": "superseded_status",
+    "supersededReviewBy": "superseded_review_by",
+    "supersededCycleId": "superseded_cycle_id",
+    "supersededQueue": "superseded_queue",
+}
+
+
+def superseded_history_entry(object_key: str, entry: Mapping[str, Any]) -> Any:
+    """The ``superseded_by_reprocess`` document history entry of a review-history
+    entry ``superseded_review_entry`` built, keyed on its ``historyId``."""
+    from idp_common.document_history import DocumentHistoryEntry
+
+    at = datetime.fromisoformat(str(entry["timestamp"]))
+    return DocumentHistoryEntry.new(
+        object_key,
+        SUPERSEDED_BY_REPROCESS,
+        source="doc",
+        source_id=str(entry["historyId"]),
+        actor=entry.get("user") or None,
+        cycle_id=entry.get("supersededCycleId") or None,
+        details={
+            name: entry[key]
+            for key, name in _SUPERSEDED_DETAILS.items()
+            if key in entry
+        },
+        now_ms=int(at.timestamp() * 1000),
+    )
 
 
 def _unresolvable_refusal(object_key: str, mapping_prefix: Optional[str]) -> str:

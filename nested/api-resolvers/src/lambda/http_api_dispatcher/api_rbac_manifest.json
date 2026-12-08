@@ -252,7 +252,9 @@
     ],
     "getConfigVersions": [
       "Admin",
+      "Annotator",
       "Author",
+      "Reviewer",
       "Viewer"
     ],
     "getConfigurationLibraryFile": [
@@ -458,6 +460,13 @@
       "Admin",
       "Author"
     ],
+    "listDocumentHistory": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer",
+      "Viewer"
+    ],
     "listDocumentReviewResults": [
       "Admin"
     ],
@@ -624,12 +633,14 @@
       "Annotator",
       "Reviewer"
     ],
+    "releaseTestSetDocument": [
+      "Admin",
+      "Annotator",
+      "Author"
+    ],
     "removeDocumentsFromTestSet": [
       "Admin",
       "Author"
-    ],
-    "removeReviewItem": [
-      "Admin"
     ],
     "renewReviewLease": [
       "Admin"
@@ -663,6 +674,10 @@
     ],
     "rotateMcpCredential": [
       "Admin"
+    ],
+    "saveDocumentSectionEdits": [
+      "Admin",
+      "Author"
     ],
     "saveReviewAnswers": [
       "Admin",
@@ -734,10 +749,8 @@
       "Admin",
       "Reviewer"
     ],
-    "skipTestSetDocument": [
-      "Admin",
-      "Annotator",
-      "Author"
+    "skipReviewItem": [
+      "Admin"
     ],
     "startMultiDocDiscovery": [
       "Admin",
@@ -831,6 +844,9 @@
     "uploadSampleDocument": [
       "Admin",
       "Author"
+    ],
+    "validateRoutingCondition": [
+      "Admin"
     ],
     "validateTestFileName": [
       "Admin",

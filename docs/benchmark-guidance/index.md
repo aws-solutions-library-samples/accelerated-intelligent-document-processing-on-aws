@@ -52,9 +52,10 @@ and [Token Use and Cost](token-use.md).
 Most benchmarks start from the same configuration: Amazon Textract with Layout only;
 holistic classification reading the page text and images; single-pass extraction; and
 confidence scored in a separate pass, all with Claude Haiku 5.5 and no escalation.
-Benchmarks run on a pre-release build with structured output also use it for extraction. A
-few
-benchmarks, such as `EX-01` and `TU-04`, start from each dataset's own
+Many of them also extract with structured output (`extraction.structured_output.enabled`,
+see [Schema enforcement](../schema-enforcement.md)), measured on a pre-release build of it.
+On W-2 forms structured output does not apply, because the W-2 schema exceeds its limits, so
+extraction there uses the schema in the prompt. A few benchmarks, such as `EX-01` and `TU-04`, start from each dataset's own
 [preset](../../config_library/unified/README.md) instead, and say so.
 
 ## Supported conclusions

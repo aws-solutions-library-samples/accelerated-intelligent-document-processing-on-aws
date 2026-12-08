@@ -206,5 +206,10 @@ class StackResources(BaseModel):
     documents_table: Optional[str] = Field(
         alias="DocumentsTable", default=None, description="DynamoDB tracking table"
     )
+    hitl_table: Optional[str] = Field(
+        alias="HITLTable",
+        default=None,
+        description="DynamoDB review queues table (empty on a headless stack)",
+    )
 
     model_config = ConfigDict(populate_by_name=True)

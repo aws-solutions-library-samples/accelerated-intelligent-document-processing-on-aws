@@ -489,18 +489,18 @@ Differences in the table are run-to-run noise.
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding:** Structured output, or the schema in the prompt, is a good place to start; structured output isn't in a release yet ([#1785](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1785)). Avoid the forced tool: with Claude Haiku 5.5 it lowered W-2 accuracy from 0.995 to 0.92. Test it on your own documents.
+**Finding:** Structured output, or the schema in the prompt, is a good place to start; structured output is off by default and works with Claude models only ([Schema enforcement](../schema-enforcement.md)). Avoid the forced tool: with Claude Haiku 5.5 it lowered W-2 accuracy from 0.995 to 0.92. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
 *Measured on release 0.6.15.dev1, November 2026, us-east-1. Source: 42 Test Studio runs, listed in `benchmarks/results/guidance/EX-12.json`.*
 
-Structured output scored the same as the schema in the prompt on RealKIE invoices with Claude Haiku 5.5 and Claude Sonnet 5.5. On W-2 forms it never applied: the schema has 28 optional fields and structured output allows 12, so the accelerator fell back to the prompt.
+Structured output scored the same as the schema in the prompt on RealKIE invoices with Claude Haiku 5.5 and Claude Sonnet 5.5. On W-2 forms it does not apply: the W-2 class has 44 optional properties, structured output accepts at most 12 optional and 16 required-but-nullable ones, and the accelerator falls back to the prompt. These runs used a pre-release build of structured output and have not been repeated with the shipped setting, `extraction.structured_output.enabled`.
 
 | | |
 |---|---|
-| **Changes** | Schema enforcement (`extraction.schema_enforcement.mode`) |
+| **Changes** | Schema enforcement (`extraction.structured_output.enabled`, `extraction.forced_tool.enabled`) |
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
 | **Datasets** | [RealKIE-FCC-Verified (20 invoices)](datasets.md#realkie-fcc-verified-20-invoices); [Fake-W2-Tax-Forms (W-2 forms, 45 fields)](datasets.md#fake-w2-tax-forms-w-2-forms-45-fields) |
 | **Models** | OCR: Amazon Textract (Layout) · Extraction: varies (the setting under test) · Scoring: Claude Haiku 5.5. |

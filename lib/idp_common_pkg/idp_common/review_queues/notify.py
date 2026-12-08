@@ -135,15 +135,9 @@ def claim_released(
         # The draft is keyed by item and cycle, so the Admin carries on from it.
         body = "An Admin took over the item to finish it. Your draft stays with it."
     elif reason == "skipped":
+        # Skip review and Skip All Reviews: the draft is not applied. Never a note.
         body = (
-            "The review was skipped (Skip All Reviews); the document completes with "
-            "its machine results."
-        )
-    elif reason == "removed":
-        # The draft is not applied: the document completes as processed.
-        body = (
-            "An Admin removed the document from review; it completes with its "
-            "machine results."
+            "The review was skipped; the document completes with its machine results."
         )
     else:
         body = f"{reasons.get(reason, 'Your claim ended.')} Your draft is kept."

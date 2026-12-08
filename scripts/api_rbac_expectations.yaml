@@ -397,6 +397,15 @@ operations:
       live stack (#1033), a caller in no group passed both and received 317,614
       bytes: the execution input and the step history, which name the document and
       the S3 location of its full state.
+  listDocumentHistory:
+    groups: ANY_GROUP
+    kind: read
+    scope_checked: true
+    scope_enforced_in: handler
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { objectKey: "__nonexistent__.pdf" }
+    note: >-
+      ANY_GROUP, with the same document scope and Test Studio rule as listDocumentVersions (IDP-0015). It returns the document's history entries, which carry review notes, field values before and after an edit, and who acted; every group whose scope covers the document may read them, as it may read the document's results and versions. A hidden Test Studio run document is refused.
   listDocumentVersions:
     groups: ANY_GROUP
     kind: read
@@ -555,7 +564,15 @@ operations:
   # Configuration & pricing (configuration_resolver)
   # ==========================================================================
   getConfigVersions:
-    groups: [Admin, Author, Viewer]
+    # Reviewer and Annotator included: the pages they work on list the profiles in
+    # their scope (Skip All Reviews by profile, a document's page, the test-set item
+    # editor), and getConfigVersion, the singular read, already admits both. The list
+    # is filtered to the caller's allowedConfigVersions, and each row carries the
+    # profile's name, description, timestamps, write rule, BDA project resource id
+    # (bdaProjectArn) and BDA sync state, never its configuration. So admitting them
+    # makes the BDA project id and sync state visible to Reviewer and Annotator too,
+    # as they already were to Viewer.
+    groups: [Admin, Author, Viewer, Reviewer, Annotator]
     kind: read
     scope_filtered: true
     enforced_in: *cfg
@@ -978,14 +995,14 @@ operations:
     args: { testSetId: "nonexistent-test-set", objectKeys: ["__x__"] }
     note: >-
       Clears test-set document assignments and notifies the former assignee. Admin only.
-  skipTestSetDocument:
+  releaseTestSetDocument:
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
-    args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)" }
+    args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Hands a test-set document back to its queue, with a reason from the set's skip list: the assignment ends and the document is unassigned again, not completed. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise).
+      Hands a test-set document back to its queue (Release), with a reason from the set's release list: the assignment ends and the document is unassigned again, not completed. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise).
 
   claimTestSetDocument:
     groups: [Annotator]
@@ -1249,6 +1266,15 @@ operations:
     args: { objectKey: "__x__" }
     note: >-
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
+  saveDocumentSectionEdits:
+    groups: [Admin, Author]
+    kind: mutation
+    scope_checked: true
+    scope_enforced_in: _assert_caller_may_process
+    enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
+    args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
+    note: >-
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets. On a
@@ -1751,9 +1777,9 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Returns the caller's own item to its queue, keeping the draft (Skip), with a reason from the queue's skip list. Only the holder may release (NOT_LEASE_HOLDER).
+      Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
   saveReviewDraft:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1779,7 +1805,7 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
       Completes an item assigned to the caller (Admin: any held item) and starts its durable finalize run.
   rejectReviewItem:
@@ -1788,7 +1814,7 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
       Rejects an item assigned to the caller with a reason from the queue's list; the document ends REJECTED.
   sendBackReviewItem:
@@ -1797,16 +1823,16 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
       Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
-  removeReviewItem:
+  skipReviewItem:
     groups: [Admin]
     kind: mutation
     enforced_in: *rq
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", note: "rbac" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Takes an open or assigned item out of review so the document completes with its machine results (the assignee is notified). Admin only.
+      Skip review: takes an open or assigned item out of review, with a Skip All Reviews reason, so the document completes with its machine results and its status object says not_reviewed (the assignee is notified). Admin only.
   getReviewQueuesOverview:
     groups: [Admin]
     kind: read
@@ -1839,7 +1865,7 @@ operations:
     groups: [Admin]
     kind: mutation
     enforced_in: *rq
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", targetQueue: "__x__" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", targetQueue: "__x__", reviewNote: "rbac" }
     note: >-
       Moves an item to another queue, e.g. Escalation (ends any assignment and notifies the former assignee). Admin only.
   listAnnotators:
@@ -1856,6 +1882,13 @@ operations:
     args: {}
     note: >-
       Lists the system-wide queue definitions, a page at a time in id order (limit, nextToken). Admin only.
+  validateRoutingCondition:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: { condition: "{}" }
+    note: >-
+      A pure check of one routing condition with the check a profile save runs (IDP-0015). It reads and writes nothing: the condition and the class lists come from the caller and the answer goes back to them. Admin only, as testRoutingTable and editing routing rules are. The args are an empty condition, which an allowed caller is answered with a 400.
   getReviewResult:
     groups: [Admin]
     kind: read

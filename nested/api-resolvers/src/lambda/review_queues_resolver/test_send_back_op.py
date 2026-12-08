@@ -77,7 +77,7 @@ class TestTheHolder:
         result = module.handler(
             event(
                 "sendBackReviewItem",
-                dict(ARGS, note="wrong class"),
+                dict(ARGS, reviewNote="wrong class"),
                 groups=("Reviewer",),
                 email="Rev@Example.com",
             ),
@@ -124,7 +124,7 @@ class TestTheHolder:
 
     def test_the_request_names_no_step(self, module):
         """The reprocess service decides where a sent-back run starts."""
-        module.handler(event("sendBackReviewItem", dict(ARGS, note="n")), None)
+        module.handler(event("sendBackReviewItem", dict(ARGS, reviewNote="n")), None)
 
         _, payload = _sent(module)
         assert "startStep" not in payload["arguments"]
@@ -239,3 +239,8 @@ class TestAFault:
 
         with pytest.raises(RuntimeError):
             module.handler(event("sendBackReviewItem", ARGS), None)
+
+
+def test_note_is_not_an_alias(module):
+    with pytest.raises(ValueError, match="BAD_ARGUMENT"):
+        module.handler(event("sendBackReviewItem", dict(ARGS, note="n")), None)

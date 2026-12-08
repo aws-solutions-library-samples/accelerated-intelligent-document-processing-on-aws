@@ -315,7 +315,7 @@ to compare, so this gate says nothing about it.
 | `tenants.py` | Tenant declarations — the prefix subtrees and profile pattern of each tenant, and the boundary checks over mappings, scopes and ingest. See [Tenant declarations](#tenant-declarations--tenantspy). |
 | `revisions.py` | `ConfigRevisionStore` — immutable numbered snapshots of a Configuration Profile's configuration. See [Configuration Profiles and revisions](#configuration-profiles-and-revisions). |
 | `routing_models.py` | The `routing` section: `RoutingConfig`, `RoutingTable`, `RoutingRule`, `RoutingCondition`, `RoutingAction`, `RoutingDefaultOutcome`, `builtin_rules()`, and the two helpers every reader of an outcome uses, `review_queue_of()` and `queue_actions()`. See [Review routing](#review-routing--the-routing-section). |
-| `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
+| `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. `check_routing_condition()` runs the same checks on one condition. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
 | `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
 | `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
@@ -323,7 +323,8 @@ to compare, so this gate says nothing about it.
 | `constants.py` | Configuration constants, including the reserved profile names and the active-profile pointer key. |
 | `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`, and `MAX_DISCOVERED_CLASS_NAME_CHARS`, the length of the type name multi-document discovery reports for a cluster. See [Class ids](#class-ids). |
 | `class_settings.py` | `carry_forward_authored_settings()` — preserve a class's hand-authored class-level `x-aws-idp-*` keys when a generator (Discovery, BDA blueprint optimization) regenerates that class. See [Regenerating a class](#regenerating-a-class). |
-| `schema_constants.py` | JSON Schema extension keys (e.g. `x-aws-idp-document-type`, `x-aws-idp-extraction-model`, `x-aws-idp-extraction-system-prompt`, `x-aws-idp-extraction-task-prompt`). |
+| `schema_constants.py` | JSON Schema extension keys (e.g. `x-aws-idp-document-type`, `x-aws-idp-extraction-model`, `x-aws-idp-extraction-system-prompt`, `x-aws-idp-extraction-task-prompt`, `x-aws-idp-specificity-reviewed`). |
+| `rule_specificity.py` | `find_document_specific_rules()`, `rule_triggers()`, `is_reviewed()`: the deterministic check for policy rules that hold values from one document (amounts with cents, dates, account and long numbers, references, personal titles; the limits and cut-off dates a policy states are exempt). Standard library only, plus `schema_constants`. Policy Discovery warns on its findings and `getConfigVersion` returns them as `policyRuleFindings`. A rule property's `x-aws-idp-specificity-reviewed` (`{name, description}`) marks a finding reviewed while both still match. See the [discovery README](../discovery/README.md). |
 | `schema_utils.py` | `deref_schema()` — resolve a local `#/$defs/<name>` `$ref` against a class schema. See [Dereferencing `$ref` subschemas](#dereferencing-ref-subschemas). |
 | `system_defaults/` | Packaged default configuration YAML used as the merge base. |
 
@@ -526,7 +527,11 @@ The same Default/Custom pattern is used for auxiliary records:
   Custom unit replaces the Default unit of the same name on the entry of the same
   name, a unit or entry Default lacks is added, and a Default entry or unit Custom
   does not mention is kept. A name repeated in Custom is applied in order, so the
-  last occurrence wins for each unit it names. The Pricing page saves
+  last occurrence wins for each unit it names. The cost readers
+  (`reporting.pricing.build_pricing_map`, the control-plane rollup and the web
+  UI's `toPricingLookup`) read a name the merged table repeats the same way:
+  the entries' units are combined and the last row wins for a unit more than
+  one of them lists. The Pricing page saves
   the full table, so a stack that has saved it gets prices for models a later
   release adds, keeps its saved rate for every unit the table held (including ones
   it never edited), and cannot delete a Default row: Custom records no deletions.
@@ -1006,7 +1011,19 @@ in this order:
       checked for their form only.
 
 It raises `ConfigurationValidationError` naming the table, the routing rule, and the
-input, the action or the reason placeholder. The web UI's Routing Rules tab reads
+input, the action or the reason placeholder. A refusal of a condition's test also sets
+`exc.column`, the 1-based position in the test where parsing stopped (`None` when the
+problem has no position).
+
+**Checking one condition.** `check_routing_condition(config, condition, *, table_id,
+rule_id)` runs the checks `validate_routing` runs on each condition (the path and
+test sizes, then the input, path, aggregate, test and literal checks) and raises the same error with the same message;
+`validate_routing` calls it for every condition, so the two cannot drift. It reads
+only `config.classes` and `config.policy_classes`, so a caller may pass unsaved
+ones. The configuration resolver's `validateRoutingCondition` (Admin) answers the
+routing editor's **Validate** with it, as `{valid, message, column}`.
+
+The web UI's Routing Rules tab reads
 the same limits and input catalogue from a generated file
 (`scripts/generate_run_step_catalog.py` writes `routing-inputs.json`), so the form
 and the server agree.
@@ -1018,7 +1035,12 @@ and the server agree.
 `choices` are the values a guided control offers for an input with a fixed set of
 them: `VERDICT_CHOICES` for `policy_rule_verdict` (the verdicts of
 `rule_validation.orchestrator.VERDICTS`, restated because importing
-`rule_validation` loads the solver) and `MODE_CHOICES` for `processing_mode`.
+`rule_validation` loads the solver), `MODE_CHOICES` for `processing_mode`, and
+`REVIEW_RESULT_CHOICES` (`accepted`, `rerouted`) for `review_result`, kept equal
+to those `review_queues.statuses.ReviewResult` values by a test. `review_result`
+and `review_reason` (a free string: a reason key from the queue's lists) have a
+value only on the finalize run of a review whose latest result is accepted or
+rerouted; a rejected or skipped review returns before the table is read.
 `policy_input(name)` is true for an input that reads a result of policy rule
 validation. `class_present` (`PATH_CLASS`, boolean) is true when a processed
 section has the class its path names; it is the condition for a package that lacks
