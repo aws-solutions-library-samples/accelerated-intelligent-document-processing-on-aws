@@ -94,8 +94,8 @@ MANIFEST = {
 def _module_zip(manifest=MANIFEST) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("main.tf", "# module\n")
-        zf.writestr(tf.MANIFEST_NAME, json.dumps(manifest))
+        zf.writestr(zipfile.ZipInfo("main.tf"), "# module\n")
+        zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(manifest))
     return buf.getvalue()
 
 
