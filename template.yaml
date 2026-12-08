@@ -9242,6 +9242,10 @@ Resources:
           # processed here; the case's run_profile step submits it under
           # workflows/. Empty with workflows off, so every key is processed.
           WORKFLOW_INTAKE_PREFIX: !If [IsWorkflowsEnabled, "workflow-intake/", ""]
+          # Workflow records root: with workflows on, an object under it is a JSON
+          # record that a workflow lookup step reads, not a document, so it is not
+          # processed here. Empty with workflows off, so every key is processed.
+          WORKFLOW_RECORDS_PREFIX: !If [IsWorkflowsEnabled, "workflow-records/", ""]
           ALERTS_TOPIC_ARN: !Ref AlertsTopic
           # A refusal that is the LAST file in a /Jobs batch to go terminal has
           # to produce results.zip, and this function cannot: it is 128 MB with

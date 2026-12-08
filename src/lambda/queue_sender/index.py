@@ -130,6 +130,10 @@ INPUT_BUCKET = os.environ.get("INPUT_BUCKET", "")
 #: ``workflows/``, which is the one processed. Processing it here as well would run it
 #: twice (``idp_common.workflows.triggers``).
 WORKFLOW_INTAKE_PREFIX = os.environ.get("WORKFLOW_INTAKE_PREFIX", "")
+#: The workflow records root (``workflow-records/`` when workflows are enabled, empty
+#: otherwise). An object under it is a JSON record that a workflow lookup step reads,
+#: not a document, so it is not processed.
+WORKFLOW_RECORDS_PREFIX = os.environ.get("WORKFLOW_RECORDS_PREFIX", "")
 CONFIG_TABLE = os.environ.get("CONFIG_TABLE", "")
 
 S3_OBJECT_CREATED_DETAIL_TYPE = "Object Created"
@@ -340,6 +344,14 @@ def _is_workflow_intake(object_key: str) -> bool:
     the literal key, which is what the trigger's EventBridge rule matches."""
     return bool(WORKFLOW_INTAKE_PREFIX) and object_key.startswith(
         WORKFLOW_INTAKE_PREFIX
+    )
+
+
+def _is_workflow_record(object_key: str) -> bool:
+    """True for a record a workflow lookup step reads: under the records root, compared
+    as the literal key."""
+    return bool(WORKFLOW_RECORDS_PREFIX) and object_key.startswith(
+        WORKFLOW_RECORDS_PREFIX
     )
 
 
@@ -1033,6 +1045,11 @@ def handle_object_created(event):
         logger.info("Skipping an object under the workflow intake root")
         return {"statusCode": 200, "detail": detail, "skipped": "workflow_intake"}
 
+    # A workflow record: a lookup step reads it as JSON, so it is not a document.
+    if _is_workflow_record(object_key):
+        logger.info("Skipping an object under the workflow records root")
+        return {"statusCode": 200, "detail": detail, "skipped": "workflow_record"}
+
     # Get output bucket from environment for the document
     output_bucket = os.environ.get("OUTPUT_BUCKET", "")
     if output_bucket == "":
@@ -1218,6 +1235,14 @@ def handle_scan_result(event, *, _rewrite_retries_left: int = 1):
             "Scan result for an object under the workflow intake root; ignoring"
         )
         return {"statusCode": 200, "skipped": "workflow_intake"}
+
+    if _is_workflow_record(object_key):
+        # Not a document (the upload path skipped it), so no row exists for the
+        # verdict.
+        logger.info(
+            "Scan result for an object under the workflow records root; ignoring"
+        )
+        return {"statusCode": 200, "skipped": "workflow_record"}
 
     if not MALWARE_SCANNING_ENABLED:
         # Reachable if a stack was switched to DISABLED while a verdict was in
