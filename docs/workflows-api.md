@@ -218,6 +218,7 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `listTasks`, `getTask` | Case-level human tasks | Admin, Author, Reviewer | none | M2a |
 | `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | M2a |
 | `listCalibrationCases`, `putCalibrationCase`, `updateCalibrationCase`, `deleteCalibrationCase` | A workflow's or rule set's calibration set | Admin, Author | `designer` | M3 |
+| `listCalibrationSetVersions`, `diffCalibrationSet` | A calibration set's kept versions, and what changed between two | Admin, Author | `designer` | M3 |
 | `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns` | Run a revision against its calibration set, and read the results | Admin, Author | `designer` | M3 |
 | `approveFeatureServiceRoles` | Approve an extension's pending service-role registration | Admin | none | S2c |
 | `putServicePrincipal`, `deleteServicePrincipal` | Register or remove a principal that is not an extension | Admin | none | S2c |
@@ -886,10 +887,17 @@ set) is stored and returned as given.
 | `startCalibrationRun` | `{"workflowId" \| "ruleSetId", "revision", "cases"?}` | The run. `cases` is optional: a list of names runs only those cases (the run is `partial`), and a list of case objects stores each in the set first, keeping an `expected` a person edited with `updateCalibrationCase`, then runs them |
 | `getCalibrationRun` | `{"runId"}` | The run |
 | `listCalibrationRuns` | `{"workflowId" \| "ruleSetId", "revision"?, "limit"?}` | `{"items": [run, …]}`, newest first; `limit` is 1 to 50, default 20 |
+| `listCalibrationSetVersions` | `{"workflowId" \| "ruleSetId", "limit"?}` | `{"items": [version, …]}`, newest first; `limit` is 1 to 50, default 20. A version is `{"setVersion", "at", "by", "cases": [{"name", "hash", "expected"}, …]}`, its cases by name |
+| `diffCalibrationSet` | `{"workflowId" \| "ruleSetId", "from", "to"}` | `{"added": [name, …], "removed": [name, …], "changed": [{"name", "expected"?: {"from", "to"}}, …]}`, by name. A case changed when its `hash` differs, and `expected` is given when its expected outcome is among what changed. `ResourceNotFound` says which versions the set has when it does not have `from` or `to` |
 
 Every change to a case (a put that changes it, an edit, a delete) increments the set's
-`version`. A run records the version it read, so its results say which cases passed on
-which version of the set.
+`version` and keeps that version: per case its name, a hash of its content and its
+expected outcome, with when (`at`) and by whom (`by`) the change was made. `hash` is a
+SHA-256 of the case as stored, with its keys sorted, so a case changed and then changed
+back has the hash it had. A run records the version it read, so its results say which
+cases passed on which version of the set. A set changed before versions were kept keeps
+them from its next change on. Two changes to one set at the same time do not both land:
+the later answers `Conflict`, and the caller sends it again.
 
 **A run.**
 

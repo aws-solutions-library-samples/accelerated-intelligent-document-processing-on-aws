@@ -1034,14 +1034,21 @@ section 9; the operations are in [Workflow API](workflows-api.md#calibration).
   case of the set increments (a put that changes nothing does not);
 * `CAL#<kind>#<id>` / `CASE#<name>` holds one case, with who last changed it and, once a
   person has edited its expected outcome, `editedBy` and `editedAt`;
+* `CAL#<kind>#<id>` / `VER#<n>` keeps version n of the set, written in the same
+  transaction as the change that made it: per case its name, a SHA-256 hash of the case as
+  stored (keys sorted) and its expected outcome, with the change's time and actor. The
+  transaction is conditional on the set still being at the version the change read, so a
+  kept version is the set as it was, and of two changes to one set at the same time the
+  later answers `Conflict`. The cases of a version are at most 350 KB, which bounds the
+  set's expected outcomes together; a change past that is refused;
 * `CAL#<kind>#<id>` / `RUN#<startedAt>#<runId>` lists the set's runs;
 * `CALRUN#<runId>` / `META` and `CALRUN#<runId>` / `CASE#<name>` hold a run: what it ran
   (kind, id, revision, the set version it read, whether it ran every case), its counts and
   status, and per case the expected outcome copied at the start, the case it started, what
   it reached and the mismatches.
 
-Run records have no expiry, so they can be read when a revision is activated. The cases
-a run starts do expire (see below).
+Run and version records have no expiry, so they can be read when a revision is
+activated. The cases a run starts do expire (see below).
 
 **A case of a workflow set** carries `inputs` (the workflow input), `documents` (by step
 id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
