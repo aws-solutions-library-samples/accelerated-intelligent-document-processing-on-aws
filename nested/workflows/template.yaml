@@ -753,7 +753,7 @@ Resources:
           POLICIES_TABLE: !Ref PoliciesTable
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTableName
           DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
-          # The workflow runtime (approveRevision, startCase): see the section below.
+          # The workflow runtime (compileRevision, startCase): see the section below.
           STACK_NAME: !Ref StackName
           STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:"
           STATE_MACHINE_ROLE_ARN: !GetAtt WorkflowStateMachineRole.Arn

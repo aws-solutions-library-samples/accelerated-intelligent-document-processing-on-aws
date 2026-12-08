@@ -1,11 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The state machines approved revisions compile to, and the executions cases run as.
+"""The state machines revisions compile to, and the executions cases run as.
 
-``approveRevision`` calls ``StateMachines.ensure`` to create a revision's state machine,
-or to update it when it already exists (an earlier approval that failed after creating it
-leaves one behind), and ``startCase`` calls ``StateMachines.start``. Names are
+``compileRevision`` calls ``StateMachines.ensure`` to create a revision's state machine,
+or to update it when it already exists (a draft compiled again, or an earlier compile
+that left one behind), and ``startCase`` calls ``StateMachines.start``. Names are
 ``<stack>-wf-<workflowId>-r<n>``; a calibration run of a draft compiles it to
 ``<stack>-wf-<workflowId>-d<n>``, which later runs of the same draft update and reuse. The
 Workflow API function's role may create, update and start only state machines with the

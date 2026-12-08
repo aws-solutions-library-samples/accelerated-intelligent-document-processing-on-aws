@@ -71,6 +71,7 @@ def world(monkeypatch):
                 role_arn="arn:aws-test:iam::111122223333:role/wf",
                 step_function_arn=STEP_FUNCTION_ARN,
             ),
+            engine=GoldenEngine().engine(),
         )
         engine = GoldenEngine()
         runner = StepRunner(cases, definitions, policies, engine.engine())

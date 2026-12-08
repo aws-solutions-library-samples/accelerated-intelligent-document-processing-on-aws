@@ -3311,6 +3311,11 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   putRuleSetDraft(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  compileRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  activateRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Deprecated for one release: compileRevision when needed, then activateRevision.
   approveRevision(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   retireRevision(input: AWSJSON): AWSJSON
@@ -3927,6 +3932,10 @@ type Query @aws_cognito_user_pools @aws_iam {
   listCalibrationRuns(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listCalibrationCases(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  listCalibrationSetVersions(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  diffCalibrationSet(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listServicePrincipals(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])

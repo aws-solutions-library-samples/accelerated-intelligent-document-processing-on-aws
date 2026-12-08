@@ -530,6 +530,11 @@ def test_list_and_search_find_cases_and_page_with_caller_bound_tokens(api):
         (STARTER, "listCases", False),
         (DESIGNER, "approveRevision", False),
         (ADMIN, "approveRevision", True),
+        (DESIGNER, "compileRevision", True),
+        (VIEWER, "compileRevision", False),
+        (DESIGNER, "activateRevision", False),
+        (AUTHOR, "activateRevision", False),
+        (ADMIN, "activateRevision", True),
         (
             wf.Principal(
                 "service",
