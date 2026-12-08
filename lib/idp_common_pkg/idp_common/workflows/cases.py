@@ -763,7 +763,7 @@ class CaseStore:
         start_key: Optional[dict] = None,
         status: str = "",
     ) -> tuple[list[dict[str, Any]], Optional[dict]]:
-        from boto3.dynamodb.conditions import Attr, Key
+        from boto3.dynamodb.conditions import Key
 
         # One workflow's cases, or every case when workflow_id is None.
         kwargs: dict[str, Any] = {
@@ -776,8 +776,6 @@ class CaseStore:
             "ScanIndexForward": False,
             "Limit": max(1, min(limit, 100)),
         }
-        if status:
-            kwargs["FilterExpression"] = Attr("status").eq(status)
         if start_key:
             kwargs["ExclusiveStartKey"] = start_key
         page = self.table.query(**kwargs)
@@ -786,6 +784,10 @@ class CaseStore:
             self.get_case(item["PK"].removeprefix("CASE#"))
             for item in page.get("Items", [])
         ]
+        # The status is read from the cases: DynamoDB refuses a filter on an attribute a
+        # keys-only index doesn't project. As with a filter, a page can hold fewer than limit.
+        if status:
+            cases = [c for c in cases if c.get("status") == status]
         return cases, page.get("LastEvaluatedKey")
 
     def search(self, key: str, value: str, *, limit: int = 50) -> list[dict[str, Any]]:
