@@ -440,6 +440,8 @@ FIELD_ALIASES: Dict[str, str] = {
     "putWorkflowDraft": "listWorkflows",
     "putRuleSetDraft": "listWorkflows",
     "validateDraft": "listWorkflows",
+    "compileRevision": "listWorkflows",
+    "activateRevision": "listWorkflows",
     "approveRevision": "listWorkflows",
     "retireRevision": "listWorkflows",
     "startCase": "listWorkflows",

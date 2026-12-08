@@ -10,6 +10,9 @@
       "Admin",
       "Author"
     ],
+    "activateRevision": [
+      "Admin"
+    ],
     "addDocumentsToTestSet": [
       "Admin"
     ],
@@ -100,6 +103,10 @@
       "Viewer"
     ],
     "compareTestRuns": [
+      "Admin",
+      "Author"
+    ],
+    "compileRevision": [
       "Admin",
       "Author"
     ],

@@ -2296,6 +2296,22 @@ operations:
     note: >-
       validateDraft validates a draft without storing it. The group list is build_operations' Cognito groups for this
       operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  compileRevision:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      compileRevision checks that a draft can run, has the decision engine compile its rules and builds a workflow draft's state machine, recording the result on the draft; it makes nothing live and wires no trigger, so the authors who write drafts may call it, as may the designer service role. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  activateRevision:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      activateRevision makes a compiled draft the live revision and wires its triggers and bindings; no service role may call it (people_only). The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
   approveRevision:
     groups: [Admin]
     kind: mutation
@@ -2303,7 +2319,7 @@ operations:
     enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
     args: { input: {} }
     note: >-
-      approveRevision approves a draft and makes it live; no service role may call it. The group list is build_operations' Cognito groups for this
+      approveRevision is the deprecated alias of compileRevision (when the draft has no compile result) then activateRevision, so it has activateRevision's groups; no service role may call it. The group list is build_operations' Cognito groups for this
       operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
   retireRevision:
     groups: [Admin]

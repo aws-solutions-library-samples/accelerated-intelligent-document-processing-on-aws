@@ -56,6 +56,17 @@
         }
       ]
     },
+    "activateRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "addDocumentsToTestSet": {
       "args": [
         {
@@ -449,6 +460,17 @@
           "name": "testRunIds",
           "non_null": true,
           "type": "String"
+        }
+      ]
+    },
+    "compileRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

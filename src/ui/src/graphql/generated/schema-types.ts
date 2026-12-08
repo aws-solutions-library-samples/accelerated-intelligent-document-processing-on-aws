@@ -1097,6 +1097,7 @@ export type MultiDocDiscoveryJob = {
 export type Mutation = {
   abortTestRuns: AbortWorkflowResponse;
   abortWorkflow: AbortWorkflowResponse;
+  activateRevision?: Maybe<Scalars['AWSJSON']['output']>;
   addDocumentsToTestSet?: Maybe<TestSet>;
   addDocumentsToTestSetByKey?: Maybe<TestSet>;
   addDocumentsToTestSetFromUpload?: Maybe<TestSetUploadResponse>;
@@ -1127,6 +1128,7 @@ export type Mutation = {
   claimTestSetDocument?: Maybe<TestSetDocumentAssignment>;
   clearDraftLabels?: Maybe<TestSet>;
   clearReadInboxMessages?: Maybe<InboxMutationResult>;
+  compileRevision?: Maybe<Scalars['AWSJSON']['output']>;
   completeReviewItem?: Maybe<ReviewItem>;
   completeSectionReview?: Maybe<Document>;
   confirmCaseVerdict?: Maybe<Scalars['AWSJSON']['output']>;
@@ -1306,6 +1308,11 @@ export type MutationAbortWorkflowArgs = {
 };
 
 
+export type MutationActivateRevisionArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type MutationAddDocumentsToTestSetArgs = {
   bucketType: Scalars['String']['input'];
   fileCount: Scalars['Int']['input'];
@@ -1416,6 +1423,11 @@ export type MutationClaimTestSetDocumentArgs = {
 
 export type MutationClearDraftLabelsArgs = {
   testSetId: Scalars['String']['input'];
+};
+
+
+export type MutationCompileRevisionArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
 

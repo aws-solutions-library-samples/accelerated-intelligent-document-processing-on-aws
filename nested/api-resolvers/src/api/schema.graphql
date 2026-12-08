@@ -3311,6 +3311,11 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   putRuleSetDraft(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  compileRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  activateRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Deprecated for one release: compileRevision when needed, then activateRevision.
   approveRevision(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   retireRevision(input: AWSJSON): AWSJSON
