@@ -1154,14 +1154,18 @@ is not: the verdict exactly; the amount as a decimal, so `"486.00"` equals `"486
 `"amount": null` expects no amount; `missing` as a set of item names; each of `ruleHits`
 (and `rules`) must be among the rows the case's decisions matched. A case whose events
 carry a `CalibrationScriptError` fails with that message whatever its verdict, so a case
-whose script did not answer a task cannot pass by being referred.
+whose script did not answer a task cannot pass by being referred. A case in which the
+decision engine refused a model, such as one that does not compile, is recorded as
+`error` whatever its verdict, with the engine's code in its mismatches: it refers as at
+runtime, but no rule of the model ran.
 
 #### A rule set run
 
 A rule set run starts no execution. It evaluates the rule set revision's model with the
 KIE engine on each case's `facts`, in the request, with the verdict decision required as
 a decision step requires its outputs: a missing input gives `info_not_found` and names
-the input, and any other null or error gives `refer`. There is no policy lookup, so the
+the input, and any other null or error gives `refer`. A model the engine refuses refers
+too, but the case is an `error`, as in a workflow run. There is no policy lookup, so the
 run fills `facts.Parameters` from the revision under test: `document` and `owner`
 values, and for each lookup, its field from the case's `policy` when the case has one,
 else its default, as a real case reads the policy record. A lookup with neither is left

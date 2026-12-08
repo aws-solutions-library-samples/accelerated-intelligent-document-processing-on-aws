@@ -389,9 +389,11 @@ def rule_hits(decisions: Any) -> list[dict[str, str]]:
 
 def workflow_actual(
     events: list[Mapping[str, Any]],
-) -> tuple[dict[str, Any], list[str]]:
-    """What a calibration case reached, from its events, and the script problems its
-    steps reported (an ``error`` event whose code is ``CalibrationScriptError``)."""
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """What a calibration case reached, from its events; the script problems its steps
+    reported (an ``error`` event whose code is ``CalibrationScriptError``); and the
+    models the decision engine refused (a ``decision_evaluated`` event with an
+    ``error``), whose rules never ran."""
     verdict = next((e for e in reversed(events) if e["type"] == "verdict"), None)
     data = (verdict or {}).get("output") or {}
     amount = data.get("amount") or {}
@@ -420,7 +422,12 @@ def workflow_actual(
         for e in events
         if e["type"] == "error" and (e.get("output") or {}).get("code") == SCRIPT_ERROR
     ]
-    return actual, problems
+    refusals = [
+        str(e["output"]["reason"])
+        for e in events
+        if e["type"] == "decision_evaluated" and (e.get("output") or {}).get("error")
+    ]
+    return actual, problems, refusals
 
 
 # ---------------------------------------------------------------------------
@@ -958,12 +965,12 @@ class CalibrationStore:
         expected = self.expected_of(run_id, name)
         if expected is None:
             return False
-        actual, problems = workflow_actual(events)
-        mismatches = problems + compare(expected, actual)
+        actual, problems, refusals = workflow_actual(events)
+        mismatches = refusals + problems + compare(expected, actual)
         return self.record_result(
             run_id,
             name,
-            status="failed" if mismatches else "passed",
+            status="error" if refusals else ("failed" if mismatches else "passed"),
             actual=actual,
             mismatches=mismatches,
         )
