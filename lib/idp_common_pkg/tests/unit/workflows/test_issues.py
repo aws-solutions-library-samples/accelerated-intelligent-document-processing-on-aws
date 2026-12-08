@@ -745,6 +745,46 @@ CASES = [
     ),
     (
         "workflow",
+        _wf(
+            lambda d: (
+                d.update(
+                    input={
+                        "schema": {
+                            "type": "object",
+                            "properties": {"bill": {"type": "string"}},
+                        }
+                    }
+                ),
+                _with_triggers(
+                    {
+                        **_s3("a", "workflow-intake/a/"),
+                        "body": {"documents": ["bill", "clam"]},
+                    }
+                )(d),
+            )
+        ),
+        "trigger.unknown_input",
+        "/triggers/0/body/documents/1",
+        "clam",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(
+            _with_triggers(
+                {
+                    **_s3("a", "workflow-intake/a/", {"bill": {"from": "object_uri"}}),
+                    "body": {"documents": ["bill"]},
+                }
+            )
+        ),
+        "trigger.document_mapped",
+        "/triggers/0/body/documents/0",
+        "bill",
+        None,
+    ),
+    (
+        "workflow",
         _wf(_with_triggers({"id": "q", "kind": "sqs", "queue": "ghost"})),
         "ref.unknown_binding",
         "/triggers/0/queue",

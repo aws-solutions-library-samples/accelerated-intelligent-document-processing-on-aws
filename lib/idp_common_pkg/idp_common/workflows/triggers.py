@@ -13,7 +13,11 @@ A definition's ``triggers`` list names two kinds (``models.S3Trigger``,
   document: the case's own ``run_profile`` step submits it, so it is processed once. The
   case starts at arrival, before any processing, so it exists even if processing fails.
   The case's ``inputs`` are built declaratively from the object (``build_inputs``): its
-  ``s3://`` URI, its key, a segment of the key, or a document attribute it carries.
+  ``s3://`` URI, its key, a segment of the key, a document attribute it carries, or
+  the time it was uploaded. A
+  trigger with ``body`` starts a case for a ``.json`` object only, and takes the
+  object's members as inputs too (``body_inputs``), with the documents they name as the
+  ``s3://`` URIs of files beside it.
 * **sqs**: each message on a queue the definition binds starts a case whose ``inputs``
   are the message body. A message the trigger refuses is reported as a batch item
   failure, so it returns to the queue and, after the queue's ``maxReceiveCount``, moves
@@ -44,6 +48,7 @@ Nothing here logs an object key, an attribute value, a message body or an input.
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import logging
@@ -53,6 +58,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from .models import (
+    TRIGGER_BODY_MAX_BYTES,
     TRIGGER_INTAKE_ROOT,
     TRIGGER_MAX_DEPTH,
     AttributeSource,
@@ -62,6 +68,7 @@ from .models import (
     S3Trigger,
     SqsBinding,
     SqsTrigger,
+    UploadTimeSource,
     WorkflowDefinition,
 )
 
@@ -157,12 +164,27 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _upload_time(value: dt.datetime, form: str) -> str:
+    """``value`` in UTC as a date-time to the second, or as its date."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt.timezone.utc)
+    utc = value.astimezone(dt.timezone.utc)
+    if form == "date":
+        return utc.date().isoformat()
+    return utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def build_inputs(
-    trigger: S3Trigger, bucket: str, key: str, attributes: Mapping[str, Any]
+    trigger: S3Trigger,
+    bucket: str,
+    key: str,
+    attributes: Mapping[str, Any],
+    uploaded_at: Optional[dt.datetime] = None,
 ) -> dict[str, Any]:
-    """The case's ``inputs`` for an object, from the trigger's declared sources. A
-    source the object does not have (a missing attribute, a segment past the key's
-    end) leaves its input unset, for the input schema to judge."""
+    """The case's ``inputs`` for an object, from the trigger's declared sources.
+    ``uploaded_at`` is the object's ``LastModified``. A source the object does not have
+    (a missing attribute, a segment past the key's end, no upload time) leaves its
+    input unset, for the input schema to judge."""
     segments = key.split("/")
     inputs: dict[str, Any] = {}
     for name, source in trigger.inputs.items():
@@ -178,7 +200,59 @@ def build_inputs(
         elif isinstance(source, AttributeSource):
             if source.name in attributes and attributes[source.name] not in (None, ""):
                 inputs[name] = _plain(attributes[source.name])
+        elif isinstance(source, UploadTimeSource):
+            if uploaded_at is not None:
+                inputs[name] = _upload_time(uploaded_at, source.format)
     return inputs
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a number the case store can hold")
+
+
+def _json_object(raw: bytes) -> Optional[dict[str, Any]]:
+    """``raw`` as a JSON object, its numbers read exactly as a message body's are, or
+    None when it is not one. ``NaN`` and ``Infinity`` are refused, and so is nesting
+    deeper than the parser goes."""
+    try:
+        value = json.loads(raw, parse_float=Decimal, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def body_inputs(
+    trigger: S3Trigger, bucket: str, key: str, raw: bytes
+) -> tuple[Optional[dict[str, Any]], str]:
+    """The case's inputs from the body of the JSON object at ``key``, before the
+    trigger's ``inputs`` replace members of the same name: the body's members, with a
+    document input's file name, or list of them, as the ``s3://`` URI of the file
+    beside the object. A name is one key segment, so a body cannot name a document in
+    another folder. A document input that is absent or null is left for the input
+    schema to judge. Returns ``(None, why)`` when the body cannot start a case; ``why``
+    quotes nothing from it."""
+    from ..s3_targets import assert_object_name
+
+    if len(raw) > TRIGGER_BODY_MAX_BYTES:
+        return None, f"its body is over {TRIGGER_BODY_MAX_BYTES} bytes"
+    body = _json_object(raw)
+    if body is None:
+        return None, "its body is not a JSON object"
+    folder = key.rsplit("/", 1)[0]
+    for name in trigger.body.documents if trigger.body else []:
+        value = body.get(name)
+        if value is None:
+            continue
+        names = value if isinstance(value, list) else [value]
+        try:
+            for file_name in names:
+                assert_object_name(file_name, what=name)
+        except ValueError:
+            why = f"its document input {name!r} is not a file name or a list of them"
+            return None, why
+        uris = [f"s3://{bucket}/{folder}/{file_name}" for file_name in names]
+        body[name] = uris if isinstance(value, list) else uris[0]
+    return body, ""
 
 
 # ---------------------------------------------------------------------------
@@ -546,7 +620,8 @@ class TriggerRunner:
     #: An ``api.Api`` with its case store, definition store and state machines.
     api: Any
     store: TriggerStore
-    #: A boto3 ``s3`` client, to read an arriving object's metadata and sidecar.
+    #: A boto3 ``s3`` client, to read an arriving object's metadata, sidecar and, for a
+    #: trigger with ``body``, its body.
     s3: Any
     #: The InputBucket: an s3 trigger reads objects of this bucket only.
     input_bucket: str
@@ -633,8 +708,12 @@ class TriggerRunner:
             )
             self.api.metrics.emit("TriggerUnmatched", 1)
             return "unmatched"
+        if trigger.body is not None and not key.lower().endswith(".json"):
+            # A document a JSON file names: the JSON file starts the case.
+            return "not-json"
         try:
             head = self.s3.head_object(Bucket=bucket, Key=key)
+            raw = self._read_body(bucket, key) if trigger.body is not None else None
         except ClientError as error:
             if str(error.response.get("Error", {}).get("Code")) in (
                 "404",
@@ -658,13 +737,39 @@ class TriggerRunner:
             or head.get("ETag")
             or ""
         )
+        inputs = build_inputs(
+            trigger, bucket, key, attributes, head.get("LastModified")
+        )
+        if raw is not None:
+            body, why = body_inputs(trigger, bucket, key, raw)
+            if body is None:
+                logger.warning(
+                    "Rejecting an arrival for workflow %s trigger %s: %s",
+                    claim["workflowId"],
+                    trigger.id,
+                    why,
+                )
+                self.api.metrics.emit(
+                    "TriggerRefused", 1, WorkflowId=str(claim["workflowId"])
+                )
+                return "refused"
+            inputs = {**body, **inputs}
         return self._start(
             claim,
-            build_inputs(trigger, bucket, key, attributes),
+            inputs,
             s3_idempotency_key(
                 str(claim["workflowId"]), trigger.id, bucket, key, version
             ),
         )
+
+    def _read_body(self, bucket: str, key: str) -> bytes:
+        """The object's body, read to one byte past ``TRIGGER_BODY_MAX_BYTES`` at most:
+        enough for ``body_inputs`` to tell that it is too large."""
+        stream = self.s3.get_object(Bucket=bucket, Key=key)["Body"]
+        try:
+            return stream.read(TRIGGER_BODY_MAX_BYTES + 1)
+        finally:
+            stream.close()
 
     # --- sqs --------------------------------------------------------------------
 
@@ -731,6 +836,7 @@ __all__ = [
     "TriggerWiring",
     "TriggerWiringError",
     "ancestor_prefixes",
+    "body_inputs",
     "build_inputs",
     "plan_for",
     "s3_idempotency_key",

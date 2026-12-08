@@ -421,6 +421,9 @@ TRIGGER_MAX_DEPTH = 100
 TRIGGER_INPUT_NAME = r"^[A-Za-z_][A-Za-z0-9_]{0,63}$"
 #: A document attribute key (``idp_common.document_attributes.KEY_PATTERN``).
 ATTRIBUTE_KEY_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,62}$"
+#: The largest JSON file an ``s3`` trigger with ``body`` reads, in bytes. The case's
+#: inputs travel in the context a task receives, which Step Functions limits to 256 KiB.
+TRIGGER_BODY_MAX_BYTES = 64 * 1024
 
 
 class ObjectUriSource(_Strict):
@@ -455,10 +458,31 @@ class AttributeSource(_Strict):
     name: str = Field(pattern=ATTRIBUTE_KEY_PATTERN)
 
 
+class UploadTimeSource(_Strict):
+    """When the object was uploaded, from its ``Last-Modified``, in UTC: a date-time
+    such as ``2026-12-08T10:22:31Z``, or with ``format`` ``date`` the date alone."""
+
+    source: Literal["upload_time"] = Field(alias="from")
+    format: Literal["date-time", "date"] = "date-time"
+
+
 InputSource = Annotated[
-    Union[ObjectUriSource, KeySource, KeySegmentSource, AttributeSource],
+    Union[
+        ObjectUriSource, KeySource, KeySegmentSource, AttributeSource, UploadTimeSource
+    ],
     Field(discriminator="source"),
 ]
+
+
+class TriggerBody(_Strict):
+    """A ``.json`` object's members are the case's ``inputs``, as an SQS message's body
+    is (``triggers.body_inputs``)."""
+
+    #: Inputs whose values are file names beside the JSON object, or lists of them. A
+    #: name becomes the ``s3://`` URI of the file it names.
+    documents: list[Annotated[str, Field(pattern=TRIGGER_INPUT_NAME)]] = Field(
+        default_factory=list, max_length=50
+    )
 
 
 class S3Trigger(_Strict):
@@ -468,7 +492,11 @@ class S3Trigger(_Strict):
     kind: Literal["s3"]
     #: Under ``TRIGGER_INTAKE_ROOT`` and ending ``/``.
     prefix: str = Field(min_length=1, max_length=512)
-    #: Each workflow input the case starts with, and where its value comes from.
+    #: When set, only a ``.json`` object starts a case, and its body is the case's
+    #: inputs.
+    body: Optional[TriggerBody] = None
+    #: Each workflow input the case starts with, and where its value comes from. With
+    #: ``body``, these replace the body's members of the same name.
     inputs: dict[Annotated[str, Field(pattern=TRIGGER_INPUT_NAME)], InputSource] = (
         Field(default_factory=dict, max_length=50)
     )
@@ -1343,6 +1371,23 @@ def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
                         "trigger.unknown_input",
                         f"trigger {trigger.id!r} maps input {name!r}, which the "
                         "workflow's input schema does not declare",
+                    )
+            documents = trigger.body.documents if trigger.body else []
+            for position, name in enumerate(documents):
+                where = pointer("triggers", index, "body", "documents", position)
+                if declared is not None and name not in declared:
+                    found.add(
+                        where,
+                        "trigger.unknown_input",
+                        f"trigger {trigger.id!r} names document input {name!r}, "
+                        "which the workflow's input schema does not declare",
+                    )
+                elif name in trigger.inputs:
+                    found.add(
+                        where,
+                        "trigger.document_mapped",
+                        f"trigger {trigger.id!r} names input {name!r} as a document "
+                        "and maps it from the upload, which would replace the document",
                     )
         else:
             binding = definition.bindings.get(trigger.queue)

@@ -1016,6 +1016,17 @@
       "additionalProperties": false,
       "description": "Starts a case when an object is created under ``prefix`` in the InputBucket.",
       "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "id": {
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
           "title": "Id",
@@ -1030,7 +1041,8 @@
                   "attribute": "#/$defs/AttributeSource",
                   "key": "#/$defs/KeySource",
                   "key_segment": "#/$defs/KeySegmentSource",
-                  "object_uri": "#/$defs/ObjectUriSource"
+                  "object_uri": "#/$defs/ObjectUriSource",
+                  "upload_time": "#/$defs/UploadTimeSource"
                 },
                 "propertyName": "from"
               },
@@ -1046,6 +1058,9 @@
                 },
                 {
                   "$ref": "#/$defs/AttributeSource"
+                },
+                {
+                  "$ref": "#/$defs/UploadTimeSource"
                 }
               ]
             }
@@ -1341,6 +1356,48 @@
         "questionnaire"
       ],
       "title": "TaskType",
+      "type": "object"
+    },
+    "TriggerBody": {
+      "additionalProperties": false,
+      "description": "A ``.json`` object's members are the case's ``inputs``, as an SQS message's body\nis (``triggers.body_inputs``).",
+      "properties": {
+        "documents": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Documents",
+          "type": "array"
+        }
+      },
+      "title": "TriggerBody",
+      "type": "object"
+    },
+    "UploadTimeSource": {
+      "additionalProperties": false,
+      "description": "When the object was uploaded, from its ``Last-Modified``, in UTC: a date-time\nsuch as ``2026-12-08T10:22:31Z``, or with ``format`` ``date`` the date alone.",
+      "properties": {
+        "format": {
+          "default": "date-time",
+          "enum": [
+            "date-time",
+            "date"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "from": {
+          "const": "upload_time",
+          "title": "From",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "title": "UploadTimeSource",
       "type": "object"
     },
     "VerdictStep": {

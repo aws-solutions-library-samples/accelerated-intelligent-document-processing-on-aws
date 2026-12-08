@@ -951,7 +951,7 @@ counted.
 | `DocumentWaitSeconds` | `WorkflowId` | Seconds | When the host's result for a document a `run_profile` step submitted is recorded: from the submission to the result, whether the document completed or failed. A document that timed out or was never tracked has no result and is not counted, and a `wait_document` step, which submits nothing, is not counted |
 | `CaseCostUsd` | `WorkflowId` | None (USD) | Once per case, when it closes or its execution ends `failed`: what the runtime's own model calls for the case cost (see below) |
 | `WorkflowCorrelationAmbiguous` | none | Count | When a document matched waiting steps of more than one case and was attached to none |
-| `TriggerRefused` | `WorkflowId` | Count | When a trigger's upload or message did not start a case: its inputs or message body failed the input schema or are not a JSON object, or its revision can no longer start one |
+| `TriggerRefused` | `WorkflowId` | Count | When a trigger's upload or message did not start a case: its inputs, message body or JSON file failed the input schema or are not a JSON object, a JSON file names a document with a path, or its revision can no longer start one |
 | `TriggerUnmatched` | none | Count | When an object under `workflow-intake/`, or a message from a mapped queue, is claimed by no live revision's trigger, so it starts nothing |
 
 **Straight-through rate.** `StraightThrough` and `CasesClosed` are counted at the same

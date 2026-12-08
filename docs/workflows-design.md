@@ -1266,12 +1266,51 @@ because triggers run in a Python function and JSONata runs only in Step Function
 | `key` | the object's key |
 | `key_segment` | one `/`-separated segment of the key: `index` `0` is `workflow-intake`, `1` the next folder, `-1` the file name |
 | `attribute` | the document attribute `name`, from the object's `x-amz-meta-idp-attr-<name>` user metadata (`-` in the metadata name is `_` in `name`) or its attributes sidecar, read by the host's own intake reader (`idp_common.document_attributes.read_object_attributes`) |
+| `upload_time` | when the object was uploaded, from its `Last-Modified`, in UTC: a date-time such as `2026-12-08T10:22:31Z`, or the date alone (`2026-12-08`) with `format: date` |
 
 A source the object does not have (a missing attribute, a segment past the end of the
 key) leaves its input unset, and the input schema decides whether that is allowed. The
 inputs are validated against the input schema as `startCase` validates them; a refused
 object starts nothing and is counted as `TriggerRefused`. Validation refuses a mapped
 input the input schema does not declare, unless the schema sets `additionalProperties`.
+
+**JSON files.** A trigger with `body` takes a case's inputs from a JSON file, so another
+system can send a case by uploading its documents, then one JSON file that names them:
+
+```yaml
+triggers:
+  - id: claim-files
+    kind: s3
+    prefix: workflow-intake/claim-files/
+    body:
+      documents: [claim_packet]
+    inputs:
+      channel: {from: key_segment, index: 1}
+```
+
+Uploading `claim.pdf`, then `claim.json` beside it in
+`workflow-intake/claim-files/CLM-2026-0001/` with
+`{"claim_number": "CLM-2026-0001", "claim_packet": "claim.pdf"}`, starts a case whose
+`claim_packet` is `s3://<InputBucket>/workflow-intake/claim-files/CLM-2026-0001/claim.pdf`
+and whose `channel` is `claim-files`.
+
+Only an object whose name ends `.json` starts a case. The documents beside it start
+nothing and are not counted as `TriggerUnmatched`. The file holds a JSON object of at
+most 64 KiB, read as an SQS message's body is, with exact numbers. Its members are the
+case's inputs, and the trigger's `inputs` replace members of the same name, so a sender
+cannot set what the upload itself says. `documents` names the inputs that hold file
+names: a file name, or a list of them, becomes the `s3://` URI of the file beside the
+JSON file, the form a `run_profile` step's `document` takes. A name must be one key
+segment, so a JSON file cannot name a document in another folder. A document input that
+is absent or `null` is left for the input schema to judge.
+
+A file that is not such an object, holds `NaN` or `Infinity`, or names a document with
+a path is refused and counted as `TriggerRefused`, as inputs the schema refuses are. The
+JSON file starts the case, so the sender uploads the documents first. The trigger does
+not check that they exist: a missing one refuses the `run_profile` step that reads it,
+and the case shows the refusal. Validation refuses a `documents` name the input schema
+does not declare, and one the trigger's `inputs` also map, which would replace the
+document.
 
 **The intake root.** Every prefix lies under `workflow-intake/`, below it rather than
 equal to it, ends with `/`, and is written in canonical form (no `//`, `.` or `..`
