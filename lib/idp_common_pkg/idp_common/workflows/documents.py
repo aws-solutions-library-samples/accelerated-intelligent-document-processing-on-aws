@@ -77,7 +77,8 @@ TOKEN_PREFIX = "TOKEN#"
 #: The host's own upload limit (the Jobs API's ``MAX_FILE_SIZE_BYTES`` default), which
 #: is also the largest object one CopyObject call can copy.
 MAX_SOURCE_BYTES = 5 * 1024**3
-#: Step Functions refuses a task output over 256 KiB; facts past this refer instead.
+#: Step Functions refuses a task output over 256 KiB; facts or a record past this refer
+#: instead.
 MAX_OUTPUT_BYTES = 240 * 1024
 #: A claim older than this is taken to belong to a signal that stopped part-way.
 CLAIM_SECONDS = 300
@@ -960,13 +961,31 @@ class DocumentSignal:
         return "completed" if not reason else "referred"
 
 
+class ObjectTooLarge(ValueError):
+    """An object over the size a reader was given. Its body was not read."""
+
+
+def read_s3_json(
+    s3_client: Any, bucket: str, key: str, *, max_bytes: Optional[int] = None
+) -> tuple[Any, str]:
+    """An object as JSON with every number a ``Decimal`` (never a float), and its
+    version id ("" where the bucket keeps none). An object over ``max_bytes`` raises
+    ``ObjectTooLarge`` before its body is read."""
+    response = s3_client.get_object(Bucket=bucket, Key=key)
+    if max_bytes is not None and int(response.get("ContentLength") or 0) > max_bytes:
+        response["Body"].close()
+        raise ObjectTooLarge(f"the object is larger than {max_bytes} bytes")
+    body = response["Body"].read()
+    value = json.loads(body, parse_float=Decimal, parse_int=Decimal)
+    return value, str(response.get("VersionId") or "")
+
+
 def s3_json_reader(s3_client: Any) -> Callable[[str], Any]:
     """Reads an ``s3://`` URI as JSON with every number a ``Decimal`` (never a float)."""
     from idp_common.utils import parse_s3_uri
 
     def read(uri: str) -> Any:
         bucket, key = parse_s3_uri(uri)
-        body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
-        return json.loads(body, parse_float=Decimal, parse_int=Decimal)
+        return read_s3_json(s3_client, bucket, key)[0]
 
     return read

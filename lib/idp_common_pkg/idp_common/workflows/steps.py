@@ -403,6 +403,10 @@ class StepRunner:
     metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
     #: The stack's pricing map for ``CaseCostUsd`` (``metrics.PricingCache``), or None.
     pricing: Optional[Callable[[], Optional[Mapping[str, Any]]]] = None
+    #: A boto3 ``s3`` client and the InputBucket, for ``record`` lookups; None and
+    #: empty on a stack that cannot read records.
+    s3: Any = None
+    input_bucket: str = ""
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -791,20 +795,25 @@ class StepRunner:
             return self._lookup_policy(case, step_id, args)
         if service == "accumulator":
             return self._lookup_accumulators(case, step_id, args)
+        if service == "record":
+            return self._lookup_record(case, step_id, step, args)
         raise StepRefusal(f"lookup of {service!r} is not available in this release")
 
-    def _not_found(self, case_id: str, step_id: str, service: str) -> dict[str, Any]:
+    def _not_found(
+        self, case_id: str, step_id: str, service: str, **recorded: Any
+    ) -> dict[str, Any]:
+        """``service`` found nothing: ``lookup_result`` says so, with ``recorded``."""
         self.cases.append_event(
             case_id,
             "lookup_result",
             actor=SYSTEM,
             step_id=step_id,
-            output={"service": service, "found": False},
+            output={"service": service, "found": False, **recorded},
         )
         return {
             "status": "not_found",
             "output": {},
-            "reason": "the policy was not found",
+            "reason": f"the {service} was not found",
         }
 
     def _lookup_policy(self, case, step_id, args) -> dict[str, Any]:
@@ -953,6 +962,78 @@ class StepRunner:
                 "accumulators": accumulators,
             },
         }
+
+    def _lookup_record(self, case, step_id, step, args) -> dict[str, Any]:
+        """Read ``<prefix><id>.json`` from the InputBucket. The output is the record, a
+        JSON object of at most ``documents.MAX_OUTPUT_BYTES``, and ``lookup_result``
+        names its key and version. A missing file is not found; a file that is not a
+        JSON object, or is too large, refers. Any other read fault is raised, so a
+        throttled read is retried."""
+        from botocore.exceptions import ClientError
+
+        from ..s3_targets import assert_object_name
+        from .documents import MAX_OUTPUT_BYTES, ObjectTooLarge, read_s3_json
+
+        case_id = case["caseId"]
+        if not isinstance(args, Mapping):
+            raise StepRefusal(f"the args of {step_id} did not evaluate to an object")
+        record_id = args.get("id")
+        if not isinstance(record_id, str) or not record_id.strip():
+            raise StepRefusal(
+                "the record id is missing",
+                missing=[{"item": "id", "required_by": step_id}],
+            )
+        record_id = record_id.strip()
+        try:
+            # One key segment, so case data cannot name another folder.
+            assert_object_name(record_id, what="the record id")
+        except ValueError as error:
+            raise StepRefusal(str(error)) from error
+        key = f"{step.get('prefix') or ''}{record_id}.json"
+        if self._script is not None:
+            raise self._script_error(
+                f"the calibration case has no scripted record for {step_id}"
+            )
+        if self.s3 is None or not self.input_bucket:
+            raise StepRefusal("this stack cannot read records")
+        too_large = (
+            f"the record of {step_id} is larger than a step result can hold "
+            f"({MAX_OUTPUT_BYTES} bytes)"
+        )
+        try:
+            record, version_id = read_s3_json(
+                self.s3, self.input_bucket, key, max_bytes=MAX_OUTPUT_BYTES
+            )
+        except ObjectTooLarge as error:
+            raise StepRefusal(too_large) from error
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "NoSuchKey":
+                raise
+            return self._not_found(case_id, step_id, "record", key=key)
+        except ValueError as error:
+            raise StepRefusal(f"the record of {step_id} is not JSON") from error
+        if not isinstance(record, Mapping):
+            raise StepRefusal(f"the record of {step_id} is not a JSON object")
+        output = plain(record)
+        try:
+            size = len(json.dumps(output, allow_nan=False))
+        except ValueError as error:  # NaN or Infinity, which JSON has no value for
+            raise StepRefusal(f"the record of {step_id} is not JSON") from error
+        if size > MAX_OUTPUT_BYTES:
+            raise StepRefusal(too_large)
+        self.cases.append_event(
+            case_id,
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={
+                "service": "record",
+                "found": True,
+                "key": key,
+                "versionId": version_id,
+            },
+        )
+        return {"status": "ok", "output": output}
 
     def _accumulate(self, case, step_id, step, args) -> dict[str, Any]:
         case_id = case["caseId"]

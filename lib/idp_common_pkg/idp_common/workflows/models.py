@@ -218,10 +218,13 @@ class CollectSetStep(_Step):
 
 
 class LookupStep(_Step):
-    """Reads a core service: a policy, accumulators, or prior cases."""
+    """Reads a core service: a policy, accumulators, prior cases, or a JSON record."""
 
     type: Literal["lookup"]
-    service: Literal["policy", "accumulator", "cases"]
+    service: Literal["policy", "accumulator", "cases", "record"]
+    #: A ``record`` lookup's folder under ``RECORD_ROOT``: the step reads
+    #: ``<prefix><id>.json`` from the InputBucket, with ``id`` from ``args``.
+    prefix: str = Field(default="", max_length=512)
     args: Expression
     #: Where to go when nothing is found. Empty means ``info_not_found``.
     on_not_found: str = Field(default="", alias="onNotFound")
@@ -318,7 +321,7 @@ EXECUTABLE_STEP_TYPES = frozenset(
     }
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
-EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator"})
+EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator", "record"})
 
 
 #: The content parts a task can show, as the consumer's task view names them.
@@ -405,6 +408,9 @@ def binding_arn(binding: Any) -> str:
 #: step submits it), and one EventBridge rule on this prefix feeds the trigger function
 #: (``triggers``, ``docs/workflows-design.md``, "Triggers").
 TRIGGER_INTAKE_ROOT = "workflow-intake/"
+#: The InputBucket prefix every ``record`` lookup's prefix lies under. The host does not
+#: process an object under it as a document: it is a JSON record a lookup reads.
+RECORD_ROOT = "workflow-records/"
 #: The most folders a trigger prefix may have, the root included: the trigger function
 #: looks a key's claim up among this many of its folders in one read.
 TRIGGER_MAX_DEPTH = 100
@@ -1240,38 +1246,40 @@ def _check_actions_and_agents(definition: WorkflowDefinition, found: _Found) -> 
                 )
 
 
-def trigger_prefix_problem(prefix: str) -> Optional[tuple[str, str]]:
-    """``(code, message)`` when ``prefix`` is not a usable ``s3`` trigger prefix.
+def prefix_problem(prefix: str, root: str, kind: str) -> Optional[tuple[str, str]]:
+    """``(code, message)`` when ``prefix`` is not a usable folder under ``root``: an
+    ``s3`` trigger's under ``TRIGGER_INTAKE_ROOT`` (``kind`` ``trigger``), or a
+    ``record`` lookup's under ``RECORD_ROOT`` (``kind`` ``lookup``). The code is
+    ``<kind>.prefix_outside_root`` or ``<kind>.prefix_invalid``.
 
-    A prefix lies under ``TRIGGER_INTAKE_ROOT``, below it rather than equal to it,
-    ends ``/`` (so the objects it claims are exactly the keys under one folder, and the
-    trigger function finds a key's trigger among the key's own folders), and is written
-    in the canonical form host prefix mappings use: S3 treats ``a//b`` and ``a/./b`` as
-    other keys, which the EventBridge rule's literal prefix would not match."""
+    A prefix lies under ``root``, below it rather than equal to it, ends ``/`` (so a
+    trigger claims exactly the keys under one folder and finds a key's trigger among
+    the key's own folders, and a lookup reads one folder), and is written in the
+    canonical form host prefix mappings use: S3 treats ``a//b`` and ``a/./b`` as other
+    keys, which the EventBridge rule's literal prefix would not match."""
     from ..config.prefix_mappings import canonical_key, prefix_rejection_reason
 
-    if not prefix.startswith(TRIGGER_INTAKE_ROOT) or prefix == TRIGGER_INTAKE_ROOT:
+    if not prefix.startswith(root) or prefix == root:
         return (
-            "trigger.prefix_outside_root",
-            f"prefix {prefix!r} must be a folder under {TRIGGER_INTAKE_ROOT}, such as "
-            f"{TRIGGER_INTAKE_ROOT}claims/",
+            f"{kind}.prefix_outside_root",
+            f"prefix {prefix!r} must be a folder under {root}, such as {root}claims/",
         )
     reason = prefix_rejection_reason(prefix)
     if reason:
-        return "trigger.prefix_invalid", f"prefix {prefix!r}: {reason}"
+        return f"{kind}.prefix_invalid", f"prefix {prefix!r}: {reason}"
     if not prefix.endswith("/"):
         return (
-            "trigger.prefix_invalid",
-            f"prefix {prefix!r} must end with '/': a trigger claims a folder",
+            f"{kind}.prefix_invalid",
+            f"prefix {prefix!r} must end with '/': it names a folder",
         )
     if canonical_key(prefix) != prefix:
         return (
-            "trigger.prefix_invalid",
+            f"{kind}.prefix_invalid",
             f"prefix {prefix!r} is not in canonical form ({canonical_key(prefix)!r})",
         )
     if prefix.count("/") > TRIGGER_MAX_DEPTH:
         return (
-            "trigger.prefix_invalid",
+            f"{kind}.prefix_invalid",
             f"prefix {prefix!r} has more than {TRIGGER_MAX_DEPTH} folders",
         )
     return None
@@ -1305,7 +1313,7 @@ def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
             )
         seen.setdefault(trigger.id, index)
         if isinstance(trigger, S3Trigger):
-            problem = trigger_prefix_problem(trigger.prefix)
+            problem = prefix_problem(trigger.prefix, TRIGGER_INTAKE_ROOT, "trigger")
             if problem:
                 found.add(
                     pointer("triggers", index, "prefix"),
@@ -1360,6 +1368,30 @@ def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
                     "already reads",
                 )
             queues.setdefault(trigger.queue, index)
+
+
+def _check_lookups(definition: WorkflowDefinition, found: _Found) -> None:
+    """A ``record`` lookup's prefix is a folder under ``RECORD_ROOT``, and no other
+    lookup has one."""
+    for step in _walk(definition.steps):
+        if not isinstance(step, LookupStep):
+            continue
+        if step.service == "record":
+            problem = prefix_problem(step.prefix, RECORD_ROOT, "lookup")
+            if problem:
+                found.add(
+                    found.at(step, "prefix"),
+                    problem[0],
+                    f"step {step.id!r} {problem[1]}",
+                    step,
+                )
+        elif step.prefix:
+            found.add(
+                found.at(step, "prefix"),
+                "lookup.unused_prefix",
+                f"step {step.id!r} has a prefix, which only a record lookup reads",
+                step,
+            )
 
 
 def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
@@ -1486,6 +1518,7 @@ def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
     _check_task_types(definition, found)
     _check_actions_and_agents(definition, found)
     _check_triggers(definition, found)
+    _check_lookups(definition, found)
 
     _check_expressions(definition, found)
     _check_forks(definition.steps, found)

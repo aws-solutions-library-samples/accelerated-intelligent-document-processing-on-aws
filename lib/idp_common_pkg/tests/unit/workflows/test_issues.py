@@ -156,6 +156,16 @@ def _with_triggers(*triggers: dict) -> Callable[[dict], None]:
     return mutate
 
 
+def _record_lookup(**fields: Any) -> dict:
+    return {
+        "id": "read_load",
+        "type": "lookup",
+        "service": "record",
+        "args": "{% {'id': $input.load_number} %}",
+        **fields,
+    }
+
+
 def _term(**fields: Any) -> dict:
     return {"type": "money", "value": "1.00", "cite": {"section": "9"}, **fields}
 
@@ -784,6 +794,39 @@ CASES = [
         "/triggers/1/queue",
         "intake",
         None,
+    ),
+    # --- lookups --------------------------------------------------------------------
+    (
+        "workflow",
+        _wf(_with_steps(_record_lookup())),
+        "lookup.prefix_outside_root",
+        "/steps/5/prefix",
+        ABSENT,
+        "read_load",
+    ),
+    (
+        "workflow",
+        _wf(_with_steps(_record_lookup(prefix="workflow-intake/loads/"))),
+        "lookup.prefix_outside_root",
+        "/steps/5/prefix",
+        "workflow-intake/loads/",
+        "read_load",
+    ),
+    (
+        "workflow",
+        _wf(_with_steps(_record_lookup(prefix="workflow-records/loads"))),
+        "lookup.prefix_invalid",
+        "/steps/5/prefix",
+        "workflow-records/loads",
+        "read_load",
+    ),
+    (
+        "workflow",
+        _wf(lambda d: _set(d, "/steps/0/prefix", "workflow-records/policies/")),
+        "lookup.unused_prefix",
+        "/steps/0/prefix",
+        "workflow-records/policies/",
+        "policy",
     ),
     # --- rule sets ------------------------------------------------------------------
     (

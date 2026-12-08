@@ -311,7 +311,9 @@ parameters}`). `parameters` holds each parameter that applied, as `{<name>: {val
 source, field?, usedDefault?}}`: `field` is the policy record field a lookup read, and
 `usedDefault` is `true` when the record had none (see
 [Parameters](workflows-design.md#parameters)). Computed parameters are not in it; the
-`decision_evaluated` event records what each decision read and worked out.
+`decision_evaluated` event records what each decision read and worked out. A `record`
+lookup records `lookup_result` as `{service, found, key}`, with `versionId`, the version
+of the object it read, when it found one.
 
 An `action` step records `action_sent` (`{target, kind, messageId, idempotencyKey,
 captured, payloadSha256, payloadBytes}`, and `payload` when it is at most 64 KB; a test
@@ -580,6 +582,9 @@ Where a problem involves more than one place, the pointer names one of them:
 | `agent.unknown_placeholder` | A prompt places a path the step does not read |
 | `agent.output_not_object` | An agent step's output schema is not an object schema |
 | `agent.output_property_name` | An output property name Bedrock tool use refuses |
+| `lookup.prefix_outside_root` | A record lookup's `prefix` is absent or not a folder under `workflow-records/` |
+| `lookup.prefix_invalid` | A record lookup's `prefix` is not a usable key prefix: it must end with `/` and be in canonical form |
+| `lookup.unused_prefix` | A `prefix` on a lookup that is not a record lookup |
 | `term.name` | A term name that is not a lowercase word (letters, digits and `_`, starting with a letter, at most 64 characters); the pointer names the term |
 | `term.missing_value` | A `document` or `owner` term with no `value` |
 | `term.missing_cite` | A `document` term with no `cite`, or a `cite` whose `section` is empty |

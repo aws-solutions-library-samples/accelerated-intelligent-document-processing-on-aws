@@ -786,7 +786,7 @@
     },
     "LookupStep": {
       "additionalProperties": false,
-      "description": "Reads a core service: a policy, accumulators, or prior cases.",
+      "description": "Reads a core service: a policy, accumulators, prior cases, or a JSON record.",
       "properties": {
         "args": {
           "description": "A JSONata expression over the case context, written {% \u2026 %}.",
@@ -832,11 +832,18 @@
           "title": "Onnotfound",
           "type": "string"
         },
+        "prefix": {
+          "default": "",
+          "maxLength": 512,
+          "title": "Prefix",
+          "type": "string"
+        },
         "service": {
           "enum": [
             "policy",
             "accumulator",
-            "cases"
+            "cases",
+            "record"
           ],
           "title": "Service",
           "type": "string"

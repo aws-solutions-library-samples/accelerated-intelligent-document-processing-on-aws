@@ -303,3 +303,62 @@ def test_an_unknown_policy_ends_in_info_not_found_and_a_crash_refers(world):
     errors = [e for e in events if e["type"] == "error"]
     assert errors and errors[0]["stepId"] == "cover"
     assert errors[0]["output"]["code"] == "RuntimeError"
+
+
+def test_a_record_lookup_replays_and_a_missing_record_takes_its_on_not_found(world):
+    """A record lookup's export is in the fold like any step's, its lookup_result names
+    the file and the version it read, and a missing record goes to onNotFound."""
+    api, sfn, runner, _ = world
+    s3 = boto3.client("s3")
+    s3.create_bucket(Bucket="idp-input")
+    s3.put_bucket_versioning(
+        Bucket="idp-input", VersioningConfiguration={"Status": "Enabled"}
+    )
+    version = s3.put_object(
+        Bucket="idp-input",
+        Key="workflow-records/clinics/c-17.json",
+        Body=b'{"name": "Northside Clinic", "inNetwork": true, "copay": 12.5}',
+    )["VersionId"]
+    runner.s3, runner.input_bucket = s3, "idp-input"
+    definition = claim_definition()
+    definition["steps"].insert(
+        1,
+        {
+            "id": "clinic",
+            "type": "lookup",
+            "service": "record",
+            "prefix": "workflow-records/clinics/",
+            "args": "{% {'id': $input.clinic_id} %}",
+            "onNotFound": "decline",
+            "export": {"as": "{% $merge([$context, {'clinic': $output}]) %}"},
+        },
+    )
+    _setup(api, definition)
+    started, output, _, checks = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "clinic_id": "c-17"}
+    )
+    assert checks[:2] == ["lookup:policy", "lookup:clinic"]
+    assert output["output"]["verdict"] == "approve"
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    assert state["context"]["clinic"] == {
+        "name": "Northside Clinic",
+        "inNetwork": True,
+        "copay": "12.5",
+    }
+    (read,) = [
+        e
+        for e in state["events"]
+        if e["type"] == "lookup_result" and e["stepId"] == "clinic"
+    ]
+    assert read["output"] == {
+        "service": "record",
+        "found": True,
+        "key": "workflow-records/clinics/c-17.json",
+        "versionId": version,
+    }
+
+    _, output, machine, _ = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "clinic_id": "c-99"}
+    )
+    assert "clinic.route" in machine.visited and "decline" in machine.visited
+    assert output["output"]["verdict"] == "decline"

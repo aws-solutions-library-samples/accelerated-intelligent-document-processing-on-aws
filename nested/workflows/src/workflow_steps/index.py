@@ -21,7 +21,8 @@ document (``idp_common.workflows.documents.DocumentSubmitter``) and returns, and
 An ``action`` step sends to an SQS queue its approved revision binds
 (``idp_common.workflows.actions``), and an ``agent`` step calls the stack's one agent
 model, ``WORKFLOWS_AGENT_MODEL_ID``, through the host's Bedrock client
-(``idp_common.workflows.agent_steps``).
+(``idp_common.workflows.agent_steps``). A ``record`` lookup reads a JSON record under
+the InputBucket's ``workflow-records/`` root.
 
 A calibration case (started by a calibration run) reads its policy and running totals
 from its own fixture, answers its human tasks and awaited documents from its script by
@@ -135,6 +136,9 @@ _RUNNER = StepRunner(
     )
     if os.environ.get("CONFIGURATION_TABLE")
     else None,
+    # record lookups read the InputBucket (WorkflowStepsDocumentsPolicy's GetObject).
+    s3=boto3.client("s3"),
+    input_bucket=os.environ.get("INPUT_BUCKET", ""),
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

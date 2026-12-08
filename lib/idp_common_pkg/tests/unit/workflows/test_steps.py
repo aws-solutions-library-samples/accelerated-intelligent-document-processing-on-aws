@@ -4,15 +4,27 @@
 """The step runner, one kind at a time, against moto tables and recorded engine answers."""
 
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
+from botocore.stub import Stubber
 from moto import mock_aws
 from pydantic import ValidationError
 
+from idp_common.utils.transient_errors import is_transient_error
 from idp_common.workflows.cases import CaseStore, fold
 from idp_common.workflows.definitions import DefinitionNotFound, DefinitionStore
-from idp_common.workflows.models import RuleSet, parse_rule_set, validate_rule_set
+from idp_common.workflows.documents import MAX_OUTPUT_BYTES
+from idp_common.workflows.models import (
+    RuleSet,
+    WorkflowDefinition,
+    parse_rule_set,
+    unshipped_steps,
+    validate_definition,
+    validate_rule_set,
+)
 from idp_common.workflows.policies import AccumulatorConflict, PolicyStore
 from idp_common.workflows.steps import StepRunner, VerdictRefused
 
@@ -152,6 +164,7 @@ def test_an_unknown_policy_is_not_found_and_recorded(world):
     case_id = _case(runner)
     out = _step(runner, case_id, "lookup", {"service": "policy"}, {"policyNumber": "X"})
     assert out["status"] == "not_found"
+    assert out["reason"] == "the policy was not found"
     assert _types(runner, case_id)[-1] == "lookup_result"
 
 
@@ -178,6 +191,204 @@ def test_a_policy_whose_rule_set_is_not_approved_refers(world):
         {"policyNumber": "HPM-2"},
     )
     assert out["status"] == "refer" and "does not exist" in out["reason"]
+
+
+# --- record lookups ----------------------------------------------------------------------
+
+INPUT_BUCKET = "idp-input"
+LOADS = "workflow-records/tms/loads/"
+
+
+@pytest.fixture
+def records(world):
+    """The world with a versioned InputBucket the runner reads records from."""
+    runner, _ = world
+    s3 = boto3.client("s3")
+    s3.create_bucket(Bucket=INPUT_BUCKET)
+    s3.put_bucket_versioning(
+        Bucket=INPUT_BUCKET, VersioningConfiguration={"Status": "Enabled"}
+    )
+    runner.s3, runner.input_bucket = s3, INPUT_BUCKET
+    return runner, s3
+
+
+def _put(s3, key, body):
+    return s3.put_object(Bucket=INPUT_BUCKET, Key=key, Body=body)["VersionId"]
+
+
+def _read_load(runner, case_id, args=None, step_id="load"):
+    return _step(
+        runner,
+        case_id,
+        "lookup",
+        {"service": "record", "prefix": LOADS},
+        {"id": "48213"} if args is None else args,
+        step_id=step_id,
+    )
+
+
+def _record_results(runner, case_id):
+    return [
+        e["output"]
+        for e in runner.cases.events(case_id)
+        if e["type"] == "lookup_result"
+    ]
+
+
+def test_a_record_lookup_validates_and_runs_and_a_cases_lookup_still_does_not():
+    data = claim_definition()
+    data["steps"].insert(
+        1,
+        {
+            "id": "read_load",
+            "type": "lookup",
+            "service": "record",
+            "prefix": LOADS,
+            "args": "{% {'id': $input.load_number} %}",
+            "onNotFound": "decline",
+            "export": {"as": "{% $merge([$context, {'load': $output}]) %}"},
+        },
+    )
+    parsed = WorkflowDefinition.model_validate(data)
+    assert validate_definition(parsed) == []
+    assert unshipped_steps(parsed) == {}
+    data["steps"][1].update(service="cases", prefix="")
+    assert list(unshipped_steps(WorkflowDefinition.model_validate(data))) == [
+        "read_load"
+    ]
+
+
+def test_a_record_lookup_returns_the_record_and_records_the_version_it_read(records):
+    runner, s3 = records
+    case_id = _case(runner, rule_set_bound=False)
+    first = _put(
+        s3,
+        LOADS + "48213.json",
+        b'{"loadNumber": "48213", "rate": "1850.00", "fuelSurcharge": 0.42, '
+        b'"miles": 410, "stops": [{"city": "Reno"}]}',
+    )
+    out = _read_load(runner, case_id)
+    # As a policy record reads: a number with a fraction is decimal text.
+    assert out == {
+        "status": "ok",
+        "output": {
+            "loadNumber": "48213",
+            "rate": "1850.00",
+            "fuelSurcharge": "0.42",
+            "miles": 410,
+            "stops": [{"city": "Reno"}],
+        },
+    }
+    assert _record_results(runner, case_id) == [
+        {
+            "service": "record",
+            "found": True,
+            "key": LOADS + "48213.json",
+            "versionId": first,
+        }
+    ]
+    # The file can change between two steps; each read names the version it read.
+    second = _put(s3, LOADS + "48213.json", b'{"rate": "1900.00"}')
+    again = _read_load(runner, case_id, step_id="again")
+    assert again["output"] == {"rate": "1900.00"}
+    versions = [r["versionId"] for r in _record_results(runner, case_id)]
+    assert versions == [first, second] and first != second
+
+
+def test_a_missing_record_is_not_found_and_names_the_key_it_looked_for(records):
+    runner, _ = records
+    case_id = _case(runner, rule_set_bound=False)
+    out = _read_load(runner, case_id, {"id": "99999"})
+    assert out == {
+        "status": "not_found",
+        "output": {},
+        "reason": "the record was not found",
+    }
+    assert _record_results(runner, case_id) == [
+        {"service": "record", "found": False, "key": LOADS + "99999.json"}
+    ]
+
+
+@pytest.mark.parametrize("args", [{}, {"id": ""}, {"id": "  "}, {"id": None}])
+def test_a_record_lookup_without_an_id_is_information_not_found(records, args):
+    runner, _ = records
+    out = _read_load(runner, _case(runner, rule_set_bound=False), args)
+    assert out["status"] == "info_not_found"
+    assert out["missing"] == [{"item": "id", "required_by": "load"}]
+
+
+@pytest.mark.parametrize(
+    "record_id", ["../48213", "tms/48213", "48\\213", "..", "4\x07"]
+)
+def test_an_id_that_is_not_one_key_segment_refers_without_a_read(records, record_id):
+    runner, s3 = records
+    _put(s3, "workflow-records/tms/48213.json", b"{}")
+    runner.s3 = MagicMock(wraps=s3)
+    case_id = _case(runner, rule_set_bound=False)
+    out = _read_load(runner, case_id, {"id": record_id})
+    assert out["status"] == "refer"
+    assert out["reason"].startswith("the record id ")
+    runner.s3.get_object.assert_not_called()
+    assert _record_results(runner, case_id) == []
+
+
+@pytest.mark.parametrize(
+    "body, problem",
+    [
+        (b"[1, 2]", "is not a JSON object"),
+        (b'"48213"', "is not a JSON object"),
+        (b"rate: 1850", "is not JSON"),
+        (b'{"rate": NaN}', "is not JSON"),
+    ],
+)
+def test_a_record_that_is_not_a_json_object_refers(records, body, problem):
+    runner, s3 = records
+    _put(s3, LOADS + "48213.json", body)
+    case_id = _case(runner, rule_set_bound=False)
+    out = _read_load(runner, case_id)
+    assert out["status"] == "refer"
+    assert out["reason"] == f"the record of load {problem}"
+    last = runner.cases.events(case_id)[-1]
+    assert last["type"] == "error" and last["output"]["code"] == "StepRefused"
+    assert _record_results(runner, case_id) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # A file over the limit, refused before its body is read, though the record
+        # in it would fit.
+        b'{"rate": "1850.00"' + b" " * MAX_OUTPUT_BYTES + b"}",
+        # A small file whose numbers, written out, are over it.
+        b'{"n": [' + b",".join([b"1e300"] * 1000) + b"]}",
+    ],
+    ids=["file", "output"],
+)
+def test_a_record_too_large_for_a_step_result_refers(records, body):
+    runner, s3 = records
+    _put(s3, LOADS + "48213.json", body)
+    case_id = _case(runner, rule_set_bound=False)
+    out = _read_load(runner, case_id)
+    assert out["status"] == "refer"
+    assert out["reason"] == (
+        "the record of load is larger than a step result can hold "
+        f"({MAX_OUTPUT_BYTES} bytes)"
+    )
+    assert _record_results(runner, case_id) == []
+
+
+def test_a_throttled_record_read_is_raised_for_the_state_machine_to_retry(records):
+    runner, s3 = records
+    case_id = _case(runner, rule_set_bound=False)
+    with Stubber(s3) as stub:
+        stub.add_client_error(
+            "get_object", service_error_code="SlowDown", http_status_code=503
+        )
+        with pytest.raises(ClientError) as raised:
+            _read_load(runner, case_id)
+    # The handler re-raises it as TransientError, which the compiled Retry lists.
+    assert is_transient_error(raised.value)
+    assert _types(runner, case_id)[-1] == "step_started"
 
 
 # --- parameters ------------------------------------------------------------------------

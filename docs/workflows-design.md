@@ -302,6 +302,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
 | `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |
+| `lookup` (`record`) | `Task` and a routing `Choice` | Reads the JSON record `<prefix><id>.json` from the InputBucket, and records `lookup_result` with its key and version ID |
 | `accumulate` | `Task` and a routing `Choice` | Applies the deltas, and records `accumulator_applied` |
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
 | `fork` | `Parallel` | None. See the merge rule below |
@@ -320,6 +321,18 @@ ones) added, so a definition reads `$context.policy.policyNumber` and
 `{periodStart, accumulators: {<name>: {plan, used, remaining}}}`; the conventional
 export is `{'accumulators': $output.accumulators}`, which keeps the runtime's write
 after an accumulate step in the same place.
+
+A record lookup reads a JSON file from the InputBucket, so another system's data can
+reach a case as a file. Its `prefix`, a folder under `workflow-records/`, is fixed in
+the definition, so an approver can see which records the workflow reads. It takes
+`{id}` and reads `<prefix><id>.json`: with the prefix `workflow-records/tms/loads/` and
+the id `48213`, the file `workflow-records/tms/loads/48213.json`. The id must be one
+key segment, so case data cannot reach another folder, and a missing id ends in
+information not found. The output is the record, a JSON object of at most 240 KiB, in
+which a number with a fraction is decimal text, as in a policy record. A missing file
+is `not_found`. A file that is not a JSON object, or is too large, refers the case.
+`lookup_result` records the file's key and version ID, so the case names the exact
+file it read, and a later step reads the file as it is then.
 
 **Forks.** Each branch runs with its own copy of the context and ends by returning the
 keys it writes. After the `Parallel` state, the context is the context before the fork
@@ -1405,6 +1418,11 @@ clients of the Cognito route.
   `idp:workflow-source` = `true`; its `dynamodb:DeleteItem` grant on the definitions
   table also admits `TRIG#` items. The main stack sets the queue sender's
   `WORKFLOW_INTAKE_PREFIX` to `workflow-intake/` when workflows are enabled.
+* for record lookups, the step function reads `workflow-records/` with the
+  `s3:GetObject` grant on the InputBucket that `WorkflowStepsDocumentsPolicy` already
+  gives it. The main stack sets the queue sender's `WORKFLOW_RECORDS_PREFIX` to
+  `workflow-records/` when workflows are enabled, so the host does not process an
+  object under that root as a document and ignores its malware verdict.
 
 State machines and trigger event source mappings are created by the Workflow API at
 approval, not by CloudFormation, so deleting the stack does not delete them.

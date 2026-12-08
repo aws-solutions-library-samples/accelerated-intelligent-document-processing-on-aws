@@ -86,6 +86,11 @@ CODES: dict[str, str] = {
     "declare",
     "trigger.queue_not_sqs": "an sqs trigger names a binding that is not an SQS queue",
     "trigger.duplicate_queue": "two sqs triggers of one definition name the same queue",
+    # Lookups.
+    "lookup.prefix_outside_root": "a record lookup's prefix is absent or not under "
+    "the records root",
+    "lookup.prefix_invalid": "a record lookup's prefix is not a usable key prefix",
+    "lookup.unused_prefix": "a prefix on a lookup that is not a record lookup",
     # Rule sets.
     "term.name": "a term name that is not a lowercase word",
     "term.missing_value": "a document or owner-set term with no value",
