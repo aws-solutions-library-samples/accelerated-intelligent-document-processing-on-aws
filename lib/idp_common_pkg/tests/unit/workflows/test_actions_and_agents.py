@@ -586,6 +586,21 @@ def test_approval_refuses_an_https_target_and_another_model(world):
     assert _approve(world, data)["status"] == "approved"
 
 
+def test_a_compile_names_a_target_or_model_outside_the_stack(world):
+    api = world["api"]
+    data = rfi_definition()
+    data["bindings"]["letters"]["queueArn"] = "arn:aws:sqs:us-east-1:999988887777:q"
+    data["steps"][0]["model"] = "us.anthropic.claude-haiku-4-5"
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": data})
+    compiled = api.call(
+        AUTHOR, "compileRevision", {"workflowId": "rfi", "revision": 1}
+    )["compiled"]
+    assert [(e["code"], e.get("stepId")) for e in compiled["errors"]] == [
+        ("binding.outside_stack", None),
+        ("agent.model", data["steps"][0]["id"]),
+    ]
+
+
 def test_binding_helpers():
     definition = parse_definition(rfi_definition())
     assert approved_bindings(definition) == {

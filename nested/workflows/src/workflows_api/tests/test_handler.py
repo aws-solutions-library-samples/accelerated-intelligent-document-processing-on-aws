@@ -339,8 +339,9 @@ def test_the_iam_route_admits_a_registered_role_for_its_operations_only(
         _iam_event("putWorkflowDraft", {"input": {"definition": DEFINITION}})
     )
     assert ok["statusCode"] == 200 and json.loads(ok["body"])["source"] == "designer"
-    denied = handler.handler(_iam_event("approveRevision", {"input": {}}))
-    assert denied["statusCode"] == 403
+    for person_only in ("activateRevision", "approveRevision"):
+        denied = handler.handler(_iam_event(person_only, {"input": {}}))
+        assert denied["statusCode"] == 403
     bad = handler.handler({**_iam_event("listWorkflows", {}), "body": "{oops"})
     assert bad["statusCode"] == 400
 

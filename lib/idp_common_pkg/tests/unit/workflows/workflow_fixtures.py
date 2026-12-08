@@ -292,6 +292,8 @@ class GoldenEngine:
         self.requests.append(request)
         if self.fail_with is not None:
             raise self.fail_with
+        if request.get("action") == "validate":
+            return {"ok": True, "models": []}
         name = self.by_decisions[tuple(request.get("decisions") or ())]
         return copy.deepcopy(golden(name)["response"])
 

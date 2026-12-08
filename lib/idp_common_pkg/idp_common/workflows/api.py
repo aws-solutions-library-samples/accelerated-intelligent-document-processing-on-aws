@@ -346,15 +346,16 @@ class Api:
     #: A boto3 ``stepfunctions`` client: ``answerTask`` resumes the execution with
     #: ``SendTaskSuccess``.
     task_callbacks: Optional[Any] = None
-    #: The stack's ``WorkflowsAgentModelId``: approval refuses an agent step that names
+    #: The stack's ``WorkflowsAgentModelId``: a compile refuses an agent step that names
     #: another model, which the step function's role may not invoke. Empty to skip.
     agent_model_id: str = ""
-    #: A ``KieEngine``: a rule-set calibration run evaluates the rule set with it.
+    #: A ``KieEngine``: a compile has it compile DMN models, and a rule-set calibration
+    #: run evaluates the rule set with it.
     engine: Optional[Any] = None
     #: The workflow metrics (``CasesStarted``, ``TaskWaitSeconds``, …); disabled unless
     #: given.
     metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
-    #: A ``triggers.TriggerWiring``: approval maps a revision's sqs trigger queues to the
+    #: A ``triggers.TriggerWiring``: activation maps a revision's sqs trigger queues to the
     #: trigger function with it. None where the stack has no trigger function; a
     #: revision with an sqs trigger is then refused, and s3 triggers are only claimed.
     triggers: Optional[Any] = None
@@ -869,16 +870,17 @@ class Api:
 
     def _unmet_requirements(
         self, kind: str, item_id: str, revision: int, rev: Mapping[str, Any]
-    ) -> list[str]:
+    ) -> tuple[list[str], int]:
         """What a pairing of a workflow's ``requires`` with a rule set lacks, for every
-        pairing approving this revision would make live.
+        pairing activating this revision would make live, and how many pairings there
+        are.
 
         A rule set reaches a case through a policy, so no definition names the rule sets
         a workflow is used with. The pairings checked are the ones the workflow's
-        calibration cases record, through the rule set their fixture policy names:
-        approving a workflow revision checks its ``requires`` against the live revision
-        of each such rule set, and approving a rule set revision checks it against the
-        live revision of each workflow whose calibration cases name it."""
+        calibration cases record, through the rule set their fixture policy names: a
+        workflow revision is checked against the live revision of each such rule set,
+        and a rule set revision against the live revision of each workflow whose
+        calibration cases name it."""
         from .models import (
             Requirements,
             RuleSet,
@@ -891,7 +893,7 @@ class Api:
         if kind == "workflow":
             requires = WorkflowDefinition.model_validate(rev["definition"]).requires
             if not requires.terms and not requires.decisions:
-                return []
+                return [], 0
             for rule_set_id in sorted(calibration.rule_sets_named(item_id)):
                 try:
                     live = self.definitions.get_revision("ruleSet", rule_set_id)
@@ -944,15 +946,13 @@ class Api:
                 rule_set,
             ) in pairs
             for problem in unmet_requirements(rule_set, requires)
-        ]
+        ], len(pairs)
 
-    def approve_revision(
-        self, principal: Principal, args: Mapping[str, Any]
-    ) -> dict[str, Any]:
-        from .compiler import CompileError
-        from .models import WorkflowDefinition, unshipped_steps
-        from .runtime import StateMachineError
-
+    def _draft_revision(
+        self, args: Mapping[str, Any], done: str
+    ) -> tuple[str, str, int, dict[str, Any]]:
+        """(kind, id, revision, the revision) for a request that names a draft. ``done``
+        says what is done to it (``compiled``), for the refusal of another status."""
         kind = "ruleSet" if args.get("ruleSetId") else "workflow"
         item_id = _str(args, "ruleSetId" if kind == "ruleSet" else "workflowId")
         revision = _int(args, "revision", required=True) or 0
@@ -962,60 +962,179 @@ class Api:
             raise NotFound(str(error)) from error
         if rev["status"] != "draft":
             raise Conflict(
-                f"revision {revision} of {item_id} is {rev['status']}; only a draft is approved"
+                f"revision {revision} of {item_id} is {rev['status']}; only a draft is "
+                f"{done}"
             )
-        if rev["problems"]:
-            raise Conflict(
-                f"revision {revision} of {item_id} has problems: "
-                + "; ".join(rev["problems"][:5])
+        return kind, item_id, revision, rev
+
+    def compile_revision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Check that a draft can run and build what it runs on (D-23), and record the
+        result on the revision as ``compiled``. Nothing else changes: no trigger,
+        binding or live revision."""
+        from .cases import now_iso
+
+        kind, item_id, revision, rev = self._draft_revision(args, "compiled")
+        errors, warnings, arn = self._compile(kind, item_id, revision, rev)
+        compiled = {
+            "status": "error" if errors else "ok",
+            "errors": errors,
+            "warnings": warnings,
+            "at": now_iso(),
+            "by": principal.actor(),
+        }
+        try:
+            return self.definitions.record_compile(
+                kind,
+                item_id,
+                revision,
+                compiled,
+                expected_updated_at=rev["updatedAt"],
+                state_machine_arn=arn,
             )
-        # D-23: calibration runs are information for the approver, not a condition of
-        # approval, whatever the revision's source.
-        unmet = self._unmet_requirements(kind, item_id, revision, rev)
-        if unmet:
-            raise Conflict(
-                f"revision {revision} of {item_id} cannot be approved: "
-                + "; ".join(unmet[:10])
+        except DefinitionConflict as error:
+            raise Conflict(str(error)) from error
+
+    def _compile(
+        self, kind: str, item_id: str, revision: int, rev: Mapping[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Optional[str]]:
+        """(errors, warnings, state machine ARN) of compiling a draft: its validation
+        issues, its DMN models compiled by the decision engine, the template's
+        ``requires`` against the pairings calibration cases record (a warning when it
+        has none to check), and for a workflow the steps this release cannot run,
+        targets and agent models outside the stack, steps no path reaches (Step
+        Functions refuses a state no transition reaches) and, when there is no error,
+        its state machine."""
+        from pydantic import ValidationError
+
+        from ..decision_tables.kie import EngineRefusal
+        from .compiler import CompileError
+        from .definitions import issues_of, unreachable_steps
+        from .models import RuleSet, WorkflowDefinition, unshipped_steps
+        from .runtime import StateMachineError
+
+        if kind == "workflow" and self.state_machines is None:
+            raise UnknownOperation(
+                "compiling a workflow needs the workflow runtime, which this stack "
+                "does not have"
             )
-        arn = None
-        if kind == "workflow":
-            definition = WorkflowDefinition.model_validate(rev["definition"])
-            unshipped = unshipped_steps(definition)
-            if unshipped:
-                raise Conflict(
-                    "this release cannot run "
-                    + "; ".join(list(unshipped.values())[:5])
-                    + ". A revision that uses them cannot be approved yet"
-                )
-            outbound = _outbound_problems(
-                definition,
-                getattr(self.state_machines, "arn_prefix", "") or "",
-                self.agent_model_id,
+        document = rev["definition" if kind == "workflow" else "ruleSet"]
+        _, issues = issues_of(kind, document)
+        errors: list[dict[str, Any]] = [issue.to_dict() for issue in issues]
+        try:
+            parsed: Any = (
+                WorkflowDefinition if kind == "workflow" else RuleSet
+            ).model_validate(document)
+        except ValidationError:
+            return errors, [], None  # it does not parse, so nothing else can be checked
+        key = "models" if kind == "workflow" else "dmn"
+        models = getattr(parsed, key)
+        if models and self.engine is None:
+            raise UnknownOperation(
+                "compiling DMN models needs the decision engine, which this stack does "
+                "not have"
             )
-            if outbound:
-                raise Conflict(
-                    "this revision cannot be approved: " + "; ".join(outbound[:5])
-                )
-            if self.state_machines is None:
-                raise UnknownOperation(
-                    "approving a workflow needs the workflow runtime, which this stack "
-                    "does not have"
-                )
+        if models and not any(issue.code.startswith("dmn.") for issue in issues):
             try:
-                name, asl = self.state_machines.compile(definition, item_id, revision)
-                arn = self.state_machines.ensure(
-                    name,
-                    asl,
-                    {"idp:workflow": item_id, "idp:revision": str(revision)},
+                self.engine.validate(models)
+            except EngineRefusal as refusal:
+                said = [f"the decision engine refused the models: {refusal}"] + [
+                    " ".join(
+                        str(f.get(k) or "") for k in ("model", "code", "detail")
+                    ).strip()
+                    for f in refusal.findings
+                ]
+                errors.append(
+                    {
+                        "path": f"/{key}",
+                        "code": f"engine.{refusal.code}",
+                        "message": "; ".join(said),
+                    }
                 )
-            except CompileError as error:
-                raise Conflict(str(error)) from error
-            except StateMachineError as error:
+        unmet, paired = self._unmet_requirements(kind, item_id, revision, rev)
+        errors += [{"code": "requires.unmet", "message": message} for message in unmet]
+        if kind != "workflow":
+            return errors, [], None
+        warnings: list[dict[str, Any]] = []
+        if not paired and (parsed.requires.terms or parsed.requires.decisions):
+            warnings.append(
+                {
+                    "code": "requires.unchecked",
+                    "message": f"workflow {item_id} requires terms or decisions, and no "
+                    "calibration case pairs it with a live rule set, so they were not "
+                    "checked",
+                }
+            )
+        errors += [
+            {
+                "code": "step.unshipped",
+                "message": f"{reason}, which this release cannot run",
+                "stepId": step_id,
+            }
+            for step_id, reason in unshipped_steps(parsed).items()
+        ]
+        errors += _outbound_problems(
+            parsed, self.state_machines.arn_prefix, self.agent_model_id
+        )
+        errors += [
+            {
+                "code": "flow.unreachable",
+                "message": f"step {step_id!r} is never reached: no step leads to it",
+                "stepId": step_id,
+            }
+            for step_id in unreachable_steps(document)
+        ]
+        if errors:
+            return errors, warnings, None
+        try:
+            name, asl = self.state_machines.compile(parsed, item_id, revision)
+            arn = self.state_machines.ensure(
+                name, asl, {"idp:workflow": item_id, "idp:revision": str(revision)}
+            )
+        except CompileError as error:
+            return [{"code": "machine.compile", "message": str(error)}], warnings, None
+        except StateMachineError as error:
+            message = f"Step Functions refused the state machine: {error}"
+            return [{"code": "machine.refused", "message": message}], warnings, None
+        return [], warnings, arn
+
+    def activate_revision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Make a compiled draft the live revision (D-23): for a workflow, wire its
+        triggers and write its bindings; record what it was activated with. It needs a
+        compile of the revision without errors and nothing else: no calibration run,
+        whatever its source. Cases keep the revision they started on."""
+        from .models import WorkflowDefinition
+
+        kind, item_id, revision, rev = self._draft_revision(args, "activated")
+        compiled = rev["compiled"]
+        if compiled is None:
+            raise Conflict(
+                f"revision {revision} of {item_id} is not compiled; compile it with "
+                "compileRevision first"
+            )
+        if compiled["status"] != "ok":
+            raise Conflict(
+                f"revision {revision} of {item_id} did not compile: "
+                + "; ".join(error["message"] for error in compiled["errors"][:5])
+            )
+        if kind == "ruleSet":
+            # The live workflows it would serve may have changed since it compiled.
+            unmet, _ = self._unmet_requirements(kind, item_id, revision, rev)
+            if unmet:
                 raise Conflict(
-                    f"Step Functions refused the state machine: {error}"
-                ) from error
+                    f"revision {revision} of {item_id} cannot be activated: "
+                    + "; ".join(unmet[:10])
+                )
+        checks = {
+            "compiled": compiled,
+            "tests": self._tests_summary(kind, item_id, revision, rev),
+        }
         plan = None
         if kind == "workflow":
+            definition = WorkflowDefinition.model_validate(rev["definition"])
             plan = self._wire_triggers(item_id, revision, definition)
         try:
             approved = self.definitions.approve(
@@ -1024,7 +1143,7 @@ class Api:
                 revision,
                 approver=principal.actor(),
                 expected_updated_at=rev["updatedAt"],
-                state_machine_arn=arn,
+                checks=checks,
                 **(
                     {"approved_bindings": _approved_bindings(rev["definition"])}
                     if kind == "workflow"
@@ -1056,8 +1175,45 @@ class Api:
                 approved["triggerMappingsLeft"] = left
         return approved
 
+    def _tests_summary(
+        self, kind: str, item_id: str, revision: int, rev: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """The latest calibration run of the revision as it is (started after it last
+        changed) that finished and ran the whole set at its current version, or
+        ``not run``."""
+        store = self._calibration()
+        version = store.set_version(kind, item_id)
+        for run in store.list_runs(kind, item_id, revision=revision, limit=50):
+            if (
+                run["status"] != "running"
+                and not run["partial"]
+                and run["setVersion"] == version
+                and run["startedAt"] > str(rev["updatedAt"])
+            ):
+                return {
+                    "status": run["status"],
+                    "runId": run["runId"],
+                    "setVersion": version,
+                    "startedAt": run["startedAt"],
+                    "counts": {
+                        k: run["counts"][k]
+                        for k in ("total", "passed", "failed", "error")
+                    },
+                }
+        return {"status": "not run", "setVersion": version}
+
+    def approve_revision(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Deprecated, for one release: ``compileRevision`` when the draft has no
+        compile result, then ``activateRevision``."""
+        _, _, _, rev = self._draft_revision(args, "approved")
+        if rev["compiled"] is None:
+            self.compile_revision(principal, args)
+        return self.activate_revision(principal, args)
+
     def _wire_triggers(self, workflow_id: str, revision: int, definition: Any) -> Any:
-        """The trigger plan for approving ``revision``, with the event source mappings
+        """The trigger plan for activating ``revision``, with the event source mappings
         of its newly claimed queues created. Raises ``Conflict`` when another workflow
         claims a prefix or queue, or a queue cannot be wired; nothing is then left
         wired."""
@@ -2094,6 +2250,19 @@ def build_operations() -> dict[str, Operation]:
             "validateDraft", PEOPLE_WRITE, frozenset({"designer"}), Api.validate_draft
         ),
         Operation(
+            "compileRevision",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.compile_revision,
+        ),
+        Operation(
+            "activateRevision",
+            frozenset({ADMIN}),
+            handler=Api.activate_revision,
+            people_only=True,
+        ),
+        # Deprecated for one release: compileRevision when needed, then activateRevision.
+        Operation(
             "approveRevision",
             frozenset({ADMIN}),
             handler=Api.approve_revision,
@@ -2291,14 +2460,19 @@ def map_store_error(error: Exception) -> WorkflowApiError:
     raise error
 
 
-def _outbound_problems(definition: Any, arn_prefix: str, agent_model_id: str) -> list:
-    """Why approval refuses a revision's action targets or agent models: a queue
+def _outbound_problems(
+    definition: Any, arn_prefix: str, agent_model_id: str
+) -> list[dict[str, Any]]:
+    """Why a revision's action targets or agent models stop it compiling: a queue
     outside this stack's account or Region, or a model the step function's role may
     not invoke (``actions``, ``agent_steps``)."""
     from .actions import binding_problems
     from .models import AgentStep, _walk
 
-    problems = binding_problems(definition, arn_prefix=arn_prefix)
+    problems: list[dict[str, Any]] = [
+        {"code": "binding.outside_stack", "message": message}
+        for message in binding_problems(definition, arn_prefix=arn_prefix)
+    ]
     if agent_model_id:
         for step in _walk(definition.steps):
             if (
@@ -2307,9 +2481,13 @@ def _outbound_problems(definition: Any, arn_prefix: str, agent_model_id: str) ->
                 and step.model != agent_model_id
             ):
                 problems.append(
-                    f"agent step {step.id!r} names model {step.model!r}; this stack's "
-                    f"agent steps may use only {agent_model_id!r} "
-                    "(WorkflowsAgentModelId)"
+                    {
+                        "code": "agent.model",
+                        "message": f"agent step {step.id!r} names model "
+                        f"{step.model!r}; this stack's agent steps may use only "
+                        f"{agent_model_id!r} (WorkflowsAgentModelId)",
+                        "stepId": step.id,
+                    }
                 )
     return problems
 

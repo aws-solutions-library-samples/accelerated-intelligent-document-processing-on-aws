@@ -7,7 +7,7 @@ A **calibration set** belongs to a workflow or to a rule set. It is a list of na
 **cases**, each with the outcome it should reach (``expected``). A **run** checks one
 revision (a draft or an approved one) against every case of the set, and records per
 case what it actually reached and how that differs. A run is information for whoever
-approves the revision; approving needs none.
+activates the revision; activating needs none.
 
 ``WorkflowsTable`` holds:
 

@@ -87,7 +87,7 @@ if os.environ.get("DMN_ENGINE_FUNCTION"):
     # Rule-set calibration runs evaluate the rule set's models with the engine.
     _API.engine = KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"])
 
-# The workflow runtime: approveRevision creates state machines, startCase starts them.
+# The workflow runtime: compileRevision creates state machines, startCase starts them.
 if os.environ.get("WORKFLOW_STEPS_FUNCTION_ARN"):
     from idp_common.workflows.runtime import StateMachines
 
