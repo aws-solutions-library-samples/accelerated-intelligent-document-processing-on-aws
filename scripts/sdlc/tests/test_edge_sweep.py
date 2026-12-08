@@ -20,6 +20,8 @@ import os
 import re
 import shlex
 import subprocess
+import threading
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -632,8 +634,12 @@ class _Claude:
 
 
 def _run(repo: dict[str, Any], out: Path, *extra: str, environ=None) -> int:
+    """``main`` over the fixture repo, one review at a time unless ``extra`` says
+    otherwise: the stub hands out its answers in call order, which is the plan's
+    order only when the reviews do not overlap."""
+    pinned = () if "--concurrency" in extra else ("--concurrency", "1")
     return edge_sweep.main(
-        ["--checkout", str(repo["root"]), "--artifact-dir", str(out), *extra],
+        ["--checkout", str(repo["root"]), "--artifact-dir", str(out), *pinned, *extra],
         environ={} if environ is None else environ,
         now=NOW,
     )
@@ -1424,6 +1430,177 @@ def test_a_failed_review_fails_the_run_and_the_next_edge_still_runs(
     assert state["coveredThrough"] == repo["base"]
 
 
+def _change_all_three(repo: dict[str, Any]) -> str:
+    _write(
+        repo["root"],
+        {
+            "src/alpha/client.py": "call('/items')\ncall('/more')\n",
+            "src/beta/hook/handler.py": "def handle(event): return event\n",
+            "docs/gamma.md": "Gamma, with --feature-id alpha in its help\n",
+        },
+    )
+    return _commit(repo["root"], "touch every edge", CHANGE_DATE)
+
+
+class _Concurrent:
+    """A ``claude`` stand-in that records how many reviews were in flight at once,
+    in what order they started and finished, and runs ``hold(edge)`` inside each."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        cost: float = 0.3,
+        hold: Any = None,
+    ):
+        self.lock = threading.Lock()
+        self.active = 0
+        self.peak = 0
+        self.started: list[str] = []
+        self.finished: list[str] = []
+        real = review._run
+
+        def run(command, cwd=None, env=None, timeout=300):
+            if command[0] != FAKE_CLAUDE:
+                return real(command, cwd=cwd, env=env, timeout=timeout)
+            name = _PROMPT_EDGE.search(command[2]).group(1)
+            with self.lock:
+                self.active += 1
+                self.peak = max(self.peak, self.active)
+                self.started.append(name)
+            try:
+                if hold is not None:
+                    hold(name)
+            finally:
+                with self.lock:
+                    self.active -= 1
+                    self.finished.append(name)
+            payload = {"result": REVIEW_TEXT, "total_cost_usd": cost}
+            return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
+
+        monkeypatch.setattr(review, "_run", run)
+        monkeypatch.setattr(edge_sweep.shutil, "which", lambda name: FAKE_CLAUDE)
+
+
+def _statuses(out: Path) -> dict[str, tuple[str, str]]:
+    rows = json.loads((out / "summary.json").read_text())
+    return {row["edge"]: (row["status"], row["detail"]) for row in rows}
+
+
+def _planned(repo: dict[str, Any], tmp_path: Path) -> list[str]:
+    out = tmp_path / "plan"
+    assert _run(repo, out, "--plan-only") == 0
+    return json.loads((out / "plan.json").read_text())["order"]
+
+
+@pytest.mark.unit
+def test_reviews_run_at_once_up_to_the_concurrency(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All three must be in flight together to pass the barrier; one at a time, the
+    barrier times out instead of the test hanging."""
+    _change_all_three(repo)
+    barrier = threading.Barrier(3)
+    claude = _Concurrent(monkeypatch, hold=lambda _: barrier.wait(timeout=20))
+    out = tmp_path / "out"
+
+    assert _run(repo, out, "--concurrency", "3") == 0
+
+    assert claude.peak == 3
+    assert {status for status, _ in _statuses(out).values()} == {"reviewed"}
+
+
+@pytest.mark.unit
+def test_one_at_a_time_never_overlaps(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _change_all_three(repo)
+    claude = _Concurrent(monkeypatch, hold=lambda _: time.sleep(0.05))
+    out = tmp_path / "out"
+
+    assert _run(repo, out, "--concurrency", "1") == 0
+
+    assert claude.peak == 1
+    assert claude.started == claude.finished == _planned(repo, tmp_path)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("width", "reviewed"), [(1, 1), (2, 2)])
+def test_the_budget_stops_new_reviews_and_overshoots_by_the_ones_in_flight(
+    repo: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    width: int,
+    reviewed: int,
+) -> None:
+    """Each review alone spends the budget. The reviews already started when it is
+    spent still finish, so the overshoot is at most ``width - 1`` reviews."""
+    _change_all_three(repo)
+    claude = _Concurrent(monkeypatch, cost=1.0)
+    out = tmp_path / "out"
+
+    assert _run(repo, out, "--concurrency", str(width), "--max-usd", "1") == 0
+
+    rows = [_statuses(out)[name] for name in _planned(repo, tmp_path)]
+    assert [status for status, _ in rows] == ["reviewed"] * reviewed + ["not run"] * (
+        3 - reviewed
+    )
+    assert all("budget" in detail for _, detail in rows[reviewed:])
+    assert len(claude.started) == reviewed
+
+
+@pytest.mark.unit
+def test_a_refused_renewal_stops_new_reviews_while_others_run(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _change_all_three(repo)
+    claude = _Concurrent(monkeypatch)
+    asked: list[float] = []
+
+    def renew(needed: float) -> bool:
+        asked.append(needed)
+        if len(asked) > 1:
+            raise review.Failure("STS AssumeRole failed (403): ExpiredToken")
+        return False
+
+    monkeypatch.setattr(review, "renew_review_role", renew)
+    out = tmp_path / "out"
+
+    assert _run(repo, out, "--concurrency", "3") == 1
+
+    first, second, third = _planned(repo, tmp_path)
+    statuses = _statuses(out)
+    assert statuses[first][0] == "reviewed"
+    assert statuses[second][0] == "failed"
+    assert statuses[third][0] == "not run"
+    assert "could not be renewed" in statuses[third][1]
+    assert claude.started == [first]
+
+
+@pytest.mark.unit
+def test_the_report_keeps_the_plans_order_whatever_finishes_first(
+    repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan's first review is held until the other two have finished."""
+    _change_all_three(repo)
+    order = _planned(repo, tmp_path)
+
+    def hold(name: str) -> None:
+        if name != order[0]:
+            return
+        deadline = time.monotonic() + 20
+        while len(claude.finished) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    claude = _Concurrent(monkeypatch, hold=hold)
+    out = tmp_path / "out"
+
+    assert _run(repo, out, "--concurrency", "3") == 0
+
+    assert claude.finished[-1] == order[0]
+    rows = json.loads((out / "summary.json").read_text())
+    assert [row["edge"] for row in rows] == order
+
+
 @pytest.mark.unit
 def test_a_session_that_cannot_be_renewed_stops_the_reviews_that_remain(
     repo: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1640,6 +1817,8 @@ def test_the_nightly_cap_admits_every_edge_the_map_holds(
     )
     args = _job_args(ci_config)
     assert args.max_edges >= len(edges), (args.max_edges, len(edges))
+    assert args.concurrency == 3
+    assert "--concurrency 3" in " ".join(ci_config["edge_sweep"]["script"])
     assert args.max_edges <= args.full_max_edges and args.max_usd <= args.full_max_usd
 
 
