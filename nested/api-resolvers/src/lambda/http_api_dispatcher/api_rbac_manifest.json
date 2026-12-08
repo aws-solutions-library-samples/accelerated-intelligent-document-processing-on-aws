@@ -225,6 +225,10 @@
     "deleteUser": [
       "Admin"
     ],
+    "diffCalibrationSet": [
+      "Admin",
+      "Author"
+    ],
     "estimateReviewEffort": [
       "Admin",
       "Annotator",
@@ -517,6 +521,10 @@
       "Author"
     ],
     "listCalibrationRuns": [
+      "Admin",
+      "Author"
+    ],
+    "listCalibrationSetVersions": [
       "Admin",
       "Author"
     ],

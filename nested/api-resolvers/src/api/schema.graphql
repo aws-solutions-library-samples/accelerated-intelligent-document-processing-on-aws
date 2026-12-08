@@ -3933,6 +3933,10 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listCalibrationCases(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  listCalibrationSetVersions(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  diffCalibrationSet(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listServicePrincipals(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
 }

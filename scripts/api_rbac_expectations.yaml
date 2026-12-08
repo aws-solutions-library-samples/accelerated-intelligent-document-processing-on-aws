@@ -2555,6 +2555,22 @@ operations:
     args: { input: {} }
     note: >-
       deleteCalibrationCase removes one case of a calibration set, which changes the set's version; the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCalibrationSetVersions:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCalibrationSetVersions lists the kept versions of a calibration set, each with its cases' names, content hashes and expected outcomes; the same readers as listCalibrationRuns. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  diffCalibrationSet:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      diffCalibrationSet names the cases added, removed and changed between two kept versions of a calibration set, with the expected outcomes that changed; the same readers as listCalibrationRuns. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
   putServicePrincipal:
     groups: [Admin]
     kind: mutation

@@ -965,6 +965,17 @@
         }
       ]
     },
+    "diffCalibrationSet": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "estimateReviewEffort": {
       "args": [
         {
@@ -1853,6 +1864,17 @@
       ]
     },
     "listCalibrationRuns": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "listCalibrationSetVersions": {
       "args": [
         {
           "elem_non_null": false,

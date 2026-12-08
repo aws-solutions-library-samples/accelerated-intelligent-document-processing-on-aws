@@ -2348,6 +2348,7 @@ export type Query = {
   compareDocumentVersions?: Maybe<Scalars['AWSJSON']['output']>;
   compareTestRuns?: Maybe<TestRunComparison>;
   convertRoutingDmn: RoutingDmnConversion;
+  diffCalibrationSet?: Maybe<Scalars['AWSJSON']['output']>;
   estimateReviewEffort?: Maybe<ReviewEffortEstimate>;
   evaluateDecision?: Maybe<Scalars['AWSJSON']['output']>;
   getAccumulators?: Maybe<Scalars['AWSJSON']['output']>;
@@ -2413,6 +2414,7 @@ export type Query = {
   listBulkReviewJobs?: Maybe<BulkReviewJobPage>;
   listCalibrationCases?: Maybe<Scalars['AWSJSON']['output']>;
   listCalibrationRuns?: Maybe<Scalars['AWSJSON']['output']>;
+  listCalibrationSetVersions?: Maybe<Scalars['AWSJSON']['output']>;
   listCases?: Maybe<Scalars['AWSJSON']['output']>;
   /**
    * List all features published to the feature bucket (the catalog), whether
@@ -2498,6 +2500,11 @@ export type QueryConvertRoutingDmnArgs = {
   content: Scalars['String']['input'];
   direction: Scalars['String']['input'];
   dmnVersion?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryDiffCalibrationSetArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
 
@@ -2774,6 +2781,11 @@ export type QueryListCalibrationCasesArgs = {
 
 
 export type QueryListCalibrationRunsArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
+export type QueryListCalibrationSetVersionsArgs = {
   input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
