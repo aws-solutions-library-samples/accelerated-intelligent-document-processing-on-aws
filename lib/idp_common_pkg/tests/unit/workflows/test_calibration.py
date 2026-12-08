@@ -54,6 +54,7 @@ from .workflow_fixtures import (
     claim_definition,
     parameters_rule_set,
     policy,
+    record_rule_set_definition,
     recorded_metrics,
     rule_set,
 )
@@ -757,6 +758,44 @@ def test_a_record_lookup_answers_from_the_script_and_never_reads_s3(world):
     # A step the script gives no record finds none, and goes to its onNotFound.
     assert lookup("unscripted") == {"service": "record", "found": False, "key": key}
     assert by_name["unscripted"]["actual"]["verdict"] == "decline"
+
+
+def test_a_scripted_record_binds_the_rule_set_it_names_a_draft_too(world):
+    """A scripted record that names the rule set binds the case as a record read from the
+    InputBucket does, and, as for a fixture policy, the rule set may be a draft."""
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})  # revision 1, a draft
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": record_rule_set_definition()})
+    case = {
+        "name": "clinic",
+        "inputs": {**CLAIM_INPUTS, "clinic_id": "c-17"},
+        "records": {
+            "clinic": {
+                "name": "Northside Clinic",
+                "ruleSet": {"id": "hpm", "revision": 1},
+            }
+        },
+        "expected": {"verdict": "approve"},
+    }
+    api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    (result,) = done["cases"]
+    (read,) = [
+        e["output"]
+        for e in api.cases.events(result["caseId"])
+        if e["type"] == "lookup_result"
+    ]
+    assert read["scripted"] is True
+    assert read["ruleSet"] == {"id": "hpm", "revision": 1}
+    assert api.cases.get_case(result["caseId"])["ruleSet"] == {
+        "id": "hpm",
+        "revision": 1,
+    }
 
 
 def _wait_definition() -> dict[str, Any]:

@@ -267,8 +267,9 @@ recorded with an `error` event and returned with `status: "failed"`; no case is 
 not execute. A test case on an approved revision executes like any other case, including
 its accumulator writes.
 
-The case's rule set is bound when its policy lookup runs (policy → its rule set, the
-pinned revision or the rule set's live revision), and `getCase` shows it from then on.
+The case's rule set is bound when the lookup that binds it runs (a policy, or a record
+that names a rule set → its rule set, the pinned revision or the rule set's live
+revision), and `getCase` shows it from then on.
 The case pins its workflow revision and its rule set revision for its whole life.
 
 A case's `status` is `running` while its execution runs, `closed` once it has a verdict
@@ -308,12 +309,13 @@ first event, `case_started`, whatever started it (`startCase` or a trigger). Tha
 
 A policy `lookup` step records `lookup_result` (`{service, found, ruleSet,
 parameters}`). `parameters` holds each parameter that applied, as `{<name>: {value,
-source, field?, usedDefault?}}`: `field` is the policy record field a lookup read, and
+source, field?, usedDefault?}}`: `field` is the record field a lookup read, and
 `usedDefault` is `true` when the record had none (see
 [Parameters](workflows-design.md#parameters)). Computed parameters are not in it; the
 `decision_evaluated` event records what each decision read and worked out. A `record`
 lookup records `lookup_result` as `{service, found, key}`, with `versionId`, the version
-of the object it read, when it found one.
+of the object it read, when it found one. A record that names a rule set adds `ruleSet`
+and `parameters`, as a policy lookup does.
 
 An `action` step records `action_sent` (`{target, kind, messageId, idempotencyKey,
 captured, payloadSha256, payloadBytes}`, and `payload` when it is at most 64 KB; a test
@@ -590,7 +592,7 @@ Where a problem involves more than one place, the pointer names one of them:
 | `term.missing_cite` | A `document` term with no `cite`, or a `cite` whose `section` is empty |
 | `term.missing_note` | An `owner` term with no `note` |
 | `term.missing_lookup` | A `lookup` term with no `lookup` |
-| `term.lookup_service` | A `lookup` term whose `service` is not `policy` |
+| `term.lookup_service` | A `lookup` term whose `service` is not `policy` or `record` |
 | `term.lookup_field` | A `lookup` term whose `field` is not a dotted path |
 | `term.computed_value` | A `computed` term with a `value` |
 | `term.missing_expression` | A `computed` term with no `expression` |

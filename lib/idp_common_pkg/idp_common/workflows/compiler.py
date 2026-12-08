@@ -45,6 +45,7 @@ from typing import Any, Optional, Union
 from .models import (
     JSONATA,
     RESERVED_CONTEXT_KEYS,
+    RULE_SET_LOOKUPS,
     AccumulateStep,
     DecisionStep,
     ForkStep,
@@ -419,7 +420,9 @@ class _Compiler:
                 "lookup",
                 _jsonata(_guarded(f"({rewrite(step.args, scope.var)})")),
             )
-            if step.service == "policy":
+            if step.service in RULE_SET_LOOKUPS:
+                # Absent from the output of a record that names no rule set, so
+                # the context keeps the one it has.
                 ok_parts.append("{'ruleSet': " + f"{result}.ruleSet" + "}")
             statuses.append(
                 ("not_found", step.on_not_found or self._info_not_found(scope))

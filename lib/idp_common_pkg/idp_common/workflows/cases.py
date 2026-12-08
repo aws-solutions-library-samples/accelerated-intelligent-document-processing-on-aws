@@ -226,9 +226,10 @@ def fold(
                     raise CaseError(f"event {seq} exports reserved context key {key!r}")
                 context[key] = copy.deepcopy(value)
         elif kind == "lookup_result":
-            # A policy lookup binds the case to the policy's rule set; the state machine
-            # makes the same assignment, so replay and the execution agree.
-            if data.get("service") == "policy" and "ruleSet" in data:
+            # A lookup that binds the case's rule set (a policy, or a record that
+            # names one) records it; the state machine makes the same assignment, so
+            # replay and the execution agree.
+            if "ruleSet" in data:
                 context["ruleSet"] = copy.deepcopy(data["ruleSet"])
         elif kind == "task_answered":
             context["answers"][step] = copy.deepcopy(data.get("answers") or {})

@@ -262,6 +262,31 @@ def test_two_branches_writing_one_key_is_a_problem():
     assert any("both write 'totals'" in p for p in problems)
 
 
+def test_a_record_lookup_writes_the_rule_set_as_a_policy_lookup_does():
+    """A record that names a rule set binds it, so a record lookup assigns ruleSet from
+    its output, and inside a fork it counts as writing ruleSet: the join carries it,
+    and two branches that look records up both write it."""
+    definition = claim_definition()
+    record = {
+        "id": "clinic",
+        "type": "lookup",
+        "service": "record",
+        "prefix": "workflow-records/clinics/",
+        "args": "{% {'id': $input.clinic_id} %}",
+    }
+    definition["steps"].insert(0, dict(record))
+    definition["steps"][2]["branches"][0]["steps"].append({**record, "id": "clinic2"})
+    assert validate_definition(WorkflowDefinition.model_validate(definition)) == []
+    states = _compile(definition)["States"]
+    assign = states["clinic"]["Assign"]["context"]
+    assert "{'ruleSet': $states.result.output.ruleSet}" in assign
+    branch = states["gather"]["Branches"][0]["States"]
+    assert "'ruleSet'" in branch["gather.b0.end"]["Output"]
+    definition["steps"][2]["branches"][1]["steps"].append({**record, "id": "clinic3"})
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert any("both write 'ruleSet'" in p for p in problems), problems
+
+
 def test_a_branch_export_with_computed_keys_is_a_problem():
     definition = claim_definition()
     branch = definition["steps"][1]["branches"][0]["steps"][0]

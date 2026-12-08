@@ -158,7 +158,7 @@
           "type": "string"
         },
         "service": {
-          "description": "The record service: policy.",
+          "description": "The record service: policy or record.",
           "title": "Service",
           "type": "string"
         }

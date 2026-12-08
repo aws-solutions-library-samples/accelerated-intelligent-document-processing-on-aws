@@ -322,6 +322,9 @@ EXECUTABLE_STEP_TYPES = frozenset(
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
 EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator", "record"})
+#: Lookups whose record can bind the case's rule set (``ruleSet: {id, revision?}``):
+#: a policy, or a record that names one. A ``lookup`` term reads its field from it.
+RULE_SET_LOOKUPS = ("policy", "record")
 
 
 #: The content parts a task can show, as the consumer's task view names them.
@@ -583,8 +586,6 @@ TermSource = Literal["document", "owner", "lookup", "computed"]
 TERM_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 #: A ``lookup`` term's field: a dotted path through the record's objects.
 LOOKUP_FIELD = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
-#: The record services a ``lookup`` term can read.
-LOOKUP_SERVICES = ("policy",)
 
 
 def term_value_error(type_: str, value: Any) -> Optional[str]:
@@ -614,7 +615,7 @@ def term_value_error(type_: str, value: Any) -> Optional[str]:
 class TermLookup(_Strict):
     """Where a ``lookup`` term's value is read when a case runs."""
 
-    service: str = Field(description="The record service: policy.")
+    service: str = Field(description="The record service: policy or record.")
     field: str = Field(
         description="A dotted path into the record, such as declarations.deductible_annual."
     )
@@ -749,7 +750,7 @@ def _targets(step: Any) -> list[tuple[str, str]]:
 #: Context keys the runtime owns. No export may write them.
 RESERVED_CONTEXT_KEYS = frozenset({"caseId", "workflow", "ruleSet", "verdict"})
 #: Context keys the runtime writes as steps run (``decisions.<stepId>`` after a decision,
-#: ``accumulators`` after an accumulate, ``ruleSet`` after a policy lookup).
+#: ``accumulators`` after an accumulate, ``ruleSet`` after a lookup that binds one).
 RUNTIME_CONTEXT_KEYS = frozenset({"decisions", "accumulators", "ruleSet"})
 #: Step types whose export may read ``$output``: the ones that produce a result.
 STEPS_WITH_OUTPUT = frozenset(
@@ -897,7 +898,7 @@ def _sequence_writers(
                 writers.extend((key, step, ("export", "as")) for key in found)
         if isinstance(step, AccumulateStep):
             writers.append(("accumulators", step, ("deltas",)))
-        if isinstance(step, LookupStep) and step.service == "policy":
+        if isinstance(step, LookupStep) and step.service in RULE_SET_LOOKUPS:
             writers.append(("ruleSet", step, ("service",)))
     return writers, dynamic
 
@@ -1596,12 +1597,12 @@ def _check_term(name: str, term: Term, decisions: set[str], found: _Found) -> No
                 "field its value is read from",
             )
         else:
-            if term.lookup.service not in LOOKUP_SERVICES:
+            if term.lookup.service not in RULE_SET_LOOKUPS:
                 found.add(
                     pointer(*at, "lookup", "service"),
                     "term.lookup_service",
                     f"term {name!r} looks up service {term.lookup.service!r}; a term "
-                    "can look up only " + ", ".join(LOOKUP_SERVICES),
+                    "can look up only " + ", ".join(RULE_SET_LOOKUPS),
                 )
             if not LOOKUP_FIELD.match(term.lookup.field):
                 found.add(

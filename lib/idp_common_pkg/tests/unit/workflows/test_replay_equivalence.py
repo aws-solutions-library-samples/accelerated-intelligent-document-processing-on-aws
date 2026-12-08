@@ -41,6 +41,7 @@ from .workflow_fixtures import (
     make_table,
     parameters_rule_set,
     policy,
+    record_rule_set_definition,
     rule_set,
 )
 
@@ -362,3 +363,42 @@ def test_a_record_lookup_replays_and_a_missing_record_takes_its_on_not_found(wor
     )
     assert "clinic.route" in machine.visited and "decline" in machine.visited
     assert output["output"]["verdict"] == "decline"
+
+
+def test_a_record_that_names_the_rule_set_binds_it_and_replays(world):
+    """A record lookup whose record names the rule set binds the case to it, as a policy
+    lookup does, with no policy lookup at all: a decision then reads the rule set's model
+    with the record's terms. The fold equals the context at every step, ruleSet
+    included."""
+    api, sfn, runner, engine = world
+    s3 = boto3.client("s3")
+    s3.create_bucket(Bucket="idp-input")
+    s3.put_object(
+        Bucket="idp-input",
+        Key="workflow-records/clinics/c-17.json",
+        Body=json.dumps(
+            {
+                "name": "Northside Clinic",
+                "ruleSet": {"id": "hpm"},
+                "declarations": {"deductible_annual": "300.00"},
+            }
+        ).encode(),
+    )
+    runner.s3, runner.input_bucket = s3, "idp-input"
+    _setup(api, record_rule_set_definition())
+    started, output, _, checks = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "clinic_id": "c-17"}
+    )
+    assert checks == ["lookup:clinic", "decision:cover", "verdict:approve"]
+    assert output["output"]["verdict"] == "approve"
+    assert output["output"]["ruleSet"] == "hpm@1"
+    assert engine.requests[-1]["context"]["Parameters"] == {
+        "deductible_annual": Decimal("300.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("90"),
+    }
+    case = api.call(AUTHOR, "getCase", {"caseId": started["caseId"]})
+    assert case["ruleSet"] == {"id": "hpm", "revision": 1}
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    assert state["context"]["ruleSet"] == {"id": "hpm", "revision": 1}
+    assert state["context"]["clinic"]["terms"]["deductible_annual"] == "300.00"

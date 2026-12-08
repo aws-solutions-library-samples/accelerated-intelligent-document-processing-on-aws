@@ -97,7 +97,8 @@ CODES: dict[str, str] = {
     "term.missing_cite": "a document term with no cite, or a cite with no section",
     "term.missing_note": "an owner-set term with no note",
     "term.missing_lookup": "a lookup term with no lookup",
-    "term.lookup_service": "a lookup term that names a service other than policy",
+    "term.lookup_service": "a lookup term that names a service other than policy "
+    "or record",
     "term.lookup_field": "a lookup term whose field is not a dotted path",
     "term.computed_value": "a computed term that has a value",
     "term.missing_expression": "a computed term with no expression",
