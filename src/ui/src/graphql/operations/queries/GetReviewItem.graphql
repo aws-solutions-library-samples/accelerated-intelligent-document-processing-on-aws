@@ -2,6 +2,23 @@ query GetReviewItem($objectKey: String!) {
   getReviewItem(objectKey: $objectKey) {
     item {
       objectKey
+      subject
+      case {
+        caseId
+        workflowId
+        workflowRevision
+        stepId
+        seq
+        correlationId
+        title
+        reason
+        dueAt
+        timeoutAt
+        documents {
+          objectKey
+          label
+        }
+      }
       cycleId
       profile
       queue
