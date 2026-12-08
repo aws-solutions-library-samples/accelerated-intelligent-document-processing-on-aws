@@ -2239,6 +2239,47 @@ is auditable. To avoid the downscale (and the warning) on every request, set
 `target_width` / `target_height` so pages render inside the budget. See
 [#778](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/778).
 
+### A page more than 20 times as long as it is wide is padded
+
+A model can also reject an image for its shape. Amazon Nova refuses an image whose
+long side is more than **20 times** its short side, with `ValidationException: The
+aspect ratio of the provided image must be a maximum of 20:1`. Resizing keeps the
+aspect ratio, so downscaling cannot fix it: such a page, a long stitched scan or a
+continuous strip printout, failed on every attempt. In confidence assessment that
+meant the assessment of the section holding the page failed.
+
+The pipeline now **pads the short side of such a page with white**, before any
+other fit, and logs a `WARNING` naming the page (in extraction and assessment) and
+its ratio. A page beyond 20:1 is padded to 19:1, a margin that the rounding of a
+later downscale (which shortens the short side by up to a pixel) cannot use up, and
+a page that a downscale takes past 19:1, including one that started at or just
+under 20:1, is topped up to 19:1 in the same step. A page within 20:1 that needs no
+downscale is sent unchanged. Nothing is cropped or removed. The padding goes on the right of a tall page and the bottom of a wide one.
+A page longer than the 8,000 px per-side cap is downscaled to the cap first and
+padded at that size; that is the downscale it would have had anyway, because the
+long side is the side every downscale is measured on, so padding does not lower the
+resolution the model gets. Extraction records the change in the section's
+`metadata.image_downscale`, with a `reason` that names the padding.
+
+It applies to every model, because a page that far from an ordinary page's shape is
+never an ordinary page, and to every step that prepares page images through the
+shared image fit: classification, extraction (both modes), assessment, OCR with a
+Bedrock model, few-shot examples, and class and rule discovery prompts. The
+discovery agent and the embedding-based classifier prepare their images separately
+and are not covered.
+
+Two things to know:
+
+- ⚠️ **Coordinates on a padded page refer to the padded image.** With
+  `extraction.geometry.mode` set to `llm` or `llm_grounded`, the model returns
+  bounding boxes relative to the image it saw, so a box on a padded page is
+  offset along the padded side. The default `ocr_only` takes its boxes from OCR
+  and is not affected.
+- **The 20:1 figure comes from Amazon Nova's error message.** The Converse API
+  reference does not list it, and it has not been measured against a live
+  endpoint. It is the constant `BEDROCK_IMAGE_MAX_ASPECT_RATIO` in
+  `idp_common.image`.
+
 ### A request with more than 20 page images caps every image at 2,000 px
 
 The 8,000 px figure above is the **single-image** limit. A second, stricter limit
