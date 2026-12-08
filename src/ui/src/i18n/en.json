@@ -2431,6 +2431,10 @@
     "defaultMessage": "Sync to BDA",
     "description": "Header of the dialog that syncs a configuration profile's document classes to BDA blueprints."
   },
+  "configuration.builder.generateWritersOnly": {
+    "defaultMessage": "Generating a test set is available to Admins and Authors.",
+    "description": "Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author."
+  },
   "configuration.builder.routingTab": {
     "defaultMessage": "Routing Rules",
     "description": "Label of the configuration tab that holds the routing rules of a profile."
@@ -15079,6 +15083,10 @@
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
   },
+  "testStudio.createTestSetWizard.generateWritersOnly": {
+    "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
+    "description": "Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered."
+  },
   "testStudio.createTestSetWizard.noConfiguration": {
     "defaultMessage": "No configuration yet? <link>Discovery</link> infers classes and fields from example documents.",
     "description": "Hint under the configuration prerequisite of the create-test-set wizard, shown to a user who is not offered Quick Start. <link> wraps a link to the Discovery page."
@@ -15450,6 +15458,10 @@
   "testStudio.selectedRuns.showOnlySelected": {
     "defaultMessage": "Show only selected",
     "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
+  },
+  "testStudio.testSetDetail.generateWritersOnly": {
+    "defaultMessage": "Admins and Authors only",
+    "description": "Reason shown on the disabled Generate synthetic documents item of a test set's Add documents menu, for a user who is not an Admin or Author."
   },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",

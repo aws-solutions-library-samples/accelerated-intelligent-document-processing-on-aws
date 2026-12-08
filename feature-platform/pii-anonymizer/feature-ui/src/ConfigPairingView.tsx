@@ -10,8 +10,8 @@
  *       a copy of the base + a `preprocessing` block (mode, model, redaction,
  *       companion pointer) and this feature's preprocessing.preHook entry.
  *   - companion profile   (<base>__pii_target):
- *       a copy of the base with NO preprocessing block/hook — the redacted copy
- *       is processed under this profile.
+ *       a copy of the base with its `preprocessing` section switched off — the
+ *       redacted copy is processed under this profile.
  *
  * Both are written NON-ACTIVE via the host updateConfiguration mutation. The
  * admin then activates the initiating profile (optionally in one click here).
@@ -43,6 +43,8 @@ import {
   saveConfigVersion,
   type ConfigVersion,
 } from './hostGraphql';
+import { companionConfig } from './companionConfig';
+
 const HOOK_FEATURE_ID = 'pii-anonymizer';
 
 const MODE_OPTIONS = [
@@ -168,14 +170,11 @@ const ConfigPairingView: React.FC<{
       // Fetch the base config once; both derived versions start from it.
       const baseConfig = await getConfig(base.value);
 
-      // Companion: base minus any preprocessing block/hook (redacted copy is
-      // processed normally under this version).
-      const companion = { ...baseConfig };
-      delete (companion as Record<string, unknown>).preprocessing;
+      const companion = companionConfig(baseConfig);
       const companionWarnings = await saveConfigVersion(
         companionName,
         companion,
-        `PII companion of ${base.value} — processes the redacted copy (no preprocessing hook).`,
+        `PII companion of ${base.value} — processes the redacted copy (preprocessing off).`,
       );
 
       // Initiating: base + a GENERIC preprocessing hook (single, flat: arn/args

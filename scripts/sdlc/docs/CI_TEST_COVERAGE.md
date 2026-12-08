@@ -2020,7 +2020,7 @@ It runs `scripts/sdlc/edge_sweep.py`, which uses the cross-feature integration m
 `scripts/tests/test_feature_edges.py`, keeps the map current; the sweep reads it.
 The job is `allow_failure: true`, absent from `test_ci_gate_parity.py`'s
 `SHARED_GATES`, and files no issue and posts no comment: its output is the job's
-artifact, `edge-sweep/`.
+artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 
 - **Selection is deterministic.** The range runs from the head the last scheduled
   sweep recorded as covered, read from that job's `edge-sweep/state.json` with
@@ -2077,11 +2077,15 @@ artifact, `edge-sweep/`.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach.
+  each edge it did not reach. A renewal is signed with the job's own session, which
+  expires too, so that session bounds how long the run can review; the job runs
+  `--concurrency 3` reviews at once so more of a run fits inside it.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it
-  did not reach. A review that reports no cost stops the run. The nightly job sets
+  did not reach. A review that reports no cost stops the run. A bound stops new
+  reviews from starting; the ones already running finish and count, so with three
+  in flight the dollar cap can be passed by up to three reviews. The nightly job sets
   its edge and dollar caps on its command line, at the weekly full sweep's values,
   so a busy night reviews every edge it touched; `edge_sweep.py --help` shows the
   script's own, much smaller defaults, which apply only when it runs without them.
@@ -2089,7 +2093,28 @@ artifact, `edge-sweep/`.
 - **No summary line in a digest.** The only nightly digest is the first-time-user
   stories' (⁴), whose document has a validated schema of its own and whose Slack
   post lists flows; a foreign line there means changing that harness. The sweep
-  writes its own one-line `summary.txt` and prints it in the job log instead.
+  writes its own one-line `summary.txt`, prints it in the job log, and posts a
+  summary of its own.
+- **The Slack post** (`scripts/sdlc/edge_sweep_slack.py`) goes out from the
+  scheduled `develop` pipeline only, never from Run pipeline or a local run, and
+  only with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set; otherwise the log says why nothing
+  was posted. `status` is the night's high findings (`⚠️ 4 high findings`,
+  `✅ no high findings`), led by `⚠️ stopped after 5 of 8:` and the reason when the
+  run reviewed fewer edges than it planned. `summary` names the range, says in one
+  sentence what a review checks, then lists each high finding as its connection
+  (the edge's participants, by the map's names and the extensions' display names)
+  and the first sentence of the finding, saying whether it was found tonight, was
+  reviewed again tonight after an earlier finding, or is still open from an earlier
+  night's review. Medium and low findings are counted, and it closes with what the
+  night covered (connections touched, reviewed, still open, missed and why),
+  whether that was complete, how long it took, and its spend against the night's
+  cap. The severity comes from each finding's `**<kind> · <severity>**` tag, which
+  the skill fixes. The review texts are the ones the report keeps, and everything
+  a review or the map wrote is reduced to letters, digits and plain punctuation,
+  so nothing in the post can mention anyone, format text or carry a link but the
+  job's own `job_url`. It lists at most ten high findings and stays within 2,000
+  characters, the high list giving way first as "+N more in the report". A post
+  that fails is one line in the log and leaves the job's exit code alone.
 - **GitLab only.** The review role's credential is here, and a GitHub copy would be
   a second schedule spending on the same tree.
 - **Turning it on.** Set `IDP_EDGE_SWEEP=true` as a project variable at All scope, or
@@ -2097,6 +2122,10 @@ artifact, `edge-sweep/`.
   `GITLAB_REVIEW_TOKEN` are the ones `ai_mr_review` already uses. `make
   ai-edge-sweep-plan` shows locally, with no model and no credential, which edges a
   night would review.
+
+| Variable | Read by | What it holds |
+|---|---|---|
+| `EDGE_SWEEP_SLACK_WEBHOOK_URL` | `edge_sweep`, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `edge-sweep`, which only `edge_sweep` declares, and protect that environment where `develop` is a protected branch. The job also runs the model, so the script removes the variable from its own environment before any review starts and no review session inherits it. It is neither `SLACK_WEBHOOK_URL`, which reaches every job and whose workflow names the integration deploy, nor the stories' webhook, which is scoped to the digest |
 
 Notes:
 - **Every push runs fast_checks** (all eight jobs), so lint/typecheck/unit and

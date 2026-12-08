@@ -1451,8 +1451,19 @@ def claude_command(binary: str, prompt: str) -> list[str]:
 
 
 def run_claude(
-    prompt: str, cwd: Path, model: str, timeout: int
+    prompt: str,
+    cwd: Path,
+    model: str,
+    timeout: int,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[str, float | None]:
+    """One review by the ``claude`` CLI, and what it cost.
+
+    ``env`` is the environment the CLI runs in, :func:`child_env` when omitted. A
+    caller that starts reviews from several threads takes it on the thread that
+    renews the review role's session, so no review reads the credentials halfway
+    through a renewal.
+    """
     binary = shutil.which("claude")
     if binary is None:
         raise Skip(
@@ -1460,7 +1471,8 @@ def run_claude(
             "(npm i -g @anthropic-ai/claude-code@$CLAUDE_CODE_VERSION)."
         )
     command = claude_command(binary, prompt)
-    result = _run(command, cwd=cwd, env=child_env(model), timeout=timeout)
+    run_env = dict(env) if env is not None else child_env(model)
+    result = _run(command, cwd=cwd, env=run_env, timeout=timeout)
     if result.returncode != 0:
         # BOTH streams, and say when each is empty. Reporting stderr alone
         # produced `claude exited 1: ` — a failure message whose entire content

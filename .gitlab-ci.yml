@@ -1991,6 +1991,15 @@ ai_review_gate:
 # comment. GitLab-only, because the review role's credential is here; a GitHub
 # copy would add a second schedule spending on the same tree.
 #
+# THE SLACK POST (scripts/sdlc/edge_sweep_slack.py). On the scheduled develop
+# pipeline only, the job posts the night's high findings, its other findings
+# counted, its coverage and its spend through EDGE_SWEEP_SLACK_WEBHOOK_URL, a
+# Slack Workflow Builder webhook. That variable is set at the edge-sweep
+# environment scope, which only this job declares (`action: prepare` records no
+# deployment), and the script removes it from its own environment before any
+# review starts, so no model session holds it. A Run pipeline posts nothing,
+# and a post that fails is one line in the log and changes no exit code.
+#
 # INERT UNTIL ENABLED. Every rule that admits it also requires IDP_EDGE_SWEEP=true,
 # set as a project variable at All scope or on the nightly schedule. It runs on the
 # scheduled develop pipeline (not the weekly variant-probe, region, Terraform or
@@ -2014,12 +2023,18 @@ ai_review_gate:
 # values, so a busy night reviews every edge it touched rather than the script's
 # much smaller defaults; the script's per-review timeout and a deadline that fires
 # before this job's timeout bound the rest, and a day that touches no edge runs no
-# model.
+# model. Reviews run three at a time (--concurrency 3): a renewal of the review
+# role's session is signed with this job's own session, which expires too, so that
+# session bounds how long the run can review, and one at a time a full sweep ran
+# out of it. Three Claude Code sessions fit the job's pod.
 edge_sweep:
   stage: ux_nightly
   interruptible: false
   timeout: 3h
   allow_failure: true
+  environment:
+    name: edge-sweep
+    action: prepare
   tags:
     - arch:amd64
   needs: []
@@ -2067,6 +2082,7 @@ edge_sweep:
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
       --max-edges 25
       --max-usd 50
+      --concurrency 3
       --artifact-dir edge-sweep
   artifacts:
     when: always
