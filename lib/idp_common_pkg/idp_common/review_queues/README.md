@@ -99,8 +99,9 @@ An item's subject is a document, or a step of a workflow case. A case item's key
 result and history items sit in its partition. `ReviewItemRecord.subject` is read
 from the key. A case item carries `case` (`CaseSubject`): the case, the workflow and
 its revision, the step and the seq of its `task_created` event, a correlation id, a
-title, a reason, due and timeout times, and the documents it names, which may be
-none or several. The API returns them as `ReviewItem.subject` and `ReviewItem.case`.
+title, a reason, due and timeout times, the documents it names, which may be none
+or several, and `test`, set when a test case created it. The API returns them as
+`ReviewItem.subject` and `ReviewItem.case`.
 A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
 see one.
 

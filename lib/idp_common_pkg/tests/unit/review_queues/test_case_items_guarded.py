@@ -462,6 +462,7 @@ class TestTheItemView:
                 {"objectKey": "claims/1042/bill.pdf", "label": "Bill"},
                 {"objectKey": "claims/1042/notes.pdf", "label": None},
             ],
+            "test": False,
         }
 
     def test_a_document_item_shows_its_subject_and_no_case(self, env):

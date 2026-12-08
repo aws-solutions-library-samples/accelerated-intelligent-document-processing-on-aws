@@ -252,6 +252,8 @@ class CaseSubject(_Record):
     timeout_at: Optional[str] = None
     #: The documents the item names: none, one or several.
     documents: list[CaseDocument] = Field(default_factory=list, max_length=50)
+    #: Set when a test case created the item.
+    test: bool = False
 
     @field_validator("due_at", "timeout_at")
     @classmethod

@@ -113,6 +113,15 @@ class TestCreate:
         assert abs(stored.expires_after - (time.time() + 30 * 86_400)) < 300
         assert stored.history_expires_after == stored.expires_after
 
+    def test_an_item_a_test_case_creates_says_so(self, env):
+        assert _create(env).case.test is False
+
+        record = _create(env, case_id="c-test", test=True)
+
+        assert env.store.get_item(record.doc_key).case.test is True
+        view = env.admin.get_item_detail(ADMIN, record.doc_key).item.dump()
+        assert view["case"]["test"] is True
+
     def test_it_answers_a_given_version_which_must_exist(self, env):
         env.admin.update_queue(
             ADMIN, UpdateQueueArgs(id="adjusters", questionnaire=MORE_QUESTIONS)

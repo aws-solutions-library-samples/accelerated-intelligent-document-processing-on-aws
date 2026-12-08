@@ -189,6 +189,8 @@ class ReviewCaseView(_View):
     due_at: Optional[str] = None
     timeout_at: Optional[str] = None
     documents: list[ReviewCaseDocumentView] = Field(default_factory=list)
+    #: Set when a test case created the item.
+    test: bool = False
 
 
 class ReviewItemView(_View):
