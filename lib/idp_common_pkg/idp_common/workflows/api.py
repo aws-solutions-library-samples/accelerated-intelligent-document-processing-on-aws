@@ -73,6 +73,8 @@ from .tasks import (
     TaskNotFound,
     TaskStore,
     editable_drafts,
+    live_tasks,
+    task_id,
     task_view,
 )
 
@@ -542,18 +544,24 @@ class Api:
             "documents": state["context"]["documents"],
             "lastSeq": state["atSeq"],
         }
-        if case["status"] == "waiting" and self.tasks is not None:
+        if case["status"] == "waiting":
             out["pendingSteps"] = [
                 {
-                    "stepId": task["stepId"],
+                    "stepId": created["stepId"],
                     "kind": "human_task",
-                    "since": task["createdAt"],
-                    "expiresAt": task["expiresAt"],
-                    "dueAt": task["dueAt"],
-                    "taskId": task["taskId"],
+                    "since": created["at"],
+                    "expiresAt": created["output"].get("expiresAt"),
+                    "dueAt": created["output"].get("dueAt"),
+                    "taskId": task_id(
+                        case["caseId"], created["stepId"], created["seq"]
+                    ),
+                    # The review item the step waits on, in Review Studio.
+                    "reviewItem": {
+                        "key": created["output"].get("itemKey"),
+                        "queue": created["output"].get("queue"),
+                    },
                 }
-                for task in self.tasks.case_tasks(case["caseId"])
-                if task["status"] in LIVE_STATUSES
+                for created in live_tasks(state["events"])
             ]
         return out
 

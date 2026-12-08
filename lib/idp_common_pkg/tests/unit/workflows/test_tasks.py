@@ -515,6 +515,18 @@ def test_the_step_puts_a_review_item_in_its_queue_and_the_case_waits(world):
     # The review item is the task: no task is written to the case table.
     assert world.api.tasks.case_tasks(case_id) == []
     assert world.api.tasks.token(case_id, "ask", subject.seq) == "tok-1"
+    pending = world.api.call(ADMIN, "getCase", {"caseId": case_id})["pendingSteps"]
+    assert pending == [
+        {
+            "stepId": "ask",
+            "kind": "human_task",
+            "since": created["at"],
+            "expiresAt": subject.timeout_at,
+            "dueAt": subject.due_at,
+            "taskId": tid,
+            "reviewItem": {"key": item.doc_key, "queue": "adjusters"},
+        }
+    ]
 
 
 def test_a_test_case_s_item_says_so(world):
@@ -677,7 +689,8 @@ def test_a_submitted_item_resumes_the_step(world):
     )
     # Replay holds the answer where the execution's Assign puts it.
     assert fold(events)["answers"]["ask"] == sent["output"]["output"]["answers"]
-    assert world.runner.cases.get_case(case_id)["status"] == "running"
+    case = world.api.call(ADMIN, "getCase", {"caseId": case_id})
+    assert case["status"] == "running" and "pendingSteps" not in case
     # The result's object is written again when its first write's ending failed.
     assert world.desk.deliver(item) == "already-resolved"
     assert len(world.callbacks.sent) == 1
