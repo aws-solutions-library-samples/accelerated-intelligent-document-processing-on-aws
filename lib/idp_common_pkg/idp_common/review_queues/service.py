@@ -44,6 +44,7 @@ from .api_models import (
     ListQueuesArgs,
     MyReviewQueues,
     ReviewAnswersDraftView,
+    ReviewCaseView,
     ReviewCompletionPlanView,
     ReviewDraftView,
     ReviewerLoad,
@@ -368,6 +369,12 @@ def item_view(
     latest, _ = latest_and_earlier(record)
     return ReviewItemView(
         object_key=record.doc_key,
+        subject=record.subject,
+        case=(
+            ReviewCaseView(**record.case.model_dump())
+            if record.case is not None
+            else None
+        ),
         cycle_id=record.cycle_id,
         profile=record.profile,
         queue=record.queue,

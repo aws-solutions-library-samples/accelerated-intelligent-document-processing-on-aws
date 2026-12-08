@@ -438,3 +438,43 @@ class TestListings:
         ]
         assert (health.summary.depth, health.summary.claimed) == (2, 1)
         assert _used(env) == []
+
+
+class TestTheItemView:
+    def test_a_case_item_shows_its_subject_and_its_case(self, env):
+        _put_case(env)
+
+        view = env.service.get_item_detail(ANNOTATOR, KEY).item.dump()
+
+        assert (view["objectKey"], view["subject"]) == (KEY, "case")
+        assert view["case"] == {
+            "caseId": CASE_ID,
+            "workflowId": "claim-review",
+            "workflowRevision": 3,
+            "stepId": "adjust",
+            "seq": 7,
+            "correlationId": "tk-example",
+            "title": "Claim 1042: dental cleaning",
+            "reason": "Dental cleaning, $95: no rule covers it",
+            "dueAt": "2026-12-09T10:00:00.000Z",
+            "timeoutAt": "2026-12-15T10:00:00.000Z",
+            "documents": [
+                {"objectKey": "claims/1042/bill.pdf", "label": "Bill"},
+                {"objectKey": "claims/1042/notes.pdf", "label": None},
+            ],
+        }
+
+    def test_a_document_item_shows_its_subject_and_no_case(self, env):
+        document = case_item(key="intake/form.pdf", case=None, profile="default")
+        env.store.client.put_item(item_to_dynamo(document))
+
+        page = env.service.list_queue_items(
+            ADMIN, QueueRef(queue="adjusters"), claimable=False, limit=50, cursor=None
+        )
+
+        (view,) = [i.dump() for i in page.items]
+        assert (view["objectKey"], view["subject"], view["case"]) == (
+            "intake/form.pdf",
+            "document",
+            None,
+        )

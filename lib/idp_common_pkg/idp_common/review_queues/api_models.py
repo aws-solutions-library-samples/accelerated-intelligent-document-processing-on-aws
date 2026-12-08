@@ -167,8 +167,37 @@ class ReviewResultView(_View):
     review_queue_name: Optional[str] = None
 
 
-class ReviewItemView(_View):
+class ReviewCaseDocumentView(_View):
+    """A document a case item names."""
+
     object_key: str
+    label: Optional[str] = None
+
+
+class ReviewCaseView(_View):
+    """The workflow case a case item is about (``CaseSubject``)."""
+
+    case_id: str
+    workflow_id: str
+    workflow_revision: int
+    step_id: str
+    #: The seq of the step's ``task_created`` event.
+    seq: int
+    correlation_id: str
+    title: str
+    reason: Optional[str] = None
+    due_at: Optional[str] = None
+    timeout_at: Optional[str] = None
+    documents: list[ReviewCaseDocumentView] = Field(default_factory=list)
+
+
+class ReviewItemView(_View):
+    #: A document's key, or a case item's ``CASE#<caseId>#<stepId>``.
+    object_key: str
+    #: ``document``, or ``case`` for a case item.
+    subject: str = "document"
+    #: The workflow case a case item is about; ``None`` for a document's item.
+    case: Optional[ReviewCaseView] = None
     cycle_id: str
     profile: str
     queue: str
