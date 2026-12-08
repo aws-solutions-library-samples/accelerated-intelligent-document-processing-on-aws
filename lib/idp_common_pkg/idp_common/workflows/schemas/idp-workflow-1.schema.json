@@ -1034,7 +1034,8 @@
                   "attribute": "#/$defs/AttributeSource",
                   "key": "#/$defs/KeySource",
                   "key_segment": "#/$defs/KeySegmentSource",
-                  "object_uri": "#/$defs/ObjectUriSource"
+                  "object_uri": "#/$defs/ObjectUriSource",
+                  "upload_time": "#/$defs/UploadTimeSource"
                 },
                 "propertyName": "from"
               },
@@ -1050,6 +1051,9 @@
                 },
                 {
                   "$ref": "#/$defs/AttributeSource"
+                },
+                {
+                  "$ref": "#/$defs/UploadTimeSource"
                 }
               ]
             }
@@ -1362,6 +1366,31 @@
         }
       },
       "title": "TriggerBody",
+      "type": "object"
+    },
+    "UploadTimeSource": {
+      "additionalProperties": false,
+      "description": "When the object was uploaded, from its ``Last-Modified``, in UTC: a date-time\nsuch as ``2026-12-08T10:22:31Z``, or with ``format`` ``date`` the date alone.",
+      "properties": {
+        "format": {
+          "default": "date-time",
+          "enum": [
+            "date-time",
+            "date"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "from": {
+          "const": "upload_time",
+          "title": "From",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "title": "UploadTimeSource",
       "type": "object"
     },
     "VerdictStep": {

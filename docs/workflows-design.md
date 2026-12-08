@@ -1243,6 +1243,7 @@ because triggers run in a Python function and JSONata runs only in Step Function
 | `key` | the object's key |
 | `key_segment` | one `/`-separated segment of the key: `index` `0` is `workflow-intake`, `1` the next folder, `-1` the file name |
 | `attribute` | the document attribute `name`, from the object's `x-amz-meta-idp-attr-<name>` user metadata (`-` in the metadata name is `_` in `name`) or its attributes sidecar, read by the host's own intake reader (`idp_common.document_attributes.read_object_attributes`) |
+| `upload_time` | when the object was uploaded, from its `Last-Modified`, in UTC: a date-time such as `2026-12-08T10:22:31Z`, or the date alone (`2026-12-08`) with `format: date` |
 
 A source the object does not have (a missing attribute, a segment past the end of the
 key) leaves its input unset, and the input schema decides whether that is allowed. The

@@ -10,6 +10,7 @@ for and when; Step Functions is the shared stub. The end-to-end test runs the co
 state machine in ``asl_sim.Machine``, with the real step runner and document signal.
 """
 
+import datetime as dt
 import json
 from decimal import Decimal
 
@@ -469,6 +470,30 @@ def test_inputs_are_built_from_the_declared_sources():
     }
 
 
+def test_the_upload_time_is_in_utc_as_a_date_time_or_a_date():
+    trigger = S3Trigger.model_validate(
+        {
+            "id": "t",
+            "kind": "s3",
+            "prefix": "workflow-intake/claims/",
+            "inputs": {
+                "received_at": {"from": "upload_time"},
+                "received_date": {"from": "upload_time", "format": "date"},
+            },
+        }
+    )
+    key = "workflow-intake/claims/a.pdf"
+    evening = dt.datetime(
+        2026, 12, 8, 21, 30, 5, 250000, tzinfo=dt.timezone(dt.timedelta(hours=-5))
+    )
+    assert build_inputs(trigger, INPUT, key, {}, evening) == {
+        "received_at": "2026-12-09T02:30:05Z",
+        "received_date": "2026-12-09",
+    }
+    # No upload time leaves the inputs unset, as a missing attribute does.
+    assert build_inputs(trigger, INPUT, key, {}) == {}
+
+
 def test_a_body_at_the_limit_is_read_and_one_byte_more_is_not():
     trigger = S3Trigger.model_validate(yaml.safe_load(BODY_EXAMPLE)["triggers"][0])
     key = "workflow-intake/claim-files/r.json"
@@ -649,6 +674,35 @@ def test_a_json_files_members_are_the_inputs_and_the_triggers_own_win(world):
         # The trigger's mapping replaces the body's member of the same name.
         "channel": "claim-files",
     }
+
+
+def test_the_upload_time_comes_from_s3_and_replaces_the_senders(world):
+    document = body_definition()
+    document["triggers"][0]["inputs"]["received_at"] = {"from": "upload_time"}
+    document["input"]["schema"]["properties"].update(
+        {
+            "received_at": {"type": "string", "format": "date-time"},
+            "received_date": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
+        }
+    )
+    approve(world["api"], document)
+    key = "workflow-intake/claim-files/CLM-8/claim.json"
+    body = {
+        "claim_number": "CLM-8",
+        "claim_packet": "claim.pdf",
+        "received_at": "2020-01-01T00:00:00Z",
+        "received_date": "2026-08-18",
+    }
+    put_object(world, key, body=json.dumps(body).encode())
+    uploaded = world["s3"].head_object(Bucket=INPUT, Key=key)["LastModified"]
+    assert world["runner"].on_object(object_event(key)) == "started"
+    (summary,) = cases_of(world)
+    inputs = world["api"].cases.events(summary["caseId"])[0]["output"]["inputs"]
+    assert inputs["received_at"] == (
+        uploaded.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    # A date the sender states, and the trigger does not map, is the sender's.
+    assert inputs["received_date"] == "2026-08-18"
 
 
 NOT_AN_OBJECT = "its body is not a JSON object"

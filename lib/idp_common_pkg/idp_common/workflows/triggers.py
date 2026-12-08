@@ -13,7 +13,8 @@ A definition's ``triggers`` list names two kinds (``models.S3Trigger``,
   document: the case's own ``run_profile`` step submits it, so it is processed once. The
   case starts at arrival, before any processing, so it exists even if processing fails.
   The case's ``inputs`` are built declaratively from the object (``build_inputs``): its
-  ``s3://`` URI, its key, a segment of the key, or a document attribute it carries. A
+  ``s3://`` URI, its key, a segment of the key, a document attribute it carries, or
+  the time it was uploaded. A
   trigger with ``body`` starts a case for a ``.json`` object only, and takes the
   object's members as inputs too (``body_inputs``), with the documents they name as the
   ``s3://`` URIs of files beside it.
@@ -47,6 +48,7 @@ Nothing here logs an object key, an attribute value, a message body or an input.
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import logging
@@ -66,6 +68,7 @@ from .models import (
     S3Trigger,
     SqsBinding,
     SqsTrigger,
+    UploadTimeSource,
     WorkflowDefinition,
 )
 
@@ -161,12 +164,27 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _upload_time(value: dt.datetime, form: str) -> str:
+    """``value`` in UTC as a date-time to the second, or as its date."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt.timezone.utc)
+    utc = value.astimezone(dt.timezone.utc)
+    if form == "date":
+        return utc.date().isoformat()
+    return utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def build_inputs(
-    trigger: S3Trigger, bucket: str, key: str, attributes: Mapping[str, Any]
+    trigger: S3Trigger,
+    bucket: str,
+    key: str,
+    attributes: Mapping[str, Any],
+    uploaded_at: Optional[dt.datetime] = None,
 ) -> dict[str, Any]:
-    """The case's ``inputs`` for an object, from the trigger's declared sources. A
-    source the object does not have (a missing attribute, a segment past the key's
-    end) leaves its input unset, for the input schema to judge."""
+    """The case's ``inputs`` for an object, from the trigger's declared sources.
+    ``uploaded_at`` is the object's ``LastModified``. A source the object does not have
+    (a missing attribute, a segment past the key's end, no upload time) leaves its
+    input unset, for the input schema to judge."""
     segments = key.split("/")
     inputs: dict[str, Any] = {}
     for name, source in trigger.inputs.items():
@@ -182,6 +200,9 @@ def build_inputs(
         elif isinstance(source, AttributeSource):
             if source.name in attributes and attributes[source.name] not in (None, ""):
                 inputs[name] = _plain(attributes[source.name])
+        elif isinstance(source, UploadTimeSource):
+            if uploaded_at is not None:
+                inputs[name] = _upload_time(uploaded_at, source.format)
     return inputs
 
 
@@ -716,7 +737,9 @@ class TriggerRunner:
             or head.get("ETag")
             or ""
         )
-        inputs = build_inputs(trigger, bucket, key, attributes)
+        inputs = build_inputs(
+            trigger, bucket, key, attributes, head.get("LastModified")
+        )
         if raw is not None:
             body, why = body_inputs(trigger, bucket, key, raw)
             if body is None:

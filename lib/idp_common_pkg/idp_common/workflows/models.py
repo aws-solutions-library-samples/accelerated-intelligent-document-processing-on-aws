@@ -449,8 +449,18 @@ class AttributeSource(_Strict):
     name: str = Field(pattern=ATTRIBUTE_KEY_PATTERN)
 
 
+class UploadTimeSource(_Strict):
+    """When the object was uploaded, from its ``Last-Modified``, in UTC: a date-time
+    such as ``2026-12-08T10:22:31Z``, or with ``format`` ``date`` the date alone."""
+
+    source: Literal["upload_time"] = Field(alias="from")
+    format: Literal["date-time", "date"] = "date-time"
+
+
 InputSource = Annotated[
-    Union[ObjectUriSource, KeySource, KeySegmentSource, AttributeSource],
+    Union[
+        ObjectUriSource, KeySource, KeySegmentSource, AttributeSource, UploadTimeSource
+    ],
     Field(discriminator="source"),
 ]
 
