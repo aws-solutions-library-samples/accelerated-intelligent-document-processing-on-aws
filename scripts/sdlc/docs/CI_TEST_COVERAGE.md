@@ -2049,11 +2049,15 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach.
+  each edge it did not reach. A renewal is signed with the job's own session, which
+  expires too, so that session bounds how long the run can review; the job runs
+  `--concurrency 3` reviews at once so a full sweep finishes inside it.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it
-  did not reach. A review that reports no cost stops the run. The nightly job sets
+  did not reach. A review that reports no cost stops the run. A bound stops new
+  reviews from starting; the ones already running finish and count, so with three
+  in flight the dollar cap can be passed by up to three reviews. The nightly job sets
   its edge and dollar caps on its command line, at the weekly full sweep's values,
   so a busy night reviews every edge it touched; `edge_sweep.py --help` shows the
   script's own, much smaller defaults, which apply only when it runs without them.

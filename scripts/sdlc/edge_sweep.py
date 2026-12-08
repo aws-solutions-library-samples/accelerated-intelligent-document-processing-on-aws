@@ -119,6 +119,7 @@ Environment
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import difflib
 import json
@@ -1138,73 +1139,116 @@ def review_edges(
     model: str,
     bounds: Bounds,
     max_diff_bytes: int,
+    concurrency: int = 1,
     clock: Callable[[], float] = time.monotonic,
 ) -> list[Outcome]:
-    """Review each planned edge in order until a bound stops the run."""
-    outcomes: list[Outcome] = []
+    """Review the planned edges, up to ``concurrency`` at a time, until a bound stops
+    the run.
+
+    Only the ``claude`` processes run on the pool. This thread checks the bounds,
+    renews the review role's session, takes the environment the next review runs in
+    and writes its inputs before that review starts, and settles each result as it
+    finishes, so the run's state has one writer and no review reads the credentials
+    halfway through a renewal. A run stops starting reviews once a bound fires; the
+    reviews already in flight finish and count, so with ``concurrency`` in flight the
+    dollar budget can be passed by up to that many reviews rather than one. The
+    outcomes are in the plan's order, whatever order the reviews finished in.
+    """
+    width = max(1, concurrency)
+    order = {name: index for index, name in enumerate(plan.order)}
+    results: dict[str, Outcome] = {}
+    pending = list(plan.order)
+    running: dict[concurrent.futures.Future[tuple[str, float | None]], str] = {}
     started = clock()
     spent: float | None = 0.0
     stopped = ""
-    for name in plan.order:
-        reason = stopped or stop_reason(spent, clock() - started, bounds)
-        if reason:
-            outcomes.append(Outcome(name, "not run", reason))
-            continue
-        try:
-            review.renew_review_role(bounds.review_seconds)
-        except review.Failure as error:
-            stopped = f"the review role's session could not be renewed: {error}"
-            print(f"STOPPED: {stopped}")
-            outcomes.append(Outcome(name, "failed", stopped))
-            continue
-        print(f"\n=== {name}", flush=True)
-        relative = f"{INPUTS_DIR}/{name}"
-        touch = plan.touches.get(name)
-        try:
-            truncated = write_inputs(
-                worktree / relative,
-                name,
-                edges[name],
-                edge_map,
-                touch,
-                base=base,
-                head=head,
-                how=how,
-                scope=plan.scope,
-                max_diff_bytes=max_diff_bytes,
+    with concurrent.futures.ThreadPoolExecutor(max_workers=width) as pool:
+        while True:
+            while pending and len(running) < width and not stopped:
+                if stop_reason(spent, clock() - started, bounds):
+                    break
+                name = pending.pop(0)
+                try:
+                    review.renew_review_role(bounds.review_seconds)
+                except review.Failure as error:
+                    stopped = f"the review role's session could not be renewed: {error}"
+                    print(f"STOPPED: {stopped}")
+                    results[name] = Outcome(name, "failed", stopped)
+                    break
+                print(f"\n=== {name}", flush=True)
+                relative = f"{INPUTS_DIR}/{name}"
+                touch = plan.touches.get(name)
+                try:
+                    truncated = write_inputs(
+                        worktree / relative,
+                        name,
+                        edges[name],
+                        edge_map,
+                        touch,
+                        base=base,
+                        head=head,
+                        how=how,
+                        scope=plan.scope,
+                        max_diff_bytes=max_diff_bytes,
+                    )
+                except (review.Failure, OSError) as error:
+                    print(f"FAILED: {name}: {error}")
+                    results[name] = Outcome(name, "failed", str(error))
+                    continue
+                future = pool.submit(
+                    review.run_claude,
+                    build_prompt(name, relative, touch is not None, truncated),
+                    worktree,
+                    model,
+                    bounds.review_seconds,
+                    review.child_env(model),
+                )
+                running[future] = name
+            if not running:
+                break
+            done, _ = concurrent.futures.wait(
+                running, return_when=concurrent.futures.FIRST_COMPLETED
             )
-            text, cost = review.run_claude(
-                build_prompt(name, relative, touch is not None, truncated),
-                worktree,
-                model,
-                bounds.review_seconds,
-            )
-        except review.Skip as skip:
-            stopped = str(skip)
-            print(f"SKIPPED: {skip}")
-            outcomes.append(Outcome(name, "not run", stopped))
-            continue
-        except subprocess.TimeoutExpired as error:
-            print(f"FAILED: {error}")
-            outcomes.append(Outcome(name, "failed", f"timed out: {error}"))
-            stopped = (
-                f"{name} ran past the {bounds.review_seconds:g}s review timeout, so "
-                "its cost is unknown and the budget could no longer be kept"
-            )
-            continue
-        except (review.Failure, OSError) as error:
-            print(f"FAILED: {error}")
-            outcomes.append(Outcome(name, "failed", str(error)))
-            continue
-        kept, refusals = kept_text(text)
-        status = "withheld" if refusals else "reviewed"
-        spent = None if cost is None or spent is None else spent + cost
-        detail = (
-            f"withheld: the text contained {', '.join(refusals)}" if refusals else ""
+            for future in sorted(done, key=lambda f: order[running[f]]):
+                name = running.pop(future)
+                outcome, spent, stop = _settle(name, future, spent, bounds)
+                results[name] = outcome
+                stopped = stopped or stop
+    reason = stopped or stop_reason(spent, clock() - started, bounds) or ""
+    for name in pending:
+        results[name] = Outcome(name, "not run", reason)
+    return [results[name] for name in plan.order if name in results]
+
+
+def _settle(
+    name: str,
+    future: concurrent.futures.Future[tuple[str, float | None]],
+    spent: float | None,
+    bounds: Bounds,
+) -> tuple[Outcome, float | None, str]:
+    """One finished review's outcome, the run's spend after it, and why the run
+    should start no more reviews, or ``""``."""
+    try:
+        text, cost = future.result()
+    except review.Skip as skip:
+        print(f"SKIPPED: {name}: {skip}")
+        return Outcome(name, "not run", str(skip)), spent, str(skip)
+    except subprocess.TimeoutExpired as error:
+        print(f"FAILED: {name}: {error}")
+        stop = (
+            f"{name} ran past the {bounds.review_seconds:g}s review timeout, so "
+            "its cost is unknown and the budget could no longer be kept"
         )
-        outcomes.append(Outcome(name, status, detail, cost, kept))
-        print(f"{status}{f' ${cost:.2f}' if cost is not None else ''}")
-    return outcomes
+        return Outcome(name, "failed", f"timed out: {error}"), spent, stop
+    except (review.Failure, OSError) as error:
+        print(f"FAILED: {name}: {error}")
+        return Outcome(name, "failed", str(error)), spent, ""
+    kept, refusals = kept_text(text)
+    status = "withheld" if refusals else "reviewed"
+    spent = None if cost is None or spent is None else spent + cost
+    detail = f"withheld: the text contained {', '.join(refusals)}" if refusals else ""
+    print(f"{name}: {status}{f' ${cost:.2f}' if cost is not None else ''}")
+    return Outcome(name, status, detail, cost, kept), spent, ""
 
 
 # ---------------------------------------------------------------------------
@@ -1500,6 +1544,16 @@ def plan_document(base: str, head: str, how: str, plan: Plan) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from error
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is below 1")
+    return number
+
+
 def _weekday_arg(value: str) -> str:
     try:
         return weekday(value)
@@ -1551,6 +1605,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=float,
         default=150.0,
         help="no review starts that could end after this (default: 150)",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=_positive_int,
+        default=3,
+        help="reviews run at once (default: 3)",
     )
     parser.add_argument("--max-diff-bytes", type=int, default=200_000)
     parser.add_argument(
@@ -1774,6 +1834,7 @@ def main(
             model=args.model,
             bounds=bounds,
             max_diff_bytes=args.max_diff_bytes,
+            concurrency=args.concurrency,
             clock=clock,
         )
     finally:
