@@ -5,12 +5,15 @@
  * Calls the HOST's API directly from the feature UI through the host's
  * REST-backed, GraphQL-shaped client (`window.IdpFeatureHost.generateClient`).
  *
- * AppSync was removed from the accelerator — the host UI now POSTs operations
- * to a REST dispatcher (`/op/<field>`). The host exposes its shim client as a
- * window global (see src/ui/src/components/feature-page/feature-host-globals.ts)
- * so features use the SAME transport, carrying the user's Cognito token and
- * group memberships. (Calling `aws-amplify/api`'s generateClient().graphql()
- * here instead throws "No GraphQL endpoint configured in Amplify.configure()".)
+ * The host UI sends each operation as a `POST /op/<field>` to the host's API
+ * Gateway REST API, where a dispatcher Lambda routes it by field name. The
+ * client keeps the `graphql({ query, variables })` call shape, and the host
+ * exposes it as a window global (see
+ * src/ui/src/components/feature-page/feature-host-globals.ts) so features use
+ * the same transport, carrying the user's Cognito token and group memberships.
+ * (Calling `aws-amplify/api`'s generateClient().graphql() here instead throws
+ * "No GraphQL endpoint configured in Amplify.configure()", because the host
+ * configures no GraphQL endpoint in Amplify.)
  *
  * We use this for the Rules Discovery flow, which is built entirely on host
  * mutations/queries (uploadDiscoveryDocument, listDiscoveryJobs,
@@ -21,7 +24,7 @@
  * to the Admin/Author Cognito groups (enforced server-side by the host), so the
  * Rules Discovery tab is shown to those groups only (discoveryAccess.ts). If a
  * call is refused anyway, the RulesDiscoveryView surfaces that as a friendly
- * "needs Admin or Author" message rather than a raw GraphQL error.
+ * "needs Admin or Author" message rather than the host API's raw error text.
  */
 
 // Minimal structural type for the bits of the host client we use.
@@ -140,10 +143,12 @@ type GraphQLResult<T> = { data?: T; errors?: Array<{ message: string }> };
 /**
  * Turn anything thrown by `client.graphql(...)` into a readable message.
  *
- * Amplify does NOT reject with an `Error` — it rejects with a plain object
- * `{ data, errors: [{ message }] }`. A naive `String(e)` on that yields the
- * useless `[object Object]`. Call this in every catch so the UI shows the
- * real GraphQL error text instead.
+ * The host's REST client does NOT reject with an `Error` on a network failure
+ * or a non-2xx response — it rejects with a plain object
+ * `{ errors: [{ message, errorType }] }`. A naive `String(e)` on that yields
+ * the useless `[object Object]`. Call this in every catch so the UI shows the
+ * host API's error text instead. (`unwrap` and `getClient` throw real
+ * `Error`s, which pass through unchanged.)
  */
 export function graphqlErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
