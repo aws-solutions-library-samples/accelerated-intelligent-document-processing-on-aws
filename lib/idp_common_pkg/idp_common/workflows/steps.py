@@ -1377,9 +1377,12 @@ class StepRunner:
         self, case, step_id, step, args, *, kind: str
     ) -> Optional[dict[str, Any]]:
         """A calibration case's scripted document result for a ``run_profile`` or
-        ``wait_document`` step, resolved at once: ``{class, facts, key?}`` in the case's
-        ``documents`` under the step id. None when the script names a document to
-        process instead (``run_profile`` only), or nothing for the step."""
+        ``wait_document`` step, resolved at once: ``{class, facts, sections?, key?}`` in
+        the case's ``documents`` under the step id, where ``sections`` lists ``{class,
+        pages, facts}`` as a processed document's do. None when the script names a
+        document to process instead (``run_profile`` only), or nothing for the step."""
+        from .documents import result_sections
+
         entry = ((self._script or {}).get("documents") or {}).get(step_id)
         if not isinstance(entry, Mapping) or "facts" not in entry:
             return None
@@ -1395,6 +1398,7 @@ class StepRunner:
             )
         key = str(entry.get("key") or f"calibration/{step_id}")
         facts = storable(dict(entry["facts"]))
+        sections = storable(result_sections(entry.get("sections") or []))
         if kind == "wait_document":
             self.cases.append_event(
                 case["caseId"],
@@ -1416,7 +1420,7 @@ class StepRunner:
                 "status": "COMPLETED",
                 "class": document_class,
                 "facts": facts,
-                "sections": [],
+                "sections": sections,
                 "key": key,
                 "label": str(step.get("title") or ""),
                 "method": "calibration",
@@ -1427,6 +1431,7 @@ class StepRunner:
             "status": "COMPLETED",
             "class": document_class,
             "facts": wire(facts),
+            "sections": wire(sections),
             "documentKey": key,
         }
         self._resolve_token(token, {"status": "ok", "output": output})

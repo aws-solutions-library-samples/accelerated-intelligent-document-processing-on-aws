@@ -306,7 +306,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
 | `fork` | `Parallel` | None. See the merge rule below |
 | `verdict` | `Task`, then `Succeed` | Records `verdict` and closes the case with its verdict summary |
-| `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token once the host has processed the document. See below |
+| `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token with the document's facts and its sections once the host has processed the document. See below |
 | `human_task` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Creates the case's task and returns; the execution waits until `answerTask` resumes it. See [Human tasks](#human-tasks) |
 | `wait_document` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Registers a waiter for the case's identifier, records `wait_started` and returns; the document signal function resolves the token when a document carrying that identifier has been processed. See [Waiting for a correlated document](#waiting-for-a-correlated-document) |
 | `action` | `Task` and a routing `Choice` | Checks the target against the revision's approved bindings, validates the payload, sends the message to the bound SQS queue and records `action_sent`. See [Action steps](#action-steps) |
@@ -541,6 +541,9 @@ Once no step of the case waits any more, the case returns to `running`.
 {"status": "COMPLETED", "class": "Invoice",
  "facts": {"invoice_number": "INV-7", "total_amount": "486.10",
            "line_items": [{"amount": "400.00", "description": "Exam"}]},
+ "sections": [{"class": "Invoice", "pages": [1, 2],
+               "facts": {"invoice_number": "INV-7", "total_amount": "486.10",
+                         "line_items": [{"amount": "400.00", "description": "Exam"}]}}],
  "documentKey": "workflows/c-01JF…/read/invoice.pdf"}
 ```
 
@@ -549,10 +552,16 @@ Once no step of the case waits any more, the case returns to `running`.
   section's value. The results are read from each section's `extraction_result_uri`
   (`OutputJSONUri` on the tracking row) with every JSON number parsed as a `Decimal`,
   and every number is returned as decimal text, so an amount is never a binary float.
+* `sections` lists the document's sections in page order as `{class, pages, facts}`,
+  where `facts` holds that section's own values. A packet with two invoices has two
+  `Invoice` sections, so the step returns both invoices' values; the top-level `facts`
+  keeps the first one's. A section whose result lies outside the document's output
+  prefix has no facts.
 * `class` is the first section's class.
-* The `document_result` event also records, per section, its id, class, pages, the
-  fields it contributed, and the confidence and the pages the host recorded for each
-  field in its `explainability_info`. Those are in the case store, not in `$output`.
+* The `document_result` event also records, per section, its id, class, pages, facts,
+  the fields it contributed, and the confidence and the pages the host recorded for
+  each field in its `explainability_info`. The id, fields, confidence and pages per
+  field are in the case store, not in `$output`.
 
 When the step has an `output` schema, the facts are validated against it (JSON Schema
 2020-12) before the token is resolved. Facts that do not match refer the case, with a
@@ -562,7 +571,8 @@ decimal text, so an amount field is `"type": "string"` in that schema, and that
 extraction returns `null` for a field the document does not have, so a field that may be
 absent needs `"type": ["string", "null"]` (or the matching pair) rather than `"string"`
 alone: otherwise every document missing it refers. Facts whose result would be larger
-than a step result can hold (about 240 KB) also refer.
+than a step result can hold (about 240 KB, `sections` included) also refer, and the
+`document_result` event then records no values.
 
 **Limitations.**
 
@@ -654,7 +664,7 @@ document is of that class. Then:
 | Waiters that count | Outcome |
 |---|---|
 | None | Nothing is recorded anywhere; the function logs that no step waits, without any value |
-| Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
+| Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, sections, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
 | Two or more | The document is attached to no case. Nothing is recorded on any case, the `WorkflowCorrelationAmbiguous` metric (namespace `IDP/Workflows`, dimension `StackName`) is incremented, and the log records how many matched, without the value |
 
 Two steps of the same case waiting on the same value count as two, so they are
@@ -1026,10 +1036,11 @@ expire (see below).
 
 **A case of a workflow set** carries `inputs` (the workflow input), `documents` (by step
 id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
-in place of the document the definition names, or `{class, facts, key?}`, a result to
-answer with), `answers` (by human task step id: `{answers, drafts?}`, or the answers
-themselves), `agentOutputs` (by agent step id), `policy` (a fixture policy record, checked
-as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
+in place of the document the definition names, or `{class, facts, sections?, key?}`,
+a result to answer with, where `sections` lists `{class, pages, facts}`), `answers`
+(by human task step id: `{answers, drafts?}`, or the answers themselves),
+`agentOutputs` (by agent step id), `policy` (a fixture policy record, checked as
+`putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
 case of a rule set set** carries `facts` (the model's input data by name, amounts as
 decimal text), optionally `model` (needed when the rule set has more than one),
 `outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
@@ -1065,7 +1076,7 @@ How each step behaves in a calibration case:
 | `decision`, `switch`, `fork`, `verdict` | As in any case |
 | `human_task` | No task is created and nobody is asked. The step checks the script's answers against the task's questionnaire with the host's `check_answers`, records `task_answered` with the actor `{kind: "calibration", id: <runId>}`, and resolves its own task token with `SendTaskSuccess` before it returns, so the execution goes on at once. A step the script does not answer, or answers with something the questionnaire refuses, fails (the error is `CalibrationScriptError`) and the case refers |
 | `wait_document` | Registers no waiter. The script's `{class, facts}` for the step is recorded as `wait_resolved` (`method: "calibration"`) and `document_result`, and resolves the token at once. A missing document, or one of another class than the step's `documentClass`, fails the step as above |
-| `run_profile` | With a scripted `{class, facts}`, answered at once as `wait_document` is, and nothing is processed. Otherwise the document (the case's URI for the step, or the one the definition names) is submitted through the host pipeline as for any case, with `submission-source: test-studio` (see below) |
+| `run_profile` | With a scripted `{class, facts, sections?}`, answered at once as `wait_document` is, and nothing is processed. Otherwise the document (the case's URI for the step, or the one the definition names) is submitted through the host pipeline as for any case, with `submission-source: test-studio` (see below) |
 | `action` | Captured, never sent: `action_sent` has `captured: true` and no `messageId`, as for every test case. On a draft revision the step checks only that the target is bound, since a draft has no approved bindings |
 | `agent` | With a scripted output for the step, the output is checked against the step's output schema and recorded as `agent_output` with `scripted: true` and no model; otherwise the model is called as for any case, and the event says `scripted: false` |
 

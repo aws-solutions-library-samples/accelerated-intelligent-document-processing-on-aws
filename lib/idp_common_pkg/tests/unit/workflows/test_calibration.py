@@ -248,6 +248,16 @@ def test_updating_a_missing_case_is_not_found(world):
         ({"expected": {"verdict": "approve", "colour": "x"}}, "unknown fields"),
         ({"documents": [{"class": "Invoice", "key": "a.pdf"}]}, "keyed by step id"),
         ({"documents": {"read": "https://x"}}, "s3:// URI"),
+        *(
+            ({"documents": {"read": {"facts": {}, "sections": sections}}}, "sections")
+            for sections in (
+                5,
+                ["Invoice"],
+                [{"class": 7, "pages": [1], "facts": {}}],
+                [{"class": "Invoice", "facts": {}}],
+                [{"class": "Invoice", "pages": [1]}],
+            )
+        ),
         ({"answers": {"review": "yes"}}, "must be an object"),
         ({"policy": "probe"}, "policy record"),
         ({"policy": {"policyNumber": "P"}}, "policy: "),
@@ -837,6 +847,53 @@ def test_a_run_profile_step_answers_from_scripted_facts_or_processes_the_case_do
     context = fold(api.cases.events(scripted_id))
     assert context["facts"]["invoice"] == {"total": "486.00"}
     assert context["documents"][0]["key"] == "calibration/invoice"
+
+
+def test_a_scripted_document_answers_with_the_sections_it_gives(world):
+    """A scripted result's sections reach the step's output as a processed document's
+    do, and a script that gives none answers with none."""
+    api, callbacks = world["api"], world["callbacks"]
+    definition = _read_definition()
+    definition["steps"][0]["export"]["as"] = (
+        "{% $merge([$context, {'bill': $output.facts, 'parts': $output.sections}]) %}"
+    )
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": definition})
+    sections = [
+        {"class": "Invoice", "pages": [1], "facts": {"total": "486.00"}},
+        {"class": "Invoice", "pages": [2], "facts": {"total": 12.5}},
+    ]
+    for name, given in (("sections", {"sections": sections}), ("facts only", {})):
+        document = {"class": "Invoice", "facts": {"total": "486.00"}, **given}
+        case = {
+            "name": name,
+            "inputs": {"invoice": "s3://input/a.pdf"},
+            "documents": {"invoice": document},
+            "expected": {"verdict": "approve", "amount": "486"},
+        }
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "read", "case": case})
+    run = api.call(AUTHOR, "startCalibrationRun", {"workflowId": "read", "revision": 1})
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    # As a processed document's: a number with a fraction is decimal text.
+    expected = [
+        {"class": "Invoice", "pages": [1], "facts": {"total": "486.00"}},
+        {"class": "Invoice", "pages": [2], "facts": {"total": "12.5"}},
+    ]
+    answered = sorted(
+        (sent["output"]["output"]["sections"] for sent in callbacks.sent), key=len
+    )
+    assert answered == [[], expected]
+    case_id = next(c["caseId"] for c in done["cases"] if c["name"] == "sections")
+    state = api.call(AUTHOR, "getCaseState", {"caseId": case_id})
+    assert state["context"]["parts"] == expected
+    (result,) = [
+        e["output"] for e in api.cases.events(case_id) if e["type"] == "document_result"
+    ]
+    assert [(s["class"], s["pages"]) for s in result["sections"]] == [
+        ("Invoice", [1]),
+        ("Invoice", [2]),
+    ]
 
 
 # --- rule-set runs --------------------------------------------------------------------
