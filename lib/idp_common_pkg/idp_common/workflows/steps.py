@@ -23,12 +23,13 @@ to DMN. A step that receives a binary float with a fraction where an amount belo
 the case rather than round it.
 
 A calibration case (``calibration`` on its META, started by a calibration run) is run
-the same way with four differences (``calibration``): its policy lookups and running
+the same way with these differences (``calibration``): its policy lookups and running
 totals read the case's fixture through a sandboxed policy store, never the policies
 table; its human tasks and ``wait_document`` steps are answered at once from the case's
-script, and a step the script does not answer fails the case; a draft revision's
-policy rule set may be a draft; and its verdict, or its failed execution, records the
-case's result in its run.
+script, and a step the script does not answer fails the case; its record lookups read
+the script's records, never the InputBucket, and find none the script does not give;
+a draft revision's policy rule set may be a draft; and its verdict, or its failed
+execution, records the case's result in its run.
 
 Each step emits the workflow metrics of what it did (``metrics``): a case closed (and
 whether a person took part, and what the runtime's model calls cost), a task created or
@@ -991,9 +992,7 @@ class StepRunner:
             raise StepRefusal(str(error)) from error
         key = f"{step.get('prefix') or ''}{record_id}.json"
         if self._script is not None:
-            raise self._script_error(
-                f"the calibration case has no scripted record for {step_id}"
-            )
+            return self._scripted_record(case_id, step_id, key)
         if self.s3 is None or not self.input_bucket:
             raise StepRefusal("this stack cannot read records")
         too_large = (
@@ -1034,6 +1033,22 @@ class StepRunner:
             },
         )
         return {"status": "ok", "output": output}
+
+    def _scripted_record(self, case_id: str, step_id: str, key: str) -> dict[str, Any]:
+        """A calibration case's record lookup: the script's ``records.<stepId>``, read
+        as a file's record is, and never the InputBucket. A step the script gives no
+        record finds none, as a policy number the fixture lacks is not found."""
+        scripted = ((self._script or {}).get("records") or {}).get(step_id)
+        if scripted is None:
+            return self._not_found(case_id, step_id, "record", key=key)
+        self.cases.append_event(
+            case_id,
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={"service": "record", "found": True, "key": key, "scripted": True},
+        )
+        return {"status": "ok", "output": plain(storable(scripted))}
 
     def _accumulate(self, case, step_id, step, args) -> dict[str, Any]:
         case_id = case["caseId"]

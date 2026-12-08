@@ -822,6 +822,7 @@ calibration case and what a run does not isolate, is in
 | `documents` | workflow | By step id. A `run_profile` step processes an `s3://` URI given here (a string, or `{uri}`) in place of the document its definition names; the URI must be in the stack's TestSetBucket, InputBucket or OutputBucket. `{class, facts, key?}` answers a `run_profile` or `wait_document` step at once with that result, and nothing is processed. A `wait_document` step needs one |
 | `answers` | workflow | By human task step id: `{answers, drafts?}`, or the answers themselves. Checked against the task's questionnaire. A human task needs one |
 | `agentOutputs` | workflow | By agent step id: the output, checked against the step's output schema. Without one, the model is called |
+| `records` | workflow | By record lookup step id: the record the step answers with, a JSON object. Without one, the lookup finds no record. The InputBucket is never read |
 | `policy` | both | Workflow: the fixture policy record policy lookups read, in `putPolicy`'s shape; without one, a policy lookup finds no policy. Rule set: any object, such as `{declarations}`, that lookup parameters read their field from before falling back to their default |
 | `accumulatorsBefore` | workflow | The used totals, by accumulator name, the case starts from; a total not named starts at `"0"` |
 | `facts` | rule set | The rule set model's input data, by name; amounts as decimal text. The run fills `Parameters` with the revision's parameters the facts do not give (see [A rule set run](workflows-design.md#a-rule-set-run)) |

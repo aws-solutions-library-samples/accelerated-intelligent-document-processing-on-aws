@@ -1041,8 +1041,9 @@ expire (see below).
 id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
 in place of the document the definition names, or `{class, facts, key?}`, a result to
 answer with), `answers` (by human task step id: `{answers, drafts?}`, or the answers
-themselves), `agentOutputs` (by agent step id), `policy` (a fixture policy record, checked
-as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
+themselves), `agentOutputs` (by agent step id), `records` (by record lookup step id: the
+record the step answers with), `policy` (a fixture policy record, checked as `putPolicy`
+checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
 case of a rule set set** carries `facts` (the model's input data by name, amounts as
 decimal text), optionally `model` (needed when the rule set has more than one),
 `outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
@@ -1064,16 +1065,17 @@ A run's case is an ordinary test case with three additions: its META names its r
 (`calibration: {runId, name}`), every item of it carries `expiresAt` (the case table's
 time to live) seven days after the run started, and it writes no `IDENT#` items, so no
 `searchCases`, identifier listing or correlation ever finds it. A Viewer does not see it,
-as with every test case. Its script (the case's documents, answers, agent outputs, fixture
-policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item, written before
-its execution starts; a step of a calibration case that finds no script fails rather than
-run against the live services.
+as with every test case. Its script (the case's documents, answers, agent outputs,
+records, fixture policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item,
+written before its execution starts; a step of a calibration case that finds no script
+fails rather than run against the live services.
 
 How each step behaves in a calibration case:
 
 | Step | In a calibration case |
 |---|---|
 | `lookup` (`policy`) | Reads the case's fixture policy, never the policies table. A policy number the fixture does not have is not found. The fixture's rule set may be a draft revision |
+| `lookup` (`record`) | Answers with the case's record for the step, read as a file's record is, and never reads the InputBucket. `lookup_result` says `scripted: true`. A step the case gives no record finds none, as a policy number the fixture does not have is not found |
 | `lookup` (`accumulator`), `accumulate` | Read and write totals in the case table under `CALRUN#<runId>#CASE#<caseId>#ACC#<policy>#<insured>#<period>`, starting from the case's `accumulatorsBefore`, each with the case's expiry. The totals belong to the one case, so cases of a run that share a policy number neither see each other's deltas nor contend for the same items. The policies table is never read or written |
 | `decision`, `switch`, `fork`, `verdict` | As in any case |
 | `human_task` | No task is created and nobody is asked. The step checks the script's answers against the task's questionnaire with the host's `check_answers`, records `task_answered` with the actor `{kind: "calibration", id: <runId>}`, and resolves its own task token with `SendTaskSuccess` before it returns, so the execution goes on at once. A step the script does not answer, or answers with something the questionnaire refuses, fails (the error is `CalibrationScriptError`) and the case refers |
