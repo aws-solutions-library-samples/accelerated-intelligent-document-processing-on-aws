@@ -174,11 +174,8 @@ revision for their whole life. A rule set revision is approved the same way, wit
 state machine.
 
 Approval refuses a revision that has problems or is not a draft, and a revision that
-uses a step this release cannot run (see below). A revision of a workflow or rule set
-whose calibration set holds at least one case is approved only with a passing calibration
-run of it, whatever its `source`, and so is a revision whose `source` is `designer`
-(decision D-23, see [Approval (D-23)](#approval-d-23)). A revision whose owner has no
-calibration set and whose `source` is `manual` or `import` needs no run.
+uses a step this release cannot run (see below). It needs no calibration run, whatever
+the revision's `source` (decision D-23, see [Approval (D-23)](#approval-d-23)).
 
 **A rule set against a template's `requires`.** A workflow definition's `requires`
 names the terms (each with its type) and the DMN decisions it needs from the rule set a
@@ -1141,20 +1138,16 @@ does, so testing that mapping needs a workflow run.
 
 #### Approval (D-23)
 
-`approveRevision` needs a calibration run of the revision when the workflow or rule set
-has a calibration set (at least one case), whatever the revision's `source`, and when the
-revision's `source` is `designer`. The `source` alone does not decide it, because storing
-the draft again can change the `source`. The run must have passed, run every case of the
-set (not a subset named in `cases`), started after the revision was last changed
-(`startedAt` later than its `updatedAt`), and read the set at its current version.
-Otherwise approval answers `Conflict`, says whether the run is needed because of the set
-or because the designer wrote the revision, and says which of these is missing: no set
-(a designer-sourced revision whose owner has none), no run, the latest run still running
-or failed (with its counts), a run of only some cases, a run older than the revision, or
-a set changed since the run (with both versions). The rule applies to rule set revisions
-as well. A set whose cases were all deleted holds no case and does not count, whatever its
-version. A `manual` or `import` revision of a workflow or rule set with no calibration set
-needs no run, and no service role can approve in any case.
+`approveRevision` chooses which revision is live, as activating a
+[configuration profile](configuration-profiles.md) chooses the profile new documents are
+processed with. It needs no calibration run, for a workflow or a rule set, whatever the
+revision's `source`: a revision the designer wrote, or one whose run failed, can be made
+live. A run is information for the approver. It records the revision it ran, the set
+version it read, whether it ran the whole set, when it started and which cases passed. A
+run whose `startedAt` is earlier than the revision's `updatedAt` tested an earlier text of
+the revision. Approval still refuses a revision that cannot run (see
+[Approval, retirement and naming](#approval-retirement-and-naming)), and no service role
+can approve.
 
 #### What a run does not isolate
 
@@ -1166,7 +1159,8 @@ needs no run, and no service role can approve in any case.
   real profile, so the run measures that profile as it is.
 * **Definitions.** Each step reads the case's revision when it runs. An edit to a draft
   while its run is in progress can therefore change what later steps of the run read. Such
-  a run cannot satisfy D-23, because it started before the revision last changed.
+  a run started before the revision last changed, which its `startedAt` and the
+  revision's `updatedAt` show.
 * **Expiry timing.** DynamoDB deletes expired items within a few days of `expiresAt`,
   not at it, so a run's cases may be readable for a while after seven days. Run records do
   not expire.

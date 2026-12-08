@@ -198,7 +198,7 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `putWorkflowDraft` | Create or replace the draft of a workflow | Admin, Author | `designer` | S2 |
 | `putRuleSetDraft` | Create or replace the draft of a rule set | Admin, Author | `designer` | S2 |
 | `validateDraft` | Validate a draft without storing it | Admin, Author | `designer` | S2 |
-| `approveRevision` | Approve a draft: compile, create its state machine, make it live | Admin | none | S3 |
+| `approveRevision` | Make a draft the live revision: compile it and create its state machine | Admin | none | S3 |
 | `retireRevision` | Stop new cases on a revision | Admin | none | S3 |
 | `startCase` | Start a case, and its execution when the revision is approved | Admin, Author | `case-starter` | S2; executes from S3 |
 | `getCase` | A case's summary | Admin, Author, Viewer | `case-starter`, `verdict-confirmer` | S2 |
@@ -635,6 +635,10 @@ with `approver`, `approvedAt` and, for a workflow, `stateMachineArn` and
 `approvedBindings`. The previously live revision stays approved, because running cases
 pin it.
 
+Approving chooses which revision is live. It needs no calibration run, whatever the
+revision's `source` and whatever its runs found: a run is information for the approver
+(see [Calibration](#calibration)).
+
 For a workflow revision that declares `triggers`, approval also wires them, and the
 previous revision's wiring is replaced in the same step: it records the revision's
 claims on its `s3` prefixes and `sqs` queues in the same conditional write that makes
@@ -674,16 +678,6 @@ It answers `Conflict` when:
   trigger function;
 * an `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the
   one inference profile the step function's role may invoke;
-* the workflow or rule set has a calibration set holding at least one case, whatever the
-  revision's `source`, or the revision's `source` is `designer`, and no calibration run
-  of it satisfies decision D-23: a run with `status: passed` of this revision, of every
-  case of its calibration set (not `partial`), with `startedAt` after the revision's
-  `updatedAt`, and with `setVersion` equal to the set's current version. The message
-  says whether the set or the `designer` source made the run necessary, and which of
-  these is missing (a designer-sourced revision of a workflow or rule set with no set is
-  refused as having no calibration set). This applies to rule set revisions too. A
-  `manual` or `import` revision of a workflow or rule set with no calibration set needs
-  no run;
 * a rule set does not meet a workflow template's `requires`, for a pairing the
   workflow's calibration cases record through their fixture policy's `ruleSet.id`.
   Approving a workflow revision checks its `requires` against the live revision of each
@@ -788,10 +782,11 @@ extension's API notes sketch the same operations. Four differences are deliberat
 ### Calibration
 
 A workflow or a rule set has one **calibration set**: up to 50 named cases, each with the
-outcome it should reach. A run checks a draft or approved revision against them. Every
-operation names the set's owner as `workflowId` or `ruleSetId` (`ruleSetId` wins when both
-are given), which must exist. The design, including how each step behaves in a
-calibration case and what a run does not isolate, is in
+outcome it should reach. A run checks a draft or approved revision against them, and
+its results are information for the approver: [`approveRevision`](#approverevision)
+needs no run. Every operation names the set's owner as `workflowId` or `ruleSetId`
+(`ruleSetId` wins when both are given), which must exist. The design, including how each
+step behaves in a calibration case and what a run does not isolate, is in
 [Calibration](workflows-design.md#calibration).
 
 **A case.** `name` (1 to 128 characters, no `#`) and `expected` are required.
@@ -838,8 +833,8 @@ set) is stored and returned as given.
 | `listCalibrationRuns` | `{"workflowId" \| "ruleSetId", "revision"?, "limit"?}` | `{"items": [run, …]}`, newest first; `limit` is 1 to 50, default 20 |
 
 Every change to a case (a put that changes it, an edit, a delete) increments the set's
-`version`. A run records the version it read, and approval compares it with the current
-one.
+`version`. A run records the version it read, so its results say which cases passed on
+which version of the set.
 
 **A run.**
 
