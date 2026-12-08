@@ -91,8 +91,10 @@ Bounds
 ``--max-edges`` and ``--max-usd`` (``--full-max-edges`` and ``--full-max-usd`` for
 the full sweep), ``--timeout`` per review, and ``--deadline-minutes`` for the run: a
 review starts only while the budget is unspent and one more full ``--timeout`` fits
-before the deadline, so the job's own timeout is never the bound that fires. A
-review that reports no cost stops the run, because the budget can no longer be
+before the deadline, so the job's own timeout is never the bound that fires. Up to
+``--concurrency`` reviews run at once, and a bound stops new ones from starting while
+those already running finish and count, so the dollar cap can be passed by up to
+``--concurrency`` reviews. A review that reports no cost stops the run, because the budget can no longer be
 kept, and so does one that times out, whose spend is unknown. Every edge not
 reviewed is named in the report with the reason.
 

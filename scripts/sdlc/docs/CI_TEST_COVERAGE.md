@@ -2051,7 +2051,7 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   review that would outlive it, and a renewal STS refuses stops the run, naming
   each edge it did not reach. A renewal is signed with the job's own session, which
   expires too, so that session bounds how long the run can review; the job runs
-  `--concurrency 3` reviews at once so a full sweep finishes inside it.
+  `--concurrency 3` reviews at once so more of a run fits inside it.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it

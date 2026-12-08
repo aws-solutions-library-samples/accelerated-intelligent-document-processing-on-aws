@@ -252,7 +252,7 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly edge sweep no longer stops reviewing about an hour into a run.** Its Bedrock review role is assumed from the CI job's own session, which limits it to an hour, so later reviews failed with an API error. The sweep and the MR review now renew that session before a review that would outlive it. A renewal that is refused stops the run with that reason and fails the job; renewal works only while the CI job's own session lasts.
 
-- **The nightly cross-feature edge sweep reviews three edges at once.** A run's reviews are bounded by the CI job's own session, which renewal of the review role's session cannot outlast, and one review at a time a busy night or the weekly full sweep stopped partway with the rest marked not run. The edges are still reported in the plan's order.
+- **The nightly cross-feature edge sweep reviews three edges at once.** A run's reviews are bounded by the CI job's own session, which renewal of the review role's session cannot outlast, so three at a time a run reaches more edges before that limit; the rest are still marked not run. The edges are still reported in the plan's order.
 
 ## [0.6.16]
 

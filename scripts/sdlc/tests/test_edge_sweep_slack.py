@@ -459,7 +459,7 @@ def test_the_real_maps_participants_all_have_a_label() -> None:
 HOSTILE = (
     "@here <!channel> <@U012AB3CD> <https://evil.example/x|click> *bold* _it_ "
     "`code` &amp; #general evil.example.com/path mail@evil.example "
-    "‮reversed‬ zero​width ftp://files.example"
+    "\u202ereversed\u202c zero\u200bwidth ftp://files.example"
 )
 
 
@@ -480,7 +480,7 @@ def test_review_text_cannot_mention_link_or_format() -> None:
     body = _payload(night, {"a": "<!here> Alpha", "b": "Beta <@U999>"})
 
     summary = body["summary"]
-    for needle in ("@", "<", ">", "&", "*", "`", "#", "‮", "​", "://"):
+    for needle in ("@", "<", ">", "&", "*", "`", "#", "\u202e", "\u200b", "://"):
         assert needle not in summary, needle
     for domain in ("evil.example", "files.example", "example.com"):
         assert domain not in summary, domain
