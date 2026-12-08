@@ -806,4 +806,10 @@ def compare_with_flags() -> Dict[str, Any]:
 #         field, which now matches. Re-scoring 3,075 documents with no such
 #         amounts gave identical results on 1.0.1 and 1.0.2. A bump would
 #         again only make the aggregation Lambda warn on every 3.1 blob.
+#         Stickler 1.1.0 also keeps 3.1: the golden fixtures, including the
+#         raw comparison blob, regenerate byte-identical, and the result key
+#         set is unchanged under the ``compare_with`` flags used here. It does
+#         change the score of a list of objects that sets
+#         ``x-aws-idp-evaluation-clip-under-threshold``, which now scores an
+#         item below its match threshold as 0.
 STICKLER_RESULT_VERSION = "3.1"
