@@ -276,6 +276,38 @@ CLAIM_INPUTS = {
 }
 
 
+def record_rule_set_definition() -> dict[str, Any]:
+    """A claim workflow whose rule set comes from a record rather than a policy: the
+    clinic's record names it, and a decision reads its model with the record's terms."""
+    return {
+        "schema": "idp-workflow/1",
+        "id": "claim",
+        "name": "Claim",
+        "steps": [
+            {
+                "id": "clinic",
+                "type": "lookup",
+                "service": "record",
+                "prefix": "workflow-records/clinics/",
+                "args": "{% {'id': $input.clinic_id} %}",
+                "export": {"as": "{% $merge([$context, {'clinic': $output}]) %}"},
+            },
+            {
+                "id": "cover",
+                "type": "decision",
+                "model": "ruleset:claim-assessment",
+                "decisions": ["Coverage"],
+                "required": ["Coverage"],
+                "inputs": "{% {'Category': $input.category, 'Parameters': $context.clinic.terms} %}",
+                "export": {
+                    "as": "{% $merge([$context, {'coverage': $output.Coverage}]) %}"
+                },
+            },
+            {"id": "approve", "type": "verdict", "verdict": "approve"},
+        ],
+    }
+
+
 class GoldenEngine:
     """Answers each engine request with the recorded response for the decisions it asks
     for (the engine's own golden files), and keeps the requests."""

@@ -41,6 +41,7 @@ from .workflow_fixtures import (
     make_table,
     parameters_rule_set,
     policy,
+    record_rule_set_definition,
     rule_set,
 )
 
@@ -303,3 +304,101 @@ def test_an_unknown_policy_ends_in_info_not_found_and_a_crash_refers(world):
     errors = [e for e in events if e["type"] == "error"]
     assert errors and errors[0]["stepId"] == "cover"
     assert errors[0]["output"]["code"] == "RuntimeError"
+
+
+def test_a_record_lookup_replays_and_a_missing_record_takes_its_on_not_found(world):
+    """A record lookup's export is in the fold like any step's, its lookup_result names
+    the file and the version it read, and a missing record goes to onNotFound."""
+    api, sfn, runner, _ = world
+    s3 = boto3.client("s3")
+    s3.create_bucket(Bucket="idp-input")
+    s3.put_bucket_versioning(
+        Bucket="idp-input", VersioningConfiguration={"Status": "Enabled"}
+    )
+    version = s3.put_object(
+        Bucket="idp-input",
+        Key="workflow-records/clinics/c-17.json",
+        Body=b'{"name": "Northside Clinic", "inNetwork": true, "copay": 12.5}',
+    )["VersionId"]
+    runner.s3, runner.input_bucket = s3, "idp-input"
+    definition = claim_definition()
+    definition["steps"].insert(
+        1,
+        {
+            "id": "clinic",
+            "type": "lookup",
+            "service": "record",
+            "prefix": "workflow-records/clinics/",
+            "args": "{% {'id': $input.clinic_id} %}",
+            "onNotFound": "decline",
+            "export": {"as": "{% $merge([$context, {'clinic': $output}]) %}"},
+        },
+    )
+    _setup(api, definition)
+    started, output, _, checks = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "clinic_id": "c-17"}
+    )
+    assert checks[:2] == ["lookup:policy", "lookup:clinic"]
+    assert output["output"]["verdict"] == "approve"
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    assert state["context"]["clinic"] == {
+        "name": "Northside Clinic",
+        "inNetwork": True,
+        "copay": "12.5",
+    }
+    (read,) = [
+        e
+        for e in state["events"]
+        if e["type"] == "lookup_result" and e["stepId"] == "clinic"
+    ]
+    assert read["output"] == {
+        "service": "record",
+        "found": True,
+        "key": "workflow-records/clinics/c-17.json",
+        "versionId": version,
+    }
+
+    _, output, machine, _ = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "clinic_id": "c-99"}
+    )
+    assert "clinic.route" in machine.visited and "decline" in machine.visited
+    assert output["output"]["verdict"] == "decline"
+
+
+def test_a_record_that_names_the_rule_set_binds_it_and_replays(world):
+    """A record lookup whose record names the rule set binds the case to it, as a policy
+    lookup does, with no policy lookup at all: a decision then reads the rule set's model
+    with the record's terms. The fold equals the context at every step, ruleSet
+    included."""
+    api, sfn, runner, engine = world
+    s3 = boto3.client("s3")
+    s3.create_bucket(Bucket="idp-input")
+    s3.put_object(
+        Bucket="idp-input",
+        Key="workflow-records/clinics/c-17.json",
+        Body=json.dumps(
+            {
+                "name": "Northside Clinic",
+                "ruleSet": {"id": "hpm"},
+                "declarations": {"deductible_annual": "300.00"},
+            }
+        ).encode(),
+    )
+    runner.s3, runner.input_bucket = s3, "idp-input"
+    _setup(api, record_rule_set_definition())
+    started, output, _, checks = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "clinic_id": "c-17"}
+    )
+    assert checks == ["lookup:clinic", "decision:cover", "verdict:approve"]
+    assert output["output"]["verdict"] == "approve"
+    assert output["output"]["ruleSet"] == "hpm@1"
+    assert engine.requests[-1]["context"]["Parameters"] == {
+        "deductible_annual": Decimal("300.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("90"),
+    }
+    case = api.call(AUTHOR, "getCase", {"caseId": started["caseId"]})
+    assert case["ruleSet"] == {"id": "hpm", "revision": 1}
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    assert state["context"]["ruleSet"] == {"id": "hpm", "revision": 1}
+    assert state["context"]["clinic"]["terms"]["deductible_annual"] == "300.00"

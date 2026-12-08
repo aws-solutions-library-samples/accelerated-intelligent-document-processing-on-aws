@@ -267,8 +267,9 @@ recorded with an `error` event and returned with `status: "failed"`; no case is 
 not execute. A test case on an approved revision executes like any other case, including
 its accumulator writes.
 
-The case's rule set is bound when its policy lookup runs (policy → its rule set, the
-pinned revision or the rule set's live revision), and `getCase` shows it from then on.
+The case's rule set is bound when the lookup that binds it runs (a policy, or a record
+that names a rule set → its rule set, the pinned revision or the rule set's live
+revision), and `getCase` shows it from then on.
 The case pins its workflow revision and its rule set revision for its whole life.
 
 A case's `status` is `running` while its execution runs, `closed` once it has a verdict
@@ -308,10 +309,13 @@ first event, `case_started`, whatever started it (`startCase` or a trigger). Tha
 
 A policy `lookup` step records `lookup_result` (`{service, found, ruleSet,
 parameters}`). `parameters` holds each parameter that applied, as `{<name>: {value,
-source, field?, usedDefault?}}`: `field` is the policy record field a lookup read, and
+source, field?, usedDefault?}}`: `field` is the record field a lookup read, and
 `usedDefault` is `true` when the record had none (see
 [Parameters](workflows-design.md#parameters)). Computed parameters are not in it; the
-`decision_evaluated` event records what each decision read and worked out.
+`decision_evaluated` event records what each decision read and worked out. A `record`
+lookup records `lookup_result` as `{service, found, key}`, with `versionId`, the version
+of the object it read, when it found one. A record that names a rule set adds `ruleSet`
+and `parameters`, as a policy lookup does.
 
 An `action` step records `action_sent` (`{target, kind, messageId, idempotencyKey,
 captured, payloadSha256, payloadBytes}`, and `payload` when it is at most 64 KB; a test
@@ -580,12 +584,15 @@ Where a problem involves more than one place, the pointer names one of them:
 | `agent.unknown_placeholder` | A prompt places a path the step does not read |
 | `agent.output_not_object` | An agent step's output schema is not an object schema |
 | `agent.output_property_name` | An output property name Bedrock tool use refuses |
+| `lookup.prefix_outside_root` | A record lookup's `prefix` is absent or not a folder under `workflow-records/` |
+| `lookup.prefix_invalid` | A record lookup's `prefix` is not a usable key prefix: it must end with `/` and be in canonical form |
+| `lookup.unused_prefix` | A `prefix` on a lookup that is not a record lookup |
 | `term.name` | A term name that is not a lowercase word (letters, digits and `_`, starting with a letter, at most 64 characters); the pointer names the term |
 | `term.missing_value` | A `document` or `owner` term with no `value` |
 | `term.missing_cite` | A `document` term with no `cite`, or a `cite` whose `section` is empty |
 | `term.missing_note` | An `owner` term with no `note` |
 | `term.missing_lookup` | A `lookup` term with no `lookup` |
-| `term.lookup_service` | A `lookup` term whose `service` is not `policy` |
+| `term.lookup_service` | A `lookup` term whose `service` is not `policy` or `record` |
 | `term.lookup_field` | A `lookup` term whose `field` is not a dotted path |
 | `term.computed_value` | A `computed` term with a `value` |
 | `term.missing_expression` | A `computed` term with no `expression` |
@@ -817,6 +824,7 @@ calibration case and what a run does not isolate, is in
 | `documents` | workflow | By step id. A `run_profile` step processes an `s3://` URI given here (a string, or `{uri}`) in place of the document its definition names; the URI must be in the stack's TestSetBucket, InputBucket or OutputBucket. `{class, facts, key?}` answers a `run_profile` or `wait_document` step at once with that result, and nothing is processed. A `wait_document` step needs one |
 | `answers` | workflow | By human task step id: `{answers, drafts?}`, or the answers themselves. Checked against the task's questionnaire. A human task needs one |
 | `agentOutputs` | workflow | By agent step id: the output, checked against the step's output schema. Without one, the model is called |
+| `records` | workflow | By record lookup step id: the record the step answers with, a JSON object. Without one, the lookup finds no record. The InputBucket is never read |
 | `policy` | both | Workflow: the fixture policy record policy lookups read, in `putPolicy`'s shape; without one, a policy lookup finds no policy. Rule set: any object, such as `{declarations}`, that lookup parameters read their field from before falling back to their default |
 | `accumulatorsBefore` | workflow | The used totals, by accumulator name, the case starts from; a total not named starts at `"0"` |
 | `facts` | rule set | The rule set model's input data, by name; amounts as decimal text. The run fills `Parameters` with the revision's parameters the facts do not give (see [A rule set run](workflows-design.md#a-rule-set-run)) |

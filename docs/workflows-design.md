@@ -182,7 +182,7 @@ calibration set and whose `source` is `manual` or `import` needs no run.
 
 **A rule set against a template's `requires`.** A workflow definition's `requires`
 names the terms (each with its type) and the DMN decisions it needs from the rule set a
-case binds. A rule set reaches a case through a policy at the policy lookup, so no
+case binds. A rule set reaches a case through the lookup that binds it, so no
 definition says which rule sets a workflow is used with; the pairings approval checks are
 the ones the workflow's calibration cases record, through the rule set each case's
 fixture policy names (`policy.ruleSet.id`). Approving a workflow revision checks its
@@ -255,8 +255,9 @@ an export, in both the execution and the case store:
 
 * `decisions.<stepId>` after a decision step, whatever its outcome;
 * `accumulators.<name>` after an accumulate step, with the totals after the write;
-* `ruleSet` after a policy lookup, binding the case to the policy's rule set. The case
-  summary (`getCase`) shows the same `{id, revision}`.
+* `ruleSet` after a lookup that binds the case to a rule set: a policy lookup, or a
+  record lookup whose record names one. The case summary (`getCase`) shows the same
+  `{id, revision}`.
 * `agentOutputs` after an agent step that answered: the step's id is appended, so the
   context says which of its values came from a model (see [Agent steps](#agent-steps)).
   The key is absent until the first agent step runs, and an export may not write it.
@@ -302,6 +303,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
 | `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |
+| `lookup` (`record`) | `Task` and a routing `Choice` | Reads the JSON record `<prefix><id>.json` from the InputBucket, and records `lookup_result` with its key and version ID. A record that names a rule set binds the case to it as a policy does |
 | `accumulate` | `Task` and a routing `Choice` | Applies the deltas, and records `accumulator_applied` |
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
 | `fork` | `Parallel` | None. See the merge rule below |
@@ -321,13 +323,32 @@ ones) added, so a definition reads `$context.policy.policyNumber` and
 export is `{'accumulators': $output.accumulators}`, which keeps the runtime's write
 after an accumulate step in the same place.
 
+A record lookup reads a JSON file from the InputBucket, so another system's data can
+reach a case as a file. Its `prefix`, a folder under `workflow-records/`, is fixed in
+the definition, so an approver can see which records the workflow reads. It takes
+`{id}` and reads `<prefix><id>.json`: with the prefix `workflow-records/tms/loads/` and
+the id `48213`, the file `workflow-records/tms/loads/48213.json`. The id must be one
+key segment, so case data cannot reach another folder, and a missing id ends in
+information not found. The output is the record, a JSON object of at most 240 KiB, in
+which a number with a fraction is decimal text, as in a policy record. A missing file
+is `not_found`. A file that is not a JSON object, or is too large, refers the case.
+`lookup_result` records the file's key and version ID, so the case names the exact
+file it read, and a later step reads the file as it is then.
+
+A record that names a rule set, `ruleSet: {id, revision?}`, binds the case to it as a
+policy does (see [Parameters](#parameters)): the output adds `ruleSet` and `terms`,
+`lookup_result` adds `ruleSet` and `parameters`, and the same refusals apply. A record
+without `ruleSet` binds nothing, and a `ruleSet` that is not `{id, revision?}` refers
+the case.
+
 **Forks.** Each branch runs with its own copy of the context and ends by returning the
 keys it writes. After the `Parallel` state, the context is the context before the fork
 merged with each branch's writes in branch order, and with every branch's
 `decisions.<stepId>`. A key written by two branches is a validation error, so the order
 never decides a value. For the join to know what a branch writes, an export inside a
 fork must have the literal shape `$merge([$context, {'key': …, …}])`; an accumulate
-step counts as writing `accumulators`, and a policy lookup as writing `ruleSet`. A
+step counts as writing `accumulators`, and a policy or record lookup as writing
+`ruleSet`, so two branches that look up records or policies are a validation error. A
 branch cannot end the case itself: a refer or an information-not-found inside a branch
 raises an error that the `Parallel` state's `Catch` sends to the built-in verdict.
 
@@ -344,7 +365,7 @@ value comes from in `source`:
 |---|---|---|
 | `document` (the default) | In the rule set | `cite`, with a non-empty `section` |
 | `owner` | In the rule set | `note`, saying why; `setBy` and `setAt`; `cite` is optional, for the document value it replaced |
-| `lookup` | Read from the policy record when the case runs | `lookup: {service: "policy", field}`, where `field` is a dotted path such as `declarations.deductible_annual`; `value`, if given, is the default |
+| `lookup` | Read when the case runs from the record that binds the rule set: the policy, or a record lookup's record | `lookup: {service, field}`, where `service` is `policy` or `record` and `field` is a dotted path such as `declarations.deductible_annual`; `value`, if given, is the default |
 | `computed` | Worked out by the DMN | `expression`, the FEEL shown to people, and no `value`. Some model of the rule set has a decision named after the parameter |
 
 Any parameter can have a `label`, the name people see. Parameter names are lowercase
@@ -356,11 +377,11 @@ what its source needs is a validation issue with a `term.` code (see
 `document` term, so rule sets written before sources existed validate and run as they
 did.
 
-**At the policy lookup** the step resolves the parameters. `document` and `owner` take
-their value, `lookup` reads its field from the policy record and falls back to its
-value, and `computed` is left to the DMN. A lookup that finds nothing and has no default
-refers the case, and the reason names the parameter by its label (or its name). So does
-a looked-up value of the wrong type.
+**At the lookup that binds the rule set** the step resolves the parameters. `document`
+and `owner` take their value, `lookup` reads its field from that lookup's record and
+falls back to its value, and `computed` is left to the DMN. A lookup that finds nothing
+and has no default refers the case, and the reason names the parameter by its label
+(or its name). So does a looked-up value of the wrong type.
 
 **Into the DMN.** The lookup's output carries the values at `terms`, so a decision step
 passes them all with `'Parameters': $context.policy.terms` in its `inputs`, and the
@@ -1028,8 +1049,9 @@ expire (see below).
 id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
 in place of the document the definition names, or `{class, facts, key?}`, a result to
 answer with), `answers` (by human task step id: `{answers, drafts?}`, or the answers
-themselves), `agentOutputs` (by agent step id), `policy` (a fixture policy record, checked
-as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
+themselves), `agentOutputs` (by agent step id), `records` (by record lookup step id: the
+record the step answers with), `policy` (a fixture policy record, checked as `putPolicy`
+checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
 case of a rule set set** carries `facts` (the model's input data by name, amounts as
 decimal text), optionally `model` (needed when the rule set has more than one),
 `outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
@@ -1051,16 +1073,17 @@ A run's case is an ordinary test case with three additions: its META names its r
 (`calibration: {runId, name}`), every item of it carries `expiresAt` (the case table's
 time to live) seven days after the run started, and it writes no `IDENT#` items, so no
 `searchCases`, identifier listing or correlation ever finds it. A Viewer does not see it,
-as with every test case. Its script (the case's documents, answers, agent outputs, fixture
-policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item, written before
-its execution starts; a step of a calibration case that finds no script fails rather than
-run against the live services.
+as with every test case. Its script (the case's documents, answers, agent outputs,
+records, fixture policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item,
+written before its execution starts; a step of a calibration case that finds no script
+fails rather than run against the live services.
 
 How each step behaves in a calibration case:
 
 | Step | In a calibration case |
 |---|---|
 | `lookup` (`policy`) | Reads the case's fixture policy, never the policies table. A policy number the fixture does not have is not found. The fixture's rule set may be a draft revision |
+| `lookup` (`record`) | Answers with the case's record for the step, read as a file's record is, and never reads the InputBucket. `lookup_result` says `scripted: true`. A step the case gives no record finds none, as a policy number the fixture does not have is not found. The rule set the record names may be a draft revision |
 | `lookup` (`accumulator`), `accumulate` | Read and write totals in the case table under `CALRUN#<runId>#CASE#<caseId>#ACC#<policy>#<insured>#<period>`, starting from the case's `accumulatorsBefore`, each with the case's expiry. The totals belong to the one case, so cases of a run that share a policy number neither see each other's deltas nor contend for the same items. The policies table is never read or written |
 | `decision`, `switch`, `fork`, `verdict` | As in any case |
 | `human_task` | No task is created and nobody is asked. The step checks the script's answers against the task's questionnaire with the host's `check_answers`, records `task_answered` with the actor `{kind: "calibration", id: <runId>}`, and resolves its own task token with `SendTaskSuccess` before it returns, so the execution goes on at once. A step the script does not answer, or answers with something the questionnaire refuses, fails (the error is `CalibrationScriptError`) and the case refers |
@@ -1405,6 +1428,11 @@ clients of the Cognito route.
   `idp:workflow-source` = `true`; its `dynamodb:DeleteItem` grant on the definitions
   table also admits `TRIG#` items. The main stack sets the queue sender's
   `WORKFLOW_INTAKE_PREFIX` to `workflow-intake/` when workflows are enabled.
+* for record lookups, the step function reads `workflow-records/` with the
+  `s3:GetObject` grant on the InputBucket that `WorkflowStepsDocumentsPolicy` already
+  gives it. The main stack sets the queue sender's `WORKFLOW_RECORDS_PREFIX` to
+  `workflow-records/` when workflows are enabled, so the host does not process an
+  object under that root as a document and ignores its malware verdict.
 
 State machines and trigger event source mappings are created by the Workflow API at
 approval, not by CloudFormation, so deleting the stack does not delete them.

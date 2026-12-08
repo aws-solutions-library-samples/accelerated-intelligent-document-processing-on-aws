@@ -23,12 +23,13 @@ to DMN. A step that receives a binary float with a fraction where an amount belo
 the case rather than round it.
 
 A calibration case (``calibration`` on its META, started by a calibration run) is run
-the same way with four differences (``calibration``): its policy lookups and running
+the same way with these differences (``calibration``): its policy lookups and running
 totals read the case's fixture through a sandboxed policy store, never the policies
 table; its human tasks and ``wait_document`` steps are answered at once from the case's
-script, and a step the script does not answer fails the case; a draft revision's
-policy rule set may be a draft; and its verdict, or its failed execution, records the
-case's result in its run.
+script, and a step the script does not answer fails the case; its record lookups read
+the script's records, never the InputBucket, and find none the script does not give;
+the rule set its policy or a record names may be a draft; and its verdict, or its failed
+execution, records the case's result in its run.
 
 Each step emits the workflow metrics of what it did (``metrics``): a case closed (and
 whether a person took part, and what the runtime's model calls cost), a task created or
@@ -249,20 +250,23 @@ def _at_path(record: Mapping[str, Any], path: str) -> Any:
 
 def resolved_parameters(
     rule_set: RuleSet,
-    policy: Mapping[str, Any],
+    record: Mapping[str, Any],
     names: Optional[Collection[str]] = None,
+    *,
+    record_name: str = "the policy record",
 ) -> dict[str, dict[str, Any]]:
-    """Each parameter's value for this policy, with where it came from:
-    ``{name: {value, source, field?, usedDefault?}}``. Decimal values are decimal text.
+    """Each parameter's value for this record (a policy, or the record a record lookup
+    read), with where it came from: ``{name: {value, source, field?, usedDefault?}}``.
+    Decimal values are decimal text.
 
     A ``document`` or ``owner`` term has its own value. A ``lookup`` term reads its
-    ``field`` from the policy record and falls back to its value (``usedDefault``); with
+    ``field`` from the record and falls back to its value (``usedDefault``); with
     neither, the step refers, naming the parameter. A term in ``declarationsOverride``
     is a lookup of ``declarations.<name>``: the declaration replaces its value when the
-    policy has one. A ``computed`` term is left to the DMN, so it is not here. ``names``
+    record has one. A ``computed`` term is left to the DMN, so it is not here. ``names``
     limits the result to those terms. A refusal's reason names the parameter and the
-    field, never a value."""
-    declarations = policy.get("declarations") or {}
+    field (calling the record ``record_name``), never a value."""
+    declarations = record.get("declarations") or {}
     out: dict[str, dict[str, Any]] = {}
     for name, term in rule_set.terms.items():
         if (names is not None and name not in names) or term.source == "computed":
@@ -276,7 +280,7 @@ def resolved_parameters(
                 value = declarations[name]
             elif value is None:
                 raise StepRefusal(
-                    f"parameter {label!r} has no value: the policy record has no "
+                    f"parameter {label!r} has no value: {record_name} has no "
                     f"declarations.{name}, and the rule set gives no default"
                 )
             else:
@@ -284,12 +288,12 @@ def resolved_parameters(
         elif term.source == "lookup":
             field_path = term.lookup.field if term.lookup is not None else ""
             entry["field"] = field_path
-            found = _at_path(policy, field_path) if field_path else None
+            found = _at_path(record, field_path) if field_path else None
             if found is not None:
                 found = plain(found)
                 if term_value_error(term.type, found) is not None:
                     raise StepRefusal(
-                        f"parameter {label!r}: the policy record's {field_path} is "
+                        f"parameter {label!r}: {record_name}'s {field_path} is "
                         f"not {_a_value(term.type)}"
                     )
                 value = found
@@ -297,7 +301,7 @@ def resolved_parameters(
                 entry["usedDefault"] = True
             else:
                 raise StepRefusal(
-                    f"parameter {label!r} has no value: the policy record has no "
+                    f"parameter {label!r} has no value: {record_name} has no "
                     f"{field_path or 'field to look up'}, and the rule set gives no "
                     "default"
                 )
@@ -403,6 +407,10 @@ class StepRunner:
     metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
     #: The stack's pricing map for ``CaseCostUsd`` (``metrics.PricingCache``), or None.
     pricing: Optional[Callable[[], Optional[Mapping[str, Any]]]] = None
+    #: A boto3 ``s3`` client and the InputBucket, for ``record`` lookups; None and
+    #: empty on a stack that cannot read records.
+    s3: Any = None
+    input_bucket: str = ""
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -717,7 +725,8 @@ class StepRunner:
             if rule_set is None:
                 raise StepRefusal(
                     f"{step_id} reads the rule set's model {match.group(1)!r}, and the "
-                    "case has no rule set: look up the policy first"
+                    "case has no rule set: look up a policy or a record that names one "
+                    "first"
                 )
             models, model_name = dict(rule_set.dmn), match.group(1)
             if model_name not in models:
@@ -791,34 +800,65 @@ class StepRunner:
             return self._lookup_policy(case, step_id, args)
         if service == "accumulator":
             return self._lookup_accumulators(case, step_id, args)
+        if service == "record":
+            return self._lookup_record(case, step_id, step, args)
         raise StepRefusal(f"lookup of {service!r} is not available in this release")
 
-    def _not_found(self, case_id: str, step_id: str, service: str) -> dict[str, Any]:
+    def _not_found(
+        self, case_id: str, step_id: str, service: str, **recorded: Any
+    ) -> dict[str, Any]:
+        """``service`` found nothing: ``lookup_result`` says so, with ``recorded``."""
         self.cases.append_event(
             case_id,
             "lookup_result",
             actor=SYSTEM,
             step_id=step_id,
-            output={"service": service, "found": False},
+            output={"service": service, "found": False, **recorded},
         )
         return {
             "status": "not_found",
             "output": {},
-            "reason": "the policy was not found",
+            "reason": f"the {service} was not found",
         }
 
     def _lookup_policy(self, case, step_id, args) -> dict[str, Any]:
-        case_id = case["caseId"]
         try:
             _, policy = self._policy(step_id, args)
         except PolicyNotFound:
-            return self._not_found(case_id, step_id, "policy")
-        reference = policy.get("ruleSet") or {}
+            return self._not_found(case["caseId"], step_id, "policy")
+        return self._bind_rule_set(case, step_id, "policy", policy)
+
+    def _bind_rule_set(
+        self,
+        case: Mapping[str, Any],
+        step_id: str,
+        service: str,
+        record: Mapping[str, Any],
+        **recorded: Any,
+    ) -> dict[str, Any]:
+        """The ``ok`` result of a lookup whose record binds the case's rule set: a
+        policy, or a record with a ``ruleSet`` member.
+
+        ``ruleSet: {id, revision?}`` names the rule set and its revision, or else its
+        live one; a null ``ruleSet`` or an empty id names none. The revision must be
+        approved (a calibration case may test a draft); a case bound to another rule
+        set refuses, and so does a ``ruleSet`` of another shape. ``lookup_result``
+        records the binding and the parameters that applied, with ``recorded``. The
+        output is the record with ``ruleSet`` resolved and the parameters' values at
+        ``terms``."""
+        case_id = case["caseId"]
+        reference = record.get("ruleSet")
+        revision = reference.get("revision") if isinstance(reference, Mapping) else None
+        if reference is not None and (
+            not isinstance(reference, Mapping)
+            or not isinstance(reference.get("id"), str)
+            or (revision and not str(revision).isdecimal())
+        ):
+            raise StepRefusal(f"the {service}'s ruleSet is not {{id, revision?}}")
         resolved: Optional[dict[str, Any]] = None
         parameters: dict[str, dict[str, Any]] = {}
-        if reference.get("id"):
-            rule_set_id = str(reference["id"])
-            revision = reference.get("revision")
+        if reference and reference["id"]:
+            rule_set_id = reference["id"]
             try:
                 if not revision:
                     revision = self.definitions.get("ruleSet", rule_set_id)[
@@ -826,31 +866,37 @@ class StepRunner:
                     ]
                 if not revision:
                     raise StepRefusal(
-                        f"the policy's rule set {rule_set_id} has no approved revision"
+                        f"the {service}'s rule set {rule_set_id} has no approved "
+                        "revision"
                     )
                 rev = self._revision("ruleSet", rule_set_id, int(revision))
             except DefinitionNotFound as error:
                 raise StepRefusal(
-                    f"the policy's rule set {rule_set_id} does not exist"
+                    f"the {service}'s rule set {rule_set_id} does not exist"
                 ) from error
-            # A calibration run may test a draft rule set through its fixture policy.
+            # A calibration run may test a draft rule set through its fixture policy
+            # or a scripted record.
             allowed = (
                 ("approved", "draft") if self._script is not None else ("approved",)
             )
             if rev["status"] not in allowed:
                 raise StepRefusal(
-                    f"the policy's rule set {rule_set_id} revision {revision} is "
+                    f"the {service}'s rule set {rule_set_id} revision {revision} is "
                     f"{rev['status']}, not approved"
                 )
             resolved = {"id": rule_set_id, "revision": int(revision)}
             parameters = resolved_parameters(
-                RuleSet.model_validate(rev["ruleSet"]), policy
+                RuleSet.model_validate(rev["ruleSet"]),
+                record,
+                record_name=(
+                    "the policy record" if service == "policy" else f"the {service}"
+                ),
             )
         bound = case.get("ruleSet") or {}
         if bound.get("id") and bound != resolved:
             raise StepRefusal(
                 f"the case is bound to rule set {bound['id']} revision "
-                f"{bound.get('revision')}, and this policy names another"
+                f"{bound.get('revision')}, and this {service} names another"
             )
         # The parameters that applied, with where each came from, so the case record
         # shows what the rules were given. Case data: recorded, never logged.
@@ -860,8 +906,9 @@ class StepRunner:
             actor=SYSTEM,
             step_id=step_id,
             output={
-                "service": "policy",
+                "service": service,
                 "found": True,
+                **recorded,
                 "ruleSet": resolved,
                 "parameters": storable(parameters),
             },
@@ -869,7 +916,7 @@ class StepRunner:
         if resolved and not bound.get("id"):
             self.cases.update_meta(case_id, ruleSet=resolved)
         terms = {name: entry["value"] for name, entry in parameters.items()}
-        output = {**plain(policy), "ruleSet": resolved, "terms": terms}
+        output = {**plain(record), "ruleSet": resolved, "terms": terms}
         return {"status": "ok", "output": output}
 
     def _plans(self, case) -> tuple[Optional[RuleSet], dict[str, str]]:
@@ -953,6 +1000,97 @@ class StepRunner:
                 "accumulators": accumulators,
             },
         }
+
+    def _lookup_record(self, case, step_id, step, args) -> dict[str, Any]:
+        """Read ``<prefix><id>.json`` from the InputBucket. The output is the record, a
+        JSON object of at most ``documents.MAX_OUTPUT_BYTES``, and ``lookup_result``
+        names its key and version; a record that names a rule set binds it
+        (``_record_found``). A missing file is not found; a file that is not a JSON
+        object, or is too large, refers. Any other read fault is raised, so a
+        throttled read is retried."""
+        from botocore.exceptions import ClientError
+
+        from ..s3_targets import assert_object_name
+        from .documents import MAX_OUTPUT_BYTES, ObjectTooLarge, read_s3_json
+
+        case_id = case["caseId"]
+        if not isinstance(args, Mapping):
+            raise StepRefusal(f"the args of {step_id} did not evaluate to an object")
+        record_id = args.get("id")
+        if not isinstance(record_id, str) or not record_id.strip():
+            raise StepRefusal(
+                "the record id is missing",
+                missing=[{"item": "id", "required_by": step_id}],
+            )
+        record_id = record_id.strip()
+        try:
+            # One key segment, so case data cannot name another folder.
+            assert_object_name(record_id, what="the record id")
+        except ValueError as error:
+            raise StepRefusal(str(error)) from error
+        key = f"{step.get('prefix') or ''}{record_id}.json"
+        if self._script is not None:
+            return self._scripted_record(case, step_id, key)
+        if self.s3 is None or not self.input_bucket:
+            raise StepRefusal("this stack cannot read records")
+        too_large = (
+            f"the record of {step_id} is larger than a step result can hold "
+            f"({MAX_OUTPUT_BYTES} bytes)"
+        )
+        try:
+            record, version_id = read_s3_json(
+                self.s3, self.input_bucket, key, max_bytes=MAX_OUTPUT_BYTES
+            )
+        except ObjectTooLarge as error:
+            raise StepRefusal(too_large) from error
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "NoSuchKey":
+                raise
+            return self._not_found(case_id, step_id, "record", key=key)
+        except ValueError as error:
+            raise StepRefusal(f"the record of {step_id} is not JSON") from error
+        if not isinstance(record, Mapping):
+            raise StepRefusal(f"the record of {step_id} is not a JSON object")
+        output = plain(record)
+        try:
+            size = len(json.dumps(output, allow_nan=False))
+        except ValueError as error:  # NaN or Infinity, which JSON has no value for
+            raise StepRefusal(f"the record of {step_id} is not JSON") from error
+        if size > MAX_OUTPUT_BYTES:
+            raise StepRefusal(too_large)
+        return self._record_found(case, step_id, output, key=key, versionId=version_id)
+
+    def _scripted_record(self, case, step_id: str, key: str) -> dict[str, Any]:
+        """A calibration case's record lookup: the script's ``records.<stepId>``, read
+        as a file's record is, and never the InputBucket. A step the script gives no
+        record finds none, as a policy number the fixture lacks is not found."""
+        scripted = ((self._script or {}).get("records") or {}).get(step_id)
+        if scripted is None:
+            return self._not_found(case["caseId"], step_id, "record", key=key)
+        return self._record_found(
+            case, step_id, plain(storable(scripted)), key=key, scripted=True
+        )
+
+    def _record_found(
+        self,
+        case: Mapping[str, Any],
+        step_id: str,
+        record: Mapping[str, Any],
+        **recorded: Any,
+    ) -> dict[str, Any]:
+        """A record lookup found ``record``. A record with a ``ruleSet`` member binds
+        the case's rule set as a policy does (``_bind_rule_set``). Any other record is
+        the output as it is, and ``lookup_result`` records ``recorded``."""
+        if "ruleSet" in record:
+            return self._bind_rule_set(case, step_id, "record", record, **recorded)
+        self.cases.append_event(
+            case["caseId"],
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={"service": "record", "found": True, **recorded},
+        )
+        return {"status": "ok", "output": plain(record)}
 
     def _accumulate(self, case, step_id, step, args) -> dict[str, Any]:
         case_id = case["caseId"]

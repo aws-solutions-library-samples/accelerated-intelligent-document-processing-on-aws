@@ -14,6 +14,7 @@ import copy
 import json
 from decimal import Decimal
 from typing import Any
+from unittest.mock import MagicMock
 
 import boto3
 import pytest
@@ -53,6 +54,7 @@ from .workflow_fixtures import (
     claim_definition,
     parameters_rule_set,
     policy,
+    record_rule_set_definition,
     recorded_metrics,
     rule_set,
 )
@@ -249,6 +251,8 @@ def test_updating_a_missing_case_is_not_found(world):
         ({"documents": [{"class": "Invoice", "key": "a.pdf"}]}, "keyed by step id"),
         ({"documents": {"read": "https://x"}}, "s3:// URI"),
         ({"answers": {"review": "yes"}}, "must be an object"),
+        ({"records": [{"name": "Northside"}]}, "records must be an object keyed by"),
+        ({"records": {"clinic": "c-17"}}, "records.clinic must be an object"),
         ({"policy": "probe"}, "policy record"),
         ({"policy": {"policyNumber": "P"}}, "policy: "),
         ({"name": "a#b"}, "case.name"),
@@ -688,6 +692,110 @@ def test_a_scripted_agent_output_is_checked_against_its_schema(world):
     assert done["status"] == "failed"
     assert "does not match its schema" in done["cases"][0]["mismatches"][0]
     assert LETTER_SCHEMA["required"] == ["text"]
+
+
+def _record_definition() -> dict[str, Any]:
+    """The claim workflow with a record lookup of the treating clinic before the fork;
+    a clinic with no record declines the claim."""
+    definition = claim_definition()
+    definition["steps"].insert(
+        1,
+        {
+            "id": "clinic",
+            "type": "lookup",
+            "service": "record",
+            "prefix": "workflow-records/clinics/",
+            "args": "{% {'id': $input.clinic_id} %}",
+            "onNotFound": "decline",
+            "export": {"as": "{% $merge([$context, {'clinic': $output}]) %}"},
+        },
+    )
+    return definition
+
+
+def test_a_record_lookup_answers_from_the_script_and_never_reads_s3(world):
+    api, runner = world["api"], world["runner"]
+    # A bucket the step could read, which a calibration case must not.
+    runner.s3, runner.input_bucket = MagicMock(), "idp-input"
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": _record_definition()})
+    inputs = {**CLAIM_INPUTS, "clinic_id": "c-17"}
+    scripted = {
+        **_claim_case("scripted"),
+        "inputs": inputs,
+        "records": {"clinic": {"name": "Northside Clinic", "copay": 12.5}},
+    }
+    unscripted = {**_claim_case("unscripted", verdict="decline"), "inputs": inputs}
+    for case in (scripted, unscripted):
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    assert runner.s3.method_calls == []
+    by_name = {c["name"]: c for c in done["cases"]}
+    key = "workflow-records/clinics/c-17.json"
+
+    def lookup(name):
+        (read,) = [
+            e["output"]
+            for e in api.cases.events(by_name[name]["caseId"])
+            if e["type"] == "lookup_result" and e["stepId"] == "clinic"
+        ]
+        return read
+
+    assert lookup("scripted") == {
+        "service": "record",
+        "found": True,
+        "key": key,
+        "scripted": True,
+    }
+    # The record reaches the case as a file's would, a fraction as decimal text.
+    state = api.call(AUTHOR, "getCaseState", {"caseId": by_name["scripted"]["caseId"]})
+    assert state["context"]["clinic"] == {"name": "Northside Clinic", "copay": "12.5"}
+    # A step the script gives no record finds none, and goes to its onNotFound.
+    assert lookup("unscripted") == {"service": "record", "found": False, "key": key}
+    assert by_name["unscripted"]["actual"]["verdict"] == "decline"
+
+
+def test_a_scripted_record_binds_the_rule_set_it_names_a_draft_too(world):
+    """A scripted record that names the rule set binds the case as a record read from the
+    InputBucket does, and, as for a fixture policy, the rule set may be a draft."""
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})  # revision 1, a draft
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": record_rule_set_definition()})
+    case = {
+        "name": "clinic",
+        "inputs": {**CLAIM_INPUTS, "clinic_id": "c-17"},
+        "records": {
+            "clinic": {
+                "name": "Northside Clinic",
+                "ruleSet": {"id": "hpm", "revision": 1},
+            }
+        },
+        "expected": {"verdict": "approve"},
+    }
+    api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    (result,) = done["cases"]
+    (read,) = [
+        e["output"]
+        for e in api.cases.events(result["caseId"])
+        if e["type"] == "lookup_result"
+    ]
+    assert read["scripted"] is True
+    assert read["ruleSet"] == {"id": "hpm", "revision": 1}
+    assert api.cases.get_case(result["caseId"])["ruleSet"] == {
+        "id": "hpm",
+        "revision": 1,
+    }
 
 
 def _wait_definition() -> dict[str, Any]:

@@ -26,10 +26,11 @@ A **workflow** run starts one test case per calibration case on the revision's s
 machine, isolated from production (``docs/workflows-design.md``, "Calibration"): its
 policy lookups and running totals read the case's fixture through
 ``SandboxPolicyStore``, whose totals live in the case table under ``CALRUN#<runId>#…`` and
-expire with the case; its human tasks and correlated documents are answered from the
-case's script; its actions are captured; its documents are submitted as Test Studio
-documents. The step function records each case's result when the case reaches its
-verdict (or when its execution fails), and the run's status when the last case is in.
+expire with the case; its human tasks, correlated documents and record lookups are
+answered from the case's script; its actions are captured; its documents are
+submitted as Test Studio documents. The step function records each case's result when
+the case reaches its verdict (or when its execution fails), and the run's status when
+the last case is in.
 
 A **rule set** run evaluates the rule set's DMN model on each case's ``facts`` with the
 KIE engine, in the request, and records every result before it answers. The revision's
@@ -255,6 +256,7 @@ def validate_case(kind: str, case: Any) -> dict[str, Any]:
         out["documents"] = _documents(case)
         out["answers"] = _by_step(case, "answers")
         out["agentOutputs"] = _by_step(case, "agentOutputs")
+        out["records"] = _by_step(case, "records")
         policy = case.get("policy")
         if policy is not None:
             if not isinstance(policy, Mapping):
@@ -422,6 +424,7 @@ def script_item(
         "answers": case.get("answers") or {},
         "documents": case.get("documents") or {},
         "agentOutputs": case.get("agentOutputs") or {},
+        "records": case.get("records") or {},
         "policy": case.get("policy"),
         "accumulatorsBefore": case.get("accumulatorsBefore") or {},
     }
@@ -437,7 +440,7 @@ def script_item(
 
 def load_script(table: Any, case_id: str) -> Optional[dict[str, Any]]:
     """A calibration case's script, ``{runId, name, caseId, expiresAt, answers,
-    documents, agentOutputs, policy, accumulatorsBefore}``, or None."""
+    documents, agentOutputs, records, policy, accumulatorsBefore}``, or None."""
     item = table.get_item(
         Key={"PK": f"CASE#{case_id}", "SK": SCRIPT_SK}, ConsistentRead=True
     ).get("Item")

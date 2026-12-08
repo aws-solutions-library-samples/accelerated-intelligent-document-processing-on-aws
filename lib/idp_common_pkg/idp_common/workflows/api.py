@@ -873,12 +873,12 @@ class Api:
         """What a pairing of a workflow's ``requires`` with a rule set lacks, for every
         pairing approving this revision would make live.
 
-        A rule set reaches a case through a policy, so no definition names the rule sets
-        a workflow is used with. The pairings checked are the ones the workflow's
-        calibration cases record, through the rule set their fixture policy names:
-        approving a workflow revision checks its ``requires`` against the live revision
-        of each such rule set, and approving a rule set revision checks it against the
-        live revision of each workflow whose calibration cases name it."""
+        A rule set reaches a case through the lookup that binds it, so no definition
+        names the rule sets a workflow is used with. The pairings checked are the ones
+        the workflow's calibration cases record, through the rule set their fixture
+        policy names: approving a workflow revision checks its ``requires`` against the
+        live revision of each such rule set, and approving a rule set revision checks it
+        against the live revision of each workflow whose calibration cases name it."""
         from .models import (
             Requirements,
             RuleSet,

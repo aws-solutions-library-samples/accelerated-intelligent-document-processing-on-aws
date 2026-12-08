@@ -15,6 +15,7 @@ from moto import mock_aws
 
 HANDLER = Path(__file__).resolve().parents[1] / "index.py"
 TEMPLATE = Path(__file__).resolve().parents[3] / "template.yaml"
+MAIN_TEMPLATE = Path(__file__).resolve().parents[5] / "template.yaml"
 PREFIX = "arn:aws:states:us-east-1:111122223333:stateMachine:idp-wf-"
 
 
@@ -240,6 +241,26 @@ def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resou
     assert props["CodeUri"] == "src/workflow_steps/"
     assert props["LoggingConfig"] == {
         "LogGroup": {"Ref": "WorkflowStepsFunctionLogGroup"}
+    }
+
+
+def test_record_lookups_read_the_records_root_which_the_host_skips(resources):
+    """The step function reads records with the documents policy's InputBucket grant,
+    and the host's queue sender skips the same root, the library's, so a record is
+    never processed as a document."""
+    from idp_common.workflows.models import RECORD_ROOT
+
+    statements = resources["WorkflowStepsDocumentsPolicy"]["Properties"][
+        "PolicyDocument"
+    ]["Statement"]
+    (get,) = [s for s in statements if s["Action"] == "s3:GetObject"]
+    assert {"Sub": "arn:${AWS::Partition}:s3:::${InputBucketName}/*"} in get["Resource"]
+    main = yaml.load(MAIN_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    variables = main["Resources"]["QueueSender"]["Properties"]["Environment"][
+        "Variables"
+    ]
+    assert variables["WORKFLOW_RECORDS_PREFIX"] == {
+        "If": ["IsWorkflowsEnabled", RECORD_ROOT, ""]
     }
 
 
