@@ -809,7 +809,11 @@ def compare_with_flags() -> Dict[str, Any]:
 #         Stickler 1.1.0 also keeps 3.1: the golden fixtures, including the
 #         raw comparison blob, regenerate byte-identical, and the result key
 #         set is unchanged under the ``compare_with`` flags used here. It does
-#         change the score of a list of objects that sets
-#         ``x-aws-idp-evaluation-clip-under-threshold``, which now scores an
-#         item below its match threshold as 0.
+#         change scores without changing the blob's shape: a list of objects
+#         that sets ``x-aws-idp-evaluation-clip-under-threshold`` now scores an
+#         item below its match threshold as 0; a ``threshold`` in
+#         ``x-aws-idp-evaluation-method-config`` now sets the field's match
+#         threshold; and a ``SEMANTIC`` field is scored by embedding
+#         similarity where scipy is absent (the deployed Lambda), instead of
+#         falling back to string equality.
 STICKLER_RESULT_VERSION = "3.1"
