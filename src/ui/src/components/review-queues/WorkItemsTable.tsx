@@ -33,6 +33,7 @@ import TruncatedText from '../common/TruncatedText';
 import { NoDataState, TableHeader, TableNoMatchState, filterCounterText } from '../common/table';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
+import { isCaseItem } from './review-api';
 import { routedByText, shortened } from './RoutedBy';
 import { workItemView, workSourceLabel } from './work-items';
 import type { WorkItem, WorkItemView, WorkSource } from './work-items';
@@ -519,7 +520,8 @@ const WorkItemsTable = ({
     [view],
   );
   const [kept, setKept] = useLocalStorage<Partial<WorkItemsPreferences> | null>(preferencesKey, null);
-  const displayNames = useMemo(() => distinguishingNames(items.map((i) => i.objectKey)), [items]);
+  // A document's distinguishing file name; a case item keeps its case's title.
+  const displayNames = useMemo(() => distinguishingNames(items.filter((i) => !isCaseItem(i.reviewItem)).map((i) => i.objectKey)), [items]);
   const visible = useMemo(
     () => items.filter((i) => (!source || i.source === source) && matchesState(view(i), state)),
     [items, source, state, view],
@@ -572,7 +574,7 @@ const WorkItemsTable = ({
         const { queue, assignee, reason } = view(item);
         const rule = [item.routedBy?.ruleLabel ?? '', item.routedBy?.ruleId ?? ''];
         // A queue is found by the name shown and by its id; a reason by the routing reason, the first alert or the routing rule.
-        return [item.objectKey, item.queue, queue, assignee ?? '', item.routingReason ?? '', reason ?? '', ...rule].some((v) =>
+        return [item.objectKey, item.name, item.queue, queue, assignee ?? '', item.routingReason ?? '', reason ?? '', ...rule].some((v) =>
           v.toLowerCase().includes(t),
         );
       },
