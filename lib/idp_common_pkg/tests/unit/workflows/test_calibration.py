@@ -21,11 +21,14 @@ from moto import mock_aws
 from idp_common.workflows import api as wf
 from idp_common.workflows.calibration import (
     MAX_CASES,
+    CalibrationConflict,
     CalibrationError,
     CalibrationStore,
     SandboxPolicyStore,
     compare,
+    set_pk,
     validate_case,
+    version_sk,
 )
 from idp_common.workflows.cases import CaseStore, fold
 from idp_common.workflows.definitions import DefinitionStore
@@ -275,6 +278,218 @@ def test_a_set_holds_a_bounded_number_of_cases(world):
             "putCalibrationCase",
             {"workflowId": "claim", "case": _claim_case("one more")},
         )
+
+
+# --- a set's versions ------------------------------------------------------------------
+
+
+def _versions(api, **args):
+    return api.call(AUTHOR, "listCalibrationSetVersions", args)["items"]
+
+
+def _diff(api, old, new, **target):
+    return api.call(AUTHOR, "diffCalibrationSet", {**target, "from": old, "to": new})
+
+
+def test_each_change_to_a_set_keeps_its_version(world):
+    api = world["api"]
+    _claim_setup(world)
+    target = {"workflowId": "claim"}
+    assert _versions(api, **target) == []
+    api.call(AUTHOR, "putCalibrationCase", {**target, "case": _claim_case("a")})
+    api.call(DESIGNER, "putCalibrationCase", {**target, "case": _claim_case("b")})
+    # A put that changes nothing keeps no version.
+    api.call(AUTHOR, "putCalibrationCase", {**target, "case": _claim_case("b")})
+    api.call(
+        AUTHOR,
+        "updateCalibrationCase",
+        {**target, "name": "a", "expected": {"verdict": "decline"}},
+    )
+    api.call(AUTHOR, "deleteCalibrationCase", {**target, "name": "b"})
+    versions = _versions(api, **target)
+    assert [v["setVersion"] for v in versions] == [4, 3, 2, 1]
+    assert [v["by"] for v in versions] == [
+        AUTHOR.actor(),
+        AUTHOR.actor(),
+        DESIGNER.actor(),
+        AUTHOR.actor(),
+    ]
+    assert all(v["at"] for v in versions)
+    four, three, two, one = (v["cases"] for v in versions)
+    assert [[c["name"] for c in cases] for cases in (four, three, two, one)] == [
+        ["a"],
+        ["a", "b"],
+        ["a", "b"],
+        ["a"],
+    ]
+    # Per case: its name, a hash of its content and its expected outcome.
+    assert set(one[0]) == {"name", "hash", "expected"}
+    assert one[0]["expected"] == {"verdict": "approve", "amount": "486.00"}
+    assert three[0]["expected"] == four[0]["expected"] == {"verdict": "decline"}
+    assert one[0]["hash"] == two[0]["hash"] != three[0]["hash"] == four[0]["hash"]
+    assert two[1] == three[1]
+    # A run records the version it read, so its results are for that version's cases.
+    run = api.call(AUTHOR, "startCalibrationRun", {**target, "revision": 1})
+    assert run["setVersion"] == 4
+    assert [c["name"] for c in run["cases"]] == [c["name"] for c in four]
+
+
+def test_a_listing_holds_the_newest_versions_up_to_its_limit(world):
+    api = world["api"]
+    _claim_setup(world)
+    store = CalibrationStore(api.definitions.table)
+    store.put_case("workflow", "claim", _claim_case("a"), by=AUTHOR.actor())
+    for amount in range(51):
+        store.update_expected(
+            "workflow",
+            "claim",
+            "a",
+            {"verdict": "approve", "amount": str(amount)},
+            by=AUTHOR.actor(),
+        )
+    target = {"workflowId": "claim"}
+    listed = [v["setVersion"] for v in _versions(api, **target)]
+    assert listed == list(range(52, 32, -1))
+    assert [v["setVersion"] for v in _versions(api, **target, limit=2)] == [52, 51]
+    assert len(_versions(api, **target, limit=99)) == 50
+
+
+def test_the_diff_of_two_versions_names_what_changed(world):
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    target = {"ruleSetId": "hpm"}
+
+    def put(name, billed=None, **expected):
+        case = {
+            "name": name,
+            "facts": {} if billed is None else {"Billed amount": billed},
+            "expected": expected or {"verdict": "approve"},
+        }
+        api.call(AUTHOR, "putCalibrationCase", {**target, "case": case})
+
+    put("kept", "100")  # 1
+    put("facts change", "200")  # 2
+    put("expected change", "300")  # 3
+    put("removed")  # 4
+    put("facts change", "250")  # 5
+    api.call(
+        AUTHOR,
+        "updateCalibrationCase",
+        {**target, "name": "expected change", "expected": {"verdict": "decline"}},
+    )  # 6
+    api.call(AUTHOR, "deleteCalibrationCase", {**target, "name": "removed"})  # 7
+    put("added")  # 8
+    assert _diff(api, 4, 8, **target) == {
+        "added": ["added"],
+        "removed": ["removed"],
+        "changed": [
+            {
+                "name": "expected change",
+                "expected": {
+                    "from": {"verdict": "approve"},
+                    "to": {"verdict": "decline"},
+                },
+            },
+            {"name": "facts change"},
+        ],
+    }
+    assert _diff(api, 8, 4, **target)["added"] == ["removed"]
+    assert _diff(api, 8, 8, **target) == {"added": [], "removed": [], "changed": []}
+    # The hash is of the case's content: changed, then changed back with its keys in
+    # another order, it is the case it was.
+    put("kept", "101")  # 9
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {
+            **target,
+            "case": {
+                "expected": {"verdict": "approve"},
+                "facts": {"Billed amount": "100"},
+                "name": "kept",
+            },
+        },
+    )  # 10
+    assert _diff(api, 8, 9, **target)["changed"] == [{"name": "kept"}]
+    assert _diff(api, 8, 10, **target)["changed"] == []
+    with pytest.raises(wf.BadRequest, match="from is required"):
+        api.call(AUTHOR, "diffCalibrationSet", {**target, "to": 2})
+
+
+def test_a_set_changed_before_versions_were_kept_says_which_it_has(world):
+    api = world["api"]
+    _claim_setup(world)
+    table = api.definitions.table
+    store = CalibrationStore(table)
+    store.put_case("workflow", "claim", _claim_case("a"), by=AUTHOR.actor())
+    store.put_case("workflow", "claim", _claim_case("b"), by=AUTHOR.actor())
+    # A set at version 2 that keeps no version, as one changed before versions were.
+    for version in (1, 2):
+        table.delete_item(
+            Key={"PK": set_pk("workflow", "claim"), "SK": version_sk(version)}
+        )
+    target = {"workflowId": "claim"}
+    assert _versions(api, **target) == []
+    with pytest.raises(wf.NotFound) as refused:
+        _diff(api, 1, 2, **target)
+    assert str(refused.value) == (
+        "version 1 of the calibration set of claim is from before versions were "
+        "kept; none is kept yet, and the next change to the set keeps one"
+    )
+    api.call(AUTHOR, "deleteCalibrationCase", {**target, "name": "a"})
+    (kept,) = _versions(api, **target)
+    assert (kept["setVersion"], [c["name"] for c in kept["cases"]]) == (3, ["b"])
+    with pytest.raises(
+        wf.NotFound, match="before versions were kept; the oldest kept is version 3"
+    ):
+        _diff(api, 2, 3, **target)
+    with pytest.raises(wf.NotFound, match="has no version 4; it is at version 3"):
+        _diff(api, 3, 4, **target)
+
+
+def test_two_changes_to_one_set_at_once_cannot_both_land(world):
+    """Here another change lands after this one read the set: it answers Conflict, so
+    each kept version is the set as it was."""
+    _claim_setup(world)
+    table = world["api"].definitions.table
+    store, other = CalibrationStore(table), CalibrationStore(table)
+    store.put_case("workflow", "claim", _claim_case("a"), by=AUTHOR.actor())
+    read = store._case_items
+
+    def read_then_another_change(kind, item_id):
+        items = read(kind, item_id)
+        other.put_case(kind, item_id, _claim_case("b"), by=AUTHOR.actor())
+        return items
+
+    store._case_items = read_then_another_change
+    with pytest.raises(CalibrationConflict, match="or its set changed concurrently"):
+        store.put_case("workflow", "claim", _claim_case("c"), by=AUTHOR.actor())
+    assert [
+        (v["setVersion"], [c["name"] for c in v["cases"]])
+        for v in other.list_versions("workflow", "claim")
+    ] == [(2, ["a", "b"]), (1, ["a"])]
+
+
+def test_a_version_too_large_to_keep_is_refused(world, monkeypatch):
+    from idp_common.workflows import calibration
+
+    api = world["api"]
+    _claim_setup(world)
+    monkeypatch.setattr(calibration, "MAX_VERSION_BYTES", 1000)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("a")}
+    )
+    with pytest.raises(wf.BadRequest, match="too large to keep as a version"):
+        api.call(
+            AUTHOR,
+            "putCalibrationCase",
+            {
+                "workflowId": "claim",
+                "case": _claim_case("b", verdict="approve", missing=["x" * 900]),
+            },
+        )
+    listed = api.call(AUTHOR, "listCalibrationCases", {"workflowId": "claim"})
+    assert ([c["name"] for c in listed["items"]], listed["setVersion"]) == (["a"], 1)
 
 
 # --- the comparison ----------------------------------------------------------------

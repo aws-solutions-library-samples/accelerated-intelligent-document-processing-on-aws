@@ -1495,6 +1495,28 @@ class Api:
             "setVersion": store.set_version(kind, item_id),
         }
 
+    def list_calibration_set_versions(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        limit = _int(args, "limit") or 20
+        return {
+            "items": self._calibration().list_versions(
+                kind, item_id, limit=min(limit, 50)
+            )
+        }
+
+    def diff_calibration_set(
+        self, principal: Principal, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        kind, item_id = self._calibration_target(args)
+        old = _int(args, "from", required=True) or 0
+        new = _int(args, "to", required=True) or 0
+        try:
+            return self._calibration().diff(kind, item_id, old, new)
+        except CalibrationNotFound as error:
+            raise NotFound(str(error)) from error
+
     def get_calibration_run(
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -2400,6 +2422,18 @@ def build_operations() -> dict[str, Operation]:
             PEOPLE_WRITE,
             frozenset({"designer"}),
             Api.delete_calibration_case,
+        ),
+        Operation(
+            "listCalibrationSetVersions",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.list_calibration_set_versions,
+        ),
+        Operation(
+            "diffCalibrationSet",
+            PEOPLE_WRITE,
+            frozenset({"designer"}),
+            Api.diff_calibration_set,
         ),
         Operation(
             "approveFeatureServiceRoles",

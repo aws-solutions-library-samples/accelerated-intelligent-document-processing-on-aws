@@ -323,6 +323,8 @@ def test_only_an_admin_person_registers_or_reads_registrations(store, op):
         "startCalibrationRun",
         "listCalibrationRuns",
         "getCalibrationRun",
+        "listCalibrationSetVersions",
+        "diffCalibrationSet",
     ],
 )
 def test_calibration_operations_admit_authors_and_designers_only(store, op):
