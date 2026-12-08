@@ -193,9 +193,10 @@ profile, so switch back to `en` the same way when you finish.
 
 Look for what only the translated screen shows: English left where the user should
 read French or Korean, text cut off by its layout, a placeholder shown raw, a term
-wrong for its place. In Korean, `Job`, `Jobs`, `Task` and `Tasks` and a control's
-name quoted in help text are English on purpose, and a Korean word split across two
-lines inside a button or badge is a finding. Whether a message means what its
+wrong for its place. In Korean, `Job`, `Jobs`, `Task` and `Tasks` are English on
+purpose; help text names a control as the control reads, so an English name for a
+control the screen shows in Korean is a finding, and so is a Korean word split across
+two lines inside a button or badge. Whether a message means what its
 English means is the catalog review's question ([ui-i18n.md](../ui-i18n/SKILL.md)),
 not this one's.
 

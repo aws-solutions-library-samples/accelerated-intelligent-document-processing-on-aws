@@ -144,6 +144,7 @@ review studio documents,검토 스튜디오 문서,Noun phrase; follows the Revi
 reviewer,검토자,Role name.
 reviewer inbox,검토자 수신함,Noun phrase.
 reviewers,검토자,"Noun, plural."
+revision,리비전,"Noun: a saved version of a configuration profile (r2). Never 개정, nor 버전: 구성 버전 was the old name of a configuration profile."
 role,역할,Noun.
 rule validation,규칙 검증,Noun phrase.
 secret,보안 암호,Noun; AWS Secrets Manager Korean console usage.
@@ -155,7 +156,7 @@ selected documents,선택한 문서,"Noun phrase, plural."
 service role,서비스 역할,Noun phrase; AWS term.
 session,세션,Noun.
 settings,설정,Noun (settings page and panels). Kept apart from configuration (구성).
-Show when,Show when,Name of a question's display condition in the questionnaire editor. A control name quoted in running text stays English (decision 5); the field label itself is translated where it shows.
+Show when,표시 조건,"Name of a question's display condition in the questionnaire editor: its Show field set to Only when (조건 충족 시에만). The editor's Shown column reads 표시 조건, so help text names it the same way."
 side navigation,측면 탐색,Noun phrase; AWS console usage (탐색 창).
 side panel,측면 패널,Noun phrase.
 stack,스택,Noun; CloudFormation stack.

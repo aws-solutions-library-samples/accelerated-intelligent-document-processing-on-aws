@@ -104,7 +104,7 @@
     "sourceHash": "bfc7a6fc7d517b77"
   },
   "agentChat.layout.chip.classificationPipeline": {
-    "message": "IDP accelerator의 문서 분류 파이프라인 작동 방식 설명",
+    "message": "IDP Accelerator의 문서 분류 파이프라인 작동 방식 설명",
     "sourceHash": "3ae036442006c608"
   },
   "agentChat.layout.chip.insuranceClaims": {
@@ -1548,7 +1548,7 @@
     "sourceHash": "0f1fb8b75be556bf"
   },
   "common.processChangesModal.regroupIntro": {
-    "message": "새 페이지 그룹화를 저장한 다음 다음 섹션을 다시 추출합니다:",
+    "message": "새 페이지 그룹화를 저장한 후 다음 섹션을 다시 추출합니다:",
     "sourceHash": "e910dd0b6432ba0e"
   },
   "common.processChangesModal.reprocess": {
@@ -1932,7 +1932,7 @@
     "sourceHash": "7d9eb7acb13e2462"
   },
   "common.reviewStatus.inReviewQueue.canWork": {
-    "message": "이 문서는 검토 대기열에 있습니다. Edit을 선택하여 해당 대기열에서 작업하세요.",
+    "message": "이 문서는 검토 대기열에 있습니다. 편집을 선택하여 해당 대기열에서 작업하세요.",
     "sourceHash": "6a2f7de3a7ce61a3"
   },
   "common.reviewStatus.inReviewQueue.cannotWork": {
@@ -2244,7 +2244,7 @@
     "sourceHash": "2e9a6bbd5e2b56e0"
   },
   "configPrefixMappings.history.changed.revision": {
-    "message": "개정: {from} → {to}",
+    "message": "리비전: {from} → {to}",
     "sourceHash": "b0fdcc4c3dc9f8b5"
   },
   "configPrefixMappings.history.col.change": {
@@ -2336,7 +2336,7 @@
     "sourceHash": "3383ac60bdb759cd"
   },
   "configPrefixMappings.history.published": {
-    "message": "게시된 개정 버전",
+    "message": "게시된 리비전",
     "sourceHash": "3f239cc6d6946ff6"
   },
   "configPrefixMappings.history.revision": {
@@ -2740,11 +2740,11 @@
     "sourceHash": "4dfd1974bbc7670e"
   },
   "configuration.promptPreview.classTaskPromptConfidenceFallback": {
-    "message": "이 클래스 프롬프트는 신뢰도를 요청하지 않으므로, 에이전트가 자체적으로 보고하지 않는 한 독립 Assessment 단계가 대신 이 클래스의 점수를 매기며 추론이 한 번 더 발생합니다. 단일 추론을 유지하려면 <code>{setting}</code>의 <code>{block}</code> 블록을 클래스 프롬프트에 추가하세요.",
+    "message": "이 클래스 프롬프트는 신뢰도를 요청하지 않으므로, 에이전트가 자체적으로 보고하지 않는 한 독립 신뢰도 평가 단계가 대신 이 클래스의 점수를 매기며 추론이 한 번 더 발생합니다. 단일 추론을 유지하려면 <code>{setting}</code>의 <code>{block}</code> 블록을 클래스 프롬프트에 추가하세요.",
     "sourceHash": "25c0cd627f27b9fd"
   },
   "configuration.promptPreview.classTaskPromptConfidenceFallbackSimple": {
-    "message": "Simple 모드는 1S-TopK 후보 형식(<code>{g1}</code>/<code>{p1}</code>)의 응답에서만 인라인 신뢰도를 읽습니다. 이 클래스 프롬프트가 해당 형식을 요청하지 않으면 응답에 인라인 신뢰도가 포함되지 않으며, 독립 Assessment 단계가 대신 이 클래스의 점수를 매기므로 추론이 한 번 더 발생합니다.",
+    "message": "Simple 모드는 1S-TopK 후보 형식(<code>{g1}</code>/<code>{p1}</code>)의 응답에서만 인라인 신뢰도를 읽습니다. 이 클래스 프롬프트가 해당 형식을 요청하지 않으면 응답에 인라인 신뢰도가 포함되지 않으며, 독립 신뢰도 평가 단계가 대신 이 클래스의 점수를 매기므로 추론이 한 번 더 발생합니다.",
     "sourceHash": "d6e3478339d27eec"
   },
   "configuration.promptPreview.classTaskPromptIntegrated": {
@@ -2752,11 +2752,11 @@
     "sourceHash": "e2bde5aed9d45e0a"
   },
   "configuration.promptPreview.classTaskPromptNoBoxes": {
-    "message": "지오메트리 모드 <code>{geometry}</code>는 <code>{setting}</code>을(를) 통해 모델에 경계 상자를 요청하지만, 이는 이 클래스 프롬프트에 추가되지 않습니다. 이 클래스의 신뢰도가 인라인으로 보고되면 그 지침을 전달할 Assessment 단계가 실행되지 않으므로, 클래스 자체 프롬프트가 요청하지 않는 한 이 클래스는 모델 경계 상자를 받지 못합니다.",
+    "message": "지오메트리 모드 <code>{geometry}</code>는 <code>{setting}</code>을(를) 통해 모델에 경계 상자를 요청하지만, 이는 이 클래스 프롬프트에 추가되지 않습니다. 이 클래스의 신뢰도가 인라인으로 보고되면 그 지침을 전달할 신뢰도 평가 단계가 실행되지 않으므로, 클래스 자체 프롬프트가 요청하지 않는 한 이 클래스는 모델 경계 상자를 받지 못합니다.",
     "sourceHash": "d9f59c7401c78f22"
   },
   "configuration.promptPreview.confidenceIntegrated": {
-    "message": "통합 신뢰도 모드: 신뢰도는 Extraction 추론 내에서 생성되며, 이 신뢰도 전용 프롬프트는 사용되지 않습니다. Extraction 단계를 참조하세요.",
+    "message": "통합 신뢰도 모드: 신뢰도는 추출 추론 내에서 생성되며, 이 신뢰도 전용 프롬프트는 사용되지 않습니다. 추출 단계를 참조하세요.",
     "sourceHash": "72c95f896a17c5db"
   },
   "configuration.promptPreview.confidenceOff": {
@@ -2764,11 +2764,11 @@
     "sourceHash": "59d7f16f3d908799"
   },
   "configuration.promptPreview.confidenceSeparate": {
-    "message": "별도 신뢰도 모드: 이 프롬프트는 두 번째 추론(Advanced 샤드 내) 또는 독립 Assessment 단계로 실행됩니다.",
+    "message": "별도 신뢰도 모드: 이 프롬프트는 두 번째 추론(Advanced 샤드 내) 또는 독립 신뢰도 평가 단계로 실행됩니다.",
     "sourceHash": "ae553436a051095d"
   },
   "configuration.promptPreview.confidenceStepClassFallback": {
-    "message": "통합 신뢰도가 구성되어 있지만, 선택한 클래스가 통합 템플릿을 대체하는 자체 추출 Task 프롬프트를 설정합니다. 이 클래스의 신뢰도가 인라인으로 반환되지 않으면 독립 Assessment 단계가 이 프롬프트로 점수를 매깁니다. Extraction 단계를 참조하세요.",
+    "message": "통합 신뢰도가 구성되어 있지만, 선택한 클래스가 통합 템플릿을 대체하는 자체 추출 Task 프롬프트를 설정합니다. 이 클래스의 신뢰도가 인라인으로 반환되지 않으면 독립 신뢰도 평가 단계가 이 프롬프트로 점수를 매깁니다. 추출 단계를 참조하세요.",
     "sourceHash": "33de377db2c390d3"
   },
   "configuration.promptPreview.copy.failed": {
@@ -2816,7 +2816,7 @@
     "sourceHash": "a7464d25a9cfce9e"
   },
   "configuration.promptPreview.divergence.forcedTool": {
-    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 스키마가 필수 도구로도 전송됩니다. 토큰 합계에 포함되는 <strong>Tool Schema</strong> 탭을 참조하세요. <code>{pattern}</code>에 맞지 않는 속성 이름은 요청 시 전송에 안전한 철자로 바뀌고 저장된 결과에서는 작성한 그대로 복원되므로, 탭에는 정리된 이름이 아닌 작성한 이름이 표시됩니다{count, plural, =0 {} other {(이 클래스에서 #개)}}.",
+    "message": "<strong>{setting}</strong>이(가) 켜져 있으므로 스키마가 필수 도구로도 전송됩니다. 토큰 합계에 포함되는 <strong>도구 스키마</strong> 탭을 참조하세요. <code>{pattern}</code>에 맞지 않는 속성 이름은 요청 시 전송에 안전한 철자로 바뀌고 저장된 결과에서는 작성한 그대로 복원되므로, 탭에는 정리된 이름이 아닌 작성한 이름이 표시됩니다{count, plural, =0 {} other {(이 클래스에서 #개)}}.",
     "sourceHash": "041c620295bcdd45"
   },
   "configuration.promptPreview.divergence.header": {
@@ -3048,7 +3048,7 @@
     "sourceHash": "772411ce95798652"
   },
   "configuration.toolsPanel.editingTabsAndPreview": {
-    "message": "<strong>Processing Settings</strong> 탭에는 처리 단계의 설정(OCR, 분류, 추출, 신뢰도 평가, 요약, 검토 라우팅 등)이 있습니다. <strong>Document Schema</strong> 및 <strong>Policy Schema</strong> 탭에서 문서 클래스와 검증 규칙을 편집하고, <strong>Preview prompts</strong> 버튼으로 구성 값이 채워진 각 단계의 프롬프트 내용을 확인하세요. 미리 보기는 단계에 포함된 자리 표시자와 비어 있는 자리 표시자를 보여 주며, 요청의 정확한 바이트는 아닙니다.",
+    "message": "<strong>Processing Settings</strong> 탭에는 처리 단계의 설정(OCR, 분류, 추출, 신뢰도 평가, 요약, 검토 라우팅 등)이 있습니다. <strong>Document Schema</strong> 및 <strong>Policy Schema</strong> 탭에서 문서 클래스와 검증 규칙을 편집하고, <strong>프롬프트 미리 보기</strong> 버튼으로 구성 값이 채워진 각 단계의 프롬프트 내용을 확인하세요. 미리 보기는 단계에 포함된 자리 표시자와 비어 있는 자리 표시자를 보여 주며, 요청의 정확한 바이트는 아닙니다.",
     "sourceHash": "45526c37ae89f806"
   },
   "discovery.policyGroup.constraint": {
@@ -3088,7 +3088,7 @@
     "sourceHash": "a51bc16e7fc4d53d"
   },
   "discovery.policyGroupChange.groupAmbiguous": {
-    "message": "둘 이상의 정책 클래스에 이 그룹이 있습니다({classNames}). Configuration → Policy Schema에서 클래스를 병합하거나 하나를 제외한 모든 클래스에서 그룹을 제거하세요.",
+    "message": "둘 이상의 정책 클래스에 이 그룹이 있습니다({classNames}). 구성 → Policy Schema에서 클래스를 병합하거나 하나를 제외한 모든 클래스에서 그룹을 제거하세요.",
     "sourceHash": "795b09ed5c630a9d"
   },
   "discovery.policyGroupChange.loadError": {
@@ -3100,7 +3100,7 @@
     "sourceHash": "9d4daa337d767c1d"
   },
   "discovery.policyGroupChange.modeDescription": {
-    "message": "규칙은 여기에서 선택한 이름으로만 일치하며 추측하지 않습니다. 대체된 규칙은 그룹에서 제거되며, 프로필의 이전 개정 버전에는 그대로 남아 있습니다.",
+    "message": "규칙은 여기에서 선택한 이름으로만 일치하며 추측하지 않습니다. 대체된 규칙은 그룹에서 제거되며, 프로필의 이전 리비전에는 그대로 남아 있습니다.",
     "sourceHash": "ccfda98638d2799f"
   },
   "discovery.policyGroupChange.modeLabel": {
@@ -3112,7 +3112,7 @@
     "sourceHash": "0dd5cac1fbd08cfa"
   },
   "discovery.policyGroupChange.noRulesChosen": {
-    "message": "대체할 규칙을 하나 이상 선택하거나 Add to group을 선택하세요.",
+    "message": "대체할 규칙을 하나 이상 선택하거나 그룹에 추가를 선택하세요.",
     "sourceHash": "f5f37bd83ca62792"
   },
   "discovery.policyGroupChange.replace": {
@@ -3264,7 +3264,7 @@
     "sourceHash": "27c2ccd962c2b8dc"
   },
   "documentActions.editPageText.notice": {
-    "message": "Save and Reprocess는 이 페이지의 텍스트를 저장한 다음 페이지가 포함된 섹션을 다시 추출하여 수동으로 수정한 값을 포함한 해당 값을 대체합니다. 문서가 검토 대기 중이면 검토가 완료됨으로 표시되고 정책 규칙 검증 결과가 지워집니다.",
+    "message": "저장 및 재처리는 이 페이지의 텍스트를 저장한 다음 페이지가 포함된 섹션을 다시 추출하여 수동으로 수정한 값을 포함한 해당 값을 대체합니다. 문서가 검토 대기 중이면 검토가 완료됨으로 표시되고 정책 규칙 검증 결과가 지워집니다.",
     "sourceHash": "4e14ec9cd5278f45"
   },
   "documentActions.editPageText.save": {
@@ -3316,7 +3316,7 @@
     "sourceHash": "6d5f0578d4e545a3"
   },
   "documentActions.pageGrouping.consequence": {
-    "message": "<b>Save page grouping</b>은 이 문서의 섹션 그룹화를 다시 작성하고 검토자가 수정한 값을 포함하여 추출된 필드 값을 유지합니다. 문서가 재처리되지 않으므로 값이 해당 페이지와 더 이상 일치하지 않을 수 있습니다. <b>Save and Re-extract</b>는 그룹화를 저장한 다음 클래스나 페이지가 변경된 섹션을 다시 추출하여 해당 값을 대체합니다.",
+    "message": "<b>페이지 그룹화 저장</b>은 이 문서의 섹션 그룹화를 다시 작성하고 검토자가 수정한 값을 포함하여 추출된 필드 값을 유지합니다. 문서가 재처리되지 않으므로 값이 해당 페이지와 더 이상 일치하지 않을 수 있습니다. <b>저장 후 다시 추출</b>은 그룹화를 저장한 다음 클래스나 페이지가 변경된 섹션을 다시 추출하여 해당 값을 대체합니다.",
     "sourceHash": "cac783951a140ff8"
   },
   "documentActions.pageGrouping.reextracting": {
@@ -3348,7 +3348,7 @@
     "sourceHash": "5330a44f408e656f"
   },
   "documentActions.reasons.historical": {
-    "message": "이전 버전을 보는 동안에는 사용할 수 없습니다. Version History에서 Return to current version을 선택하세요.",
+    "message": "이전 버전을 보는 동안에는 사용할 수 없습니다. 버전 기록에서 현재 버전으로 돌아가기를 선택하세요.",
     "sourceHash": "23f22bed935b699e"
   },
   "documentActions.reasons.legacyReviewRegroup": {
@@ -3408,7 +3408,7 @@
     "sourceHash": "79045a0c64656299"
   },
   "documentActions.reasons.reextractOrderOnly": {
-    "message": "페이지 순서만 변경되어 다시 추출할 항목이 없습니다. Save page grouping을 선택하세요.",
+    "message": "페이지 순서만 변경되어 다시 추출할 항목이 없습니다. 페이지 그룹화 저장을 선택하세요.",
     "sourceHash": "e32f804231d97fe9"
   },
   "documentActions.reasons.reviewOwner": {
@@ -3424,7 +3424,7 @@
     "sourceHash": "1fee3bac73aa6a19"
   },
   "documentActions.reasons.reviewerUnclaimed": {
-    "message": "먼저 Start Review를 선택하세요. 검토자는 문서의 검토를 보유한 상태에서 문서를 변경합니다.",
+    "message": "먼저 검토 시작을 선택하세요. 검토자는 문서의 검토를 보유한 상태에서 문서를 변경합니다.",
     "sourceHash": "2c2c86248cef1ce7"
   },
   "documentActions.reasons.ruleValidationHistorical": {
@@ -3632,7 +3632,7 @@
     "sourceHash": "80fd7eaa09e62305"
   },
   "documentActions.startReview.claimed": {
-    "message": "이제 {name}의 검토를 맡았습니다. 작업하려면 Edit를 선택하세요.",
+    "message": "이제 {name}의 검토를 맡았습니다. 작업하려면 편집을 선택하세요.",
     "sourceHash": "345f805c67d99334"
   },
   "documentActions.startReview.failed": {
@@ -4964,7 +4964,7 @@
     "sourceHash": "c167c511becd22cd"
   },
   "documents.jsonEditor.noBaselineBody": {
-    "message": "이 섹션에는 기준선 데이터가 없습니다. \"Use as Evaluation Baseline\"을 사용하여 현재 예측에서 기준선 데이터를 생성하세요.",
+    "message": "이 섹션에는 기준선 데이터가 없습니다. \"평가 기준선으로 사용\"을 사용하여 현재 예측에서 기준선 데이터를 생성하세요.",
     "sourceHash": "f7f105d910cfe6a1"
   },
   "documents.jsonEditor.noBaselineTitle": {
@@ -5124,7 +5124,7 @@
     "sourceHash": "20a5bd5e179c82bc"
   },
   "documents.list.claimRefused": {
-    "message": "Start Review가 거부됨",
+    "message": "검토 시작이 거부됨",
     "sourceHash": "fb1d45399d2b6ad3"
   },
   "documents.list.downloadFailed": {
@@ -5188,11 +5188,11 @@
     "sourceHash": "77266c8334559a3f"
   },
   "documents.list.releaseRefused": {
-    "message": "Release Review가 거부됨",
+    "message": "검토 해제가 거부됨",
     "sourceHash": "a6ca4bd28932f689"
   },
   "documents.list.sendToReviewResults": {
-    "message": "Send to review 결과",
+    "message": "검토로 보내기 결과",
     "sourceHash": "49d1d8ec23d0c37e"
   },
   "documents.list.testViewDestructiveDisabled": {
@@ -5476,7 +5476,7 @@
     "sourceHash": "1a15340561254c1c"
   },
   "documents.pageText.markdownNote": {
-    "message": "마크다운 보기에서는 신뢰도 점수와 경계 상자를 사용할 수 없습니다. 확인하려면 OCR Lines로 전환하세요.",
+    "message": "마크다운 보기에서는 신뢰도 점수와 경계 상자를 사용할 수 없습니다. 확인하려면 OCR 줄로 전환하세요.",
     "sourceHash": "25f7ac3b320fb591"
   },
   "documents.pageText.navBlockedUnfinished": {
@@ -6172,7 +6172,7 @@
     "sourceHash": "576b8e9b5d29e7ce"
   },
   "documents.processingReport.details.estimateNote": {
-    "message": "OCR 추정치(~{estimate})는 추출 전 예상값이며 실제로 추출된 {rows, plural, other {행 #개}}(Document Data에 표시되는 기준 개수)와 다를 수 있습니다.",
+    "message": "OCR 추정치(~{estimate})는 추출 전 예상값이며 실제로 추출된 {rows, plural, other {행 #개}}(문서 데이터에 표시되는 기준 개수)와 다를 수 있습니다.",
     "sourceHash": "ae2ec99cf84f8eb8"
   },
   "documents.processingReport.details.formatChecks": {
@@ -6460,11 +6460,11 @@
     "sourceHash": "010f131d297b91c3"
   },
   "documents.processingReport.path.recoveredByEscalation": {
-    "message": "<strong>{rows}</strong>{rows, plural, other {개}} 행을 복구했으며, 그중 {escalated}개는 {model}(으)로 에스컬레이션하여 복구했습니다.",
+    "message": "행 <strong>{rows}</strong>{rows, plural, other {개}}를 복구했으며, 그중 {escalated}개는 {model}(으)로 에스컬레이션하여 복구했습니다.",
     "sourceHash": "55a00499e4aae31a"
   },
   "documents.processingReport.path.recoveredByRetry": {
-    "message": "<strong>{rows}</strong>{rows, plural, other {개}} 행을 복구했으며, 그중 {retried}개는 동일 모델 재시도로 복구했습니다.",
+    "message": "행 <strong>{rows}</strong>{rows, plural, other {개}}를 복구했으며, 그중 {retried}개는 동일 모델 재시도로 복구했습니다.",
     "sourceHash": "2777167f2f47adb7"
   },
   "documents.processingReport.path.recoveryAllScored": {
@@ -6600,7 +6600,7 @@
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.reprocessModal.bdaNote": {
-    "message": "<strong>참고:</strong> BDA 프로젝트 블루프린트를 선택한 구성 프로필과 일치시키려면 View/Edit Configuration 페이지에서 구성 프로필에 대해 \"Sync To BDA\"를 실행하세요.",
+    "message": "<strong>참고:</strong> BDA 프로젝트 블루프린트를 선택한 구성 프로필과 일치시키려면 구성 보기/편집 페이지에서 구성 프로필에 대해 \"BDA로 동기화\"를 실행하세요.",
     "sourceHash": "7594b90f5fc2e9c7"
   },
   "documents.reprocessModal.cancel": {
@@ -6936,7 +6936,7 @@
     "sourceHash": "02bd349299173f7f"
   },
   "documents.status.hitlInProgress": {
-    "message": "사람 검토 진행 중",
+    "message": "사람 검토 중",
     "sourceHash": "c043c52a14d50a0e"
   },
   "documents.status.inProgress": {
@@ -7220,7 +7220,7 @@
     "sourceHash": "2617588a9cab5f14"
   },
   "documents.table.reprocess.scanning": {
-    "message": "선택한 문서 {count, plural, other {#개를}} 아직 맬웨어 검사 중입니다. 검사 결과가 나오면 Reprocess를 사용할 수 있습니다.",
+    "message": "선택한 문서 {count, plural, other {#개를}} 아직 맬웨어 검사 중입니다. 검사 결과가 나오면 재처리를 사용할 수 있습니다.",
     "sourceHash": "8ffa452cec8ee017"
   },
   "documents.table.reprocess.title": {
@@ -7708,7 +7708,7 @@
     "sourceHash": "c3a07af687905540"
   },
   "editScreen.bar.claim": {
-    "message": "가져오기",
+    "message": "담당하기",
     "sourceHash": "4ca41db028253700"
   },
   "editScreen.bar.claimHint": {
@@ -7844,11 +7844,11 @@
     "sourceHash": "a1f19c5ac1227ccd"
   },
   "editScreen.directEdit.regroupConsequence": {
-    "message": "페이지를 이동하면 이 문서의 <b>섹션 그룹화</b>가 다시 작성됩니다. 추출된 필드 값은 <b>유지</b>되고 문서는 다시 처리되지 <b>않으므로</b> 값이 페이지와 더 이상 일치하지 않을 수 있습니다. 파이프라인에서 값을 다시 추출하려면 문서 페이지의 <b>More Actions › Edit Page Grouping</b>을 열고 <b>Save and Re-extract</b>를 선택하세요. 이 화면의 <b>{processChanges}</b>은(는) 섹션에 이미 있는 값을 유지합니다.",
+    "message": "페이지를 이동하면 이 문서의 <b>섹션 그룹화</b>가 다시 작성됩니다. 추출된 필드 값은 <b>유지</b>되고 문서는 다시 처리되지 <b>않으므로</b> 값이 페이지와 더 이상 일치하지 않을 수 있습니다. 파이프라인에서 값을 다시 추출하려면 문서 페이지의 <b>추가 작업 › 페이지 그룹화 편집</b>을 열고 <b>저장 후 다시 추출</b>을 선택하세요. 이 화면의 <b>{processChanges}</b>은(는) 섹션에 이미 있는 값을 유지합니다.",
     "sourceHash": "4eab3da9cb81cfba"
   },
   "editScreen.directEdit.regroupRoleReason": {
-    "message": "Edit Page Grouping에는 관리자 또는 검토자 역할이 필요합니다.",
+    "message": "페이지 그룹화 편집에는 관리자 또는 검토자 역할이 필요합니다.",
     "sourceHash": "012c8d10c0bac09f"
   },
   "editScreen.directEdit.saved": {
@@ -7960,7 +7960,7 @@
     "sourceHash": "5a5b15c6dda7e700"
   },
   "editScreen.page.claim": {
-    "message": "할당받기",
+    "message": "담당하기",
     "sourceHash": "4ca41db028253700"
   },
   "editScreen.page.refreshDiscard.confirm": {
@@ -8012,7 +8012,7 @@
     "sourceHash": "0ebbe326fcc24abc"
   },
   "editScreen.productionItem.action.claim": {
-    "message": "항목 가져오기",
+    "message": "항목 담당하기",
     "sourceHash": "25aaa4e6f006d5e8"
   },
   "editScreen.productionItem.action.process": {
@@ -8076,15 +8076,15 @@
     "sourceHash": "aad43a4c162ae73c"
   },
   "editScreen.productionItem.assignedJustNow": {
-    "message": "방금 {assignee}에게 할당되었습니다. 편집하고 변경 사항을 처리하려면 Take over를 사용하세요.",
+    "message": "방금 {assignee}에게 할당되었습니다. 편집하고 변경 사항을 처리하려면 인수를 사용하세요.",
     "sourceHash": "2079d73328c8975e"
   },
   "editScreen.productionItem.assignedJustNowNoAssignee": {
-    "message": "방금 다른 검토자에게 할당되었습니다. 편집하고 변경 사항을 처리하려면 Take over를 사용하세요.",
+    "message": "방금 다른 검토자에게 할당되었습니다. 편집하고 변경 사항을 처리하려면 인수를 사용하세요.",
     "sourceHash": "a1338316257176f9"
   },
   "editScreen.productionItem.assignedTakeOver": {
-    "message": "{assignee}에게 할당되었습니다. 편집하고 변경 사항을 처리하려면 Take over를 사용하세요.",
+    "message": "{assignee}에게 할당되었습니다. 편집하고 변경 사항을 처리하려면 인수를 사용하세요.",
     "sourceHash": "435c79511d0d3d73"
   },
   "editScreen.productionItem.baselineCopying": {
@@ -8092,7 +8092,7 @@
     "sourceHash": "7cedffd898bbb703"
   },
   "editScreen.productionItem.claimToRegroup": {
-    "message": "페이지 그룹화를 변경하려면 먼저 이 항목을 가져오세요",
+    "message": "페이지 그룹화를 변경하려면 먼저 이 항목을 담당하세요",
     "sourceHash": "2e03038fc355caf6"
   },
   "editScreen.productionItem.documentHeader": {
@@ -8232,7 +8232,7 @@
     "sourceHash": "d6504dda85f5360f"
   },
   "editScreen.productionItem.skipBody": {
-    "message": "이 항목은 할당 해제되고 완료되지 않은 상태로 대기열에 돌아갑니다. 저장한 편집 내용은 다음에 가져가는 사람을 위해 유지됩니다.",
+    "message": "이 항목은 할당 해제되고 완료되지 않은 상태로 대기열에 돌아갑니다. 저장한 편집 내용은 다음에 담당하는 사람을 위해 유지됩니다.",
     "sourceHash": "1a08ac33ac978441"
   },
   "editScreen.productionItem.skipHeader": {
@@ -8276,7 +8276,7 @@
     "sourceHash": "9e192b36499957cc"
   },
   "editScreen.productionItem.viewOnlyClaim": {
-    "message": "보기 전용입니다. 작업하려면 이 항목을 가져오세요. 그러면 나에게 할당되고 홈 › Tasks에 표시됩니다.",
+    "message": "보기 전용입니다. 작업하려면 이 항목을 담당하세요. 그러면 나에게 할당되고 홈 › Tasks에 표시됩니다.",
     "sourceHash": "796c65cb7ffb2df1"
   },
   "editScreen.productionItem.viewOnlyQueue": {
@@ -8284,7 +8284,7 @@
     "sourceHash": "6e1d071bdc6f9f88"
   },
   "editScreen.sectionEditor.baselineHint": {
-    "message": "이 문서에는 평가 기준선이 있습니다. 클래스뿐 아니라 모든 필드를 기준선과 비교하려면 <b>Show Evaluation</b>을 켜세요.",
+    "message": "이 문서에는 평가 기준선이 있습니다. 클래스뿐 아니라 모든 필드를 기준선과 비교하려면 <b>평가 표시</b>를 켜세요.",
     "sourceHash": "fdf40e58cf927ae8"
   },
   "editScreen.sectionEditor.comparison.body": {
@@ -8336,7 +8336,7 @@
     "sourceHash": "e380c18850ce56a9"
   },
   "editScreen.sectionEditor.filterNeedsEvaluation": {
-    "message": "먼저 Show Evaluation을 켜세요",
+    "message": "먼저 평가 표시를 켜세요",
     "sourceHash": "f55ca808076ee6ed"
   },
   "editScreen.sectionEditor.loadFailed": {
@@ -8420,7 +8420,7 @@
     "sourceHash": "38b7d40af84ac198"
   },
   "editScreen.shared.claimed": {
-    "message": "{name}을(를) 가져왔습니다. 홈 › Tasks에 있습니다.",
+    "message": "{name}을(를) 담당했습니다. 홈 › Tasks에 있습니다.",
     "sourceHash": "3af5e92866a8f0b2"
   },
   "editScreen.shared.couldNotOpenDocument": {
@@ -8492,11 +8492,11 @@
     "sourceHash": "edcad8677c3b3843"
   },
   "editScreen.testSetSlots.classCorrectedDocument": {
-    "message": "클래스가 {documentClass}(으)로 수정되었습니다. 이 문서에는 작성된 정답 데이터가 있으므로 필드 값을 다시 추출하지 않고 유지했습니다. 변경이 필요하면 여기 또는 JSON Editor 탭에서 편집하세요.",
+    "message": "클래스가 {documentClass}(으)로 수정되었습니다. 이 문서에는 작성된 정답 데이터가 있으므로 필드 값을 다시 추출하지 않고 유지했습니다. 변경이 필요하면 여기 또는 JSON 편집기 탭에서 편집하세요.",
     "sourceHash": "9f4be8c1e42c6431"
   },
   "editScreen.testSetSlots.classCorrectedSection": {
-    "message": "섹션 {sectionId}의 클래스가 {documentClass}(으)로 수정되었습니다. 이 섹션에는 작성된 정답 데이터가 있으므로 필드 값을 다시 추출하지 않고 유지했습니다. 값을 변경해야 하면 여기 또는 JSON Editor 탭에서 편집하세요.",
+    "message": "섹션 {sectionId}의 클래스가 {documentClass}(으)로 수정되었습니다. 이 섹션에는 작성된 정답 데이터가 있으므로 필드 값을 다시 추출하지 않고 유지했습니다. 값을 변경해야 하면 여기 또는 JSON 편집기 탭에서 편집하세요.",
     "sourceHash": "cfcfe5959e0c2c33"
   },
   "editScreen.testSetSlots.documentTailAuthored": {
@@ -8520,19 +8520,19 @@
     "sourceHash": "6c9bfd6cea5d72fd"
   },
   "editScreen.testSetSlots.emptyHintMerge": {
-    "message": "페이지가 다른 섹션에 속한다면 이 섹션을 따로 분류하는 대신 <b>Edit Page Grouping</b>에서 병합할 수 있습니다.",
+    "message": "페이지가 다른 섹션에 속한다면 이 섹션을 따로 분류하는 대신 <b>페이지 그룹화 편집</b>에서 병합할 수 있습니다.",
     "sourceHash": "456a95e86209d1fc"
   },
   "editScreen.testSetSlots.emptyHintPerSection": {
-    "message": "모델이 값을 채우게 하려면 <b>Edit Page Grouping</b>에서 클래스를 변경하고 <b>Re-extract</b>를 선택하세요. 이 섹션만 다시 추출되고 다른 섹션은 그대로 유지됩니다. 또는 <b>JSON Editor</b> 탭에서 값을 직접 입력하세요.",
+    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하세요. 이 섹션만 다시 추출되고 다른 섹션은 그대로 유지됩니다. 또는 <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
     "sourceHash": "5a300e6a35dfe8dc"
   },
   "editScreen.testSetSlots.emptyHintSingle": {
-    "message": "모델이 값을 채우게 하려면 <b>Edit Page Grouping</b>에서 클래스를 변경하고 <b>Re-extract</b>를 선택하거나, <b>JSON Editor</b> 탭에서 값을 직접 입력하세요.",
+    "message": "모델이 값을 채우게 하려면 <b>페이지 그룹화 편집</b>에서 클래스를 변경하고 <b>다시 추출</b>을 선택하거나, <b>JSON 편집기</b> 탭에서 값을 직접 입력하세요.",
     "sourceHash": "32de7303c33243f8"
   },
   "editScreen.testSetSlots.emptyNoClass": {
-    "message": "이 섹션에는 문서 클래스가 없어 추출에 사용할 스키마가 없으므로 필드가 없습니다. 먼저 Edit Page Grouping에서 클래스를 설정하세요. 그 전에 다시 추출하면 아무것도 생성되지 않습니다.",
+    "message": "이 섹션에는 문서 클래스가 없어 추출에 사용할 스키마가 없으므로 필드가 없습니다. 먼저 페이지 그룹화 편집에서 클래스를 설정하세요. 그 전에 다시 추출하면 아무것도 생성되지 않습니다.",
     "sourceHash": "2ce94603d283cfc0"
   },
   "editScreen.testSetSlots.emptyNoInference": {
@@ -8540,11 +8540,11 @@
     "sourceHash": "ff9aea79ae537fdc"
   },
   "editScreen.testSetSlots.emptyOtherSections": {
-    "message": "이 문서의 다른 섹션에는 값이 있을 수 있습니다. 위의 Section 목록에서 선택하세요.",
+    "message": "이 문서의 다른 섹션에는 값이 있을 수 있습니다. 위의 섹션 목록에서 선택하세요.",
     "sourceHash": "9bdf92ffe0589a72"
   },
   "editScreen.testSetSlots.mergeWarning": {
-    "message": "문서 전체의 클래스를 변경하면 섹션 {count}개가 모두 하나로 병합되고 해당 정답 데이터가 삭제되므로 여기서 Re-extract는 이 섹션에만 적용됩니다.",
+    "message": "문서 전체의 클래스를 변경하면 섹션 {count}개가 모두 하나로 병합되고 해당 정답 데이터가 삭제되므로 여기서 다시 추출은 이 섹션에만 적용됩니다.",
     "sourceHash": "a75f12fa1cfdee26"
   },
   "editScreen.testSetSlots.pagesInSection": {
@@ -8552,15 +8552,15 @@
     "sourceHash": "38124e768b7920d1"
   },
   "editScreen.testSetSlots.pagesInSectionHelp": {
-    "message": "이 섹션이 포함하는 문서 페이지(읽기 순서)입니다. 페이지를 이동하거나 순서를 바꾸거나 섹션의 클래스를 변경하려면 상단의 Edit Page Grouping을 사용하세요.",
+    "message": "이 섹션이 포함하는 문서 페이지(읽기 순서)입니다. 페이지를 이동하거나 순서를 바꾸거나 섹션의 클래스를 변경하려면 상단의 페이지 그룹화 편집을 사용하세요.",
     "sourceHash": "065c1d1979a5321a"
   },
   "editScreen.testSetSlots.pagesMovedBody": {
-    "message": "그룹화가 저장되었으며 필드 값은 변경되지 않았습니다. 하지만 해당 섹션은 다른 페이지 집합에서 추출되었으므로 값이 더 이상 맞지 않을 수 있습니다. 값을 확인하고, 모델이 다시 추출하게 하려면 섹션의 클래스를 변경하고 <b>Re-extract</b>를 사용하세요.",
+    "message": "그룹화가 저장되었으며 필드 값은 변경되지 않았습니다. 하지만 해당 섹션은 다른 페이지 집합에서 추출되었으므로 값이 더 이상 맞지 않을 수 있습니다. 값을 확인하고, 모델이 다시 추출하게 하려면 섹션의 클래스를 변경하고 <b>다시 추출</b>을 사용하세요.",
     "sourceHash": "23fe2acdbe58feb7"
   },
   "editScreen.testSetSlots.pagesMovedBodyPerSection": {
-    "message": "그룹화가 저장되었으며 필드 값은 변경되지 않았습니다. 하지만 해당 섹션은 다른 페이지 집합에서 추출되었으므로 값이 더 이상 맞지 않을 수 있습니다. 값을 확인하고, 모델이 다시 추출하게 하려면 섹션의 클래스를 변경하고 <b>Re-extract</b>를 사용하세요(이 문서에서는 해당 섹션만 다시 추출됩니다).",
+    "message": "그룹화가 저장되었으며 필드 값은 변경되지 않았습니다. 하지만 해당 섹션은 다른 페이지 집합에서 추출되었으므로 값이 더 이상 맞지 않을 수 있습니다. 값을 확인하고, 모델이 다시 추출하게 하려면 섹션의 클래스를 변경하고 <b>다시 추출</b>을 사용하세요(이 문서에서는 해당 섹션만 다시 추출됩니다).",
     "sourceHash": "41c6680d7acba4af"
   },
   "editScreen.testSetSlots.pagesMovedHeader": {
@@ -8576,7 +8576,7 @@
     "sourceHash": "2dd8de49b155c758"
   },
   "editScreen.testSetSlots.previousClassSection": {
-    "message": "이 필드는 <b>{previousClass}</b>(으)로 추출되었습니다. Re-extract는 이 섹션의 필드를 <b>{documentClass}</b> 스키마가 생성하는 필드로 대체합니다. 나머지 {others, plural, other {섹션 #개의}} 페이지, 클래스, 필드는 유지됩니다.",
+    "message": "이 필드는 <b>{previousClass}</b>(으)로 추출되었습니다. 다시 추출은 이 섹션의 필드를 <b>{documentClass}</b> 스키마가 생성하는 필드로 대체합니다. 나머지 {others, plural, other {섹션 #개의}} 페이지, 클래스, 필드는 유지됩니다.",
     "sourceHash": "98518f26eb70a5ba"
   },
   "editScreen.testSetSlots.reextract": {
@@ -8640,11 +8640,11 @@
     "sourceHash": "315b6be6a39c8128"
   },
   "editScreen.toolsPanel.button.cancel": {
-    "message": "<b>Cancel</b>은 완료하지 않고 나가며, 저장되지 않은 편집이 있으면 먼저 확인합니다.",
+    "message": "<b>취소</b>는 완료하지 않고 나가며, 저장되지 않은 편집이 있으면 먼저 확인합니다.",
     "sourceHash": "b6081d60a29ba403"
   },
   "editScreen.toolsPanel.button.editView": {
-    "message": "<b>Edit | View</b>는 Document Editor와 원본 파일 간에 전환합니다. 파일이 표시되는 동안 저장되지 않은 편집은 유지됩니다.",
+    "message": "<b>편집 | 보기</b>는 문서 편집기와 원본 파일 간에 전환합니다. 파일이 표시되는 동안 저장되지 않은 편집은 유지됩니다.",
     "sourceHash": "72307e99d77bf7dd"
   },
   "editScreen.toolsPanel.button.processChanges": {
@@ -8656,7 +8656,7 @@
     "sourceHash": "35b569f47c55efee"
   },
   "editScreen.toolsPanel.button.processChangesQueueItem": {
-    "message": "대기열 항목에서는 검토 종료 방법을 묻고 이어지는 실행의 단계를 나열합니다. <b>Complete the review</b>는 수정 사항을 유지하며, 페이지를 변경한 섹션은 먼저 다시 추출됩니다. <b>Send back for reprocessing</b>은 수정 사항과 페이지 재그룹화를 삭제하고, 문서를 분류부터(BDA 모드에서는 처음부터) 다시 처리합니다.",
+    "message": "대기열 항목에서는 검토 종료 방법을 묻고 이어지는 실행의 단계를 나열합니다. <b>검토 완료</b>는 수정 사항을 유지하며, 페이지를 변경한 섹션은 먼저 다시 추출됩니다. <b>재처리를 위해 반송</b>은 수정 사항과 페이지 재그룹화를 삭제하고, 문서를 분류부터(BDA 모드에서는 처음부터) 다시 처리합니다.",
     "sourceHash": "480cb5d62ad20ce5"
   },
   "editScreen.toolsPanel.button.processChangesTestStudio": {
@@ -8664,11 +8664,11 @@
     "sourceHash": "3434c0f6456ba17d"
   },
   "editScreen.toolsPanel.button.refresh": {
-    "message": "<b>Refresh</b>는 문서를 다시 로드하며, 저장되지 않은 편집이 있으면 먼저 확인합니다.",
+    "message": "<b>새로 고침</b>은 문서를 다시 로드하며, 저장되지 않은 편집이 있으면 먼저 확인합니다.",
     "sourceHash": "71431dfe9caba344"
   },
   "editScreen.toolsPanel.button.save": {
-    "message": "<b>Save</b>는 완료하지 않고 열린 섹션을 저장합니다. 테스트 스튜디오 문서에서는 초안을 유지하며, 버전을 열지 않습니다.",
+    "message": "<b>저장</b>은 완료하지 않고 열린 섹션을 저장합니다. 테스트 스튜디오 문서에서는 초안을 유지하며, 버전을 열지 않습니다.",
     "sourceHash": "54a622387b33f816"
   },
   "editScreen.toolsPanel.button.skip": {
@@ -8676,7 +8676,7 @@
     "sourceHash": "d3ef43a81cfdaece"
   },
   "editScreen.toolsPanel.editor.buttons": {
-    "message": "제목 오른쪽의 버튼: <b>Show Evaluation</b>(문서에 평가 기준선이 있는 경우), <b>Section</b>, <b>Show Fields</b> 및 <b>Edit Page Grouping</b>(섹션 간에 페이지를 이동하고 섹션의 클래스를 변경).",
+    "message": "제목 오른쪽의 버튼: <b>평가 표시</b>(문서에 평가 기준선이 있는 경우), <b>섹션</b>, <b>Show Fields</b> 및 <b>페이지 그룹화 편집</b>(섹션 간에 페이지를 이동하고 섹션의 클래스를 변경).",
     "sourceHash": "d244cc7c8c4ed961"
   },
   "editScreen.toolsPanel.editor.field": {
@@ -8684,7 +8684,7 @@
     "sourceHash": "c47cfcf3b199c88a"
   },
   "editScreen.toolsPanel.editor.readOnly": {
-    "message": "편집할 수 없는 경우 상단의 알림에 이유가 표시되며, 문서를 가져올 수 있으면 Claim 또는 Take over가 함께 표시됩니다.",
+    "message": "편집할 수 없는 경우 상단의 알림에 이유가 표시되며, 문서를 맡을 수 있으면 담당하기 또는 인수가 함께 표시됩니다.",
     "sourceHash": "21395d242a78cccc"
   },
   "editScreen.toolsPanel.editor.reviewReason": {
@@ -8692,7 +8692,7 @@
     "sourceHash": "6e01145a6d51b52b"
   },
   "editScreen.toolsPanel.editor.section": {
-    "message": "Section 목록에서 섹션을 선택하세요. 필드를 스크롤하는 동안 페이지 이미지가 계속 표시됩니다.",
+    "message": "섹션 목록에서 섹션을 선택하세요. 필드를 스크롤하는 동안 페이지 이미지가 계속 표시됩니다.",
     "sourceHash": "a7bd9ea27f811a77"
   },
   "editScreen.toolsPanel.heading.buttons": {
@@ -8732,23 +8732,23 @@
     "sourceHash": "3b3b45cfa6ac0226"
   },
   "editScreen.toolsPanel.moreActions.baseline": {
-    "message": "<b>Use As Evaluation Baseline</b>(관리자 및 작성자): 완료된 문서의 결과를 평가 기준선으로 복사합니다.",
+    "message": "<b>평가 기준선으로 사용</b>(관리자 및 작성자): 완료된 문서의 결과를 평가 기준선으로 복사합니다.",
     "sourceHash": "d99a0d2620787890"
   },
   "editScreen.toolsPanel.report.history": {
-    "message": "<b>History</b>: 저장된 모든 필드 편집과 항목 작업자를 표시합니다.",
+    "message": "<b>기록</b>: 저장된 모든 필드 편집과 항목 작업자를 표시합니다.",
     "sourceHash": "5d80ed51cf9fc841"
   },
   "editScreen.toolsPanel.report.policyRuleValidation": {
-    "message": "<b>Policy Rule Validation Summary</b>: 문서가 통과하거나 실패한 정책 규칙과 각각의 이유를 표시합니다.",
+    "message": "<b>정책 규칙 검증 요약</b>: 문서가 통과하거나 실패한 정책 규칙과 각각의 이유를 표시합니다.",
     "sourceHash": "900e300b29d778e3"
   },
   "editScreen.toolsPanel.report.processing": {
-    "message": "<b>Processing Report</b>: 열린 섹션이 추출된 방식을 표시합니다.",
+    "message": "<b>처리 보고서</b>: 열린 섹션이 추출된 방식을 표시합니다.",
     "sourceHash": "5a5b06216c8c4983"
   },
   "editScreen.toolsPanel.report.summary": {
-    "message": "<b>Summary</b>: 완료된 문서의 요약을 표시합니다.",
+    "message": "<b>요약</b>: 완료된 문서의 요약을 표시합니다.",
     "sourceHash": "8d4a3548c29da352"
   },
   "editScreen.toolsPanel.title": {
@@ -8844,7 +8844,7 @@
     "sourceHash": "fe3436af86b47d22"
   },
   "guidedTour.step.getStarted.content": {
-    "message": "언제든지 빠른 시작 어시스턴트를 열어 구성을 설정하거나 질문하세요. 지금 열려면 Finish를 클릭하세요.",
+    "message": "언제든지 빠른 시작 어시스턴트를 열어 구성을 설정하거나 질문하세요. 지금 열려면 완료를 클릭하세요.",
     "sourceHash": "cfc40ba111f33260"
   },
   "guidedTour.step.getStarted.title": {
@@ -9008,19 +9008,19 @@
     "sourceHash": "92f13faefc670d67"
   },
   "helpPanel.documentDetails.barButtons": {
-    "message": "<b>Refresh</b>로 페이지를 새로 고치고, <b>Troubleshoot</b>로 문제 원인을 확인하고, <b>Edit</b>로 문서의 추출된 값을 편집합니다.",
+    "message": "<b>새로 고침</b>으로 페이지를 새로 고치고, <b>문제 해결</b>로 문제 원인을 확인하고, <b>편집</b>으로 문서의 추출된 값을 편집합니다.",
     "sourceHash": "f431a0bd2cbe4490"
   },
   "helpPanel.documentDetails.barMoreActions": {
-    "message": "<b>More Actions</b>: Edit Page Grouping, Re-extract Sections, Edit Page Text, Reset Page Class, Use As Evaluation Baseline, Skip All Reviews, 이어서 다운로드(문서 출력의 ZIP), 이어서 Reprocess, Abort 및 Delete가 있습니다.",
+    "message": "<b>추가 작업</b>: 페이지 그룹화 편집, 섹션 다시 추출, 페이지 텍스트 편집, 페이지 클래스 재설정, 평가 기준선으로 사용, 모든 검토 건너뛰기, 이어서 다운로드(문서 출력의 ZIP), 이어서 재처리, 중단 및 삭제가 있습니다.",
     "sourceHash": "6188fdfa31e4a1f4"
   },
   "helpPanel.documentDetails.barReports": {
-    "message": "<b>Reports</b>: Summary, Evaluation Report, Policy Rule Validation Summary, Estimated Cost 및 Processing Flow가 각각 대화 상자로 표시됩니다.",
+    "message": "<b>보고서</b>: 요약, 평가 보고서, 정책 규칙 검증 요약, 예상 비용 및 처리 흐름이 각각 대화 상자로 표시됩니다.",
     "sourceHash": "ce2628ca2df62c9b"
   },
   "helpPanel.documentDetails.barSwitch": {
-    "message": "<b>Details | Source</b>는 페이지의 패널과 원본 파일 사이를 전환합니다.",
+    "message": "<b>세부 정보 | 소스</b>는 페이지의 패널과 원본 파일 사이를 전환합니다.",
     "sourceHash": "50a40d34eb20d9f5"
   },
   "helpPanel.documentDetails.docsAssessment": {
@@ -9112,7 +9112,7 @@
     "sourceHash": "ad635868ab09c4a3"
   },
   "helpPanel.documents.feature4": {
-    "message": "사람 검토를 위한 문서 할당 요청 또는 해제",
+    "message": "사람 검토를 위한 문서 담당 또는 해제",
     "sourceHash": "aa484fdf58dfc52d"
   },
   "helpPanel.documents.feature5": {
@@ -9160,7 +9160,7 @@
     "sourceHash": "2d563211776b87a9"
   },
   "helpPanel.feedback.troubleshootHint": {
-    "message": "문서 처리 실패의 경우 실패한 문서에서 <strong>Troubleshoot</strong> 에이전트를 실행하고 <strong>Report this issue on GitHub</strong>을(를) 사용하여 결과를 첨부하세요. 이슈는 공개되므로 제출하기 전에 민감한 데이터를 가리세요.",
+    "message": "문서 처리 실패의 경우 실패한 문서에서 <strong>문제 해결</strong> 에이전트를 실행하고 <strong>GitHub에 문제 보고</strong>를 사용하여 결과를 첨부하세요. 이슈는 공개되므로 제출하기 전에 민감한 데이터를 가리세요.",
     "sourceHash": "8d86866a57bc73f7"
   },
   "helpPanel.feedback.viewIssues": {
@@ -9248,7 +9248,7 @@
     "sourceHash": "7157e447f7840328"
   },
   "helpPanel.upload.queue": {
-    "message": "업로드 후 문서는 처리 대기열에 자동으로 추가되며, 처리가 시작되면 Documents 목록에 표시됩니다",
+    "message": "업로드 후 문서는 처리 대기열에 자동으로 추가되며, 처리가 시작되면 문서 목록에 표시됩니다",
     "sourceHash": "19de60b1cb89a6ef"
   },
   "helpPanel.upload.title": {
@@ -9260,7 +9260,7 @@
     "sourceHash": "aab7685123cf4b02"
   },
   "home.toolsPanels.inboxIntro": {
-    "message": "플랫폼에서 나 또는 내가 속한 그룹에 보내는 메시지입니다. 대기 중인 검토 작업, 할당, 곧 만료되거나 해제된 클레임, 완료된 일괄 검토 Jobs가 포함됩니다.",
+    "message": "플랫폼에서 나 또는 내가 속한 그룹에 보내는 메시지입니다. 대기 중인 검토 작업, 할당, 곧 만료되거나 해제된 담당, 완료된 일괄 검토 Jobs가 포함됩니다.",
     "sourceHash": "87b03970e4c810f1"
   },
   "home.toolsPanels.inboxLinkInbox": {
@@ -9280,15 +9280,15 @@
     "sourceHash": "bc29d7f27aecbe74"
   },
   "home.toolsPanels.inboxMark": {
-    "message": "메시지를 읽음 또는 읽지 않음으로 표시하거나 삭제합니다. <b>More actions</b>는 모두 읽음으로 표시하거나 읽은 메시지를 지웁니다.",
+    "message": "메시지를 읽음 또는 읽지 않음으로 표시하거나 삭제합니다. <b>추가 작업</b>은 모두 읽음으로 표시하거나 읽은 메시지를 지웁니다.",
     "sourceHash": "31a9206692dec483"
   },
   "home.toolsPanels.inboxOpen": {
-    "message": "메시지를 열어 읽습니다. <b>Open</b>은 해당 메시지와 관련된 페이지로 이동합니다.",
+    "message": "메시지를 열어 읽습니다. <b>열기</b>는 해당 메시지와 관련된 페이지로 이동합니다.",
     "sourceHash": "f81d413b0af925b9"
   },
   "home.toolsPanels.inboxRetention": {
-    "message": "메시지는 제한된 기간 동안 사용자별 한도까지 보관됩니다(구성 › 처리 설정 › Review Routing › Inbox messages).",
+    "message": "메시지는 제한된 기간 동안 사용자별 한도까지 보관됩니다(구성 › Processing Settings › Review Routing › Inbox messages).",
     "sourceHash": "2e78926d8673d340"
   },
   "home.toolsPanels.inboxSettings": {
@@ -9376,7 +9376,7 @@
     "sourceHash": "23530ff280547557"
   },
   "home.toolsPanels.jobsWhoStarted": {
-    "message": "실행은 문서 목록(<b>Review › Skip All Reviews</b>) 또는 프로덕션 대기열 페이지에서 시작합니다.",
+    "message": "실행은 문서 목록(<b>검토 › 모든 검토 건너뛰기</b>) 또는 프로덕션 대기열 페이지에서 시작합니다.",
     "sourceHash": "051c8ce0758f6253"
   },
   "home.toolsPanels.linkHumanReview": {
@@ -9396,11 +9396,11 @@
     "sourceHash": "b5658fc8edda24f9"
   },
   "home.toolsPanels.queuesClaim": {
-    "message": "대기열 페이지에서 항목을 할당받거나 <b>Next item</b>을 선택하여 홈 › Tasks에서 작업하세요.",
+    "message": "대기열 페이지에서 항목을 담당하거나 <b>다음 항목</b>을 선택하여 홈 › Tasks에서 작업하세요.",
     "sourceHash": "8a74218be1115915"
   },
   "home.toolsPanels.queuesCounts": {
-    "message": "각 대기열과 대기 중 및 할당된 항목 수입니다. 대기열을 열면 항목을 볼 수 있습니다.",
+    "message": "각 대기열과 대기 중 및 담당 중인 항목 수입니다. 대기열을 열면 항목을 볼 수 있습니다.",
     "sourceHash": "58c1180c7468afdf"
   },
   "home.toolsPanels.queuesIntro": {
@@ -9408,7 +9408,7 @@
     "sourceHash": "b7895012209c6d0e"
   },
   "home.toolsPanels.queuesSkipAll": {
-    "message": "검토자는 대기열 페이지의 <b>Skip All Reviews</b>로 대기 중인 항목을 검토하지 않고 완료할 수도 있습니다.",
+    "message": "검토자는 대기열 페이지의 <b>모든 검토 건너뛰기</b>로 대기 중인 항목을 검토하지 않고 완료할 수도 있습니다.",
     "sourceHash": "ef92ebf4601231df"
   },
   "home.toolsPanels.queuesTitle": {
@@ -9420,11 +9420,11 @@
     "sourceHash": "9ce29806a317b57c"
   },
   "home.toolsPanels.tasksClaimMore": {
-    "message": "홈 › 대기열에서 작업을 더 할당받으세요.",
+    "message": "홈 › 대기열에서 작업을 더 담당하세요.",
     "sourceHash": "36cc331ac5d3f34a"
   },
   "home.toolsPanels.tasksIntro": {
-    "message": "내가 맡은 검토 작업: 직접 할당받았거나 관리자가 할당한 프로덕션 대기열 항목과 주석을 작성할 테스트 스튜디오 문서입니다.",
+    "message": "내가 맡은 검토 작업: 직접 담당했거나 관리자가 할당한 프로덕션 대기열 항목과 주석을 작성할 테스트 스튜디오 문서입니다.",
     "sourceHash": "d53ad96217a6bae1"
   },
   "home.toolsPanels.tasksOpen": {
@@ -10648,7 +10648,7 @@
     "sourceHash": "c8cbaa7fad7fec30"
   },
   "pricing.layout.defaultUnitsAlwaysApply": {
-    "message": "저장된 가격은 기본 가격 위에 적용되므로 기본 단위는 삭제할 수 없습니다. 기본 단위의 비용을 없애려면 가격을 0으로 설정하세요. 기본 단위의 변경을 취소하려면 해당 행에서 Restore default price를 선택하세요.",
+    "message": "저장된 가격은 기본 가격 위에 적용되므로 기본 단위는 삭제할 수 없습니다. 기본 단위의 비용을 없애려면 가격을 0으로 설정하세요. 기본 단위의 변경을 취소하려면 해당 행에서 기본 가격 복원을 선택하세요.",
     "sourceHash": "42a1a68d287f1920"
   },
   "pricing.layout.deleteDefaultUnitDisabledReason": {
@@ -10728,7 +10728,7 @@
     "sourceHash": "baaddf70fb5d432b"
   },
   "questionnaire.editor.displayNote": {
-    "message": "Hidden 및 Not shown은 항목에 표시되는 내용만 바꿉니다. 액세스 제어가 아니므로 다른 곳에서 열 수 있는 항목은 여전히 사용자의 역할에 따라 결정됩니다.",
+    "message": "숨김 및 표시 안 함은 항목에 표시되는 내용만 바꿉니다. 액세스 제어가 아니므로 다른 곳에서 열 수 있는 항목은 여전히 사용자의 역할에 따라 결정됩니다.",
     "sourceHash": "12c9255564743c4e"
   },
   "questionnaire.editor.edit": {
@@ -10952,7 +10952,7 @@
     "sourceHash": "8ff970f870bf2dd5"
   },
   "questionnaire.form.noSources": {
-    "message": "이전의 Yes / No 또는 Choice 질문만 이 질문의 표시 조건이 될 수 있습니다.",
+    "message": "이전의 예/아니요 또는 단일 선택 질문만 이 질문의 표시 조건이 될 수 있습니다.",
     "sourceHash": "d821b0c60d6732d3"
   },
   "questionnaire.form.operator": {
@@ -10972,7 +10972,7 @@
     "sourceHash": "4850b174b713d88c"
   },
   "questionnaire.form.requiredText": {
-    "message": "Submit 전에 이 질문에 답변해야 합니다. Show when으로 숨겨진 질문은 필수가 아닙니다.",
+    "message": "제출 전에 이 질문에 답변해야 합니다. 표시 조건으로 숨겨진 질문은 필수가 아닙니다.",
     "sourceHash": "0934df9b08983419"
   },
   "questionnaire.form.show": {
@@ -11176,11 +11176,11 @@
     "sourceHash": "d5a2f87f982d915d"
   },
   "questionnaire.problem.showWhenEarlier": {
-    "message": "Show when은 앞에 있는 Yes / No 또는 Choice 질문을 참조해야 합니다. 다른 질문을 선택하거나 이 질문을 아래로 옮기세요.",
+    "message": "표시 조건은 앞에 있는 예/아니요 또는 단일 선택 질문을 참조해야 합니다. 다른 질문을 선택하거나 이 질문을 아래로 옮기세요.",
     "sourceHash": "ff99209a0614826a"
   },
   "questionnaire.problem.showWhenValue": {
-    "message": "조건이 되는 답변을 선택하세요(\"is\"와 \"is not\"은 하나만 선택).",
+    "message": "조건이 되는 답변을 선택하세요(\"같음\"과 \"같지 않음\"은 하나만 선택).",
     "sourceHash": "69b7d18f45ce7cfc"
   },
   "questionnaire.problem.tooManyChoices": {
@@ -11872,7 +11872,7 @@
     "sourceHash": "3acf2c8a5de98631"
   },
   "reviewBulk.reviewMenu.releaseReviewDisabled": {
-    "message": "할당된 검토가 있는 문서를 선택하세요",
+    "message": "담당 중인 검토가 있는 문서를 선택하세요",
     "sourceHash": "d0f2c1231f46e18b"
   },
   "reviewBulk.reviewMenu.sendSelected": {
@@ -11928,7 +11928,7 @@
     "sourceHash": "dbc35ba0fe8e9c92"
   },
   "reviewQueues.annotatorsTable.empty": {
-    "message": "이 대기열에 등록된 주석 작성자가 없습니다. Settings에서 추가하세요.",
+    "message": "이 대기열에 등록된 주석 작성자가 없습니다. 설정에서 추가하세요.",
     "sourceHash": "4a98b166dcd4b6f7"
   },
   "reviewQueues.annotatorsTable.find": {
@@ -11944,7 +11944,7 @@
     "sourceHash": "d64363f913acc00f"
   },
   "reviewQueues.annotatorsTable.notListedHint": {
-    "message": "이 대기열의 Eligible Annotators에 더 이상 없지만 아직 해당 항목을 보유하고 있습니다.",
+    "message": "이 대기열의 대상 주석 작성자에 더 이상 없지만 아직 해당 항목을 보유하고 있습니다.",
     "sourceHash": "093e7ccfba283b9f"
   },
   "reviewQueues.annotatorsTable.title": {
@@ -11972,7 +11972,7 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "reviewQueues.assignModal.empty": {
-    "message": "이 대기열에 등록된 주석 작성자가 없습니다. 대기열 설정의 Eligible Annotators에서 추가하세요.",
+    "message": "이 대기열에 등록된 주석 작성자가 없습니다. 대기열 설정의 대상 주석 작성자에서 추가하세요.",
     "sourceHash": "e4d15288bc45ae46"
   },
   "reviewQueues.assignModal.loading": {
@@ -12112,11 +12112,11 @@
     "sourceHash": "0e570ca6fabe24f9"
   },
   "reviewQueues.myQueues.description": {
-    "message": "내가 등록된 대기열입니다. 대기열을 열어 항목을 확인하세요. 항목을 열어 볼 수 있으며, 항목을 가져오면 Tasks에서 작업할 수 있습니다.",
+    "message": "내가 등록된 대기열입니다. 대기열을 열어 항목을 확인하세요. 항목을 열어 볼 수 있으며, 항목을 담당하면 Tasks에서 작업할 수 있습니다.",
     "sourceHash": "5f26301d2f68d347"
   },
   "reviewQueues.myQueues.empty": {
-    "message": "아직 나를 등록한 대기열이 없습니다. 관리자가 검토 관리에서 대기열의 Eligible Annotators에 나를 추가하면 해당 대기열이 여기에 표시됩니다.",
+    "message": "아직 나를 등록한 대기열이 없습니다. 관리자가 검토 관리에서 대기열의 대상 주석 작성자에 나를 추가하면 해당 대기열이 여기에 표시됩니다.",
     "sourceHash": "9fe87d2042abea6a"
   },
   "reviewQueues.myQueues.find": {
@@ -12160,11 +12160,11 @@
     "sourceHash": "be77db1156d1f1b5"
   },
   "reviewQueues.myTasks.description": {
-    "message": "관리자가 할당했거나 내 대기열에서 가져온 항목입니다. 항목을 열어 주석을 작성하세요.",
+    "message": "관리자가 할당했거나 내 대기열에서 담당한 항목입니다. 항목을 열어 주석을 작성하세요.",
     "sourceHash": "5eb6e430f711f64e"
   },
   "reviewQueues.myTasks.empty": {
-    "message": "나에게 할당된 항목이 없습니다. 홈 › 대기열에서 항목을 가져오거나 관리자가 항목을 할당할 때까지 기다리세요(수신함으로 알림이 옵니다).",
+    "message": "나에게 할당된 항목이 없습니다. 홈 › 대기열에서 항목을 담당하거나 관리자가 항목을 할당할 때까지 기다리세요(수신함으로 알림이 옵니다).",
     "sourceHash": "cf4b0a9671d379d3"
   },
   "reviewQueues.myTasks.loadError": {
@@ -12236,7 +12236,7 @@
     "sourceHash": "8a4a862e2ec2c4df"
   },
   "reviewQueues.policyFailures.notAllStored": {
-    "message": "문서가 정책 규칙 {count, plural, other {#개}}에서 실패했으며 여기에는 {listed, plural, other {#개}}만 나열됩니다. Policy Rule Validation Summary에 전체 목록이 있습니다.",
+    "message": "문서가 정책 규칙 {count, plural, other {#개}}에서 실패했으며 여기에는 {listed, plural, other {#개}}만 나열됩니다. 정책 규칙 검증 요약에 전체 목록이 있습니다.",
     "sourceHash": "9fed60cef02cd896"
   },
   "reviewQueues.policyFailures.pages": {
@@ -12252,7 +12252,7 @@
     "sourceHash": "b2870c1552439208"
   },
   "reviewQueues.queuePage.annotatorDescription": {
-    "message": "항목을 열어 확인하세요. 검토 대기 중인 항목을 Claim하여 홈 › Tasks에서 작업하거나, Next item을 선택하여 다음 항목을 가져오세요.",
+    "message": "항목을 열어 확인하세요. 검토 대기 중인 항목을 담당하여 홈 › Tasks에서 작업하거나, 다음 항목을 선택하여 대기 중인 다음 항목을 담당하세요.",
     "sourceHash": "c25659caecf9e770"
   },
   "reviewQueues.queuePage.assignTo": {
@@ -12260,7 +12260,7 @@
     "sourceHash": "ee88736d2d159b88"
   },
   "reviewQueues.queuePage.claim": {
-    "message": "가져오기",
+    "message": "담당하기",
     "sourceHash": "4ca41db028253700"
   },
   "reviewQueues.queuePage.claimAssignedTo": {
@@ -12272,11 +12272,11 @@
     "sourceHash": "5c94883b415a9513"
   },
   "reviewQueues.queuePage.claimFailed": {
-    "message": "항목 {count, plural, other {#개}}를 가져올 수 없음: {failures}",
+    "message": "항목 {count, plural, other {#개}}를 담당할 수 없음: {failures}",
     "sourceHash": "f92b72a5ae23ab57"
   },
   "reviewQueues.queuePage.claimItemAction": {
-    "message": "항목 가져오기",
+    "message": "항목 담당하기",
     "sourceHash": "efb87e779ec7a709"
   },
   "reviewQueues.queuePage.claimNext.capReached": {
@@ -12284,19 +12284,19 @@
     "sourceHash": "6073f95b307e026d"
   },
   "reviewQueues.queuePage.claimNext.contended": {
-    "message": "다른 주석 작성자가 대기 중인 항목을 먼저 가져갔습니다. 다시 시도하세요.",
+    "message": "다른 주석 작성자가 대기 중인 항목을 먼저 담당했습니다. 다시 시도하세요.",
     "sourceHash": "3b9307ca6d6b1603"
   },
   "reviewQueues.queuePage.claimNext.empty": {
-    "message": "이 대기열에 가져올 수 있는 대기 중인 항목이 없습니다.",
+    "message": "이 대기열에 담당할 수 있는 대기 중인 항목이 없습니다.",
     "sourceHash": "85ab12dea3e7e6ce"
   },
   "reviewQueues.queuePage.claimNext.none": {
-    "message": "가져온 항목이 없습니다.",
+    "message": "담당한 항목이 없습니다.",
     "sourceHash": "a56812b0f1801031"
   },
   "reviewQueues.queuePage.claimNextItemAction": {
-    "message": "다음 항목 가져오기",
+    "message": "다음 항목 담당하기",
     "sourceHash": "db4dc3ef316333d7"
   },
   "reviewQueues.queuePage.claimNotWaiting": {
@@ -12304,11 +12304,11 @@
     "sourceHash": "2ec2433f9e7a3f8a"
   },
   "reviewQueues.queuePage.claimed": {
-    "message": "{name}을(를) 가져왔습니다. 홈 › Tasks에서 작업하세요.",
+    "message": "{name}을(를) 담당했습니다. 홈 › Tasks에서 작업하세요.",
     "sourceHash": "5c4166de9dec36c6"
   },
   "reviewQueues.queuePage.claimedCount": {
-    "message": "{count, plural, other {항목 #개를 가져왔습니다. 작업은}} 홈 › Tasks에서 하세요.",
+    "message": "{count, plural, other {항목 #개를 담당했습니다. 작업은}} 홈 › Tasks에서 하세요.",
     "sourceHash": "35efe3d330c8a514"
   },
   "reviewQueues.queuePage.defaultDescription": {
@@ -12512,11 +12512,11 @@
     "sourceHash": "1d8ec425bd917e4d"
   },
   "reviewQueues.queueSettings.annotators.productionDescription": {
-    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 가져가며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 모든 프로덕션 대기열을 작업하며 자신의 항목을 직접 가져갑니다.",
+    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 모든 프로덕션 대기열을 작업하며 자신의 항목을 직접 담당합니다.",
     "sourceHash": "ef683b9bf9fe1546"
   },
   "reviewQueues.queueSettings.annotators.testSetDescription": {
-    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 가져가며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 구성 프로필 범위가 허용하는 모든 테스트 세트를 작업하며 자신의 항목을 직접 가져갑니다.",
+    "message": "이 대기열을 작업하는 주석 작성자입니다. 이들은 홈 › 대기열에서 이 대기열을 보고, 항목을 담당하며, 항목을 할당받을 수 있습니다. 검토자는 목록에 없어도 구성 프로필 범위가 허용하는 모든 테스트 세트를 작업하며 자신의 항목을 직접 담당합니다.",
     "sourceHash": "e8fa8fc56117a9cb"
   },
   "reviewQueues.queueSettings.cancel": {
@@ -12588,11 +12588,11 @@
     "sourceHash": "cc921aaa05754257"
   },
   "reviewQueues.queueSettings.finishQuestion": {
-    "message": "먼저 Questionnaire 탭에서 편집 중인 질문을 추가하거나 취소하세요.",
+    "message": "먼저 질문지 탭에서 편집 중인 질문을 추가하거나 취소하세요.",
     "sourceHash": "f7f481da3346517c"
   },
   "reviewQueues.queueSettings.fixQuestions": {
-    "message": "먼저 Questionnaire 탭에 표시된 질문을 수정하세요.",
+    "message": "먼저 질문지 탭에 표시된 질문을 수정하세요.",
     "sourceHash": "92f480649b785360"
   },
   "reviewQueues.queueSettings.goneQueue": {
@@ -12636,7 +12636,7 @@
     "sourceHash": "099f9079ba79b851"
   },
   "reviewQueues.queueSettings.priority.constraint": {
-    "message": "정수입니다. 참고용: 대기열 순서와 Next item 순서를 정합니다.",
+    "message": "정수입니다. 참고용: 대기열 순서와 다음 항목 순서를 정합니다.",
     "sourceHash": "d6677985c71bf29e"
   },
   "reviewQueues.queueSettings.priority.description": {
@@ -13024,7 +13024,7 @@
     "sourceHash": "6ba435803beadebd"
   },
   "reviewQueues.references.containerDescription": {
-    "message": "모든 구성 프로필에서 이 대기열로 문서를 보내는 라우팅 규칙입니다. 프로필의 Routing Rules 탭에서 변경하세요.",
+    "message": "모든 구성 프로필에서 이 대기열로 문서를 보내는 라우팅 규칙입니다. 프로필의 라우팅 규칙 탭에서 변경하세요.",
     "sourceHash": "407b23ef490ffd06"
   },
   "reviewQueues.references.containerErrorHeader": {
@@ -13064,7 +13064,7 @@
     "sourceHash": "b10317e738950818"
   },
   "reviewQueues.references.emptyDescription": {
-    "message": "여기로 문서를 보내려면 구성 프로필의 Routing Rules 탭에서 라우팅 규칙을 추가하고 이 대기열을 결과로 선택하세요.",
+    "message": "여기로 문서를 보내려면 구성 프로필의 라우팅 규칙 탭에서 라우팅 규칙을 추가하고 이 대기열을 결과로 선택하세요.",
     "sourceHash": "5d00eefd9c6e12d3"
   },
   "reviewQueues.references.emptyTitle": {
@@ -13104,7 +13104,7 @@
     "sourceHash": "942087cc2d41e013"
   },
   "reviewQueues.references.revisionColumn": {
-    "message": "개정",
+    "message": "리비전",
     "sourceHash": "2e516d68f42f3e35"
   },
   "reviewQueues.references.ruleColumn": {
@@ -13200,7 +13200,7 @@
     "sourceHash": "82068799596be28a"
   },
   "reviewQueues.reviewHistory.event.claimed": {
-    "message": "가져옴",
+    "message": "담당 시작",
     "sourceHash": "ddcd2779294a61f0"
   },
   "reviewQueues.reviewHistory.event.completed": {
@@ -13232,7 +13232,7 @@
     "sourceHash": "d0c001d90145a278"
   },
   "reviewQueues.reviewHistory.event.reclaimedExpired": {
-    "message": "가져옴(이전 가져오기 만료됨)",
+    "message": "담당 시작(이전 담당 기한 만료)",
     "sourceHash": "11880743b5c0a4e7"
   },
   "reviewQueues.reviewHistory.event.rejected": {
@@ -13548,7 +13548,7 @@
     "sourceHash": "454de0c1ed936e16"
   },
   "reviewQueues.toolsPanel.annotators": {
-    "message": "<b>Annotators</b>(관리자): 나열된 각 주석 작성자와 해당 작성자에게 할당된 문서입니다.",
+    "message": "<b>주석 작성자</b>(관리자): 나열된 각 주석 작성자와 해당 작성자에게 할당된 문서입니다.",
     "sourceHash": "aadca23e04d29783"
   },
   "reviewQueues.toolsPanel.assignmentExpiry": {
@@ -13560,11 +13560,11 @@
     "sourceHash": "2c7e21f63a475b9d"
   },
   "reviewQueues.toolsPanel.documentsTable": {
-    "message": "문서 테이블: <b>Annotator</b> 기준으로 정렬하면 각 사람의 작업을 볼 수 있습니다. 문서를 선택하여 할당, 할당 해제, 이동 또는 가져오기를 수행하고, 문서를 열어 편집하세요.",
+    "message": "문서 테이블: <b>주석 작성자</b> 기준으로 정렬하면 각 사람의 작업을 볼 수 있습니다. 문서를 선택하여 할당, 할당 해제, 이동 또는 담당을 수행하고, 문서를 열어 편집하세요.",
     "sourceHash": "40271addfa0bdb71"
   },
   "reviewQueues.toolsPanel.keyMetrics": {
-    "message": "<b>Key Metrics</b>: 대기 중, 할당됨, 진행 중인 문서 수와 대기열의 주석 작성자 및 우선순위입니다.",
+    "message": "<b>주요 지표</b>: 대기 중, 할당됨, 진행 중인 문서 수와 대기열의 주석 작성자 및 우선순위입니다.",
     "sourceHash": "950946508fa399d8"
   },
   "reviewQueues.toolsPanel.linkHumanReview": {
@@ -13584,7 +13584,7 @@
     "sourceHash": "7c2597048e6154c8"
   },
   "reviewQueues.toolsPanel.managementIntro": {
-    "message": "모든 검토 대기열을 한곳에서 확인합니다. 문서가 라우팅되는 프로덕션 대기열과 테스트 세트별 테스트 스튜디오 대기열이 있습니다. <b>Production | Test Studio</b> 스위치로 표시할 테이블을 선택합니다.",
+    "message": "모든 검토 대기열을 한곳에서 확인합니다. 문서가 라우팅되는 프로덕션 대기열과 테스트 세트별 테스트 스튜디오 대기열이 있습니다. <b>프로덕션 | 테스트 스튜디오</b> 스위치로 표시할 테이블을 선택합니다.",
     "sourceHash": "45d43686e623dfb9"
   },
   "reviewQueues.toolsPanel.managementTitle": {
@@ -13596,7 +13596,7 @@
     "sourceHash": "b5658fc8edda24f9"
   },
   "reviewQueues.toolsPanel.productionCreateAndDelete": {
-    "message": "<b>Create queue</b>는 라우팅 규칙이 ID로 지정할 수 있는 대기열을 추가합니다. 대기열을 삭제하면 해당 대기열을 지정하는 라우팅 규칙을 먼저 나열하고, 문서를 Default 대기열로 이동합니다.",
+    "message": "<b>대기열 생성</b>은 라우팅 규칙이 ID로 지정할 수 있는 대기열을 추가합니다. 대기열을 삭제하면 해당 대기열을 지정하는 라우팅 규칙을 먼저 나열하고, 문서를 Default 대기열로 이동합니다.",
     "sourceHash": "7ba1a0bfa7f4c572"
   },
   "reviewQueues.toolsPanel.productionDefaultQueue": {
@@ -13616,7 +13616,7 @@
     "sourceHash": "107e039eaaa168ec"
   },
   "reviewQueues.toolsPanel.productionSettings": {
-    "message": "<b>Settings</b>에서 대기열의 이름, 우선순위, 시간 제한, 대상 주석 작성자 및 Enabled 스위치를 설정합니다. 저장한 변경 사항은 즉시 반영됩니다.",
+    "message": "<b>설정</b>에서 대기열의 이름, 우선순위, 시간 제한, 대상 주석 작성자 및 활성화 스위치를 설정합니다. 저장한 변경 사항은 즉시 반영됩니다.",
     "sourceHash": "e9b2cc502994be00"
   },
   "reviewQueues.toolsPanel.queueIntro": {
@@ -13624,7 +13624,7 @@
     "sourceHash": "f3aa4873b169d9ed"
   },
   "reviewQueues.toolsPanel.queueProgress": {
-    "message": "<b>Queue Progress</b>: 프로덕션 대기열에서는 할당되었거나 진행 중인 문서(완료된 문서는 대기열에서 나감), 테스트 스튜디오 대기열에서는 완료된 문서입니다.",
+    "message": "<b>대기열 진행률</b>: 프로덕션 대기열에서는 할당되었거나 진행 중인 문서(완료된 문서는 대기열에서 나감), 테스트 스튜디오 대기열에서는 완료된 문서입니다.",
     "sourceHash": "ae285fa954b7e40e"
   },
   "reviewQueues.toolsPanel.queueTitle": {
@@ -13636,7 +13636,7 @@
     "sourceHash": "e6f5780247d56be2"
   },
   "reviewQueues.toolsPanel.testStudioAnnotators": {
-    "message": "설정에 주석 작성자를 나열하세요. 주석 작성자가 문서를 가져오거나 관리자가 할당합니다.",
+    "message": "설정에 주석 작성자를 나열하세요. 주석 작성자가 문서를 담당하거나 관리자가 할당합니다.",
     "sourceHash": "12ff4779dd454341"
   },
   "reviewQueues.toolsPanel.testStudioHeading": {
@@ -15096,7 +15096,7 @@
     "sourceHash": "88eb1648d9a8d4b5"
   },
   "testStudio.itemEdit.action.claim": {
-    "message": "이 문서 할당받기",
+    "message": "이 문서 담당하기",
     "sourceHash": "642906c309829421"
   },
   "testStudio.itemEdit.action.loadDocument": {
@@ -15152,7 +15152,7 @@
     "sourceHash": "bb627e9259855fc0"
   },
   "testStudio.itemEdit.claimFirstToRegroup": {
-    "message": "페이지 그룹화를 변경하려면 먼저 이 문서를 할당받으세요.",
+    "message": "페이지 그룹화를 변경하려면 먼저 이 문서를 담당하세요",
     "sourceHash": "f9b8e40e0aa0fbc7"
   },
   "testStudio.itemEdit.completeReviewed": {
@@ -15220,7 +15220,7 @@
     "sourceHash": "4442c5609b3b121b"
   },
   "testStudio.itemEdit.regroupRereadFailed": {
-    "message": "저장된 그룹화를 다시 읽을 수 없습니다. Refresh를 선택하여 로드하세요.",
+    "message": "저장된 그룹화를 다시 읽을 수 없습니다. 새로 고침을 선택하여 로드하세요.",
     "sourceHash": "44af6553373c3f30"
   },
   "testStudio.itemEdit.reviewActivity.assigned": {
@@ -15244,7 +15244,7 @@
     "sourceHash": "4984fae8f0369354"
   },
   "testStudio.itemEdit.skipBody": {
-    "message": "이 문서는 할당 해제되고 검토되지 않은 상태로 대기열로 돌아가며, 다른 주석 작성자가 가져갈 수 있습니다.",
+    "message": "이 문서는 할당 해제되고 검토되지 않은 상태로 대기열로 돌아가며, 다른 주석 작성자가 담당할 수 있습니다.",
     "sourceHash": "f6eaa83f0c2de746"
   },
   "testStudio.itemEdit.skipHeader": {
@@ -15280,7 +15280,7 @@
     "sourceHash": "6e2f35faaf1422f4"
   },
   "testStudio.itemEdit.viewOnlyClaim": {
-    "message": "보기 전용입니다. 작업하려면 이 문서를 가져오세요. 그러면 나에게 할당되고 홈 › Tasks에 표시됩니다.",
+    "message": "보기 전용입니다. 작업하려면 이 문서를 담당하세요. 그러면 나에게 할당되고 홈 › Tasks에 표시됩니다.",
     "sourceHash": "7d80149ced9716b4"
   },
   "testStudio.itemEdit.viewOnlyRole": {

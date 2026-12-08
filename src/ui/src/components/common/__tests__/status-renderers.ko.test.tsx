@@ -4,7 +4,7 @@
 /**
  * The Status and Review Status labels under `ko`: with an `intl` for that locale a stored
  * status value is spelled out from its catalog (`COMPLETED` reads `완료됨`, `HITL_IN_PROGRESS`
- * reads `사람 검토 진행 중`, the term the Korean glossary chose for human review), an id the
+ * reads `사람 검토 중`, the term the Korean glossary chose for human review), an id the
  * fixture lacks falls back to the stored value, a value the UI does not know is shown as it is
  * in every language, and the review status keeps its link under the Korean label.
  */
@@ -19,7 +19,7 @@ import { renderObjectStatus, statusLabel } from '../object-status-renderer';
 
 /** The strings the assertions read, as `ko.json` holds them; the rest fall back to English. */
 const KO = {
-  'documents.status.hitlInProgress': '사람 검토 진행 중',
+  'documents.status.hitlInProgress': '사람 검토 중',
   'documents.status.completed': '완료됨',
   'documents.status.queued': '대기 중',
   'documents.status.unknown': '알 수 없음',
@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe('the document status labels under ko', () => {
   it('spell a stored value out from the Korean catalog', () => {
-    expect(statusLabel('HITL_IN_PROGRESS', intl)).toBe('사람 검토 진행 중');
+    expect(statusLabel('HITL_IN_PROGRESS', intl)).toBe('사람 검토 중');
     expect(statusLabel('COMPLETED', intl)).toBe('완료됨');
     expect(statusLabel('QUEUED', intl)).toBe('대기 중');
     expect(statusLabel('', intl)).toBe('알 수 없음');
@@ -56,7 +56,7 @@ describe('the document status labels under ko', () => {
 
   it('render the Korean label inside the status indicator', () => {
     render(renderObjectStatus('HITL_IN_PROGRESS', intl));
-    expect(screen.getByText('사람 검토 진행 중')).toBeInTheDocument();
+    expect(screen.getByText('사람 검토 중')).toBeInTheDocument();
     expect(screen.queryByText('HITL_IN_PROGRESS')).toBeNull();
   });
 });

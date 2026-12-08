@@ -559,8 +559,8 @@ and calls nothing; a real run needs `--region` (and `--profile` for a named prof
   `fr-CA`, Canadian French wherever it fits (Quebec usage such as courriel, clavardage, téléverser and bogue), a
   no-break space before a colon that ends a phrase and none before `;`, `?` and `!`; for `ko`, the Korean AWS
   console's wording for standard controls, the paired particle after an ICU argument and the single one after
-  fixed Hangul, the counter word after its noun, and the English name of a control quoted in running text; then
-  the whole glossary. Per
+  fixed Hangul, the counter word after its noun, and a control named in running text as the screen shows it;
+  then the whole glossary. Per
   entry it gets the English, its `description`, the current translation (none for a missing or stale entry), the
   glossary terms its English uses, and the review's findings and the note when there are any. It answers with the
   message only.
@@ -664,10 +664,11 @@ and calls nothing; a real run needs `--region` (and `--profile` for a named prof
 ## What stays English for now
 
 The list a user reads is [Interface language](../../../../docs/web-ui.md#interface-language) in
-the web UI guide; change it together with this section. Two of its entries are Korean decisions
-rather than gaps: `Job`, `Jobs`, `Task` and `Tasks` stay English so the two concepts stay apart,
-and a control's name quoted in help text stays English so the help names a control the user can
-find; both are rules in `STYLE_RULES["ko"]` and rows of `glossary.ko.csv`. In the text that list keeps English, the
+the web UI guide; change it together with this section. One of its entries is a Korean decision
+rather than a gap: `Job`, `Jobs`, `Task` and `Tasks` stay English so the two concepts stay apart,
+a rule in `STYLE_RULES["ko"]` and rows of `glossary.ko.csv`. Help text names a button, menu item
+or tab as the screen shows it, so a control's English name in Korean help text is a gap like
+the control itself, and both go when the control converts. In the text that list keeps English, the
 unit suffixes on durations and sizes (`s`, `m`, `KB`, `MB`) and the English `%` placement on
 integer percents built in template strings (`${progressPct}%`) stay until that text converts.
 The follow-ups (keeping the choice with the user account, the configuration editor, stable error

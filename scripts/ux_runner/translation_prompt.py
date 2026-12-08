@@ -375,11 +375,14 @@ _KO_RULES = """\
 of the Cloudscape and Amplify libraries included (pagination, table and \
 date-picker labels). Not a finding: product names (Amazon Bedrock, AWS), acronyms \
 (OCR, MCP, API), the words Job, Jobs, Task and Tasks, which stay English on \
-purpose, and a control's English name quoted in help text in bold.
+purpose, and the English name of a control quoted in help text while that control \
+itself is still English on the screen.
 - mixed_language: one sentence or one control mixing Korean and English where the \
 English is not one of the names above.
 - wrong_term: a term wrong for its place, or a term that contradicts the glossary \
-below.
+below, and help text that names a control other than as the control reads: an \
+English name for a control that shows a Korean label, or a Korean name for a \
+control that is still English.
 - clipped: text cut off, truncated with no way to read it, overlapping or \
 overflowing its control, or a Korean word broken across two lines inside a button \
 or badge. Korean is about as wide as English, but a two-letter English label \

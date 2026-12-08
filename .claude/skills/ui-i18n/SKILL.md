@@ -79,9 +79,9 @@ same entry, keep neither: translate it again from `make ui-i18n-todo`.
   labels with no period; the paired particle after an ICU argument whose value is
   unknown (`{name}을(를)`) and the single particle after fixed Hangul; a parenthesis
   attached to the word before it (`종료 시간(UTC)`); product names, `Job`/`Jobs`/`Task`/
-  `Tasks`, identifiers and a control's name quoted in running text (`<b>Save</b>`) stay
-  English, so that help text names the control a user can find. These are decisions,
-  not gaps, and the rules above state them.
+  `Tasks` and identifiers stay English; and a control named in running text reads as the
+  screen shows it, Korean once the control is translated (`<b>저장</b>`) and English while
+  the control itself is not. These are decisions, not gaps, and the rules above state them.
 
 ## Reviewing a change's translations
 
@@ -92,8 +92,10 @@ flag:
   `ko.json` and no `make ui-i18n-drop-stale` for that locale;
 - a product term with no glossary row in either file, or a glossary row that is a verb;
 - English left in the translation, other than what the locale keeps in English on
-  purpose (product names and identifiers in both; in Korean also `Job`/`Task` and a
-  control's quoted name);
+  purpose (product names and identifiers in both; in Korean also `Job`/`Task` and the
+  name of a control that is itself still English);
+- in Korean, a control named other than as it reads on the screen: an English name for
+  a translated control, or a Korean name for one that is still English;
 - a meaning the English does not have, or part of it lost;
 - a term other than the glossary's;
 - the wrong register (`tu`, a familiar tone, or `-하십시오`/`당신` in Korean) or another

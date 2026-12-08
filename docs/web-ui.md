@@ -1274,10 +1274,11 @@ and an amount `US$1,234.50`. Amounts name the currency as `US$` in every languag
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types and for the review queues, such as the **Default** queue;
 - in Korean only: **Job**, **Jobs**, **Task** and **Tasks**, the names of Home › Tasks and Home ›
-  Jobs and of what they list, kept in English so the two stay apart; and the name of a button,
-  menu item or tab when a help panel or notice refers to it in a sentence (**Edit Page Grouping**,
-  **Save**), so the help names the control a user can find on the screen. The control itself is
-  in Korean;
+  Jobs and of what they list, kept in English so the two stay apart. A help panel or notice
+  that names a button, menu item or tab in a sentence names it as the screen shows it: in
+  Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
+  the control itself is still English, such as the configuration page's **Processing
+  Settings** tab;
 - extensions that do not translate their own text, and the names extensions are listed under.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in French around its English

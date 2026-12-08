@@ -131,8 +131,8 @@ REVISE_RULES = {
     "ko": (
         "- Prefer the wording of the Korean AWS console and of Cloudscape's Korean bundle "
         "for standard controls and states, so this text reads like the chrome around it.\n"
-        "- Keep the particle, counter-word, parenthesis and English-control-name rules "
-        "above exactly; reviewers check them line by line.\n"
+        "- Keep the particle, counter-word, parenthesis and control-name rules above "
+        "exactly; reviewers check them line by line.\n"
         "- Korean typography needs no spacing before punctuation: write ASCII punctuation "
         "attached to the word, and no space inside parentheses or quotation marks."
     ),
