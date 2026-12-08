@@ -100,10 +100,12 @@ const revisionsOf = (detail: ReviewItemDetail | null | undefined, known: Record<
 /**
  * `seed`: the item and the document as the edit page has just read them (to choose the
  * mode), so neither first read is repeated; the item poll then starts on its interval.
+ * `withDocument: false`: an item with no document (a case item), so only the item is read.
  */
 export const useProductionItemEdit = (
   objectKey: string,
   seed?: { detail: ReviewItemDetail; document: RawDocument },
+  { withDocument = true }: { withDocument?: boolean } = {},
 ): ProductionItemEditModel => {
   const [detail, setDetail] = useState<ReviewItemDetail | null>(seed?.detail ?? null);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -179,6 +181,7 @@ export const useProductionItemEdit = (
       seededKey.current = null;
       return undefined;
     }
+    if (!withDocument) return undefined;
     setPagesLoading(true);
     setPages([]);
     setDocumentSections([]);
@@ -186,12 +189,12 @@ export const useProductionItemEdit = (
     return () => {
       documentRead.current += 1;
     };
-  }, [refreshDocument]);
+  }, [refreshDocument, withDocument]);
 
   const refresh = useCallback(async (): Promise<void> => {
     await readItem();
-    await refreshDocument();
-  }, [readItem, refreshDocument]);
+    if (withDocument) await refreshDocument();
+  }, [readItem, refreshDocument, withDocument]);
 
   const sections: ReviewSectionRef[] = useMemo(
     () =>

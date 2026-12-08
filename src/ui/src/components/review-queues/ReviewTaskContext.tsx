@@ -133,6 +133,9 @@ const messages = defineMessages<{
 
 export const TOP_REASONS = 5;
 
+/** The panel's title, which a case item's Review information panel shares (case-item-edit-model.tsx). */
+export const reviewInformationTitle = messages.title;
+
 export type ReviewReason = ReviewItemDetail['item']['reasons'][number];
 
 interface ReviewTaskContextProps {
