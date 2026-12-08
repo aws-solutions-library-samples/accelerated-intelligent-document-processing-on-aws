@@ -30,6 +30,7 @@ from idp_common.workflows.documents import (
     token_key,
 )
 from idp_common.workflows.models import (
+    TRIGGER_BODY_MAX_BYTES,
     TRIGGER_INTAKE_ROOT,
     S3Trigger,
     WorkflowDefinition,
@@ -44,6 +45,7 @@ from idp_common.workflows.triggers import (
     TriggerStore,
     TriggerWiring,
     ancestor_prefixes,
+    body_inputs,
     build_inputs,
     s3_claim_key,
     sqs_claim_key,
@@ -89,6 +91,16 @@ triggers:
     kind: sqs
     queue: claim-intake
 """
+BODY_EXAMPLE = """
+triggers:
+  - id: claim-files
+    kind: s3
+    prefix: workflow-intake/claim-files/
+    body:
+      documents: [claim_packet]
+    inputs:
+      channel: {from: key_segment, index: 1}
+"""
 
 
 def definition(workflow_id="claim", triggers=None, bindings=None, **extra):
@@ -125,6 +137,24 @@ def s3_trigger(trigger_id="vet-claims", prefix="workflow-intake/pet-claims/"):
             "claim_number": {"from": "attribute", "name": "claim_number"},
         },
     }
+
+
+def body_definition():
+    """The documented JSON file trigger, with a list of documents and a nested input."""
+    document = definition(**yaml.safe_load(BODY_EXAMPLE))
+    document["triggers"][0]["body"]["documents"].append("attachments")
+    document["input"]["schema"]["properties"].update(
+        {
+            "attachments": {"type": "array", "items": {"type": "string"}},
+            "pet": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {"name": {"type": "string"}, "age": {"type": "number"}},
+            },
+            "attestation": {"type": "string"},
+        }
+    )
+    return document
 
 
 class StubLambda:
@@ -287,7 +317,7 @@ def cases_of(world, workflow_id="claim"):
 
 
 def test_the_documented_examples_parse_with_no_problems():
-    for text in (S3_EXAMPLE, SQS_EXAMPLE):
+    for text in (S3_EXAMPLE, SQS_EXAMPLE, BODY_EXAMPLE):
         data = definition(**yaml.safe_load(text))
         assert validate_definition(WorkflowDefinition.model_validate(data)) == []
     parsed = WorkflowDefinition.model_validate(definition(**yaml.safe_load(S3_EXAMPLE)))
@@ -353,6 +383,22 @@ def test_an_open_input_schema_accepts_any_mapped_input():
     ]
     data["input"]["schema"]["additionalProperties"] = True
     assert validate_definition(WorkflowDefinition.model_validate(data)) == []
+
+
+def test_a_document_input_must_be_declared_and_not_mapped_from_the_upload():
+    data = body_definition()
+    data["triggers"][0]["body"]["documents"].append("ghost")
+    data["triggers"][0]["inputs"]["attachments"] = {"from": "key"}
+    assert validate_definition(WorkflowDefinition.model_validate(data)) == [
+        "trigger 'claim-files' names input 'attachments' as a document and maps it "
+        "from the upload, which would replace the document",
+        "trigger 'claim-files' names document input 'ghost', which the workflow's "
+        "input schema does not declare",
+    ]
+    # An open schema declares any name; the mapping still replaces the document.
+    data["input"]["schema"]["additionalProperties"] = True
+    (found,) = validate_definition(WorkflowDefinition.model_validate(data))
+    assert "'attachments' as a document" in found
 
 
 # --- matching and mapping ----------------------------------------------------------
@@ -421,6 +467,29 @@ def test_inputs_are_built_from_the_declared_sources():
         "claim_number": "CLM-7",
         "amount": Decimal("12.5"),
     }
+
+
+def test_a_body_at_the_limit_is_read_and_one_byte_more_is_not():
+    trigger = S3Trigger.model_validate(yaml.safe_load(BODY_EXAMPLE)["triggers"][0])
+    key = "workflow-intake/claim-files/r.json"
+    filler = "x" * (TRIGGER_BODY_MAX_BYTES - len(b'{"a": ""}'))
+    at_limit = json.dumps({"a": filler}).encode()
+    assert len(at_limit) == TRIGGER_BODY_MAX_BYTES
+    assert body_inputs(trigger, INPUT, key, at_limit) == ({"a": filler}, "")
+    assert body_inputs(trigger, INPUT, key, at_limit + b" ") == (
+        None,
+        f"its body is over {TRIGGER_BODY_MAX_BYTES} bytes",
+    )
+
+
+def test_a_document_input_that_is_absent_or_null_is_left_to_the_schema():
+    trigger = S3Trigger.model_validate(yaml.safe_load(BODY_EXAMPLE)["triggers"][0])
+    key = "workflow-intake/claim-files/r.json"
+    assert body_inputs(trigger, INPUT, key, b"{}") == ({}, "")
+    assert body_inputs(trigger, INPUT, key, b'{"claim_packet": null}') == (
+        {"claim_packet": None},
+        "",
+    )
 
 
 # --- the S3 path -------------------------------------------------------------------
@@ -526,6 +595,136 @@ def test_an_object_deleted_before_its_case_starts_starts_nothing(world):
         == "gone"
     )
     assert cases_of(world) == []
+
+
+# --- JSON files --------------------------------------------------------------------
+
+
+def test_the_documented_json_file_starts_the_case_the_docs_describe(world):
+    approve(world["api"], definition(**yaml.safe_load(BODY_EXAMPLE)))
+    folder = "workflow-intake/claim-files/CLM-2026-0001/"
+    put_object(world, folder + "claim.pdf")
+    # The document the JSON file names starts nothing, and is not unmatched.
+    assert world["runner"].on_object(object_event(folder + "claim.pdf")) == "not-json"
+    assert [m for m in emitted(world["lines"]) if m[0].startswith("Trigger")] == []
+    body = {"claim_number": "CLM-2026-0001", "claim_packet": "claim.pdf"}
+    put_object(world, folder + "claim.json", body=json.dumps(body).encode())
+    assert world["runner"].on_object(object_event(folder + "claim.json")) == "started"
+    (summary,) = cases_of(world)
+    assert summary["identifiers"] == {"claim_number": "CLM-2026-0001"}
+    started = world["api"].cases.events(summary["caseId"])[0]
+    assert started["output"]["inputs"] == {
+        "claim_number": "CLM-2026-0001",
+        "claim_packet": f"s3://{INPUT}/{folder}claim.pdf",
+        "channel": "claim-files",
+    }
+
+
+def test_a_json_files_members_are_the_inputs_and_the_triggers_own_win(world):
+    approve(world["api"], body_definition())
+    folder = "workflow-intake/claim-files/CLM-7/"
+    body = {
+        "claim_number": "CLM-7",
+        "claim_packet": "claim.pdf",
+        "attachments": ["notes.pdf", "x-ray 1.png"],
+        "pet": {"name": "Rex", "age": 4.5},
+        "attestation": "I confirm that the information I am sending is true.",
+        "channel": "set by the sender",
+    }
+    # The extension's case does not matter.
+    put_object(world, folder + "request.JSON", body=json.dumps(body).encode())
+    assert world["runner"].on_object(object_event(folder + "request.JSON")) == (
+        "started"
+    )
+    (summary,) = cases_of(world)
+    started = world["api"].cases.events(summary["caseId"])[0]
+    assert started["output"]["inputs"] == {
+        **body,
+        "claim_packet": f"s3://{INPUT}/{folder}claim.pdf",
+        "attachments": [
+            f"s3://{INPUT}/{folder}notes.pdf",
+            f"s3://{INPUT}/{folder}x-ray 1.png",
+        ],
+        "pet": {"name": "Rex", "age": Decimal("4.5")},
+        # The trigger's mapping replaces the body's member of the same name.
+        "channel": "claim-files",
+    }
+
+
+NOT_AN_OBJECT = "its body is not a JSON object"
+NOT_A_FILE_NAME = "its document input 'claim_packet' is not a file name"
+
+
+@pytest.mark.parametrize(
+    "raw, why",
+    [
+        (b"{not json", NOT_AN_OBJECT),
+        (b'["a", "list"]', NOT_AN_OBJECT),
+        (b'{"claim_number": "C-1", "pet": {"name": "R", "age": NaN}}', NOT_AN_OBJECT),
+        (b"[" * 5000 + b"]" * 5000, NOT_AN_OBJECT),
+        (
+            json.dumps({"claim_number": "C-1", "claim_packet": "x" * 70000}).encode(),
+            f"its body is over {TRIGGER_BODY_MAX_BYTES} bytes",
+        ),
+        (
+            json.dumps(
+                {"claim_number": "C-1", "claim_packet": "../C-2/a.pdf"}
+            ).encode(),
+            NOT_A_FILE_NAME,
+        ),
+        (
+            json.dumps({"claim_number": "C-1", "claim_packet": "sub/a.pdf"}).encode(),
+            NOT_A_FILE_NAME,
+        ),
+        (
+            json.dumps(
+                {"claim_number": "C-1", "claim_packet": "s3://b/a.pdf"}
+            ).encode(),
+            NOT_A_FILE_NAME,
+        ),
+        (
+            json.dumps({"claim_number": "C-1", "claim_packet": ".."}).encode(),
+            NOT_A_FILE_NAME,
+        ),
+        (
+            json.dumps({"claim_number": "C-1", "claim_packet": 7}).encode(),
+            NOT_A_FILE_NAME,
+        ),
+        (
+            json.dumps(
+                {"claim_number": "C-1", "claim_packet": "a.pdf", "attachments": [{}]}
+            ).encode(),
+            "its document input 'attachments' is not a file name",
+        ),
+        # Read and resolved, then refused by the input schema as startCase refuses it.
+        (json.dumps({"claim_number": "C-1"}).encode(), "BadRequest"),
+    ],
+    ids=[
+        "not-json",
+        "not-an-object",
+        "nan",
+        "too-deep",
+        "too-large",
+        "parent-folder",
+        "sub-folder",
+        "uri",
+        "dot-dot",
+        "number",
+        "list-item",
+        "schema",
+    ],
+)
+def test_a_json_file_that_cannot_start_a_case_is_refused_and_counted(
+    world, caplog, raw, why
+):
+    approve(world["api"], body_definition())
+    key = "workflow-intake/claim-files/C-1/request.json"
+    put_object(world, key, body=raw)
+    assert world["runner"].on_object(object_event(key)) == "refused"
+    assert cases_of(world) == []
+    assert ("TriggerRefused", {"WorkflowId": "claim"}, 1) in emitted(world["lines"])
+    assert why in caplog.text
+    assert "C-1" not in caplog.text
 
 
 # --- the SQS path ------------------------------------------------------------------
@@ -840,10 +1039,14 @@ def test_a_mapping_that_cannot_be_deleted_is_reported_and_starts_nothing(world):
 # --- end to end: an upload starts a case that processes the upload once -----------
 
 
-def test_an_upload_under_a_trigger_prefix_runs_a_case_that_processes_it_once(world):
+@pytest.mark.parametrize("sent_with", ["attributes", "json-file"])
+def test_an_upload_under_a_trigger_prefix_runs_a_case_that_processes_it_once(
+    world, sent_with
+):
     """The Object Created event starts the case; the compiled state machine's
     run_profile step submits the arrival under workflows/, the one copy the host
-    processes; its facts reach the verdict."""
+    processes; its facts reach the verdict. Sent with a JSON file, the file's event
+    starts the case and the document it names is the arrival."""
     from .test_documents import INVOICE, FakeStepFunctions, Host
 
     resource, s3 = world["resource"], world["s3"]
@@ -876,8 +1079,11 @@ def test_an_upload_under_a_trigger_prefix_runs_a_case_that_processes_it_once(wor
         GoldenEngine().engine(),
         documents=submitter,
     )
+    trigger = s3_trigger()
+    if sent_with == "json-file":
+        trigger = {**trigger, "inputs": {}, "body": {"documents": ["claim_packet"]}}
     document = definition(
-        triggers=[s3_trigger()],
+        triggers=[trigger],
         steps=[
             {
                 "id": "read",
@@ -896,7 +1102,14 @@ def test_an_upload_under_a_trigger_prefix_runs_a_case_that_processes_it_once(wor
     )
     approve(world["api"], document)
     key = "workflow-intake/pet-claims/claim A.pdf"
-    put_object(world, key, {"idp-attr-claim-number": "CLM-2026-0001"})
+    if sent_with == "attributes":
+        put_object(world, key, {"idp-attr-claim-number": "CLM-2026-0001"})
+    else:
+        put_object(world, key)
+        assert world["runner"].on_object(object_event(key)) == "not-json"
+        key = "workflow-intake/pet-claims/claim A.json"
+        body = {"claim_number": "CLM-2026-0001", "claim_packet": "claim A.pdf"}
+        put_object(world, key, body=json.dumps(body).encode())
     assert world["runner"].on_object(object_event(key)) == "started"
 
     (execution,) = world["sfn"].executions

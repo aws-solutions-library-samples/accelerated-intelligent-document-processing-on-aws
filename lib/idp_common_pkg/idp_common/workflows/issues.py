@@ -84,6 +84,8 @@ CODES: dict[str, str] = {
     "objects",
     "trigger.unknown_input": "a trigger maps an input the input schema does not "
     "declare",
+    "trigger.document_mapped": "an s3 trigger names an input as a document and also "
+    "maps it",
     "trigger.queue_not_sqs": "an sqs trigger names a binding that is not an SQS queue",
     "trigger.duplicate_queue": "two sqs triggers of one definition name the same queue",
     # Rule sets.

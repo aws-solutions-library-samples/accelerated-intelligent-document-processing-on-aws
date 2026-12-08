@@ -1009,6 +1009,17 @@
       "additionalProperties": false,
       "description": "Starts a case when an object is created under ``prefix`` in the InputBucket.",
       "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "id": {
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
           "title": "Id",
@@ -1334,6 +1345,23 @@
         "questionnaire"
       ],
       "title": "TaskType",
+      "type": "object"
+    },
+    "TriggerBody": {
+      "additionalProperties": false,
+      "description": "A ``.json`` object's members are the case's ``inputs``, as an SQS message's body\nis (``triggers.body_inputs``).",
+      "properties": {
+        "documents": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Documents",
+          "type": "array"
+        }
+      },
+      "title": "TriggerBody",
       "type": "object"
     },
     "VerdictStep": {
