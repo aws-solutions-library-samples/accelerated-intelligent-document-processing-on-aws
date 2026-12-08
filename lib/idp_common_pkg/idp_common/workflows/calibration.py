@@ -231,6 +231,17 @@ def _documents(case: Mapping[str, Any]) -> dict[str, Any]:
             )
         if "class" in entry and not isinstance(entry["class"], str):
             raise CalibrationError(f"documents.{step_id}.class must be text")
+        sections = entry.get("sections") or []
+        if not isinstance(sections, list) or not all(
+            isinstance(section, Mapping)
+            and isinstance(section.get("class"), str)
+            and isinstance(section.get("pages"), list)
+            and isinstance(section.get("facts"), Mapping)
+            for section in sections
+        ):
+            raise CalibrationError(
+                f"documents.{step_id}.sections must be a list of {{class, pages, facts}}"
+            )
     return documents
 
 

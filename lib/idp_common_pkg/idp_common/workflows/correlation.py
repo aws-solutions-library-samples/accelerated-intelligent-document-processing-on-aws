@@ -29,10 +29,10 @@ identifier. Two halves, one per function:
 
   Exactly one live waiter, whose ``documentClass`` (if any) is the document's class,
   is resolved: ``wait_resolved`` and ``document_result`` are recorded, and the token
-  succeeds with ``{status, class, facts, documentKey}``, the shape a run_profile step's
-  result has. No waiter: nothing happens. Two or more: nothing is attached to any case;
-  the ``WorkflowCorrelationAmbiguous`` metric counts it and the log records how many
-  matched. A triage task for that document is a later slice.
+  succeeds with ``{status, class, facts, sections, documentKey}``, the shape a
+  run_profile step's result has. No waiter: nothing happens. Two or more: nothing is
+  attached to any case; the ``WorkflowCorrelationAmbiguous`` metric counts it and the
+  log records how many matched. A triage task for that document is a later slice.
 
 The 15-minute sweeper fails a waiter past its deadline with ``DocumentTimedOut`` and
 deletes a waiter whose case has ended or whose token is no longer the step's.
@@ -69,6 +69,7 @@ from .documents import (
     TOKEN_PREFIX,
     TaskTokens,
     document_facts,
+    result_sections,
     token_key,
 )
 from .metrics import WorkflowMetrics
@@ -628,6 +629,7 @@ class DocumentCorrelator:
             "status": SUCCESS_STATUS,
             "class": document_class,
             "facts": values,
+            "sections": result_sections(sections),
             "documentKey": document_key,
         }
         reason = ""
@@ -662,7 +664,11 @@ class DocumentCorrelator:
                         "status": SUCCESS_STATUS,
                         "class": document_class,
                         "facts": {} if reason else values,
-                        "sections": sections,
+                        "sections": (
+                            [{**s, "facts": {}} for s in sections]
+                            if reason
+                            else sections
+                        ),
                         "key": document_key,
                         "label": str(claimed.get("title") or ""),
                         "submission": since,

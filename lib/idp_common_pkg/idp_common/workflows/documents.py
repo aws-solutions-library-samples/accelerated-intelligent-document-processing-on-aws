@@ -569,9 +569,10 @@ def document_facts(
     ``facts`` maps each top-level extracted field to its value, across the document's
     sections in page order; a field two sections both extract keeps the first
     section's value. Every number is decimal text (the results are read with
-    ``Decimal``, never as a binary float). ``sections`` records, per section, its
-    class, its pages, the fields it contributed, and the confidence and the pages the
-    host recorded for each field. ``class`` is the first section's class.
+    ``Decimal``, never as a binary float). ``sections`` records, per section in page
+    order, its class, its pages, its own fields' values (``facts``), the fields it
+    contributed, and the confidence and the pages the host recorded for each field.
+    ``class`` is the first section's class.
 
     Only results under the document's own prefix of the output bucket are read.
     """
@@ -589,6 +590,7 @@ def document_facts(
             "class": str(section.classification or ""),
             "pages": [_page_number(p) for p in section.page_ids],
             "fields": [],
+            "facts": {},
             "confidence": {},
             "fieldPages": {},
         }
@@ -599,7 +601,8 @@ def document_facts(
             if isinstance(result, Mapping):
                 for name, value in result.items():
                     entry["fields"].append(str(name))
-                    facts.setdefault(str(name), wire(value))
+                    entry["facts"][str(name)] = wire(value)
+                    facts.setdefault(str(name), entry["facts"][str(name)])
             confidence, pages = _evidence(
                 data.get("explainability_info") if isinstance(data, Mapping) else None
             )
@@ -609,6 +612,15 @@ def document_facts(
         sections.append(entry)
     document_class = sections[0]["class"] if sections else ""
     return document_class, facts, sections
+
+
+def result_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ``sections`` of a document step's result: each section's ``class``,
+    ``pages`` and ``facts``, in the order given (``document_facts`` gives page order)."""
+    return [
+        {"class": s["class"], "pages": s["pages"], "facts": s["facts"]}
+        for s in sections
+    ]
 
 
 def schema_problem(schema: Mapping[str, Any], facts: Mapping[str, Any]) -> str:
@@ -906,6 +918,7 @@ class DocumentSignal:
             "status": status,
             "class": document_class,
             "facts": facts,
+            "sections": result_sections(sections),
             "documentKey": str(claimed["key"]),
         }
         reason = ""
@@ -915,8 +928,9 @@ class DocumentSignal:
                 f"({MAX_OUTPUT_BYTES} bytes)"
             )
             recorded_facts: dict[str, Any] = {}
+            recorded_sections = [{**s, "facts": {}} for s in sections]
         else:
-            recorded_facts = facts
+            recorded_facts, recorded_sections = facts, sections
             schema = claimed.get("outputSchema")
             if schema:
                 problem = schema_problem(json.loads(str(schema)), facts)
@@ -931,7 +945,7 @@ class DocumentSignal:
                 "status": status,
                 "class": document_class,
                 "facts": recorded_facts,
-                "sections": sections,
+                "sections": recorded_sections,
                 **({"reason": reason} if reason else {}),
             },
         )

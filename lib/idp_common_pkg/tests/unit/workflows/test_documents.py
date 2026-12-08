@@ -87,7 +87,9 @@ class FakeStepFunctions:
 
 
 class Host:
-    """Plays the host pipeline for a submitted key: a tracking row and section results."""
+    """Plays the host pipeline for a submitted key: a tracking row and section results.
+    A section is ``(class, result)``, on the page of its position, or ``(class, result,
+    page ids)``."""
 
     def __init__(self, s3, tracking_table):
         self.s3 = s3
@@ -103,7 +105,7 @@ class Host:
         event_time="2999-01-01T00:00:00Z",
     ):
         stored = []
-        for index, (cls, result) in enumerate(sections or [], start=1):
+        for index, (cls, result, *pages) in enumerate(sections or [], start=1):
             uri = f"s3://{OUTPUT}/{key}/sections/{index}/result.json"
             self.s3.put_object(
                 Bucket=OUTPUT,
@@ -116,7 +118,7 @@ class Host:
                 {
                     "Id": str(index),
                     "Class": cls,
-                    "PageIds": [str(index)],
+                    "PageIds": pages[0] if pages else [str(index)],
                     "OutputJSONUri": uri,
                 }
             )
@@ -420,6 +422,114 @@ def test_a_completed_document_resolves_its_step_with_exact_facts(aws, caplog):
     logged = caplog.text
     for secret in (TOKEN, "INV-7", "486.10", "CLM-1", key):
         assert secret not in logged
+
+
+# The rest of a packet whose first section is INVOICE: a second invoice and a receipt.
+SECOND_INVOICE = (
+    '{"inference_result": {"invoice_number": "INV-8", "total_amount": 92.00, '
+    '"paid": true}}'
+)
+RECEIPT = '{"inference_result": {"invoice_number": "INV-7", "paid_on": "2026-03-04"}}'
+FIRST_FACTS = {
+    "invoice_number": "INV-7",
+    "total_amount": "486.10",
+    "line_items": [{"amount": "400.0", "description": "Exam"}],
+    "paid": False,
+}
+
+
+def test_a_packet_keeps_each_sections_facts_in_page_order(aws):
+    case = _case(aws["cases"])
+    _submit(aws, case)
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    # The host's row lists the second invoice first; the result is in page order.
+    aws["host"].process(
+        key,
+        sections=[
+            ("Invoice", SECOND_INVOICE, ["3"]),
+            ("Invoice", INVOICE, ["1", "2"]),
+            ("Receipt", RECEIPT, ["4"]),
+        ],
+    )
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "completed"
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert output["sections"] == [
+        {"class": "Invoice", "pages": [1, 2], "facts": FIRST_FACTS},
+        {
+            "class": "Invoice",
+            "pages": [3],
+            "facts": {"invoice_number": "INV-8", "total_amount": "92.00", "paid": True},
+        },
+        {
+            "class": "Receipt",
+            "pages": [4],
+            "facts": {"invoice_number": "INV-7", "paid_on": "2026-03-04"},
+        },
+    ]
+    # The flat facts are as before: a field two sections extract keeps the first one's.
+    assert output["facts"] == {**FIRST_FACTS, "paid_on": "2026-03-04"}
+    assert output["class"] == "Invoice"
+    # The case records each section's facts beside what it recorded of it before.
+    result = aws["cases"].events(case["caseId"])[-1]
+    assert result["type"] == "document_result"
+    recorded = result["output"]["sections"]
+    assert [s["facts"] for s in recorded] == [s["facts"] for s in output["sections"]]
+    assert [s["fields"] for s in recorded] == [
+        list(FIRST_FACTS),
+        ["invoice_number", "total_amount", "paid"],
+        ["invoice_number", "paid_on"],
+    ]
+
+
+def test_a_section_whose_result_is_outside_the_documents_prefix_has_no_facts(aws):
+    case = _case(aws["cases"])
+    _submit(aws, case)
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    aws["host"].process(
+        key, sections=[("Invoice", INVOICE), ("Invoice", SECOND_INVOICE)]
+    )
+    # The second section's result is another document's.
+    elsewhere = "workflows/c-2/read/b.pdf/sections/1/result.json"
+    aws["s3"].put_object(Bucket=OUTPUT, Key=elsewhere, Body=SECOND_INVOICE.encode())
+    row = {"PK": f"doc#{key}", "SK": "none"}
+    item = aws["host"].table.get_item(Key=row)["Item"]
+    item["Sections"][1]["OutputJSONUri"] = f"s3://{OUTPUT}/{elsewhere}"
+    aws["host"].table.put_item(Item=item)
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "completed"
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert output["sections"] == [
+        {"class": "Invoice", "pages": [1], "facts": FIRST_FACTS},
+        {"class": "Invoice", "pages": [2], "facts": {}},
+    ]
+    assert output["facts"] == FIRST_FACTS
+    unread = aws["cases"].events(case["caseId"])[-1]["output"]["sections"][1]
+    assert unread["unread"] == "the result is outside the document's output prefix"
+
+
+def test_the_size_limit_counts_the_sections(aws, monkeypatch):
+    """Two sections of one class: the flat facts hold one section's values and fit the
+    limit, and the sections, holding both, take the result over it."""
+    monkeypatch.setattr("idp_common.workflows.documents.MAX_OUTPUT_BYTES", 2500)
+    case = _case(aws["cases"])
+    _submit(aws, case)
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    notes = [json.dumps({"inference_result": {"notes": c * 1000}}) for c in "ab"]
+    aws["host"].process(key, sections=[("Notes", notes[0]), ("Notes", notes[1])])
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "referred"
+    sent = aws["sfn"].sent[TOKEN]["ok"]
+    assert sent["status"] == "refer"
+    assert sent["reason"] == (
+        "the facts of read are larger than a step result can hold (2500 bytes)"
+    )
+    # The case records no values: no facts, and no section's facts.
+    (result,) = [
+        e["output"]
+        for e in aws["cases"].events(case["caseId"])
+        if e["type"] == "document_result"
+    ]
+    assert result["facts"] == {}
+    assert [s["facts"] for s in result["sections"]] == [{}, {}]
+    assert [s["fields"] for s in result["sections"]] == [["notes"], ["notes"]]
 
 
 @pytest.mark.parametrize(

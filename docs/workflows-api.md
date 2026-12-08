@@ -281,8 +281,9 @@ timed out or was aborted without reaching a verdict. It is `waiting` while a
 deadline in epoch seconds. It returns to `running` when no step of the case waits any
 more. A run_profile step records `document_submitted` when it sends the document and
 `document_result` (`{"key", "status", "class", "facts", "sections"}`) when the document
-has been processed; the step's result, `{"status", "class", "facts", "documentKey"}`, is
-described in [Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
+has been processed; the step's result,
+`{"status", "class", "facts", "sections", "documentKey"}`, is described in
+[Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
 A case is likewise `waiting` while a `wait_document` step waits for a correlated
 document, with `waitingOn` `{"kind": "document", "stepId", "since", "expiresAt",
 "waitingFor", "documentClass", "title"}`, where `waitingFor` names the identifier the
@@ -821,7 +822,7 @@ calibration case and what a run does not isolate, is in
 | Field | Set kind | Meaning |
 |---|---|---|
 | `inputs` | workflow | The workflow input, checked against the definition's `input.schema` when the run starts the case |
-| `documents` | workflow | By step id. A `run_profile` step processes an `s3://` URI given here (a string, or `{uri}`) in place of the document its definition names; the URI must be in the stack's TestSetBucket, InputBucket or OutputBucket. `{class, facts, key?}` answers a `run_profile` or `wait_document` step at once with that result, and nothing is processed. A `wait_document` step needs one |
+| `documents` | workflow | By step id. A `run_profile` step processes an `s3://` URI given here (a string, or `{uri}`) in place of the document its definition names; the URI must be in the stack's TestSetBucket, InputBucket or OutputBucket. `{class, facts, sections?, key?}` answers a `run_profile` or `wait_document` step at once with that result, and nothing is processed; `sections` is a list of `{class, pages, facts}`, empty when not given. A `wait_document` step needs one |
 | `answers` | workflow | By human task step id: `{answers, drafts?}`, or the answers themselves. Checked against the task's questionnaire. A human task needs one |
 | `agentOutputs` | workflow | By agent step id: the output, checked against the step's output schema. Without one, the model is called |
 | `records` | workflow | By record lookup step id: the record the step answers with, a JSON object. Without one, the lookup finds no record. The InputBucket is never read |

@@ -275,6 +275,13 @@ def test_a_document_carrying_the_identifier_resolves_the_wait(aws, caplog):
         "status": "COMPLETED",
         "class": "VetNotes",
         "facts": {"claim_number": CLAIM, "diagnosis": "otitis"},
+        "sections": [
+            {
+                "class": "VetNotes",
+                "pages": [1],
+                "facts": {"claim_number": CLAIM, "diagnosis": "otitis"},
+            }
+        ],
         "documentKey": "inbox/vet notes.pdf",
     }
     events = aws["cases"].events(case["caseId"])
@@ -309,6 +316,55 @@ def test_a_document_carrying_the_identifier_resolves_the_wait(aws, caplog):
     )
     for secret in (TOKEN, CLAIM, "otitis", "inbox/vet"):
         assert secret not in caplog.text
+
+
+def test_a_correlated_documents_result_keeps_each_sections_facts(aws):
+    """A wait_document step's result has the run_profile shape, sections included."""
+    case = _case(aws["cases"])
+    _register(aws, case)
+    later = json.dumps(
+        {"inference_result": {"claim_number": CLAIM, "diagnosis": "healed"}}
+    )
+    outcome = _arrive(
+        aws,
+        "inbox/a.pdf",
+        attributes={"claim_number": CLAIM},
+        sections=[("VetNotes", NOTES), ("VetNotes", later)],
+    )
+    assert outcome == "resolved"
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert output["facts"] == {"claim_number": CLAIM, "diagnosis": "otitis"}
+    assert output["sections"] == [
+        {
+            "class": "VetNotes",
+            "pages": [1],
+            "facts": {"claim_number": CLAIM, "diagnosis": "otitis"},
+        },
+        {
+            "class": "VetNotes",
+            "pages": [2],
+            "facts": {"claim_number": CLAIM, "diagnosis": "healed"},
+        },
+    ]
+
+
+def test_a_correlated_document_too_large_for_a_result_records_no_values(
+    aws, monkeypatch
+):
+    monkeypatch.setattr("idp_common.workflows.correlation.MAX_OUTPUT_BYTES", 10)
+    case = _case(aws["cases"])
+    _register(aws, case)
+    assert _arrive(aws, "inbox/a.pdf", attributes={"claim_number": CLAIM}) == (
+        "referred"
+    )
+    (result,) = [
+        e["output"]
+        for e in aws["cases"].events(case["caseId"])
+        if e["type"] == "document_result"
+    ]
+    assert result["facts"] == {}
+    assert [s["facts"] for s in result["sections"]] == [{}]
+    assert result["sections"][0]["fields"] == ["claim_number", "diagnosis"]
 
 
 def test_a_document_of_another_class_does_not_resolve_it(aws):
