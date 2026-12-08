@@ -246,8 +246,13 @@ def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resou
 def test_the_step_function_writes_review_items_only_in_case_partitions(resources):
     policy = resources["WorkflowStepsReviewItemsPolicy"]["Properties"]
     assert policy["Roles"] == [{"Ref": "WorkflowStepsFunctionRole"}]
-    items, reads = policy["PolicyDocument"]["Statement"]
-    assert items["Resource"] == reads["Resource"] == {"Ref": "HITLTableArn"}
+    items, reads, slots = policy["PolicyDocument"]["Statement"]
+    assert (
+        items["Resource"]
+        == reads["Resource"]
+        == slots["Resource"]
+        == {"Ref": "HITLTableArn"}
+    )
     # A case item and its history: CASE#<caseId>#<stepId>, and nothing else.
     assert items["Action"] == ["dynamodb:GetItem", "dynamodb:PutItem"]
     assert items["Condition"] == {
@@ -257,6 +262,11 @@ def test_the_step_function_writes_review_items_only_in_case_partitions(resources
     assert reads["Action"] == "dynamodb:GetItem"
     assert reads["Condition"] == {
         "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["QDEF", "QNR#*"]}
+    }
+    # Expiring a claimed item frees its holder's claim slot, and nothing more.
+    assert slots["Action"] == "dynamodb:UpdateItem"
+    assert slots["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["R#*"]}
     }
     others = {
         k: v for k, v in resources.items() if k != "WorkflowStepsReviewItemsPolicy"

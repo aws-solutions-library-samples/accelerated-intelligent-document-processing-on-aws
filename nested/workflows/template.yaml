@@ -1144,10 +1144,11 @@ Resources:
   # puts its review item in the host's HITLTable itself, with this grant, as
   # the MCP handler reads review results, rather than through the review
   # queues resolver, whose direct invoke acts as an Admin. It writes only case
-  # items' own partitions (CASE#<caseId>#<stepId>: the item and its history),
-  # and reads the queue definitions and questionnaire versions an item is
-  # checked against. The table is encrypted with CustomerManagedEncryptionKeyArn,
-  # which the role already holds.
+  # items' own partitions (CASE#<caseId>#<stepId>: the item and its history)
+  # and, when it expires a claimed item, its holder's claim counter. It reads
+  # the queue definitions and questionnaire versions an item is checked
+  # against. The table is encrypted with CustomerManagedEncryptionKeyArn, which
+  # the role already holds.
   ###########################################################################
   WorkflowStepsReviewItemsPolicy:
     Type: AWS::IAM::Policy
@@ -1177,6 +1178,15 @@ Resources:
                 dynamodb:LeadingKeys:
                   - "QDEF"
                   - "QNR#*"
+          # R#<reviewerKey> / COUNTER: an expired claim's slot is given back.
+          - Sid: FreeAnExpiredClaim
+            Effect: Allow
+            Action: dynamodb:UpdateItem
+            Resource: !Ref HITLTableArn
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys:
+                  - "R#*"
 
   DocumentSignalFunctionLogGroup:
     Type: AWS::Logs::LogGroup

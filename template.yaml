@@ -11697,6 +11697,11 @@ Resources:
               Action:
                 - s3:DeleteObject
               Resource: !Sub "${OutputBucket.Arn}/*/review/status.json"
+            # A case item's result, published again when its first put failed.
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "${OutputBucket.Arn}/cases/*/review/result-*.json"
             # Inbox producer grants (lease notices go to one user; no Cognito).
             - Effect: Allow
               Action:
