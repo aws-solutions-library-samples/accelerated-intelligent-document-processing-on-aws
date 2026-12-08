@@ -1161,6 +1161,9 @@ Three things in the module do what CloudFormation does implicitly on an update:
   earlier release, so an upgrade that skips releases is covered too. A block is in
   the `moved.tf` of the module that holds both of its ends (`modules/<name>/moved.tf`
   in the module tree), and only a move between modules is in the root `moved.tf`.
+  A nested stack that a release starts or stops creating conditionally gets a
+  block too, because its module call changes between `module.<name>` and
+  `module.<name>[0]`, which Terraform does not follow on its own.
   Terraform applies them as part of the plan; there is nothing to run.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a
