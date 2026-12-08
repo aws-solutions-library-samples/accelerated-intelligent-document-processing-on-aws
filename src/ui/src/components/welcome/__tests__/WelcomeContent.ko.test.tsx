@@ -21,7 +21,8 @@ vi.mock('../../../contexts/settings', () => ({
   default: () => ({ settings: {} }),
 }));
 vi.mock('../../../hooks/use-user-role', () => ({
-  default: () => ({ isAnnotatorOnly: false }),
+  // An Admin: the setup hints show only to the roles that may open the pages they link.
+  default: () => ({ isAnnotatorOnly: false, groups: ['Admin'] }),
 }));
 
 /** The strings the assertions read, as `ko.json` holds them; the rest fall back to English. */
