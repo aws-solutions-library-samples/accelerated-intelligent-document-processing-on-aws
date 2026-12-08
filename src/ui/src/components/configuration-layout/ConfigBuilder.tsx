@@ -22,7 +22,7 @@ import {
 } from '@cloudscape-design/components';
 import type { BoxProps } from '@cloudscape-design/components';
 import { useNavigate } from 'react-router';
-import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
 import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
@@ -32,13 +32,28 @@ import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator'
 import useUserRole from '../../hooks/use-user-role';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
 
-const messages = defineMessages<{ routingTab: NoMessageValues }>({
+const messages = defineMessages<{ routingTab: NoMessageValues; generateWritersOnly: NoMessageValues }>({
   routingTab: {
     id: 'configuration.builder.routingTab',
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
   },
+  generateWritersOnly: {
+    id: 'configuration.builder.generateWritersOnly',
+    defaultMessage: 'Generating a test set is available to Admins and Authors.',
+    description:
+      'Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author.',
+  },
 });
+
+const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onClick: () => void }): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <Button iconName="add-plus" onClick={onClick} disabled={!canWrite} disabledReason={intl.formatMessage(messages.generateWritersOnly)}>
+      Generate test set
+    </Button>
+  );
+};
 
 // Turn a schema key into a concise, human-readable field label.
 // e.g. "assessment_integration" -> "Assessment Integration",
@@ -677,7 +692,7 @@ const ConfigBuilder = ({
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
-  const { isAdmin } = useUserRole();
+  const { isAdmin, canWrite } = useUserRole();
 
   // Deep-link to Test Studio with the generate modal pre-filled for this version.
   const goGenerateTestSet = (): void => {
@@ -2134,9 +2149,7 @@ const ConfigBuilder = ({
               <SpaceBetween size="s">
                 {generatorAvailable && (
                   <Box float="right">
-                    <Button iconName="add-plus" onClick={goGenerateTestSet}>
-                      Generate test set
-                    </Button>
+                    <GenerateTestSetButton canWrite={canWrite} onClick={goGenerateTestSet} />
                   </Box>
                 )}
                 <ExtBox style={{ height: 'calc(70vh - 60px)' }}>

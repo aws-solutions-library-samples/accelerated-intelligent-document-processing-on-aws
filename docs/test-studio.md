@@ -32,6 +32,7 @@ Either way you generate from a plain-language description of a document type or
 from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
+Generation is available to users in the `Admin` or `Author` group.
 Generation runs as a background job. A new set is listed straight away with a
 **Generating** status, and that status shows the job's progress until it
 completes. A new set's name whose id is already taken is refused when the job is

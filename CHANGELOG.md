@@ -256,6 +256,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The PII Anonymizer's Config Pairing wizard switches preprocessing off on the companion profile instead of leaving the section out.** The host saves a new profile on top of the `default` profile, so a companion without the section kept any preprocessing hook `default` had, and the redacted copy ran through that hook. To fix a pair made with an earlier version, run the wizard again on the same base profile; it rewrites both profiles of the pair. The extension's version is 0.2.15 ([#2387](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2387)).
 
+- **The Test Set Generator's API applies the same group rules on every route.** Scenario suggestions and cost estimates, which belong to the generate form, require the `Admin` or `Author` group, as generation does. The job list, a job's status and the feature details require one of the groups Test Studio serves: `Admin`, `Author` or `Annotator`. Every way into the generate form is offered only to `Admin` and `Author`, and says so where the option would be: the Create test set wizard, a test set's **Add documents** menu, and the Document Schema tab's **Generate test set** button and the link it opens. A refused job poll reads as no jobs. The extension's version is 0.1.10. See [Test Set Generator](docs/extensions/idp-data-generator.md).
+
 ## [0.6.16]
 
 ### Added
