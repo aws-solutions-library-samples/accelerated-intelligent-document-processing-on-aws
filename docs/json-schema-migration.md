@@ -194,7 +194,7 @@ JSON Schema is extended with custom AWS IDP fields:
     to a comparator inferred from its type and name, with nothing logged and
     nothing reported by `idp-cli config-validate`. See
     [evaluation.md](evaluation.md#attribute-specific-evaluation-methods).
-- `x-aws-idp-evaluation-method-config` - Optional comparator config passed through to the underlying comparator (used by `DATE`: `dayfirst`, `tolerance`, `range_mode`)
+- `x-aws-idp-evaluation-method-config` - Optional comparator config passed through to the underlying comparator (used by `DATE`: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except `LLM` and `HUNGARIAN`, and must be 0.0 to 1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set
 - `x-aws-idp-evaluation-threshold` - Per-field match threshold, conventionally 0.0 to 1.0
 - `x-aws-idp-evaluation-match-threshold` - Item-pairing threshold for `HUNGARIAN` on a structured array, conventionally 0.0 to 1.0
 - `x-aws-idp-confidence-threshold` - Confidence threshold, conventionally 0.0 to 1.0

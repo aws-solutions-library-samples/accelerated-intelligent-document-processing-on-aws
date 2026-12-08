@@ -1250,7 +1250,7 @@ Document class schemas support evaluation-specific extensions for fine-grained c
 ### Available Extensions
 
 - `x-aws-idp-evaluation-method`: Comparison method (EXACT, FUZZY, LEVENSHTEIN, NUMERIC_EXACT, SEMANTIC, DATE, LLM, HUNGARIAN)
-- `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`)
+- `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except LLM and HUNGARIAN, and must be 0.0-1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set
 - `x-aws-idp-evaluation-threshold`: Minimum score to consider a match. The scale is 0.0-1.0, so `0.9` means 90% similarity
 - `x-aws-idp-evaluation-weight`: Field importance for weighted scoring (default: 1.0, higher values = more important)
 
