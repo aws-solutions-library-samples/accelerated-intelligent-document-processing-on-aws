@@ -16,7 +16,7 @@ from typing import Any, Literal, Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .keys import queue_partition
+from .keys import is_case_key, queue_partition
 from .statuses import ReviewResult, ReviewStatus
 
 #: The top-level key of a section result that holds its review record, written
@@ -218,11 +218,47 @@ class ReviewResultEntry(_Record):
         return ReviewResult(self.review_result)
 
 
+#: What an item is about: a document's review, or a step of a workflow case.
+Subject = Literal["document", "case"]
+
+
+class CaseDocument(_Record):
+    """A document a case item names."""
+
+    object_key: str
+    label: Optional[str] = None
+
+
+class CaseSubject(_Record):
+    """The workflow case a case item is about, fixed when the item is created.
+
+    Stored as the map ``Case`` on the item.
+    """
+
+    case_id: str
+    workflow_id: str
+    workflow_revision: int
+    #: The step that created the item, and the seq of its ``task_created`` event.
+    step_id: str
+    seq: int
+    #: What the workflow knows the item by when its result comes back.
+    correlation_id: str
+    title: str
+    reason: Optional[str] = None
+    due_at: Optional[str] = None
+    timeout_at: Optional[str] = None
+    #: The documents the item names: none, one or several.
+    documents: list[CaseDocument] = Field(default_factory=list)
+
+
 class ReviewItemRecord(_Record):
-    """The queue item of a document's current review cycle."""
+    """The queue item of a document's current review cycle, or of a case's step."""
 
     # Identity and placement
+    #: The document's key, or a case item's ``CASE#<caseId>#<stepId>``.
     doc_key: str
+    #: Set on a case item (``subject`` is ``case``).
+    case: Optional[CaseSubject] = None
     cycle_id: str
     profile: str
     config_revision: Optional[int] = None
@@ -348,6 +384,15 @@ class ReviewItemRecord(_Record):
     @property
     def ref(self) -> QueueRef:
         return QueueRef(profile=self.profile, queue=self.queue)
+
+    @property
+    def subject(self) -> Subject:
+        """``case`` for an item under a case key, else ``document``.
+
+        Read from the key, so an item in a case partition is never taken for a
+        document, even one whose ``Case`` map is missing.
+        """
+        return "case" if is_case_key(self.doc_key) else "document"
 
     @property
     def extracted_data_mode(self) -> str:
