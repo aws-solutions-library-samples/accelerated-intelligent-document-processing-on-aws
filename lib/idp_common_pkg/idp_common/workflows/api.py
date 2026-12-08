@@ -1903,7 +1903,8 @@ def _evaluate_rule_set_case(
     """Evaluate one rule-set case: ``(actual, problems)``. ``facts`` are the model's
     input data by name, with amounts as decimal text; the verdict is the result of the
     decision ``outputs.verdict`` names (``Outcome`` by default), required as a decision
-    step requires its outputs, so a missing input gives ``info_not_found``.
+    step requires its outputs, so a missing input gives ``info_not_found``. A model the
+    engine refuses refers, as in a decision step, and is a problem: no rule of it ran.
 
     The case has no policy lookup, so ``facts.Parameters`` is filled from the revision
     under test (``steps.rule_set_parameters``; a lookup reads the case's ``policy`` first
@@ -1980,7 +1981,7 @@ def _evaluate_rule_set_case(
             actual["reason"] = outcome.reason
     if filled:
         actual["parametersFilled"] = filled
-    return actual, []
+    return actual, [outcome.reason] if outcome.event.get("error") else []
 
 
 def _decimals(value: Any) -> Any:

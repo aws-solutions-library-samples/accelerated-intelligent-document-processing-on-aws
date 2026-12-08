@@ -864,9 +864,11 @@ one.
 `status` is `running` until every case has a result, then `passed` when every case
 passed and `failed` otherwise. A case is `running`, `passed`, `failed` (it reached a
 verdict that differs from `expected`, or its script was missing an answer a step
-needed; `mismatches` says how) or `error` (it could not start, or its execution failed,
-timed out or was aborted). Amounts are compared as decimals, so `"486.00"` and `"486"`
-are equal. A rule set run adds `ruleSetId` and `ruleSet` (`"<id>@<revision>"`), has no
+needed; `mismatches` says how) or `error` (it could not start, its execution failed,
+timed out or was aborted, or the decision engine refused a model it evaluated, which
+`mismatches` names with the engine's code). Amounts are compared as decimals, so
+`"486.00"` and `"486"` are equal. A rule set run adds `ruleSetId` and `ruleSet`
+(`"<id>@<revision>"`), has no
 `caseId`s, records the parameters it filled in each case's `actual.parametersFilled`
 (`{<name>: {value, source, field?, usedDefault?}}`), and is complete in the
 `startCalibrationRun` response; a workflow run is

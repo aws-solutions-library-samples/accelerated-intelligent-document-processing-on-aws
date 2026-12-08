@@ -64,6 +64,8 @@ AUTHOR = wf.Principal("user", "sub-author", frozenset({"Author"}))
 DESIGNER = wf.Principal("service", "aws:1:designer", roles=frozenset({"designer"}))
 MODEL = "us.anthropic.claude-sonnet-5"
 DRAFT_MACHINE = ARN_PREFIX + "idp-wf-claim-d1"
+#: What a case reports for the engine's recorded refusal (``refused-java-function``).
+REFUSED = "the decision engine refused the model: MODEL_REFUSED"
 
 
 @pytest.fixture
@@ -525,6 +527,38 @@ def test_a_failed_execution_is_an_error_of_the_run(world):
     assert done["status"] == "failed"
     assert done["cases"][0]["status"] == "error"
     assert done["cases"][0]["mismatches"] == ["the execution timed out"]
+
+
+def test_a_model_the_engine_refuses_is_an_error_of_a_workflow_run(world):
+    """The case refers as at runtime, but its rules never ran: whatever it expected,
+    it neither passes nor fails, and the run does not pass."""
+    api = world["api"]
+    _claim_setup(world)
+    world["golden"].by_decisions[("Payable amount",)] = "refused-java-function"
+    for case in (_claim_case("refers", verdict="refer"), _claim_case("approves")):
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "failed"
+    assert done["counts"] == {
+        "total": 2,
+        "passed": 0,
+        "failed": 0,
+        "error": 2,
+        "running": 0,
+    }
+    for case in done["cases"]:
+        assert case["status"] == "error" and case["mismatches"][0] == REFUSED
+        assert case["actual"]["verdict"] == "refer"
+    (verdict,) = [
+        e
+        for e in api.cases.events(done["cases"][0]["caseId"])
+        if e["type"] == "verdict"
+    ]
+    assert verdict["output"]["reasons"] == [{"text": REFUSED}]
 
 
 def test_a_run_names_cases_of_the_set_or_stores_the_ones_it_is_given(world):
@@ -1105,6 +1139,37 @@ def test_a_wrong_type_in_the_case_policy_is_an_error_that_names_no_value(world):
         "declarations.filing_days is not an integer value"
     )
     assert not any("soon" in m for m in case["mismatches"])
+
+
+def test_a_model_the_engine_refuses_is_an_error_of_a_rule_set_run(world):
+    """As in a workflow run: the case refers, but whatever it expected it neither
+    passes nor fails, and the run does not pass."""
+    api = world["api"]
+    api.engine = GoldenEngine({(): "refused-java-function"}).engine()
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    run = api.call(
+        AUTHOR,
+        "startCalibrationRun",
+        {
+            "ruleSetId": "hpm",
+            "revision": 1,
+            "cases": [
+                {"name": "refers", "facts": {}, "expected": {"verdict": "refer"}},
+                {"name": "approves", "facts": {}, "expected": {"verdict": "approve"}},
+            ],
+        },
+    )
+    assert run["status"] == "failed"
+    assert run["counts"] == {
+        "total": 2,
+        "passed": 0,
+        "failed": 0,
+        "error": 2,
+        "running": 0,
+    }
+    for case in run["cases"]:
+        assert case["status"] == "error" and case["mismatches"][0] == REFUSED
+        assert case["actual"]["verdict"] == "refer"
 
 
 def test_a_rule_set_case_policy_must_be_an_object():
