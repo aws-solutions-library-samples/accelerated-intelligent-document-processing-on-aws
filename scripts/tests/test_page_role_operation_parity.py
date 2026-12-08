@@ -98,8 +98,7 @@ ISSUES_URL = (
 #: refuses: open bugs. Each value is the page the call is measured on, what the user
 #: sees, and the :data:`TRACKING_ISSUES` issue that owns it. Fixing one makes its roles
 #: stop being measured, which fails until the entry is deleted.
-OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
-}
+OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {}
 
 #: Calls the derivation reaches for a role that the UI does not send for that role, each
 #: with what stops it. A role whose call is sent after all is an open finding, not this.
