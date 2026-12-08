@@ -11,12 +11,13 @@ them from the state. API shapes live in :mod:`.api_models`.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .keys import is_case_key, queue_partition
+from .keys import CASE_PART_PATTERN, is_case_key, queue_partition
 from .statuses import ReviewResult, ReviewStatus
 
 #: The top-level key of a section result that holds its review record, written
@@ -225,30 +226,42 @@ Subject = Literal["document", "case"]
 class CaseDocument(_Record):
     """A document a case item names."""
 
-    object_key: str
-    label: Optional[str] = None
+    object_key: str = Field(min_length=1, max_length=1024)
+    label: Optional[str] = Field(default=None, max_length=200)
 
 
 class CaseSubject(_Record):
     """The workflow case a case item is about, fixed when the item is created.
 
-    Stored as the map ``Case`` on the item.
+    Stored as the map ``Case`` on the item. Times are ISO 8601 with an offset, and
+    are kept in UTC to the millisecond, so they compare as text.
     """
 
-    case_id: str
+    case_id: str = Field(pattern=CASE_PART_PATTERN)
     workflow_id: str
     workflow_revision: int
     #: The step that created the item, and the seq of its ``task_created`` event.
-    step_id: str
+    step_id: str = Field(pattern=CASE_PART_PATTERN)
     seq: int
     #: What the workflow knows the item by when its result comes back.
-    correlation_id: str
-    title: str
-    reason: Optional[str] = None
+    correlation_id: str = Field(min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=200)
+    reason: Optional[str] = Field(default=None, max_length=2000)
     due_at: Optional[str] = None
     timeout_at: Optional[str] = None
     #: The documents the item names: none, one or several.
-    documents: list[CaseDocument] = Field(default_factory=list)
+    documents: list[CaseDocument] = Field(default_factory=list, max_length=50)
+
+    @field_validator("due_at", "timeout_at")
+    @classmethod
+    def _utc(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            raise ValueError("a time needs its offset")
+        utc = moment.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+        return utc.replace("+00:00", "Z")
 
 
 class ReviewItemRecord(_Record):

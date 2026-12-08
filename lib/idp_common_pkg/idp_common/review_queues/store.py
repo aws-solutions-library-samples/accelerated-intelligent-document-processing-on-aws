@@ -234,6 +234,27 @@ class ReviewStore:
         ``DynamoDBTransactionCanceledError`` when that no longer holds.
         """
         _refuse_case_key(record)
+        self._put_new_cycle(record, replaces=replaces, history=history)
+
+    def put_case_item(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Sequence[dict[str, Any]] = (),
+    ) -> None:
+        """Create a case item, under the condition :meth:`put_manual_holding` has."""
+        if record.subject != "case":
+            raise ValueError("put_case_item writes case items only")
+        self._put_new_cycle(record, replaces=replaces, history=history)
+
+    def _put_new_cycle(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Sequence[dict[str, Any]],
+    ) -> None:
         terminal = (
             QueueItemState.COMPLETE.value,
             QueueItemState.REJECTED.value,

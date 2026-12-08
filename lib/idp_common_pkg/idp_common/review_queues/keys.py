@@ -68,6 +68,9 @@ logger = logging.getLogger(__name__)
 
 ITEM_SK = "ITEM"
 CASE_PK_PREFIX = "CASE#"
+#: A case id or step id, as a case item's key and its result's S3 key hold it: no
+#: ``#`` or ``/``.
+CASE_PART_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
 COUNTER_SK = "COUNTER"
 QDEF_PK = "QDEF"
 QDEF_RETIRED_PK = "QDEFGONE"

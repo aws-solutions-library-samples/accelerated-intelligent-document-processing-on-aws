@@ -27,6 +27,7 @@ from idp_common.config.feature_flags import step_enabled
 from idp_common.config_scope import normalize_scope, scope_allows
 from idp_common.document_history.field_edits import EDIT_HISTORY_KEY
 from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
+from idp_common.dynamodb.ttl import calculate_ttl
 from idp_common.run_plan.models import RunKind, RunPlan, encode
 from idp_common.run_plan.planned import planned_run
 from idp_common.run_plan.restart import RestartDecision, decide_restart
@@ -84,6 +85,7 @@ from .finalize import (
 from .models import (
     REVIEW_KEY,
     CallerContext,
+    CaseSubject,
     DraftRecord,
     QueueRef,
     ReviewItemRecord,
@@ -445,11 +447,14 @@ class ReviewQueueService:
         output_bucket: str = "",
         document_service: Any = None,
         configuration_of: Optional[Callable[[str, Optional[int]], Any]] = None,
+        retention_days: int = 365,
     ):
         """``configuration_of(profile, revision)`` returns what
         ``run_plan.mode.resolve_processing_mode`` returns for a profile at a
         revision: an object with ``.mode`` and ``.config``. The API resolver
         passes it; without it the mode of an item that records none is unknown.
+        ``retention_days`` is how long a case item is kept (the stack's data
+        retention).
         """
         if s3 is None:
             import idp_common.s3 as s3_module
@@ -466,6 +471,7 @@ class ReviewQueueService:
         self.output_bucket = output_bucket
         self.document_service = document_service
         self.configuration_of = configuration_of
+        self.retention_days = retention_days
 
     # --------------------------------------------------------------- helpers
 
@@ -3205,6 +3211,92 @@ class ReviewQueueService:
             reviewer_key, actual, idle_before_iso=idle, now_iso=now_iso
         )
 
+    # ------------------------------------------------------------ case items
+
+    def live_case_item(self, case_id: str, step_id: str) -> Optional[ReviewItemRecord]:
+        """The step's item while it is live (open, claimed or finishing), else ``None``."""
+        record = self.store.get_item(keys.case_item_key(case_id, step_id))
+        if record is None or record.state not in {s.value for s in LIVE_ITEM_STATES}:
+            return None
+        return record
+
+    def create_case_item(
+        self,
+        case: CaseSubject,
+        *,
+        queue: str,
+        questionnaire_version: Optional[int] = None,
+    ) -> ReviewItemRecord:
+        """Put a workflow case's step in ``queue`` for a person to answer (CR-9).
+
+        For the workflows stack, which calls it with its own IAM grant rather than
+        through the API. The queue must exist, be on and ask questions. The item
+        answers ``questionnaire_version``, which must exist, or else the queue's
+        current version. It is written OPEN with a ``created`` history entry, in one
+        transaction. While the step has a live item, a create is refused
+        (``LIVE_ITEM``) and a retried call finds that item with
+        :meth:`live_case_item`; once the item has ended, a create starts a new cycle.
+        """
+        definitions = self.directory.queue_defs
+        definition = definitions.read_current(queue)
+        if definition is None or not definition.enabled:
+            raise ReviewValidationError(
+                "UNKNOWN_QUEUE", "the queue doesn't exist or is off"
+            )
+        fixed = presentation(definition)
+        if questionnaire_version is not None:
+            asked = definitions.get_questionnaire(definition.id, questionnaire_version)
+            if asked is None or not asked.questions:
+                raise ReviewValidationError(
+                    "UNKNOWN_QUESTIONNAIRE", "the queue has no such questionnaire"
+                )
+            fixed["questionnaire_version"] = asked.version
+        if not fixed["questionnaire_version"]:
+            raise ReviewValidationError("NO_QUESTIONNAIRE", "the queue asks nothing")
+        key = keys.case_item_key(case.case_id, case.step_id)
+        # The write is refused unless the step has no item or its item has ended.
+        old = self.store.get_item(key)
+        now, now_ms, now_iso = self._now()
+        ttl = calculate_ttl(self.retention_days, now=now)
+        record = ReviewItemRecord(
+            doc_key=key,
+            case=case,
+            cycle_id=keys.new_cycle_id(now_ms),
+            profile="",
+            queue=definition.id,
+            state=OPEN,
+            version=old.version + 1 if old else 1,
+            priority=definition.priority,
+            enqueued_at=now_iso,
+            enqueued_at_ms=now_ms,
+            activated_at=now_iso,
+            history_count=1,
+            expires_after=ttl,
+            history_expires_after=ttl,
+            **fixed,
+        )
+        history = self.store.history_txn_items(
+            key,
+            record.cycle_id,
+            "created",
+            None,
+            {
+                "queue": definition.id,
+                "questionnaire_version": fixed["questionnaire_version"],
+            },
+            ttl,
+            now_ms=now_ms,
+            now_iso=now_iso,
+        )
+        try:
+            self.store.put_case_item(record, replaces=old, history=history)
+        except DynamoDBTransactionCanceledError:
+            raise ReviewConflict(
+                "LIVE_ITEM", "the step already has an item in review"
+            ) from None
+        logger.info("event=review_case_item_created queue=%s", definition.id)
+        return record
+
 
 # ------------------------------------------------------------------ factory
 
@@ -3273,4 +3365,18 @@ def create_review_queue_service(
         output_bucket=os.environ.get("OUTPUT_BUCKET", ""),
         document_service=documents,
         configuration_of=configuration_of,
+    )
+
+
+def create_case_item_service() -> Optional[ReviewQueueService]:
+    """The service the workflows stack writes case items with, or ``None`` when
+    ``HITL_TABLE_NAME`` is unset. It wires no document loader, tracking table,
+    finalize sender or output bucket: a case item uses none of them."""
+    store = create_review_store()
+    if store is None:
+        return None
+    return ReviewQueueService(
+        store,
+        QueueDirectory(store.queue_defs),
+        retention_days=int(os.environ.get("DATA_RETENTION_IN_DAYS") or 365),
     )
