@@ -1,26 +1,28 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Case-level human tasks: the store, the content a task shows, and its answer.
+"""Case-level human tasks: their ids and tokens, the content a task shows, and the
+tasks the case table kept before review items.
 
 A ``human_task`` step waits for a person. Its state is a ``.waitForTaskToken`` Lambda
-task, so the step function creates the task here and returns, and the Workflow API's
-``answerTask`` resumes the execution with ``SendTaskSuccess``. The design, and why the
-tasks live in the case table rather than the host's review table, is in
-``docs/workflows-design.md`` ("Human tasks").
+task: the step function puts the task's review item in the host's review queues, keeps
+the task token here and returns, and the item's result resumes the execution
+(``documents.resume_task``). The design is in ``docs/workflows-design.md`` ("Human
+tasks").
 
 Items in ``CasesTable``, in the case's own partition:
 
-* ``CASE#<caseId>`` / ``TASK#<stepId>``: the task. ``taskIndexPk`` (``TASKS#<status>``)
-  and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
-  ``listTasks`` reads, newest first per status;
 * ``CASE#<caseId>`` / ``TASKTOKEN#<stepId>``: the Step Functions task token, with the
   sequence of the ``task_created`` event it belongs to. It carries no index keys and no
-  API view reads it, so no response can include it.
+  API view reads it, so no response can include it. The resume takes it.
+* ``CASE#<caseId>`` / ``TASK#<stepId>``: a task a step wrote before review items, which
+  the Workflow API's task operations still work. ``taskIndexPk`` (``TASKS#<status>``)
+  and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
+  ``listTasks`` reads, newest first per status.
 
-A step that runs again (a definition may loop back to it) replaces its task once the
-earlier one is answered or expired; the ``seq`` of its ``task_created`` event is part of
-the task id, so an id issued for the earlier task no longer resolves.
+A step that runs again (a definition may loop back to it) has a new ``task_created``
+event, whose ``seq`` is part of the task id, so an id issued for the earlier visit no
+longer resolves.
 
 Questionnaires and answers are the host review queues' (``review_queues.questionnaire``
 and ``review_queues.results``): the same document format, the same answer checks, the
