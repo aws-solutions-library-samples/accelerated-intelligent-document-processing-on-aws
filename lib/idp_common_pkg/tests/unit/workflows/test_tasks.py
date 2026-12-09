@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from idp_common.review_queues.api_models import UpdateQueueArgs
 from idp_common.review_queues.exceptions import ReviewConflict
+from idp_common.review_queues.parts import content_parts
 from idp_common.review_queues.questionnaire import Questionnaire
 from idp_common.workflows import api as wf
 from idp_common.workflows.cases import CaseStore, fold
@@ -34,7 +35,6 @@ from idp_common.workflows.steps import SYSTEM, StepRunner, TaskRefused
 from idp_common.workflows.tasks import (
     TaskNotFound,
     TaskStore,
-    content_parts,
     parse_task_id,
     task_id,
     waiting_on_task,
@@ -272,29 +272,6 @@ def test_a_timeout_with_no_on_timeout_refers():
     assert _states(data)["ask.timeout"]["Next"] == REFER
 
 
-# --- content parts ------------------------------------------------------------------
-
-
-def test_content_parts_from_a_list_or_an_object():
-    declared = ["reason", "line_items", "draft"]
-    parts, dropped = content_parts(
-        [
-            {"type": "reason", "text": "Why", "cite": {"section": "1"}},
-            {"type": "line_items", "data": [{"amount": "1"}]},
-            {"type": "policy_clause", "text": "x"},
-        ],
-        declared,
-    )
-    assert parts == [
-        {"type": "reason", "data": {"text": "Why", "cite": {"section": "1"}}},
-        {"type": "line_items", "data": [{"amount": "1"}]},
-    ]
-    assert dropped == ["policy_clause"]
-    parts, dropped = content_parts({"draft": {"text": "d"}, "reason": "r"}, declared)
-    assert [p["type"] for p in parts] == ["reason", "draft"]
-    assert content_parts(None, declared) == ([], [])
-
-
 def test_a_task_id_is_opaque_and_checked():
     value = task_id("c-1", "ask", 7)
     assert parse_task_id(value) == ("c-1", "ask", 7)
@@ -490,6 +467,20 @@ def test_the_step_puts_a_review_item_in_its_queue_and_the_case_waits(world):
     assert subject.title == "Adjuster review"  # the step's title, else the type's
     assert subject.reason == "Check the line items"  # the reason part's text
     assert subject.due_at < subject.timeout_at and subject.test is False
+    # The parts the task type declares, which Review Studio shows beside the questions.
+    assert world.desk.content(case_id, "ask") == [
+        {"type": "reason", "data": {"text": "Check the line items"}},
+        {"type": "line_items", "data": {"items": ITEMS}},
+        {
+            "type": "draft",
+            "data": {
+                "name": "letter",
+                "label": "Letter",
+                "text": "Dear clinic",
+                "editable": True,
+            },
+        },
+    ]
     assert _types(world.runner, case_id)[-2:] == ["step_started", "task_created"]
     created = world.runner.cases.events(case_id)[-1]
     assert created["seq"] == subject.seq
@@ -550,7 +541,7 @@ def test_a_retried_invoke_takes_over_the_token_and_creates_nothing(world):
     [
         ("", None, "task token"),
         ("t", [{"type": "reason", "text": "x" * (210 * 1024)}], "bytes"),
-        ("t", "not parts", "list or an object"),
+        ("t", "not parts", "neither a list nor an object"),
     ],
 )
 def test_a_task_that_cannot_be_created_fails_the_invoke(world, token, args, needle):
@@ -718,6 +709,16 @@ def test_a_submitted_item_resumes_the_step(world):
     # The result's object is written again when its first write's ending failed.
     assert world.desk.deliver(item) == "already-resolved"
     assert len(world.callbacks.sent) == 1
+
+
+def test_the_person_s_edit_of_a_draft_resumes_the_step(world):
+    case_id, _ = _waiting(world)
+    edit = {"letter": "Dear clinic, please send the vet notes."}
+    assert world.desk.answer(case_id, "ask", {"approve": True}, drafts=edit) == (
+        "answered"
+    )
+    assert world.callbacks.sent[0]["output"]["output"]["drafts"] == edit
+    assert world.runner.cases.events(case_id)[-1]["output"]["drafts"] == edit
 
 
 def test_a_rejected_item_resumes_the_step_with_its_outcome(world):

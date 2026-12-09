@@ -531,6 +531,13 @@
           "name": "channel",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -2815,6 +2822,13 @@
           "name": "channel",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -3194,6 +3208,13 @@
           "name": "baseRevision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

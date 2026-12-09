@@ -105,18 +105,21 @@ export const WEB_UI_CHANNEL = 'web_ui';
 
 /** Questionnaire answers by question key, sent as JSON. */
 export type AnswersInput = Record<string, unknown>;
+/** The edited text of an item's editable draft parts by name, sent as JSON. */
+export type DraftsInput = Record<string, string>;
 
 /**
  * Complete a held item, ending its review as `ending` says (accepted when left out). With
  * a questionnaire, `answers` are checked and saved as its result (omitted, the saved draft
- * is); a refusal is ANSWERS_INVALID naming the questions. The channel is declared only
- * with answers, so an item that asks nothing sends no questionnaire argument.
+ * is), with `drafts`, the edits of its editable draft parts (omitted, the saved ones); a
+ * refusal is ANSWERS_INVALID naming the questions. The channel is declared only with
+ * answers, so an item that asks nothing sends no questionnaire argument.
  */
 export const completeItem = async (
   item: ItemRef,
-  options: { checklist?: boolean[]; ending?: CompleteEnding; answers?: AnswersInput } = {},
+  options: { checklist?: boolean[]; ending?: CompleteEnding; answers?: AnswersInput; drafts?: DraftsInput } = {},
 ): Promise<ReviewItem> => {
-  const { checklist, ending, answers } = options;
+  const { checklist, ending, answers, drafts } = options;
   const r = await client.graphql({
     query: completeReviewItemMutation,
     variables: {
@@ -126,19 +129,26 @@ export const completeItem = async (
       reason: ending?.reason || undefined,
       reviewNote: ending?.reviewNote || undefined,
       ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}),
+      ...(drafts ? { drafts: JSON.stringify(drafts) } : {}),
     },
   });
   return required(r.data?.completeReviewItem, 'completeReviewItem');
 };
 
 /**
- * Save a held item's questionnaire answers as a draft. `baseRevision` is the revision
+ * Save a held item's questionnaire answers as a draft, with `drafts`, the edits of its
+ * editable draft parts (omitted, the saved ones are kept). `baseRevision` is the revision
  * they were edited from: a newer one saved meanwhile is refused with STALE_ANSWERS.
  */
-export const saveAnswers = async (item: ItemRef, answers: AnswersInput, baseRevision: number | null): Promise<ReviewAnswersDraft> => {
+export const saveAnswers = async (
+  item: ItemRef,
+  answers: AnswersInput,
+  baseRevision: number | null,
+  drafts?: DraftsInput,
+): Promise<ReviewAnswersDraft> => {
   const r = await client.graphql({
     query: saveReviewAnswersMutation,
-    variables: { ...ref(item), answers: JSON.stringify(answers), baseRevision },
+    variables: { ...ref(item), answers: JSON.stringify(answers), baseRevision, ...(drafts ? { drafts: JSON.stringify(drafts) } : {}) },
   });
   return required(r.data?.saveReviewAnswers, 'saveReviewAnswers');
 };
@@ -175,7 +185,13 @@ export const releaseItem = async (item: ItemRef, reason: string, reviewNote?: st
  * recorded in the result (outcome rejected) without requiring the required ones, and the
  * channel is declared with them (see completeItem).
  */
-export const rejectItem = async (item: ItemRef, reason: string, reviewNote?: string, answers?: AnswersInput): Promise<ReviewItem> => {
+export const rejectItem = async (
+  item: ItemRef,
+  reason: string,
+  reviewNote?: string,
+  answers?: AnswersInput,
+  drafts?: DraftsInput,
+): Promise<ReviewItem> => {
   const r = await client.graphql({
     query: rejectReviewItemMutation,
     variables: {
@@ -183,6 +199,7 @@ export const rejectItem = async (item: ItemRef, reason: string, reviewNote?: str
       reason,
       reviewNote: reviewNote || undefined,
       ...(answers ? { answers: JSON.stringify(answers), channel: WEB_UI_CHANNEL } : {}),
+      ...(drafts ? { drafts: JSON.stringify(drafts) } : {}),
     },
   });
   return required(r.data?.rejectReviewItem, 'rejectReviewItem');

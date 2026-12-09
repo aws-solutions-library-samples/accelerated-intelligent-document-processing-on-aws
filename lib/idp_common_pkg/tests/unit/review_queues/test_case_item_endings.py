@@ -242,6 +242,7 @@ class TestSubmit:
                 "submitted_at": result["submitted_at"],
                 "answers": ANSWERS,
                 "labels": result["labels"],
+                "drafts": {},
             }
         }
         assert _events(env, record.cycle_id) == ["created", "claimed", "completed"]

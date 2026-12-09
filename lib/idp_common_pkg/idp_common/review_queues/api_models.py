@@ -14,7 +14,14 @@ from __future__ import annotations
 import json
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from idp_common import page_tokens
@@ -33,8 +40,9 @@ MAX_LIMIT = 100
 MAX_NOTE = 1000
 MAX_DRAFT_BYTES = 2_000_000
 MAX_DRAFT_DEPTH = 64
-#: The largest ``answers`` argument, as text: well above a 16 KB result, so the
-#: size refusal comes from the result check, which names it.
+#: The largest ``answers`` or ``drafts`` argument, as text: well above the 16 KB of
+#: answers and 64 KB of drafts an item takes, so the size refusal comes from their
+#: own checks, which name it.
 MAX_ANSWERS_BYTES = 256 * 1024
 CYCLE_ID_PATTERN = r"^[0-9a-f]{21}$"
 
@@ -337,6 +345,12 @@ class ReviewItemDetail(_View):
     #: first, each with the notes left on that item (AWSJSON list of
     #: ``{result, notes}``), or ``None`` when there are none.
     earlier_results: Optional[str] = None
+    #: The content parts the item shows, in order (AWSJSON list of ``{type,
+    #: data}``, ``parts``), or ``None`` when it has none.
+    content: Optional[str] = None
+    #: The edited text of its editable draft parts saved with the answers, by
+    #: name (AWSJSON), or ``None`` when there is none.
+    drafts: Optional[str] = None
 
 
 class ReviewAnswersDraftView(_View):
@@ -345,6 +359,8 @@ class ReviewAnswersDraftView(_View):
     lease_expires_at: Optional[str] = None
     #: The answers as saved (AWSJSON): checked, with hidden questions cleared.
     answers: str
+    #: The drafts as saved (AWSJSON), by draft name.
+    drafts: str
 
 
 class ClaimNextResult(_View):
@@ -454,28 +470,28 @@ class SaveDraftArgs(ItemArgs):
         return v
 
 
-def _parse_answers(v: Any) -> Any:
-    """``answers`` as an object: AWSJSON arrives as its text."""
+def _parse_answers(v: Any, info: ValidationInfo) -> Any:
+    """``answers`` or ``drafts`` as an object: AWSJSON arrives as its text."""
     if isinstance(v, str):
         if len(v.encode("utf-8")) > MAX_ANSWERS_BYTES:
-            raise ValueError("answers are too large")
+            raise ValueError(f"{info.field_name} are too large")
         try:
             return json.loads(v)
         except json.JSONDecodeError as exc:
-            raise ValueError("answers must be JSON") from exc
+            raise ValueError(f"{info.field_name} must be JSON") from exc
     return v
 
 
 class _AnswerArgs(ItemArgs):
     #: The questionnaire answers by key (AWSJSON); left out, the saved draft.
     answers: Optional[Any] = None
+    #: The edited text of the item's editable draft parts, by name (AWSJSON); left
+    #: out, the saved ones.
+    drafts: Optional[Any] = None
     #: The channel the client declares: ``web_ui`` or ``api`` (the default).
     channel: Optional[Literal["web_ui", "api"]] = None
 
-    @field_validator("answers", mode="before")
-    @classmethod
-    def parse_answers(cls, v: Any) -> Any:
-        return _parse_answers(v)
+    _parse = field_validator("answers", "drafts", mode="before")(_parse_answers)
 
 
 class CompleteArgs(_AnswerArgs):
@@ -490,11 +506,10 @@ class CompleteArgs(_AnswerArgs):
 class SaveAnswersArgs(ItemArgs):
     answers: Any
     base_revision: Optional[int] = Field(default=None, ge=0)
+    #: Left out, the saved drafts are kept.
+    drafts: Optional[Any] = None
 
-    @field_validator("answers", mode="before")
-    @classmethod
-    def parse_answers(cls, v: Any) -> Any:
-        return _parse_answers(v)
+    _parse = field_validator("answers", "drafts", mode="before")(_parse_answers)
 
 
 class QuestionnaireVersionArgs(_Args):

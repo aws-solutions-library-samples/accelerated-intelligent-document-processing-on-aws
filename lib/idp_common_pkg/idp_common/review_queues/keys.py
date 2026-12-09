@@ -17,6 +17,8 @@ Base table (``PK`` / ``SK``):
   case's step. Its key is its partition and its API ``objectKey``
   (``case_item_key``), so its ``ANSWERS#``, ``RESULT#`` and ``H#`` items sit beside
   it as a document item's do. No document item is ever written under ``CASE#``.
+* ``CASE#<caseId>#<stepId>`` / ``CONTENT#<cycleId>``: the content parts the cycle's
+  item shows (``parts``), written with it.
 * ``R#<reviewerKey>`` / ``COUNTER``: the reviewer's open-claim counter.
 * ``QDEF`` / ``Q#<queueId>``: a queue definition. Queues are system-wide: any
   configuration profile routes to one by id.
@@ -78,6 +80,7 @@ QUESTIONNAIRE_PK_PREFIX = "QNR#"
 QUESTIONNAIRE_SK_PREFIX = "V#"
 ANSWERS_SK_PREFIX = "ANSWERS#"
 RESULT_SK_PREFIX = "RESULT#"
+CONTENT_SK_PREFIX = "CONTENT#"
 REGISTRY_PK = "QREG"
 TSDOC_OWNER_PREFIX = "RT#"
 TSDOC_SWEEP_PK = "TS"
@@ -151,6 +154,10 @@ def answers_key(doc_key: str, cycle_id: str) -> dict[str, str]:
 
 def result_key(doc_key: str, cycle_id: str) -> dict[str, str]:
     return {"PK": doc_pk(doc_key), "SK": f"{RESULT_SK_PREFIX}{cycle_id}"}
+
+
+def content_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{CONTENT_SK_PREFIX}{cycle_id}"}
 
 
 def questionnaire_pk(queue: str) -> str:

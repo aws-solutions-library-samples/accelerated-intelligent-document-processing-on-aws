@@ -36,9 +36,11 @@ calls.
 A section result is read through `section-result.ts` (`fetchSectionResult`) in every mode.
 
 A case item is a review item about a step of a workflow case, opened at
-`/review-queues/cases/:key`. It has no document, so its model shows the case and the
-questionnaire, with no editor, and ends the review through the Production item's
-operations and dialogs.
+`/review-queues/cases/:key`. It has no document of its own, so its model shows the case,
+and the content parts its workflow gave it (`../review-queues/ContentParts.tsx`) beside
+the questionnaire, with no editor, and ends the review through the Production item's
+operations and dialogs. The holder's edits of an editable draft part are autosaved with
+the answers (`use-review-answers.ts`) and sent with Submit and Reject.
 
 ## Adding an action
 

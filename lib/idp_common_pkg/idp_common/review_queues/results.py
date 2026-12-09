@@ -25,7 +25,9 @@ shape downstream steps read::
 several documents, none, or other content keep this shape. A document part records
 the S3 version of the document and of each shown section's extracted data, so the
 item can be reopened as it was while the stack's data retention keeps those
-versions. A version that cannot be read is ``null``; the result is still saved.
+versions. A version that cannot be read is ``null``; the result is still saved. A
+case item's content is its parts (``parts``), and its result adds ``drafts``, the
+edited text of its editable draft parts by name.
 
 A case item's result is also published for its workflow, as
 ``s3://<OutputBucket>/cases/<caseId>/<stepId>/review/result-<cycleId>.json``
@@ -60,9 +62,10 @@ DEFAULT_CHANNEL: Channel = "api"
 #: ones and says so (``sections_truncated``); nothing is dropped silently.
 MAX_CONTENT_SECTIONS = 200
 #: A result, whole, always fits its DynamoDB row (400 KB). The answers are bounded
-#: at 16 KB, the labels by the questionnaire (64 KB) and the content by
+#: at 16 KB, the labels by the questionnaire (64 KB), a case item's content at 200 KB
+#: and its drafts at 64 KB (``parts``), and a document's content by
 #: ``MAX_CONTENT_SECTIONS``, so this is never reached by anything a limit admits.
-MAX_RESULT_BYTES = 300 * 1024
+MAX_RESULT_BYTES = 360 * 1024
 #: The most result references a document keeps for one processing. Placements in
 #: a row are bounded at 10 (``routing.max_consecutive_placements``); Send to review
 #: can add more, and past this bound the oldest are dropped.
@@ -145,9 +148,11 @@ def build_result(
     via: str,
     submitted_at: str,
     answers: Mapping[str, Any],
+    drafts: Optional[Mapping[str, str]] = None,
 ) -> dict[str, Any]:
-    """The result in its published shape. ``answers`` are already checked."""
-    return {
+    """The result in its published shape. ``answers`` and ``drafts`` are already
+    checked; ``drafts`` are left out of the result when ``None``."""
+    result = {
         "queue": queue,
         "cycle_id": cycle_id,
         "content": [dict(part) for part in content],
@@ -158,6 +163,9 @@ def build_result(
         "answers": dict(answers),
         "labels": answer_labels(questionnaire, answers),
     }
+    if drafts is not None:
+        result["drafts"] = dict(drafts)
+    return result
 
 
 def result_json(result: Mapping[str, Any]) -> str:
@@ -200,8 +208,9 @@ def publish_case_result(
 ) -> str:
     """Write a case item's saved result for its workflow; return the object's key.
 
-    The result with the correlation id, the case and the item, and the reason the
-    reviewer chose. Never the review note, which stays out of events.
+    The result, without the content the workflow gave the item, with the
+    correlation id, the case and the item, and the reason the reviewer chose. Never
+    the review note, which stays out of events.
     """
     case = record.case
     latest = record.recorded_results[-1] if record.recorded_results else None
@@ -223,6 +232,7 @@ def publish_case_result(
         "submitted_at": result["submitted_at"],
         "answers": result["answers"],
         "labels": result["labels"],
+        "drafts": result.get("drafts", {}),
     }
     key = case_result_key(record)
     s3.write_content(

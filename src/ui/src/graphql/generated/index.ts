@@ -357,8 +357,8 @@ export const compareTestRuns = /* GraphQL */ `
 ` as GeneratedQuery<CompareTestRunsQueryVariables, CompareTestRunsQuery>;
 
 export const completeReviewItem = /* GraphQL */ `
-  mutation CompleteReviewItem($objectKey: String!, $cycleId: String!, $checklist: [Boolean!], $reviewResult: String, $reason: String, $reviewNote: String, $answers: AWSJSON, $channel: String) {
-    completeReviewItem(objectKey: $objectKey, cycleId: $cycleId, checklist: $checklist, reviewResult: $reviewResult, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel) {
+  mutation CompleteReviewItem($objectKey: String!, $cycleId: String!, $checklist: [Boolean!], $reviewResult: String, $reason: String, $reviewNote: String, $answers: AWSJSON, $channel: String, $drafts: AWSJSON) {
+    completeReviewItem(objectKey: $objectKey, cycleId: $cycleId, checklist: $checklist, reviewResult: $reviewResult, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel, drafts: $drafts) {
       objectKey
       cycleId
       profile
@@ -1751,6 +1751,8 @@ export const getReviewItem = /* GraphQL */ `
       answersUpdatedBy
       result
       earlierResults
+      content
+      drafts
     }
   }
 ` as GeneratedQuery<GetReviewItemQueryVariables, GetReviewItemQuery>;
@@ -3274,8 +3276,8 @@ export const reextractTestSetDocument = /* GraphQL */ `
 ` as GeneratedMutation<ReextractTestSetDocumentMutationVariables, ReextractTestSetDocumentMutation>;
 
 export const rejectReviewItem = /* GraphQL */ `
-  mutation RejectReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String, $answers: AWSJSON, $channel: String) {
-    rejectReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel) {
+  mutation RejectReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String, $answers: AWSJSON, $channel: String, $drafts: AWSJSON) {
+    rejectReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel, drafts: $drafts) {
       objectKey
       cycleId
       profile
@@ -3636,12 +3638,13 @@ export const saveDocumentSectionEdits = /* GraphQL */ `
 ` as GeneratedMutation<SaveDocumentSectionEditsMutationVariables, SaveDocumentSectionEditsMutation>;
 
 export const saveReviewAnswers = /* GraphQL */ `
-  mutation SaveReviewAnswers($objectKey: String!, $cycleId: String!, $answers: AWSJSON!, $baseRevision: Int) {
-    saveReviewAnswers(objectKey: $objectKey, cycleId: $cycleId, answers: $answers, baseRevision: $baseRevision) {
+  mutation SaveReviewAnswers($objectKey: String!, $cycleId: String!, $answers: AWSJSON!, $baseRevision: Int, $drafts: AWSJSON) {
+    saveReviewAnswers(objectKey: $objectKey, cycleId: $cycleId, answers: $answers, baseRevision: $baseRevision, drafts: $drafts) {
       revision
       updatedAt
       leaseExpiresAt
       answers
+      drafts
     }
   }
 ` as GeneratedMutation<SaveReviewAnswersMutationVariables, SaveReviewAnswersMutation>;

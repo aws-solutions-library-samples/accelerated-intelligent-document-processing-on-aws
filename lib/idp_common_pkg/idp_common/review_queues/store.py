@@ -242,11 +242,22 @@ class ReviewStore:
         *,
         replaces: Optional[ReviewItemRecord],
         history: Sequence[dict[str, Any]] = (),
+        content_json: Optional[str] = None,
     ) -> None:
-        """Create a case item, under the condition :meth:`put_manual_holding` has."""
+        """Create a case item, under the condition :meth:`put_manual_holding` has,
+        with its cycle's content parts (``parts.content_json``) when it has any."""
         if record.subject != "case":
             raise ValueError("put_case_item writes case items only")
-        self._put_new_cycle(record, replaces=replaces, history=history)
+        content = []
+        if content_json:
+            item: dict[str, Any] = {
+                **keys.content_key(record.doc_key, record.cycle_id),
+                "ContentJson": content_json,
+            }
+            if record.expires_after:
+                item["ExpiresAfter"] = record.expires_after
+            content.append({"Put": {"Item": item}})
+        self._put_new_cycle(record, replaces=replaces, history=[*content, *history])
 
     def _put_new_cycle(
         self,
@@ -731,7 +742,8 @@ class ReviewStore:
     def get_answers(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
         """The answers saved as a draft for the cycle's item, or ``None``.
 
-        A dict with ``answers`` (the answers, by key), ``revision``,
+        A dict with ``answers`` (the answers, by key), ``drafts`` (the edited text
+        of its editable draft parts, by name), ``revision``,
         ``questionnaire_version``, ``updated_by``, ``updated_at`` and
         ``logged_for_claim_ms``.
         """
@@ -742,6 +754,7 @@ class ReviewStore:
             return None
         return {
             "answers": json.loads(raw.get("AnswersJson") or "{}"),
+            "drafts": json.loads(raw.get("DraftsJson") or "{}"),
             "revision": int(raw.get("Revision") or 0),
             "questionnaire_version": int(raw.get("QuestionnaireVersion") or 0),
             "updated_by": raw.get("UpdatedBy"),
@@ -766,6 +779,7 @@ class ReviewStore:
         updated_at: str,
         logged_for_claim_ms: Optional[int],
         expires_after: Optional[int],
+        drafts_json: Optional[str] = None,
     ) -> dict[str, Any]:
         """A transact ``Put`` of the answers draft, conditional on its revision."""
         item: dict[str, Any] = {
@@ -776,6 +790,8 @@ class ReviewStore:
             "UpdatedBy": updated_by,
             "UpdatedAt": updated_at,
         }
+        if drafts_json:
+            item["DraftsJson"] = drafts_json
         if logged_for_claim_ms is not None:
             item["LoggedForClaimMs"] = logged_for_claim_ms
         if expires_after:
@@ -836,6 +852,13 @@ class ReviewStore:
         return {
             "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
         }
+
+    def get_content(self, doc_key: str, cycle_id: str) -> list[dict[str, Any]]:
+        """The content parts of a cycle's item; ``[]`` for none."""
+        raw = self.client.get_item(
+            keys.content_key(doc_key, cycle_id), consistent_read=True
+        )
+        return json.loads(raw["ContentJson"]) if raw else []
 
     def get_result(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
         """The result of a cycle's item, in its published shape, or ``None``."""

@@ -847,8 +847,8 @@ class DocumentSignal:
             "answeredBy": {"kind": "user", "id": user, "email": user},
             "answeredAt": str(result.get("submitted_at") or ""),
             "questionnaireVersion": (result.get("questionnaire") or {}).get("version"),
-            # Edited drafts come with content parts on review items.
-            "drafts": {},
+            # The person's edits of the item's editable draft parts, by name.
+            "drafts": result.get("drafts") or {},
         }
         if result.get("outcome") == "rejected":
             output["outcome"] = "rejected"

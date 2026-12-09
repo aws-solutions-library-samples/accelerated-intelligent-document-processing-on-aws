@@ -1006,7 +1006,7 @@ def test_a_decision_reading_an_agent_export_records_it():
 # --- the request-for-information chain ----------------------------------------------------
 
 
-def _run_chain(world):
+def _run_chain(world, drafts: dict[str, str]):
     api, sfn, runner = world["api"], world["sfn"], world["runner"]
     api.call(AUTHOR, "startCase", {"workflowId": "rfi", "inputs": dict(INPUTS)})
     execution = sfn.executions[-1]
@@ -1037,19 +1037,32 @@ def _run_chain(world):
         payload = arguments["Payload"]
         run_and_check(payload)
         case_id, step_id = payload["caseId"], payload["stepId"]
-        assert world["desk"].answer(case_id, step_id, {"send": True}) == "answered"
+        desk = world["desk"]
+        (draft,) = [p for p in desk.content(case_id, step_id) if p["type"] == "draft"]
+        assert draft["data"]["text"] == "Dear clinic, please send the notes."
+        answered = desk.answer(case_id, step_id, {"send": True}, drafts=drafts)
+        assert answered == "answered"
         return world["callbacks"].sent[-1]["output"]
 
     output = Machine(asl, invoke).run(json.loads(execution["input"]))
     return execution["name"], output, checks
 
 
-def test_the_request_for_information_chain(world):
+@pytest.mark.parametrize(
+    ("drafts", "letter"),
+    [
+        (
+            {"letter": "Dear clinic, edited by a person."},
+            "Dear clinic, edited by a person.",
+        ),
+        ({}, "Dear clinic, please send the notes."),
+    ],
+)
+def test_the_request_for_information_chain(world, drafts, letter):
     url = _queue(world)
     _approve(world)
-    letter = "Dear clinic, please send the notes."
-    world["bedrock"].answers = [{"text": letter}]
-    case_id, _, checks = _run_chain(world)
+    world["bedrock"].answers = [{"text": "Dear clinic, please send the notes."}]
+    case_id, _, checks = _run_chain(world, drafts)
     assert checks == [
         "agent:draft",
         "human_task:review",

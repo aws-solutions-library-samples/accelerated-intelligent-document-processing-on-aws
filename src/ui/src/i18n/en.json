@@ -11955,6 +11955,98 @@
     "defaultMessage": "The document is processed again without this review. It can return to a review queue afterwards.",
     "description": "Help under the Send back for reprocessing option."
   },
+  "reviewQueues.contentParts.amount": {
+    "defaultMessage": "Amount",
+    "description": "Column header of the amounts in a table of line items."
+  },
+  "reviewQueues.contentParts.check": {
+    "defaultMessage": "Check",
+    "description": "Column header of what was checked, in a table of rule checks."
+  },
+  "reviewQueues.contentParts.checks": {
+    "defaultMessage": "Checks",
+    "description": "Heading of a table of rule checks, passed or not, shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.citation": {
+    "defaultMessage": "Quote",
+    "description": "Heading of a quote from a source document shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.document": {
+    "defaultMessage": "Document",
+    "description": "Heading of a document whose pages open beside a case item's questions, when the workflow gave it no label."
+  },
+  "reviewQueues.contentParts.draft": {
+    "defaultMessage": "Draft",
+    "description": "Heading of a drafted text (such as a letter) shown beside a case item's questions, when the workflow gave it no label."
+  },
+  "reviewQueues.contentParts.draftHint": {
+    "defaultMessage": "You can edit this text. Your version goes to the workflow with your answers.",
+    "description": "Under the heading of a drafted text (such as a letter) that the person working a case item may edit before submitting."
+  },
+  "reviewQueues.contentParts.facts": {
+    "defaultMessage": "Facts",
+    "description": "Heading of a table of labelled values shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.item": {
+    "defaultMessage": "Item",
+    "description": "Column header of what a line is, in a table of line items, or what an earlier result was about, in a table of earlier results."
+  },
+  "reviewQueues.contentParts.limit": {
+    "defaultMessage": "Limit",
+    "description": "Column header of the most that can be used, in a table of totals."
+  },
+  "reviewQueues.contentParts.lineItems": {
+    "defaultMessage": "Line items",
+    "description": "Heading of a table of line items (such as the lines of a bill) shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.name": {
+    "defaultMessage": "Name",
+    "description": "Column header, in the tables beside a case item’s questions, of what a value or a total is."
+  },
+  "reviewQueues.contentParts.note": {
+    "defaultMessage": "Note",
+    "description": "Column header of the notes in a table of line items or of earlier results."
+  },
+  "reviewQueues.contentParts.outcome": {
+    "defaultMessage": "Outcome",
+    "description": "Column header of how an earlier review ended, in a table of earlier results."
+  },
+  "reviewQueues.contentParts.page": {
+    "defaultMessage": "Page {page}",
+    "description": "Where a quote beside a case item’s questions is from: the page of its document. {page} is the page number."
+  },
+  "reviewQueues.contentParts.passed": {
+    "defaultMessage": "Passed",
+    "description": "Column header, in a table of rule checks, of whether a check passed: Yes or No."
+  },
+  "reviewQueues.contentParts.priorResults": {
+    "defaultMessage": "Earlier results",
+    "description": "Heading of a table of earlier review results shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.reason": {
+    "defaultMessage": "Reason",
+    "description": "Column header of why a check passed or not, in a table of rule checks."
+  },
+  "reviewQueues.contentParts.section": {
+    "defaultMessage": "Section {section}",
+    "description": "Where a quote beside a case item’s questions is from: the section of its document. {section} is its number or name."
+  },
+  "reviewQueues.contentParts.status": {
+    "defaultMessage": "Status",
+    "description": "Column header of the statuses in a table of line items."
+  },
+  "reviewQueues.contentParts.totals": {
+    "defaultMessage": "Totals",
+    "description": "Heading of a table of amounts used and their limits shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.used": {
+    "defaultMessage": "Used",
+    "description": "Column header of the amount used so far, in a table of totals."
+  },
+  "reviewQueues.contentParts.value": {
+    "defaultMessage": "Value",
+    "description": "Column header of the values in a table of facts."
+  },
   "reviewQueues.myQueues.column.items": {
     "defaultMessage": "Items",
     "description": "Column header of the Home › Queues table: how many items the queue holds."

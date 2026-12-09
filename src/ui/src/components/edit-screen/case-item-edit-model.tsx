@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The edit page's model for a case item: a review item about a step of a workflow case,
-// not a document. It shows the case's reason, workflow, step and due time above the
-// questionnaire, and is read and ended as a document's item is, through the same parts
-// and operations: Claim, the answers autosaved as a draft, Submit, Reject and Release.
-// With no document there is no editor, page grouping, report, History or Send back.
-// Anyone who works the queue, an Admin too, claims an open item to answer it.
-import React from 'react';
+// not a document. It shows the case's workflow, step and due time above the work area,
+// the content parts its workflow gave it (ContentParts) beside the questionnaire, and is
+// read and ended as a document's item is, through the same parts and operations: Claim,
+// the answers and the edits of its drafts autosaved as a draft, Submit, Reject and
+// Release. With no document of its own there is no editor, page grouping, report,
+// History or Send back. Anyone who works the queue, an Admin too, claims an open item to
+// answer it.
+import React, { useMemo } from 'react';
 import { useLocation } from 'react-router';
 import { defineMessages, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
-import { Alert, Box, Container, Header, KeyValuePairs, SpaceBetween } from '@cloudscape-design/components';
+import { Alert, Box, Container, Grid, Header, KeyValuePairs, SpaceBetween } from '@cloudscape-design/components';
 
 import type { ReviewCase } from '../../graphql/generated/operation-types';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
@@ -20,7 +22,9 @@ import { useFormatters } from '../../i18n/format';
 import { parseEditOrigin, productionQueuePath } from '../../routes/constants';
 import { formatDateTime } from '../../utils/date-time';
 import { QueueItemState, reviewItemStateView } from '../common/review-status';
+import { parseResult } from '../questionnaire/questionnaire';
 import { editActiveHref, editTrail } from '../review-queues/breadcrumbs';
+import ContentParts, { parseContentParts } from '../review-queues/ContentParts';
 import { claimItem, itemName, rejectItem, releaseItem, reviewErrorCode } from '../review-queues/review-api';
 import { reviewInformationTitle } from '../review-queues/ReviewTaskContext';
 import { productionWorkItemId } from '../review-queues/work-item-ids';
@@ -105,14 +109,17 @@ const failedActionOf = (action: EditAction): TypedMessageDescriptor<NoMessageVal
 /** Only the holder answers (the panel is read-only to anyone else), so a save assigns nothing first. */
 const heldAlready = async (): Promise<boolean> => true;
 
-/** Why the item is in review, as a document's panel gives its routing reason, and what it is about. */
-const CaseContext = ({ reviewCase }: { reviewCase: ReviewCase }): React.JSX.Element => {
+/**
+ * Why the item is in review, as a document's panel gives its routing reason, and what it is
+ * about. The reason is left to the content parts when they give it.
+ */
+const CaseContext = ({ reviewCase, showReason }: { reviewCase: ReviewCase; showReason: boolean }): React.JSX.Element => {
   const intl = useIntl();
   const { locale } = useFormatters();
   return (
     <Container header={<Header variant="h2">{intl.formatMessage(reviewInformationTitle)}</Header>}>
       <SpaceBetween size="m">
-        {reviewCase.reason && <Alert type="warning">{reviewCase.reason}</Alert>}
+        {showReason && reviewCase.reason && <Alert type="warning">{reviewCase.reason}</Alert>}
         <KeyValuePairs
           columns={3}
           items={[
@@ -131,6 +138,7 @@ export const useCaseItemEditModel = (objectKey: string, session: EditorSession):
   const adapter = useProductionItemEdit(objectKey, undefined, { withDocument: false });
   const { detail, loadError, reload } = adapter;
   const answers = useReviewAnswers({ detail, ensureAssigned: heldAlready, reload });
+  const parts = useMemo(() => parseContentParts(detail?.content), [detail?.content]);
   const reviewWork = useOptionalReviewWork();
   const leavePath = useLeavePath();
   const { isAdmin } = useUserRole();
@@ -187,6 +195,7 @@ export const useCaseItemEditModel = (objectKey: string, session: EditorSession):
         : intl.formatMessage(shared.notAssignedToYou);
   const queuePath = productionQueuePath(item.queue);
   const done = (message: string): EditExit => ({ to: leavePath(queuePath), message, workItemId: productionWorkItemId(objectKey) });
+  const result = parseResult(detail.result);
 
   return {
     navigation,
@@ -194,9 +203,24 @@ export const useCaseItemEditModel = (objectKey: string, session: EditorSession):
       kind: 'ready',
       header: { title: name, status: reviewItemStateView(item.state, intl).label, objectKey, source: null, offerReport: false },
       notices: [],
-      context: item.case ? <CaseContext reviewCase={item.case} /> : undefined,
-      aside: view.aside,
-      content: view.content,
+      context: item.case ? <CaseContext reviewCase={item.case} showReason={!parts.some((p) => p.type === 'reason')} /> : undefined,
+      // The parts beside the questionnaire from the m breakpoint: the page's own aside waits
+      // for l, to leave an editor its width, and a case item has no editor. Once the item is
+      // submitted, its drafts show the edits the result recorded.
+      aside: parts.length ? undefined : view.aside,
+      content: parts.length ? (
+        <Grid gridDefinition={[{ colspan: { default: 12, m: 8 } }, { colspan: { default: 12, m: 4 } }]}>
+          <ContentParts
+            parts={parts}
+            drafts={result ? result.drafts : answers.drafts}
+            onDraft={canEdit && !result ? answers.setDraft : undefined}
+            disabled={session.busy !== null}
+          />
+          {view.aside}
+        </Grid>
+      ) : (
+        view.content
+      ),
       bar: {
         primaryLabel: view.finishLabel,
         primaryHint: intl.formatMessage(messages.primaryHint),
@@ -233,7 +257,7 @@ export const useCaseItemEditModel = (objectKey: string, session: EditorSession):
         confirmLabel: intl.formatMessage(shared.rejectConfirm),
         run: async (reason, reviewNote) => {
           // The answers given so far are recorded with the rejection; required ones are not enforced.
-          await rejectItem(item, reason, reviewNote, await view.submission());
+          await rejectItem(item, reason, reviewNote, await view.submission(), answers.currentDrafts());
           answers.settled();
           return done(intl.formatMessage(shared.rejected, { name }));
         },
@@ -252,7 +276,7 @@ export const useCaseItemEditModel = (objectKey: string, session: EditorSession):
         },
         run: async (ending) => {
           try {
-            await adapter.complete(ending, await view.submission());
+            await adapter.complete(ending, await view.submission(), answers.currentDrafts());
           } catch (err) {
             throw view.refusal(err);
           }

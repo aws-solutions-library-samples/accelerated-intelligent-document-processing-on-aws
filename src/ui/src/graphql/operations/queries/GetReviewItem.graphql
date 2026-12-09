@@ -151,5 +151,7 @@ query GetReviewItem($objectKey: String!) {
     answersUpdatedBy
     result
     earlierResults
+    content
+    drafts
   }
 }

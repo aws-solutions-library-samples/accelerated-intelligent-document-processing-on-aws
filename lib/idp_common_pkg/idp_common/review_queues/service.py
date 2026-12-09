@@ -94,6 +94,7 @@ from .models import (
     UserInfo,
     presentation,
 )
+from .parts import check_drafts, content_json, editable_drafts
 from .questionnaire import (
     Questionnaire,
     check_answers,
@@ -1045,6 +1046,7 @@ class ReviewQueueService:
         # have rewritten the item without its ResultOutcome while the row stays.
         result = self.store.get_result(object_key, record.cycle_id)
         earlier_results = self._earlier_results(document, record)
+        content = self._content(record)
         return ReviewItemDetail(
             item=item_view(
                 record, caller, queue_name=definition.name if definition else None
@@ -1081,7 +1083,16 @@ class ReviewQueueService:
             answers_updated_by=answers["updated_by"] if answers else None,
             result=_json(result) if result else None,
             earlier_results=_json(earlier_results) if earlier_results else None,
+            content=_json(content) if content else None,
+            drafts=_json(answers["drafts"]) if answers and answers["drafts"] else None,
         )
+
+    def _content(self, record: ReviewItemRecord) -> list[dict[str, Any]]:
+        """The content parts the item shows: a case item's, fixed when it was
+        created. A document's item shows its document instead."""
+        if record.subject == "document":
+            return []
+        return self.store.get_content(record.doc_key, record.cycle_id)
 
     def _earlier_results(
         self, document: Any, record: ReviewItemRecord
@@ -1586,6 +1597,7 @@ class ReviewQueueService:
         cycle_id: str,
         answers: Any,
         base_revision: Optional[int],
+        drafts: Any = None,
     ) -> ReviewAnswersDraftView:
         """Save the holder's questionnaire answers as a draft.
 
@@ -1594,8 +1606,10 @@ class ReviewQueueService:
         and cycle, when the item is skipped, reassigned or released. Answers are
         checked as they are saved (types, choice keys, ranges, lengths; required
         answers are not enforced until Submit), and the answer of a question its
-        Show when condition hides is cleared. The values are never logged; the
-        history records that answers were saved, once per claim.
+        Show when condition hides is cleared. ``drafts``, the edited text of the
+        item's editable draft parts, are saved with them; left out, the saved ones
+        are kept. The values are never logged; the history records that answers
+        were saved, once per claim.
         """
         old = self._owned_live(caller, object_key, cycle_id)
         self._require_person(caller)
@@ -1608,8 +1622,12 @@ class ReviewQueueService:
         body = _json(normalised)
         # The bound the result applies, so the person learns it while typing.
         check_answers_size(normalised)
+        if drafts is not None:
+            drafts = check_drafts(self._content(old), drafts)
         current = self.store.get_answers(object_key, cycle_id)
         current_rev = current["revision"] if current else 0
+        if drafts is None:
+            drafts = current["drafts"] if current else {}
         if base_revision is not None and base_revision != current_rev:
             raise ReviewConflict(
                 "STALE_ANSWERS", "newer answers were saved; reload them"
@@ -1650,6 +1668,7 @@ class ReviewQueueService:
                 updated_at=now_iso,
                 logged_for_claim_ms=logged,
                 expires_after=old.expires_after,
+                drafts_json=_json(drafts) if drafts else None,
             ),
         )
         condition, values = self._lease_condition(caller.reviewer_key, now_ms)
@@ -1666,6 +1685,7 @@ class ReviewQueueService:
             updated_at=now_iso,
             lease_expires_at=iso_from_ms(new.lease_expires_at_ms),
             answers=body,
+            drafts=_json(drafts),
         )
 
     def _result_txn(
@@ -1677,18 +1697,20 @@ class ReviewQueueService:
         channel: Optional[str],
         outcome: str,
         document: Any = _UNREAD,
+        drafts: Any = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """The transact item that saves the item's result, and history details.
 
         For an item with a questionnaire: refused unless the caller holds the item
-        and is a signed-in person. ``answers`` left out are the saved draft. On
-        Submit (``complete``) every rule is checked; a Reject records what was
-        answered without enforcing required answers. An item with no
-        questionnaire saves no result, and refuses answers.
+        and is a signed-in person. ``answers`` and ``drafts`` left out are the
+        saved draft's. On Submit (``complete``) every rule is checked; a Reject
+        records what was answered without enforcing required answers. The result
+        holds the item's content parts, and the drafts when it has any. An item
+        with no questionnaire saves no result, and refuses answers.
         """
         questionnaire = self._questionnaire_of(record)
         if questionnaire is None:
-            if answers:
+            if answers or drafts:
                 raise ReviewValidationError(
                     "NO_QUESTIONNAIRE", "this item has no questionnaire"
                 )
@@ -1703,10 +1725,14 @@ class ReviewQueueService:
         via = channel or DEFAULT_CHANNEL
         if via not in CHANNELS:
             raise ReviewValidationError("BAD_ARGUMENT", "channel must be web_ui or api")
+        parts = self._content(record)
         guards: list[dict[str, Any]] = []
-        if answers is None:
+        if answers is None or (drafts is None and editable_drafts(parts)):
             draft = self.store.get_answers(record.doc_key, record.cycle_id)
-            answers = draft["answers"] if draft else {}
+            if answers is None:
+                answers = draft["answers"] if draft else {}
+            if drafts is None:
+                drafts = draft["drafts"] if draft else {}
             # The draft read is the one submitted: an autosave landing between
             # this read and the write cancels the write instead of being lost.
             guards.append(
@@ -1721,8 +1747,9 @@ class ReviewQueueService:
             answers,
             mode="submit" if outcome == "complete" else "reject",
         )
+        drafts = check_drafts(parts, drafts or {})
         _, _, now_iso = self._now()
-        content = []
+        content = list(parts)
         if record.subject == "document":
             if document is _UNREAD:
                 document = self._document(record.doc_key)
@@ -1746,6 +1773,7 @@ class ReviewQueueService:
             via=via,
             submitted_at=now_iso,
             answers=checked,
+            drafts=drafts if parts else None,
         )
         txn = self.store.result_txn_item(
             record.doc_key,
@@ -2119,6 +2147,7 @@ class ReviewQueueService:
         *,
         answers: Any = None,
         channel: Optional[str] = None,
+        drafts: Any = None,
     ) -> ReviewItemView:
         """Complete (Submit) an item: ``accepted``, or ``rerouted`` with a reroute
         reason (routing then decides where the document goes).
@@ -2126,8 +2155,9 @@ class ReviewQueueService:
         With a questionnaire, the answers (``answers``, or the saved draft when
         left out) are checked against the item's version and saved as its result
         in the same write: a required answer missing, or any other check failing,
-        refuses the call with ``ANSWERS_INVALID``. In a View-only or Hidden queue no
-        correction is applied.
+        refuses the call with ``ANSWERS_INVALID``. ``drafts`` are the edited text of
+        its editable draft parts (left out, the saved ones). In a View-only or
+        Hidden queue no correction is applied.
         """
         result = ReviewResult(review_result)
         if result not in (ReviewResult.ACCEPTED, ReviewResult.REROUTED):
@@ -2159,6 +2189,7 @@ class ReviewQueueService:
                 reason_entry,
                 review_note,
                 answers=answers,
+                drafts=drafts,
                 channel=channel,
                 checklist=checklist,
                 template=template,
@@ -2171,6 +2202,7 @@ class ReviewQueueService:
             channel=channel,
             outcome="complete",
             document=document,
+            drafts=drafts,
         )
         if not record.corrections_allowed:
             # Corrections are refused in this queue, so none is applied: a draft
@@ -2385,12 +2417,14 @@ class ReviewQueueService:
         *,
         answers: Any = None,
         channel: Optional[str] = None,
+        drafts: Any = None,
     ) -> ReviewItemView:
         """Reject the item: the document ends as ``REJECTED``, as it always has.
 
         With a questionnaire, the answers given (``answers``, or the saved draft)
-        are recorded as the result with ``outcome: "rejected"``; they are checked,
-        but required answers are not enforced.
+        are recorded as the result with ``outcome: "rejected"``, with ``drafts`` as
+        ``complete`` takes them; they are checked, but required answers are not
+        enforced.
         """
         if not reason or not reason.strip():
             raise ReviewValidationError("REASON_REQUIRED", "choose a reject reason")
@@ -2409,7 +2443,12 @@ class ReviewQueueService:
         if record.subject == "case":
             self._check_case_open(record)
         result_txn, result_details = self._result_txn(
-            caller, record, answers=answers, channel=channel, outcome="rejected"
+            caller,
+            record,
+            answers=answers,
+            channel=channel,
+            outcome="rejected",
+            drafts=drafts,
         )
 
         def apply(r: ReviewItemRecord) -> None:
@@ -3271,17 +3310,20 @@ class ReviewQueueService:
         *,
         queue: str,
         questionnaire_version: Optional[int] = None,
+        content: Sequence[Mapping[str, Any]] = (),
     ) -> ReviewItemRecord:
         """Put a workflow case's step in ``queue`` for a person to answer (CR-9).
 
         For the workflows stack, which calls it with its own IAM grant rather than
         through the API. The queue must exist, be on and ask questions. The item
         answers ``questionnaire_version``, which must exist, or else the queue's
-        current version. It is written OPEN with a ``created`` history entry, in one
+        current version, and shows ``content``, its parts (CR-3, ``parts``). It is
+        written OPEN with its content and a ``created`` history entry, in one
         transaction. While the step has a live item, a create is refused
         (``LIVE_ITEM``) and a retried call finds that item with
         :meth:`live_case_item`; once the item has ended, a create starts a new cycle.
         """
+        parts_json = content_json(content) if content else None
         definitions = self.directory.queue_defs
         definition = definitions.read_current(queue)
         if definition is None or not definition.enabled:
@@ -3334,7 +3376,9 @@ class ReviewQueueService:
             now_iso=now_iso,
         )
         try:
-            self.store.put_case_item(record, replaces=old, history=history)
+            self.store.put_case_item(
+                record, replaces=old, history=history, content_json=parts_json
+            )
         except DynamoDBTransactionCanceledError:
             raise ReviewConflict(
                 "LIVE_ITEM", "the step already has an item in review"
@@ -3360,6 +3404,7 @@ class ReviewQueueService:
         review_note: Optional[str],
         *,
         answers: Any,
+        drafts: Any,
         channel: Optional[str],
         checklist: Optional[Sequence[bool]],
         template: list[str],
@@ -3368,11 +3413,11 @@ class ReviewQueueService:
 
         Submit saves its result as a document's item does, then publishes it for
         the workflow (:meth:`finish_case_item`). A reroute moves it to its reason's
-        target queue, with its questions and saved answers.
+        target queue, with its questions, content and saved answers.
         """
         self._check_case_open(record)
         if result is ReviewResult.REROUTED:
-            if answers is not None:
+            if answers is not None or drafts is not None:
                 raise ReviewValidationError(
                     "BAD_ARGUMENT", "a reroute keeps the saved answers; save them first"
                 )
@@ -3380,7 +3425,12 @@ class ReviewQueueService:
                 caller, record, reason_entry.target, review_note, reroute=reason_entry
             )
         result_txn, result_details = self._result_txn(
-            caller, record, answers=answers, channel=channel, outcome="complete"
+            caller,
+            record,
+            answers=answers,
+            channel=channel,
+            outcome="complete",
+            drafts=drafts,
         )
 
         def apply(r: ReviewItemRecord) -> None:
