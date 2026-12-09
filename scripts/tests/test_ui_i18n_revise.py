@@ -513,7 +513,9 @@ def test_the_instructions_hold_the_review_rules_the_revision_rules_and_the_gloss
     tmp_path, locale
 ):
     path = tmp_path / f"glossary.{locale}.csv"
-    path.write_text(f"en,{locale},note\nreview queue,X,Noun phrase.\n", encoding="utf-8")
+    path.write_text(
+        f"en,{locale},note\nreview queue,X,Noun phrase.\n", encoding="utf-8"
+    )
 
     text = MODULE.instructions(locale, REVIEW.read_glossary(path, locale))
 

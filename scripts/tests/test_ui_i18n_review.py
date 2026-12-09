@@ -447,7 +447,10 @@ def test_the_korean_rules_state_the_korean_decisions():
     # Words kept English on purpose.
     assert "Job, Jobs, Task and Tasks stay English" in rules
     # A verb, so a rule rather than a glossary row, as Assign is for French.
-    assert "Claim (a reviewer taking a review queue item to work on it) is 담당하기" in rules
+    assert (
+        "Claim (a reviewer taking a review queue item to work on it) is 담당하기"
+        in rules
+    )
     # A control named in help text reads as the control does on the screen.
     assert "is named as the screen shows it" in rules
     assert "while the control itself is still English" in rules
