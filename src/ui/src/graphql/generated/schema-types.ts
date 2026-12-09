@@ -3098,6 +3098,26 @@ export type ReviewBurndownPoint = {
   residualErrorPct: Scalars['Float']['output'];
 };
 
+export type ReviewCase = {
+  caseId: Scalars['String']['output'];
+  correlationId: Scalars['String']['output'];
+  documents: Array<ReviewCaseDocument>;
+  dueAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  reason?: Maybe<Scalars['String']['output']>;
+  seq: Scalars['Int']['output'];
+  stepId: Scalars['String']['output'];
+  test: Scalars['Boolean']['output'];
+  timeoutAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  title: Scalars['String']['output'];
+  workflowId: Scalars['String']['output'];
+  workflowRevision: Scalars['Int']['output'];
+};
+
+export type ReviewCaseDocument = {
+  label?: Maybe<Scalars['String']['output']>;
+  objectKey: Scalars['String']['output'];
+};
+
 export type ReviewCompletionPlan = {
   complete: PlannedRun;
   sendBack: PlannedRun;
@@ -3151,6 +3171,7 @@ export type ReviewHistoryEntry = {
 };
 
 export type ReviewItem = {
+  case?: Maybe<ReviewCase>;
   claimedAt?: Maybe<Scalars['AWSDateTime']['output']>;
   cycleId: Scalars['String']['output'];
   draftUpdatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
@@ -3178,6 +3199,7 @@ export type ReviewItem = {
   sections: Array<Scalars['String']['output']>;
   sentToReview?: Maybe<ReviewSendInfo>;
   state: Scalars['String']['output'];
+  subject?: Maybe<Scalars['String']['output']>;
   version: Scalars['Int']['output'];
 };
 

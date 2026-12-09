@@ -13039,6 +13039,10 @@
     "defaultMessage": "Completed",
     "description": "Event in a review item's history: the review was completed."
   },
+  "reviewQueues.reviewHistory.event.created": {
+    "defaultMessage": "Created by a workflow",
+    "description": "Event in a review item's history: a workflow created the item, asking a person to review a step of a case."
+  },
   "reviewQueues.reviewHistory.event.draftSaved": {
     "defaultMessage": "Edits saved",
     "description": "Event in a review item's history: the reviewer saved their edits as a draft."

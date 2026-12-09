@@ -215,8 +215,8 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | S2 |
 | `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | S2b |
 | `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | S2b |
-| `listTasks`, `getTask` | Case-level human tasks | Admin, Author, Reviewer | none | M2a |
-| `claimTask`, `releaseTask`, `answerTask` | Work a task | Admin, Reviewer | none | M2a |
+| `listTasks`, `getTask` | Human tasks kept in the case table, which steps no longer write | Admin, Author, Reviewer | none | M2a |
+| `claimTask`, `releaseTask`, `answerTask` | Work a task kept in the case table | Admin, Reviewer | none | M2a |
 | `listCalibrationCases`, `putCalibrationCase`, `updateCalibrationCase`, `deleteCalibrationCase` | A workflow's or rule set's calibration set | Admin, Author | `designer` | M3 |
 | `listCalibrationSetVersions`, `diffCalibrationSet` | A calibration set's kept versions, and what changed between two | Admin, Author | `designer` | M3 |
 | `startCalibrationRun`, `getCalibrationRun`, `listCalibrationRuns` | Run a revision against its calibration set, and read the results | Admin, Author | `designer` | M3 |
@@ -307,7 +307,9 @@ again once the task is answered or expires.
 
 Request `{"input": {"caseId": "c-01JF…"}}`. The response is a case with its `verdict` once
 the case has closed, plus `pendingSteps` (`[{"stepId", "kind", "since", "expiresAt",
-"dueAt", "taskId"}]`) while it is waiting.
+"dueAt", "taskId", "reviewItem": {"key", "queue"}}]`) while it is waiting. A pending step
+is a human task step, and `reviewItem` names the review item it waits on: its key,
+`CASE#<caseId>#<stepId>`, is the item's `objectKey` in the review queues.
 
 The case has no top-level `inputs`: the inputs a case started with are the output of its
 first event, `case_started`, whatever started it (`startCase` or a trigger). That event's
@@ -767,10 +769,18 @@ answers `Conflict`.
 
 ### Human tasks
 
-A `human_task` step creates a task for its case and waits (see
-[Human tasks](workflows-design.md#human-tasks) for task types, content parts and the
-answer flow). Only signed-in people call these operations: no service role admits them.
-A task is:
+A `human_task` step puts a review item in the host's review queues and waits, and a
+person works the item in Review Studio (see [Human tasks](workflows-design.md#human-tasks)
+for task types, the queue and its questions, and the answer flow). The step's `$output`
+is `{"answers", "answeredBy": {"kind": "user", "id", "email"}, "answeredAt",
+"questionnaireVersion", "drafts"}`, with `"outcome": "rejected"` added when the person
+rejected the item, and the answers are `$context.answers.<stepId>`. `answeredBy.id` is
+the person's email address. The case records `task_created`, `task_answered` and
+`task_expired` events.
+
+The operations below work the tasks a human task step wrote to the case table before
+review items; a step writes none now. Only signed-in people call these operations: no
+service role admits them. A task is:
 
 ```json
 {"taskId": "tk-…", "caseId": "c-01JF…", "stepId": "adjuster-review",
@@ -826,10 +836,8 @@ The result is the review queues' result shape, with the task id as its `cycle_id
  "labels": {}}
 ```
 
-The workflow receives `{"answers", "answeredBy": {"kind": "user", "id", "email"},
-"answeredAt", "questionnaireVersion", "drafts"}` as the step's `$output`, and the answers
-as `$context.answers.<stepId>`. The case records `task_created`, `task_answered` and
-`task_expired` events.
+An answered task resumes its step with the `$output` above, with the Cognito sub as
+`answeredBy.id`.
 
 **Where this differs from what the insurance claims extension expects.** That
 extension's API notes sketch the same operations. Four differences are deliberate:
@@ -1002,9 +1010,9 @@ counted.
 | `CasesStarted` | `WorkflowId` | Count | By `startCase` or a trigger, when a new case on an approved revision is about to start its execution. A repeated `idempotencyKey`, or a redelivered upload or message, is not counted again |
 | `CasesClosed` | `WorkflowId`, `Verdict` | Count | When a verdict step, or the built-in `refer` or `info_not_found`, closes the case. A case that ends `failed` is not closed; it is counted by `StepErrors` with `StepKind` `execution` |
 | `StraightThrough` | `WorkflowId` | Count | With `CasesClosed`, when the case's history has no `task_created` event: no human task took part. A case closed by a refer verdict with no task is straight through by this definition |
-| `TasksCreated` | `WorkflowId`, `TaskType` | Count | When a `human_task` step creates its task. A retried invoke that takes over the live task is not counted again |
-| `TaskWaitSeconds` | `WorkflowId`, `TaskType` | Seconds | By `answerTask`, once the task's answer resumed the execution: from the task's `createdAt` to its `answeredAt`. `SampleCount` is the number of tasks answered |
-| `TasksExpired` | `WorkflowId`, `TaskType` | Count | When a task expires: its step's `timeoutSeconds` passed, its step failed, its execution failed, timed out or was aborted, or `answerTask` found the execution no longer waiting for it |
+| `TasksCreated` | `WorkflowId`, `TaskType` | Count | When a `human_task` step puts its review item in its queue. A retried invoke that takes over the live item is not counted again |
+| `TaskWaitSeconds` | `WorkflowId`, `TaskType` | Seconds | Once the task's answer resumed the execution: from its `task_created` event to its `answeredAt`. `SampleCount` is the number of tasks answered |
+| `TasksExpired` | `WorkflowId`, `TaskType` | Count | When a task expires: its step's `timeoutSeconds` passed, its step failed, its execution failed, timed out or was aborted, or its answer found the execution no longer waiting for it |
 | `DefaultRefer` | `WorkflowId` | Count | When a step reaches a refer its definition does not name: its result is `refer` and it names no `onRefer` or `onError`, it fails and names no `onError`, or its time passes and it names no `onTimeout`. Inside a fork the step's refer ends its branch, so the fork's own `onError` decides. The refer is then the definition's `refer` step or the built-in refer |
 | `ReviewerOverride` | `WorkflowId`, `TaskType` | Count | When an answered task's type declares `override` and its `when` condition is true (see below) |
 | `StepErrors` | `WorkflowId`, `StepKind`, `ErrorCode` | Count | For each `error` event the runtime records, except a timeout: a step that failed (the state machine's `Catch`), a document or wait the runtime refused (`DocumentRefused`, `WaitRefused`), an execution that could not start, and an execution that failed, timed out or was aborted (`StepKind` `execution`, `ErrorCode` `ExecutionFailed`, `ExecutionTimedOut` or `ExecutionAborted`) |

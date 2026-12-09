@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT-0
 
 """Case-level human tasks: task types in a definition, the compiled wait, the step that
-creates a task, and the task operations, against moto tables and a stub Step Functions
-callback client."""
+puts a task's review item in its queue, the item's result that resumes the step, and the
+task operations on tasks kept in the case table, against moto tables (the review table
+among them) and a stub Step Functions callback client."""
 
 import copy
 import json
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import boto3
@@ -15,6 +17,9 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 from pydantic import ValidationError
 
+from idp_common.review_queues.api_models import UpdateQueueArgs
+from idp_common.review_queues.exceptions import ReviewConflict
+from idp_common.review_queues.questionnaire import Questionnaire
 from idp_common.workflows import api as wf
 from idp_common.workflows.cases import CaseStore, fold
 from idp_common.workflows.compiler import REFER, compile, structural_problems
@@ -25,16 +30,17 @@ from idp_common.workflows.models import (
     unshipped_steps,
     validate_definition,
 )
-from idp_common.workflows.steps import StepRunner, TaskRefused
+from idp_common.workflows.steps import SYSTEM, StepRunner, TaskRefused
 from idp_common.workflows.tasks import (
     TaskNotFound,
     TaskStore,
     content_parts,
     parse_task_id,
     task_id,
+    waiting_on_task,
 )
 
-from .workflow_fixtures import emitted, recorded_metrics
+from .workflow_fixtures import ReviewDesk, emitted, recorded_metrics
 
 pytestmark = pytest.mark.unit
 
@@ -373,6 +379,10 @@ class StubCallbacks:
         return {}
 
 
+#: The approval task type's questions, which its queue must ask.
+QUESTIONS = task_definition()["taskTypes"]["approval"]["questionnaire"]
+
+
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
@@ -389,18 +399,34 @@ def world(monkeypatch):
             approver=WHO,
             expected_updated_at=draft["updatedAt"],
         )
-        runner = StepRunner(cases, definitions)
         callbacks = StubCallbacks()
-        api = wf.Api(
-            cases=cases,
-            definitions=definitions,
-            tasks=TaskStore(cases.table),
-            task_callbacks=callbacks,
+        desk = ReviewDesk(monkeypatch, cases, callbacks, {"adjusters": QUESTIONS})
+        yield SimpleNamespace(
+            runner=StepRunner(cases, definitions, review_items=desk.items),
+            api=wf.Api(
+                cases=cases,
+                definitions=definitions,
+                tasks=TaskStore(cases.table),
+                task_callbacks=callbacks,
+            ),
+            callbacks=callbacks,
+            desk=desk,
         )
-        yield runner, api, callbacks
 
 
 ITEMS = [{"description": "Dental", "amount": "640.00", "status": "unmapped"}]
+PARTS = [
+    {"type": "reason", "text": "Check the line items"},
+    {"type": "line_items", "items": ITEMS},
+    {
+        "type": "draft",
+        "name": "letter",
+        "label": "Letter",
+        "text": "Dear clinic",
+        "editable": True,
+    },
+    {"type": "prior_cases", "items": []},
+]
 
 
 def _start(runner, test=False):
@@ -422,20 +448,7 @@ def _create(runner, case_id, token="tok-1", args=None):
             "stepId": "ask",
             "kind": "human_task",
             "step": {"type": "human_task", "taskType": "approval"},
-            "args": args
-            if args is not None
-            else [
-                {"type": "reason", "text": "Check the line items"},
-                {"type": "line_items", "items": copy.deepcopy(ITEMS)},
-                {
-                    "type": "draft",
-                    "name": "letter",
-                    "label": "Letter",
-                    "text": "Dear clinic",
-                    "editable": True,
-                },
-                {"type": "prior_cases", "items": []},
-            ],
+            "args": args if args is not None else copy.deepcopy(PARTS),
             "context": fold(runner.cases.events(case_id)),
             "taskToken": token,
         }
@@ -446,43 +459,90 @@ def _types(runner, case_id):
     return [e["type"] for e in runner.cases.events(case_id)]
 
 
-# --- the step that creates a task ------------------------------------------------------
+def _waiting(world, test=False):
+    """A case whose step ``ask`` waits on its review item: (case id, task id)."""
+    case_id = _start(world.runner, test=test)
+    return case_id, _create(world.runner, case_id)["output"]["taskId"]
 
 
-def test_the_step_creates_a_task_and_the_case_waits(world):
-    runner, api, _ = world
-    case_id = _start(runner)
-    result = _create(runner, case_id)
-    assert result["status"] == "waiting"
-    tid = result["output"]["taskId"]
-    task = api.call(REVIEWER, "getTask", {"taskId": tid})
-    assert task["status"] == "open"
-    assert task["queue"] == "adjusters"
-    assert task["title"] == "Adjuster review"  # the step's title, else the type's
-    assert [p["type"] for p in task["content"]] == ["reason", "line_items", "draft"]
-    assert task["content"][1]["data"]["items"] == ITEMS
-    assert task["questionnaire"]["id"] == "review.approval"
-    assert task["questionnaire"]["version"] == 1
-    assert task["dueAt"] < task["expiresAt"]
-    assert "token" not in json.dumps(task).lower()
-    assert _types(runner, case_id)[-2:] == ["step_started", "task_created"]
-    created = runner.cases.events(case_id)[-1]["output"]
-    assert created["droppedParts"] == ["prior_cases"]
-    case = runner.cases.get_case(case_id)
-    assert case["status"] == "waiting" and case["waitingOn"]["kind"] == "human_task"
-    pending = api.call(ADMIN, "getCase", {"caseId": case_id})["pendingSteps"]
-    assert [(p["stepId"], p["taskId"]) for p in pending] == [("ask", tid)]
+def _seq(task):
+    return parse_task_id(task)[2]
+
+
+# --- the step that puts a review item in its queue ------------------------------------
+
+
+def test_the_step_puts_a_review_item_in_its_queue_and_the_case_waits(world):
+    case_id, tid = _waiting(world)
+    item = world.desk.item(case_id, "ask")
+    assert (item.state, item.queue, item.questionnaire_version) == (
+        "OPEN",
+        "adjusters",
+        1,
+    )
+    subject = item.case
+    assert (subject.workflow_id, subject.workflow_revision, subject.step_id) == (
+        "review",
+        1,
+        "ask",
+    )
+    assert subject.correlation_id == tid == task_id(case_id, "ask", subject.seq)
+    assert subject.title == "Adjuster review"  # the step's title, else the type's
+    assert subject.reason == "Check the line items"  # the reason part's text
+    assert subject.due_at < subject.timeout_at and subject.test is False
+    assert _types(world.runner, case_id)[-2:] == ["step_started", "task_created"]
+    created = world.runner.cases.events(case_id)[-1]
+    assert created["seq"] == subject.seq
+    assert created["output"] == {
+        "taskType": "approval",
+        "queue": "adjusters",
+        # The queue's questionnaire, which asks the task type's questions.
+        "questionnaire": {"id": "adjusters", "version": 1},
+        "contentTypes": ["reason", "line_items", "draft"],
+        "droppedParts": ["prior_cases"],
+        "itemKey": item.doc_key,
+        "dueAt": subject.due_at,
+        "expiresAt": subject.timeout_at,
+    }
+    case = world.runner.cases.get_case(case_id)
+    waiting = case["waitingOn"]
+    assert (case["status"], waiting["kind"], waiting["stepId"]) == (
+        "waiting",
+        "human_task",
+        "ask",
+    )
+    assert waiting["expiresAt"] == subject.timeout_at
+    # The review item is the task: no task is written to the case table.
+    assert world.api.tasks.case_tasks(case_id) == []
+    assert world.api.tasks.token(case_id, "ask", subject.seq) == "tok-1"
+    pending = world.api.call(ADMIN, "getCase", {"caseId": case_id})["pendingSteps"]
+    assert pending == [
+        {
+            "stepId": "ask",
+            "kind": "human_task",
+            "since": created["at"],
+            "expiresAt": subject.timeout_at,
+            "dueAt": subject.due_at,
+            "taskId": tid,
+            "reviewItem": {"key": item.doc_key, "queue": "adjusters"},
+        }
+    ]
+
+
+def test_a_test_case_s_item_says_so(world):
+    case_id, _ = _waiting(world, test=True)
+    assert world.desk.item(case_id, "ask").case.test is True
 
 
 def test_a_retried_invoke_takes_over_the_token_and_creates_nothing(world):
-    runner, api, _ = world
-    case_id = _start(runner)
-    first = _create(runner, case_id, token="tok-1")
-    again = _create(runner, case_id, token="tok-2")
+    case_id = _start(world.runner)
+    first = _create(world.runner, case_id, token="tok-1")
+    again = _create(world.runner, case_id, token="tok-2")
     assert again["output"]["taskId"] == first["output"]["taskId"]
-    assert _types(runner, case_id).count("task_created") == 1
-    _, step_id, seq = parse_task_id(first["output"]["taskId"])
-    assert api.tasks.token(case_id, step_id, seq) == "tok-2"
+    assert _types(world.runner, case_id).count("task_created") == 1
+    assert world.desk.item(case_id, "ask").version == 1
+    seq = _seq(first["output"]["taskId"])
+    assert world.api.tasks.token(case_id, "ask", seq) == "tok-2"
 
 
 @pytest.mark.parametrize(
@@ -494,70 +554,253 @@ def test_a_retried_invoke_takes_over_the_token_and_creates_nothing(world):
     ],
 )
 def test_a_task_that_cannot_be_created_fails_the_invoke(world, token, args, needle):
-    runner, _, _ = world
-    case_id = _start(runner)
+    case_id = _start(world.runner)
     with pytest.raises(TaskRefused, match=needle):
-        _create(runner, case_id, token=token, args=args)
+        _create(world.runner, case_id, token=token, args=args)
 
 
-def test_the_timeout_expires_the_task_and_refers(world):
-    runner, api, _ = world
-    case_id = _start(runner)
-    tid = _create(runner, case_id)["output"]["taskId"]
-    result = runner.run(
+def _drop(desk):
+    desk.items.store.queue_defs.delete("adjusters")
+
+
+def _switch_off(desk):
+    desk.service.update_queue(
+        desk.admin, UpdateQueueArgs(id="adjusters", enabled=False)
+    )
+
+
+def _ask_another_question(desk):
+    other = {"questions": [*QUESTIONS["questions"], {"label": "B", "type": "text"}]}
+    desk.service.update_queue(
+        desk.admin, UpdateQueueArgs(id="adjusters", questionnaire=other)
+    )
+
+
+@pytest.mark.parametrize("change", [_drop, _switch_off, _ask_another_question])
+def test_a_queue_that_does_not_ask_the_task_types_questions_refuses_it(world, change):
+    change(world.desk)
+    case_id = _start(world.runner)
+    with pytest.raises(TaskRefused, match="review queue adjusters is missing, off, or"):
+        _create(world.runner, case_id)
+    assert "task_created" not in _types(world.runner, case_id)
+    assert world.desk.item(case_id, "ask") is None
+
+
+def test_a_stack_without_review_queues_refuses_a_task(world):
+    runner = StepRunner(world.runner.cases, world.runner.definitions)
+    with pytest.raises(TaskRefused, match="no review queues"):
+        _create(runner, _start(runner))
+
+
+def _timeout(world, case_id, kind="task_timeout", error="States.Timeout"):
+    return world.runner.run(
         {
             "caseId": case_id,
             "stepId": "ask",
-            "kind": "task_timeout",
+            "kind": kind,
             "step": {"type": "human_task"},
-            "args": {"error": {"Error": "States.Timeout"}},
-            "context": fold(runner.cases.events(case_id)),
+            "args": {"error": {"Error": error, "Cause": "{}"}},
+            "context": fold(world.runner.cases.events(case_id)),
         }
     )
+
+
+def test_the_timeout_expires_the_item_and_refers(world):
+    case_id, tid = _waiting(world)
+    result = _timeout(world, case_id)
     assert result["status"] == "refer" and "within its time" in result["reason"]
-    assert _types(runner, case_id)[-1] == "task_expired"
-    assert api.call(ADMIN, "getTask", {"taskId": tid})["status"] == "expired"
-    assert runner.cases.get_case(case_id)["status"] == "running"
-    with pytest.raises(wf.Conflict, match="expired"):
-        api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
-
-
-def test_a_failed_task_state_expires_the_task(world):
-    runner, api, _ = world
-    case_id = _start(runner)
-    tid = _create(runner, case_id)["output"]["taskId"]
-    runner.run(
-        {
-            "caseId": case_id,
-            "stepId": "ask",
-            "kind": "error",
-            "step": {"type": "human_task"},
-            "args": {"error": {"Error": "Lambda.Unknown", "Cause": "{}"}},
-            "context": fold(runner.cases.events(case_id)),
-        }
+    expired = world.runner.cases.events(case_id)[-1]
+    assert (expired["type"], expired["title"], expired["output"]) == (
+        "task_expired",
+        "Adjuster review",
+        {"taskId": tid, "reason": "the step's timeoutSeconds passed"},
     )
-    assert api.call(ADMIN, "getTask", {"taskId": tid})["status"] == "expired"
+    item = world.desk.item(case_id, "ask")
+    assert (item.state, item.withdrawn_reason) == ("WITHDRAWN", "expired")
+    assert world.runner.cases.get_case(case_id)["status"] == "running"
+    with pytest.raises(ReviewConflict):
+        world.desk.answer(case_id, "ask", {"approve": True})
 
 
-def test_an_ended_execution_expires_its_tasks(world):
-    runner, api, _ = world
-    case_id = _start(runner)
-    tid = _create(runner, case_id)["output"]["taskId"]
-    assert runner.execution_ended({"name": case_id, "status": "ABORTED"}) == case_id
-    assert api.call(ADMIN, "getTask", {"taskId": tid})["status"] == "expired"
+def test_a_failed_task_state_expires_the_item(world):
+    case_id, _ = _waiting(world)
+    _timeout(world, case_id, kind="error", error="Lambda.Unknown")
+    assert world.desk.item(case_id, "ask").state == "WITHDRAWN"
+    assert world.runner.cases.events(case_id)[-1]["output"]["reason"] == (
+        "the step failed (Lambda.Unknown)"
+    )
 
 
-# --- the operations ------------------------------------------------------------------
+def test_an_ended_execution_expires_its_item(world):
+    case_id, _ = _waiting(world)
+    assert world.runner.execution_ended({"name": case_id, "status": "ABORTED"}) == (
+        case_id
+    )
+    assert world.desk.item(case_id, "ask").state == "WITHDRAWN"
+
+
+def _submitted(world, case_id):
+    """The step's item, submitted; its result's event has not arrived yet."""
+    item = world.desk.item(case_id, "ask")
+    world.desk.service.claim(ReviewDesk.PERSON, item.doc_key, item.cycle_id)
+    world.desk.service.complete(
+        ReviewDesk.PERSON, item.doc_key, item.cycle_id, answers={"approve": True}
+    )
+    return item
+
+
+def test_a_timeout_before_the_result_arrives_ends_the_task_once(world):
+    case_id, _ = _waiting(world)
+    item = _submitted(world, case_id)
+    _timeout(world, case_id)
+    assert world.desk.item(case_id, "ask").state == "COMPLETE"
+    assert _types(world.runner, case_id)[-1] == "task_expired"
+    # The timeout took the token: the late result resumes nothing.
+    assert world.desk.deliver(item) == "already-resolved"
+    assert world.callbacks.sent == []
+    assert _types(world.runner, case_id).count("task_expired") == 1
+
+
+def test_a_timeout_leaves_the_task_to_a_result_that_took_the_token(world):
+    case_id, tid = _waiting(world)
+    _submitted(world, case_id)
+    # The result's signal took the token and is resuming the step.
+    assert world.api.tasks.take_token(case_id, "ask", _seq(tid)) == "tok-1"
+    _timeout(world, case_id)
+    assert "task_expired" not in _types(world.runner, case_id)
+
+
+def test_a_timeout_withdraws_an_item_whose_token_was_never_kept(world):
+    case_id, tid = _waiting(world)
+    world.api.tasks.take_token(case_id, "ask", _seq(tid))
+    _timeout(world, case_id)
+    assert world.desk.item(case_id, "ask").state == "WITHDRAWN"
+    assert _types(world.runner, case_id)[-1] == "task_expired"
+
+
+# --- answering in Review Studio ----------------------------------------------------------
+
+
+def test_a_submitted_item_resumes_the_step(world):
+    case_id, tid = _waiting(world)
+    answers = {"approve": True, "a_note": "fine"}
+    assert world.desk.answer(case_id, "ask", answers) == "answered"
+    item = world.desk.item(case_id, "ask")
+    assert item.state == "COMPLETE"
+    result = world.desk.items.store.get_result(item.doc_key, item.cycle_id)
+    (sent,) = world.callbacks.sent
+    assert sent["taskToken"] == "tok-1"
+    assert sent["output"] == {
+        "status": "ok",
+        "output": {
+            "answers": {"approve": True, "why": None, "a_note": "fine"},
+            "answeredBy": {
+                "kind": "user",
+                "id": "r@example.com",
+                "email": "r@example.com",
+            },
+            "answeredAt": result["submitted_at"],
+            "questionnaireVersion": 1,
+            "drafts": {},
+        },
+    }
+    events = world.runner.cases.events(case_id)
+    answered = events[-1]
+    assert (answered["type"], answered["title"], answered["output"]["taskId"]) == (
+        "task_answered",
+        "Adjuster review",
+        tid,
+    )
+    # Replay holds the answer where the execution's Assign puts it.
+    assert fold(events)["answers"]["ask"] == sent["output"]["output"]["answers"]
+    case = world.api.call(ADMIN, "getCase", {"caseId": case_id})
+    assert case["status"] == "running" and "pendingSteps" not in case
+    # The result's object is written again when its first write's ending failed.
+    assert world.desk.deliver(item) == "already-resolved"
+    assert len(world.callbacks.sent) == 1
+
+
+def test_a_rejected_item_resumes_the_step_with_its_outcome(world):
+    case_id, _ = _waiting(world)
+    assert world.desk.answer(case_id, "ask", {"approve": False}, reject=True) == (
+        "answered"
+    )
+    assert world.desk.item(case_id, "ask").state == "REJECTED"
+    output = world.callbacks.sent[0]["output"]["output"]
+    # A Reject does not enforce required answers.
+    assert (output["outcome"], output["answers"]) == (
+        "rejected",
+        {"approve": False, "why": None, "a_note": None},
+    )
+    assert world.runner.cases.events(case_id)[-1]["output"]["outcome"] == "rejected"
+
+
+def test_an_answer_the_step_no_longer_waits_for_records_its_expiry(world):
+    case_id, tid = _waiting(world)
+    world.callbacks.fail_with = "TaskTimedOut"
+    assert world.desk.answer(case_id, "ask", {"approve": True}) == "expired"
+    expired = world.runner.cases.events(case_id)[-1]
+    assert (expired["type"], expired["output"]["taskId"]) == ("task_expired", tid)
+    assert "task_answered" not in _types(world.runner, case_id)
+    assert "ask" not in fold(world.runner.cases.events(case_id))["answers"]
+
+
+def test_a_transient_callback_failure_leaves_the_step_to_the_retried_event(world):
+    case_id, tid = _waiting(world)
+    world.callbacks.fail_with = "ThrottlingException"
+    with pytest.raises(ClientError):
+        world.desk.answer(case_id, "ask", {"approve": True})
+    assert world.runner.cases.get_case(case_id)["status"] == "waiting"
+    assert world.api.tasks.token(case_id, "ask", _seq(tid)) == "tok-1"
+    world.callbacks.fail_with = None
+    assert world.desk.deliver(world.desk.item(case_id, "ask")) == "answered"
+    assert world.runner.cases.get_case(case_id)["status"] == "running"
+
+
+# --- the task operations -------------------------------------------------------------
+#
+# Tasks that a human task step wrote to the case table before review items carried
+# them; the operations still work them.
 
 
 def _task(world, test=False):
-    runner, _, _ = world
+    """A task as a human task step wrote one: (case id, task id)."""
+    runner = world.runner
     case_id = _start(runner, test=test)
-    return case_id, _create(runner, case_id)["output"]["taskId"]
+    created = runner.cases.append_event(
+        case_id,
+        "task_created",
+        actor=SYSTEM,
+        step_id="ask",
+        title="Adjuster review",
+        output={"taskType": "approval", "queue": "adjusters"},
+    )
+    approval = parse_definition(task_definition()).task_types["approval"]
+    task = world.api.tasks.create(
+        case_id=case_id,
+        step_id="ask",
+        seq=int(created["seq"]),
+        workflow={"id": "review", "revision": 1},
+        task_type="approval",
+        title="Adjuster review",
+        queue="adjusters",
+        content=content_parts(copy.deepcopy(PARTS), list(approval.content))[0],
+        questionnaire=Questionnaire(
+            id="review.approval",
+            version=1,
+            questions=list(approval.questionnaire.questions),
+        ).model_dump(mode="json"),
+        timeout_seconds=86400,
+        sla_seconds=approval.sla_seconds,
+        token="tok-1",
+        test=test,
+    )
+    runner.cases.set_status(case_id, "waiting", waitingOn=waiting_on_task(task))
+    return case_id, task["taskId"]
 
 
 def test_claim_answer_and_resume(world):
-    runner, api, callbacks = world
+    runner, api, callbacks = world.runner, world.api, world.callbacks
     case_id, tid = _task(world)
     listed = api.call(REVIEWER, "listTasks", {})["items"]
     assert [t["taskId"] for t in listed] == [tid]
@@ -622,7 +865,7 @@ def test_claim_answer_and_resume(world):
     ],
 )
 def test_answers_are_checked_by_the_host_validator(world, answers, needle):
-    _, api, callbacks = world
+    api, callbacks = world.api, world.callbacks
     _, tid = _task(world)
     api.call(REVIEWER, "claimTask", {"taskId": tid})
     with pytest.raises(wf.BadRequest, match=needle):
@@ -632,7 +875,7 @@ def test_answers_are_checked_by_the_host_validator(world, answers, needle):
 
 
 def test_who_may_work_a_task(world):
-    _, api, _ = world
+    api = world.api
     _, tid = _task(world)
     answer = {"taskId": tid, "answers": {"approve": True}}
     # A Reviewer claims before answering; an Admin need not.
@@ -658,7 +901,7 @@ def test_who_may_work_a_task(world):
 
 
 def test_an_admin_answers_an_open_task_and_a_holder_releases(world):
-    _, api, _ = world
+    api = world.api
     _, tid = _task(world)
     api.call(REVIEWER, "claimTask", {"taskId": tid})
     assert api.call(REVIEWER, "releaseTask", {"taskId": tid})["status"] == "open"
@@ -669,22 +912,20 @@ def test_an_admin_answers_an_open_task_and_a_holder_releases(world):
 
 
 def test_an_unknown_or_malformed_task_is_not_found(world):
-    _, api, _ = world
     case_id, tid = _task(world)
     for value in ("tk-nope", task_id(case_id, "ask", 999), task_id("c-x", "ask", 1)):
         with pytest.raises(wf.NotFound):
-            api.call(ADMIN, "getTask", {"taskId": value})
+            world.api.call(ADMIN, "getTask", {"taskId": value})
 
 
 def test_drafts_name_editable_draft_parts_only(world):
-    _, api, _ = world
     _, tid = _task(world)
     for drafts, needle in (
         ({"nope": "x"}, "no editable draft"),
         ({"letter": 3}, "text"),
     ):
         with pytest.raises(wf.BadRequest, match=needle):
-            api.call(
+            world.api.call(
                 ADMIN,
                 "answerTask",
                 {"taskId": tid, "answers": {"approve": True}, "drafts": drafts},
@@ -692,9 +933,9 @@ def test_drafts_name_editable_draft_parts_only(world):
 
 
 def test_an_answer_the_execution_no_longer_waits_for_expires_the_task(world):
-    runner, api, callbacks = world
+    runner, api = world.runner, world.api
     case_id, tid = _task(world)
-    callbacks.fail_with = "TaskTimedOut"
+    world.callbacks.fail_with = "TaskTimedOut"
     with pytest.raises(wf.Conflict, match="expired"):
         api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
     task = api.call(ADMIN, "getTask", {"taskId": tid})
@@ -704,21 +945,21 @@ def test_an_answer_the_execution_no_longer_waits_for_expires_the_task(world):
 
 
 def test_a_transient_callback_failure_leaves_the_task_answerable(world):
-    runner, api, callbacks = world
+    runner, api = world.runner, world.api
     case_id, tid = _task(world)
     api.call(REVIEWER, "claimTask", {"taskId": tid})
-    callbacks.fail_with = "ThrottlingException"
+    world.callbacks.fail_with = "ThrottlingException"
     with pytest.raises(ClientError):
         api.call(REVIEWER, "answerTask", {"taskId": tid, "answers": {"approve": True}})
     assert api.call(REVIEWER, "getTask", {"taskId": tid})["status"] == "claimed"
     assert runner.cases.get_case(case_id)["status"] == "waiting"
-    callbacks.fail_with = None
+    world.callbacks.fail_with = None
     answer = {"taskId": tid, "answers": {"approve": True}}
     assert api.call(REVIEWER, "answerTask", answer)["status"] == "answered"
 
 
 def test_a_task_past_its_time_reads_as_expired(world):
-    _, api, _ = world
+    api = world.api
     _, tid = _task(world)
     case_id, step_id, _ = parse_task_id(tid)
     api.tasks.table.update_item(
@@ -733,17 +974,15 @@ def test_a_task_past_its_time_reads_as_expired(world):
 
 
 def test_list_filters_and_pages(world):
-    runner, api, _ = world
-    ids = [_task(world)[1] for _ in range(3)]
-    other_case = _start(runner)
-    _create(runner, other_case)
+    api = world.api
+    ids = [_task(world)[1] for _ in range(4)]
     first = api.call(REVIEWER, "listTasks", {"limit": 2})
     assert len(first["items"]) == 2 and first["nextToken"]
     rest = api.call(
         REVIEWER, "listTasks", {"limit": 2, "nextToken": first["nextToken"]}
     )
     seen = [t["taskId"] for t in first["items"] + rest["items"]]
-    assert len(seen) == 4 and set(ids) <= set(seen)
+    assert sorted(seen) == sorted(ids)
     with pytest.raises(wf.BadRequest, match="another caller"):
         api.call(REVIEWER_2, "listTasks", {"nextToken": first["nextToken"]})
     assert api.call(REVIEWER, "listTasks", {"queue": "elsewhere"})["items"] == []
@@ -755,8 +994,7 @@ def test_list_filters_and_pages(world):
 
 
 def test_a_stack_without_tasks_says_so(world):
-    runner, api, _ = world
-    bare = wf.Api(cases=api.cases, definitions=api.definitions)
+    bare = wf.Api(cases=world.api.cases, definitions=world.api.definitions)
     with pytest.raises(wf.UnknownOperation):
         bare.call(REVIEWER, "listTasks", {})
 
@@ -767,27 +1005,26 @@ APPROVAL = {"WorkflowId": "review", "TaskType": "approval"}
 
 
 def _metered(world):
-    runner, api, _ = world
     metrics, lines = recorded_metrics()
-    runner.metrics = metrics
-    api.metrics = metrics
+    world.runner.metrics = metrics
+    world.api.metrics = metrics
+    world.desk.signal.metrics = metrics
     return lines
 
 
 def test_a_created_task_is_counted_once_and_its_answer_counts_the_wait(world):
     lines = _metered(world)
-    runner, api, _ = world
-    case_id = _start(runner)
-    tid = _create(runner, case_id)["output"]["taskId"]
-    _create(runner, case_id, token="tok-2")  # a retried invoke creates nothing
-    api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    case_id = _start(world.runner)
+    tid = _create(world.runner, case_id)["output"]["taskId"]
+    _create(world.runner, case_id, token="tok-2")  # a retried invoke creates nothing
+    world.desk.answer(case_id, "ask", {"approve": True})
     found = emitted(lines)
     assert [(n, d) for n, d, _ in found] == [
         ("TasksCreated", APPROVAL),
         ("TaskWaitSeconds", APPROVAL),
     ]
     assert 0 <= found[1][2] < 60
-    for secret in (case_id, tid, "Dental", "640.00", "a@example.com"):
+    for secret in (case_id, tid, "Dental", "640.00", "r@example.com"):
         assert secret not in json.dumps(lines)
 
 
@@ -795,18 +1032,7 @@ def test_a_timeout_counts_the_expiry_and_refers_by_default_only_without_on_timeo
     world,
 ):
     lines = _metered(world)
-    runner, _, _ = world
-    case_id = _start(runner)
-    _create(runner, case_id)
-    timeout = {
-        "caseId": case_id,
-        "stepId": "ask",
-        "kind": "task_timeout",
-        "step": {"type": "human_task"},
-        "args": {"error": {"Error": "States.Timeout"}},
-        "context": fold(runner.cases.events(case_id)),
-    }
-    runner.run(timeout)
+    _timeout(world, _waiting(world)[0])
     # The step names onTimeout ("late"): not a default refer.
     assert emitted(lines)[1:] == [
         ("TasksExpired", APPROVAL, 1),
@@ -816,19 +1042,7 @@ def test_a_timeout_counts_the_expiry_and_refers_by_default_only_without_on_timeo
 
 def test_a_failed_task_state_counts_an_error_an_expiry_and_a_default_refer(world):
     lines = _metered(world)
-    runner, _, _ = world
-    case_id = _start(runner)
-    _create(runner, case_id)
-    runner.run(
-        {
-            "caseId": case_id,
-            "stepId": "ask",
-            "kind": "error",
-            "step": {"type": "human_task"},
-            "args": {"error": {"Error": "Lambda.Unknown", "Cause": "{}"}},
-            "context": fold(runner.cases.events(case_id)),
-        }
-    )
+    _timeout(world, _waiting(world)[0], kind="error", error="Lambda.Unknown")
     assert emitted(lines)[1:] == [
         (
             "StepErrors",
@@ -847,10 +1061,8 @@ def test_a_failed_task_state_counts_an_error_an_expiry_and_a_default_refer(world
 
 def test_an_ended_execution_counts_its_error_its_expired_tasks_and_its_cost(world):
     lines = _metered(world)
-    runner, _, _ = world
-    case_id = _start(runner)
-    _create(runner, case_id)
-    runner.execution_ended({"name": case_id, "status": "TIMED_OUT"})
+    case_id, _ = _waiting(world)
+    world.runner.execution_ended({"name": case_id, "status": "TIMED_OUT"})
     assert emitted(lines)[1:] == [
         ("TasksExpired", APPROVAL, 1),
         (
@@ -866,19 +1078,17 @@ def test_an_ended_execution_counts_its_error_its_expired_tasks_and_its_cost(worl
     ]
 
 
-def test_an_answer_the_execution_no_longer_waits_for_counts_an_expiry(world):
+def test_an_answer_the_step_no_longer_waits_for_counts_an_expiry(world):
     lines = _metered(world)
-    _, api, callbacks = world
-    _, tid = _task(world)
-    callbacks.fail_with = "TaskTimedOut"
-    with pytest.raises(wf.Conflict):
-        api.call(ADMIN, "answerTask", {"taskId": tid, "answers": {"approve": True}})
+    case_id, _ = _waiting(world)
+    world.callbacks.fail_with = "TaskTimedOut"
+    world.desk.answer(case_id, "ask", {"approve": True})
     assert emitted(lines)[1:] == [("TasksExpired", APPROVAL, 1)]
 
 
 def test_a_test_case_on_a_draft_is_not_counted_as_started(world):
     lines = _metered(world)
-    _, api, _ = world
+    api = world.api
     draft = api.call(
         ADMIN,
         "putWorkflowDraft",

@@ -1,26 +1,28 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Case-level human tasks: the store, the content a task shows, and its answer.
+"""Case-level human tasks: their ids and tokens, the content a task shows, and the
+tasks the case table kept before review items.
 
 A ``human_task`` step waits for a person. Its state is a ``.waitForTaskToken`` Lambda
-task, so the step function creates the task here and returns, and the Workflow API's
-``answerTask`` resumes the execution with ``SendTaskSuccess``. The design, and why the
-tasks live in the case table rather than the host's review table, is in
-``docs/workflows-design.md`` ("Human tasks").
+task: the step function puts the task's review item in the host's review queues, keeps
+the task token here and returns, and the item's result resumes the execution
+(``documents.resume_task``). The design is in ``docs/workflows-design.md`` ("Human
+tasks").
 
 Items in ``CasesTable``, in the case's own partition:
 
-* ``CASE#<caseId>`` / ``TASK#<stepId>``: the task. ``taskIndexPk`` (``TASKS#<status>``)
-  and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
-  ``listTasks`` reads, newest first per status;
 * ``CASE#<caseId>`` / ``TASKTOKEN#<stepId>``: the Step Functions task token, with the
   sequence of the ``task_created`` event it belongs to. It carries no index keys and no
-  API view reads it, so no response can include it.
+  API view reads it, so no response can include it. The resume takes it.
+* ``CASE#<caseId>`` / ``TASK#<stepId>``: a task a step wrote before review items, which
+  the Workflow API's task operations still work. ``taskIndexPk`` (``TASKS#<status>``)
+  and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
+  ``listTasks`` reads, newest first per status.
 
-A step that runs again (a definition may loop back to it) replaces its task once the
-earlier one is answered or expired; the ``seq`` of its ``task_created`` event is part of
-the task id, so an id issued for the earlier task no longer resolves.
+A step that runs again (a definition may loop back to it) has a new ``task_created``
+event, whose ``seq`` is part of the task id, so an id issued for the earlier visit no
+longer resolves.
 
 Questionnaires and answers are the host review queues' (``review_queues.questionnaire``
 and ``review_queues.results``): the same document format, the same answer checks, the
@@ -35,7 +37,7 @@ import base64
 import datetime as dt
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -293,6 +295,25 @@ class TaskStore:
         if not item or int(item.get("seq") or 0) != int(seq):
             return None
         return str(item.get("token") or "") or None
+
+    def take_token(self, case_id: str, step_id: str, seq: int) -> Optional[str]:
+        """Delete and return the task token of the task created at ``seq``, so one
+        caller alone resumes its step; None once taken or replaced."""
+        from botocore.exceptions import ClientError
+
+        try:
+            taken = self.table.delete_item(
+                Key=_key(case_id, step_id, TOKEN_PREFIX),
+                ConditionExpression="#q = :seq",
+                ExpressionAttributeNames={"#q": "seq"},
+                ExpressionAttributeValues={":seq": int(seq)},
+                ReturnValues="ALL_OLD",
+            )
+        except ClientError as error:
+            if _condition_failed(error):
+                return None
+            raise
+        return str(taken["Attributes"].get("token") or "") or None
 
     def live_task(self, case_id: str, step_id: str) -> Optional[dict[str, Any]]:
         """The step's open or claimed task, if it has one."""
@@ -595,6 +616,18 @@ def task_view(task: Mapping[str, Any], *, now: Optional[str] = None) -> dict[str
         view["expiredAt"] = task.get("expiredAt")
         view["expiryReason"] = task.get("expiryReason")
     return view
+
+
+def live_tasks(events: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The ``task_created`` events of a case's tasks that still wait, one per step: a
+    later ``task_answered`` or ``task_expired`` of the step ends its task."""
+    waiting: dict[str, Mapping[str, Any]] = {}
+    for event in events:
+        if event["type"] == "task_created":
+            waiting[event["stepId"]] = event
+        elif event["type"] in ("task_answered", "task_expired"):
+            waiting.pop(event["stepId"], None)
+    return list(waiting.values())
 
 
 def waiting_on_task(task: Mapping[str, Any]) -> dict[str, Any]:

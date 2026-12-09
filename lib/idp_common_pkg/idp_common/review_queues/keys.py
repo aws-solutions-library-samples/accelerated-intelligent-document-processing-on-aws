@@ -13,6 +13,10 @@ Base table (``PK`` / ``SK``):
 * ``DOC#<docKey>`` / ``RESULT#<cycleId>``: the item's submitted result, written
   once. Kept when the document is reprocessed or the item is replaced; deleted with
   the document (``purge_document``).
+* ``CASE#<caseId>#<stepId>`` / ``ITEM``: a case item, the review of a workflow
+  case's step. Its key is its partition and its API ``objectKey``
+  (``case_item_key``), so its ``ANSWERS#``, ``RESULT#`` and ``H#`` items sit beside
+  it as a document item's do. No document item is ever written under ``CASE#``.
 * ``R#<reviewerKey>`` / ``COUNTER``: the reviewer's open-claim counter.
 * ``QDEF`` / ``Q#<queueId>``: a queue definition. Queues are system-wide: any
   configuration profile routes to one by id.
@@ -63,6 +67,10 @@ from .exceptions import ReviewValidationError
 logger = logging.getLogger(__name__)
 
 ITEM_SK = "ITEM"
+CASE_PK_PREFIX = "CASE#"
+#: A case id or step id, as a case item's key and its result's S3 key hold it: no
+#: ``#`` or ``/``.
+CASE_PART_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
 COUNTER_SK = "COUNTER"
 QDEF_PK = "QDEF"
 QDEF_RETIRED_PK = "QDEFGONE"
@@ -91,8 +99,19 @@ def h16(doc_key: str) -> str:
     return hashlib.sha256(doc_key.encode("utf-8")).hexdigest()[:16]
 
 
+def case_item_key(case_id: str, step_id: str) -> str:
+    """A case item's key, ``CASE#<caseId>#<stepId>``: its partition and API key."""
+    return f"{CASE_PK_PREFIX}{case_id}#{step_id}"
+
+
+def is_case_key(key: str) -> bool:
+    """Whether ``key`` names a case item rather than a document."""
+    return key.startswith(CASE_PK_PREFIX)
+
+
 def doc_pk(doc_key: str) -> str:
-    return f"DOC#{doc_key}"
+    """An item's partition: ``DOC#<docKey>``, or a case item's key as it is."""
+    return doc_key if is_case_key(doc_key) else f"DOC#{doc_key}"
 
 
 def item_key(doc_key: str) -> dict[str, str]:

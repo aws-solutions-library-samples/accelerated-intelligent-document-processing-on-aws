@@ -95,6 +95,18 @@ Parameters:
     Description: >-
       The main stack's ConfigurationTable, read to check that a run_profile step's
       profile exists
+  # The host's review queues, where human_task steps put their review items
+  # (idp_common.review_queues, "Case items").
+  HITLTableName:
+    Type: String
+    Description: The main stack's HITLTable, where a human_task step's review item is written
+  HITLTableArn:
+    Type: String
+    Description: The ARN of HITLTable
+  DataRetentionInDays:
+    Type: Number
+    Default: 365
+    Description: The main stack's data retention, which a review item is kept for
   HostApiUrl:
     Type: String
     Description: >-
@@ -893,6 +905,9 @@ Resources:
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
           # agent steps (WorkflowStepsActionsPolicy below).
           WORKFLOWS_AGENT_MODEL_ID: !Ref WorkflowsAgentModelId
+          # human_task steps' review items (WorkflowStepsReviewItemsPolicy below).
+          HITL_TABLE_NAME: !Ref HITLTableName
+          DATA_RETENTION_IN_DAYS: !Ref DataRetentionInDays
           # The stack's guardrail, which the host's Bedrock client applies.
           GUARDRAIL_ID_AND_VERSION:
             !If [
@@ -1124,6 +1139,55 @@ Resources:
               Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
             - !Ref AWS::NoValue
 
+  ###########################################################################
+  # Review items (idp_common.review_queues, "Case items"). A human_task step
+  # puts its review item in the host's HITLTable itself, with this grant, as
+  # the MCP handler reads review results, rather than through the review
+  # queues resolver, whose direct invoke acts as an Admin. It writes only case
+  # items' own partitions (CASE#<caseId>#<stepId>: the item and its history)
+  # and, when it expires a claimed item, its holder's claim counter. It reads
+  # the queue definitions and questionnaire versions an item is checked
+  # against. The table is encrypted with CustomerManagedEncryptionKeyArn, which
+  # the role already holds.
+  ###########################################################################
+  WorkflowStepsReviewItemsPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkflowReviewItems
+      Roles:
+        - !Ref WorkflowStepsFunctionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CaseItemsOnly
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+            Resource: !Ref HITLTableArn
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys:
+                  - "CASE#*"
+          - Sid: ReadQueuesAndQuestionnaires
+            Effect: Allow
+            Action: dynamodb:GetItem
+            Resource: !Ref HITLTableArn
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys:
+                  - "QDEF"
+                  - "QNR#*"
+          # R#<reviewerKey> / COUNTER: an expired claim's slot is given back.
+          - Sid: FreeAnExpiredClaim
+            Effect: Allow
+            Action: dynamodb:UpdateItem
+            Resource: !Ref HITLTableArn
+            Condition:
+              ForAllValues:StringLike:
+                dynamodb:LeadingKeys:
+                  - "R#*"
+
   DocumentSignalFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1199,7 +1263,7 @@ Resources:
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names and the log level"
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Description: Workflow documents - resolves run_profile and wait_document steps when the host has processed their document
+      Description: Workflow documents - resolves run_profile, wait_document and human_task steps when the host has processed their document or review item
       Handler: index.handler
       Runtime: python3.12
       CodeUri: src/document_signal/
@@ -1230,10 +1294,13 @@ Resources:
   # moves; a submitted document's key is workflows/<case>/<step>/<name>. Every
   # other document's objects are matched too, because any of them may be the one
   # a wait_document step waits for: the function correlates those by identifier.
+  # The review queues write cases/<case>/<step>/review/result-<cycle>.json when a
+  # human_task step's review item ends; the function resumes the step. A wildcard
+  # * also matches /, so the function checks the key and the result it holds.
   DocumentResultRule:
     Type: AWS::Events::Rule
     Properties:
-      Description: Resolve workflow run_profile and wait_document steps when the host records a document's run or review
+      Description: Resolve workflow run_profile, wait_document and human_task steps when the host records a document's run or review, or a review item's result
       State: ENABLED
       EventPattern:
         source:
@@ -1248,6 +1315,7 @@ Resources:
             key:
               - wildcard: "*/runs/*/manifest.json"
               - wildcard: "*/review/status.json"
+              - wildcard: "cases/*/review/result-*.json"
       Targets:
         - Id: DocumentSignal
           Arn: !GetAtt DocumentSignalFunction.Arn

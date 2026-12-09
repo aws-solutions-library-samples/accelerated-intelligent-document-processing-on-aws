@@ -76,6 +76,20 @@ def test_a_manifest_outside_workflows_goes_to_the_correlator(handler):
     assert out == {"outcome": "not-tracked"}
 
 
+def test_a_review_result_goes_to_its_step(handler):
+    from idp_common.workflows.tasks import task_id
+
+    key = "cases/c-1/ask/review/result-1765180800000a3f9c2e1.json"
+    body = {
+        "correlation_id": task_id("c-1", "ask", 2),
+        "case": {"case_id": "c-1", "step_id": "ask", "seq": 2},
+        "item": {"key": "CASE#c-1#ask", "cycle_id": "1765180800000a3f9c2e1"},
+    }
+    boto3.client("s3").put_object(Bucket="out", Key=key, Body=json.dumps(body))
+    # Read and matched to its key; no such case waits.
+    assert handler.handler(_event("out", key)) == {"outcome": "not-waiting"}
+
+
 def test_the_workflow_metrics_are_embedded_metric_lines_of_the_stack(handler, capsys):
     # The signal and the correlator share one recorder, named for the stack.
     assert handler._SIGNAL.metrics is handler._SIGNAL.waits.metrics
@@ -153,9 +167,10 @@ STATE_MACHINES = {
 }
 
 
-def test_the_rule_matches_only_manifests_and_review_status(template):
+def test_the_rule_matches_only_manifests_review_status_and_review_results(template):
     """Every document's, not only workflow submissions': any of them may be the one
-    a wait_document step waits for."""
+    a wait_document step waits for. And a case item's result, which resumes its
+    human_task step."""
     rule = template["Resources"]["DocumentResultRule"]["Properties"]
     pattern = rule["EventPattern"]
     assert pattern["source"] == ["aws.s3"]
@@ -164,6 +179,7 @@ def test_the_rule_matches_only_manifests_and_review_status(template):
     assert pattern["detail"]["object"]["key"] == [
         {"wildcard": "*/runs/*/manifest.json"},
         {"wildcard": "*/review/status.json"},
+        {"wildcard": "cases/*/review/result-*.json"},
     ]
     assert rule["Targets"] == [
         {"Id": "DocumentSignal", "Arn": {"GetAtt": "DocumentSignalFunction.Arn"}}

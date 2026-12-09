@@ -3,17 +3,31 @@
 
 """Shared fixtures for the runtime tests: moto tables, a claim workflow that uses every
 executable step type, its rule set and policy, an engine that answers with the DMN
-engine's recorded responses, and a stub Step Functions client."""
+engine's recorded responses, the host's review queues a human task meets, and a stub
+Step Functions client."""
 
 from __future__ import annotations
 
 import copy
+import io
 import json
 from typing import Any, Optional
+from unittest.mock import MagicMock
 
 from botocore.exceptions import ClientError
 
 from idp_common.decision_tables.kie import KieEngine
+from idp_common.review_queues.api_models import CreateQueueArgs
+from idp_common.review_queues.directory import QueueDirectory
+from idp_common.review_queues.keys import case_item_key
+from idp_common.review_queues.models import CallerContext
+from idp_common.review_queues.queue_defs import DEFAULT_REJECT_REASONS
+from idp_common.review_queues.results import case_result_key
+from idp_common.review_queues.service import (
+    ReviewQueueService,
+    create_case_item_service,
+)
+from idp_common.workflows.documents import DocumentSignal, TaskTokens, s3_json_reader
 from idp_common.workflows.metrics import METRICS, WorkflowMetrics
 
 from .conftest import golden, model
@@ -331,6 +345,84 @@ class GoldenEngine:
 
     def engine(self) -> KieEngine:
         return KieEngine(invoke=self)
+
+
+class ReviewDesk:
+    """The host's review queues as a human task meets them, in moto: the review table
+    with queues asking the questions given, a Reviewer who works their items, the
+    Output bucket a result is written to, and the document signal that reads it and
+    resumes the step. Build it inside ``mock_aws``; ``items`` is what the step
+    function writes review items with."""
+
+    PERSON = CallerContext(
+        reviewer_key="r@example.com",
+        email="r@example.com",
+        groups=frozenset({"Reviewer"}),
+    )
+
+    def __init__(self, monkeypatch, cases, callbacks, queues: dict[str, Any]) -> None:
+        from tests.unit.review_queues._table import create_review_table
+
+        monkeypatch.setenv("HITL_TABLE_NAME", create_review_table())
+        self.items = create_case_item_service()
+        store = self.items.store
+        self.service = ReviewQueueService(
+            store,
+            QueueDirectory(store.queue_defs),
+            notifier=MagicMock(),
+            s3=self,
+            output_bucket="out",
+        )
+        self.admin = CallerContext(
+            reviewer_key="admin@example.com",
+            email="admin@example.com",
+            groups=frozenset({"Admin"}),
+            is_admin=True,
+        )
+        for queue, questionnaire in queues.items():
+            self.service.create_queue(
+                self.admin, CreateQueueArgs(id=queue, questionnaire=questionnaire)
+            )
+        self.objects: dict[str, str] = {}
+        self.signal = DocumentSignal(
+            cases=cases,
+            tokens=TaskTokens(callbacks),
+            tracking=lambda key: None,
+            read_json=s3_json_reader(self),
+            output_bucket="out",
+        )
+
+    # The Output bucket: the review queues write to it and the signal reads it.
+    def write_content(self, content, bucket, key, content_type=None, **_):
+        self.objects[key] = content
+
+    def get_object(self, *, Bucket, Key):
+        return {"Body": io.BytesIO(self.objects[Key].encode())}
+
+    def item(self, case_id: str, step_id: str) -> Any:
+        return self.items.store.get_item(case_item_key(case_id, step_id))
+
+    def answer(
+        self, case_id: str, step_id: str, answers: Any, *, reject: bool = False
+    ) -> str:
+        """The Reviewer claims the step's item and submits (or rejects) it, and the
+        result's Object Created event reaches the signal; returns its outcome."""
+        item = self.item(case_id, step_id)
+        self.service.claim(self.PERSON, item.doc_key, item.cycle_id)
+        if reject:
+            reason = DEFAULT_REJECT_REASONS[0]
+            self.service.reject(
+                self.PERSON, item.doc_key, item.cycle_id, reason, answers=answers
+            )
+        else:
+            self.service.complete(
+                self.PERSON, item.doc_key, item.cycle_id, answers=answers
+            )
+        return self.deliver(item)
+
+    def deliver(self, item: Any) -> str:
+        """The Object Created event of ``item``'s result, again if need be."""
+        return self.signal.on_object("out", case_result_key(item))
 
 
 class StubStepFunctions:

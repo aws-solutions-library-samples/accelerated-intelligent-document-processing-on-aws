@@ -9,7 +9,7 @@ set format, with their JSON Schemas; ``dmn_guard`` refuses DMN models that name 
 Decisions are evaluated by the ``kie`` engine in ``idp_common.decision_tables``.
 ``compiler`` turns an approved revision into a Step Functions state machine, ``runtime``
 creates it and starts cases on it, ``steps`` is what its Lambda-backed states do, and
-``tasks`` holds the case-level human tasks a ``human_task`` step waits on.
+``tasks`` holds the ids and tokens of the human tasks a ``human_task`` step waits on.
 
 Names are loaded on first use, so importing this package costs nothing. See ``README.md``
 and ``docs/workflows-design.md``.

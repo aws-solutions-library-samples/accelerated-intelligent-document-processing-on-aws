@@ -65,6 +65,11 @@ def document_edit_link(object_key: str) -> str:
     return document_detail_link(object_key) + "/edit"
 
 
+def case_item_link(key: str) -> str:
+    """Route to a case item's page in Review Studio, by its key (``CASE#...``)."""
+    return "/review-queues/cases/" + encode_uri_component(key)
+
+
 def bulk_job_link(job_id: str) -> str:
     """Route to a bulk review job's page (Home › Jobs).
 

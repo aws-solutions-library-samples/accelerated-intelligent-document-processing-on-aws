@@ -964,6 +964,22 @@ The full contract, including the schema, the ordering, `sequence` and an
 EventBridge rule pattern, is in the
 [review queues module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/review_queues/README.md#review-status-contract).
 
+### Review items for workflow cases
+
+A workflow's **A person decides** step puts a review item in a queue for one step
+of a case. The item shows the case's title and the reason it needs a person, and
+asks the queue's questions. **Submit** and **Reject** send the answers back to the
+workflow, which carries on; no document is processed again. **Move** and a
+reroute keep the item's questions and answers. When the step's time runs out, the
+workflow withdraws the item and it leaves the queue.
+
+The answers reach the workflow as
+`s3://<OutputBucket>/cases/<caseId>/<stepId>/review/result-<cycleId>.json`, whose
+S3 event resumes the step. The object holds the answers, the outcome
+(`complete` or `rejected`), the reason the reviewer chose and who answered, never
+the review note. Its shape is in the
+[review queues module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/review_queues/README.md#case-items).
+
 A batch watched with `idp-cli run-inference --monitor` or `idp-cli status --wait`,
 or polled through the SDK's `batch.get_status`, counts a document held in a queue
 as **awaiting review** and stops waiting once nothing else is queued or running.

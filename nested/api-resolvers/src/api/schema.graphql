@@ -2176,7 +2176,13 @@ type ReviewQueueSummary @aws_cognito_user_pools {
 }
 
 type ReviewItem @aws_cognito_user_pools {
+  # A document's key, or a case item's CASE#<caseId>#<stepId>.
   objectKey: String!
+  # What the item is about: "document", or "case" for a step of a workflow case.
+  # The resolver always sets it.
+  subject: String
+  # Set on a case item: the case, the workflow revision and the step it is about.
+  case: ReviewCase
   cycleId: String!
   profile: String!
   queue: String!
@@ -2218,6 +2224,32 @@ type ReviewSendInfo @aws_cognito_user_pools {
   note: String
   requestedBy: String!
   requestedAt: AWSDateTime!
+}
+
+# The workflow case a case item is about, fixed when the item is created: the
+# case, the workflow revision, and the step that created the item with seq, its
+# task_created event. correlationId is what the workflow knows the item by. title
+# and reason are what the reviewer reads. documents are the documents the item
+# names: none, one or several. test is true when a test case created the item.
+type ReviewCase @aws_cognito_user_pools {
+  caseId: String!
+  workflowId: String!
+  workflowRevision: Int!
+  stepId: String!
+  seq: Int!
+  correlationId: String!
+  title: String!
+  reason: String
+  dueAt: AWSDateTime
+  timeoutAt: AWSDateTime
+  documents: [ReviewCaseDocument!]!
+  test: Boolean!
+}
+
+# A document a case item names, and the label it is shown with.
+type ReviewCaseDocument @aws_cognito_user_pools {
+  objectKey: String!
+  label: String
 }
 
 # A policy rule the document failed. ruleId is <policy type>.<rule key>, name the
