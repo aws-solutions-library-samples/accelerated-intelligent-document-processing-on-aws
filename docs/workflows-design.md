@@ -610,8 +610,9 @@ the host wrote it; nothing is copied.
 `arn:<partition>:states:::lambda:invoke.waitForTaskToken` with `TimeoutSeconds` set to
 the step's `timeoutSeconds`, as a run_profile step does. The step function reads the
 case's identifier named by `correlateBy`; a case without one refers at once (an `error`
-event, `WaitRefused`, and the token resolved with the refer). Otherwise it writes, in
-`CasesTable`:
+event, `WaitRefused`, and the token resolved with the refer). So does a step whose
+`profile` the stack does not have, checked as a run_profile step checks its profile.
+Otherwise it writes, in `CasesTable`:
 
 * `WAIT#<correlateBy>#<value>` / `CASE#<caseId>#<stepId>`, the **waiter**: `caseId`,
   `stepId`, the task token, `documentClass`, `matchFact`, `profile`, `since` and

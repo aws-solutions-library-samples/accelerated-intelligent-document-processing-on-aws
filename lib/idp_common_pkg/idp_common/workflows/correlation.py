@@ -9,7 +9,8 @@ identifier. Two halves, one per function:
 
 * ``WaitRegistrar`` runs in the workflow step function. A compiled ``wait_document``
   task invokes it with a task token and waits. It reads the case's identifier named by
-  the step's ``correlateBy`` (a case without one refers at once), stores a **waiter**,
+  the step's ``correlateBy`` (a case without one refers at once, and so does a step
+  whose ``profile`` the stack does not have), stores a **waiter**,
   ``WAIT#<correlateBy>#<value>`` / ``CASE#<caseId>#<stepId>``, and the task token under
   the case (``TOKEN#<stepId>``, as a run_profile step does), records ``wait_started``,
   sets the case ``waiting`` and returns. When the step can match on an extracted field,
@@ -192,6 +193,10 @@ def _delete_if_token(table: Any, key: Mapping[str, str], token: str) -> None:
 class WaitRegistrar:
     cases: CaseStore
     tokens: TaskTokens
+    #: Whether a configuration profile of this name exists on the stack. None where
+    #: the step function reads no configuration table: a step's profile is then not
+    #: checked when it registers.
+    profile_exists: Optional[Callable[[str], bool]] = None
     clock: Callable[[], float] = field(default=time.time, repr=False)
 
     def register(
@@ -248,6 +253,15 @@ class WaitRegistrar:
                 f"the case has no {correlate_by} identifier, which {step_id} waits on"
             )
         profile = str(step.get("profile") or "")
+        if (
+            profile
+            and self.profile_exists is not None
+            and not self.profile_exists(profile)
+        ):
+            raise StepRefusal(
+                f"{step_id} names profile {profile!r}, which is not a configuration "
+                "profile of this stack"
+            )
         match_fact = str(step.get("matchFact") or "") or correlate_by
         document_class = str(step.get("documentClass") or "")
         entered = str(args.get("enteredTime") or "")

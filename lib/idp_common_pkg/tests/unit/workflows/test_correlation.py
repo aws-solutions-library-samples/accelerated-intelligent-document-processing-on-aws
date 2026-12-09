@@ -275,6 +275,39 @@ def test_a_wait_records_the_profile_it_reads_where_a_sender_can_see_it(aws):
     assert started["output"]["profile"] == "vet-notes"
 
 
+def test_a_wait_naming_a_profile_the_stack_lacks_refers_at_once(aws):
+    registrar = WaitRegistrar(
+        cases=aws["cases"],
+        tokens=TaskTokens(aws["sfn"]),
+        profile_exists=lambda name: name == "vet-notes",
+    )
+    case = _case(aws["cases"])
+    result = registrar.register(
+        case,
+        "vet",
+        {**STEP, "profile": "vet-note"},
+        {"taskToken": TOKEN, "enteredTime": "t1"},
+    )
+    assert result["status"] == "refer"
+    assert result["reason"] == (
+        "vet names profile 'vet-note', which is not a configuration profile of this "
+        "stack"
+    )
+    assert aws["sfn"].sent[TOKEN]["ok"]["status"] == "refer"
+    error = aws["cases"].events(case["caseId"])[-1]
+    assert error["type"] == "error" and error["output"]["code"] == "WaitRefused"
+    items = aws["cases"].table.scan()["Items"]
+    assert not [i for i in items if str(i["PK"]).startswith("WAIT")]
+    # A profile the stack has registers, and so does a step that names none.
+    for token, step in (("tok-2", {"profile": "vet-notes"}), ("tok-3", {})):
+        other = _case(aws["cases"], claim=f"CLM-{token}")
+        args = {"taskToken": token, "enteredTime": "t1"}
+        assert registrar.register(other, "vet", {**STEP, **step}, args) == {
+            "status": "waiting",
+            "output": {},
+        }
+
+
 def test_correlate_by_must_be_an_identifier_name():
     definition = _definition()
     definition["steps"][0]["correlateBy"] = "Claim-Number"
