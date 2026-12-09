@@ -276,6 +276,9 @@ class VerdictStep(_Step):
     amount: Optional[Expression] = None
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     reasons: Optional[Expression] = None
+    #: What the case still needs, as ``[{item, required_by?}]``: the shape a decision
+    #: step names a missing input in. ``required_by`` is this step when not given.
+    missing: Optional[Expression] = None
 
 
 Step = Annotated[
@@ -770,6 +773,7 @@ _EXPRESSION_FIELDS = (
     "deltas",
     "amount",
     "reasons",
+    "missing",
 )
 
 

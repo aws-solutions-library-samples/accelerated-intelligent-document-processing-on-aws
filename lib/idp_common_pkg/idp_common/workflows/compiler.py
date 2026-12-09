@@ -735,7 +735,7 @@ class _Compiler:
 
     def _verdict(self, scope: _Scope, step: VerdictStep) -> None:
         args: dict[str, Any] = {}
-        for name in ("amount", "reasons"):
+        for name in ("amount", "reasons", "missing"):
             expression = getattr(step, name)
             if expression:
                 args[name] = _jsonata(_guarded(f"({rewrite(expression, scope.var)})"))

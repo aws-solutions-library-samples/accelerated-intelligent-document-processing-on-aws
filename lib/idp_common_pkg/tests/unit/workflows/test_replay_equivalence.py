@@ -34,10 +34,12 @@ from .asl_sim import Machine
 from .workflow_fixtures import (
     ARN_PREFIX,
     CLAIM_INPUTS,
+    HOLD_NEEDS,
     STEP_FUNCTION_ARN,
     GoldenEngine,
     StubStepFunctions,
     claim_definition,
+    hold_definition,
     make_table,
     parameters_rule_set,
     policy,
@@ -284,6 +286,32 @@ def test_a_missing_value_in_a_branch_ends_the_case_in_info_not_found(world):
     assert checks[-1] == "info_not_found:"
     case = api.cases.get_case(started["caseId"])
     assert case["status"] == "closed" and case["verdict"]["verdict"] == "info_not_found"
+    assert case["verdict"]["missing"] == output["output"]["missing"]
+
+
+def test_a_verdict_step_names_what_is_missing_wherever_the_verdict_is_read(world):
+    """The hold's ``missing`` expression reads the case's inputs. The fold equals the
+    context at every step, and the execution's verdict, the replayed one, ``getCase``
+    and ``listCases`` name the same items."""
+    api, sfn, runner, _ = world
+    _setup(api, hold_definition())
+    started, output, machine, checks = _run(
+        api, sfn, runner, {**CLAIM_INPUTS, "needs": HOLD_NEEDS}
+    )
+    assert checks[-1] == "verdict:hold" and "assess" not in machine.visited
+    missing = [
+        {"item": "itemised invoice", "required_by": "hold"},
+        {"item": "referral letter", "required_by": "Coverage"},
+    ]
+    assert output["output"]["verdict"] == "hold"
+    assert output["output"]["missing"] == missing
+    case_id = started["caseId"]
+    state = api.call(AUTHOR, "getCaseState", {"caseId": case_id})
+    assert state["context"]["verdict"]["missing"] == missing
+    case = api.call(AUTHOR, "getCase", {"caseId": case_id})
+    assert case["verdict"]["missing"] == missing
+    (listed,) = api.call(AUTHOR, "listCases", {"workflowId": "claim"})["items"]
+    assert listed["verdict"]["missing"] == missing
 
 
 def test_an_unknown_policy_ends_in_info_not_found_and_a_crash_refers(world):

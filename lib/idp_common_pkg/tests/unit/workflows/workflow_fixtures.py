@@ -268,6 +268,34 @@ def claim_definition() -> dict[str, Any]:
     }
 
 
+def hold_definition() -> dict[str, Any]:
+    """The claim workflow with a hold: a claim whose inputs list what it still needs
+    (``needs``) is held, and the hold's ``missing`` names those items."""
+    definition = claim_definition()
+    definition["steps"][2]["cases"].insert(
+        0,
+        {"name": "incomplete", "when": "{% $exists($input.needs) %}", "then": "hold"},
+    )
+    definition["steps"].append(
+        {
+            "id": "hold",
+            "type": "verdict",
+            "verdict": "hold",
+            "label": "Waiting for documents",
+            "reasons": "{% [{'text': 'Send the documents the claim lacks'}] %}",
+            "missing": "{% $input.needs %}",
+        }
+    )
+    return definition
+
+
+#: What a claim held by ``hold_definition`` needs: one item names what requires it.
+HOLD_NEEDS = [
+    {"item": "itemised invoice"},
+    {"item": "referral letter", "required_by": "Coverage"},
+]
+
+
 CLAIM_INPUTS = {
     "policy_number": "HPM-1",
     "date_of_service": "2026-03-04",

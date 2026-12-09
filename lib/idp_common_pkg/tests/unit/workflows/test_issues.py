@@ -558,6 +558,14 @@ CASES = [
     ),
     (
         "workflow",
+        _wf(lambda d: _set(d, "/steps/6/missing", "{% $output %}")),
+        "expr.output",
+        "/steps/6/missing",
+        "{% $output %}",
+        "decline",
+    ),
+    (
+        "workflow",
         _wf(lambda d: _set(d, "/steps/2/export/as", _merge("verdict"))),
         "export.reserved_key",
         "/steps/2/export/as",

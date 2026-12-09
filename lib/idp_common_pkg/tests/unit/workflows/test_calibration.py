@@ -47,10 +47,12 @@ from .test_actions_and_agents import (
 from .workflow_fixtures import (
     ARN_PREFIX,
     CLAIM_INPUTS,
+    HOLD_NEEDS,
     STEP_FUNCTION_ARN,
     GoldenEngine,
     StubStepFunctions,
     claim_definition,
+    hold_definition,
     parameters_rule_set,
     policy,
     recorded_metrics,
@@ -396,6 +398,32 @@ def test_a_draft_runs_on_its_own_state_machine_and_each_case_is_compared(world):
     assert api.call(
         AUTHOR, "listCalibrationRuns", {"workflowId": "claim", "revision": 2}
     ) == {"items": []}
+
+
+def test_a_case_pins_the_items_a_verdict_step_names_as_missing(world):
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": hold_definition()})
+    for name, missing in (
+        ("named", ["referral letter", "itemised invoice"]),
+        ("one short", ["itemised invoice"]),
+    ):
+        case = _claim_case(name, verdict="hold", missing=missing)
+        case["inputs"]["needs"] = HOLD_NEEDS
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    by_name = {c["name"]: c for c in done["cases"]}
+    named, short = by_name["named"], by_name["one short"]
+    assert named["status"] == "passed", named["mismatches"]
+    assert named["actual"]["missing"] == ["itemised invoice", "referral letter"]
+    assert short["status"] == "failed"
+    assert short["mismatches"] == [
+        "missing: expected [itemised invoice], got [itemised invoice, referral letter]"
+    ]
 
 
 def test_a_run_never_touches_the_live_policies_table(world):
