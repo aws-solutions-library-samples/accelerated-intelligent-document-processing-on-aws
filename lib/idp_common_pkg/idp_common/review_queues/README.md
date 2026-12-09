@@ -103,6 +103,13 @@ its revision, the step and the seq of its `task_created` event, a correlation id
 title, a reason, due and timeout times, the documents it names, which may be none
 or several, and `test`, set when a test case created it. The API returns them as
 `ReviewItem.subject` and `ReviewItem.case`.
+
+The title is the case's: a workflow's step makes it from the case's identifiers
+(`workflows.cases.case_title`, "Order number 1042 · Region west"), and the listings,
+the item's page and its notices name the item by it. `workflow_name` and `step_title`
+are the workflow's name and the step's title, which the item's page shows. An item
+created before those two were kept has neither, and its title is the step's title;
+its page then shows the workflow's and the step's ids.
 A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
 see one.
 

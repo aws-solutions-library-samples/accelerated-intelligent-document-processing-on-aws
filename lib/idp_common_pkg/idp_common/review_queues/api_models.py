@@ -187,11 +187,14 @@ class ReviewCaseView(_View):
 
     case_id: str
     workflow_id: str
+    workflow_name: Optional[str] = None
     workflow_revision: int
     step_id: str
+    step_title: Optional[str] = None
     #: The seq of the step's ``task_created`` event.
     seq: int
     correlation_id: str
+    #: The case's title; the step's title on an item with no ``step_title``.
     title: str
     reason: Optional[str] = None
     due_at: Optional[str] = None
