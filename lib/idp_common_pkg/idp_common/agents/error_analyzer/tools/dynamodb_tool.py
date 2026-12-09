@@ -13,6 +13,8 @@ from typing import Any, Dict
 import boto3
 from strands import tool
 
+from idp_common.stored_pages import expand_stored_pages
+
 from ...common.caller_context import authorize_document, authorize_stack_wide_read
 from ..config import create_error_response, create_response, decimal_to_float
 
@@ -81,7 +83,11 @@ def fetch_document_record(object_key: str) -> Dict[str, Any]:
         authorize_document(object_key, item=dynamodb_response.get("Item"))
 
         if "Item" in dynamodb_response:
-            document_item = decimal_to_float(dynamodb_response["Item"])
+            # A long document's page list may be stored compressed (#2439): the
+            # agent gets the pages, not an opaque blob.
+            document_item = decimal_to_float(
+                expand_stored_pages(dynamodb_response["Item"])
+            )
             response = create_response(
                 {
                     "tracking_available": True,

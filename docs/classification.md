@@ -2806,6 +2806,27 @@ be more certain than its least certain page.
   keeps these fresh by polling those queries; there is no document
   subscription. Named `ClassConfidence` on a page because
   `TextConfidenceUri` there is *OCR* confidence — a different measurement.
+
+  On a very long document the reasons on the API can be shortened. The page list
+  is stored on the document's tracking record, which DynamoDB limits to 400 KB, so
+  a list too large for it is stored compressed; when even that does not fit in
+  what the rest of the record leaves, each page's `ClassReason` is cut from the
+  middle to fit and carries a `… [N bytes elided] …` marker in its text. Every
+  page's class, confidence, boundary and locations are kept in full.
+
+  How many pages that takes depends on how much the model writes per page, how
+  well that text compresses and how many sections the document has, since the
+  section list shares the record. In offline measurements on documents with one
+  section, shortening began between about 550 and 950 pages with 700-byte reasons,
+  and between about 1,100 and 1,850 pages with 300-byte reasons; the lower figure
+  of each pair is for varied English prose and the higher for repetitive text.
+  Real model reasons were not measured.
+
+  The document JSON the workflow writes keeps the full reasons
+  (`pages.<id>.classification_reason`). Reprocessing and sending a document back
+  for reprocessing rebuild the document from its tracking record, so a run that
+  starts that way without classifying again can write the shortened reasons into
+  the document JSON as well.
 - **Reporting / analytics** — the existing `section_confidence` column, which
   now carries a real value when one exists and null when it does not.
 - **Document JSON** — `pages.<id>.confidence`, `pages.<id>.classification_reason`
