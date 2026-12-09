@@ -129,9 +129,9 @@ beforeEach(() => {
   document.body.innerHTML = '';
   vi.resetAllMocks();
   order.length = 0;
-  saveAnswers.mockImplementation(async (_item, answers, base) => {
+  saveAnswers.mockImplementation(async (_item, answers, base, drafts) => {
     order.push('saveReviewAnswers');
-    return { revision: (base ?? 0) + 1, updatedAt: 'now', answers: JSON.stringify(answers) };
+    return { revision: (base ?? 0) + 1, updatedAt: 'now', answers: JSON.stringify(answers), drafts: JSON.stringify(drafts) };
   });
   releaseItem.mockImplementation(async () => order.push('releaseReviewItem'));
   server.detail = detailFor();
@@ -164,7 +164,7 @@ describe('a case item', () => {
     answerCovered('true');
     expect(saveAnswers).not.toHaveBeenCalled();
     // AUTOSAVE_MS after the last answer.
-    await waitFor(() => expect(saveAnswers).toHaveBeenCalledWith(expect.objectContaining({ objectKey: KEY }), { covered: true }, 0), {
+    await waitFor(() => expect(saveAnswers).toHaveBeenCalledWith(expect.objectContaining({ objectKey: KEY }), { covered: true }, 0, {}), {
       timeout: 4000,
     });
   }, 10000);

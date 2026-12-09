@@ -174,6 +174,13 @@ export const parseAnswers = (raw: unknown): Answers => {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, parseAnswerValue(v)]));
 };
 
+/** Draft text by draft name; anything that is not text is left out. */
+export const parseDrafts = (raw: unknown): Drafts => {
+  const value = parseJsonValue(raw);
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'));
+};
+
 const parseResultValue = (value: unknown): ReviewResult | null => {
   if (!isRecord(value)) return null;
   const questionnaire = isRecord(value.questionnaire)
