@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 //
 // A document page's title: "<document> (<status>)" over the object key, with the page's
-// action bar. The edit page and the document page share it.
+// action bar. The edit page and the document page share it; a case item's page, whose key
+// names no document, shows no key.
 import React from 'react';
 import { Box, Header } from '@cloudscape-design/components';
 
@@ -11,8 +12,8 @@ interface DocumentPageHeaderProps {
   title: string;
   /** Shown after the title in parentheses, as text: the item's or the document's status. */
   status?: string | null;
-  /** The full object key, shown under the title. */
-  objectKey: string;
+  /** The full object key, shown under the title; nothing is shown there without one. */
+  objectKey?: string;
   /** The page's action bar. */
   actions?: React.ReactNode;
   /** After the status: e.g. the open test-set version's `vN → vM` badge. */
@@ -20,7 +21,7 @@ interface DocumentPageHeaderProps {
 }
 
 const DocumentPageHeader = ({ title, status, objectKey, actions, badge }: DocumentPageHeaderProps): React.JSX.Element => (
-  <Header variant="h1" description={<span title={objectKey}>{objectKey}</span>} actions={actions}>
+  <Header variant="h1" description={objectKey ? <span title={objectKey}>{objectKey}</span> : undefined} actions={actions}>
     {title}
     {status && (
       <>

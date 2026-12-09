@@ -40,7 +40,10 @@ export interface EditDocumentHeader {
   title: string;
   /** In parentheses after the title. */
   status: string | null;
+  /** The full object key, shown under the title unless `hideObjectKey`. */
   objectKey: string;
+  /** No key under the title: a case item's key names no document, and its title names the case. */
+  hideObjectKey?: boolean;
   /** What View shows in the editor's place; null = no Edit | View switch. */
   source: { objectKey: string; bucket?: string } | null;
   /** Summary in Reports; omitted = no Summary item. */

@@ -7621,7 +7621,7 @@
   },
   "editScreen.caseItem.step": {
     "defaultMessage": "Step",
-    "description": "Label, in a case item's Review information panel, of the id of the workflow step that put the item in review."
+    "description": "Label, in a case item's Review information panel, of the title of the workflow step that put the item in review (its id on an item created before titles were kept)."
   },
   "editScreen.caseItem.submitted": {
     "defaultMessage": "{name} was submitted.",
@@ -7629,7 +7629,7 @@
   },
   "editScreen.caseItem.workflow": {
     "defaultMessage": "Workflow",
-    "description": "Label, in a case item's Review information panel, of the workflow its case runs. A case item is a review item about a step of a workflow case, such as an insurance claim."
+    "description": "Label, in a case item's Review information panel, of the name of the workflow its case runs (its id on an item created before names were kept). A case item is a review item about a step of a workflow case, such as an insurance claim."
   },
   "editScreen.directEdit.baselineCopying": {
     "defaultMessage": "Copying {name} to the evaluation baseline. Its evaluation status shows when the copy is done.",

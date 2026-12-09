@@ -284,6 +284,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
       title={header.title}
       status={header.status}
       objectKey={header.objectKey}
+      hideObjectKey={header.hideObjectKey}
       badge={header.badge}
       reportSectionData={header.offerReport ? session.sectionData : undefined}
       summaryReportUri={header.summary?.reportUri}

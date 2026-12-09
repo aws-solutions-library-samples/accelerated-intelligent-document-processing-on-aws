@@ -3,8 +3,10 @@
 
 /**
  * The page of a case item, a review item about a step of a workflow case. What has to
- * hold: it shows the case (title, reason, workflow, step, due time) and the questionnaire,
- * reads no document and shows no editor whatever its queue's settings; an open item
+ * hold: it is titled with the case's title, shows the reason, the workflow's name, the
+ * step's title and the due time (the ids on an item created before the names were kept)
+ * but not its key, and the questionnaire; it reads no document and shows no editor
+ * whatever its queue's settings; an open item
  * offers Claim, which claims it; the holder's answers are autosaved; Submit asks for the
  * ending without reading a run plan or offering Send back or reroute, then completes with
  * the answers; Reject sends its reason and the answers; Release saves the answers first.
@@ -84,7 +86,9 @@ const detailFor = (item: Partial<ReviewItem> = {}, over: Partial<ReviewItemDetai
       subject: 'case',
       case: {
         workflowId: 'pet-reimbursement',
+        workflowName: 'Pet reimbursement',
         stepId: 'review_dental',
+        stepTitle: 'An adjuster decides the dental line',
         title: 'Pet claim C-1042: dental line',
         reason: 'Dental cleaning, $95: no rule covers it',
         dueAt: '2026-12-09T17:00:00Z',
@@ -135,6 +139,12 @@ const chooseReason = async (reason: string) => {
   act(() => dialog().findContent().findSelect()!.selectOptionByValue(reason));
 };
 const answerCovered = (value: 'true' | 'false') => act(() => page().findRadioGroup()!.findInputByValue(value)!.click());
+/** The values of the Review information panel: the workflow, the step and the due time. */
+const information = () =>
+  page()
+    .findKeyValuePairs()!
+    .findItems()
+    .map((i) => i.findValue()!.getElement().textContent);
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -156,8 +166,11 @@ describe('a case item', () => {
     });
     await renderPage();
     const text = document.body.textContent ?? '';
-    for (const shown of ['Dental cleaning, $95: no rule covers it', 'pet-reimbursement', 'review_dental', '2026', 'Is the line covered?'])
-      expect(text).toContain(shown);
+    for (const shown of ['Dental cleaning, $95: no rule covers it', 'Is the line covered?']) expect(text).toContain(shown);
+    expect(page().findHeader()!.findHeadingText().getElement().textContent).toBe('Pet claim C-1042: dental line (Waiting)');
+    expect(information()).toEqual(['Pet reimbursement', 'An adjuster decides the dental line', expect.stringContaining('2026')]);
+    // The key names no document, so it is not shown.
+    expect(text).not.toContain('CASE#');
     expect(screen.queryByTestId('editor')).toBeNull();
     expect(screen.queryByTestId('file-viewer')).toBeNull();
     expect(graphql).not.toHaveBeenCalled();
@@ -168,6 +181,14 @@ describe('a case item', () => {
     expect(claimItem).toHaveBeenCalledWith(expect.objectContaining({ objectKey: KEY, cycleId: 'c1' }));
     expect(setSuccessMessage).toHaveBeenCalledWith('Claimed Pet claim C-1042: dental line. It is in Home › Tasks.');
     expect(page().findRadioGroup()).not.toBeNull();
+  });
+
+  it('shows the workflow and step ids of an item created before their names were kept', async () => {
+    const { workflowName, stepTitle, ...older } = detailFor().item.case!;
+    expect([workflowName, stepTitle]).not.toContain(undefined);
+    server.detail = detailFor({ case: older });
+    await renderPage();
+    expect(information()).toEqual(['pet-reimbursement', 'review_dental', expect.stringContaining('2026')]);
   });
 
   it("autosaves the holder's answers", async () => {
