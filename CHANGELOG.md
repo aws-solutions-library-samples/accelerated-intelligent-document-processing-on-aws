@@ -260,6 +260,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The Test Set Generator's API applies the same group rules on every route.** Scenario suggestions and cost estimates, which belong to the generate form, require the `Admin` or `Author` group, as generation does. The job list, a job's status and the feature details require one of the groups Test Studio serves: `Admin`, `Author` or `Annotator`. Every way into the generate form is offered only to `Admin` and `Author`, and says so where the option would be: the Create test set wizard, a test set's **Add documents** menu, and the Document Schema tab's **Generate test set** button and the link it opens. A refused job poll reads as no jobs. The extension's version is 0.1.10. See [Test Set Generator](docs/extensions/idp-data-generator.md).
 
+- **The web UI guide lists the file types an upload accepts and who can upload.** [Accepted file types](docs/web-ui.md#accepted-file-types) lists each extension **From my computer** accepts, legacy Word `.doc` not among them, and [Upload Documents](docs/web-ui.md#upload-documents) says uploading is open to the Admin and Author groups only. The Deployment Guide's [web UI test steps](docs/deployment.md#method-3-web-ui-testing-interactive) open **Upload Documents** from the side navigation instead of a dashboard button the console does not have.
+
 ## [0.6.16]
 
 ### Added
