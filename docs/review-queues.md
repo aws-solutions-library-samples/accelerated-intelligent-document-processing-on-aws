@@ -967,10 +967,12 @@ EventBridge rule pattern, is in the
 ### Review items for workflow cases
 
 A workflow's **A person decides** step puts a review item in a queue for one step
-of a case. The item shows the case's title and, beside the queue's questions, what
-the workflow knew when it made the item: why it needs a person, and the facts, line
-items, quotes, checks, earlier results, totals, drafts and documents the workflow
-gives it. A document's pages open in the document viewer. When the workflow lets you
+of a case. The queue lists the item by the case's title, which the workflow makes
+from the case's identifiers, such as "Order number 1042 · Region west". The item's
+page has that title and shows the workflow's name and the step's title. Beside the
+queue's questions, it shows what the workflow knew when it made the item: why it
+needs a person, and the facts, line items, quotes, checks, earlier results, totals,
+drafts and documents the workflow gives it. A document's pages open in the document viewer. When the workflow lets you
 edit a draft, such as a letter, your version goes back with your answers. **Submit**
 and **Reject** send the answers back to the workflow, which carries on; no document
 is processed again. **Move** and a

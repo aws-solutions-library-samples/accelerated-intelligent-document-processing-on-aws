@@ -191,6 +191,16 @@ export const fromReviewItem =
     reviewItem: item,
   });
 
+/** What a list of rows holds: documents (or nothing), workflow cases, or both. */
+export type WorkItemKinds = 'documents' | 'cases' | 'both';
+
+/** What `items` hold, so a list can be named for it ("Documents", "Cases"). */
+export const workItemKinds = (items: readonly WorkItem[]): WorkItemKinds => {
+  const cases = items.filter((item) => isCaseItem(item.reviewItem)).length;
+  if (cases === 0) return 'documents';
+  return cases === items.length ? 'cases' : 'both';
+};
+
 /** One of the caller's assigned Test Studio documents (listMyTestSetTasks). */
 export const fromTestSetTask = (task: TestSetTask): WorkItem => ({
   id: testSetWorkItemId(task.testSetId, task.objectKey),

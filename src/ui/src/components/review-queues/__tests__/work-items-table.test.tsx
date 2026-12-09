@@ -4,13 +4,14 @@
 /**
  * The HITL work table's Document column: rows whose keys share a file name show
  * different text (the distinguishing trailing path), long names are cut in the
- * middle, and the full object key is the hover title. The Queue column shows the
- * queue's name, and its id when the API reports no name; the filter finds a row by
- * either. The Reason column shows the reason of the routing rule when the item has one,
- * else its first alert, else the routing rule; a long reason is cut, with the whole of
- * it in a popover that opens from the keyboard. The table shows the columns its page
- * names, offers the others in its settings, and keeps the choice in the browser under
- * the page's key.
+ * middle, and the full object key is the hover title. A case item shows its case's
+ * title whole, and the column is named for what the table lists. The Queue column
+ * shows the queue's name, and its id when the API reports no name; the filter finds a
+ * row by either. The Reason column shows the reason of the routing rule when the item
+ * has one, else its first alert, else the routing rule; a long reason is cut, with the
+ * whole of it in a popover that opens from the keyboard. The table shows the columns
+ * its page names, offers the others in its settings, and keeps the choice in the
+ * browser under the page's key.
  */
 
 import React from 'react';
@@ -99,7 +100,47 @@ describe('WorkItemsTable document names', () => {
   });
 });
 
+/** A production row about a workflow case, as a queue's list builds it. */
+const caseItemRow = (caseId: string, title: string): WorkItem =>
+  fromReviewItem('review')({
+    objectKey: `CASE#${caseId}#review`,
+    queue: 'adjusters',
+    state: 'OPEN',
+    reasons: [],
+    reasonCount: 0,
+    isMine: false,
+    subject: 'case',
+    case: { title },
+  } as unknown as ReviewItem);
+
 describe('WorkItemsTable case items', () => {
+  it('shows a case title whole, so titles that start alike stay apart', () => {
+    const titles = [
+      'Order number 1042 · Region west · Customer number 88-1203',
+      'Order number 1042 · Region west · Customer number 88-1207',
+    ];
+    const { container } = render(
+      <WorkItemsTable items={titles.map((t, i) => caseItemRow(`c-${i}`, t))} title="Items" columns={['document']} preferencesKey={KEY} />,
+    );
+    const links = createWrapper(container)
+      .findTable()!
+      .findRows()
+      .map((r) => r.findLink()!.getElement());
+    expect(links.map((l) => l.textContent)).toEqual(titles);
+    expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(titles.map((t) => `Open ${t}`));
+  });
+
+  it.each([
+    ['documents', [row('in/a.pdf')], 'Document'],
+    ['cases', [caseItemRow('c-1', 'Order number 1042')], 'Case'],
+    ['documents and cases', [row('in/a.pdf'), caseItemRow('c-1', 'Order number 1042')], 'Document or case'],
+    ['nothing', [], 'Document'],
+  ])('names its first column for what it lists: %s', (_what, items, header) => {
+    const { container } = render(<WorkItemsTable items={items} title="Items" columns={['document']} preferencesKey={KEY} />);
+    const table = createWrapper(container).findTable()!;
+    expect(table.findColumnHeaders()[0].getElement().textContent).toBe(header);
+  });
+
   it('shows a case item by its title and its case reason beside a document, linking to its case page', () => {
     const caseRow = fromReviewItem('review')({
       objectKey: 'CASE#C-1042#review_dental',

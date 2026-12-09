@@ -46,7 +46,7 @@ import { QueueItemState } from '../common/review-status';
 import { claimItem, claimNextItem, fetchMyReviewQueues, fetchQueueItems, fetchQueuesOverview, itemName } from './review-api';
 import QueueDefinitionModal from './QueueDefinitionModal';
 import { listAnnotatorEmails, listReviewQueues } from './reviewer-assignment';
-import { fromReviewItem, workItemView } from './work-items';
+import { fromReviewItem, workItemKinds, workItemView } from './work-items';
 import BulkSkipModal from '../review-bulk/BulkSkipModal';
 import type { BulkSkipMode } from '../review-bulk/BulkSkipModal';
 import BulkResultsModal from '../review-bulk/BulkResultsModal';
@@ -125,6 +125,8 @@ const messages = defineMessages<{
   notDefined: NoMessageValues;
   loading: NoMessageValues;
   documentsTitle: NoMessageValues;
+  casesTitle: NoMessageValues;
+  documentsAndCasesTitle: NoMessageValues;
   selectWaiting: NoMessageValues;
   assignTo: NoMessageValues;
   selectAssigned: NoMessageValues;
@@ -365,7 +367,18 @@ const messages = defineMessages<{
   documentsTitle: {
     id: 'reviewQueues.queuePage.documentsTitle',
     defaultMessage: 'Documents',
-    description: "Title of a review queue's table of documents, on the queue's page.",
+    description: "Title of a review queue's table of documents, on the queue's page, while it lists documents only (or nothing).",
+  },
+  casesTitle: {
+    id: 'reviewQueues.queuePage.casesTitle',
+    defaultMessage: 'Cases',
+    description:
+      "Title of a review queue's table of items, on the queue's page, when every item is about a workflow case: one business process a workflow runs, such as a loan application.",
+  },
+  documentsAndCasesTitle: {
+    id: 'reviewQueues.queuePage.documentsAndCasesTitle',
+    defaultMessage: 'Documents and cases',
+    description: "Title of a review queue's table of items, on the queue's page, when it lists documents and workflow cases.",
   },
   selectWaiting: {
     id: 'reviewQueues.queuePage.selectWaiting',
@@ -428,6 +441,12 @@ const ITEM_COLUMNS = ['document', 'source', 'queue', 'priority', 'age', 'reason'
 const DEFAULT_VISIBLE_ITEM_COLUMNS = ['document', 'queue', 'reason', 'state', 'owner'] as const;
 /** The browser storage key of the Documents table's settings. */
 const ITEM_PREFERENCES_KEY = 'review-queue-items-preferences';
+/** The table's title, for what it lists. */
+const ITEMS_TITLES = {
+  documents: messages.documentsTitle,
+  cases: messages.casesTitle,
+  both: messages.documentsAndCasesTitle,
+} as const;
 
 interface ReviewQueuePageProps {
   /** Told the queue's name whenever it loads or is saved (for the breadcrumbs). */
@@ -844,7 +863,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           defaultVisible={DEFAULT_VISIBLE_ITEM_COLUMNS}
           preferencesKey={ITEM_PREFERENCES_KEY}
           loading={(items == null && error == null) || (refreshing && (items ?? []).length === 0)}
-          title={intl.formatMessage(messages.documentsTitle)}
+          title={intl.formatMessage(ITEMS_TITLES[workItemKinds(items ?? [])])}
           onRowAction={handleRowAction}
           extraRowActions={(item) => (isAdmin ? supervisor.menuItems(item.reviewItem) : claimMenuItems(item))}
           busyRowId={claiming}
