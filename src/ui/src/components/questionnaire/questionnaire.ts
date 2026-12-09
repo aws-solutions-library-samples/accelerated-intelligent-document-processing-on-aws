@@ -64,6 +64,8 @@ export interface Questionnaire {
 
 export type AnswerValue = boolean | string | number | string[] | null;
 export type Answers = Record<string, AnswerValue>;
+/** The edited text of an item's editable draft parts, by draft name. */
+export type Drafts = Record<string, string>;
 
 /** One part of what an item showed: today, one document. */
 export interface ResultContent {
