@@ -2431,6 +2431,10 @@
     "message": "Synchroniser avec BDA",
     "sourceHash": "bca9acd39bf9963e"
   },
+  "configuration.builder.generateWritersOnly": {
+    "message": "La génération d’un jeu de tests est réservée aux administrateurs et aux auteurs.",
+    "sourceHash": "ee70cdace3b66300"
+  },
   "configuration.builder.routingTab": {
     "message": "Règles d’acheminement",
     "sourceHash": "2cf589794a6f8d04"
@@ -15107,6 +15111,10 @@
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
   },
+  "testStudio.createTestSetWizard.generateWritersOnly": {
+    "message": "La génération de documents synthétiques est réservée aux administrateurs et aux auteurs.",
+    "sourceHash": "31b38ac72157df0c"
+  },
   "testStudio.createTestSetWizard.noConfiguration": {
     "message": "Pas encore de configuration? <link>Découverte</link> déduit des classes et des champs à partir d’exemples de documents.",
     "sourceHash": "a13a31ed59a52b1c"
@@ -15478,6 +15486,10 @@
   "testStudio.selectedRuns.showOnlySelected": {
     "message": "Afficher uniquement la sélection",
     "sourceHash": "92849c6735455b0f"
+  },
+  "testStudio.testSetDetail.generateWritersOnly": {
+    "message": "Administrateurs et auteurs seulement",
+    "sourceHash": "e54c2630a26f7dc6"
   },
   "testStudio.testSets.delete.notDeleted": {
     "message": "Échec de la suppression des jeux de tests : {reason}",

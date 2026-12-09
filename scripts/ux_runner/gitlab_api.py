@@ -259,6 +259,12 @@ class UxGitlab(review.Gitlab):
         """The inherited calls' path, routed through :meth:`_send`."""
         return self._send(method, self._project_url(path), body=body)
 
+    def _request_url(
+        self, method: str, url: str, path: str, body: dict | None = None
+    ) -> tuple[object, dict[str, str]]:
+        """The inherited calls that are not project-scoped, routed through :meth:`_send`."""
+        return self._send(method, url, body=body)
+
     def _path_of(self, url: str) -> str:
         rest = url[len(self.api_url) :] if url.startswith(self.api_url) else url
         return rest.split("?", 1)[0]
@@ -533,15 +539,6 @@ class UxGitlab(review.Gitlab):
                 "that is not text"
             )
         return found
-
-    def current_user(self) -> dict[str, Any]:
-        """The token's own user. Not project-scoped, so it is ``/user`` itself."""
-        payload, _ = self._send("GET", f"{self.api_url}/user")
-        user = _object(payload, "GET /user")
-        ident = user.get("id")
-        if isinstance(ident, bool) or not isinstance(ident, int):
-            raise review.Failure("GET /user did not name the token's user id")
-        return user
 
     def notes(self, iid: int) -> list[dict[str, Any]]:
         """Every note on the MR, oldest first, with its author."""

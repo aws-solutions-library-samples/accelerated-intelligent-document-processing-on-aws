@@ -454,7 +454,11 @@ declared, and no test can read a sentence — the name is the reliable route.
 
 ### CI parity between GitHub and GitLab
 
-GitLab and GitHub now run the **same** non-integration gates. Integration tests
+GitLab and GitHub now run the **same** non-integration gates, with one exception:
+`ai_review_gate`, which checks that the AI review exists (see [The advisory AI
+review runs on both platforms](#the-advisory-ai-review-runs-on-both-platforms)).
+It is GitLab-only because the setting that makes it block is a GitLab project
+setting, and on GitHub it could only report. Integration tests
 (`integration_tests`) remain GitLab-only, as they need AWS credentials.
 
 ⚠️ **`integration_tests` is scheduled plus a manual button — it is not a merge gate
@@ -478,8 +482,8 @@ schedule, not by the button.
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
-Of what runs only on GitLab, four things are left to describe here, and none is
-a gate, so the parity assertion is unaffected by them. `deployment_validation` is
+Of what runs only on GitLab apart from `ai_review_gate` (described below), four
+things are left to describe here, and none is a gate, so the parity assertion is unaffected by them. `deployment_validation` is
 the IAM check that runs alongside the deploy; it belongs to the deploy path
 above and is nightly-only for the same reason — note the *check itself* still runs on every MR
 as the last step of `static_checks`, where it needs no credentials. The advisory
@@ -506,6 +510,18 @@ GitLab's is `allow_failure: true`, GitHub's context is pinned in
 `MUST_STAY_ADVISORY` in `scripts/tests/test_check_branch_protection.py`, and both
 are deliberately **absent** from `SHARED_GATES` rather than missing from it. It
 approves nothing and blocks nothing.
+
+What *does* block on GitLab is a separate job, `ai_review_gate`. It fails only when
+the MR's head commit has no review from that reviewer, and never reads the
+verdict, so whether to act on a finding stays the author's call. On a Draft MR it
+is a manual job that leaves the pipeline blocked until someone presses it after
+marking the MR ready, which runs the missing review. GitLab starts no pipeline on
+that Draft-to-ready change, so without this an MR that was a Draft for every push
+merged unreviewed. ⚠️ It blocks nothing until a maintainer turns on "Pipelines must
+succeed", and that setting makes every other MR job without `allow_failure: true`
+blocking too. It has no GitHub copy, because there a check can only report (see
+[Visible is not blocking](#visible-is-not-blocking--make-check-branch-protection)).
+The details are under footnote ² in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 Three things about the GitHub arm are not guessable from the GitLab one:
 
