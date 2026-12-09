@@ -337,6 +337,9 @@ class ReviewItemDetail(_View):
     #: first, each with the notes left on that item (AWSJSON list of
     #: ``{result, notes}``), or ``None`` when there are none.
     earlier_results: Optional[str] = None
+    #: The content parts the item shows, in order (AWSJSON list of ``{type,
+    #: data}``, ``parts``), or ``None`` when it has none.
+    content: Optional[str] = None
 
 
 class ReviewAnswersDraftView(_View):

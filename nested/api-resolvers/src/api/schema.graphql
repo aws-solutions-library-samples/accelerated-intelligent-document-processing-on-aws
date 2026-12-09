@@ -2497,6 +2497,9 @@ type ReviewItemDetail @aws_cognito_user_pools {
   # The results of earlier items of the document's current processing, oldest
   # first, each with the notes left on that item: a list of {result, notes}.
   earlierResults: AWSJSON
+  # The content parts a case item shows, in order: a list of {type, data}, fixed
+  # when the item was created. Null when it has none.
+  content: AWSJSON
 }
 
 type ReviewAnswersDraft @aws_cognito_user_pools {

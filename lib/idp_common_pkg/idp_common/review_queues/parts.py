@@ -4,8 +4,9 @@
 """Content parts: what an item shows beside its questionnaire (CR-3, CR-4).
 
 A part is ``{"type": <part type>, "data": <its value>}``, and an item shows its parts
-in their order. Together they are at most ``MAX_CONTENT_BYTES``. A person may edit
-the text of a ``draft`` part whose ``editable`` is true.
+in their order. They are fixed when the item is created and kept with its cycle, at
+most ``MAX_CONTENT_BYTES``. A person may edit the text of a ``draft`` part whose
+``editable`` is true.
 
 Content is caller data: nothing here logs it.
 """
@@ -37,7 +38,8 @@ PART_ALIASES: dict[str, str] = {
     "prior_cases": "prior_results",
     "accumulators": "totals",
 }
-#: The largest content an item keeps, as compact UTF-8 JSON.
+#: The largest content an item keeps, as compact UTF-8 JSON. Its result holds the
+#: content too, and stays within its row (``results.MAX_RESULT_BYTES``).
 MAX_CONTENT_BYTES = 200 * 1024
 
 

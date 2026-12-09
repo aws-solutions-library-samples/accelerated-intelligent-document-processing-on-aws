@@ -1319,6 +1319,7 @@ class StepRunner:
                 subject,
                 queue=asked.id,
                 questionnaire_version=asked.questionnaire.version,
+                content=parts,
             )
         except ReviewConflict:
             # A concurrent attempt created it first: hand it this attempt's token.

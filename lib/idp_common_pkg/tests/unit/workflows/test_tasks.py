@@ -467,6 +467,20 @@ def test_the_step_puts_a_review_item_in_its_queue_and_the_case_waits(world):
     assert subject.title == "Adjuster review"  # the step's title, else the type's
     assert subject.reason == "Check the line items"  # the reason part's text
     assert subject.due_at < subject.timeout_at and subject.test is False
+    # The parts the task type declares, which Review Studio shows beside the questions.
+    assert world.desk.content(case_id, "ask") == [
+        {"type": "reason", "data": {"text": "Check the line items"}},
+        {"type": "line_items", "data": {"items": ITEMS}},
+        {
+            "type": "draft",
+            "data": {
+                "name": "letter",
+                "label": "Letter",
+                "text": "Dear clinic",
+                "editable": True,
+            },
+        },
+    ]
     assert _types(world.runner, case_id)[-2:] == ["step_started", "task_created"]
     created = world.runner.cases.events(case_id)[-1]
     assert created["seq"] == subject.seq

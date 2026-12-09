@@ -368,6 +368,11 @@ class ReviewDesk:
     def item(self, case_id: str, step_id: str) -> Any:
         return self.items.store.get_item(case_item_key(case_id, step_id))
 
+    def content(self, case_id: str, step_id: str) -> list[dict[str, Any]]:
+        """The content parts the step's item shows."""
+        item = self.item(case_id, step_id)
+        return self.items.store.get_content(item.doc_key, item.cycle_id)
+
     def answer(
         self, case_id: str, step_id: str, answers: Any, *, reject: bool = False
     ) -> str:

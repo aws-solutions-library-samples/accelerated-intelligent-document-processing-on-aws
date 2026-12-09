@@ -94,6 +94,7 @@ from .models import (
     UserInfo,
     presentation,
 )
+from .parts import content_json
 from .questionnaire import (
     Questionnaire,
     check_answers,
@@ -1045,6 +1046,7 @@ class ReviewQueueService:
         # have rewritten the item without its ResultOutcome while the row stays.
         result = self.store.get_result(object_key, record.cycle_id)
         earlier_results = self._earlier_results(document, record)
+        content = self._content(record)
         return ReviewItemDetail(
             item=item_view(
                 record, caller, queue_name=definition.name if definition else None
@@ -1081,7 +1083,15 @@ class ReviewQueueService:
             answers_updated_by=answers["updated_by"] if answers else None,
             result=_json(result) if result else None,
             earlier_results=_json(earlier_results) if earlier_results else None,
+            content=_json(content) if content else None,
         )
+
+    def _content(self, record: ReviewItemRecord) -> list[dict[str, Any]]:
+        """The content parts the item shows: a case item's, fixed when it was
+        created. A document's item shows its document instead."""
+        if record.subject == "document":
+            return []
+        return self.store.get_content(record.doc_key, record.cycle_id)
 
     def _earlier_results(
         self, document: Any, record: ReviewItemRecord
@@ -1683,8 +1693,9 @@ class ReviewQueueService:
         For an item with a questionnaire: refused unless the caller holds the item
         and is a signed-in person. ``answers`` left out are the saved draft. On
         Submit (``complete``) every rule is checked; a Reject records what was
-        answered without enforcing required answers. An item with no
-        questionnaire saves no result, and refuses answers.
+        answered without enforcing required answers. The result holds the item's
+        content parts. An item with no questionnaire saves no result, and refuses
+        answers.
         """
         questionnaire = self._questionnaire_of(record)
         if questionnaire is None:
@@ -1722,7 +1733,7 @@ class ReviewQueueService:
             mode="submit" if outcome == "complete" else "reject",
         )
         _, _, now_iso = self._now()
-        content = []
+        content = self._content(record)
         if record.subject == "document":
             if document is _UNREAD:
                 document = self._document(record.doc_key)
@@ -3271,17 +3282,20 @@ class ReviewQueueService:
         *,
         queue: str,
         questionnaire_version: Optional[int] = None,
+        content: Sequence[Mapping[str, Any]] = (),
     ) -> ReviewItemRecord:
         """Put a workflow case's step in ``queue`` for a person to answer (CR-9).
 
         For the workflows stack, which calls it with its own IAM grant rather than
         through the API. The queue must exist, be on and ask questions. The item
         answers ``questionnaire_version``, which must exist, or else the queue's
-        current version. It is written OPEN with a ``created`` history entry, in one
+        current version, and shows ``content``, its parts (CR-3, ``parts``). It is
+        written OPEN with its content and a ``created`` history entry, in one
         transaction. While the step has a live item, a create is refused
         (``LIVE_ITEM``) and a retried call finds that item with
         :meth:`live_case_item`; once the item has ended, a create starts a new cycle.
         """
+        parts_json = content_json(content) if content else None
         definitions = self.directory.queue_defs
         definition = definitions.read_current(queue)
         if definition is None or not definition.enabled:
@@ -3334,7 +3348,9 @@ class ReviewQueueService:
             now_iso=now_iso,
         )
         try:
-            self.store.put_case_item(record, replaces=old, history=history)
+            self.store.put_case_item(
+                record, replaces=old, history=history, content_json=parts_json
+            )
         except DynamoDBTransactionCanceledError:
             raise ReviewConflict(
                 "LIVE_ITEM", "the step already has an item in review"
@@ -3368,7 +3384,7 @@ class ReviewQueueService:
 
         Submit saves its result as a document's item does, then publishes it for
         the workflow (:meth:`finish_case_item`). A reroute moves it to its reason's
-        target queue, with its questions and saved answers.
+        target queue, with its questions, content and saved answers.
         """
         self._check_case_open(record)
         if result is ReviewResult.REROUTED:
