@@ -332,6 +332,7 @@ const EditPage = ({ model, session: given }: EditPageProps): React.JSX.Element =
               visible
               objectKey={r.process.confirm.objectKey}
               cycleId={r.process.confirm.cycleId}
+              subject={r.process.confirm.subject}
               canSendBack={!!r.sendBack}
               acceptedReasons={r.process.confirm.acceptedReasons}
               reroutedReasons={r.process.confirm.reroutedReasons}

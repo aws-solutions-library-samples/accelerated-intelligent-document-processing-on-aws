@@ -404,6 +404,9 @@ const messages = defineMessages<{
 /** Its English: the item's test compares with it. */
 export const CLAIM_TO_REGROUP_REASON = String(messages.claimToRegroup.defaultMessage);
 
+/** The texts a case item's page shares with this one (case-item-edit-model.tsx). */
+export const productionItemMessages = messages;
+
 /** The processing mode an item records for a document processed with Bedrock Data Automation. */
 const BDA_MODE: ProcessingMode = 'bda';
 
@@ -423,7 +426,7 @@ const failedActionOf = (action: EditAction, submit: boolean): TypedMessageDescri
 const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
 
 /** Why an item that is neither open nor claimed can't be worked: one whole sentence per state. */
-const lockedReasonOf = (state: string, intl: IntlShape): string => {
+export const lockedReasonOf = (state: string, intl: IntlShape): string => {
   switch (state) {
     case QueueItemState.HOLDING:
       return intl.formatMessage(messages.lockedHolding);

@@ -43,7 +43,7 @@ import WorkItemsTable from './WorkItemsTable';
 import useSupervisorActions, { isAssignable, isRemovable, isSupervisorAction, isUnassignable } from './use-supervisor-actions';
 import useWorkItemActions from './use-work-item-actions';
 import { QueueItemState } from '../common/review-status';
-import { claimItem, claimNextItem, documentName, fetchMyReviewQueues, fetchQueueItems, fetchQueuesOverview } from './review-api';
+import { claimItem, claimNextItem, fetchMyReviewQueues, fetchQueueItems, fetchQueuesOverview, itemName } from './review-api';
 import QueueDefinitionModal from './QueueDefinitionModal';
 import { listAnnotatorEmails, listReviewQueues } from './reviewer-assignment';
 import { fromReviewItem, workItemView } from './work-items';
@@ -553,13 +553,13 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         await claimItem(item);
         ok += 1;
       } catch (err) {
-        failed.push(`${documentName(item.objectKey)} (${describeApiError(err, messages.claimItemAction, intl)})`);
+        failed.push(`${itemName(item)} (${describeApiError(err, messages.claimItemAction, intl)})`);
       }
     }
     if (ok > 0)
       setSuccessMessage(
         targets.length === 1
-          ? intl.formatMessage(messages.claimed, { name: documentName(targets[0].objectKey) })
+          ? intl.formatMessage(messages.claimed, { name: itemName(targets[0]) })
           : intl.formatMessage(messages.claimedCount, { count: ok }),
       );
     if (failed.length > 0) setErrorMessage(intl.formatMessage(messages.claimFailed, { count: failed.length, failures: failed.join('; ') }));
@@ -577,7 +577,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
     try {
       const result = await claimNextItem(queueId);
       if (result.item) {
-        setSuccessMessage(intl.formatMessage(messages.claimed, { name: documentName(result.item.objectKey) }));
+        setSuccessMessage(intl.formatMessage(messages.claimed, { name: itemName(result.item) }));
       } else {
         const code = result.reason ?? '';
         setErrorMessage(intl.formatMessage(isClaimNextReason(code) ? claimNextReasons[code] : messages.claimNextNone));

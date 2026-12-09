@@ -216,6 +216,8 @@ export interface EditActionsProps {
   /** Offer Reject: end the review with the document rejected, for a reason from the queue's list. */
   showReject?: boolean;
   rejectDisabledReason?: string;
+  /** Reject's hover text while it is available; omitted, the document's. */
+  rejectHint?: string;
   /** Offer Cancel: discard the unsaved edits and leave the screen. */
   showCancel?: boolean;
   cancelDisabledReason?: string;
@@ -254,6 +256,7 @@ const EditActions = ({
   skipDisabledReason,
   showReject = false,
   rejectDisabledReason,
+  rejectHint,
   showCancel = false,
   cancelDisabledReason,
   showSave = false,
@@ -390,7 +393,7 @@ const EditActions = ({
           text: intl.formatMessage(barMessages.reject),
           disabledReason: rejectReason,
           loading: busy === 'reject',
-          hint: { title: rejectReason ? undefined : intl.formatMessage(barMessages.rejectHint) },
+          hint: { title: rejectReason ? undefined : (rejectHint ?? intl.formatMessage(barMessages.rejectHint)) },
           onClick: () => onAction('reject'),
         },
         showCancel && {
