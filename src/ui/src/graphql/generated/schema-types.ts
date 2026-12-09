@@ -1424,6 +1424,7 @@ export type MutationCompleteReviewItemArgs = {
   channel?: InputMaybe<Scalars['String']['input']>;
   checklist?: InputMaybe<Array<Scalars['Boolean']['input']>>;
   cycleId: Scalars['String']['input'];
+  drafts?: InputMaybe<Scalars['AWSJSON']['input']>;
   objectKey: Scalars['String']['input'];
   reason?: InputMaybe<Scalars['String']['input']>;
   reviewNote?: InputMaybe<Scalars['String']['input']>;
@@ -1734,6 +1735,7 @@ export type MutationRejectReviewItemArgs = {
   answers?: InputMaybe<Scalars['AWSJSON']['input']>;
   channel?: InputMaybe<Scalars['String']['input']>;
   cycleId: Scalars['String']['input'];
+  drafts?: InputMaybe<Scalars['AWSJSON']['input']>;
   objectKey: Scalars['String']['input'];
   reason: Scalars['String']['input'];
   reviewNote?: InputMaybe<Scalars['String']['input']>;
@@ -1843,6 +1845,7 @@ export type MutationSaveReviewAnswersArgs = {
   answers: Scalars['AWSJSON']['input'];
   baseRevision?: InputMaybe<Scalars['Int']['input']>;
   cycleId: Scalars['String']['input'];
+  drafts?: InputMaybe<Scalars['AWSJSON']['input']>;
   objectKey: Scalars['String']['input'];
 };
 
@@ -3063,6 +3066,7 @@ export type ReprocessStepOption = {
 
 export type ReviewAnswersDraft = {
   answers: Scalars['AWSJSON']['output'];
+  drafts: Scalars['AWSJSON']['output'];
   leaseExpiresAt?: Maybe<Scalars['String']['output']>;
   revision: Scalars['Int']['output'];
   updatedAt: Scalars['String']['output'];
@@ -3191,6 +3195,7 @@ export type ReviewItemDetail = {
   claimCap: Scalars['Int']['output'];
   content?: Maybe<Scalars['AWSJSON']['output']>;
   documentPages?: Maybe<Scalars['String']['output']>;
+  drafts?: Maybe<Scalars['AWSJSON']['output']>;
   earlierResults?: Maybe<Scalars['AWSJSON']['output']>;
   extractedData?: Maybe<Scalars['String']['output']>;
   history: Array<ReviewHistoryEntry>;

@@ -2500,6 +2500,8 @@ type ReviewItemDetail @aws_cognito_user_pools {
   # The content parts a case item shows, in order: a list of {type, data}, fixed
   # when the item was created. Null when it has none.
   content: AWSJSON
+  # The edited text of its editable draft parts saved with the answers, by name.
+  drafts: AWSJSON
 }
 
 type ReviewAnswersDraft @aws_cognito_user_pools {
@@ -2508,6 +2510,8 @@ type ReviewAnswersDraft @aws_cognito_user_pools {
   leaseExpiresAt: String
   # The answers as saved: checked, with questions their Show when hides cleared.
   answers: AWSJSON!
+  # The drafts as saved, by draft name.
+  drafts: AWSJSON!
 }
 
 # One step of a planned run, in pipeline order. state is run, skipped or not_enabled.
@@ -3149,8 +3153,10 @@ type Mutation {
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
   # The item's holder saves questionnaire answers as a draft (a signed-in person
-  # only). Checked as saved; required answers are enforced on Submit.
-  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int): ReviewAnswersDraft
+  # only). Checked as saved; required answers are enforced on Submit. drafts, the
+  # edited text of the item's editable draft parts by name, are saved with them;
+  # left out, the saved ones are kept.
+  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int, drafts: AWSJSON): ReviewAnswersDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -3158,14 +3164,15 @@ type Mutation {
   # queue's accepted or rerouted list, required when that list has entries.
   # With a questionnaire, answers (or the saved draft when omitted) are checked and
   # saved as the item's result; a refusal is ANSWERS_INVALID naming the questions.
+  # drafts (or the saved ones when omitted) are recorded with them.
   # channel is what the client declares, web_ui or api (the default).
-  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String, answers: AWSJSON, channel: String): ReviewItem
+  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String, answers: AWSJSON, channel: String, drafts: AWSJSON): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
   # With a questionnaire, the answers given are recorded as the result
   # (outcome rejected); required answers are not enforced.
-  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String, answers: AWSJSON, channel: String): ReviewItem
+  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String, answers: AWSJSON, channel: String, drafts: AWSJSON): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )

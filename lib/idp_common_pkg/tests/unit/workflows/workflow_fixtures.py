@@ -374,20 +374,32 @@ class ReviewDesk:
         return self.items.store.get_content(item.doc_key, item.cycle_id)
 
     def answer(
-        self, case_id: str, step_id: str, answers: Any, *, reject: bool = False
+        self,
+        case_id: str,
+        step_id: str,
+        answers: Any,
+        *,
+        reject: bool = False,
+        drafts: Any = None,
     ) -> str:
-        """The Reviewer claims the step's item and submits (or rejects) it, and the
-        result's Object Created event reaches the signal; returns its outcome."""
+        """The Reviewer claims the step's item and submits (or rejects) it, with
+        ``drafts`` when given, and the result's Object Created event reaches the
+        signal; returns its outcome."""
         item = self.item(case_id, step_id)
         self.service.claim(self.PERSON, item.doc_key, item.cycle_id)
         if reject:
             reason = DEFAULT_REJECT_REASONS[0]
             self.service.reject(
-                self.PERSON, item.doc_key, item.cycle_id, reason, answers=answers
+                self.PERSON,
+                item.doc_key,
+                item.cycle_id,
+                reason,
+                answers=answers,
+                drafts=drafts,
             )
         else:
             self.service.complete(
-                self.PERSON, item.doc_key, item.cycle_id, answers=answers
+                self.PERSON, item.doc_key, item.cycle_id, answers=answers, drafts=drafts
             )
         return self.deliver(item)
 

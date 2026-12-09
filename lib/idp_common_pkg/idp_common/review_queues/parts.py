@@ -5,8 +5,10 @@
 
 A part is ``{"type": <part type>, "data": <its value>}``, and an item shows its parts
 in their order. They are fixed when the item is created and kept with its cycle, at
-most ``MAX_CONTENT_BYTES``. A person may edit the text of a ``draft`` part whose
-``editable`` is true.
+most ``MAX_CONTENT_BYTES``. The types, and the fields of ``data`` Review Studio
+shows, are in the README ("Content parts"). A person may edit the text of a ``draft``
+part whose ``editable`` is true; the edits are saved with the answers and recorded in
+the result as ``drafts``, by the part's ``name``.
 
 Content is caller data: nothing here logs it.
 """
@@ -41,6 +43,8 @@ PART_ALIASES: dict[str, str] = {
 #: The largest content an item keeps, as compact UTF-8 JSON. Its result holds the
 #: content too, and stays within its row (``results.MAX_RESULT_BYTES``).
 MAX_CONTENT_BYTES = 200 * 1024
+#: The largest edited drafts an item takes, together, as compact UTF-8 JSON.
+MAX_DRAFTS_BYTES = 64 * 1024
 
 
 def _json(value: Any) -> str:
@@ -126,3 +130,24 @@ def editable_drafts(parts: Iterable[Mapping[str, Any]]) -> set[str]:
             if data.get("editable") and isinstance(data.get("name"), str):
                 out.add(data["name"])
     return out
+
+
+def check_drafts(parts: Iterable[Mapping[str, Any]], drafts: Any) -> dict[str, str]:
+    """``drafts`` as an item showing ``parts`` takes them: the edited text of its
+    editable drafts, by name. Refused unless each names one and is text
+    (``BAD_ARGUMENT``), and over ``MAX_DRAFTS_BYTES`` (``DRAFTS_TOO_LARGE``)."""
+    if not isinstance(drafts, Mapping) or not all(
+        isinstance(v, str) for v in drafts.values()
+    ):
+        raise ReviewValidationError("BAD_ARGUMENT", "drafts map draft names to text")
+    unknown = sorted(set(drafts) - editable_drafts(parts))
+    if unknown:
+        raise ReviewValidationError(
+            "BAD_ARGUMENT", "no editable draft is named " + ", ".join(unknown)
+        )
+    if len(_json(dict(drafts)).encode()) > MAX_DRAFTS_BYTES:
+        raise ReviewValidationError(
+            "DRAFTS_TOO_LARGE",
+            f"the drafts are larger than {MAX_DRAFTS_BYTES // 1024} KB; shorten them",
+        )
+    return dict(drafts)

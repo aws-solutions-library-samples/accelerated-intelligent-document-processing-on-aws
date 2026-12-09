@@ -11,9 +11,11 @@ import pytest
 from idp_common.review_queues.exceptions import ReviewValidationError
 from idp_common.review_queues.parts import (
     MAX_CONTENT_BYTES,
+    MAX_DRAFTS_BYTES,
     PART_ALIASES,
     PART_TYPES,
     PartAlias,
+    check_drafts,
     content_json,
     content_parts,
     editable_drafts,
@@ -117,5 +119,17 @@ def test_the_kept_content_is_compact_json():
     assert content_json(PARTS[:1]) == '[{"type":"reason","data":{"text":"Why"}}]'
 
 
-def test_a_draft_part_is_editable_when_it_says_so():
+def test_only_an_editable_draft_takes_an_edit():
     assert editable_drafts(PARTS) == {"letter"}
+    assert check_drafts(PARTS, {"letter": "Dear Dr Lee"}) == {"letter": "Dear Dr Lee"}
+    assert check_drafts([], {}) == {}
+    for drafts in ({"summary": "x"}, {"nope": "x"}, {"letter": 3}, ["letter"]):
+        assert _code(check_drafts, PARTS, drafts) == "BAD_ARGUMENT"
+
+
+def test_drafts_over_64_kb_are_refused():
+    edit = {"letter": "x" * (MAX_DRAFTS_BYTES - 20)}
+    assert check_drafts(PARTS, edit) == edit
+    assert _code(check_drafts, PARTS, {"letter": "x" * MAX_DRAFTS_BYTES}) == (
+        "DRAFTS_TOO_LARGE"
+    )

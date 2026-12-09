@@ -273,7 +273,9 @@ def _save_draft(c, args):
 def _save_answers(c, args):
     a = SaveAnswersArgs.model_validate(args)
     return _dump(
-        _SERVICE.save_answers(c, a.object_key, a.cycle_id, a.answers, a.base_revision)
+        _SERVICE.save_answers(
+            c, a.object_key, a.cycle_id, a.answers, a.base_revision, a.drafts
+        )
     )
 
 
@@ -289,6 +291,7 @@ def _complete(c, args):
             reason=a.reason,
             review_note=a.review_note,
             answers=a.answers,
+            drafts=a.drafts,
             channel=a.channel,
         )
     )
@@ -327,6 +330,7 @@ def _reject(c, args):
             a.reason,
             a.review_note,
             answers=a.answers,
+            drafts=a.drafts,
             channel=a.channel,
         )
     )

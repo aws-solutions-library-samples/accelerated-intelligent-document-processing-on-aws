@@ -711,6 +711,16 @@ def test_a_submitted_item_resumes_the_step(world):
     assert len(world.callbacks.sent) == 1
 
 
+def test_the_person_s_edit_of_a_draft_resumes_the_step(world):
+    case_id, _ = _waiting(world)
+    edit = {"letter": "Dear clinic, please send the vet notes."}
+    assert world.desk.answer(case_id, "ask", {"approve": True}, drafts=edit) == (
+        "answered"
+    )
+    assert world.callbacks.sent[0]["output"]["output"]["drafts"] == edit
+    assert world.runner.cases.events(case_id)[-1]["output"]["drafts"] == edit
+
+
 def test_a_rejected_item_resumes_the_step_with_its_outcome(world):
     case_id, _ = _waiting(world)
     assert world.desk.answer(case_id, "ask", {"approve": False}, reject=True) == (
