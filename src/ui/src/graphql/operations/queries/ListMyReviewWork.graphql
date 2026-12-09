@@ -6,8 +6,10 @@ query ListMyReviewWork($limit: Int, $nextToken: String) {
       case {
         caseId
         workflowId
+        workflowName
         workflowRevision
         stepId
+        stepTitle
         seq
         correlationId
         title

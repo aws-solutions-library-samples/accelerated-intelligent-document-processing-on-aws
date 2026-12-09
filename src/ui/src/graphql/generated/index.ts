@@ -1606,8 +1606,10 @@ export const getReviewItem = /* GraphQL */ `
         case {
           caseId
           workflowId
+          workflowName
           workflowRevision
           stepId
+          stepTitle
           seq
           correlationId
           title
@@ -2528,8 +2530,10 @@ export const listMyReviewWork = /* GraphQL */ `
         case {
           caseId
           workflowId
+          workflowName
           workflowRevision
           stepId
+          stepTitle
           seq
           correlationId
           title
@@ -2626,8 +2630,10 @@ export const listReviewQueueItems = /* GraphQL */ `
         case {
           caseId
           workflowId
+          workflowName
           workflowRevision
           stepId
+          stepTitle
           seq
           correlationId
           title

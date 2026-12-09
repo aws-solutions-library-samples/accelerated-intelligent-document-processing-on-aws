@@ -6,8 +6,10 @@ query GetReviewItem($objectKey: String!) {
       case {
         caseId
         workflowId
+        workflowName
         workflowRevision
         stepId
+        stepTitle
         seq
         correlationId
         title

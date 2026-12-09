@@ -3086,10 +3086,12 @@ export type ReviewCase = {
   reason?: Maybe<Scalars['String']['output']>;
   seq: Scalars['Int']['output'];
   stepId: Scalars['String']['output'];
+  stepTitle?: Maybe<Scalars['String']['output']>;
   test: Scalars['Boolean']['output'];
   timeoutAt?: Maybe<Scalars['AWSDateTime']['output']>;
   title: Scalars['String']['output'];
   workflowId: Scalars['String']['output'];
+  workflowName?: Maybe<Scalars['String']['output']>;
   workflowRevision: Scalars['Int']['output'];
 };
 
