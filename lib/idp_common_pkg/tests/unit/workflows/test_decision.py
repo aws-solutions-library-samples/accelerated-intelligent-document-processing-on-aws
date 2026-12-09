@@ -57,12 +57,84 @@ def test_the_event_records_each_decision_with_its_inputs():
 def test_a_missing_input_ends_in_info_not_found_naming_it():
     outcome, _ = _run("missing-billed-amount", required=["Payable amount"])
     assert outcome.status == "info_not_found"
-    assert {gap["item"] for gap in outcome.missing} == {"Billed amount"}
-    assert {gap["required_by"] for gap in outcome.missing} <= {
+    # Named once, though two decisions on the chain read it.
+    assert [gap["item"] for gap in outcome.missing] == ["Billed amount"]
+    assert outcome.missing[0]["required_by"] in {
         "Deductible applied",
         "After deductible",
     }
     assert "Billed amount" in outcome.reason
+    assert outcome.event["missing"] == outcome.missing
+
+
+OPTIONAL = "optional-inputs.dmn"
+
+
+def test_inputs_null_by_design_still_give_an_outcome():
+    outcome, _ = _run(
+        "optional-inputs-complete", required=["Outcome"], model_file=OPTIONAL
+    )
+    assert outcome.status == "ok"
+    assert outcome.outputs["Outcome"] == "pay"
+    assert outcome.event["inputs_used"]["Received date"] is None
+    assert outcome.event["inputs_used"]["Allowance remaining"] is None
+
+
+def test_only_the_absent_input_is_named_beside_inputs_null_by_design():
+    """KIE skips the decisions that need the service date. Two of them also read an
+    input that is null by design (the received date, the allowance), which is not why
+    they were skipped."""
+    outcome, engine = _run(
+        "optional-inputs-no-service-date", required=["Outcome"], model_file=OPTIONAL
+    )
+    assert outcome.status == "info_not_found"
+    assert outcome.missing == [
+        {"item": "Service date", "required_by": "Days to receipt"}
+    ]
+    assert outcome.reason == (
+        "a value a required decision needs is missing: Service date"
+    )
+    # The trace says what was absent: the engine is asked once.
+    assert len(engine.requests) == 1
+
+
+def test_two_absent_inputs_the_outcome_needs_are_both_named():
+    """Late is skipped for the filing window, not for the days to receipt it also reads,
+    which were evaluated and are null by design (no received date)."""
+    outcome, _ = _run(
+        "optional-inputs-no-filing-window-or-status",
+        required=["Outcome"],
+        model_file=OPTIONAL,
+    )
+    assert outcome.status == "info_not_found"
+    assert outcome.missing == [
+        {"item": "Status", "required_by": "Outcome"},
+        {"item": "Filing window", "required_by": "Late"},
+    ]
+
+
+def test_an_input_sent_as_null_is_named_by_the_decision_that_failed_on_it():
+    """The deductible fails on a null billed amount and the decisions after it are
+    skipped; one of them reads the amount too, but was not skipped for it."""
+    outcome, _ = _run("null-billed-amount", required=["Payable amount"])
+    assert outcome.status == "info_not_found"
+    assert outcome.missing == [
+        {"item": "Billed amount", "required_by": "Deductible applied"}
+    ]
+
+
+def test_under_an_evaluated_decision_each_null_input_is_named():
+    """KIE evaluates a decision whose inputs are present, even null. The covered amount
+    came out null and the trace does not say which null input it came from, so the
+    allowance, null by design, is named beside the amount."""
+    outcome, _ = _run(
+        "optional-inputs-null-amount", required=["Outcome"], model_file=OPTIONAL
+    )
+    assert outcome.status == "info_not_found"
+    assert [gap["item"] for gap in outcome.missing] == [
+        "Amount",
+        "Allowance remaining",
+    ]
 
 
 def test_a_feel_error_refers_and_is_never_a_pass():

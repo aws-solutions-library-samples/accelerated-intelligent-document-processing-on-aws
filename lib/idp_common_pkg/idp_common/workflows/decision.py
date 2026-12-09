@@ -7,7 +7,7 @@ A decision step names the decisions it ``required``. Each must succeed with a no
 result. When one does not, the case never passes on it (D-10):
 
 * the null traces back to an input value that was missing → ``info_not_found``, naming each
-  missing item and the decision that needed it;
+  missing item once and a decision that needed it;
 * anything else (a FEEL error, an engine refusal, a decision that was not evaluated) →
   ``refer``, with the reason.
 
@@ -18,7 +18,7 @@ a document cannot change what the case was decided on (D-14).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
@@ -32,7 +32,8 @@ class DecisionStepOutcome:
     status: Status
     #: Decision name to result, for every decision the engine evaluated.
     outputs: dict[str, Any] = field(default_factory=dict)
-    #: For ``info_not_found``: ``{"item": <input>, "required_by": <decision>}`` per gap.
+    #: For ``info_not_found``: ``{"item": <input>, "required_by": <decision>}`` per
+    #: missing input.
     missing: list[dict[str, str]] = field(default_factory=list)
     reason: str = ""
     #: The ``decision_evaluated`` case event.
@@ -48,9 +49,19 @@ def _decision_events(evaluation: ModelEvaluation) -> dict[str, dict]:
 
 
 def _missing_inputs(
-    name: str, events: dict[str, dict], seen: Optional[set[str]] = None
+    name: str,
+    events: dict[str, dict],
+    given: Collection[str],
+    seen: Optional[set[str]] = None,
 ) -> list[dict[str, str]]:
-    """The input data, under decision ``name``, whose null made it null."""
+    """The input data, under decision ``name``, whose absence or null made it null.
+
+    KIE skips a decision when an input it requires is absent from the context (not in
+    ``given``) or a decision it requires was skipped or failed; a null input does not
+    stop it. Under a skipped decision only those are causes, so an input beside them
+    that is null by design is not one. Under an evaluated decision any null input may
+    be the cause: the trace does not say which.
+    """
     seen = seen if seen is not None else set()
     if name in seen:
         return []
@@ -58,13 +69,15 @@ def _missing_inputs(
     event = events.get(name)
     if event is None:
         return []
+    skipped = event.get("status") == "SKIPPED"
     found: list[dict[str, str]] = []
     for key, value in (event.get("inputs") or {}).items():
         if value is not None:
             continue
         if key in events:
-            found.extend(_missing_inputs(key, events, seen))
-        else:
+            if not (skipped and events[key].get("status") == "SUCCEEDED"):
+                found.extend(_missing_inputs(key, events, given, seen))
+        elif not skipped or key not in given:
             found.append({"item": key, "required_by": name})
     return found
 
@@ -105,9 +118,11 @@ def interpret(
             continue
         if output.status == "SUCCEEDED" and output.result is not None:
             continue
-        gaps = _missing_inputs(name, events)
+        gaps = _missing_inputs(name, events, inputs.keys())
         if gaps:
-            missing.extend(gap for gap in gaps if gap not in missing)
+            for gap in gaps:
+                if gap["item"] not in {m["item"] for m in missing}:
+                    missing.append(gap)
         else:
             detail = (
                 "; ".join(m.get("text", "") for m in output.messages)
