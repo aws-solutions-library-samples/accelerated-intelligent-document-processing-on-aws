@@ -124,7 +124,7 @@ non-null result, otherwise:
 
 * **Information not found.** When the null traces back, through the engine's trace, to an
   input that was missing or null, the step ends in `info_not_found`. The outcome names
-  each missing input and the decision that needed it.
+  each missing input once, with a decision that needed it.
 * **Refer.** Anything else refers, with the reason: a FEEL error, a decision that was not
   evaluated, an engine refusal, or a model that does not compile.
 
@@ -138,6 +138,13 @@ whole structure, so that a missing field is a missing input.
 When an input is absent, KIE does not evaluate the decisions that depend on it and marks
 them `SKIPPED`. It does not compute them as null. The trace still records each one with
 the inputs it would have read, and that record is what `interpret` walks.
+
+KIE skips a decision only for an absent input, or for a decision it needs that was
+skipped or failed, not for a null input. So under a skipped decision, `interpret` names
+only the absent inputs: an input that is null by design, such as an optional date sent
+as `null`, is not reported beside a missing one. When KIE evaluated a decision and it
+gave null or failed, the trace does not say which null input caused it, so `interpret`
+names the null inputs that decision read.
 
 The `decision_evaluated` event records each decision with the inputs it read, its result
 and the table rows it matched. A later reprocess of a document therefore cannot change
