@@ -1315,7 +1315,9 @@ Resources:
             key:
               - wildcard: "*/runs/*/manifest.json"
               - wildcard: "*/review/status.json"
-              - wildcard: "cases/*/review/result-*.json"
+              # A prefix, not a wildcard: EventBridge refuses the pattern as too complex
+              # with a third wildcard. The function matches a result's key exactly.
+              - prefix: "cases/"
       Targets:
         - Id: DocumentSignal
           Arn: !GetAtt DocumentSignalFunction.Arn

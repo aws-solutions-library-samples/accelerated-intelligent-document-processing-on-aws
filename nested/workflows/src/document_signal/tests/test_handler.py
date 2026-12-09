@@ -179,7 +179,7 @@ def test_the_rule_matches_only_manifests_review_status_and_review_results(templa
     assert pattern["detail"]["object"]["key"] == [
         {"wildcard": "*/runs/*/manifest.json"},
         {"wildcard": "*/review/status.json"},
-        {"wildcard": "cases/*/review/result-*.json"},
+        {"prefix": "cases/"},
     ]
     assert rule["Targets"] == [
         {"Id": "DocumentSignal", "Arn": {"GetAtt": "DocumentSignalFunction.Arn"}}
