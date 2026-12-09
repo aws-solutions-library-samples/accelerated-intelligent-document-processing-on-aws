@@ -22,6 +22,7 @@ query ListReviewQueueItems($queueProfile: String, $queueName: String, $claimable
           label
         }
       }
+      caseTitle
       cycleId
       profile
       queue

@@ -372,11 +372,19 @@ const baseColumns = (
           {item.name}
         </Link>
       ) : (
-        <Link href={item.href} ariaLabel={intl.formatMessage(messages.openDocument, { objectKey: item.objectKey })}>
-          <TruncatedText maxChars={DOCUMENT_NAME_CHARS} ellipsis="middle" title={item.objectKey}>
-            {displayName(item)}
-          </TruncatedText>
-        </Link>
+        <>
+          <Link href={item.href} ariaLabel={intl.formatMessage(messages.openDocument, { objectKey: item.objectKey })}>
+            <TruncatedText maxChars={DOCUMENT_NAME_CHARS} ellipsis="middle" title={item.objectKey}>
+              {displayName(item)}
+            </TruncatedText>
+          </Link>
+          {/* A document a workflow case read: the case it belongs to. */}
+          {item.caseTitle && (
+            <Box variant="small" display="block" color="text-body-secondary">
+              {item.caseTitle}
+            </Box>
+          )}
+        </>
       ),
     sortingComparator: (a, b) => displayName(a).localeCompare(displayName(b)),
     isRowHeader: true,
@@ -555,8 +563,12 @@ const WorkItemsTable = ({
     [view],
   );
   const [kept, setKept] = useLocalStorage<Partial<WorkItemsPreferences> | null>(preferencesKey, null);
-  // A document's distinguishing file name; a case item keeps its case's title.
-  const displayNames = useMemo(() => distinguishingNames(items.filter((i) => !isCaseItem(i.reviewItem)).map((i) => i.objectKey)), [items]);
+  // A document's distinguishing file name; a case item keeps its case's title, and a document a
+  // case read keeps its file name, which the case's title under it tells apart.
+  const displayNames = useMemo(
+    () => distinguishingNames(items.filter((i) => !isCaseItem(i.reviewItem) && !i.caseTitle).map((i) => i.objectKey)),
+    [items],
+  );
   // The name column is named for what the table lists: documents, cases, or both.
   const nameLabel = NAME_COLUMN_LABELS[workItemKinds(items)];
   const visible = useMemo(
@@ -610,10 +622,19 @@ const WorkItemsTable = ({
         const t = text.toLowerCase();
         const { queue, assignee, reason } = view(item);
         const rule = [item.routedBy?.ruleLabel ?? '', item.routedBy?.ruleId ?? ''];
-        // A queue is found by the name shown and by its id; a reason by the routing reason, the first alert or the routing rule.
-        return [item.objectKey, item.name, item.queue, queue, assignee ?? '', item.routingReason ?? '', reason ?? '', ...rule].some((v) =>
-          v.toLowerCase().includes(t),
-        );
+        // A document is found by its key and its case's title; a queue by the name shown and by its id; a reason by the
+        // routing reason, the first alert or the routing rule.
+        return [
+          item.objectKey,
+          item.name,
+          item.caseTitle ?? '',
+          item.queue,
+          queue,
+          assignee ?? '',
+          item.routingReason ?? '',
+          reason ?? '',
+          ...rule,
+        ].some((v) => v.toLowerCase().includes(t));
       },
     },
     pagination: { pageSize: preferences.pageSize },

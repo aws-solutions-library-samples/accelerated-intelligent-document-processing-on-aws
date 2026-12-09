@@ -979,6 +979,9 @@ is processed again. **Move** and a
 reroute keep the item's questions and answers. When the step's time runs out, the
 workflow withdraws the item and it leaves the queue.
 
+A document the workflow reads that is held for review is listed by its file name,
+with the case's title under it.
+
 The answers reach the workflow as
 `s3://<OutputBucket>/cases/<caseId>/<stepId>/review/result-<cycleId>.json`, whose
 S3 event resumes the step. The object holds the answers and edited drafts, the

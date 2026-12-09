@@ -161,6 +161,37 @@ describe('WorkItemsTable case items', () => {
     expect(createWrapper(container).findTable()!.findBodyCell(1, 2)!.getElement().textContent).toBe('No rule covers it');
     expect(link(2).textContent).toBe('a.pdf');
   });
+
+  it("shows a document a workflow case read by its file name with the case's title under it, and finds it by that title", () => {
+    const read = (caseId: string, caseTitle: string) =>
+      fromReviewItem('review')({
+        objectKey: `workflows/${caseId}/read/packet.pdf`,
+        queue: 'default',
+        state: 'OPEN',
+        reasons: [],
+        reasonCount: 0,
+        isMine: false,
+        subject: 'document',
+        caseTitle,
+      } as unknown as ReviewItem);
+    const items = [read('c-1', 'Order number 1042 · Region west'), read('c-2', 'Order number 1043 · Region west'), row('in/packet.pdf')];
+    const { container } = render(<WorkItemsTable items={items} title="Items" columns={['document']} preferencesKey={KEY} />);
+    const table = createWrapper(container).findTable()!;
+    const cell = (i: number) => table.findBodyCell(i, 1)!;
+    // The case's title tells the two packets apart, so neither is named by its path.
+    expect([1, 2, 3].map((i) => cell(i).findLink()!.getElement().textContent)).toEqual(['packet.pdf', 'packet.pdf', 'packet.pdf']);
+    expect([1, 2, 3].map((i) => cell(i).getElement().textContent)).toEqual([
+      'packet.pdfOrder number 1042 · Region west',
+      'packet.pdfOrder number 1043 · Region west',
+      'packet.pdf',
+    ]);
+    // The list holds documents only: a document a case read is still a document.
+    expect(table.findColumnHeaders()[0].getElement().textContent).toBe('Document');
+
+    act(() => table.findTextFilter()!.findInput().setInputValue('1043'));
+    expect(table.findRows()).toHaveLength(1);
+    expect(cell(1).getElement().textContent).toBe('packet.pdfOrder number 1043 · Region west');
+  });
 });
 
 describe('WorkItemsTable queue names', () => {

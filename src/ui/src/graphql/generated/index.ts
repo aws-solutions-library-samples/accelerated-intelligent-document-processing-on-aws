@@ -1622,6 +1622,7 @@ export const getReviewItem = /* GraphQL */ `
             label
           }
         }
+        caseTitle
         cycleId
         profile
         queue
@@ -2546,6 +2547,7 @@ export const listMyReviewWork = /* GraphQL */ `
             label
           }
         }
+        caseTitle
         cycleId
         profile
         queue
@@ -2646,6 +2648,7 @@ export const listReviewQueueItems = /* GraphQL */ `
             label
           }
         }
+        caseTitle
         cycleId
         profile
         queue

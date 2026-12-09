@@ -3154,6 +3154,7 @@ export type ReviewHistoryEntry = {
 
 export type ReviewItem = {
   case?: Maybe<ReviewCase>;
+  caseTitle?: Maybe<Scalars['String']['output']>;
   claimedAt?: Maybe<Scalars['AWSDateTime']['output']>;
   cycleId: Scalars['String']['output'];
   draftUpdatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
