@@ -209,7 +209,7 @@ longer, with a `Conflict` naming the length; the remedy is a shorter workflow id
 
 ### Bindings
 
-The definition language has three variables. The compiler rewrites exactly these three
+The definition language has four variables. The compiler rewrites exactly these four
 and leaves every other part of an expression as written:
 
 | In a definition | In the state machine | Meaning |
@@ -217,10 +217,12 @@ and leaves every other part of an expression as written:
 | `$context` | `$context`, a Step Functions variable (inside a fork branch, the branch's own variable, `$ctx_<n>`) | The case context |
 | `$input` | `$context.inputs` | The workflow input |
 | `$output` (in an `export.as` only) | `$states.result.output` | The step's result |
+| `$item` (in the `inputs` of a decision with `forEach` only) | `$states.input.value` | One item of the step's list (see [Decisions over a list](#decisions-over-a-list)) |
 
 `$states` is not part of the definition language. `validate_definition` refuses a
-definition that reads it, and one that reads `$output` anywhere but the export of a step
-that has a result (a switch, a fork and a verdict do not). Inside a fork branch the
+definition that reads it, one that reads `$output` anywhere but the export of a step
+that has a result (a switch, a fork and a verdict do not), and one that reads `$item`
+anywhere but the `inputs` of a decision with `forEach`. Inside a fork branch the
 context is a variable of the branch's own, because Step Functions refuses an inner scope
 that assigns a variable the outer scope holds.
 
@@ -253,7 +255,8 @@ never remove one, and the keys the runtime owns (`caseId`, `workflow`, `ruleSet`
 `verdict`) are put back after it. These keys are written by the runtime rather than by
 an export, in both the execution and the case store:
 
-* `decisions.<stepId>` after a decision step, whatever its outcome;
+* `decisions.<stepId>` after a decision step, whatever its outcome (for a decision with
+  `forEach`, the list of the items' results);
 * `accumulators.<name>` after an accumulate step, with the totals after the write;
 * `ruleSet` after a policy lookup, binding the case to the policy's rule set. The case
   summary (`getCase`) shows the same `{id, revision}`.
@@ -300,6 +303,7 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | Step | State machine | What the step function does |
 |---|---|---|
 | `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
+| `decision` with `forEach` | Inline `Map` of item tasks, then a `Task` and a routing `Choice` | Evaluates the decision once per item, as above, then combines the items' outcomes. See [Decisions over a list](#decisions-over-a-list) |
 | `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |
 | `accumulate` | `Task` and a routing `Choice` | Applies the deltas, and records `accumulator_applied` |
@@ -333,6 +337,59 @@ raises an error that the `Parallel` state's `Catch` sends to the built-in verdic
 
 **The built-in verdicts.** `Refer` and `InfoNotFound` are verdict tasks with the verdict
 `refer` or `info_not_found`, the reason, and the missing items when there are any.
+
+### Decisions over a list
+
+A decision step with `forEach` evaluates its decisions once per item of a list. `forEach`
+is a JSONata expression that gives the list, and the step's `inputs` reads the current
+item as `$item`:
+
+```json
+{"id": "lines", "type": "decision", "model": "ruleset:claim-assessment",
+ "required": ["Payable amount"],
+ "forEach": "{% $context.facts.bill.line_items %}",
+ "inputs": "{% {'Billed amount': $item.amount, 'Deductible remaining': $context.totals.deductible.remaining} %}"}
+```
+
+The step's output is a list with one entry per item, in the list's order. An entry holds
+that item's decision results, as a decision step without `forEach` returns them. The list
+is `$output` in the step's export, and the runtime writes it to `decisions.<stepId>`.
+`forEach` follows JSONata: a list with one item can come back as the item itself, and a
+list with no items as no value. The step reads one value as a list of one, and a missing
+list as a list with no items.
+
+**How the items decide the step.** The required-output rules of
+[Decision steps never pass on a missing value](#decision-steps-never-pass-on-a-missing-value)
+apply to the items one by one. The step evaluates the whole list before it decides,
+then:
+
+* if any item refers, the step refers. Its reason names the items that referred, for
+  example `item 2 of 3: required decision 'Payable amount' failed: …`;
+* if no item refers and an item is missing a value, the step ends in `info_not_found`,
+  naming the missing values and the decisions that needed them, and its reason names
+  the items that lacked them;
+* otherwise the step passes. A list with no items passes, with an empty list as output.
+
+So one item with a FEEL error refers the case, and one item missing a value ends it in
+`info_not_found`, even when the other items decided. A refer also carries the values
+other items were missing, as a decision step without `forEach` does.
+
+**In the state machine.** The step compiles to an inline `Map` state named after the
+step, with a `MaxConcurrency` of 10, then a task `<stepId>.join` and the route
+`<stepId>.route`. The `Map`'s `Items` is `$append([], …)` around the `forEach`
+expression, which makes the list an array. Its item task `<stepId>.item` invokes the
+step function with the kind `decision_item`, the item's position and the inputs
+evaluated for that item. The join invokes it with the items' results, and its `Assign`
+and route are those of a decision step. The item tasks record no exports; the join
+records the exports of the steps before it. When an item's invoke fails after its
+retries, the `Map` fails, and its `Catch` records the error and refers, as for any task.
+
+**In the case store.** The function records a `decision_evaluated` event per item, with
+the item's inputs, trace and outcome, and `item`, its position from 0. After the items,
+the join records the step's own `decision_evaluated`, whose `outputs` is the list and
+whose `outcome`, `reason` and `missing` are the step's. Replay reads the step's event
+and skips the items' events, so `decisions.<stepId>` replays as the list. Calibration
+reads rule hits from the items' events, as from any decision.
 
 ### Parameters
 
@@ -709,9 +766,8 @@ completed document; a document that is not reviewed and has no manifest is not s
 ### Steps that do not run yet
 
 `collect_set` steps, an `action` whose target is an `https` binding, a `lookup` of
-`cases`, a decision with `forEach`, and a `human_task` or an `agent` step inside a fork
-branch validate, so a definition can be written ahead of them, but this release does not
-run them. The
+`cases`, and a `human_task` or an `agent` step inside a fork branch validate, so a
+definition can be written ahead of them, but this release does not run them. The
 compiler turns each into a `Pass` state that refers with the reason, and approval refuses
 a revision that uses one. There is no override: no API flag approves such a revision. A
 human task inside a fork waits because two branches would both write `answers`, and the

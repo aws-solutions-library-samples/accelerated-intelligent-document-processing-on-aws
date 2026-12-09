@@ -7,14 +7,16 @@ One revision becomes one Step Functions STANDARD state machine with
 ``QueryLanguage: JSONata``. ``compile`` is a pure function: it reads the definition and
 returns the ASL as a dict, and it calls nothing.
 
-**Bindings.** The definition language has three variables, and the compiler rewrites
-exactly those three, nothing else:
+**Bindings.** The definition language has four variables, and the compiler rewrites
+exactly those four, nothing else:
 
 * ``$context`` is the case context, held in a Step Functions variable named ``context``
   (inside a fork branch, a variable of the branch's own, because Step Functions refuses an
   inner scope that assigns an outer scope's variable);
 * ``$input`` is the workflow input, ``$context.inputs``;
-* ``$output``, in an export only, is the step's result, ``$states.result.output``.
+* ``$output``, in an export only, is the step's result, ``$states.result.output``;
+* ``$item``, in the ``inputs`` of a decision with ``forEach`` only, is one item of its
+  list, ``$states.input.value`` in the item task of the step's ``Map``.
 
 ``$states`` is not part of the definition language, and ``models.validate_definition``
 refuses a definition that reads it.
@@ -93,8 +95,10 @@ BRANCH_INFO_NOT_FOUND = "Workflow.InfoNotFound"
 #: it was still not processed at the step's deadline.
 DOCUMENT_FAILED = "DocumentFailed"
 DOCUMENT_TIMED_OUT = "DocumentTimedOut"
+#: Items of a decision with ``forEach`` evaluated at once (SPEC section 5.1).
+MAX_CONCURRENCY = 10
 
-_TOKEN = re.compile(r"\$(context|input|output)(?![A-Za-z0-9_])")
+_TOKEN = re.compile(r"\$(context|input|output|item)(?![A-Za-z0-9_])")
 
 
 class CompileError(ValueError):
@@ -119,10 +123,13 @@ def rewrite(
     expression: str,
     context_var: str = "context",
     output: str = "$states.result.output",
+    item: str = "$item",
 ) -> str:
     """The JSONata of a definition expression with its bindings rewritten, undelimited.
     ``output`` is what ``$output`` reads: the step's result in an export, the answered
-    task's result (the state's input) in a task type's ``override.when``."""
+    task's result (the state's input) in a task type's ``override.when``. ``item`` is
+    what ``$item`` reads in the item task of a decision with ``forEach``; validation
+    refuses ``$item`` anywhere else, where it is left as written."""
     body = expression_body(expression)
     code = _blank_literals(body)
     out, last = [], 0
@@ -133,6 +140,8 @@ def rewrite(
             out.append(f"${context_var}")
         elif name == "input":
             out.append(f"${context_var}.inputs")
+        elif name == "item":
+            out.append(item)
         else:
             out.append(output)
         last = match.end()
@@ -393,9 +402,13 @@ class _Compiler:
         )
         return [f"({rewrite(step.export.as_, scope.var)})", "{" + restore + "}"]
 
-    def _lambda_step(self, scope: _Scope, step: Any, next_: str) -> None:
+    def _lambda_step(
+        self, scope: _Scope, step: Any, next_: str, name: str = ""
+    ) -> None:
+        """The step's task (named ``name``, the step id unless given) and its route."""
         from .models import AGENT_OUTPUTS_KEY, ActionStep, AgentStep
 
+        name = name or step.id
         c = scope.ctx
         result = "$states.result.output"
         ok_parts: list[str] = self._merge_export(scope, step)
@@ -404,7 +417,10 @@ class _Compiler:
         if isinstance(step, DecisionStep):
             kind, args = (
                 "decision",
-                _jsonata(_guarded(f"({rewrite(step.inputs, scope.var)})")),
+                # With forEach, the items' results, as the step's Map passes them on.
+                _jsonata("$states.input")
+                if step.for_each
+                else _jsonata(_guarded(f"({rewrite(step.inputs, scope.var)})")),
             )
             always.append(
                 "{'decisions': $merge(["
@@ -496,7 +512,7 @@ class _Compiler:
                 ok if ok == other else f"$states.result.status = 'ok' ? {ok} : {other}"
             )
         route = f"{step.id}.route"
-        scope.states[step.id] = self._task(
+        state = scope.states[name] = self._task(
             scope,
             step_id=step.id,
             kind=kind,
@@ -512,12 +528,12 @@ class _Compiler:
             assign=assign,
         )
         # The next task records this step's export under this step's id.
-        scope.states[step.id].setdefault("Assign", {})[scope.last] = step.id
+        state.setdefault("Assign", {})[scope.last] = step.id
         if isinstance(step, AccumulateStep):
             # The visit the step function keys the step's entries on: a retried invoke
             # of this state shares it, a later visit to the step does not. It sits
             # beside ``args`` rather than in it, because ``args`` is the deltas object.
-            scope.states[step.id]["Arguments"]["enteredTime"] = _jsonata(
+            state["Arguments"]["enteredTime"] = _jsonata(
                 "$states.context.State.EnteredTime"
             )
         if isinstance(step, DecisionStep):
@@ -526,7 +542,11 @@ class _Compiler:
 
             sources = agent_sources(self.definition, step)
             if sources:
-                scope.states[step.id]["Arguments"]["step"]["agentSources"] = sources
+                state["Arguments"]["step"]["agentSources"] = sources
+            if step.for_each:
+                # The expression is gone (Step Functions would evaluate it); this says
+                # that ``args`` holds the items' results.
+                state["Arguments"]["step"]["forEach"] = True
         scope.states[route] = {
             "Type": "Choice",
             "Comment": f"Route on the outcome of {step.id}",
@@ -913,6 +933,63 @@ class _Compiler:
             "Next": after,
         }
 
+    def _for_each(self, scope: _Scope, step: DecisionStep, next_: str) -> None:
+        """A decision with ``forEach``: an inline ``Map`` over the list, whose item task
+        evaluates the decision on one item (``$item``), then ``<id>.join``, the step's
+        task over the items' results, in order, with the route of any decision step.
+        ``$append([], …)`` makes the list an array: JSONata gives one item as itself
+        and none as nothing. The item tasks record no exports (``exportKeys`` is
+        empty); the join does. A failed item fails the Map, whose Catch records the
+        error and refers, as for any task."""
+        join = f"{step.id}.join"
+        self._lambda_step(scope, step, next_, name=join)
+        static = dict(scope.states[join]["Arguments"]["step"])
+        del static["forEach"]
+        item = self._task(
+            scope,
+            step_id=step.id,
+            kind="decision_item",
+            step=static,
+            args={
+                "index": _jsonata("$states.input.index"),
+                "inputs": _jsonata(
+                    _guarded(
+                        f"({rewrite(step.inputs, scope.var, item='$states.input.value')})"
+                    )
+                ),
+            },
+            comment=f"{step.title or step.id}, for one item",
+            next_="",
+            catch_next="",
+        )
+        del item["Next"], item["Catch"]
+        item["End"] = True
+        item["Arguments"]["exportKeys"] = []
+        name = f"{step.id}.item"
+        scope.states[step.id] = {
+            "Type": "Map",
+            "Comment": step.title or step.id,
+            "Items": _jsonata(f"$append([], ({rewrite(step.for_each, scope.var)}))"),
+            "ItemSelector": {
+                "index": _jsonata("$states.context.Map.Item.Index"),
+                "value": _jsonata("$states.context.Map.Item.Value"),
+            },
+            "MaxConcurrency": MAX_CONCURRENCY,
+            "ItemProcessor": {
+                "ProcessorConfig": {"Mode": "INLINE"},
+                "StartAt": name,
+                "States": {name: item},
+            },
+            "Catch": [
+                {
+                    "ErrorEquals": ["States.ALL"],
+                    "Next": self._error_recorder(scope, step),
+                    "Output": _jsonata("{'error': $states.errorOutput}"),
+                }
+            ],
+            "Next": join,
+        }
+
     def _unshipped(self, scope: _Scope, step: Any) -> None:
         scope.states[step.id] = {
             "Type": "Pass",
@@ -938,6 +1015,8 @@ class _Compiler:
                 self._fork(scope, step, next_)
             elif isinstance(step, HumanTaskStep):
                 self._human_task(scope, step, next_)
+            elif isinstance(step, DecisionStep) and step.for_each:
+                self._for_each(scope, step, next_)
             else:
                 self._lambda_step(scope, step, next_)
 
@@ -1064,7 +1143,7 @@ def _join_document_writes(c: str, results: list[str], written: list[bool]) -> st
     )
 
 
-_SUFFIXES = ("", ".route", ".nomatch", ".export", ".error", ".timeout")
+_SUFFIXES = ("", ".join", ".route", ".nomatch", ".export", ".error", ".timeout")
 _LAST = (REFER, INFO_NOT_FOUND, CLOSED, UNRECORDED)
 
 
@@ -1144,6 +1223,8 @@ def structural_problems(asl: Mapping[str, Any]) -> list[str]:
                     )
             for index, branch in enumerate(state.get("Branches") or []):
                 scope(branch, f"{where}{name} branch {index}: ")
+            if "ItemProcessor" in state:
+                scope(state["ItemProcessor"], f"{where}{name} items: ")
         reachable, todo = set(), [start]
         while todo:
             current = todo.pop()

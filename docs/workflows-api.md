@@ -321,6 +321,11 @@ metering}`), or an `error` event with the code `AgentOutputInvalid` when its ans
 not match its schema after a retry. A `decision_evaluated` event whose inputs may have
 read an agent step's output carries `agentValuesRead`, the ids of those agent steps.
 
+A decision with `forEach` records one `decision_evaluated` per item, with `item`, the
+item's position from 0, and then one for the step, whose `outputs` is the list of the
+items' outputs. `getCaseState` folds only the step's event into `decisions.<stepId>`
+(see [Decisions over a list](workflows-design.md#decisions-over-a-list)).
+
 Each event carries a one-line `summary` for the case timeline. The summary of the
 `case_started` event names the claim and the policy when the case has the identifiers
 `claim_number` and `policy_number`: "Claim CLM-2026-0001 received for policy HPM-1001",
@@ -572,6 +577,7 @@ Where a problem involves more than one place, the pointer names one of them:
 | `value.queue` | A step's `queue` is not a review queue id |
 | `expr.states` | An expression reads `$states` |
 | `expr.output` | An expression reads `$output` where there is none |
+| `expr.item` | An expression reads `$item` outside the `inputs` of a decision with `forEach` |
 | `export.reserved_key` | An export writes a context key the runtime owns |
 | `task.no_questions` | A task type's questionnaire has no questions |
 | `task.sla_after_timeout` | A task type is due after its step's timeout |
@@ -658,10 +664,10 @@ It answers `Conflict` when:
 
 * the revision is not a draft, or has problems;
 * the revision uses a step this release does not run (`collect_set`, an `action`
-  whose target is an `https` binding, a `cases` lookup, a decision with `forEach`, or a
-  `human_task` or `agent` step inside a fork branch). There is no flag that approves
-  such a revision. `run_profile`, `human_task`, `wait_document` and `agent` steps run,
-  and so do `action` steps to SQS targets;
+  whose target is an `https` binding, a `cases` lookup, or a `human_task` or `agent`
+  step inside a fork branch). There is no flag that approves such a revision.
+  `run_profile`, `human_task`, `wait_document` and `agent` steps run, and so do
+  decisions with `forEach` and `action` steps to SQS targets;
 * a binding names an SQS queue in another partition, Region or account than the
   stack's;
 * an `s3` trigger's prefix is claimed by another workflow's live revision (the same

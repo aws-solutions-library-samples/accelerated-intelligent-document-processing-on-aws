@@ -65,6 +65,8 @@ CODES: dict[str, str] = {
     # Expressions and exports.
     "expr.states": "an expression reads $states",
     "expr.output": "an expression reads $output where it has none",
+    "expr.item": "an expression reads $item outside the inputs of a decision with "
+    "forEach",
     "export.reserved_key": "an export writes a context key the runtime owns",
     # Human task types.
     "task.no_questions": "a task type whose questionnaire has no questions",

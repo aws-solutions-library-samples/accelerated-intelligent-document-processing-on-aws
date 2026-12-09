@@ -14,6 +14,9 @@ result. When one does not, the case never passes on it (D-10):
 The outcome carries the ``decision_evaluated`` event the case store records: each decision
 with the inputs it read, its result and the table rows it matched, so a later reprocess of
 a document cannot change what the case was decided on (D-14).
+
+A step with ``forEach`` applies these rules to each item of its list, and
+``combine_items`` makes the step's outcome from the items' outcomes.
 """
 
 from __future__ import annotations
@@ -133,6 +136,42 @@ def interpret(
     return DecisionStepOutcome(
         status=status, outputs=outputs, missing=missing, reason=reason, event=event
     )
+
+
+def combine_items(results: list[Any]) -> dict[str, Any]:
+    """The result of a decision with ``forEach`` from its items' results, in order.
+
+    ``output`` is the list of each item's outputs. An item that refers refers the step;
+    otherwise an item missing a value ends it in ``info_not_found``; otherwise, and for
+    an empty list, the step is ``ok``. ``reason`` names each item with the step's
+    status, and ``missing`` holds every item's gaps, once each, as one evaluation's
+    outcome does."""
+    items = [r if isinstance(r, Mapping) else {} for r in results]
+    # Anything but ok or info_not_found refers: a step never passes on the unknown.
+    statuses = [
+        r.get("status") if r.get("status") in ("ok", "info_not_found") else "refer"
+        for r in items
+    ]
+    status: Status = next(
+        (s for s in ("refer", "info_not_found") if s in statuses), "ok"
+    )
+    reasons = [
+        f"item {index + 1} of {len(items)}: {item.get('reason') or 'no reason given'}"
+        for index, (item, item_status) in enumerate(zip(items, statuses))
+        if status != "ok" and item_status == status
+    ]
+    missing: list[dict[str, str]] = []
+    for item in items:
+        missing.extend(gap for gap in item.get("missing") or [] if gap not in missing)
+    return {
+        "status": status,
+        "output": [
+            r.get("output") if isinstance(r.get("output"), Mapping) else {}
+            for r in items
+        ],
+        "reason": "; ".join(reasons),
+        "missing": missing,
+    }
 
 
 def evaluate_decision_step(

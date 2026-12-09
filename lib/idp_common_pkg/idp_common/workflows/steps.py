@@ -50,7 +50,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
 from .cases import CaseStore, fold, now_iso
-from .decision import evaluate_decision_step
+from .decision import combine_items, evaluate_decision_step
 from .definitions import DefinitionNotFound, DefinitionStore
 from .metrics import (
     WorkflowMetrics,
@@ -456,7 +456,14 @@ class StepRunner:
                 kind,
                 exc_info=True,
             )
-        if kind not in ("error", "refer", "info_not_found", "task_timeout"):
+        # One item of a decision with forEach is not a step of its own.
+        if kind not in (
+            "error",
+            "refer",
+            "info_not_found",
+            "task_timeout",
+            "decision_item",
+        ):
             self.cases.append_event(
                 case_id,
                 "step_started",
@@ -709,7 +716,9 @@ class StepRunner:
 
     # --- kinds ----------------------------------------------------------------------
 
-    def _decision(self, case, step_id, step, args) -> dict[str, Any]:
+    def _decision(self, case, step_id, step, args, item=_MISSING) -> dict[str, Any]:
+        if step.get("forEach") is True:
+            return self._decision_list(case, step_id, step, args)
         model_ref = str(step.get("model") or "")
         match = RULESET_REF.match(model_ref)
         if match:
@@ -756,14 +765,46 @@ class StepRunner:
             "missing": outcome.missing,
         }
         self._record_decision(
-            case["caseId"], step_id, step, inputs, outcome.event, result
+            case["caseId"], step_id, step, inputs, outcome.event, result, item=item
         )
         return result
 
-    def _record_decision(self, case_id, step_id, step, inputs, event, result) -> None:
+    def _decision_item(self, case, step_id, step, args) -> dict[str, Any]:
+        """One item of a decision with forEach (``compiler._Compiler._for_each``): the
+        decision on that item's inputs, recorded with the item's position (``item``,
+        from 0). An item that cannot be evaluated refers, as the step would."""
+        args = args if isinstance(args, Mapping) else {}
+        index = args.get("index")
+        try:
+            return self._decision(case, step_id, step, args.get("inputs"), item=index)
+        except StepRefusal as refusal:
+            result = refusal.result()
+            self._record_decision(
+                case["caseId"], step_id, step, {}, {}, result, item=index
+            )
+            return result
+
+    def _decision_list(self, case, step_id, step, args) -> dict[str, Any]:
+        """A decision with forEach, after its Map: ``args`` is each item's result, in
+        order, which ``combine_items`` makes the step's. Its ``decision_evaluated``
+        holds the list as ``outputs``; replay folds it, and skips the items' own."""
+        if not isinstance(args, list):
+            raise StepRefusal(f"the items of {step_id} did not arrive as a list")
+        result = combine_items(args)
+        self._record_decision(case["caseId"], step_id, step, {}, {}, result)
+        return result
+
+    def _record_decision(
+        self, case_id, step_id, step, inputs, event, result, item=_MISSING
+    ) -> None:
         from .agent_steps import agent_values_read
 
         names = list(step.get("decisions") or []) or list(step.get("required") or [])
+        outputs = result["output"]
+        if not names:
+            # The decisions evaluated, in order (with forEach, any item's).
+            for each in outputs if isinstance(outputs, list) else [outputs]:
+                names.extend(name for name in each if name not in names)
         self.cases.append_event(
             case_id,
             "decision_evaluated",
@@ -776,11 +817,13 @@ class StepRunner:
                     "model": step.get("model", ""),
                     **dict(event),
                     "outcome": result["status"],
-                    "outputs": result["output"],
-                    "decisionNames": names or list(result["output"]),
+                    "outputs": outputs,
+                    "decisionNames": names,
                     "reason": result.get("reason", ""),
                     "missing": result.get("missing") or [],
                     **agent_values_read(step, getattr(self, "_agent_outputs", None)),
+                    # One item of a decision with forEach, from 0 (``fold`` skips it).
+                    **({} if item is _MISSING else {"item": item}),
                 }
             ),
         )
@@ -1679,6 +1722,7 @@ def _missing(value: Any) -> list[dict[str, str]]:
 
 _KINDS = {
     "decision": StepRunner._decision,
+    "decision_item": StepRunner._decision_item,
     "lookup": StepRunner._lookup,
     "accumulate": StepRunner._accumulate,
     "verdict": StepRunner._verdict,
