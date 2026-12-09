@@ -23,6 +23,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from .issues import Issue, append, pointer
 
@@ -50,8 +51,11 @@ class WorkflowFormatError(ValueError):
 
 def _jsonata(value: str) -> str:
     if not JSONATA.match(value):
-        raise ValueError(
-            f"expected a JSONata expression written {{% … %}}, got {value!r}"
+        # An error type of its own, which ``issues`` reports as expr.delimiters.
+        raise PydanticCustomError(
+            "jsonata_delimiters",
+            "expected a JSONata expression written {% … %}, got {value}",
+            {"value": repr(value)},
         )
     return value
 
@@ -979,6 +983,18 @@ class _Found:
 def _check_expressions(definition: WorkflowDefinition, found: _Found) -> None:
     for step in _walk(definition.steps):
         for field, tokens, expression in _expression_fields(step):
+            if not JSONATA.match(expression):
+                # Parsing does not check the published schema's pattern, and the
+                # compiler reads what lies between a value's first and last two
+                # characters as JSONata: an amount of "486.00" would pay 6.
+                found.add(
+                    found.at(step, *tokens),
+                    "expr.delimiters",
+                    f"step {step.id!r} {field} is not a JSONata expression written "
+                    "{% … %}",
+                    step,
+                )
+                continue
             if references(expression, "states"):
                 found.add(
                     found.at(step, *tokens),
