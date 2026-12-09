@@ -2183,6 +2183,9 @@ type ReviewItem @aws_cognito_user_pools {
   subject: String
   # Set on a case item: the case, the workflow revision and the step it is about.
   case: ReviewCase
+  # Set on a document's item when a workflow case's step read the document: the
+  # case's title, made from the document's attributes as the case's own items' is.
+  caseTitle: String
   cycleId: String!
   profile: String!
   queue: String!

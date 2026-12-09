@@ -103,6 +103,8 @@ its revision, the step and the seq of its `task_created` event, a correlation id
 title, a reason, due and timeout times, the documents it names, which may be none
 or several, and `test`, set when a test case created it. The API returns them as
 `ReviewItem.subject` and `ReviewItem.case`.
+A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
+see one.
 
 The title is the case's: a workflow's step makes it from the case's identifiers
 (`workflows.cases.case_title`, "Order number 1042 · Region west"), and the listings,
@@ -110,8 +112,12 @@ the item's page and its notices name the item by it. `workflow_name` and `step_t
 are the workflow's name and the step's title, which the item's page shows. An item
 created before those two were kept has neither, and its title is the step's title;
 its page then shows the workflow's and the step's ids.
-A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
-see one.
+
+A document a workflow's `run_profile` step submits carries the case's id, the step's
+id and the case's identifiers as attributes. When routing or Send to review places
+it, its item keeps the case's title made from them (`case_title`,
+`routing.case_title_of`), which the API returns as `ReviewItem.caseTitle` and the
+listings show under the document's name.
 
 `ReviewQueueService.create_case_item(case, queue=, questionnaire_version=None,
 content=())` creates one, for the workflows stack, from

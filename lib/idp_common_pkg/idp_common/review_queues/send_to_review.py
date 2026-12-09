@@ -46,7 +46,7 @@ from .models import ManualRequest, ReviewItemRecord, presentation
 from .results import document_results
 from .review_results import carried_for_manual_send
 from .review_skip import in_scope, is_test_studio
-from .routing import current_definition
+from .routing import case_title_of, current_definition
 from .statuses import (
     FINISHED_HITL_STATUSES,
     LIVE_ITEM_STATES,
@@ -208,6 +208,7 @@ class SendToReviewService:
         now_iso = _iso(now)
         record = ReviewItemRecord(
             doc_key=key,
+            case_title=case_title_of(document),
             cycle_id=keys.new_cycle_id(now_ms),
             profile=getattr(document, "config_version", None)
             or row.get("ConfigVersion")

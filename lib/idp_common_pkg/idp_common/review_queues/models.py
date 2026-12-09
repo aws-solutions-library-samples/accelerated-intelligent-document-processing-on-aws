@@ -281,6 +281,9 @@ class ReviewItemRecord(_Record):
     doc_key: str
     #: Set on a case item (``subject`` is ``case``).
     case: Optional[CaseSubject] = None
+    #: A document's item, when a workflow case's step read the document: the case's
+    #: title (``routing.case_title_of``).
+    case_title: Optional[str] = Field(default=None, max_length=200)
     cycle_id: str
     profile: str
     config_revision: Optional[int] = None
