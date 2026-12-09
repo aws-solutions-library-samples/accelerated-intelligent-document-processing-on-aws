@@ -29,6 +29,7 @@ from idp_common.workflows.compiler import (
 )
 from idp_common.workflows.models import (
     WorkflowDefinition,
+    WorkflowFormatError,
     parse_definition,
     static_export_keys,
     unshipped_steps,
@@ -423,6 +424,21 @@ def test_bindings_outside_the_language_are_problems(field, value, needle):
     definition["steps"][0][field] = value
     problems = validate_definition(WorkflowDefinition.model_validate(definition))
     assert any(needle in p for p in problems), problems
+
+
+def test_a_bare_amount_is_a_problem_and_a_delimited_one_compiles_whole():
+    """``"amount": "486.00"`` used to validate and compile to the JSONata ``6.``, the
+    characters between its first and last two, so the case was paid 6."""
+    definition = claim_definition()
+    definition["steps"][5]["amount"] = "486.00"
+    with pytest.raises(WorkflowFormatError) as raised:
+        parse_definition(definition)
+    assert raised.value.problems == [
+        "step 'approve' amount is not a JSONata expression written {% … %}"
+    ]
+    definition["steps"][5]["amount"] = "{% 486.00 %}"
+    args = _compile(definition)["States"]["approve"]["Arguments"]["args"]
+    assert args["amount"] == "{% $exists((486.00)) ? (486.00) : null %}"
 
 
 def test_a_switch_export_cannot_read_output():

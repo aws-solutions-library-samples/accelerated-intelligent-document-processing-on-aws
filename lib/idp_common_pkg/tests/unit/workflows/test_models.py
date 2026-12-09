@@ -190,8 +190,12 @@ def test_a_fork_branch_cannot_end_the_case():
 def test_an_expression_must_be_jsonata_delimited():
     data = _definition()
     data["steps"][1]["export"] = {"as": "$merge([$context])"}
-    with pytest.raises(ValidationError, match="JSONata"):
+    with pytest.raises(ValidationError) as raised:
         parse_definition(data)
+    (error,) = raised.value.errors()
+    assert error["msg"] == (
+        "expected a JSONata expression written {% … %}, got '$merge([$context])'"
+    )
 
 
 def test_an_unknown_field_is_refused():

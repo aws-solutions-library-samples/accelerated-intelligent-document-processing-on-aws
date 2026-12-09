@@ -591,6 +591,7 @@ Where a problem involves more than one place, the pointer names one of them:
 | `fork.key_conflict` | Two branches of one fork write the same context key |
 | `value.identifier` | `correlateBy` is not an identifier name |
 | `value.queue` | A step's `queue` is not a review queue id |
+| `expr.delimiters` | A member that takes an expression holds a value that is not written `{% … %}`, such as a bare `486.00` |
 | `expr.states` | An expression reads `$states` |
 | `expr.output` | An expression reads `$output` where there is none |
 | `expr.item` | An expression reads `$item` outside the `inputs` of a decision with `forEach` |

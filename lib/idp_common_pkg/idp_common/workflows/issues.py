@@ -63,6 +63,7 @@ CODES: dict[str, str] = {
     "value.identifier": "correlateBy is not an identifier name",
     "value.queue": "a queue that is not a review queue id",
     # Expressions and exports.
+    "expr.delimiters": "an expression member whose value is not written {% … %}",
     "expr.states": "an expression reads $states",
     "expr.output": "an expression reads $output where it has none",
     "expr.item": "an expression reads $item outside the inputs of a decision with "
@@ -149,6 +150,8 @@ _SCHEMA_CODES: dict[str, str] = {
     "less_than_equal": "schema.range",
     "value_error": "schema.value",
     "assertion_error": "schema.value",
+    # An export's ``as`` or a task type's ``override.when`` not written {% … %}.
+    "jsonata_delimiters": "expr.delimiters",
 }
 #: Pydantic error types that mean the value has the wrong JSON type.
 _TYPE_ERRORS = frozenset(
