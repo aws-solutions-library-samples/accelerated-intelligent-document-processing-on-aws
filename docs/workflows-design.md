@@ -734,7 +734,7 @@ type does not exist. A task type is:
 | `title` | What the task asks for, shown when the step has no `title` of its own |
 | `queue` | The review queue its items wait in, by its id (lowercase letters, digits, `_`, `.`, `-`). Empty means the workflow's own queue, `wf-<workflowId>`. A step's `queue` replaces it |
 | `questionnaire` | The questions, in the host review queues' questionnaire format (`{"questions": [...]}`, snake_case, as [Review queues](review-queues.md#questionnaires) describes). It is checked by the host's own validator, so the question types, keys generated from labels, **Show when** rules and the 64 KB bound are the review queues' own. A task type needs at least one question |
-| `content` | The content part types its tasks show, in order: `reason`, `facts`, `line_items`, `policy_clause`, `prior_cases`, `accumulators`, `draft`, `document` |
+| `content` | The content part types its tasks show, in order: the review queues' `reason`, `facts`, `line_items`, `citation`, `checks`, `prior_results`, `totals`, `draft` and `document`. `policy_clause`, `prior_cases` and `accumulators`, the names these had first, are accepted for `citation`, `prior_results` and `totals` |
 | `sla_seconds` | When a task is due, in seconds after it is created. It is the item's due date, not an expiry: a task expires when its step's `timeoutSeconds` passes. A due date later than the step's timeout is a validation problem |
 | `override` | Optional. `{"when": "{% … %}"}`, a JSONata condition saying when an answer overrides what the workflow routed, evaluated in the state machine once the task is answered, over the context with the answer merged and the task's result as `$output`. True counts a `ReviewerOverride` metric; it changes nothing about the case. See [Workflow API](workflows-api.md#metrics) |
 
@@ -750,10 +750,14 @@ type.
 is either a list of parts, each an object with a `type` (written `{type, data}`, or with
 the part's fields beside its `type`, as the insurance claims extension writes them), or an
 object keyed by part type. The step keeps only the types its task type declares (the
-`task_created` event lists the ones left out), and refuses content over 200 KB. The
-content is computed once, when the task is created, so a task shows what the case knew
-at that moment. A review item shows the step's title and the text of its `reason` part
-beside the questionnaire; it does not show the other parts yet.
+`task_created` event lists the ones left out), names a part by the review queues' type
+when it has an older name, and refuses content over 200 KB. The content is computed
+once, when the task is created, so a task shows what the case knew at that moment. The
+review item keeps the parts, and Review Studio shows them beside the questionnaire, in
+order. The fields of each part type that it shows are in the review queues module
+README ("Content parts"); a `document` part names a document by its key, such as a
+`run_profile` step's `documentKey`, and opens its pages. The text of a `draft` part
+whose `editable` is true is one the person may edit.
 
 **The answer flow.**
 
@@ -778,7 +782,8 @@ beside the questionnaire; it does not show the other parts yet.
    "questionnaireVersion", "drafts"}}`, adding `"outcome": "rejected"` for a Reject. It
    then records `task_answered`. `answeredBy` is `{"kind": "user", "id", "email"}` with
    the person's email address as `id`, because the review queues name the person by
-   email. `drafts` is `{}`, because a review item does not show editable drafts yet.
+   email. `drafts` holds the person's edits of the item's editable `draft` parts, by the
+   part's `name`, and is `{}` when there are none.
 4. The state's `Assign` writes the answers to `answers.<stepId>`, which is where replay of
    `task_answered` puts them, and applies the step's export, in which `$output` is the
    object above. A routing `Choice` continues to the next step. When the task type
@@ -988,15 +993,15 @@ approves before it is sent. The chain is three steps:
 2. A `human_task` shows it as an editable `draft` part, `{'type': 'draft', 'name':
    'letter', 'label': 'Letter', 'text': $context.rfi.text, 'editable': true}`, and
    exports its answer as `{'approval': $output}`. The answer's `drafts` holds the
-   person's edit of an editable draft part. A review item does not show draft parts
-   yet, so `drafts` is `{}` and the action sends the model's draft.
+   person's edit of an editable draft part, which Review Studio shows as a text box.
 3. An `action` step sends `$exists($context.approval.drafts.letter) ?
    $context.approval.drafts.letter : $context.rfi.text`, the person's edit when there is
    one and the model's draft otherwise, after a switch on the task's answer.
 
 `test_actions_and_agents.py` runs this chain in the ASL test interpreter with a stub
-model, moto SQS and the review queues, answering the task's review item, and checks
-replay against the execution's context at the agent, task, action and verdict steps.
+model, moto SQS and the review queues, answering the task's review item with and
+without an edit of the letter, and checks replay against the execution's context at the
+agent, task, action and verdict steps.
 `nested/workflows/scripts/e2e_rfi.py` ran it against a deployed stack through
 `answerTask`, and does not run against review items yet. Nothing in the runtime
 requires the task between the agent and the action: the definition does, and the
