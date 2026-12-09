@@ -724,6 +724,59 @@ def test_an_unconfirmed_regression_says_so_in_the_digest_and_on_slack() -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("state", "did_not_fit"),
+    [("confirmed", set()), ("unconfirmed", {KEY})],
+)
+def test_an_offered_unproven_result_is_never_a_regression(
+    state: str, did_not_fit: set[str]
+) -> None:
+    tonight = _tonight("offered", state)
+    history = _history("done", "done", "done", "done")
+    assert (
+        story_digest.regressions(
+            tonight, history, rerun_did_not_fit=did_not_fit, unproven={KEY}
+        )
+        == []
+    )
+    assert story_digest.regressions(
+        tonight, history, rerun_did_not_fit=did_not_fit, unproven={OTHER_KEY}
+    ) == [
+        story_digest.Regression(
+            KEY,
+            SERIES,
+            "completion",
+            "offered",
+            4,
+            4,
+            confirmed=state == "confirmed",
+        )
+    ]
+
+
+@pytest.mark.unit
+def test_unproven_offers_are_the_offered_flows_no_attempt_proved() -> None:
+    """An attempt that reported the control offered proves the offer, whichever
+    attempt the flow shows."""
+    twice = "route-folder-to-profile@new-analyst"
+    proven_later = "tell-production-from-test@new-analyst"
+    proven_twice = "tell-production-from-test@team-lead"
+    once = "find-extraction-model@new-analyst"
+    results = _results(
+        _result(twice, verdict="offered", flags=["unproven"]),
+        _result(twice, attempt=2, verdict="offered", flags=["unproven"]),
+        _result(proven_later, verdict="offered", flags=["unproven"]),
+        _result(proven_later, attempt=2, verdict="offered"),
+        _result(proven_twice, verdict="offered"),
+        _result(proven_twice, attempt=2, verdict="offered"),
+        _result(once, verdict="offered", flags=["unproven"]),
+        _result(KEY, verdict="stuck", flags=["unproven"]),
+        _result(OTHER_KEY),
+    )
+    assert story_digest.unproven_offers(results) == {twice, once}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "night",
     [
         {"comparable": False},
@@ -1247,6 +1300,7 @@ def _digest_fixture() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 SECTIONS = (
     "# First-time-user stories — nightly digest",
     "## Regressions",
+    "## Offered (unproven)",
     "## Permission and visibility findings",
     "## Still failing",
     "## Unstable",
@@ -1264,7 +1318,7 @@ def _section_of(text: str, heading: str) -> str:
 
 
 @pytest.mark.unit
-def test_the_digest_markdown_has_the_eight_sections_in_order() -> None:
+def test_the_digest_markdown_has_the_nine_sections_in_order() -> None:
     digest, results, run = _digest_fixture()
     text = story_digest.compose_digest_md(digest, results, run, uncovered=["A lead"])
     headings = [line for line in text.splitlines() if line.startswith("#")]
@@ -1380,7 +1434,10 @@ def _slack_night(
     )
     known = history if history is not None else History((), ())
     found = story_digest.regressions(
-        night, known, rerun_did_not_fit=set(rerun_did_not_fit)
+        night,
+        known,
+        rerun_did_not_fit=set(rerun_did_not_fit),
+        unproven=story_digest.unproven_offers(results),
     )
     digest = story_digest.digest_document(
         night,
@@ -1588,6 +1645,78 @@ def test_a_failure_that_is_no_confirmed_regression_is_a_partial_pass_saying_why(
         "Friction: 0 hesitations, 0 dead ends.",
         "Spend: $5.64 of $50.00",
     ]
+
+
+@pytest.mark.unit
+def test_an_offered_unproven_flow_is_listed_on_its_own_and_leaves_the_night_unred() -> (
+    None
+):
+    """Twice reported done by a role the docs say is not offered the task, over four
+    good nights: it is listed apart from the failures, after them, and is no
+    regression; the same result with the offer proven is one."""
+    history = _good_history(KEY, OTHER_KEY, REFUSED)
+    unproven = (
+        _result(REFUSED, verdict="offered", flags=["unproven"]),
+        _result(REFUSED, attempt=2, verdict="offered", flags=["unproven"]),
+    )
+    digest, facts = _slack_night(
+        _result(KEY, actions_used=17, budget=40),
+        _result(OTHER_KEY, verdict="stuck"),
+        *unproven,
+        history=history,
+    )
+    assert digest["regressions"] == []
+    assert not any(flow["regressed"] for flow in digest["flows"])
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert payload["status"] == "⚠️ 1 of 3 passed"
+    assert _summary_lines(payload)[3:] == [
+        "❌ Find which model reads the fields out of your documents (team lead): "
+        "got stuck, found no way to do it (unconfirmed)",
+        "❔ Make one input folder use one configuration (new analyst): reported done "
+        "on a task the docs say this role is not offered, unproven as nothing was "
+        "pressed (confirmed by a re-run)",
+        "✅ Make one input folder use one configuration (platform admin), 17 of 40 "
+        "steps",
+        "",
+        "Compared with 13 earlier nights: no regressions.",
+        "Offered, unproven, not counted as regressions: 1.",
+        "Friction: 0 hesitations, 0 dead ends.",
+        "Spend: $5.64 of $50.00",
+    ]
+    text = story_digest.compose_digest_md(
+        digest, facts.results or {}, facts.run or {}, uncovered=[], history=history
+    )
+    assert _section_of(text, "## Regressions").strip() == "None tonight."
+    section = _section_of(text, "## Offered (unproven)")
+    assert (
+        f"- `{REFUSED}` — OFFERED a control the docs say this role lacks (2 of 2) "
+        "(`CLAR-"
+    ) in section
+    assert (
+        "; good on 13 of 13 earlier comparable night(s), not flagged as a regression"
+    ) in section
+    assert "never counted as a regression" in section
+    assert REFUSED not in _section_of(text, "## Permission and visibility findings")
+    assert REFUSED not in _section_of(text, "## Still failing")
+
+    proven = [dataclasses.replace(attempt, flags=()) for attempt in unproven]
+    digest, facts = _slack_night(
+        _result(KEY, actions_used=17, budget=40),
+        _result(OTHER_KEY, verdict="stuck"),
+        *proven,
+        history=history,
+    )
+    assert [item["key"] for item in digest["regressions"]] == [REFUSED]
+    payload = story_digest.slack_payload(digest, job_url="", facts=facts)
+    assert payload["status"] == "❌ 1 regression"
+    assert "unproven" not in payload["summary"]
+    text = story_digest.compose_digest_md(
+        digest, facts.results or {}, facts.run or {}, uncovered=[], history=history
+    )
+    assert _section_of(text, "## Offered (unproven)").strip() == "None."
+    assert f"`{REFUSED}` — offered, confirmed tonight" in _section_of(
+        text, "## Regressions"
+    )
 
 
 @pytest.mark.unit
@@ -2076,6 +2205,7 @@ def test_every_verdict_cause_and_stack_state_has_its_plain_words() -> None:
         set(story_digest.STACK_STATES) - story_digest.COMPARABLE_STACK_STATES
     )
     phrases = [
+        story_digest.SLACK_UNPROVEN_WHY,
         *story_digest.SLACK_WHY.values(),
         *story_digest.SLACK_WHY_BY_CAUSE.values(),
         *story_digest.SLACK_STACK_REASONS.values(),

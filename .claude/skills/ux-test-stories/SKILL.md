@@ -510,7 +510,13 @@ is model output and never read, and a night is compared only when that row says 
 stack was updated or already up to date and every audit was clean. A bad result counts
 as a regression when a second attempt confirms it; one whose confirming re-run did not
 fit in the night's budget or time is listed too, marked unconfirmed in the digest and on
-Slack, and the record's `reruns_not_run` names it. `UX_TEST_STORIES` set to `mr` or
+Slack, and the record's `reruns_not_run` names it. An `offered` result is **unproven**
+when every attempt judged `offered` was a `not_offered` persona reporting a
+`commit_point` story done, so nothing was pressed and no attempt saw the control: it is
+re-run like any bad result, but it is never counted as a regression, and the digest
+lists it under **Offered (unproven)** with how often the flow was good on earlier nights.
+An attempt that reported the control offered (`offered_a_control`) proves the offer, and
+the result counts as any other. `UX_TEST_STORIES` set to `mr` or
 `nightly` keeps only that kind, and any other value, `off` among them, turns all three
 off; a manual pipeline on `develop` with `UX_TEST_STORIES_RUN=all` runs the nightly set.
 Every job is `allow_failure` and none is a gate.
@@ -525,18 +531,20 @@ readable digest counted as not compared, the tally carries a warning instead, as
 be flagged. A tally that includes permission checks says how many, as
 `✅ 15 of 15 passed, 2 of them permission checks`. The summary lists every flow by its
 catalogue title and persona, one icon per outcome (✅ done, or a permission check that
-held as the docs say, ❌ missed the docs' expectation, ⚠️ did not finish, 🛠️ harness
-error, ⏭️ not run): confirmed regressions first, then the other flows that did not pass,
-each saying why in a few words, then the passes with their steps, then the permission
-checks, each naming the group the task was kept from and the [Permission
-Matrix](../../../docs/rbac.md#permission-matrix) row the story cites, as "correctly not
+held as the docs say, ❌ missed the docs' expectation, ❔ offered (unproven), ⚠️ did not
+finish, 🛠️ harness error, ⏭️ not run): confirmed regressions first, then the other flows
+that did not pass, each saying why in a few words, then the offered (unproven) ones, then
+the passes with their steps, then the permission checks, each naming the group the task
+was kept from and the [Permission Matrix](../../../docs/rbac.md#permission-matrix) row
+the story cites, as "correctly not
 offered to a Viewer (permission: Upload documents)". A story that expects the app to
 refuse the attempt reads "correctly kept from" instead, because it also passes when the
 persona found no way to do the task. A night that could not be compared, in a shorter
 run, keeps its ✅ when every story passed and says why on its own line, such as "Not
 compared with earlier nights: the review stack's update could not be confirmed." It
-closes with what the night was compared with, its hesitations and dead ends, and its
-spend against the night's cap, and stays within 2,000 characters of plain text by
+closes with what the night was compared with, how many offered (unproven) results it
+left out of the regressions, its hesitations and dead ends, and its spend against the
+night's cap, and stays within 2,000 characters of plain text by
 folding passes into "and N more passed" before any failure is cut.
 
 ## Writing a story

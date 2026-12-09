@@ -1939,7 +1939,11 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   keeps only the log from that line on whenever `integration_tests` cannot fetch the
   build's summary from S3. A bad result is a regression once a second attempt confirms
   it; when that confirming re-run did not fit in a shard's budget or time, the result
-  is still listed, marked unconfirmed in `digest.md` and on Slack.
+  is still listed, marked unconfirmed in `digest.md` and on Slack. An `offered` result
+  that is unproven, where every attempt judged `offered` was a `not_offered` persona
+  reporting a `commit_point` story done with nothing pressed, is re-run like any bad
+  result and never counted as a regression: `digest.md` lists it under **Offered
+  (unproven)**, so on its own it cannot make the night's status `❌`.
 - **The Slack post.** It reads like the integration build's own: `status` is the
   night's outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for
   confirmed regressions only, `⚠️ harness problem` for a harness error or an unclean
@@ -1951,13 +1955,15 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   still comes first. And `summary` names develop's commit and the review stack's
   version, then lists every flow under its catalogue title and persona with one icon
   per outcome: confirmed regressions first, then the other flows that did not pass,
-  each saying why, then the passes, with their steps. A night that could not be
-  compared says why in words on a line of its own, and keeps its ✅ when every story
-  passed and the run of uncompared nights is shorter than four. It closes with what
-  tonight was compared with, the night's hesitations and dead ends, and its spend
-  against the night's cap. The summary is plain text, because the workflow shows
-  Slack's `<url|label>`, `*` and backticks as typed, and stays within 2,000 characters
-  by folding passes into "and N more passed" before any failure is cut. Every value is
+  each saying why, then the offered (unproven) ones, marked ❔, then the passes, with
+  their steps. A night that could not be compared says why in words on a line of its
+  own, and keeps its ✅ when every story passed and the run of uncompared nights is
+  shorter than four. It closes with what tonight was compared with, how many offered
+  (unproven) results it left out of the regressions, the night's hesitations and dead
+  ends, and its spend against the night's cap. The summary is plain text, because the
+  workflow shows Slack's `<url|label>`, `*` and backticks as typed, and stays within
+  2,000 characters by folding passes into "and N more passed" before any failure is
+  cut. Every value is
   a closed one, a count, fixed text or a catalogue title reduced to letters, digits
   and plain punctuation, so nothing in it can mention a channel or carry a link but
   the job's own `job_url`.
