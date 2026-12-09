@@ -406,12 +406,12 @@ PARTS = [
 ]
 
 
-def _start(runner, test=False):
+def _start(runner, test=False, identifiers=None):
     case, _ = runner.cases.start_case(
         workflow={"id": "review", "revision": 1},
         rule_set=None,
         inputs={"items": ITEMS},
-        identifiers={},
+        identifiers=identifiers or {},
         started_by=WHO,
         test=test,
     )
@@ -464,7 +464,10 @@ def test_the_step_puts_a_review_item_in_its_queue_and_the_case_waits(world):
         "ask",
     )
     assert subject.correlation_id == tid == task_id(case_id, "ask", subject.seq)
-    assert subject.title == "Adjuster review"  # the step's title, else the type's
+    # The workflow's name, the step's title (else the type's), and the case's title:
+    # a case with no identifiers is named by the end of its id.
+    assert (subject.workflow_name, subject.step_title) == ("Review", "Adjuster review")
+    assert subject.title == f"Case {case_id[-8:]}"
     assert subject.reason == "Check the line items"  # the reason part's text
     assert subject.due_at < subject.timeout_at and subject.test is False
     # The parts the task type declares, which Review Studio shows beside the questions.
@@ -523,6 +526,24 @@ def test_the_step_puts_a_review_item_in_its_queue_and_the_case_waits(world):
 def test_a_test_case_s_item_says_so(world):
     case_id, _ = _waiting(world, test=True)
     assert world.desk.item(case_id, "ask").case.test is True
+
+
+@pytest.mark.parametrize(
+    ("identifiers", "title"),
+    [
+        ({"region": "west", "order_number": "1042"}, "Order number 1042 · Region west"),
+        # Cut to what an item holds: an identifier's value can be longer.
+        ({"reference": "x" * 256}, ("Reference " + "x" * 256)[:200]),
+    ],
+)
+def test_an_item_names_its_case_by_the_case_s_identifiers(world, identifiers, title):
+    case_id = _start(world.runner, identifiers=identifiers)
+    _create(world.runner, case_id)
+    subject = world.desk.item(case_id, "ask").case
+    assert subject.title == title
+    # What the step asks is the step's title, as the case's timeline records it.
+    created = world.runner.cases.events(case_id)[-1]
+    assert subject.step_title == created["title"] == "Adjuster review"
 
 
 def test_a_retried_invoke_takes_over_the_token_and_creates_nothing(world):

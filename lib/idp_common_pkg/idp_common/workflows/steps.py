@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
-from .cases import CaseStore, fold, now_iso
+from .cases import CaseStore, case_title, fold, now_iso
 from .decision import combine_items, evaluate_decision_step
 from .definitions import DefinitionNotFound, DefinitionStore
 from .metrics import (
@@ -1455,7 +1455,7 @@ class StepRunner:
                 f"review queue {queue} is missing, off, or does not ask task type "
                 f"{model.task_type}'s questions"
             )
-        title = (model.title or task_type.title)[:200]
+        step_title = (model.title or task_type.title)[:200]
         now = now_iso()
         times = {
             "dueAt": _iso_after(now, task_type.sla_seconds)
@@ -1468,7 +1468,7 @@ class StepRunner:
             "task_created",
             actor=SYSTEM,
             step_id=step_id,
-            title=title,
+            title=step_title,
             output={
                 "taskType": model.task_type,
                 "queue": asked.id,
@@ -1486,11 +1486,13 @@ class StepRunner:
         subject = CaseSubject(
             case_id=case_id,
             workflow_id=workflow["id"],
+            workflow_name=definition.name[:200] or None,
             workflow_revision=int(workflow["revision"]),
             step_id=step_id,
+            step_title=step_title,
             seq=seq,
             correlation_id=task_id(case_id, step_id, seq),
-            title=title,
+            title=case_title(case)[:200],
             reason=_reason(parts),
             due_at=times["dueAt"],
             timeout_at=times["expiresAt"],

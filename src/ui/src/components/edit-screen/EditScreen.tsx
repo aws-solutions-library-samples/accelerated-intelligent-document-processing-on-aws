@@ -450,8 +450,10 @@ interface EditScreenProps {
   title: string;
   /** Shown after the title in parentheses, as text: the item's or the document's status. */
   status?: string | null;
-  /** The full object key, shown under the title. */
+  /** The full object key, shown under the title unless `hideObjectKey`. */
   objectKey: string;
+  /** No key under the title (a case item's, which names no document). */
+  hideObjectKey?: boolean;
   /** After the status: the open test-set version's `vN → vM` badge, with its hover text. */
   badge?: { text: string; hover: string };
   actions: EditActionsProps;
@@ -497,6 +499,7 @@ const EditScreen = ({
   title,
   status,
   objectKey,
+  hideObjectKey = false,
   badge,
   actions,
   notices,
@@ -522,7 +525,7 @@ const EditScreen = ({
           <DocumentPageHeader
             title={title}
             status={status}
-            objectKey={objectKey}
+            objectKey={hideObjectKey ? undefined : objectKey}
             badge={badge && <VersionBadge text={badge.text} hover={badge.hover} />}
             actions={
               <EditActions

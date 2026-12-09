@@ -44,7 +44,7 @@ from idp_common.review_queues.statuses import SKIP_ALL_REASONS
 from idp_common.review_queues.store import ReviewStore, item_to_dynamo
 from idp_common.review_queues.sweeper import ReviewSweeper
 
-from ._case_item import CASE_ID, CYCLE, KEY, case_item, put_case_item
+from ._case_item import CASE_ID, CYCLE, KEY, case_item, case_subject, put_case_item
 from ._table import REGION
 from .test_routing_step import _S3, _decide, _document, _section
 
@@ -450,8 +450,10 @@ class TestTheItemView:
         assert view["case"] == {
             "caseId": CASE_ID,
             "workflowId": "claim-review",
+            "workflowName": "Claim review",
             "workflowRevision": 3,
             "stepId": "adjust",
+            "stepTitle": "An adjuster decides the line",
             "seq": 7,
             "correlationId": "tk-example",
             "title": "Claim 1042: dental cleaning",
@@ -464,6 +466,15 @@ class TestTheItemView:
             ],
             "test": False,
         }
+
+    def test_an_item_from_before_its_names_were_kept_shows_its_ids(self, env):
+        older = _put_case(env, case=case_subject(workflow_name=None, step_title=None))
+        assert not {"WorkflowName", "StepTitle"} & set(item_to_dynamo(older)["Case"])
+
+        case = env.service.get_item_detail(ANNOTATOR, KEY).item.dump()["case"]
+
+        assert (case["workflowName"], case["stepTitle"]) == (None, None)
+        assert (case["workflowId"], case["stepId"]) == ("claim-review", "adjust")
 
     def test_a_document_item_shows_its_subject_and_no_case(self, env):
         document = case_item(key="intake/form.pdf", case=None, profile="default")

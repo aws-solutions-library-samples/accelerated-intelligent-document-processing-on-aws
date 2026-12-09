@@ -7621,7 +7621,7 @@
   },
   "editScreen.caseItem.step": {
     "defaultMessage": "Step",
-    "description": "Label, in a case item's Review information panel, of the id of the workflow step that put the item in review."
+    "description": "Label, in a case item's Review information panel, of the title of the workflow step that put the item in review (its id on an item created before titles were kept)."
   },
   "editScreen.caseItem.submitted": {
     "defaultMessage": "{name} was submitted.",
@@ -7629,7 +7629,7 @@
   },
   "editScreen.caseItem.workflow": {
     "defaultMessage": "Workflow",
-    "description": "Label, in a case item's Review information panel, of the workflow its case runs. A case item is a review item about a step of a workflow case, such as an insurance claim."
+    "description": "Label, in a case item's Review information panel, of the name of the workflow its case runs (its id on an item created before names were kept). A case item is a review item about a step of a workflow case, such as an insurance claim."
   },
   "editScreen.directEdit.baselineCopying": {
     "defaultMessage": "Copying {name} to the evaluation baseline. Its evaluation status shows when the copy is done.",
@@ -12223,6 +12223,10 @@
     "defaultMessage": "Assign to…",
     "description": "Button above an Admin's view of a review queue's Documents table that assigns the selected items to an Annotator (opens a dialog). The count of assignable items is appended in parentheses."
   },
+  "reviewQueues.queuePage.casesTitle": {
+    "defaultMessage": "Cases",
+    "description": "Title of a review queue's table of items, on the queue's page, when every item is about a workflow case: one business process a workflow runs, such as a loan application."
+  },
   "reviewQueues.queuePage.claim": {
     "defaultMessage": "Claim",
     "description": "Button above an Annotator's view of a review queue's Documents table, and item of a row's menu, that assigns the items to the Annotator. The count of selected items waiting for review is appended to the button in parentheses."
@@ -12279,9 +12283,13 @@
     "defaultMessage": "Production review queue.",
     "description": "Description under a production review queue's name on its page, when the queue has no description of its own."
   },
+  "reviewQueues.queuePage.documentsAndCasesTitle": {
+    "defaultMessage": "Documents and cases",
+    "description": "Title of a review queue's table of items, on the queue's page, when it lists documents and workflow cases."
+  },
   "reviewQueues.queuePage.documentsTitle": {
     "defaultMessage": "Documents",
-    "description": "Title of a review queue's table of documents, on the queue's page."
+    "description": "Title of a review queue's table of documents, on the queue's page, while it lists documents only (or nothing)."
   },
   "reviewQueues.queuePage.keyMetrics": {
     "defaultMessage": "Key Metrics",
@@ -13671,9 +13679,17 @@
     "defaultMessage": "Age",
     "description": "Column header of a review work table, and the name of that column in the table's settings: how long ago the item entered its queue or was assigned."
   },
+  "reviewQueues.workItemsTable.column.case": {
+    "defaultMessage": "Case",
+    "description": "Column header of a review work table (Home › Tasks, a queue page) whose items are all about workflow cases, and the name of that column in the table's settings: the case's title, as a link to its item's page. A workflow case is one business process a workflow runs, such as a loan application."
+  },
   "reviewQueues.workItemsTable.column.document": {
     "defaultMessage": "Document",
     "description": "Column header of a review work table (Home › Tasks, a queue page), and the name of that column in the table's settings: the document, as a link to its edit page."
+  },
+  "reviewQueues.workItemsTable.column.documentOrCase": {
+    "defaultMessage": "Document or case",
+    "description": "Column header of a review work table (Home › Tasks, a queue page) that lists documents and workflow cases, and the name of that column in the table's settings: the document or the case's title, as a link to its page."
   },
   "reviewQueues.workItemsTable.column.owner": {
     "defaultMessage": "Annotator",
@@ -13717,7 +13733,7 @@
   },
   "reviewQueues.workItemsTable.openDocument": {
     "defaultMessage": "Open {objectKey}",
-    "description": "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name."
+    "description": "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name, or a workflow case's title."
   },
   "reviewQueues.workItemsTable.preferences.cancel": {
     "defaultMessage": "Cancel",

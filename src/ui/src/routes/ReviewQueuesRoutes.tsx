@@ -87,7 +87,12 @@ const TestSetQueuePage = (): React.JSX.Element => {
   );
 };
 
-const ProductionQueuePage = (): React.JSX.Element => {
+/**
+ * A Production queue's page. Keyed on the queue, so moving to another queue's page
+ * remounts it: its items, counts and selection are the queue's own, never the last
+ * queue's while the next poll is due.
+ */
+export const ProductionQueuePage = (): React.JSX.Element => {
   const { queue = '' } = useParams();
   // The queue's name, as loaded or as just saved, keyed on the queue; its id stands in until then.
   const [loaded, setLoaded] = useState<{ id: string; name: string } | null>(null);
@@ -98,7 +103,7 @@ const ProductionQueuePage = (): React.JSX.Element => {
   const trail = queuePageTrail(!!isAdmin, { text: name, href: '#' }, 'production', intl);
   return (
     <ReviewQueuesLayout trail={trail} tools={<QueueToolsPanel />}>
-      <ReviewQueuePage onName={onName} />
+      <ReviewQueuePage key={queue} onName={onName} />
     </ReviewQueuesLayout>
   );
 };

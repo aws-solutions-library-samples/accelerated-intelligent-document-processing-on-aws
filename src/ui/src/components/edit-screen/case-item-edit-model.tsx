@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The edit page's model for a case item: a review item about a step of a workflow case,
-// not a document. It shows the case's workflow, step and due time above the work area,
-// the content parts its workflow gave it (ContentParts) beside the questionnaire, and is
-// read and ended as a document's item is, through the same parts and operations: Claim,
-// the answers and the edits of its drafts autosaved as a draft, Submit, Reject and
-// Release. With no document of its own there is no editor, page grouping, report,
-// History or Send back. Anyone who works the queue, an Admin too, claims an open item to
-// answer it.
+// not a document. It is titled with the case's title and shows the workflow's name, the
+// step's title and the due time above the work area, the content parts its workflow gave
+// it (ContentParts) beside the questionnaire, and is read and ended as a document's item
+// is, through the same parts and operations: Claim, the answers and the edits of its
+// drafts autosaved as a draft, Submit, Reject and Release. With no document of its own
+// there is no editor, page grouping, report, History or Send back. Anyone who works the
+// queue, an Admin too, claims an open item to answer it.
 import React, { useMemo } from 'react';
 import { useLocation } from 'react-router';
 import { defineMessages, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
@@ -54,12 +54,13 @@ const messages = defineMessages<{
     id: 'editScreen.caseItem.workflow',
     defaultMessage: 'Workflow',
     description:
-      "Label, in a case item's Review information panel, of the workflow its case runs. A case item is a review item about a step of a workflow case, such as an insurance claim.",
+      "Label, in a case item's Review information panel, of the name of the workflow its case runs (its id on an item created before names were kept). A case item is a review item about a step of a workflow case, such as an insurance claim.",
   },
   stepLabel: {
     id: 'editScreen.caseItem.step',
     defaultMessage: 'Step',
-    description: "Label, in a case item's Review information panel, of the id of the workflow step that put the item in review.",
+    description:
+      "Label, in a case item's Review information panel, of the title of the workflow step that put the item in review (its id on an item created before titles were kept).",
   },
   dueLabel: {
     id: 'editScreen.caseItem.due',
@@ -123,8 +124,9 @@ const CaseContext = ({ reviewCase, showReason }: { reviewCase: ReviewCase; showR
         <KeyValuePairs
           columns={3}
           items={[
-            { label: intl.formatMessage(messages.workflowLabel), value: reviewCase.workflowId },
-            { label: intl.formatMessage(messages.stepLabel), value: reviewCase.stepId },
+            // An item created before the names were kept shows the ids.
+            { label: intl.formatMessage(messages.workflowLabel), value: reviewCase.workflowName || reviewCase.workflowId },
+            { label: intl.formatMessage(messages.stepLabel), value: reviewCase.stepTitle || reviewCase.stepId },
             { label: intl.formatMessage(messages.dueLabel), value: reviewCase.dueAt ? formatDateTime(reviewCase.dueAt, locale) : '—' },
           ]}
         />
@@ -201,7 +203,15 @@ export const useCaseItemEditModel = (objectKey: string, session: EditorSession):
     navigation,
     state: {
       kind: 'ready',
-      header: { title: name, status: reviewItemStateView(item.state, intl).label, objectKey, source: null, offerReport: false },
+      // Titled with its case's title; its key names no document, so it is not shown.
+      header: {
+        title: name,
+        status: reviewItemStateView(item.state, intl).label,
+        objectKey,
+        hideObjectKey: true,
+        source: null,
+        offerReport: false,
+      },
       notices: [],
       context: item.case ? <CaseContext reviewCase={item.case} showReason={!parts.some((p) => p.type === 'reason')} /> : undefined,
       // The parts beside the questionnaire from the m breakpoint: the page's own aside waits

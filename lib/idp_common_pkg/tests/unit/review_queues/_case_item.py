@@ -30,8 +30,10 @@ def case_subject(**overrides) -> CaseSubject:
     fields = dict(
         case_id=CASE_ID,
         workflow_id="claim-review",
+        workflow_name="Claim review",
         workflow_revision=3,
         step_id=STEP_ID,
+        step_title="An adjuster decides the line",
         seq=7,
         correlation_id="tk-example",
         title="Claim 1042: dental cleaning",

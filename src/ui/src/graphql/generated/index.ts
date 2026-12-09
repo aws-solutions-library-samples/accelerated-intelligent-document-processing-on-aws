@@ -1606,8 +1606,10 @@ export const getReviewItem = /* GraphQL */ `
         case {
           caseId
           workflowId
+          workflowName
           workflowRevision
           stepId
+          stepTitle
           seq
           correlationId
           title
@@ -1620,6 +1622,7 @@ export const getReviewItem = /* GraphQL */ `
             label
           }
         }
+        caseTitle
         cycleId
         profile
         queue
@@ -2528,8 +2531,10 @@ export const listMyReviewWork = /* GraphQL */ `
         case {
           caseId
           workflowId
+          workflowName
           workflowRevision
           stepId
+          stepTitle
           seq
           correlationId
           title
@@ -2542,6 +2547,7 @@ export const listMyReviewWork = /* GraphQL */ `
             label
           }
         }
+        caseTitle
         cycleId
         profile
         queue
@@ -2626,8 +2632,10 @@ export const listReviewQueueItems = /* GraphQL */ `
         case {
           caseId
           workflowId
+          workflowName
           workflowRevision
           stepId
+          stepTitle
           seq
           correlationId
           title
@@ -2640,6 +2648,7 @@ export const listReviewQueueItems = /* GraphQL */ `
             label
           }
         }
+        caseTitle
         cycleId
         profile
         queue

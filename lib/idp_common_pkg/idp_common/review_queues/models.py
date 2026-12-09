@@ -239,12 +239,18 @@ class CaseSubject(_Record):
 
     case_id: str = Field(pattern=CASE_PART_PATTERN)
     workflow_id: str
+    #: The workflow's name; ``None`` when it has none.
+    workflow_name: Optional[str] = Field(default=None, max_length=200)
     workflow_revision: int
     #: The step that created the item, and the seq of its ``task_created`` event.
     step_id: str = Field(pattern=CASE_PART_PATTERN)
+    #: What the step asks of the person: the step's title, else its task type's.
+    step_title: Optional[str] = Field(default=None, max_length=200)
     seq: int
     #: What the workflow knows the item by when its result comes back.
     correlation_id: str = Field(min_length=1, max_length=256)
+    #: The case's title, made from its identifiers (``workflows.cases.case_title``).
+    #: An item created before ``step_title`` was kept holds the step's title here.
     title: str = Field(min_length=1, max_length=200)
     reason: Optional[str] = Field(default=None, max_length=2000)
     due_at: Optional[str] = None
@@ -275,6 +281,9 @@ class ReviewItemRecord(_Record):
     doc_key: str
     #: Set on a case item (``subject`` is ``case``).
     case: Optional[CaseSubject] = None
+    #: A document's item, when a workflow case's step read the document: the case's
+    #: title (``routing.case_title_of``).
+    case_title: Optional[str] = Field(default=None, max_length=200)
     cycle_id: str
     profile: str
     config_revision: Optional[int] = None

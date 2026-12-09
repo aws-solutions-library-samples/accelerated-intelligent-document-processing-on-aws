@@ -379,6 +379,7 @@ def item_view(
             if record.case is not None
             else None
         ),
+        case_title=record.case_title,
         cycle_id=record.cycle_id,
         profile=record.profile,
         queue=record.queue,

@@ -6,8 +6,10 @@ query ListReviewQueueItems($queueProfile: String, $queueName: String, $claimable
       case {
         caseId
         workflowId
+        workflowName
         workflowRevision
         stepId
+        stepTitle
         seq
         correlationId
         title
@@ -20,6 +22,7 @@ query ListReviewQueueItems($queueProfile: String, $queueName: String, $claimable
           label
         }
       }
+      caseTitle
       cycleId
       profile
       queue

@@ -905,10 +905,12 @@ whose `editable` is true is one the person may edit.
    to the step's `timeoutSeconds`. The step function records `task_created`, puts the
    review item `CASE#<caseId>#<stepId>` in the queue, keeps the task token in the case
    table, sets the case to `waiting` (`waitingOn: human_task`) and returns. The item
-   holds the case, the workflow revision, the step, the task id as its correlation id,
-   the title, the reason, the due and timeout times, and `test` when a test case created
-   it. A retried invoke of the same state finds the live item, gives it the newer token,
-   and creates nothing.
+   holds the case and its title, the workflow's revision and name, the step and its
+   title, the task id as its correlation id, the reason, the due and timeout times, and
+   `test` when a test case created it. The case's title is its identifiers in words, by
+   name ("Order number 1042 · Region west"), or "Case" and the end of its id when it
+   has none. Review Studio names the item by it. A retried invoke of the same state
+   finds the live item, gives it the newer token, and creates nothing.
 2. A person claims the item in Review Studio and submits or rejects it. The review
    queues check the answers against the item's questionnaire version (required
    questions, types, choice keys, ranges, lengths, and `null` for a hidden question; a
