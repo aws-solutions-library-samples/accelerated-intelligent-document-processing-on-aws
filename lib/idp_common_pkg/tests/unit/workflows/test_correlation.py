@@ -151,16 +151,26 @@ def _register(world, case, token=TOKEN, entered="t1", **step):
     )
 
 
-def _arrive(world, key, *, attributes=None, sections=None, status="COMPLETED"):
-    """An ordinary upload the host processed, with the attributes it decoded."""
+def _arrive(
+    world, key, *, attributes=None, sections=None, status="COMPLETED", profile=None
+):
+    """An ordinary upload the host processed, with the attributes it decoded and the
+    profile its intake resolved (``ConfigVersion``)."""
     world["host"].process(
         key, status=status, sections=sections or [("VetNotes", NOTES)]
     )
+    row = {"PK": f"doc#{key}", "SK": "none"}
     if attributes:
         world["tracking"].update_item(
-            Key={"PK": f"doc#{key}", "SK": "none"},
+            Key=row,
             UpdateExpression="SET DocumentAttributes = :a",
             ExpressionAttributeValues={":a": attributes},
+        )
+    if profile:
+        world["tracking"].update_item(
+            Key=row,
+            UpdateExpression="SET ConfigVersion = :p",
+            ExpressionAttributeValues={":p": profile},
         )
     return world["signal"].on_object(OUTPUT, f"{key}/runs/r-1/manifest.json")
 
@@ -249,6 +259,53 @@ def test_a_case_without_the_identifier_refers_at_once(aws):
 def test_an_invoke_without_a_token_raises_for_the_catch(aws):
     with pytest.raises(ValueError, match="task token"):
         aws["registrar"].register(_case(aws["cases"]), "vet", STEP, {})
+
+
+def test_a_wait_records_the_profile_it_reads_where_a_sender_can_see_it(aws):
+    case = _case(aws["cases"])
+    _register(aws, case, profile="vet-notes")
+    waiter = aws["cases"].table.get_item(
+        Key=waiter_key("claim_number", CLAIM, case["caseId"], "vet")
+    )["Item"]
+    assert waiter["profile"] == "vet-notes"
+    on = aws["cases"].get_case(case["caseId"])["waitingOn"]
+    assert on["profile"] == "vet-notes"
+    started = aws["cases"].events(case["caseId"])[-1]
+    assert started["type"] == "wait_started"
+    assert started["output"]["profile"] == "vet-notes"
+
+
+def test_a_wait_naming_a_profile_the_stack_lacks_refers_at_once(aws):
+    registrar = WaitRegistrar(
+        cases=aws["cases"],
+        tokens=TaskTokens(aws["sfn"]),
+        profile_exists=lambda name: name == "vet-notes",
+    )
+    case = _case(aws["cases"])
+    result = registrar.register(
+        case,
+        "vet",
+        {**STEP, "profile": "vet-note"},
+        {"taskToken": TOKEN, "enteredTime": "t1"},
+    )
+    assert result["status"] == "refer"
+    assert result["reason"] == (
+        "vet names profile 'vet-note', which is not a configuration profile of this "
+        "stack"
+    )
+    assert aws["sfn"].sent[TOKEN]["ok"]["status"] == "refer"
+    error = aws["cases"].events(case["caseId"])[-1]
+    assert error["type"] == "error" and error["output"]["code"] == "WaitRefused"
+    items = aws["cases"].table.scan()["Items"]
+    assert not [i for i in items if str(i["PK"]).startswith("WAIT")]
+    # A profile the stack has registers, and so does a step that names none.
+    for token, step in (("tok-2", {"profile": "vet-notes"}), ("tok-3", {})):
+        other = _case(aws["cases"], claim=f"CLM-{token}")
+        args = {"taskToken": token, "enteredTime": "t1"}
+        assert registrar.register(other, "vet", {**STEP, **step}, args) == {
+            "status": "waiting",
+            "output": {},
+        }
 
 
 def test_correlate_by_must_be_an_identifier_name():
@@ -378,6 +435,77 @@ def test_a_document_of_another_class_does_not_resolve_it(aws):
     assert _arrive(aws, "inbox/b.pdf", attributes={"claim_number": CLAIM}) == (
         "resolved"
     )
+
+
+def test_a_document_uploaded_under_another_profile_leaves_the_wait_going(aws, caplog):
+    caplog.set_level(logging.DEBUG, logger="idp_common.workflows")
+    case = _case(aws["cases"])
+    _register(aws, case, profile="vet-notes")
+    claim = {"claim_number": CLAIM}
+    # Sent without the step's profile, so processed under the stack's active one.
+    assert _arrive(aws, "inbox/a.pdf", attributes=claim, profile="default") == (
+        "other-profile"
+    )
+    assert aws["sfn"].sent == {}
+    assert aws["cases"].get_case(case["caseId"])["status"] == "waiting"
+    types = [e["type"] for e in aws["cases"].events(case["caseId"])]
+    assert "wait_resolved" not in types and "document_result" not in types
+    assert "1 waiting step(s) match this document" in caplog.text
+    assert "another profile" in caplog.text
+    for secret in (TOKEN, CLAIM, "inbox/a"):
+        assert secret not in caplog.text
+    # Reprocessed under the step's profile, the same document resolves the wait.
+    assert _arrive(aws, "inbox/a.pdf", attributes=claim, profile="vet-notes") == (
+        "resolved"
+    )
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert output["documentKey"] == "inbox/a.pdf"
+    assert output["facts"]["diagnosis"] == "otitis"
+
+
+def test_a_document_with_no_recorded_profile_does_not_resolve_a_wait_naming_one(aws):
+    case = _case(aws["cases"])
+    _register(aws, case, profile="vet-notes")
+    # No attribute: the extracted claim number finds the waiter, which reads another
+    # profile's documents.
+    assert _arrive(aws, "inbox/scan.pdf") == "other-profile"
+    assert aws["sfn"].sent == {}
+
+
+def test_a_wait_naming_no_profile_takes_a_document_under_any_profile(aws):
+    case = _case(aws["cases"])
+    _register(aws, case)
+    assert (
+        _arrive(aws, "inbox/a.pdf", attributes={"claim_number": CLAIM}, profile="any")
+        == "resolved"
+    )
+
+
+def test_the_profile_tells_two_waiting_steps_apart(aws):
+    notes, bills = _case(aws["cases"]), _case(aws["cases"])
+    _register(aws, notes, token="tok-notes", profile="vet-notes")
+    _register(aws, bills, token="tok-bills", profile="vet-bills")
+    outcome = _arrive(
+        aws, "inbox/a.pdf", attributes={"claim_number": CLAIM}, profile="vet-bills"
+    )
+    assert outcome == "resolved"
+    assert list(aws["sfn"].sent) == ["tok-bills"]
+    assert emitted(aws["metrics"]) == []
+
+
+def test_the_profile_is_compared_before_the_class(aws):
+    """The class is what the document's own profile read, so a document under another
+    profile is reported as such, whatever class that profile gave it."""
+    case = _case(aws["cases"])
+    _register(aws, case, profile="vet-notes", documentClass="VetNotes")
+    outcome = _arrive(
+        aws,
+        "inbox/a.pdf",
+        attributes={"claim_number": CLAIM},
+        sections=[("Other", NOTES)],
+        profile="default",
+    )
+    assert outcome == "other-profile"
 
 
 def test_an_extracted_identifier_resolves_it_when_no_attribute_does(aws):
@@ -745,6 +873,25 @@ def test_awaited_documents_in_fork_branches_join_and_replay_matches(world):
     ]
     assert sorted(context["facts"]) == ["pol", "vet"]
     assert [d["stepId"] for d in context["documents"]] == ["vet", "pol"]
+
+
+def test_a_compiled_wait_takes_only_its_profiles_reading_and_replay_matches(world):
+    definition = _definition()
+    definition["steps"][0]["profile"] = "vet-notes"
+    outcomes = []
+
+    def arrive(step):
+        claim = {"claim_number": CLAIM}
+        # Uploaded without the step's profile, then reprocessed under it.
+        for profile in ("default", "vet-notes"):
+            outcomes.append(
+                _arrive(world, "inbox/vet.pdf", attributes=claim, profile=profile)
+            )
+
+    started, output, machine, checks = _run_case(world, definition, arrive)
+    assert outcomes == ["other-profile", "resolved"]
+    assert checks == ["wait_document:vet", "verdict:approve"]
+    assert output["output"]["verdict"] == "approve"
 
 
 def test_a_wait_that_times_out_refers_and_cancels_its_waiter(world):
