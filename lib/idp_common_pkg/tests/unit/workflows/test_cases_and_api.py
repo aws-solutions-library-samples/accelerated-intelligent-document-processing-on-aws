@@ -299,6 +299,22 @@ def test_a_case_started_summary_falls_back_to_the_workflow_id():
     assert summarize(event) == "wf-1 case started"
 
 
+@pytest.mark.parametrize(
+    ("identifiers", "title"),
+    [
+        ({"region": "west", "order_number": "1042"}, "Order number 1042 · Region west"),
+        # The end of the id tells cases apart; its start is when the case began.
+        ({}, "Case 9f8e7d6c"),
+        (None, "Case 9f8e7d6c"),
+    ],
+)
+def test_a_case_is_titled_by_its_identifiers_in_words_by_name(identifiers, title):
+    from idp_common.workflows.cases import case_title
+
+    case = {"caseId": "c-0193a5b2c4d50000009f8e7d6c", "identifiers": identifiers}
+    assert case_title(case) == title
+
+
 # --- definitions ---------------------------------------------------------------------
 
 

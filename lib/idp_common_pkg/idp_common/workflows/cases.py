@@ -28,8 +28,9 @@ event is the fold of the events up to it, and it needs no Step Functions history
 
 Identifier values are data: they are stored, and shown to callers who may read the case,
 including in the plain-language summary of ``case_started`` ("Claim CLM-1 received for
-policy HPM-1"), but never logged. Nothing in this module logs a value it was given, or a
-summary.
+policy HPM-1"), but never logged. The case's title (``case_title``) holds them too, and
+its review items show it to the people who work their queues. Nothing in this module
+logs a value it was given, a summary or a title.
 """
 
 from __future__ import annotations
@@ -135,6 +136,17 @@ def normalize_identifiers(identifiers: Optional[Mapping[str, Any]]) -> dict[str,
     if len(out) > MAX_IDENTIFIERS:
         raise CaseError(f"at most {MAX_IDENTIFIERS} identifiers")
     return out
+
+
+def case_title(case: Mapping[str, Any]) -> str:
+    """What people call a case: its identifiers in words, by name, such as "Order
+    number 1042 · Region west". A case with none is "Case" and the end of its id,
+    which tells cases apart; the start of the id is when the case began."""
+    words = [
+        f"{key[:1].upper()}{key[1:].replace('_', ' ')} {value}"
+        for key, value in sorted((case.get("identifiers") or {}).items())
+    ]
+    return " · ".join(words) or f"Case {case['caseId'][-8:]}"
 
 
 # ---------------------------------------------------------------------------
