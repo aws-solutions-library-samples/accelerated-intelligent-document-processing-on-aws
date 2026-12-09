@@ -1602,6 +1602,23 @@ export const getReviewItem = /* GraphQL */ `
     getReviewItem(objectKey: $objectKey) {
       item {
         objectKey
+        subject
+        case {
+          caseId
+          workflowId
+          workflowRevision
+          stepId
+          seq
+          correlationId
+          title
+          reason
+          dueAt
+          timeoutAt
+          documents {
+            objectKey
+            label
+          }
+        }
         cycleId
         profile
         queue
@@ -2504,6 +2521,23 @@ export const listMyReviewWork = /* GraphQL */ `
     listMyReviewWork(limit: $limit, nextToken: $nextToken) {
       items {
         objectKey
+        subject
+        case {
+          caseId
+          workflowId
+          workflowRevision
+          stepId
+          seq
+          correlationId
+          title
+          reason
+          dueAt
+          timeoutAt
+          documents {
+            objectKey
+            label
+          }
+        }
         cycleId
         profile
         queue
@@ -2584,6 +2618,23 @@ export const listReviewQueueItems = /* GraphQL */ `
     listReviewQueueItems(queueProfile: $queueProfile, queueName: $queueName, claimable: $claimable, limit: $limit, nextToken: $nextToken) {
       items {
         objectKey
+        subject
+        case {
+          caseId
+          workflowId
+          workflowRevision
+          stepId
+          seq
+          correlationId
+          title
+          reason
+          dueAt
+          timeoutAt
+          documents {
+            objectKey
+            label
+          }
+        }
         cycleId
         profile
         queue

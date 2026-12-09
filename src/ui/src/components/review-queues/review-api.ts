@@ -357,6 +357,13 @@ export const reasonText = (
 /** The file name part of an object key, for compact display. */
 export const documentName = (objectKey: string): string => objectKey.split('/').pop() || objectKey;
 
+/** Whether a review item is about a step of a workflow case (its `subject`) rather than a document. */
+export const isCaseItem = (item: { subject?: string | null } | null | undefined): boolean => item?.subject === 'case';
+
+/** What a review item is called: its case's title, or its document's file name. */
+export const itemName = (item: { objectKey: string; case?: { title: string } | null }): string =>
+  item.case?.title || documentName(item.objectKey);
+
 /** The `CODE` of a review API refusal ("STALE_DRAFT: a newer draft was saved"), or null. */
 export const reviewErrorCode = (err: unknown): string | null => {
   const message = extractGraphQLErrorMessage(err);

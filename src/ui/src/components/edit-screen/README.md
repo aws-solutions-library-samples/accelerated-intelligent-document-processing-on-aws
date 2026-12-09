@@ -30,9 +30,15 @@ calls.
 | ---------------- | ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------- |
 | Direct edit      | `DocumentEdit.tsx`       | `direct-edit-model.tsx`          | `document-edit-adapter.ts`, `document-edit-save.ts`                                   |
 | Production item  | `ProductionItemEdit.tsx` | `production-item-edit-model.tsx` | `production-item-edit-adapter.ts`                                                     |
+| Case item        | `CaseItemEdit.tsx`       | `case-item-edit-model.tsx`       | `production-item-edit-adapter.ts`, without the document                               |
 | Test Studio item | `TestSetItemEdit.tsx`    | `test-set-item-edit-model.tsx`   | `test-set-item-edit-adapter.ts`, with the editor slots in `test-set-editor-slots.tsx` |
 
 A section result is read through `section-result.ts` (`fetchSectionResult`) in every mode.
+
+A case item is a review item about a step of a workflow case, opened at
+`/review-queues/cases/:key`. It has no document, so its model shows the case and the
+questionnaire, with no editor, and ends the review through the Production item's
+operations and dialogs.
 
 ## Adding an action
 

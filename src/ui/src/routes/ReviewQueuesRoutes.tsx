@@ -6,7 +6,8 @@
 // Production queue's page (Admin, and the Annotators listed on it, who reach it from Home › Queues)
 // and Review Studio › Review Management (Admin only). A Production item's former route,
 // items/:objectKey, redirects to the document's edit page (/documents/:objectKey/edit),
-// which opens the item while the document is in review.
+// which opens the item while the document is in review. A case item, the review of a
+// workflow case's step, has its own page, cases/:objectKey, for whoever works its queue.
 import React, { useCallback, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { defineMessages, useIntl } from 'react-intl';
@@ -15,6 +16,7 @@ import GenAIIDPTopNavigation from '../components/genai-idp-top-navigation';
 import ReviewQueuesLayout from '../components/review-queues/ReviewQueuesLayout';
 import QueuesPage from '../components/review-queues/QueuesPage';
 import ReviewQueuePage from '../components/review-queues/ReviewQueuePage';
+import CaseItemEdit from '../components/edit-screen/CaseItemEdit';
 import TestSetItemEdit from '../components/edit-screen/TestSetItemEdit';
 import AnnotationWorkspace from '../components/test-studio/AnnotationWorkspace';
 import { ReviewManagementToolsPanel, QueueToolsPanel } from '../components/review-queues/tools-panel';
@@ -55,6 +57,13 @@ export const TestSetItemPage = (): React.JSX.Element => {
   const { testSetId = '', objectKey = '' } = useParams();
   // Keyed on the item, so per-item state (the opened version transition) never carries over.
   return <TestSetItemEdit key={`${testSetId}/${objectKey}`} testSetId={testSetId} objectKey={objectKey} />;
+};
+
+/** A case item's page, keyed on the item, so nothing of one item carries over to the next. */
+const CaseItemPage = (): React.JSX.Element => {
+  // The router has already decoded the key once.
+  const { objectKey = '' } = useParams();
+  return <CaseItemEdit key={objectKey} objectKey={objectKey} />;
 };
 
 /**
@@ -137,6 +146,15 @@ const ReviewQueuesRoutes = (): React.JSX.Element => (
         element={
           <RequireRole roles={TEST_SET_ROLES}>
             <TestSetItemPage />
+          </RequireRole>
+        }
+      />
+      {/* A case item, which its Inbox notices link to: the roles of a queue's page (the API refuses an item of a queue the caller doesn't work). */}
+      <Route
+        path="cases/:objectKey"
+        element={
+          <RequireRole roles={QUEUE_ROLES}>
+            <CaseItemPage />
           </RequireRole>
         }
       />

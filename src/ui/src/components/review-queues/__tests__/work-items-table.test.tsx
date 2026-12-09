@@ -19,7 +19,9 @@ import { IntlProvider } from 'react-intl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import type { ReviewItem } from '../../../graphql/generated/operation-types';
 import WorkItemsTable, { REASON_CELL_CHARS, WORK_ITEM_COLUMNS, columnDisplayOf } from '../WorkItemsTable';
+import { fromReviewItem } from '../work-items';
 import type { WorkItem, WorkItemReason } from '../work-items';
 
 const KEY = 'test-work-items-preferences';
@@ -94,6 +96,29 @@ describe('WorkItemsTable document names', () => {
     expect(first).toBe('q3-customer-onboardi…g_package_final.pdf');
     expect(second.startsWith('q4-')).toBe(true);
     expect(cells[0].getAttribute('title')).toBe(keys[0]);
+  });
+});
+
+describe('WorkItemsTable case items', () => {
+  it('shows a case item by its title and its case reason beside a document, linking to its case page', () => {
+    const caseRow = fromReviewItem('review')({
+      objectKey: 'CASE#C-1042#review_dental',
+      queue: 'adjusters',
+      state: 'OPEN',
+      reasons: [],
+      reasonCount: 0,
+      isMine: false,
+      subject: 'case',
+      case: { title: 'Pet claim C-1042: dental line', reason: 'No rule covers it' },
+    } as unknown as ReviewItem);
+    const { container } = render(
+      <WorkItemsTable items={[caseRow, row('in/a.pdf')]} title="Items" columns={['document', 'reason']} preferencesKey={KEY} />,
+    );
+    const link = (i: number) => createWrapper(container).findTable()!.findBodyCell(i, 1)!.findLink()!.getElement();
+    expect(link(1).textContent).toBe('Pet claim C-1042: dental line');
+    expect(link(1).getAttribute('href')).toBe('#/review-queues/cases/CASE%23C-1042%23review_dental?from=review');
+    expect(createWrapper(container).findTable()!.findBodyCell(1, 2)!.getElement().textContent).toBe('No rule covers it');
+    expect(link(2).textContent).toBe('a.pdf');
   });
 });
 

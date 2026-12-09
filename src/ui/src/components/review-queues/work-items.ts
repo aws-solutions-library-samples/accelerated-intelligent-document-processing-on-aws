@@ -12,10 +12,10 @@
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ReviewItem, ReviewReason, TestSetTask } from '../../graphql/generated/operation-types';
-import { documentEditHref, testSetAnnotateHref } from '../../routes/constants';
+import { caseItemPath, documentEditHref, testSetAnnotateHref, withEditOrigin } from '../../routes/constants';
 import type { EditOrigin } from '../../routes/constants';
 import { QueueItemState, reviewItemStateView } from '../common/review-status';
-import { documentName, reasonText } from './review-api';
+import { documentName, isCaseItem, itemName, reasonText } from './review-api';
 import { productionWorkItemId, testSetWorkItemId } from './work-item-ids';
 import { policyFailureTotal } from './RoutedBy';
 import type { RoutedByLike } from './RoutedBy';
@@ -159,14 +159,17 @@ export const workItemView = (item: WorkItem, intl: IntlShape): WorkItemView => {
   };
 };
 
-/** One production review item, as a row whose link opens the edit page with its origin. */
+/**
+ * One production review item, as a row whose link opens the edit page with its origin. A
+ * case item is named by its case's title, gives its case's reason and opens the case page.
+ */
 export const fromReviewItem =
   (from: EditOrigin) =>
   (item: ReviewItem): WorkItem => ({
     id: productionWorkItemId(item.objectKey),
     source: 'production',
     objectKey: item.objectKey,
-    name: documentName(item.objectKey),
+    name: itemName(item),
     queue: item.queue,
     queueName: item.queueName || null,
     escalated: item.escalated,
@@ -177,14 +180,14 @@ export const fromReviewItem =
     routedBy: item.routedBy
       ? { ruleId: item.routedBy.ruleId, ruleLabel: item.routedBy.ruleLabel, fallbackReason: item.routedBy.fallbackReason }
       : null,
-    routingReason: item.routedBy?.reason?.trim() || null,
+    routingReason: (item.case?.reason ?? item.routedBy?.reason)?.trim() || null,
     policyFailureCount: policyFailureTotal(item.routedBy),
     // The backend state for an item held by its Annotator is CLAIMED; the UI says Assigned.
     state: item.state === QueueItemState.CLAIMED ? ASSIGNED_STATE : item.state,
     assignedTo: item.ownerEmail ?? null,
     assignedToYou: item.isMine,
     assignedToMe: item.isMine && item.state === QueueItemState.CLAIMED,
-    href: documentEditHref(item.objectKey, { from }),
+    href: isCaseItem(item) ? `#${withEditOrigin(caseItemPath(item.objectKey), from)}` : documentEditHref(item.objectKey, { from }),
     reviewItem: item,
   });
 

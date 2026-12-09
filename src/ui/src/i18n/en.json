@@ -7595,6 +7595,42 @@
     "defaultMessage": "Edit the document or view its source",
     "description": "Screen-reader name of the Edit | View switch, first in the edit page's action bar."
   },
+  "editScreen.caseItem.action.reject": {
+    "defaultMessage": "reject the item",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Reject failed on a case item's page."
+  },
+  "editScreen.caseItem.due": {
+    "defaultMessage": "Due",
+    "description": "Label, in a case item's Review information panel, of when the item is due: a date and time, or a dash when none is set."
+  },
+  "editScreen.caseItem.primaryHint": {
+    "defaultMessage": "Finish the review: submit your answers to the workflow.",
+    "description": "Hint of Submit in the action bar of a case item's page. Submit opens a dialog that asks for a reason and a note."
+  },
+  "editScreen.caseItem.rejectBody": {
+    "defaultMessage": "The review ends and the item is rejected. The workflow gets the rejection, with the answers you gave.",
+    "description": "Text of the dialog that Reject opens on a case item's page: what rejecting the item does."
+  },
+  "editScreen.caseItem.rejectHeader": {
+    "defaultMessage": "Reject this item",
+    "description": "Title of the dialog that Reject opens on a case item's page, which asks why the item is rejected."
+  },
+  "editScreen.caseItem.rejectHint": {
+    "defaultMessage": "End the review and reject this item. A reason is asked for first.",
+    "description": "Hover text of Reject in the action bar of a case item's page while it is available."
+  },
+  "editScreen.caseItem.step": {
+    "defaultMessage": "Step",
+    "description": "Label, in a case item's Review information panel, of the id of the workflow step that put the item in review."
+  },
+  "editScreen.caseItem.submitted": {
+    "defaultMessage": "{name} was submitted.",
+    "description": "Notice shown as a case item's page closes after Submit ended the review. {name} is the item's title."
+  },
+  "editScreen.caseItem.workflow": {
+    "defaultMessage": "Workflow",
+    "description": "Label, in a case item's Review information panel, of the workflow its case runs. A case item is a review item about a step of a workflow case, such as an insurance claim."
+  },
   "editScreen.directEdit.baselineCopying": {
     "defaultMessage": "Copying {name} to the evaluation baseline. Its evaluation status shows when the copy is done.",
     "description": "Notice after Use As Evaluation Baseline on a document's edit page started copying the document to the evaluation baseline. {name} is the document's file name."
@@ -11830,6 +11866,10 @@
   "reviewQueues.completionModal.complete": {
     "defaultMessage": "Complete the review",
     "description": "Review outcome option: the review is finished with the corrections made."
+  },
+  "reviewQueues.completionModal.completeCaseDescription": {
+    "defaultMessage": "Your answers go back to the workflow, which continues with them.",
+    "description": "Help under the Complete the review option for a case item, a review item about a step of a workflow case: completing it returns the answers to the workflow."
   },
   "reviewQueues.completionModal.completeDescription": {
     "defaultMessage": "Your corrections are kept and processing continues with them.",
