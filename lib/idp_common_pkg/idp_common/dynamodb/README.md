@@ -236,6 +236,12 @@ to those objects, constructs the service with `use_s3_page_lists=False`
 do. Such a service makes no S3 call: a document whose list is in S3 is read
 without pages, and an update leaves the stored list as it is.
 
+⚠️ A document read that way is not the whole document, so it must not be sent
+on to start a run. `run_plan.sender.build_run_message` refuses one
+(`tracking_pages.pages_not_loaded`), which is why the review-queue sweeper uses
+two services: one without S3 for its existence checks, and one that loads pages
+for the finalize message it sends.
+
 The `tracking/` prefix is reserved like `runs/` and `review/`
 (`idp_common.document_versions`). Run manifests exclude it. A reprocess from the
 beginning deletes it with the rest of the document's outputs, and its first step

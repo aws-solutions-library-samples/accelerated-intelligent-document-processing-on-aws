@@ -83,9 +83,14 @@ class TestSweep:
         import idp_common.review_queues.sweeper as sweeper_module
 
         built = MagicMock(name="ReviewSweeper")
+        no_s3_service = MagicMock(name="no_s3_service")
+        page_loading_service = MagicMock(name="page_loading_service")
         with (
             patch.object(sweeper_module, "ReviewSweeper", built),
-            patch("idp_common.docs_service.create_document_service") as documents,
+            patch(
+                "idp_common.docs_service.create_document_service",
+                side_effect=[no_s3_service, page_loading_service],
+            ) as documents,
             patch(
                 "idp_common.review_queues.service.create_finalize_sender"
             ) as finalize_sender,
@@ -101,10 +106,15 @@ class TestSweep:
         assert kwargs["tracker_function_name"] == "tracker-fn"
         assert kwargs["state_machine_arn"] == _ENV["STATE_MACHINE_ARN"]
         assert kwargs["output_bucket"] == "output-bucket"
-        assert kwargs["document_service"] is documents.return_value
-        # No S3: the sweeper only asks whether a document's row exists.
-        documents.assert_called_once_with(mode="dynamodb", use_s3_page_lists=False)
-        finalize_sender.assert_called_once_with(documents.return_value)
+        # Two services: the existence check reads only the row (no S3), and the
+        # finalize sender, which sends the whole document to a new run, loads
+        # a page list stored in S3.
+        assert [call.kwargs for call in documents.call_args_list] == [
+            {"mode": "dynamodb", "use_s3_page_lists": False},
+            {"mode": "dynamodb"},
+        ]
+        assert kwargs["document_service"] is no_s3_service
+        finalize_sender.assert_called_once_with(page_loading_service)
         assert kwargs["finalize_sender"] is finalize_sender.return_value
         assert sorted(c.args[0] for c in client.call_args_list) == [
             "lambda",

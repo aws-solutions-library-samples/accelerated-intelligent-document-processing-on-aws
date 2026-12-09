@@ -11646,6 +11646,14 @@ Resources:
               Action:
                 - s3:DeleteObject
               Resource: !Sub "${OutputBucket.Arn}/*/review/status.json"
+            # The finalize sender sends the whole document to the post-review
+            # run. A page list too large for the tracking item is stored in S3
+            # (idp_common.tracking_pages, #2439), and without it that run would
+            # start with no pages. Read only, and only those objects.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "${OutputBucket.Arn}/*/tracking/pages-*.json"
             # Inbox producer grants (lease notices go to one user; no Cognito).
             - Effect: Allow
               Action:

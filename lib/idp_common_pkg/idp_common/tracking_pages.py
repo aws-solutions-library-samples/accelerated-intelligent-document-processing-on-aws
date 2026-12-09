@@ -27,8 +27,10 @@ Every reader of the item goes through ``load_item_pages`` or
 ``hydrate_item_pages``. Reading ``item["Pages"]`` directly returns nothing for a
 document whose list is in S3.
 
-This module imports only ``boto3`` and the standard library, so a Lambda that
-reads the tracking item without the rest of ``idp_common`` can use it.
+This module imports only the standard library and
+``idp_common.document_versions`` (standard library only), and ``boto3`` on first
+use, so a Lambda that reads the tracking item without the rest of ``idp_common``
+can use it.
 """
 
 import hashlib
@@ -52,6 +54,31 @@ PAGES_URI_ATTRIBUTE = "PagesUri"
 #: and the JSON form is a close upper estimate of the list's DynamoDB size, not
 #: an exact one.
 MAX_INLINE_PAGES_BYTES = 200_000
+
+
+#: Set on a document object read from an item whose list is in S3 by a reader
+#: that did not follow the location (a listing, or a service built not to use
+#: S3): the location that was not read. See ``pages_not_loaded``.
+_PAGES_NOT_LOADED = "_pages_not_loaded_uri"
+
+
+def mark_pages_not_loaded(document: Any, uri: str) -> None:
+    """Record that ``document`` was read without the page list stored at ``uri``."""
+    setattr(document, _PAGES_NOT_LOADED, uri)
+
+
+def pages_not_loaded(document: Any) -> Optional[str]:
+    """The location of a page list ``document`` has but was read without.
+
+    ``None`` for a document that has its pages, or has none to have. A document
+    this answers for is complete in every other respect and safe to read a
+    status from or to write back (a write with no pages leaves the stored list
+    alone), but it must not be handed on as the whole document: a run started
+    from it would start with no pages.
+    """
+    if getattr(document, "pages", None):
+        return None
+    return getattr(document, _PAGES_NOT_LOADED, None)
 
 
 class PagesLocationError(ValueError):

@@ -523,6 +523,81 @@ class TestAServiceThatDoesNotUseS3:
         assert len(without_s3.get_document(KEY).pages) == 45
 
 
+class TestStartingARunFromTheDocument:
+    """A run message carries the whole document, so it needs the pages.
+
+    The review-queue sweeper re-sends a document to the run that follows a
+    review. Built over a service that does not read page lists from S3, it
+    would have queued a several-hundred-page document with no pages at all.
+    """
+
+    def _review_item(self):
+        from idp_common.review_queues.finalize import finalize_token
+        from idp_common.review_queues.models import ReviewItemRecord
+        from idp_common.review_queues.statuses import QueueItemState
+
+        return ReviewItemRecord(
+            doc_key=KEY,
+            cycle_id="cyc-0001",
+            profile="default",
+            queue="claims",
+            state=QueueItemState.FINALIZING.value,
+            enqueued_at="2026-10-16T00:00:00.000Z",
+            enqueued_at_ms=1,
+            sections=["1"],
+            version=1,
+            disposition="complete",
+            finalize_token=finalize_token(KEY, "cyc-0001", 1),
+            finalize_attempt=1,
+        )
+
+    def _sender(self, document_service):
+        from unittest.mock import MagicMock
+
+        from idp_common.review_queues.finalize import FinalizeSender
+
+        return FinalizeSender(MagicMock(), "queue-url", None, document_service)
+
+    def test_the_finalize_message_carries_pages_stored_in_s3(self, service):
+        service.update_document(_large_document())
+
+        body, _attributes = self._sender(service).build_message(self._review_item())
+
+        assert len(json.loads(body)["pages"]) == 554
+
+    def test_a_document_read_without_its_pages_is_not_sent(self, service, aws):
+        """A stripped document is refused, never queued."""
+        service.update_document(_large_document())
+        without_s3 = DocumentDynamoDBService(
+            dynamodb_client=DynamoDBClient(table_name=TABLE, region="us-east-1"),
+            s3_client=aws,
+            use_s3_page_lists=False,
+        )
+
+        with pytest.raises(ValueError, match="read without its page list"):
+            self._sender(without_s3).build_message(self._review_item())
+
+    def test_a_small_document_is_sent_by_either_service(self, service, aws):
+        service.update_document(_document(45))
+        without_s3 = DocumentDynamoDBService(
+            dynamodb_client=DynamoDBClient(table_name=TABLE, region="us-east-1"),
+            s3_client=aws,
+            use_s3_page_lists=False,
+        )
+
+        body, _attributes = self._sender(without_s3).build_message(self._review_item())
+
+        assert len(json.loads(body)["pages"]) == 45
+
+    def test_a_listed_document_is_marked_as_read_without_pages(self, service):
+        service.update_document(_large_document())
+
+        listed = service._dynamodb_item_to_document(_item(), load_stored_pages=False)
+
+        assert tracking_pages.pages_not_loaded(listed) == _item()["PagesUri"]
+        assert tracking_pages.pages_not_loaded(service.get_document(KEY)) is None
+
+
 def _must_not_be_called(name):
     def call(**_kwargs):
         raise AssertionError(f"s3.{name} was called by a service told not to use S3")

@@ -771,7 +771,9 @@ class DocumentDynamoDBService:
                 service makes no S3 call: a document whose page list is stored
                 in S3 is read without pages, and a list too large for the item
                 is left out of an update, which keeps the list the item already
-                has. Smaller documents are read and written as usual.
+                has. Smaller documents are read and written as usual. A
+                document read this way must not be sent on to start a run;
+                ``run_plan.sender.build_run_message`` refuses one.
         """
         self.client = dynamodb_client or DynamoDBClient(table_name=table_name)
         self._s3_client = s3_client
@@ -1513,6 +1515,11 @@ class DocumentDynamoDBService:
                 load_stored_pages and self._use_s3_page_lists
             ):
                 setattr(doc, _LOADED_PAGES_URI, pages_uri)
+            else:
+                # Read without its pages. Marked, so that code which would
+                # hand this document on as the whole document (a run message)
+                # can refuse instead of sending it with none.
+                tracking_pages.mark_pages_not_loaded(doc, pages_uri)
         if pages_data is not None:  # Ensure pages_data is not None before iterating
             for page_data in pages_data:
                 page_id = str(page_data.get("Id"))

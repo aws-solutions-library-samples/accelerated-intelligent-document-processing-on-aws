@@ -35,17 +35,21 @@ def _sweeper():
         from idp_common.review_queues.service import create_finalize_sender
         from idp_common.review_queues.sweeper import ReviewSweeper
 
-        # Read only to learn whether a review item's document still exists, by a
-        # function with no read access to the output bucket: a page list
-        # stored in S3 (idp_common.tracking_pages) is not followed.
+        # Two services, because the sweeper reads documents for two purposes.
+        # The existence check on each swept review item needs only the row, so
+        # it does not follow a page list stored in S3
+        # (idp_common.tracking_pages). The finalize sender builds the message a
+        # post-review run starts from, which is the whole document, so it loads
+        # the pages wherever they are stored.
         documents = create_document_service(mode="dynamodb", use_s3_page_lists=False)
+        finalize_documents = create_document_service(mode="dynamodb")
         _SWEEPER["s"] = ReviewSweeper(
             _STORE,
             sfn_client=boto3.client("stepfunctions"),
             lambda_client=boto3.client("lambda"),
             tracker_function_name=os.environ["WORKFLOW_TRACKER_FUNCTION_NAME"],
             state_machine_arn=os.environ["STATE_MACHINE_ARN"],
-            finalize_sender=create_finalize_sender(documents),
+            finalize_sender=create_finalize_sender(finalize_documents),
             document_service=documents,
             directory=QueueDirectory(),
             notifier=notify,

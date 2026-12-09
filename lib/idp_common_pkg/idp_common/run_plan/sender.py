@@ -18,6 +18,8 @@ import json
 import logging
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from idp_common import tracking_pages
+
 from .models import RUN_PLAN_ATTRIBUTE, RunPlan, RunPlanError, encode
 from .steps import RESUME
 
@@ -83,9 +85,19 @@ def build_run_message(
     stored. With a ``working_bucket`` this stores the document there.
 
     Raises:
-        RunPlanError, ValueError: as ``send_run``.
+        RunPlanError, ValueError: as ``send_run``. ``ValueError`` also for a
+        document that was read without its page list (its list is stored in
+        S3 and the reader did not follow it, ``tracking_pages``): the run
+        would start with no pages.
     """
     encoded = encode(plan)
+    unread_pages = tracking_pages.pages_not_loaded(document)
+    if unread_pages:
+        raise ValueError(
+            f"{document.input_key} was read without its page list "
+            f"({unread_pages}), so a run cannot be started from it; read it "
+            "with a document service that loads page lists from S3"
+        )
     if plan.start == RESUME:
         raise RunPlanError(
             "A plan that is sent names the step the run starts at; resolve "

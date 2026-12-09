@@ -1186,7 +1186,7 @@ def build_document_response(object_key):
         "Sections": doc.get("Sections", []),
         # Wherever the page list is stored: inline, or in S3 when it is too
         # large for the item (idp_common.tracking_pages).
-        "Pages": _convert_decimals(tracking_pages.load_item_pages(doc)),
+        "Pages": _convert_decimals(tracking_pages.load_item_pages(doc, s3_client)),
         "Metering": doc.get("Metering", ""),
         "EvaluationReportUri": doc.get("EvaluationReportUri", ""),
         "EvaluationStatus": doc.get("EvaluationStatus", ""),

@@ -50,7 +50,7 @@ def _response_for(mod, item, s3):
     resource.Table.return_value = table
     with (
         patch.object(mod, "dynamodb", resource),
-        patch.object(tracking_pages, "_default_s3_client", return_value=s3),
+        patch.object(mod, "s3_client", s3),
     ):
         return mod.build_document_response(KEY)
 
