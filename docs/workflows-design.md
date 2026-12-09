@@ -604,7 +604,7 @@ the host wrote it; nothing is copied.
 | `documentClass` | Optional. Only a document whose class (its first section's) is this one, compared without regard to case, resolves the wait |
 | `matchFact` | Optional. The extracted field compared with the identifier when the document carries no attribute for it; empty means the identifier's own name |
 | `timeoutSeconds`, `onTimeout` | The deadline (14 days by default) and where a timeout goes; empty means refer |
-| `profile` | Not used in this release: the document is read as the host processed it, under whatever profile its upload selected |
+| `profile` | Optional. Only a document the host processed under this configuration profile resolves the wait. The host records the profile its intake chose on the document's tracking row (`ConfigVersion`): the upload's `config-version` metadata, a prefix or attribute mapping, or the stack's active profile. A document processed under another profile leaves the wait going, so reprocessing it under this profile resolves the wait. Empty means any profile |
 
 **Registration.** The step compiles to a `Task` on
 `arn:<partition>:states:::lambda:invoke.waitForTaskToken` with `TimeoutSeconds` set to
@@ -614,16 +614,18 @@ event, `WaitRefused`, and the token resolved with the refer). Otherwise it write
 `CasesTable`:
 
 * `WAIT#<correlateBy>#<value>` / `CASE#<caseId>#<stepId>`, the **waiter**: `caseId`,
-  `stepId`, the task token, `documentClass`, `matchFact`, `since` and `expiresAt` (the
-  deadline, which is also the table's time to live);
+  `stepId`, the task token, `documentClass`, `matchFact`, `profile`, `since` and
+  `expiresAt` (the deadline, which is also the table's time to live);
 * `CASE#<caseId>` / `TOKEN#<stepId>` with `kind: wait_document`, the same token item a
   run_profile step stores, naming the waiter's key;
 * `WAITFACTS` / `<correlateBy>#<matchFact>`, which fields the correlator reads for an
   extracted match, kept for as long as the longest-lived waiter that needs it.
 
-It records `wait_started` (`{waitingFor, correlateBy, matchFact, documentClass, since,
-expiresAt}`, never the identifier's value), sets the case `waiting` with `waitingOn`
-`{kind: "document", stepId, since, expiresAt, waitingFor: <correlateBy>}`, and returns.
+It records `wait_started` (`{waitingFor, correlateBy, matchFact, documentClass, profile,
+since, expiresAt}`, never the identifier's value), sets the case `waiting` with
+`waitingOn` `{kind: "document", stepId, since, expiresAt, waitingFor: <correlateBy>,
+documentClass, profile, title}`, and returns. A sender can read there which profile to
+upload under.
 A retried invoke of the same state renews the token and registers nothing new.
 
 **Correlation (decision D-18).** The OutputBucket rule that serves run_profile steps
@@ -648,17 +650,27 @@ the wait goes on. It then looks for waiters in two passes:
    as an attribute is skipped here, so an attribute that names another claim is never
    overruled by an extracted value.
 
-A waiter counts when it is before its deadline and, if it names a `documentClass`, the
-document is of that class. Then:
+A waiter counts when it is before its deadline, when the document was processed under
+its `profile` if it names one (the tracking row's `ConfigVersion`; a row with none
+matches no profile), and when the document is of its `documentClass` if it names one.
+The profile is compared first, because the class and the facts are what the document's
+own profile read. Then:
 
 | Waiters that count | Outcome |
 |---|---|
-| None | Nothing is recorded anywhere; the function logs that no step waits, without any value |
+| None | Nothing is recorded anywhere, and the waiters go on waiting. The function logs, without any value, that no step waits, or how many waiting steps it passed over because they read another profile's documents |
 | Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
 | Two or more | The document is attached to no case. Nothing is recorded on any case, the `WorkflowCorrelationAmbiguous` metric (namespace `IDP/Workflows`, dimension `StackName`) is incremented, and the log records how many matched, without the value |
 
 Two steps of the same case waiting on the same value count as two, so they are
-ambiguous too. Facts larger than a step result can hold refer, as for run_profile.
+ambiguous too, unless their profiles or classes tell them apart. Facts larger than a
+step result can hold refer, as for run_profile.
+
+A document under another profile does not refer the step, because the same document can
+still be read the step's way: reprocessing it with the step's profile chosen (the web
+UI's **Reprocess** and the API's `reprocessDocument` both offer the choice) announces it
+again, and then it resolves the wait. A refer would end the wait for good, and any
+upload carrying the identifier could cause one.
 
 **Replay.** The state machine's `Assign` for an `ok` result writes `facts.<stepId>` and
 appends `{stepId, key, class, label, status}` to `documents`, and the case store's fold
@@ -687,9 +699,11 @@ attributes from the document's own tracking row, so the host's
 [indexed attribute keys](document-attributes.md#choosing-the-indexed-keys) are not
 needed, and indexing `claim_number` changes nothing here (it serves the document
 lookups in the UI and the API). The uploader must send the attribute (or the profile
-must extract the field the step's `matchFact` names), and the host's document versioning
-must be on (the default), because the run manifest is the event that announces a
-completed document; a document that is not reviewed and has no manifest is not seen.
+must extract the field the step's `matchFact` names), and, when the step names a
+`profile`, upload under it, with `config-version` metadata or through a prefix or
+attribute mapping that assigns it. The host's document versioning must be on (the
+default), because the run manifest is the event that announces a completed document; a
+document that is not reviewed and has no manifest is not seen.
 
 **Not done in this slice.**
 
@@ -700,8 +714,11 @@ completed document; a document that is not reviewed and has no manifest is not s
 * **A document that arrived first.** Only documents processed after the waiter exists
   are seen; one processed before the step started is not looked up. A later reprocess
   of it announces it again, and then it can resolve the wait.
-* **Re-running under the step's `profile`.** The document is read as processed; a
-  profile of the step's own would need a copy under `workflows/`, as run_profile makes.
+* **Re-running under the step's `profile`.** The step does not run its profile on a
+  document uploaded under another one. That would need a copy under `workflows/`, as
+  run_profile makes, and the document signal function reads only the OutputBucket. A
+  definition gets the same result with a `run_profile` step after the wait, whose
+  `document` is the awaited document's `documentKey`.
 * **A sweep for missed events.** The sweeper fails and cleans waiters but cannot find a
   document whose event was missed, because no index maps a value to documents without
   the host's attribute index; a reprocess announces the document again.

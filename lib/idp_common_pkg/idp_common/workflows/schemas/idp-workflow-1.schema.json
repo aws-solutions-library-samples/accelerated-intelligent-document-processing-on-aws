@@ -1438,7 +1438,7 @@
     },
     "WaitDocumentStep": {
       "additionalProperties": false,
-      "description": "Waits for a correlated document that arrives on its own, and reads its result.\n\n``correlateBy`` names the case identifier the document must carry, as a document\nattribute of the same name or, failing that, as an extracted field named\n``matchFact`` (the identifier's name when empty). ``profile`` is not used yet: the\ndocument is read as the host processed it (docs/workflows-design.md).",
+      "description": "Waits for a correlated document that arrives on its own, and reads its result.\n\n``correlateBy`` names the case identifier the document must carry, as a document\nattribute of the same name or, failing that, as an extracted field named\n``matchFact`` (the identifier's name when empty). ``profile`` names the\nconfiguration profile the host must have processed the document under; a document\nprocessed under another one does not resolve the wait. Empty accepts the profile\nthe upload selected (docs/workflows-design.md).",
       "properties": {
         "cite": {
           "items": {

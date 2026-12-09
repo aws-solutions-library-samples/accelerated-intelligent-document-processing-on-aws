@@ -190,8 +190,10 @@ class WaitDocumentStep(_Step):
 
     ``correlateBy`` names the case identifier the document must carry, as a document
     attribute of the same name or, failing that, as an extracted field named
-    ``matchFact`` (the identifier's name when empty). ``profile`` is not used yet: the
-    document is read as the host processed it (docs/workflows-design.md)."""
+    ``matchFact`` (the identifier's name when empty). ``profile`` names the
+    configuration profile the host must have processed the document under; a document
+    processed under another one does not resolve the wait. Empty accepts the profile
+    the upload selected (docs/workflows-design.md)."""
 
     type: Literal["wait_document"]
     correlate_by: str = Field(min_length=1, alias="correlateBy")

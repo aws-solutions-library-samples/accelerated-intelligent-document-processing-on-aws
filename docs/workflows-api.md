@@ -284,12 +284,13 @@ has been processed; the step's result, `{"status", "class", "facts", "documentKe
 described in [Running a profile on a document](workflows-design.md#running-a-profile-on-a-document).
 A case is likewise `waiting` while a `wait_document` step waits for a correlated
 document, with `waitingOn` `{"kind": "document", "stepId", "since", "expiresAt",
-"waitingFor", "documentClass", "title"}`, where `waitingFor` names the identifier the
-step correlates by (`claim_number`), and `documentClass` and `title` are the step's own
-(empty when the definition sets none), for a UI to say what is awaited; the step records `wait_started`, then `wait_resolved` (`{"method":
+"waitingFor", "documentClass", "profile", "title"}`, where `waitingFor` names the
+identifier the step correlates by (`claim_number`), and `documentClass`, `profile` and
+`title` are the step's own (empty when the definition sets none), for a UI to say what
+is awaited and which configuration profile to upload it under; the step records `wait_started`, then `wait_resolved` (`{"method":
 "identifier" | "extracted", "documentKey", "correlateBy"}`) and `document_result` when a
-document carrying that identifier has been processed, and its result has the
-run_profile shape. See
+document carrying that identifier has been processed (under the step's profile, when
+it names one), and its result has the run_profile shape. See
 [Waiting for a correlated document](workflows-design.md#waiting-for-a-correlated-document).
 A case is likewise `waiting` while a human task of it waits for an answer, with
 `waitingOn` `{"kind": "human_task", "stepId", "since", "expiresAt"}`, and `running`
