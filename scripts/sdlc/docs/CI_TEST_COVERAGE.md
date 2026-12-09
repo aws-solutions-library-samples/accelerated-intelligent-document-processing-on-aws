@@ -1377,7 +1377,10 @@ imported. A change to the reviewer takes effect once merged.
 configuration.** The argv carries `--restricted` and `--safe-mode`;
 `scripts/tests/test_ai_mr_review_session_scope.py` measures both properties on the
 pinned CLI against a scripted model on loopback (no Bedrock call), and skips where
-no CLI at the pinned version is installed, which includes both CIs. The measured
+no CLI at the pinned version is installed. In CI it runs in GitLab `unit_tests` and
+GitHub `scripts_coverage`, which install the pinned CLI for the failure agent's
+probe below; it is not required there, so it skips rather than fails if the CLI is
+missing. The measured
 cases, with and without the flags, are in the script's docstring. The worktree also
 has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
 `AGENTS.md` and `.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`.
@@ -1392,11 +1395,14 @@ removes it otherwise, denies the `Edit`, `Write`, `MultiEdit`, `NotebookEdit`,
 It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
-measures what the argv admits and refuses against a scripted model, and skips
-in both CIs for the same reason as the review's probe, so no CI lane runs these
-flags against the real CLI. A flag the pinned CLI rejects would show up as the
-agent's analysis missing from the summary, not as a red build; run that file with
-`FAILURE_AGENT_CLAUDE_BIN` pointing at a pinned install before moving the pin.
+measures what the argv admits and refuses against a scripted model. GitLab
+`unit_tests` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
+suites, install the pinned CLI and set `FAILURE_AGENT_REQUIRE_CLI=1`, which makes the
+test fail instead of skip when the CLI is missing or is not the pinned version; so a
+flag the pinned CLI rejects, or a rule that stops refusing, is a red build. Elsewhere
+it skips without the CLI; run that file with `FAILURE_AGENT_CLAUDE_BIN` pointing at a
+pinned install before moving the pin, and move the version in those two jobs'
+install lines with it (`test_failure_agent.py` asserts they match).
 
 **A review is checked before it is posted.** `posting_refusals` withholds a review
 whose text contains a value of one of the job's credential variables, a credential

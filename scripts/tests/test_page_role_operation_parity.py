@@ -88,9 +88,7 @@ CallSite = Tuple[str, str, Tuple[str, ...]]
 #: The GitHub issues that own the open findings below, one per cause. Every open entry
 #: names one, and an issue no entry names any more has been fixed: delete it here and
 #: close it.
-TRACKING_ISSUES: Dict[int, str] = {
-    2315: "The configuration page offers actions the signed-in role cannot perform",
-}
+TRACKING_ISSUES: Dict[int, str] = {}
 ISSUES_URL = (
     "https://github.com/aws-solutions-library-samples/"
     "accelerated-intelligent-document-processing-on-aws/issues/"
@@ -100,59 +98,7 @@ ISSUES_URL = (
 #: refuses: open bugs. Each value is the page the call is measured on, what the user
 #: sees, and the :data:`TRACKING_ISSUES` issue that owns it. Fixing one makes its roles
 #: stop being measured, which fails until the entry is deleted.
-OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {
-    (
-        "components/configuration-layout/ConfigurationLayout.tsx::ConfigurationLayout",
-        "syncBdaIdp",
-        ("Viewer",),
-    ): (
-        "/documents/config/:profile",
-        "The Sync from/to BDA actions on a profile's page depend on the profile using "
-        "BDA and not on role, so a Viewer's sync is sent and refused.",
-        2315,
-    ),
-    (
-        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
-        "deleteConfigVersion",
-        ("Author", "Viewer"),
-    ): (
-        "/documents/config",
-        "Delete Selected in ConfigurationVersionsTable has no role check while "
-        "deleting a profile is Admin only, and the refusal is only logged to the "
-        "console.",
-        2315,
-    ),
-    (
-        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
-        "setActiveVersion",
-        ("Viewer",),
-    ): (
-        "/documents/config",
-        "Activate in ConfigurationVersionsTable has no role check, so a Viewer's "
-        "activation is sent and refused, and the refusal is only logged.",
-        2315,
-    ),
-    (
-        "components/configuration-layout/ConfigurationProfilesPage.tsx::ConfigurationProfilesPage",
-        "syncBdaIdp",
-        ("Viewer",),
-    ): (
-        "/documents/config",
-        "Activate on a BDA profile syncs it to BDA first, which depends on the profile "
-        "using BDA and not on role, so a Viewer's sync is sent and refused.",
-        2315,
-    ),
-    (
-        "components/json-schema-builder/SchemaInspector.tsx::SchemaInspector",
-        "generateRuleJson",
-        ("Viewer",),
-    ): (
-        "/documents/config/:profile",
-        "The schema builder has no read-only mode, so a Viewer opening a Z3 policy "
-        "rule is offered Generate RuleJSON, which is refused.",
-        2315,
-    ),
-}
+OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {}
 
 #: Calls the derivation reaches for a role that the UI does not send for that role, each
 #: with what stops it. A role whose call is sent after all is an open finding, not this.

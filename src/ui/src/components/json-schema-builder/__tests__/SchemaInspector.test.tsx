@@ -16,6 +16,10 @@ import { describe, expect, it, vi, beforeEach, type Mock } from 'vitest';
 import type { ComponentProps } from 'react';
 import { IntlProvider } from 'react-intl';
 import SchemaInspector from '../SchemaInspector';
+
+// These cases are about the inspector, not about roles: the user may generate RuleJSON.
+// Which roles are offered it is SchemaInspector.ruleJsonRoles.test.tsx.
+vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ canWrite: true, canDeleteConfig: false }) }));
 import {
   X_AWS_IDP_VALIDATION_ENGINE,
   X_AWS_IDP_RULE_JSON,

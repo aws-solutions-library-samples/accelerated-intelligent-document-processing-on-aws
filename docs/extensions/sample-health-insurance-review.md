@@ -19,7 +19,7 @@ the [Feature Platform](../feature-platform.md) — the counterpart to the simple
 contract reference, this sample demonstrates a complete industry vertical —
 health insurance claims — exercising the parts of the platform Document Status
 does not: a **config preset** applied at install, a **pipeline hook**,
-**host-GraphQL calls from a feature UI**, and a multi-route feature API. It
+**host API calls from a feature UI**, and a multi-route feature API. It
 builds directly on the
 accelerator's [rule validation](../rule-validation.md) capability.
 
