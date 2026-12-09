@@ -1300,6 +1300,60 @@ def test_a_verdict_amount_that_is_a_binary_float_is_raised_not_written(world):
     assert "verdict" not in _types(runner, case_id)
 
 
+@pytest.mark.parametrize(
+    "args, missing",
+    [
+        # A step without missing sends none.
+        ({}, []),
+        (
+            {"missing": [{"item": "invoice", "required_by": "Payable amount"}]},
+            [{"item": "invoice", "required_by": "Payable amount"}],
+        ),
+        # JSONata gives a single match as the object itself.
+        (
+            {"missing": {"item": "invoice"}},
+            [{"item": "invoice", "required_by": "hold"}],
+        ),
+    ],
+)
+def test_a_verdict_records_what_is_missing_on_its_event_and_summary(
+    world, args, missing
+):
+    runner, _ = world
+    case_id = _case(runner)
+    step = {"verdict": "hold", "label": "On hold"}
+    out = _step(runner, case_id, "verdict", step, args, step_id="hold")
+    assert out["output"]["missing"] == missing
+    event = runner.cases.events(case_id)[-1]
+    assert (event["type"], event["output"]["missing"]) == ("verdict", missing)
+    assert runner.cases.get_case(case_id)["verdict"] == {
+        "verdict": "hold",
+        "label": "On hold",
+        "amount": None,
+        "missing": missing,
+    }
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ["invoice"],
+        [{"item": " "}],
+        [{"item": "invoice", "required_by": 3}],
+        [{"item": "invoice", "reason": "send it"}],
+        "invoice",
+    ],
+)
+def test_a_verdict_whose_missing_is_not_a_list_of_items_is_raised_not_written(
+    world, missing
+):
+    runner, _ = world
+    case_id = _case(runner)
+    with pytest.raises(VerdictRefused, match="the verdict's missing must be a list"):
+        _step(runner, case_id, "verdict", {"verdict": "hold"}, {"missing": missing})
+    assert "verdict" not in _types(runner, case_id)
+
+
 def test_the_built_in_verdicts_carry_the_reason_and_the_missing_items(world):
     runner, _ = world
     case_id = _case(runner)
@@ -1313,6 +1367,8 @@ def test_the_built_in_verdicts_carry_the_reason_and_the_missing_items(world):
     )
     assert out["output"]["verdict"] == "info_not_found"
     assert out["output"]["missing"] == [{"item": "date", "required_by": "Eligible"}]
+    summary = runner.cases.get_case(case_id)["verdict"]
+    assert summary["missing"] == [{"item": "date", "required_by": "Eligible"}]
 
 
 def test_an_error_is_recorded_from_the_lambda_cause(world):

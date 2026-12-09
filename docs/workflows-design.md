@@ -255,10 +255,10 @@ Every Lambda-backed step is a `Task` that invokes one function, `WorkflowStepsFu
 with `{caseId, stepId, kind, step, args, context}`. `step` is the step's definition with
 its expressions removed, because Step Functions evaluates any `{% … %}` string in a
 task's arguments; the evaluated expressions travel in `args` (a decision's `inputs`, a
-lookup's `args`, an accumulate's `deltas`, a verdict's `amount` and `reasons`). The
-function answers `{status, output, reason, missing}`, where `status` is `ok`, `refer`,
-`info_not_found` or `not_found`. The task's `Assign` then sets `$context`, and a `Choice`
-routes on the status:
+lookup's `args`, an accumulate's `deltas`, a verdict's `amount`, `reasons` and
+`missing`). The function answers `{status, output, reason, missing}`, where `status` is
+`ok`, `refer`, `info_not_found` or `not_found`. The task's `Assign` then sets
+`$context`, and a `Choice` routes on the status:
 
 | Status | Goes to |
 |---|---|
@@ -376,6 +376,15 @@ raises an error that the `Parallel` state's `Catch` sends to the built-in verdic
 
 **The built-in verdicts.** `Refer` and `InfoNotFound` are verdict tasks with the verdict
 `refer` or `info_not_found`, the reason, and the missing items when there are any.
+
+**Naming what is missing.** A verdict step's optional `missing` expression gives what
+the case still needs, as a list of `{item, required_by}`, the shape a decision step gives
+for a missing input. An entry without `required_by` gets the verdict step's id, and a
+single object counts as a list of one. A value of another shape fails the step: its
+error is recorded and the case refers. A hold verdict, for example, can name the invoice
+it waits for with `"missing": "{% [{'item': 'itemised invoice'}] %}"`. The `verdict`
+event and the case's verdict summary carry the list, and a calibration case can pin it
+with `expected.missing`.
 
 ### Decisions over a list
 

@@ -185,7 +185,9 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
   [`compileRevision`](#compilerevision) and [`activateRevision`](#activaterevision)).
 * A **case** is `{"caseId", "workflow": {"id", "revision"}, "ruleSet": {"id",
   "revision"}, "status": "running" | "waiting" | "closed" | "failed", "identifiers": {…},
-  "startedAt", "closedAt", "verdict"}`.
+  "startedAt", "closedAt", "verdict"}`. Once the case is closed, `verdict` is its
+  summary, `{"verdict", "label", "amount", "missing"}`. `missing` lists what the case
+  still needs as `[{"item", "required_by"}]`, and is empty when nothing is.
 * **Amounts** are decimal strings (`"486.00"`) in every request and response. They are
   never JSON numbers, so no client can turn one into a binary float.
 

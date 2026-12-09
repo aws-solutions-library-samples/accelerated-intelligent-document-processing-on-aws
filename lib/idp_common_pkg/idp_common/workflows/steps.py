@@ -1319,6 +1319,7 @@ class StepRunner:
                 "verdict": verdict["verdict"],
                 "label": verdict.get("label", ""),
                 "amount": verdict.get("amount"),
+                "missing": verdict.get("missing") or [],
             },
         )
         self._finish_calibration(case)
@@ -1361,7 +1362,7 @@ class StepRunner:
                 "label": str(step.get("label") or ""),
                 "amount": money,
                 "reasons": _reasons(args.get("reasons")) + _routed(step, args),
-                "missing": [],
+                "missing": _verdict_missing(args.get("missing"), step_id),
             },
         )
 
@@ -1924,6 +1925,31 @@ def _missing(value: Any) -> list[dict[str, str]]:
         for m in value
         if isinstance(m, Mapping)
     ]
+
+
+def _verdict_missing(value: Any, step_id: str) -> list[dict[str, str]]:
+    """A verdict step's ``missing``: ``[{item, required_by}]``, as a decision step
+    names a missing input, with ``required_by`` the step when not given. One object is
+    a list of one, as JSONata gives a single match. Anything else refuses the verdict;
+    the reason names no value."""
+    if value is None:
+        return []
+    out: list[dict[str, str]] = []
+    for entry in value if isinstance(value, list) else [value]:
+        entry = entry if isinstance(entry, Mapping) else {}
+        item, by = entry.get("item"), entry.get("required_by")
+        if (
+            not isinstance(item, str)
+            or not item.strip()
+            or (by is not None and not isinstance(by, str))
+            or set(entry) - {"item", "required_by"}
+        ):
+            raise StepRefusal(
+                "the verdict's missing must be a list of {item, required_by?} with "
+                "text items"
+            )
+        out.append({"item": item, "required_by": by or step_id})
+    return out
 
 
 _KINDS = {

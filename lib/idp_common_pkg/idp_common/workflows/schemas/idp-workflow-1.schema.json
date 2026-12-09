@@ -1452,6 +1452,20 @@
           "title": "Label",
           "type": "string"
         },
+        "missing": {
+          "anyOf": [
+            {
+              "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+              "pattern": "^\\{%[\\s\\S]*%\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Missing"
+        },
         "next": {
           "default": "",
           "title": "Next",

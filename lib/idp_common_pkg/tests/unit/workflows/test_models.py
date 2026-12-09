@@ -201,6 +201,20 @@ def test_an_unknown_field_is_refused():
         parse_definition(data)
 
 
+def test_a_verdict_names_what_is_missing_with_an_expression():
+    jsonschema = pytest.importorskip("jsonschema")
+    validator = jsonschema.Draft202012Validator(json_schemas()["idp-workflow-1"])
+    data = _definition()
+    data["steps"][4]["missing"] = "{% [{'item': 'itemised bill'}] %}"
+    assert parse_definition(data).steps[4].missing == data["steps"][4]["missing"]
+    validator.validate(data)
+    # A list written out is data, not an expression.
+    data["steps"][4]["missing"] = [{"item": "itemised bill"}]
+    with pytest.raises(ValidationError):
+        parse_definition(data)
+    assert not validator.is_valid(data)
+
+
 def test_every_step_type_the_runtime_executes_exists():
     assert EXECUTABLE_STEP_TYPES <= {
         "run_profile",
