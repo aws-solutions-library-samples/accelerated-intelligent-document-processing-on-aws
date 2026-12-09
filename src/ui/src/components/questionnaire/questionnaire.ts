@@ -87,6 +87,8 @@ export interface ReviewResult {
   submitted_at: string | null;
   answers: Answers;
   labels: Record<string, string | string[] | null>;
+  /** The edits of the item's editable draft parts it recorded. */
+  drafts: Drafts;
 }
 
 export interface ResultNote {
@@ -181,6 +183,9 @@ export const parseDrafts = (raw: unknown): Drafts => {
   return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'));
 };
 
+/** A document part of a result's content, which names its document; a case item shows its own parts with the item. */
+const isDocumentPart = (c: unknown): c is Record<string, unknown> => isRecord(c) && !!str(c.key);
+
 const parseResultValue = (value: unknown): ReviewResult | null => {
   if (!isRecord(value)) return null;
   const questionnaire = isRecord(value.questionnaire)
@@ -193,7 +198,7 @@ const parseResultValue = (value: unknown): ReviewResult | null => {
     }
   }
   const content = Array.isArray(value.content)
-    ? value.content.filter(isRecord).map((c) => ({
+    ? value.content.filter(isDocumentPart).map((c) => ({
         type: str(c.type),
         key: str(c.key) || undefined,
         version: typeof c.version === 'string' ? c.version : null,
@@ -217,6 +222,7 @@ const parseResultValue = (value: unknown): ReviewResult | null => {
     submitted_at: str(value.submitted_at) || null,
     answers: parseAnswers(value.answers),
     labels,
+    drafts: parseDrafts(value.drafts),
   };
 };
 

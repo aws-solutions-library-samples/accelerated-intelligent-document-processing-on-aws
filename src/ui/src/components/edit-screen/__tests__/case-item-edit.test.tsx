@@ -8,6 +8,8 @@
  * offers Claim, which claims it; the holder's answers are autosaved; Submit asks for the
  * ending without reading a run plan or offering Send back or reroute, then completes with
  * the answers; Reject sends its reason and the answers; Release saves the answers first.
+ * The content parts its workflow gave it show beside the questionnaire, and the holder's
+ * edits of an editable draft are autosaved and sent with Submit.
  */
 
 import React from 'react';
@@ -54,6 +56,15 @@ vi.mock('../use-edit-exit', () => ({ default: () => exit, useLeavePath: () => (q
 
 import CaseItemEdit from '../CaseItemEdit';
 import { barButtonLabels } from './edit-bar';
+
+/** What a workflow gives a case item: why, the bill's lines, a quote, a draft letter and the bill. */
+const PARTS = [
+  { type: 'reason', data: { text: 'Dental cleaning, $95: no rule covers it' } },
+  { type: 'line_items', data: { items: [{ description: 'Dental prophylaxis', amount: '95.00', highlight: true }] } },
+  { type: 'citation', data: { title: "The customer's attestation", text: 'Biscuit ate a sock.', source: 'Claim packet' } },
+  { type: 'draft', data: { name: 'letter', label: 'Letter to the clinic', text: 'Dear clinic', editable: true } },
+  { type: 'document', data: { key: 'claims/C-1042/bill.pdf', label: 'Vet bill' } },
+];
 
 const QUESTIONNAIRE = {
   id: 'adjusters',
@@ -183,6 +194,7 @@ describe('a case item', () => {
     expect(completeItem).toHaveBeenCalledWith(expect.objectContaining({ objectKey: KEY, cycleId: 'c1' }), {
       ending: { result: 'accepted', reason: undefined, reviewNote: undefined },
       answers: { covered: true },
+      drafts: {},
     });
     expect(exit).toHaveBeenCalledWith({
       to: '/review-queues/queues/adjusters',
@@ -199,10 +211,50 @@ describe('a case item', () => {
     expect(dialog().findHeader().getElement().textContent).toBe('Reject this item');
     act(() => dialogButton('Reject').click());
     await waitFor(() => expect(rejectItem).toHaveBeenCalledTimes(1));
-    expect(rejectItem.mock.calls[0].slice(1)).toEqual(['Not a covered pet', undefined, { covered: false }]);
+    expect(rejectItem.mock.calls[0].slice(1)).toEqual(['Not a covered pet', undefined, { covered: false }, {}]);
     await waitFor(() =>
       expect(exit).toHaveBeenCalledWith(expect.objectContaining({ message: 'Pet claim C-1042: dental line was rejected.' })),
     );
+  });
+
+  it('shows its content parts beside the questionnaire, with the reason once', async () => {
+    server.detail = detailFor({}, { content: JSON.stringify(PARTS) });
+    await renderPage();
+    const text = document.body.textContent ?? '';
+    for (const shown of ['Dental prophylaxis', '95.00', "The customer's attestation", 'Biscuit ate a sock.', 'Vet bill'])
+      expect(text).toContain(shown);
+    expect(text.split('Dental cleaning, $95: no rule covers it')).toHaveLength(2);
+    expect(screen.getByTestId('file-viewer')).toBeTruthy();
+    expect(page().findTextarea()!.getTextareaValue()).toBe('Dear clinic');
+  });
+
+  it("autosaves the holder's edit of a draft and sends it with Submit", async () => {
+    server.detail = detailFor({}, { content: JSON.stringify(PARTS), answers: JSON.stringify({ covered: true }), answersRevision: 1 });
+    await renderPage();
+    act(() => page().findTextarea()!.setTextareaValue('Dear Dr Lee'));
+    await waitFor(() => expect(saveAnswers).toHaveBeenCalledWith(expect.anything(), { covered: true }, 1, { letter: 'Dear Dr Lee' }), {
+      timeout: 4000,
+    });
+    fireEvent.click(barButton('Submit').getElement());
+    await waitFor(() => expect(dialog()?.findHeader().getElement().textContent).toBe('Finish the review'));
+    act(() => dialogButton('Complete review').click());
+    await waitFor(() => expect(completeItem).toHaveBeenCalledTimes(1));
+    expect(completeItem.mock.calls[0][1]).toMatchObject({ answers: { covered: true }, drafts: { letter: 'Dear Dr Lee' } });
+  }, 10000);
+
+  it('shows a submitted item its edits as recorded, and nothing to edit', async () => {
+    const result = {
+      queue: 'adjusters',
+      outcome: 'complete',
+      answers: { covered: true },
+      content: PARTS,
+      drafts: { letter: 'Dear Dr Lee' },
+    };
+    server.detail = detailFor({ state: 'COMPLETE', isMine: false }, { content: JSON.stringify(PARTS), result: JSON.stringify(result) });
+    await renderPage();
+    expect(page().findTextarea()).toBeNull();
+    expect(screen.getByText('Dear Dr Lee')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('What the item showed');
   });
 
   it('Release saves the latest answers first, then gives the item back', async () => {
