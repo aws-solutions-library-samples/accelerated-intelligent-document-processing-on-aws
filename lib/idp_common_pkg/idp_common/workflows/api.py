@@ -72,7 +72,6 @@ from .tasks import (
     TaskConflict,
     TaskNotFound,
     TaskStore,
-    editable_drafts,
     live_tasks,
     task_id,
     task_view,
@@ -1732,6 +1731,7 @@ class Api:
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
         from ..review_queues.exceptions import ReviewValidationError
+        from ..review_queues.parts import editable_drafts
         from ..review_queues.questionnaire import Questionnaire, check_answers
         from ..review_queues.results import (
             CHANNELS,

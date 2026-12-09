@@ -24,6 +24,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..review_queues.parts import PART_TYPES, PartAlias, PartType
 from .issues import Issue, append, pointer
 
 WORKFLOW_FORMAT = "idp-workflow/1"
@@ -321,27 +322,9 @@ EXECUTABLE_STEP_TYPES = frozenset(
 EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator"})
 
 
-#: The content parts a task can show, as the consumer's task view names them.
-TaskPartType = Literal[
-    "reason",
-    "facts",
-    "line_items",
-    "policy_clause",
-    "prior_cases",
-    "accumulators",
-    "draft",
-    "document",
-]
-TASK_PART_TYPES: tuple[str, ...] = (
-    "reason",
-    "facts",
-    "line_items",
-    "policy_clause",
-    "prior_cases",
-    "accumulators",
-    "draft",
-    "document",
-)
+#: The content part types a task can show: the review queues' (``review_queues.parts``),
+#: and the names three of them had first.
+TaskPartType = Literal[PartType, PartAlias]
 #: A task's queue: a review queue id, in the host review queues' id pattern.
 TASK_QUEUE_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
 
@@ -508,7 +491,9 @@ class TaskType(_Strict):
         }
     )
     #: The content part types its tasks show, in display order.
-    content: list[TaskPartType] = Field(default_factory=list, max_length=8)
+    content: list[TaskPartType] = Field(
+        default_factory=list, max_length=len(PART_TYPES)
+    )
     #: When a task is due, in seconds after it is created. A due date only: a task
     #: expires when its step's ``timeoutSeconds`` passes.
     sla_seconds: Optional[int] = Field(default=None, ge=60, le=31536000)

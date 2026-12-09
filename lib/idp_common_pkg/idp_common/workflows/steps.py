@@ -69,10 +69,8 @@ from .policies import (
     period_start,
 )
 from .tasks import (
-    TaskError,
     TaskStore,
     _iso_after,
-    content_parts,
     live_tasks,
     task_id,
     waiting_on_task,
@@ -1231,6 +1229,7 @@ class StepRunner:
         from ..review_queues.exceptions import ReviewConflict, ReviewValidationError
         from ..review_queues.keys import case_item_key
         from ..review_queues.models import CaseSubject
+        from ..review_queues.parts import content_parts
         from .models import HumanTaskStep, WorkflowDefinition, _walk
 
         case_id = case["caseId"]
@@ -1258,11 +1257,9 @@ class StepRunner:
         if task_type is None:
             raise TaskRefused(f"the revision has no task type {model.task_type!r}")
         try:
-            parts, dropped = content_parts(
-                storable(args) if args is not None else None, list(task_type.content)
-            )
-        except TaskError as error:
-            raise TaskRefused(str(error)) from error
+            parts, dropped = content_parts(args, task_type.content)
+        except ReviewValidationError as error:
+            raise TaskRefused(error.message) from error
         queue = model.queue or task_type.queue or f"wf-{workflow['id']}"
         # Read past the cache, which can seed the Default queue. Until a workflow
         # writes its queues' questions, the queue must already ask the task type's.

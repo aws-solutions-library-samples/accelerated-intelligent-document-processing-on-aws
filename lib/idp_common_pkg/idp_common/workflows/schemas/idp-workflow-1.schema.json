@@ -1274,15 +1274,19 @@
               "reason",
               "facts",
               "line_items",
+              "citation",
+              "checks",
+              "prior_results",
+              "totals",
+              "draft",
+              "document",
               "policy_clause",
               "prior_cases",
-              "accumulators",
-              "draft",
-              "document"
+              "accumulators"
             ],
             "type": "string"
           },
-          "maxItems": 8,
+          "maxItems": 9,
           "title": "Content",
           "type": "array"
         },

@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from idp_common.review_queues.api_models import UpdateQueueArgs
 from idp_common.review_queues.exceptions import ReviewConflict
+from idp_common.review_queues.parts import content_parts
 from idp_common.review_queues.questionnaire import Questionnaire
 from idp_common.workflows import api as wf
 from idp_common.workflows.cases import CaseStore, fold
@@ -34,7 +35,6 @@ from idp_common.workflows.steps import SYSTEM, StepRunner, TaskRefused
 from idp_common.workflows.tasks import (
     TaskNotFound,
     TaskStore,
-    content_parts,
     parse_task_id,
     task_id,
     waiting_on_task,
@@ -270,29 +270,6 @@ def test_a_timeout_with_no_on_timeout_refers():
     data["steps"][0].pop("onTimeout")
     data["steps"].pop()  # "late" is then unreachable
     assert _states(data)["ask.timeout"]["Next"] == REFER
-
-
-# --- content parts ------------------------------------------------------------------
-
-
-def test_content_parts_from_a_list_or_an_object():
-    declared = ["reason", "line_items", "draft"]
-    parts, dropped = content_parts(
-        [
-            {"type": "reason", "text": "Why", "cite": {"section": "1"}},
-            {"type": "line_items", "data": [{"amount": "1"}]},
-            {"type": "policy_clause", "text": "x"},
-        ],
-        declared,
-    )
-    assert parts == [
-        {"type": "reason", "data": {"text": "Why", "cite": {"section": "1"}}},
-        {"type": "line_items", "data": [{"amount": "1"}]},
-    ]
-    assert dropped == ["policy_clause"]
-    parts, dropped = content_parts({"draft": {"text": "d"}, "reason": "r"}, declared)
-    assert [p["type"] for p in parts] == ["reason", "draft"]
-    assert content_parts(None, declared) == ([], [])
 
 
 def test_a_task_id_is_opaque_and_checked():
@@ -550,7 +527,7 @@ def test_a_retried_invoke_takes_over_the_token_and_creates_nothing(world):
     [
         ("", None, "task token"),
         ("t", [{"type": "reason", "text": "x" * (210 * 1024)}], "bytes"),
-        ("t", "not parts", "list or an object"),
+        ("t", "not parts", "neither a list nor an object"),
     ],
 )
 def test_a_task_that_cannot_be_created_fails_the_invoke(world, token, args, needle):
