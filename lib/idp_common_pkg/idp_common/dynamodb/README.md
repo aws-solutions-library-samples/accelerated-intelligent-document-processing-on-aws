@@ -183,11 +183,63 @@ S3 object versions into a manifest):
     `VersionCount` counter on the doc item.
   - The run record's metering is `document.metering` only, the usage of that
     run, so the version of a reprocess shows what the reprocess cost.
-- `list_document_runs(object_key)` - All runs for a document, newest first.
-- `get_document_run(object_key, run_id)` - A single run record.
+  - A page list too large for the item is written to the run's own copy in S3
+    (see [Large page lists](#large-page-lists)), so a past version keeps the
+    pages it finished with.
+- `list_document_runs(object_key)` - All runs for a document, newest first, each
+  with its `Pages` list wherever it is stored.
+- `get_document_run(object_key, run_id)` - A single run record, with its `Pages`
+  list wherever it is stored.
 - `delete_document_run(object_key, run_id)` - Remove a run record and decrement
   `VersionCount` (S3 artifact cleanup is the caller's responsibility via
-  `document_versions.delete_run_artifacts`).
+  `document_versions.delete_run_artifacts`, which deletes everything under the
+  run's prefix, its page list included).
+
+#### Large page lists
+
+The document item holds one `Pages` entry per page, and a DynamoDB item cannot
+exceed 409,600 bytes. The size of the list follows what the pipeline writes per
+page, the classification reason in particular, so it is bounded by size and not
+by a page count.
+
+`update_document` and `create_document_run` store a list of up to
+`tracking_pages.MAX_INLINE_PAGES_BYTES` (200,000 bytes of JSON) in the item, as
+`Pages`. A larger list is written to the output bucket as JSON, and the item
+stores its location in `PagesUri`:
+
+| Record | Location |
+|---|---|
+| Document item | `<object key>/tracking/pages-<content hash>.json` |
+| Run item | `<object key>/runs/<run id>/pages.json` |
+
+An item has `Pages` or `PagesUri`, never both: each write sets one and removes
+the other, so a list that crosses the limit between two steps leaves nothing
+stale. The document item's key is derived from the list's content. The pointer
+therefore changes only when the item is written, a refused conditional update
+leaves the item on the list it had, and a step that does not change the pages
+stores nothing.
+
+`get_document`, `get_document_run` and `list_document_runs` return the pages
+from either place. `list_documents` and the other listing methods do not read
+S3, so a listed document whose list is stored there has no pages.
+
+⚠️ Code that reads the item without this service must call
+`idp_common.tracking_pages.load_item_pages(item)` or `hydrate_item_pages(item)`.
+`item.get("Pages")` is empty for a document whose list is in S3. The function
+needs `s3:GetObject` on `<output bucket>/*/tracking/pages-*.json` (and on
+`*/runs/*/pages.json` for run items); a read that is refused raises, and a list
+that no longer exists reads as no pages.
+
+A function that uses a document's status and never its pages, and has no access
+to those objects, constructs the service with `use_s3_page_lists=False`
+(`create_document_service(use_s3_page_lists=False)`), as the queue functions
+do. Such a service makes no S3 call: a document whose list is in S3 is read
+without pages, and an update leaves the stored list as it is.
+
+The `tracking/` prefix is reserved like `runs/` and `review/`
+(`idp_common.document_versions`). Run manifests exclude it. A reprocess from the
+beginning deletes it with the rest of the document's outputs, and its first step
+writes the list again. Deleting the document deletes both locations.
 
 #### The document's partition
 
@@ -351,6 +403,9 @@ shows up as a missing field in the UI, not as a schema error.
 - **SK**: `none` - Sort key (always "none" for documents)
 - **ObjectKey**: Document identifier
 - **ObjectStatus**: Document processing status
+- **PagesUri**: The S3 location of the page list, on a document whose list is
+  too large for the item. Such an item has no `Pages`; see
+  [Large page lists](#large-page-lists)
 - **Pages**: List of page objects with Id, Class, ImageUri, TextUri (the parsed
   text) and OcrPageDataUri, plus two OCR locations: TextConfidenceUri (the
   per-line OCR confidence) and RawTextUri (the raw OCR response). `get_document`

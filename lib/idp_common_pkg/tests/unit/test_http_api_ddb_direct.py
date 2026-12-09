@@ -9,6 +9,7 @@ The dispatcher lives outside the package, so we import it by path.
 """
 
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -164,6 +165,65 @@ def test_get_document_returns_raw_item(ddb_env):
     assert out["ObjectKey"] == "s3://bucket/key.pdf"
     assert out["ObjectStatus"] == "COMPLETED"
     assert out["PageCount"] == 5  # Decimal coerced to int
+
+
+def _put_document_with_pages_in_s3(ddb, key, profile=None):
+    """A tracking item whose page list is in S3, as update_document writes it."""
+    pages = [
+        {"Id": 1, "Class": "W2", "TextUri": f"s3://out/{key}/pages/1/result.json"},
+        {"Id": 2, "Class": "W2", "TextUri": f"s3://out/{key}/pages/2/result.json"},
+    ]
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket="out")
+    s3.put_object(
+        Bucket="out", Key=f"{key}/tracking/pages-abc.json", Body=json.dumps(pages)
+    )
+    item = {
+        "PK": f"doc#{key}",
+        "SK": "none",
+        "ObjectKey": key,
+        "PageCount": 2,
+        "PagesUri": f"s3://out/{key}/tracking/pages-abc.json",
+    }
+    if profile:
+        item["ConfigVersion"] = profile
+    ddb.Table("TrackingTable").put_item(Item=item)
+    return pages
+
+
+def test_get_document_returns_a_page_list_stored_in_s3(ddb_env):
+    """A list too large for the item is read from where the item points (#2439)."""
+    mod, ddb = ddb_env
+    pages = _put_document_with_pages_in_s3(ddb, "large.pdf")
+
+    out = mod.dispatch("getDocument", _ev({"ObjectKey": "large.pdf"}))
+
+    assert out["Pages"] == pages
+    assert out["PageCount"] == 2
+
+
+def test_a_refused_get_document_reads_no_page_list(ddb_env, monkeypatch):
+    """The scope check comes first: a refused caller causes no S3 read."""
+    mod, ddb = ddb_env
+    _put_document_with_pages_in_s3(ddb, "g.pdf", profile="globex-w2")
+    reads = []
+    monkeypatch.setattr(
+        mod.tracking_pages,
+        "hydrate_item_pages",
+        lambda item, *args: reads.append(item) or item,
+    )
+
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        mod.dispatch(
+            "getDocument",
+            _ev(
+                {"ObjectKey": "g.pdf"},
+                username="scoped@example.com",
+                groups=("Viewer",),
+            ),
+        )
+
+    assert reads == []
 
 
 def test_get_document_missing_returns_none(ddb_env):

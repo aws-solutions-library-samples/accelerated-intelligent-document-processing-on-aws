@@ -84,6 +84,12 @@ s3://<output-bucket>/loan-12345/package.pdf/
     └── 20250707T141530Z-exec-b/manifest.json   ← version 2 (current)
 ```
 
+A version's page list (each page's class, classification reason and artifact
+locations) is part of its run record. For a document of several hundred pages
+the list is too large for the record, and the version keeps it in its own
+`runs/<run id>/pages.json` object instead. The version shows the same pages
+either way, and deleting the version deletes that object with it.
+
 ## Reprocessing
 
 Reprocessing a document starts a new run, and the run becomes a new version when it

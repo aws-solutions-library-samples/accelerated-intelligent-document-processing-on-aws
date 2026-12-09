@@ -1318,6 +1318,37 @@ class TestProcessorFullTextCache:
             yield client
 
     @pytest.mark.unit
+    def test_a_page_list_stored_in_s3_is_read_for_the_document_text(self, s3):
+        """A page list too large for the tracking item is stored in S3 (#2439).
+
+        The row then carries ``PagesUri`` and no ``Pages``. Read from the row
+        alone, such a document has no pages, and the chat answered that its text
+        was unavailable.
+        """
+        import json
+
+        pages_key = f"{_DOC_KEY}/tracking/pages-abc.json"
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=pages_key,
+            Body=json.dumps([self._page(1), self._page(2)]).encode(),
+        )
+
+        result, bedrock, _publishes = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "ObjectKey": _DOC_KEY,
+                "PagesUri": f"s3://output-bucket/{pages_key}",
+            },
+        )
+
+        assert result.get("ok") is not False, result
+        sent = self._sent_text(bedrock)
+        assert "PAGE ONE" in sent
+        assert "PAGE TWO" in sent
+
+    @pytest.mark.unit
     def test_a_turn_before_any_page_text_writes_no_cache_and_skips_the_model(self, s3):
         result, bedrock, publishes = self._turn(
             s3, {"ObjectStatus": "QUEUED", "Pages": []}

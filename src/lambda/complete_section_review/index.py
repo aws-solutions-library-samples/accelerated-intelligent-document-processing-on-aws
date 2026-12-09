@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import boto3
 
-from idp_common import document_scope
+from idp_common import document_scope, tracking_pages
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 from idp_common.models import Status
@@ -1184,7 +1184,9 @@ def build_document_response(object_key):
         "WorkflowStatus": doc.get("WorkflowStatus", ""),
         "PageCount": doc.get("PageCount", 0),
         "Sections": doc.get("Sections", []),
-        "Pages": doc.get("Pages", []),
+        # Wherever the page list is stored: inline, or in S3 when it is too
+        # large for the item (idp_common.tracking_pages).
+        "Pages": _convert_decimals(tracking_pages.load_item_pages(doc)),
         "Metering": doc.get("Metering", ""),
         "EvaluationReportUri": doc.get("EvaluationReportUri", ""),
         "EvaluationStatus": doc.get("EvaluationStatus", ""),

@@ -11,13 +11,14 @@ storage and retrieval through direct DynamoDB operations, bypassing AppSync.
 import datetime
 import json
 import logging
+import os
 import re
 import time
 import uuid
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
-from idp_common import testrun_documents
+from idp_common import testrun_documents, tracking_pages
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
     DynamoDBClient,
@@ -331,8 +332,9 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
     confidence at all (GitHub #2258).
 
     Returns only the keys the reader cannot recover by itself. The ``Pages``
-    list is inline in the item and uncapped, and the item has DynamoDB's
-    409,600-byte ceiling (see the alert caps below), so a location is omitted
+    list is inline in the item up to ``tracking_pages.MAX_INLINE_PAGES_BYTES``,
+    and the item has DynamoDB's 409,600-byte ceiling (see the alert caps
+    below), so a location is omitted
     when it is the OCR step's own sibling of ``TextUri``
     (``_sibling_ocr_output``), which ``get_document`` derives. That is every page
     the standard OCR path writes, so those items stay byte-identical to what
@@ -361,6 +363,59 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
     ):
         locations["RawTextUri"] = page.raw_text_uri
     return locations
+
+
+#: Where ``_place_pages`` decides a page list goes: in the item, in S3 (with its
+#: URI), or nowhere, when it is too large for the item and the service was told
+#: not to use S3, so the write leaves the list out.
+_PAGES_INLINE = "inline"
+_PAGES_IN_S3 = "s3"
+_PAGES_NOT_WRITTEN = "not-written"
+
+#: Set on a Document read from an item whose page list is in S3: the location it
+#: was read from. A write of the same list back finds it already stored there.
+#: Not a model field, so it is not carried through ``Document.to_dict``.
+_LOADED_PAGES_URI = "_loaded_pages_uri"
+
+
+def serialize_document_pages(
+    document: Document, *, warn_on_skipped: bool = False
+) -> List[Dict[str, Any]]:
+    """Serialize a document's pages as the tracking and run items store them.
+
+    One entry per page whose id is an integer (the schema's page ids are
+    integers; any other page is left out). Shared by the live doc item writer
+    (update_document) and the run-record writer (create_document_run), so the
+    two store the same entries, and by both wherever the list is stored: inline
+    in the item, or in S3 when it is too large (``idp_common.tracking_pages``).
+    """
+    pages_data: List[Dict[str, Any]] = []
+    for page_id, page in document.pages.items():
+        try:
+            page_id_int = int(page_id)
+        except ValueError:
+            if warn_on_skipped:
+                logger.warning(f"Skipping page {page_id} - ID is not an integer")
+            continue
+        page_data: Dict[str, Any] = {
+            "Id": page_id_int,
+            "Class": page.classification or "",
+            "ImageUri": page.image_uri or "",
+            "TextUri": page.parsed_text_uri or page.raw_text_uri or "",
+            "OcrPageDataUri": page.ocr_page_data_uri or "",
+        }
+        # Where the page's OCR confidence and raw OCR response live, so a
+        # document rebuilt from the item for reprocessing still has them
+        # (#2258). Omitted when absent or derivable from TextUri.
+        page_data.update(serialize_page_ocr_locations(page))
+        # Optional classification signals: the confidence in Class, the model's
+        # reason for it, and the "start"/"continue" boundary signal that
+        # sectionSplitting: llm_determined splits on. Persisted so a surprising
+        # classification or section merge can be audited after the fact instead
+        # of re-derived from Lambda logs. Each is omitted when absent.
+        page_data.update(serialize_page_classification_signals(page))
+        pages_data.append(page_data)
+    return pages_data
 
 
 #: The page-output layout every OCR backend writes (``OcrService``):
@@ -696,6 +751,8 @@ class DocumentDynamoDBService:
         self,
         dynamodb_client: Optional[DynamoDBClient] = None,
         table_name: Optional[str] = None,
+        s3_client: Optional[Any] = None,
+        use_s3_page_lists: bool = True,
     ):
         """
         Initialize the DocumentDynamoDBService.
@@ -703,8 +760,104 @@ class DocumentDynamoDBService:
         Args:
             dynamodb_client: Optional DynamoDBClient instance. If not provided, a new one will be created.
             table_name: Optional DynamoDB table name. Used only if dynamodb_client is not provided.
+            s3_client: Optional boto3 S3 client, used only for a document whose
+                page list is too large for the tracking item
+                (``idp_common.tracking_pages``). Created on first use if not
+                provided, so a service that only handles smaller documents
+                never creates one.
+            use_s3_page_lists: Pass ``False`` in a function that does not use a
+                document's pages and has no access to the output bucket (the
+                queue functions, which read a document for its status). Such a
+                service makes no S3 call: a document whose page list is stored
+                in S3 is read without pages, and a list too large for the item
+                is left out of an update, which keeps the list the item already
+                has. Smaller documents are read and written as usual.
         """
         self.client = dynamodb_client or DynamoDBClient(table_name=table_name)
+        self._s3_client = s3_client
+        self._use_s3_page_lists = use_s3_page_lists
+
+    def _s3(self) -> Any:
+        """The S3 client for page lists stored outside the item, made on demand."""
+        if self._s3_client is None:
+            import boto3
+
+            self._s3_client = boto3.client("s3")
+        return self._s3_client
+
+    def _pages_bucket(
+        self, document: Document, pages_data: List[Dict[str, Any]]
+    ) -> Optional[str]:
+        """The bucket a document's page list is stored in when it leaves the item.
+
+        The document's output bucket. A document rebuilt from the tracking item
+        does not carry it, so the function's ``OUTPUT_BUCKET`` and then the
+        bucket the pages' own artifacts are in are the fallbacks.
+        """
+        return (
+            document.output_bucket
+            or os.environ.get("OUTPUT_BUCKET")
+            or tracking_pages.bucket_of_pages(pages_data)
+        )
+
+    def _place_pages(
+        self,
+        document: Document,
+        pages_data: List[Dict[str, Any]],
+        key_for: Callable,
+        *,
+        content_addressed: bool,
+    ) -> tuple[str, Optional[str]]:
+        """Decide where ``pages_data`` is stored, writing it to S3 if it goes there.
+
+        Returns ``(_PAGES_INLINE, None)`` when the list fits in the item,
+        ``(_PAGES_IN_S3, uri)`` when it was too large and is stored at ``uri``,
+        and ``(_PAGES_NOT_WRITTEN, None)`` when it is too large and this service
+        does not use S3 (``use_s3_page_lists=False``). ``key_for`` maps the
+        serialized list to its object key.
+
+        With ``content_addressed`` (the live document's keys), an equal key is
+        an equal list, so nothing is written when the list is already stored:
+        the document was read from that location, or an object exists there.
+        Most pipeline steps do not change the pages, so they store nothing, and
+        a writer that only passes a document on needs read access and no write
+        access.
+
+        A list that is too large but has no bucket to go to is left inline, with
+        a warning; the item write then succeeds or fails on its size as before.
+        A failed S3 write propagates, so the item never points at a list that
+        was not stored.
+        """
+        body = tracking_pages.serialize_pages(pages_data)
+        if not tracking_pages.exceeds_inline_limit(body):
+            return _PAGES_INLINE, None
+        if not self._use_s3_page_lists:
+            logger.info(
+                f"Leaving the stored page list of {document.input_key} as it is: "
+                f"the list ({len(body)} bytes) is too large for the item and "
+                "this service does not write page lists to S3"
+            )
+            return _PAGES_NOT_WRITTEN, None
+        bucket = self._pages_bucket(document, pages_data)
+        if not bucket:
+            logger.warning(
+                f"Page list of {document.input_key} is {len(body)} bytes, over "
+                "the inline limit, and no output bucket is known; writing it "
+                "inline"
+            )
+            return _PAGES_INLINE, None
+        key = key_for(body)
+        uri = f"s3://{bucket}/{key}"
+        if content_addressed and (
+            getattr(document, _LOADED_PAGES_URI, None) == uri
+            or tracking_pages.pages_object_exists(self._s3(), bucket, key)
+        ):
+            return _PAGES_IN_S3, uri
+        tracking_pages.store_pages(self._s3(), bucket, key, body)
+        logger.info(
+            f"Stored page list of {document.input_key} ({len(body)} bytes) at {uri}"
+        )
+        return _PAGES_IN_S3, uri
 
     def _generate_shard_info(self, queued_time: str) -> tuple[str, str]:
         """
@@ -910,41 +1063,37 @@ class DocumentDynamoDBService:
             expression_names["#PageCount"] = "PageCount"
             expression_values[":PageCount"] = document.num_pages
 
-        # Convert pages
+        # Convert pages. The list is written inline unless it is too large for
+        # the item, in which case it goes to S3 and the item stores its location
+        # (#2439). Whichever attribute is not written is removed, so a document
+        # whose list crosses the limit between two writes, in either direction,
+        # is never left with both a list and a pointer.
+        pages_attribute_to_remove = None
         if document.pages:
-            pages_data = []
-            for page_id, page in document.pages.items():
-                # In the DynamoDB schema, page IDs are integers
-                try:
-                    page_id_int = int(page_id)
-                except ValueError:
-                    logger.warning(f"Skipping page {page_id} - ID is not an integer")
-                    continue
-
-                page_data = {
-                    "Id": page_id_int,
-                    "Class": page.classification or "",
-                    "ImageUri": page.image_uri or "",
-                    "TextUri": page.parsed_text_uri or page.raw_text_uri or "",
-                    "OcrPageDataUri": page.ocr_page_data_uri or "",
-                }
-                # Where the page's OCR confidence and raw OCR response live, so
-                # a document rebuilt from this item for reprocessing still has
-                # them (#2258). Omitted when absent or derivable from TextUri.
-                page_data.update(serialize_page_ocr_locations(page))
-                # Optional classification signals — the confidence in Class, the
-                # model's reason for it, and the "start"/"continue" boundary
-                # signal that sectionSplitting: llm_determined splits on.
-                # Persisted so a surprising classification or section merge can
-                # be audited after the fact instead of re-derived from Lambda
-                # logs. Each is omitted when absent.
-                page_data.update(serialize_page_classification_signals(page))
-                pages_data.append(page_data)
+            pages_data = serialize_document_pages(document, warn_on_skipped=True)
 
             if pages_data:
-                set_expressions.append("#Pages = :Pages")
-                expression_names["#Pages"] = "Pages"
-                expression_values[":Pages"] = pages_data
+                placement, pages_uri = self._place_pages(
+                    document,
+                    pages_data,
+                    lambda body: tracking_pages.live_pages_key(
+                        document.input_key, body
+                    ),
+                    content_addressed=True,
+                )
+                # _PAGES_NOT_WRITTEN adds nothing: the item keeps the list it
+                # has.
+                if placement != _PAGES_NOT_WRITTEN:
+                    expression_names["#Pages"] = tracking_pages.PAGES_ATTRIBUTE
+                    expression_names["#PagesUri"] = tracking_pages.PAGES_URI_ATTRIBUTE
+                if placement == _PAGES_IN_S3:
+                    set_expressions.append("#PagesUri = :PagesUri")
+                    expression_values[":PagesUri"] = pages_uri
+                    pages_attribute_to_remove = "#Pages"
+                elif placement == _PAGES_INLINE:
+                    set_expressions.append("#Pages = :Pages")
+                    expression_values[":Pages"] = pages_data
+                    pages_attribute_to_remove = "#PagesUri"
 
         # Convert sections
         if document.sections:
@@ -1260,6 +1409,8 @@ class DocumentDynamoDBService:
         if document.hitl_status:
             if document.hitl_status not in LEGACY_PENDING:
                 remove_expressions.append("HITLPendingReview")
+        if pages_attribute_to_remove:
+            remove_expressions.append(pages_attribute_to_remove)
         if remove_expressions:
             update_expression += " REMOVE " + ", ".join(remove_expressions)
 
@@ -1271,7 +1422,12 @@ class DocumentDynamoDBService:
         return update_expression, expression_names, expression_values  # pyright: ignore[reportReturnType]
 
     def _dynamodb_item_to_document(
-        self, item: Dict[str, Any], *, with_policy_rule_validation: bool = False
+        self,
+        item: Dict[str, Any],
+        *,
+        with_policy_rule_validation: bool = False,
+        load_stored_pages: bool = True,
+        stored_pages: Optional[List[Dict[str, Any]]] = None,
     ) -> Document:
         """
         Convert DynamoDB item data to a Document object.
@@ -1281,6 +1437,14 @@ class DocumentDynamoDBService:
             with_policy_rule_validation: Also restore the policy rule validation
                 result from the JSON string this service stores it as. See
                 ``get_document``.
+            load_stored_pages: Read the page list from S3 when the item stores
+                its location instead of the list (``tracking_pages``). The
+                listing methods pass ``False``: one S3 read per listed document
+                is not worth pages a list does not show, so a document listed
+                that way has no pages when its list is in S3.
+            stored_pages: The list at the item's ``PagesUri`` when the caller
+                already holds it, as ``update_document`` does for the list it
+                has just written; it is then not read again.
 
         Returns:
             Document object populated with data from DynamoDB
@@ -1334,8 +1498,21 @@ class DocumentDynamoDBService:
                 logger.warning(f"Error processing metering data: {e}, using empty dict")
                 doc.metering = {}
 
-        # Convert pages
-        pages_data = item.get("Pages", [])
+        # Convert pages: the inline list, or the list at PagesUri when it was too
+        # large for the item (#2439).
+        pages_data = item.get(tracking_pages.PAGES_ATTRIBUTE, [])
+        pages_uri = item.get(tracking_pages.PAGES_URI_ATTRIBUTE)
+        if not pages_data and pages_uri:
+            if stored_pages is not None:
+                pages_data = stored_pages
+            elif load_stored_pages and self._use_s3_page_lists:
+                pages_data = tracking_pages.load_pages(
+                    self._s3(), pages_uri, object_key=item.get("ObjectKey")
+                )
+            if stored_pages is not None or (
+                load_stored_pages and self._use_s3_page_lists
+            ):
+                setattr(doc, _LOADED_PAGES_URI, pages_uri)
         if pages_data is not None:  # Ensure pages_data is not None before iterating
             for page_data in pages_data:
                 page_id = str(page_data.get("Id"))
@@ -1727,7 +1904,17 @@ class DocumentDynamoDBService:
 
         # Convert the response back to a Document object
         updated_item = response.get("Attributes", {})
-        updated_document = self._dynamodb_item_to_document(updated_item)
+        # A list this write stored in S3 is the one the item now points at, so
+        # it is handed to the conversion instead of being read back.
+        written_pages_uri = expression_values.get(":PagesUri")
+        updated_document = self._dynamodb_item_to_document(
+            updated_item,
+            stored_pages=serialize_document_pages(document)
+            if written_pages_uri
+            and updated_item.get(tracking_pages.PAGES_URI_ATTRIBUTE)
+            == written_pages_uri
+            else None,
+        )
 
         logger.info(f"Successfully updated document: {document.input_key}")
         return updated_document
@@ -2173,7 +2360,9 @@ class DocumentDynamoDBService:
         documents = []
         for item in response.get("Items", []):
             try:
-                documents.append(self._dynamodb_item_to_document(item))
+                documents.append(
+                    self._dynamodb_item_to_document(item, load_stored_pages=False)
+                )
             except Exception as e:
                 logger.warning(f"Failed to convert item to document: {e}")
 
@@ -2224,7 +2413,9 @@ class DocumentDynamoDBService:
         documents = []
         for item in response.get("Items", []):
             try:
-                documents.append(self._dynamodb_item_to_document(item))
+                documents.append(
+                    self._dynamodb_item_to_document(item, load_stored_pages=False)
+                )
             except Exception as e:
                 logger.warning(f"Failed to convert GSI item to document: {e}")
 
@@ -2818,27 +3009,26 @@ class DocumentDynamoDBService:
             item["Sections"] = sections_data
 
         if document.pages:
-            pages_data = []
-            for page_id, page in document.pages.items():
-                try:
-                    page_id_int = int(page_id)
-                except ValueError:
-                    continue
-                page_snapshot: Dict[str, Any] = {
-                    "Id": page_id_int,
-                    "Class": page.classification or "",
-                    "ImageUri": page.image_uri or "",
-                    "TextUri": page.parsed_text_uri or page.raw_text_uri or "",
-                    "OcrPageDataUri": page.ocr_page_data_uri or "",
-                }
-                page_snapshot.update(serialize_page_ocr_locations(page))
-                # Snapshot the classification signals too (confidence, reason,
-                # boundary), so a historical run can be audited for why its pages
-                # were classified — and its sections split — the way they were.
-                page_snapshot.update(serialize_page_classification_signals(page))
-                pages_data.append(page_snapshot)
+            # Snapshot the pages with their classification signals (confidence,
+            # reason, boundary), so a historical run can be audited for why its
+            # pages were classified, and its sections split, the way they were.
+            # A list too large for the item goes to S3 under this run's own
+            # prefix, so the run keeps its pages whatever later runs write, and
+            # deleting the run's artifacts deletes the list with them (#2439).
+            pages_data = serialize_document_pages(document)
             if pages_data:
-                item["Pages"] = pages_data
+                placement, pages_uri = self._place_pages(
+                    document,
+                    pages_data,
+                    lambda _body: tracking_pages.run_pages_key(
+                        document.input_key, run_id
+                    ),
+                    content_addressed=False,
+                )
+                if placement == _PAGES_IN_S3:
+                    item[tracking_pages.PAGES_URI_ATTRIBUTE] = pages_uri
+                elif placement == _PAGES_INLINE:
+                    item[tracking_pages.PAGES_ATTRIBUTE] = pages_data
 
         if expires_after:
             item["ExpiresAfter"] = expires_after
@@ -2886,6 +3076,9 @@ class DocumentDynamoDBService:
         """
         List all run (version) items for a document, newest first.
 
+        Each item carries its ``Pages`` list, read from the run's own copy in S3
+        when it was too large for the item (``tracking_pages``).
+
         Returns:
             List of run items (native Python types)
         """
@@ -2908,22 +3101,39 @@ class DocumentDynamoDBService:
                 break
         # run_id is timestamp-prefixed, so SK order is chronological.
         runs.sort(key=lambda r: r.get("SK", ""), reverse=True)
+        runs = [self._with_stored_pages(run) for run in runs]
         return convert_decimals_to_native(runs)  # type: ignore[return-value]
+
+    def _with_stored_pages(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        """``item`` with its ``Pages`` list read from S3 when it is stored there."""
+        if item.get(tracking_pages.PAGES_ATTRIBUTE) or not item.get(
+            tracking_pages.PAGES_URI_ATTRIBUTE
+        ):
+            return item
+        hydrated = tracking_pages.hydrate_item_pages(item, self._s3())
+        return hydrated if hydrated is not None else item
 
     def get_document_run(
         self, object_key: str, run_id: str
     ) -> Optional[Dict[str, Any]]:
-        """Get a single run (version) item for a document."""
+        """Get a single run (version) item for a document, with its ``Pages`` list.
+
+        The list is read from the run's own copy in S3 when it was too large for
+        the item (``tracking_pages``).
+        """
         item = self.client.get_item({"PK": f"doc#{object_key}", "SK": f"run#{run_id}"})
-        return convert_decimals_to_native(item) if item else None  # type: ignore[return-value]
+        if not item:
+            return None
+        return convert_decimals_to_native(self._with_stored_pages(item))  # type: ignore[return-value]
 
     def delete_document_run(self, object_key: str, run_id: str) -> bool:
         """
         Delete a run (version) item and decrement the doc's VersionCount.
 
-        S3 artifact cleanup (the pinned object versions and the manifest) is
-        the caller's responsibility — see
-        idp_common.document_versions.delete_run_artifacts.
+        S3 artifact cleanup (the pinned object versions, the manifest and the
+        run's page list when it is stored in S3) is the caller's
+        responsibility — see idp_common.document_versions.delete_run_artifacts,
+        which deletes everything under the run's prefix.
         """
         self.client.delete_item({"PK": f"doc#{object_key}", "SK": f"run#{run_id}"})
         try:

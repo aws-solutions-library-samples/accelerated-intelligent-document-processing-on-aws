@@ -57,7 +57,11 @@ logging.getLogger("idp_common.bedrock.client").setLevel(
 sfn = boto3.client("stepfunctions")
 sqs = boto3.client("sqs")
 dynamodb = boto3.resource("dynamodb")
-document_service = create_document_service()
+# This function uses a document's status and never its pages, and it may not
+# read a page list stored in S3 (idp_common.tracking_pages). So the service is
+# told not to use S3: such a document is read without pages, and a write leaves
+# the stored list as it is.
+document_service = create_document_service(use_s3_page_lists=False)
 concurrency_table = dynamodb.Table(os.environ["CONCURRENCY_TABLE"])
 state_machine_arn = os.environ["STATE_MACHINE_ARN"]
 MAX_CONCURRENT = int(os.environ.get("MAX_CONCURRENT", "5"))

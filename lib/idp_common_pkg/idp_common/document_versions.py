@@ -51,6 +51,19 @@ RUNS_PREFIX_SEGMENT = "runs"
 REVIEW_PREFIX_SEGMENT = "review"
 
 
+# Reserved sub-prefix holding the live document's page list when it is too large
+# for the tracking item (idp_common.tracking_pages). It is the tracking record's
+# own data, not an artifact a run produced, so run manifests exclude it: a run
+# record keeps its own copy under runs/. Like review/ it is NOT preserved by a
+# Reprocess from the beginning, whose first step writes the list again.
+TRACKING_PREFIX_SEGMENT = "tracking"
+
+
+def tracking_prefix(input_key: str) -> str:
+    """Return the reserved tracking prefix for a document, ``<key>/tracking/``."""
+    return f"{input_key}/{TRACKING_PREFIX_SEGMENT}/"
+
+
 def review_prefix(input_key: str) -> str:
     """Return the reserved review prefix for a document, e.g. ``<key>/review/``."""
     return f"{input_key}/{REVIEW_PREFIX_SEGMENT}/"
@@ -373,8 +386,9 @@ def list_current_output_versions(
 
     Uses ListObjectVersions and keeps only ``IsLatest`` non-delete-marker
     entries, excluding the reserved ``runs/`` prefix (prior run manifests are
-    not artifacts of this run) and ``review/`` (the review status object and
-    drafts belong to the review, not to a run). With ``input_bucket``, the
+    not artifacts of this run), ``review/`` (the review status object and
+    drafts belong to the review, not to a run) and ``tracking/`` (the tracking
+    record's page list; a run record keeps its own copy under ``runs/``). With ``input_bucket``, the
     outputs of documents stored beneath this one (:func:`nested_document_keys`)
     are excluded as well, so a run manifest pins only this document's objects.
 
@@ -389,7 +403,11 @@ def list_current_output_versions(
         List of ``{"key", "version_id", "size", "last_modified", "etag"}``.
     """
     prefix = f"{input_key}/"
-    excluded_prefixes = (runs_prefix(input_key), review_prefix(input_key))
+    excluded_prefixes = (
+        runs_prefix(input_key),
+        review_prefix(input_key),
+        tracking_prefix(input_key),
+    )
     nested = (
         nested_document_keys(s3_client, input_bucket, input_key)
         if input_bucket

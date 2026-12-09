@@ -44,6 +44,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from idp_common import tracking_pages
 from idp_common.api_adapter import caller_safe_error_message
 from idp_common.bedrock.client import (
     ASTRA_EFFORT_LEVELS,
@@ -244,9 +245,32 @@ def _default_model_for_region() -> str:
 
 
 def _get_document_record(object_key: str) -> dict:
+    """The document's tracking item, as stored.
+
+    Its page list may not be in it: a list too large for the item is stored in
+    S3 and the item carries only its location. Read pages with
+    ``_document_pages``, never from ``Pages`` directly.
+    """
     tracking_table = _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
     resp = tracking_table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
     return resp.get("Item") or {}
+
+
+def _document_pages(document: dict) -> list:
+    """The document's page list, wherever it is stored.
+
+    Read once per record and kept on it: an inline list as it is, a list stored
+    in S3 (``idp_common.tracking_pages``) from there. Reading ``Pages`` directly
+    would find no pages for a large document, and the chat would then answer
+    with no document text at all. A failed S3 read propagates for that reason.
+    """
+    if document.get(tracking_pages.PAGES_URI_ATTRIBUTE) and not document.get(
+        tracking_pages.PAGES_ATTRIBUTE
+    ):
+        document[tracking_pages.PAGES_ATTRIBUTE] = tracking_pages.load_item_pages(
+            document, _s3
+        )
+    return document.get(tracking_pages.PAGES_ATTRIBUTE) or []
 
 
 class ScopeLookupError(Exception):
@@ -535,7 +559,7 @@ _PAGE_MARKER = "<page-number>"
 
 def _pages_with_text(document: dict) -> int:
     """The number of the document's pages that name a text object."""
-    return sum(1 for page in document.get("Pages") or [] if page.get("TextUri"))
+    return sum(1 for page in _document_pages(document) if page.get("TextUri"))
 
 
 def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, bool]:
@@ -548,7 +572,7 @@ def _get_full_text(bucket: str, object_key: str, document: dict) -> tuple[str, b
     caching also requires ``COMPLETED``, where such a page has no text rather
     than text still to come.
     """
-    pages = document.get("Pages") or []
+    pages = _document_pages(document)
     sorted_pages = sorted(pages, key=lambda p: p.get("Id", 0))
     parts: list[str] = []
     complete = _pages_with_text(document) > 0
@@ -750,7 +774,7 @@ def _load_full_text(
     """
     fulltext_key = object_key + "/summary/fulltext.txt"
     cached, etag, last_modified = _read_cached_full_text(bucket, fulltext_key)
-    page_count = len(document.get("Pages") or [])
+    page_count = len(_document_pages(document))
     stale = _predates_current_run(last_modified, document)
     usable = bool(cached and cached.strip()) and not stale
     short = (

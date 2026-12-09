@@ -102,7 +102,8 @@ class TestSweep:
         assert kwargs["state_machine_arn"] == _ENV["STATE_MACHINE_ARN"]
         assert kwargs["output_bucket"] == "output-bucket"
         assert kwargs["document_service"] is documents.return_value
-        documents.assert_called_once_with(mode="dynamodb")
+        # No S3: the sweeper only asks whether a document's row exists.
+        documents.assert_called_once_with(mode="dynamodb", use_s3_page_lists=False)
         finalize_sender.assert_called_once_with(documents.return_value)
         assert kwargs["finalize_sender"] is finalize_sender.return_value
         assert sorted(c.args[0] for c in client.call_args_list) == [

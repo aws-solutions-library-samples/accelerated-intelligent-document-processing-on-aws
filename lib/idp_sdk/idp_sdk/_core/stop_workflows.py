@@ -244,8 +244,12 @@ class WorkflowStopper:
         try:
             console.print("[yellow]Aborting queued documents in database...[/yellow]")
 
-            # Initialize the document service with the table name
-            doc_service = DocumentDynamoDBService(table_name=self.documents_table)
+            # Initialize the document service with the table name. Only each
+            # document's status is read, so a page list stored in S3
+            # (idp_common.tracking_pages) is not fetched.
+            doc_service = DocumentDynamoDBService(
+                table_name=self.documents_table, use_s3_page_lists=False
+            )
 
             # Scan for documents with QUEUED status
             # The DynamoDB schema uses ObjectStatus field

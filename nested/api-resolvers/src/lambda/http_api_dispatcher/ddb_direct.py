@@ -31,7 +31,12 @@ from typing import Any, Dict
 import boto3
 from boto3.dynamodb.conditions import Key
 
-from idp_common import document_scope, page_tokens, testrun_documents
+from idp_common import (
+    document_scope,
+    page_tokens,
+    testrun_documents,
+    tracking_pages,
+)
 from idp_common.api_arguments import (
     PAGE_CURSOR_REFUSAL,
     encode_page_token,
@@ -342,7 +347,11 @@ def _get_document(event: Dict[str, Any]) -> Any:
     # Computed rather than stored, so the web UI can tell a test-run document from
     # an upload without repeating the rule (it hides Use As Evaluation Baseline,
     # which copyToBaseline refuses for such a document).
-    item = dict(item)
+    # A page list too large for the item is stored in S3 and the item carries its
+    # location (idp_common.tracking_pages). It is read here, after the scope and
+    # test-run checks above, so a refused caller causes no S3 read, and the
+    # answer has the same Pages list whichever way the list is stored.
+    item = dict(tracking_pages.hydrate_item_pages(item) or item)
     item["IsTestRunDocument"] = is_test_run
     return _to_native(item)
 

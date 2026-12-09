@@ -93,7 +93,11 @@ cloudwatch = boto3.client("cloudwatch")
 # `_delegate_job_results`. Created at import like the rest so the client is
 # reused across invocations rather than built on a rare path.
 lambda_client = boto3.client("lambda")
-document_service = create_document_service()
+# This function uses a document's status and never its pages, and it may not
+# read a page list stored in S3 (idp_common.tracking_pages). So the service is
+# told not to use S3: such a document is read without pages, and a write leaves
+# the stored list as it is.
+document_service = create_document_service(use_s3_page_lists=False)
 job_service = create_job_service()
 queue_url = os.environ["QUEUE_URL"]
 retentionDays = int(os.environ["DATA_RETENTION_IN_DAYS"])

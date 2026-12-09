@@ -32,7 +32,11 @@ _dynamodb = boto3.resource('dynamodb')
 _user_scope_cache = {}
 
 # Initialize document service (uses AppSync by default)
-document_service = create_document_service()
+# This function uses a document's status and never its pages, and it may not
+# read a page list stored in S3 (idp_common.tracking_pages). So the service is
+# told not to use S3: such a document is read without pages, and a write leaves
+# the stored list as it is.
+document_service = create_document_service(use_s3_page_lists=False)
 
 # Review queues: aborting withdraws the document's review item (claim released,
 # status object deleted). Built on first use; None when no table is configured.

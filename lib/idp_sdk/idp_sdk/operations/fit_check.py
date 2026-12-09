@@ -422,7 +422,10 @@ class FitCheckOperation:
         tracking = DocumentDynamoDBService(
             dynamodb_client=DynamoDBClient(
                 table_name=resources.get("DocumentsTable"), region=region
-            )
+            ),
+            # A page list too large for the tracking item is read from the
+            # output bucket (idp_common.tracking_pages), with this client.
+            s3_client=s3,
         )
         documents = []
         for sample in accepted:

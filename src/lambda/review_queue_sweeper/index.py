@@ -35,7 +35,10 @@ def _sweeper():
         from idp_common.review_queues.service import create_finalize_sender
         from idp_common.review_queues.sweeper import ReviewSweeper
 
-        documents = create_document_service(mode="dynamodb")
+        # Read only to learn whether a review item's document still exists, by a
+        # function with no read access to the output bucket: a page list
+        # stored in S3 (idp_common.tracking_pages) is not followed.
+        documents = create_document_service(mode="dynamodb", use_s3_page_lists=False)
         _SWEEPER["s"] = ReviewSweeper(
             _STORE,
             sfn_client=boto3.client("stepfunctions"),

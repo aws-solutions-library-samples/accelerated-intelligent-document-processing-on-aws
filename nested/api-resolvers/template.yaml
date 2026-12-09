@@ -4565,6 +4565,13 @@ Resources:
                 - !Ref FinetuningJobsResolverFunctionArn
                 - !Ref CalculateCapacityResolverFunctionArn
                 - !Ref VersionCheckResolverFunctionArn
+        # A page list too large for the tracking item is stored in S3 and the item
+        # carries its location (idp_common.tracking_pages, #2439), so getDocument
+        # reads it. Read only, and only those objects.
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*/tracking/pages-*.json"
         # Read the field->ARN map from SSM at cold start.
         - Statement:
             - Effect: Allow
