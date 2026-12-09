@@ -18,8 +18,12 @@ interface InfoLinkProps {
   onFollow?: LinkProps['onFollow'];
 }
 
+// `id` is spread only when it is set. Cloudscape copies an `id` key over the link's own
+// generated id even when its value is `undefined`, and the info variant builds its accessible
+// name from that id (`aria-labelledby="<link id> <':' id> <heading id>"`), so passing
+// `id={undefined}` leaves the first reference dangling and the name loses "Info".
 export const InfoLink = ({ id, onFollow }: InfoLinkProps): React.JSX.Element => (
-  <Link variant="info" id={id} onFollow={onFollow}>
+  <Link variant="info" {...(id ? { id } : {})} onFollow={onFollow}>
     <FormattedMessage {...messages.info} />
   </Link>
 );
