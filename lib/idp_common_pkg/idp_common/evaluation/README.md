@@ -495,7 +495,7 @@ A score that floating-point rounding leaves within 1e-10 below its threshold cou
   - `EXACT`: Default comparator for exact string matching (after normalization)
   - `FUZZY`: Fuzzy string matching with configurable threshold
   - `NUMERIC`: Numeric comparison after normalizing currency symbols and formats
-- `SEMANTIC`: Efficient semantic similarity comparison using Bedrock Titan embeddings (amazon.titan-embed-text-v1)
+- `SEMANTIC`: Efficient semantic similarity comparison using Bedrock Titan embeddings (Stickler's default, `amazon.titan-embed-text-v2:0`)
 - `LLM`: LLM-based evaluation using Bedrock models (Claude or Titan) for semantically comparable values with detailed explanations. **Not supported on fields inside a structured list — see below.**
 
 #### ⚠️ `LLM` is not usable inside a structured list
@@ -552,7 +552,7 @@ per-field `x-aws-stickler-comparator-config` channel the model config uses, and
 
 Every `LLM`-method field is judged with the service's `evaluation.llm_method`
 model, prompts and parameters. A field that also carries an
-`x-aws-idp-evaluation-method-config` (for example a `threshold`) has those keys
+`x-aws-idp-evaluation-method-config` (for example a `temperature`) has those keys
 laid on top of `evaluation.llm_method`, so it changes only what it names. When
 `LLMComparator` is given no model, or an empty one, or no prompt, it uses the
 `EvaluationLLMMethodConfig` field default, the same value
@@ -680,6 +680,9 @@ InvoiceDate:
 ```
 
 Notes:
+- A `threshold` key in `x-aws-idp-evaluation-method-config` sets the field's match
+  threshold for every method except `LLM` and `HUNGARIAN`, and must be 0.0 to 1.0;
+  `x-aws-idp-evaluation-threshold` takes precedence when both are set.
 - `DATE` is for calendar dates only. Time-only values (e.g. `19:02`) score `0.0` — keep those on `EXACT`.
 - Fields that merely mention "date" in free text (e.g. a narrative statement) should stay on `LLM`/`SEMANTIC`, not `DATE`.
 
