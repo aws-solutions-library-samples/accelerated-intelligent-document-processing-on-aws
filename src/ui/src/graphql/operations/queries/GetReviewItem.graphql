@@ -14,6 +14,7 @@ query GetReviewItem($objectKey: String!) {
         reason
         dueAt
         timeoutAt
+        test
         documents {
           objectKey
           label

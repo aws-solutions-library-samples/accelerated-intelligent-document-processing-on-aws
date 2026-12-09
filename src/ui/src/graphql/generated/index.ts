@@ -1614,6 +1614,7 @@ export const getReviewItem = /* GraphQL */ `
           reason
           dueAt
           timeoutAt
+          test
           documents {
             objectKey
             label
@@ -2533,6 +2534,7 @@ export const listMyReviewWork = /* GraphQL */ `
           reason
           dueAt
           timeoutAt
+          test
           documents {
             objectKey
             label
@@ -2630,6 +2632,7 @@ export const listReviewQueueItems = /* GraphQL */ `
           reason
           dueAt
           timeoutAt
+          test
           documents {
             objectKey
             label
