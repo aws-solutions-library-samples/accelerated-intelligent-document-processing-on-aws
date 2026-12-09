@@ -1253,6 +1253,7 @@ Document class schemas support evaluation-specific extensions for fine-grained c
 - `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except LLM and HUNGARIAN, and must be 0.0-1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set
 - `x-aws-idp-evaluation-threshold`: Minimum score to consider a match. The scale is 0.0-1.0, so `0.9` means 90% similarity
 - `x-aws-idp-evaluation-weight`: Field importance for weighted scoring (default: 1.0, higher values = more important)
+- `x-aws-idp-evaluation-clip-under-threshold`: When `true`, a field that scores below its threshold scores 0, and on a list of objects an item below its match threshold scores 0. On a list of objects it applies only when set to `true`
 
 ⚠️ **The 0.0-1.0 range is not enforced, so write the fraction and not the
 percentage.** Nothing validates the value — `idp-cli config-validate` accepts `50`

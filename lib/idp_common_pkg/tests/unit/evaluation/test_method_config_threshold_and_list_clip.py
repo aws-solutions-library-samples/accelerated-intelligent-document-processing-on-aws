@@ -89,7 +89,9 @@ def test_the_field_threshold_takes_precedence_over_the_method_config_one():
 @pytest.mark.unit
 def test_a_method_config_threshold_outside_0_to_1_fails_the_section():
     field = _name_field(**{"x-aws-idp-evaluation-method-config": {"threshold": 85}})
-    attribute = _evaluate(field, EXPECTED, ACTUAL).attributes[0]
+    result = _evaluate(field, EXPECTED, ACTUAL)
+    assert result.metrics["failure_type"] == "schema_configuration_error"
+    attribute = result.attributes[0]
     assert not attribute.matched
     reason = attribute.reason or ""
     assert "Schema configuration error" in reason
