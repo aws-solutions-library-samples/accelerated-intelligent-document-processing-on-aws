@@ -929,6 +929,13 @@ passes, reason). A page that already fits leaves no entry. Set the service's
 would rather control the resolution than have it reduced per request; see
 [Image Processing Configuration](./configuration.md#effective-per-image-budget-375-mib-enforced-post-base64).
 
+A page more than 20 times as long as it is wide, which Amazon Nova rejects for its
+shape, is padded with white to 19:1 rather than resized, because resizing keeps
+the ratio. Its entry's `reason` names the padding, and a `WARNING`
+names the page. Confidence assessment pads the same way, so the request is no
+longer refused for the page's shape. See
+[A page more than 20 times as long as it is wide is padded](./configuration.md#a-page-more-than-20-times-as-long-as-it-is-wide-is-padded).
+
 The same mechanism also applies Bedrock's **many-image** dimension cap: a request
 carrying more than 20 image blocks caps every image at **2,000 px** per side, so a
 section over 20 pages has its pages downscaled to that before the request goes out

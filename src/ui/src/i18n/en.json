@@ -2431,6 +2431,10 @@
     "defaultMessage": "Sync to BDA",
     "description": "Header of the dialog that syncs a configuration profile's document classes to BDA blueprints."
   },
+  "configuration.builder.generateWritersOnly": {
+    "defaultMessage": "Generating a test set is available to Admins and Authors.",
+    "description": "Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author."
+  },
   "configuration.builder.routingTab": {
     "defaultMessage": "Routing Rules",
     "description": "Label of the configuration tab that holds the routing rules of a profile."
@@ -2467,9 +2471,21 @@
     "defaultMessage": "Configuration: {profile}",
     "description": "Header of a configuration profile's page when the profile cannot be shown. {profile} is the profile name."
   },
+  "configuration.layout.syncAction": {
+    "defaultMessage": "sync this profile with BDA",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when Sync from BDA or Sync to BDA on a configuration profile failed."
+  },
   "configuration.layout.unsavedChanges": {
     "defaultMessage": "You have unsaved configuration changes. Are you sure you want to leave?",
     "description": "Configuration page: text of the browser confirmation shown when a link, or the browser Back or Forward button, would leave the page with unsaved configuration changes."
+  },
+  "configuration.profiles.activateAction": {
+    "defaultMessage": "activate this configuration profile",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when activating a profile failed."
+  },
+  "configuration.profiles.activateErrorHeader": {
+    "defaultMessage": "Profile not activated",
+    "description": "Header of the error shown on the Configuration Profiles list when activating a profile failed or was refused."
   },
   "configuration.profiles.cancel": {
     "defaultMessage": "Cancel",
@@ -2498,6 +2514,14 @@
   "configuration.profiles.created": {
     "defaultMessage": "Created configuration profile \"{profile}\".",
     "description": "Confirmation after a configuration profile was created as a copy of another. {profile} is the new profile name."
+  },
+  "configuration.profiles.deleteAction": {
+    "defaultMessage": "delete configuration profiles",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when deleting profiles failed."
+  },
+  "configuration.profiles.deleteErrorHeader": {
+    "defaultMessage": "Profiles not deleted",
+    "description": "Header of the error shown on the Configuration Profiles list when deleting the selected profiles failed or was refused. Profiles deleted before the failure stay deleted."
   },
   "configuration.profiles.descriptionLabel": {
     "defaultMessage": "Description (Optional)",
@@ -2683,13 +2707,13 @@
     "defaultMessage": "Section splitting value will be rejected",
     "description": "Header of the warning, in the Create New Profile dialog, that the file sets an unknown section splitting value."
   },
+  "configuration.profiles.syncAction": {
+    "defaultMessage": "sync this profile to BDA",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when the sync to BDA that runs before a BDA profile is activated failed."
+  },
   "configuration.profiles.syncErrorHeader": {
     "defaultMessage": "BDA/IDP sync error",
     "description": "Header of the error shown when activating a BDA profile could not sync its document classes to BDA first."
-  },
-  "configuration.profiles.syncFailed": {
-    "defaultMessage": "Sync failed: {message}",
-    "description": "Error when the sync to BDA before activating a profile failed. {message} is what went wrong."
   },
   "configuration.profiles.syncFailedGeneric": {
     "defaultMessage": "Sync operation failed",
@@ -14951,6 +14975,14 @@
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
   },
+  "schemaBuilder.ruleJson.generateAction": {
+    "defaultMessage": "generate RuleJSON",
+    "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when generating the RuleJSON (SMT-LIB constraints for the Z3 solver) of a policy rule failed. RuleJSON is a product term."
+  },
+  "schemaBuilder.ruleJson.notConfigured": {
+    "defaultMessage": "No RuleJSON is configured for this rule.",
+    "description": "Shown in place of the Generate RuleJSON button to a user whose role cannot generate it, when the Z3 policy rule has no RuleJSON yet. RuleJSON is a product term."
+  },
   "tenantSelection.gate.applying": {
     "defaultMessage": "Applying your tenant…",
     "description": "Shown under a spinner while the tenant this browser tab remembers is applied automatically."
@@ -15078,6 +15110,10 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
+  },
+  "testStudio.createTestSetWizard.generateWritersOnly": {
+    "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
+    "description": "Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered."
   },
   "testStudio.createTestSetWizard.noConfiguration": {
     "defaultMessage": "No configuration yet? <link>Discovery</link> infers classes and fields from example documents.",
@@ -15450,6 +15486,10 @@
   "testStudio.selectedRuns.showOnlySelected": {
     "defaultMessage": "Show only selected",
     "description": "Toggle in the strip of selected test runs: when on, the table lists only the selected runs and the filter is paused."
+  },
+  "testStudio.testSetDetail.generateWritersOnly": {
+    "defaultMessage": "Admins and Authors only",
+    "description": "Reason shown on the disabled Generate synthetic documents item of a test set's Add documents menu, for a user who is not an Admin or Author."
   },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",

@@ -62,8 +62,8 @@ for how it is kept in sync with upstream.
    such a value arrives with its whitespace collapsed. This is best-effort: a set
    that fits neither is dropped, and the Redaction Report shows both (see below).
 3. That upload re-triggers processing: the redacted copy is processed under the
-   companion profile (which has no preprocessing hook, so it is not redacted
-   again — a `(REDACTED)`-marker guard prevents any loop).
+   companion profile (which has preprocessing switched off, so it is not
+   redacted again — a `(REDACTED)`-marker guard prevents any loop).
 4. Depending on the **mode**, the original is either deleted or also processed.
 
 ⚠️ **Document attributes are not redacted.** They are identifiers the producer
@@ -120,6 +120,8 @@ Install the feature from **Extensions → Browse catalog**, then open its page. 
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
    - `<base>__pii_target` — the *companion*, which processes the redacted copy.
+     Its preprocessing is switched off explicitly, since a profile that leaves the
+     section out inherits the `default` profile's.
 
    Both start as a copy of the base's configuration. If the base
    cannot be read, the wizard shows the error and saves nothing. If the host

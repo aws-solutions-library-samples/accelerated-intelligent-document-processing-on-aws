@@ -23,7 +23,8 @@ default:
 #   - fast_checks: the whole no-AWS gate, as EIGHT parallel jobs on every push and
 #     every MR. Nothing in this stage depends on anything else in it, so they all
 #     carry `needs: []` and the stage costs its SLOWEST member rather than their
-#     sum.
+#     sum. The one exception is ai_review_gate, which waits for ai_mr_review on an
+#     MR pipeline because it checks that review's note.
 #   - deployment_validation / integration_tests: the real AWS deploy + probe
 #     suite. NIGHTLY (scheduled) plus a manual button — no longer triggered by an
 #     MR or a push to develop. See the note on integration_tests for what that
@@ -336,6 +337,9 @@ unit_tests:
     KUBERNETES_MEMORY_REQUEST: "64Gi"
     KUBERNETES_MEMORY_LIMIT: "64Gi"
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
+    # Fail, rather than skip, scripts/sdlc/tests/test_failure_agent_session_scope.py
+    # when the CLI installed below is missing or is not the pinned version.
+    FAILURE_AGENT_REQUIRE_CLI: "1"
   tags:
     - arch:arm64
 
@@ -361,6 +365,12 @@ unit_tests:
     # block.
     - *node_setup
     - npm install -g basedpyright
+    # The pinned Claude Code CLI, for the same reason: the `scripts` suite runs the
+    # failure agent's real argv on it (test_failure_agent_session_scope.py), which
+    # skips without it. The spec is failure_agent.CLAUDE_CODE_NPM_SPEC, asserted equal
+    # by test_failure_agent.py. `claude --version` fails the job on a broken install.
+    - npm install -g "@anthropic-ai/claude-code@2.1.281"
+    - claude --version
     # PINNING, not availability — same reasoning as on `package_tests`: cfn-lint
     # arrives transitively via moto either way, and what the cfn-lint-gated
     # assertions in `lib/idp_sdk/tests/unit/` would otherwise run against is whatever
@@ -1760,7 +1770,7 @@ ai_mr_review:
   # MRs most in need of one never get it.
   needs: []
 
-  variables:
+  variables: &ai_mr_review_variables
     # code.aws.dev EKS pod size (was gitlab.aws.dev runner tag size:large)
     KUBERNETES_CPU_REQUEST: "8"
     KUBERNETES_CPU_LIMIT: "8"
@@ -1843,7 +1853,7 @@ ai_mr_review:
     # An MR that improves the reviewer is not exercised by its own pipeline; it
     # takes effect once merged. A target branch without the harness REFUSES rather
     # than running the MR's own copy, the same trade ai_ux_test makes.
-    - |
+    - &stage_review_harness |
       TARGET="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-develop}"
       git fetch -q origin "refs/heads/$TARGET"
       rm -rf "$REVIEW_HARNESS_DIR" && mkdir -p "$REVIEW_HARNESS_DIR"
@@ -1882,6 +1892,102 @@ ai_mr_review:
       - ai-reviews/
     expire_in: 1 week
 
+# The merge gate for the AI review: it fails when the MR's head commit has no AI
+# review, and passes whenever one exists, whatever it says. The review stays
+# advisory: its verdict and findings are never read here, so the author decides
+# which findings to act on. What it adds is that every head merged into develop
+# was reviewed at all, which an automatic review on non-Draft pushes alone does
+# not give: GitLab starts no pipeline when an MR goes from Draft to ready, so an
+# MR that was a Draft for every push and is marked ready shortly before merging
+# was never reviewed.
+#
+# ⚠️ IT BLOCKS NOTHING UNTIL A MAINTAINER TURNS ON "Pipelines must succeed"
+# (Settings > Merge requests). Nothing in this file can. That setting also makes
+# every other MR job without `allow_failure: true` blocking, which is the point of
+# a gate. integration_tests and deployment_validation stay optional: their MR rules
+# are manual with `allow_failure: true`.
+#
+# How it runs:
+#   - non-Draft MR to develop: automatically, after ai_mr_review (needs, optional,
+#     because a Draft pipeline has no ai_mr_review). ai_mr_review is
+#     `allow_failure: true`, so its failure still lets this run.
+#   - Draft MR to develop: a MANUAL job that does not allow failure, so the
+#     pipeline is "blocked", and GitLab merges neither a Draft nor an MR with a
+#     blocked pipeline. After marking the MR ready, press it: if the head has no
+#     review it runs one (the same reviewer, setup and role as ai_mr_review), then
+#     checks again. Pressed while the MR is still a Draft, it fails and says so.
+#   - an MR to any other branch (a stacked MR): never; its diff is reviewed when
+#     the change reaches an MR to develop.
+#
+# A review counts only in a note GITLAB_REVIEW_TOKEN's own user wrote: a marker is
+# plain text, so one typed into a comment does not satisfy it. A withheld review
+# counts, because its note carries the marker: the review ran, only its text was
+# kept back. A head with an empty diff (already merged, or no changed files
+# against the merge base) gets a short "No changes to review" note carrying the
+# marker, so it can pass too. The common path is cheap: the check runs before the
+# CLI install, and the review runs only when it is missing. A push during a review
+# makes that review one of the new head: the new pipeline's gate passes on it,
+# and the old pipeline's gate, which asks about the old head, pays for another
+# review and still fails. Only the newest pipeline decides the merge.
+#
+# The check is the target branch's copy of the reviewer, staged as ai_mr_review
+# stages it, so an MR cannot change what this job checks by editing the script.
+# It can by editing this file: an MR pipeline runs the MR's own .gitlab-ci.yml.
+# This gate holds against forgetting, not against intent; a pipeline execution
+# policy is what would hold against an edit here. A target branch whose reviewer
+# predates --gate passes with a notice, which is only the case until this job's
+# own MR is merged.
+#
+# GitLab only. On GitHub a check blocks a merge only when branch protection or a
+# ruleset requires it, and neither develop nor main has one (CLAUDE.md, "Visible
+# is not blocking"), so a GitHub copy could only report.
+#
+# If the reviewer is down (a Bedrock outage, an expired token): retry this job
+# once it is back. Nothing else stands in for the review, by design.
+ai_review_gate:
+  stage: fast_checks
+  interruptible: true
+  timeout: 45m
+  tags:
+    - arch:amd64
+  rules:
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" && $CI_MERGE_REQUEST_TITLE =~ /^Draft:/
+      when: manual
+      allow_failure: false
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+      when: on_success
+    - when: never
+  needs:
+    - job: ai_mr_review
+      optional: true
+      artifacts: false
+  variables: *ai_mr_review_variables
+  script:
+    - *stage_review_harness
+    - |
+      if ! grep -q -- "--gate" "$REVIEW_HARNESS_DIR/scripts/sdlc/ai_mr_review.py"; then
+        echo "The target branch's reviewer has no --gate yet, so this gate takes effect once it is merged there."
+        exit 0
+      fi
+      REVIEWER="python3 -I $REVIEW_HARNESS_DIR/scripts/sdlc/ai_mr_review.py --checkout $CI_PROJECT_DIR"
+      HEAD_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      status=0
+      $REVIEWER --gate --mr "$CI_MERGE_REQUEST_IID" --head "$HEAD_SHA" || status=$?
+      if [ "$status" -eq 0 ]; then exit 0; fi
+      if [ "$status" -ne 3 ]; then exit "$status"; fi
+      echo "No review for $HEAD_SHA yet: running it, then checking again."
+    - *claude_cli_setup
+    - |
+      REVIEWER="python3 -I $REVIEW_HARNESS_DIR/scripts/sdlc/ai_mr_review.py --checkout $CI_PROJECT_DIR"
+      HEAD_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      $REVIEWER --require-aws-role "$REVIEW_ROLE_NAME" --assume-role-from AI_REVIEW_GITLAB_ROLE_ARN --mr "$CI_MERGE_REQUEST_IID" --force
+      $REVIEWER --gate --mr "$CI_MERGE_REQUEST_IID" --head "$HEAD_SHA"
+  artifacts:
+    when: always
+    paths:
+      - ai-reviews/
+    expire_in: 1 week
+
 # ---------------------------------------------------------------------------
 # The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py). For each edge
 # of scripts/tests/feature_edges.yaml that the commits merged to develop since the
@@ -1893,6 +1999,15 @@ ai_mr_review:
 # test_ci_gate_parity.py's SHARED_GATES, and it files no issue and posts no
 # comment. GitLab-only, because the review role's credential is here; a GitHub
 # copy would add a second schedule spending on the same tree.
+#
+# THE SLACK POST (scripts/sdlc/edge_sweep_slack.py). On the scheduled develop
+# pipeline only, the job posts the night's high findings, its other findings
+# counted, its coverage and its spend through EDGE_SWEEP_SLACK_WEBHOOK_URL, a
+# Slack Workflow Builder webhook. That variable is set at the edge-sweep
+# environment scope, which only this job declares (`action: prepare` records no
+# deployment), and the script removes it from its own environment before any
+# review starts, so no model session holds it. A Run pipeline posts nothing,
+# and a post that fails is one line in the log and changes no exit code.
 #
 # INERT UNTIL ENABLED. Every rule that admits it also requires IDP_EDGE_SWEEP=true,
 # set as a project variable at All scope or on the nightly schedule. It runs on the
@@ -1917,12 +2032,18 @@ ai_mr_review:
 # values, so a busy night reviews every edge it touched rather than the script's
 # much smaller defaults; the script's per-review timeout and a deadline that fires
 # before this job's timeout bound the rest, and a day that touches no edge runs no
-# model.
+# model. Reviews run three at a time (--concurrency 3): a renewal of the review
+# role's session is signed with this job's own session, which expires too, so that
+# session bounds how long the run can review, and one at a time a full sweep ran
+# out of it. Three Claude Code sessions fit the job's pod.
 edge_sweep:
   stage: ux_nightly
   interruptible: false
   timeout: 3h
   allow_failure: true
+  environment:
+    name: edge-sweep
+    action: prepare
   tags:
     - arch:amd64
   needs: []
@@ -1970,6 +2091,7 @@ edge_sweep:
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
       --max-edges 25
       --max-usd 50
+      --concurrency 3
       --artifact-dir edge-sweep
   artifacts:
     when: always

@@ -149,7 +149,7 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | Eight **parallel** jobs, every one `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory) | No | critical path ≈ the slowest job |
+| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
@@ -1187,11 +1187,11 @@ GitHub's own Merge button runs no code from this tree.
 
 **Trigger matrix** — what runs, when:
 
-| Event | fast_checks (7 parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ |
+| Event | fast_checks (parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ |
 |-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | Push to any branch, **no MR** | ✅ | — | — | — | — | — | — | — |
-| Push to branch with a **Draft** MR → `develop` | ✅ | — | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — |
-| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — |
+| Push to branch with a **Draft** MR → `develop` | ✅ | — (`ai_review_gate` is a blocking ▶️ **manual** job: press it once the MR is ready) | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — |
+| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto, then `ai_review_gate` | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — |
 | Push to **`develop`** | ✅ | — | ▶️ **manual** | ▶️ **manual** | — | — | ▶️ **manual** | — |
 | **Nightly schedule** | ✅ | — | ✅ auto | ✅ auto¹ | — | — | ✅ auto | ✅ auto, with `IDP_EDGE_SWEEP=true` |
 | **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — |
@@ -1294,9 +1294,37 @@ catches it.
 runs Claude Code (via Bedrock) over the MR diff with
 `.claude/skills/pr-review/SKILL.md` and posts the review as an MR note; it is
 `allow_failure: true`, has `needs: []` so it does not wait for `static_checks`, and
-it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES` — a
-model's opinion must not decide whether code merges, and a Bedrock throttle must
-not red-line an MR.
+it is deliberately absent from `test_ci_gate_parity.py`'s `SHARED_GATES`, because a
+model's opinion must not decide whether code merges. Whether a review *exists* is
+what `ai_review_gate` below checks, and that gate fails closed: while the reviewer
+is down (a Bedrock outage, an expired token) the MR stays red until the gate job is
+retried and the review posts.
+
+**`ai_review_gate` is the gate beside it, and it reads only that a review exists.**
+On an MR to `develop` it fails when the pipeline's head commit has no review note
+posted by `GITLAB_REVIEW_TOKEN`'s user, and passes when it has one, whatever the
+review says: the verdict and the findings stay advisory, and the author decides
+which to act on. A withheld review counts, because its note carries the marker. A
+marker typed into a comment by anyone else does not. A head with nothing to review
+(already merged, or no changed files against the merge base) gets a short "No
+changes to review" note carrying the marker, so it passes too.
+- **Non-Draft MR:** it runs after `ai_mr_review`. If that review failed, it runs the
+  review itself once (`--force`) and checks again.
+- **Draft MR:** it is a manual job that does not allow failure, so the pipeline is
+  blocked. After marking the MR ready, press it: it reviews the head when no review
+  exists, then checks. GitLab starts no pipeline when an MR goes from Draft to
+  ready, which is the gap this closes.
+- **MR to another branch:** it does not run.
+
+⚠️ **It blocks a merge only once a maintainer turns on "Pipelines must succeed"**
+(Settings > Merge requests), and that setting makes every MR job without
+`allow_failure: true` blocking. `integration_tests` and `deployment_validation`
+stay optional, because their MR rules are manual with `allow_failure: true`. The
+check runs the target branch's copy of the reviewer, but an MR pipeline runs the
+MR's own `.gitlab-ci.yml`, so the gate holds against forgetting rather than
+against an MR that edits this file. It is GitLab-only: on GitHub a check blocks a
+merge only when branch protection or a ruleset requires it, and neither `develop`
+nor `main` has one.
 
 **The same reviewer also runs on GitHub**, as `ai_pr_review` in
 `.github/workflows/ai-pr-review.yml` (`scripts/sdlc/ai_mr_review.py --forge
@@ -1377,7 +1405,10 @@ imported. A change to the reviewer takes effect once merged.
 configuration.** The argv carries `--restricted` and `--safe-mode`;
 `scripts/tests/test_ai_mr_review_session_scope.py` measures both properties on the
 pinned CLI against a scripted model on loopback (no Bedrock call), and skips where
-no CLI at the pinned version is installed, which includes both CIs. The measured
+no CLI at the pinned version is installed. In CI it runs in GitLab `unit_tests` and
+GitHub `scripts_coverage`, which install the pinned CLI for the failure agent's
+probe below; it is not required there, so it skips rather than fails if the CLI is
+missing. The measured
 cases, with and without the flags, are in the script's docstring. The worktree also
 has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
 `AGENTS.md` and `.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`.
@@ -1392,11 +1423,14 @@ removes it otherwise, denies the `Edit`, `Write`, `MultiEdit`, `NotebookEdit`,
 It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
-measures what the argv admits and refuses against a scripted model, and skips
-in both CIs for the same reason as the review's probe, so no CI lane runs these
-flags against the real CLI. A flag the pinned CLI rejects would show up as the
-agent's analysis missing from the summary, not as a red build; run that file with
-`FAILURE_AGENT_CLAUDE_BIN` pointing at a pinned install before moving the pin.
+measures what the argv admits and refuses against a scripted model. GitLab
+`unit_tests` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
+suites, install the pinned CLI and set `FAILURE_AGENT_REQUIRE_CLI=1`, which makes the
+test fail instead of skip when the CLI is missing or is not the pinned version; so a
+flag the pinned CLI rejects, or a rule that stops refusing, is a red build. Elsewhere
+it skips without the CLI; run that file with `FAILURE_AGENT_CLAUDE_BIN` pointing at a
+pinned install before moving the pin, and move the version in those two jobs'
+install lines with it (`test_failure_agent.py` asserts they match).
 
 **A review is checked before it is posted.** `posting_refusals` withholds a review
 whose text contains a value of one of the job's credential variables, a credential
@@ -1992,7 +2026,7 @@ It runs `scripts/sdlc/edge_sweep.py`, which uses the cross-feature integration m
 `scripts/tests/test_feature_edges.py`, keeps the map current; the sweep reads it.
 The job is `allow_failure: true`, absent from `test_ci_gate_parity.py`'s
 `SHARED_GATES`, and files no issue and posts no comment: its output is the job's
-artifact, `edge-sweep/`.
+artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 
 - **Selection is deterministic.** The range runs from the head the last scheduled
   sweep recorded as covered, read from that job's `edge-sweep/state.json` with
@@ -2049,11 +2083,15 @@ artifact, `edge-sweep/`.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach.
+  each edge it did not reach. A renewal is signed with the job's own session, which
+  expires too, so that session bounds how long the run can review; the job runs
+  `--concurrency 3` reviews at once so more of a run fits inside it.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
   reviews well inside the job's 3-hour timeout, so the report names every edge it
-  did not reach. A review that reports no cost stops the run. The nightly job sets
+  did not reach. A review that reports no cost stops the run. A bound stops new
+  reviews from starting; the ones already running finish and count, so with three
+  in flight the dollar cap can be passed by up to three reviews. The nightly job sets
   its edge and dollar caps on its command line, at the weekly full sweep's values,
   so a busy night reviews every edge it touched; `edge_sweep.py --help` shows the
   script's own, much smaller defaults, which apply only when it runs without them.
@@ -2061,7 +2099,28 @@ artifact, `edge-sweep/`.
 - **No summary line in a digest.** The only nightly digest is the first-time-user
   stories' (⁴), whose document has a validated schema of its own and whose Slack
   post lists flows; a foreign line there means changing that harness. The sweep
-  writes its own one-line `summary.txt` and prints it in the job log instead.
+  writes its own one-line `summary.txt`, prints it in the job log, and posts a
+  summary of its own.
+- **The Slack post** (`scripts/sdlc/edge_sweep_slack.py`) goes out from the
+  scheduled `develop` pipeline only, never from Run pipeline or a local run, and
+  only with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set; otherwise the log says why nothing
+  was posted. `status` is the night's high findings (`⚠️ 4 high findings`,
+  `✅ no high findings`), led by `⚠️ stopped after 5 of 8:` and the reason when the
+  run reviewed fewer edges than it planned. `summary` names the range, says in one
+  sentence what a review checks, then lists each high finding as its connection
+  (the edge's participants, by the map's names and the extensions' display names)
+  and the first sentence of the finding, saying whether it was found tonight, was
+  reviewed again tonight after an earlier finding, or is still open from an earlier
+  night's review. Medium and low findings are counted, and it closes with what the
+  night covered (connections touched, reviewed, still open, missed and why),
+  whether that was complete, how long it took, and its spend against the night's
+  cap. The severity comes from each finding's `**<kind> · <severity>**` tag, which
+  the skill fixes. The review texts are the ones the report keeps, and everything
+  a review or the map wrote is reduced to letters, digits and plain punctuation,
+  so nothing in the post can mention anyone, format text or carry a link but the
+  job's own `job_url`. It lists at most ten high findings and stays within 2,000
+  characters, the high list giving way first as "+N more in the report". A post
+  that fails is one line in the log and leaves the job's exit code alone.
 - **GitLab only.** The review role's credential is here, and a GitHub copy would be
   a second schedule spending on the same tree.
 - **Turning it on.** Set `IDP_EDGE_SWEEP=true` as a project variable at All scope, or
@@ -2069,6 +2128,10 @@ artifact, `edge-sweep/`.
   `GITLAB_REVIEW_TOKEN` are the ones `ai_mr_review` already uses. `make
   ai-edge-sweep-plan` shows locally, with no model and no credential, which edges a
   night would review.
+
+| Variable | Read by | What it holds |
+|---|---|---|
+| `EDGE_SWEEP_SLACK_WEBHOOK_URL` | `edge_sweep`, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `edge-sweep`, which only `edge_sweep` declares, and protect that environment where `develop` is a protected branch. The job also runs the model, so the script removes the variable from its own environment before any review starts and no review session inherits it. It is neither `SLACK_WEBHOOK_URL`, which reaches every job and whose workflow names the integration deploy, nor the stories' webhook, which is scoped to the digest |
 
 Notes:
 - **Every push runs fast_checks** (all eight jobs), so lint/typecheck/unit and

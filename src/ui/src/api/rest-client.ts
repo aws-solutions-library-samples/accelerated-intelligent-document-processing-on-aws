@@ -3,7 +3,7 @@
 //
 // Thin REST client that replaces AWS AppSync (GraphQL over Amplify) for
 // UI<->backend queries and mutations. AppSync is unavailable in GovCloud and
-// not FedRAMP-compliant; this client talks to an API Gateway HTTP API instead.
+// not FedRAMP-compliant; this client talks to an API Gateway REST API instead.
 //
 // It deliberately mimics the small slice of the Amplify `generateClient()` API
 // the app uses, so call sites stay unchanged:
@@ -13,10 +13,12 @@
 //   res.data.listDocuments  // <- same shape as Amplify returns
 //
 // Queries/mutations are POSTed to `${apiBaseUrl}/op/<fieldName>` with the
-// Cognito id token as the Authorization header. The HTTP API JWT authorizer
-// validates the token; the dispatcher Lambda routes by field name.
+// Cognito id token as the Authorization header. The REST API's Cognito user
+// pool authorizer validates the token; the dispatcher Lambda routes by field
+// name.
 //
-// Subscriptions have no transport here (the HTTP API uses polling instead).
+// Subscriptions have no transport here (the REST API transport uses polling
+// instead).
 // `graphql()` on a subscription returns an inert subscription object so any
 // not-yet-migrated call site fails safe (logs once) rather than throwing.
 import { fetchSharedAuthSession } from './auth-session';
@@ -110,7 +112,7 @@ interface GraphqlRequest {
 }
 
 // Inert subscription returned for subscription operations (polling replaces
-// real-time push under the HTTP API transport).
+// real-time push under the REST API transport).
 const inertSubscription = (field: string) => ({
   subscribe: () => {
     logger.warn(`restClient: subscription '${field}' is a no-op under httpapi transport (use polling)`);

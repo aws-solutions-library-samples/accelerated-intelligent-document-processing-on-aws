@@ -40,6 +40,7 @@ import useConfigProfileRevisions from '../../hooks/use-config-profile-revisions'
 import { deepMerge } from '../../utils/configUtils';
 import { useFormatters } from '../../i18n/format';
 import { CONFIGURATION_PATH, configurationProfilePath } from '../../routes/constants';
+import { describeApiError } from '../../hooks/utils/graphql-error';
 
 /** The `?tab=` value of the former Prompt Preview tab, kept so old links open the dialog. */
 const PROMPT_PREVIEW_TAB_PARAM = 'prompt-preview';
@@ -58,7 +59,14 @@ const messages = defineMessages<{
   notFoundHeader: NoMessageValues;
   notFoundBody: { readonly profile: string };
   backToProfiles: NoMessageValues;
+  syncAction: NoMessageValues;
 }>({
+  syncAction: {
+    id: 'configuration.layout.syncAction',
+    defaultMessage: 'sync this profile with BDA',
+    description:
+      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when Sync from BDA or Sync to BDA on a configuration profile failed.',
+  },
   unsavedChanges: {
     id: 'configuration.layout.unsavedChanges',
     defaultMessage: 'You have unsaved configuration changes. Are you sure you want to leave?',
@@ -1366,7 +1374,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       logger.error('Sync error:', err);
-      setSyncError(`Sync failed: ${(err as Error).message}`);
+      setSyncError(describeApiError(err, messages.syncAction, intl));
       setBdaProjectCreating(false); // Clear creating status on error
     } finally {
       setSyncingDirection(null);
@@ -1683,7 +1691,9 @@ const ConfigurationLayout = (): React.JSX.Element => {
                       disabled: !currentVersionName,
                       disabledReason: 'Open a configuration profile first',
                     },
-                    ...(isBdaConfigActive
+                    // Both directions call syncBdaIdp, which writes the profile, so a role
+                    // that cannot write it is not offered them.
+                    ...(isBdaConfigActive && canWrite
                       ? [
                           {
                             id: 'sync-from-bda',
@@ -2141,115 +2151,122 @@ const ConfigurationLayout = (): React.JSX.Element => {
         </Form>
       </Container>
 
-      <BdaSyncConfirmModal
-        visible={showSyncToBdaConfirmModal}
-        purpose="sync"
-        profileName={currentVersionName}
-        linkedProjectArn={(currentVersion?.bdaProjectArn as string | undefined) ?? null}
-        loading={syncingDirection === 'idp_to_bda'}
-        onDismiss={() => setShowSyncToBdaConfirmModal(false)}
-        onConfirm={(arn) => {
-          setShowSyncToBdaConfirmModal(false);
-          void handleSyncBdaIdp('idp_to_bda', arn);
-        }}
-      />
+      {/* Both sync dialogs send syncBdaIdp, which the API admits for a role that can write
+          the profile only; the menu items that open them are gated the same way. */}
+      {canWrite && (
+        <>
+          <BdaSyncConfirmModal
+            visible={showSyncToBdaConfirmModal}
+            purpose="sync"
+            profileName={currentVersionName}
+            linkedProjectArn={(currentVersion?.bdaProjectArn as string | undefined) ?? null}
+            loading={syncingDirection === 'idp_to_bda'}
+            onDismiss={() => setShowSyncToBdaConfirmModal(false)}
+            onConfirm={(arn) => {
+              setShowSyncToBdaConfirmModal(false);
+              void handleSyncBdaIdp('idp_to_bda', arn);
+            }}
+          />
 
-      {/* Sync from BDA — Choose mode and optionally provide ARN */}
-      <Modal
-        visible={showSyncFromBdaModal}
-        onDismiss={() => {
-          setShowSyncFromBdaModal(false);
-          setSyncFromBdaArnInput('');
-          setSyncFromBdaMode('replace');
-        }}
-        header="Sync from BDA"
-        footer={
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button
-                variant="link"
-                onClick={() => {
-                  setShowSyncFromBdaModal(false);
-                  setSyncFromBdaArnInput('');
-                  setSyncFromBdaMode('replace');
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setShowSyncFromBdaModal(false);
-                  const arnToUse = syncFromBdaArnInput.trim() || (currentVersion?.bdaProjectArn as string) || '';
-                  handleSyncBdaIdp('bda_to_idp', arnToUse, syncFromBdaMode);
-                  setSyncFromBdaArnInput('');
-                  setSyncFromBdaMode('replace');
-                }}
-                loading={syncingDirection === 'bda_to_idp'}
-                disabled={!currentVersion?.bdaProjectArn && (!syncFromBdaArnInput.trim() || !syncFromBdaArnInput.startsWith('arn:aws'))}
-              >
-                Sync from BDA
-              </Button>
-            </SpaceBetween>
-          </Box>
-        }
-      >
-        <SpaceBetween size="m">
-          {syncFromBdaMode === 'replace' && (
-            <Alert type="warning">
-              <strong>Replace</strong> mode will remove all document classes in this configuration profile that are not in the BDA project.
-            </Alert>
-          )}
-          <FormField label="Sync Mode" description="Choose how BDA blueprints are applied to your configuration profile.">
-            <RadioGroup
-              value={syncFromBdaMode}
-              onChange={({ detail }) => setSyncFromBdaMode(detail.value)}
-              items={[
-                {
-                  value: 'replace',
-                  label: 'Replace',
-                  description: 'Align configuration profile with BDA project. Classes not in BDA will be removed.',
-                },
-                {
-                  value: 'merge',
-                  label: 'Merge',
-                  description: 'Import BDA blueprints into configuration profile. Existing classes will be kept.',
-                },
-              ]}
-            />
-          </FormField>
-          {!currentVersion?.bdaProjectArn && (
-            <Box>
-              No BDA project is currently linked to this configuration profile. Enter the ARN of the BDA project to import blueprints from.
-              The project will be linked to this version for future syncs.
-            </Box>
-          )}
-          {Boolean(currentVersion?.bdaProjectArn) && (
-            <Box>
-              Syncing from linked project:{' '}
-              <Box variant="code" display="inline" fontSize="body-s">
-                {currentVersion?.bdaProjectArn as string}
+          {/* Sync from BDA — Choose mode and optionally provide ARN */}
+          <Modal
+            visible={showSyncFromBdaModal}
+            onDismiss={() => {
+              setShowSyncFromBdaModal(false);
+              setSyncFromBdaArnInput('');
+              setSyncFromBdaMode('replace');
+            }}
+            header="Sync from BDA"
+            footer={
+              <Box float="right">
+                <SpaceBetween direction="horizontal" size="xs">
+                  <Button
+                    variant="link"
+                    onClick={() => {
+                      setShowSyncFromBdaModal(false);
+                      setSyncFromBdaArnInput('');
+                      setSyncFromBdaMode('replace');
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      setShowSyncFromBdaModal(false);
+                      const arnToUse = syncFromBdaArnInput.trim() || (currentVersion?.bdaProjectArn as string) || '';
+                      handleSyncBdaIdp('bda_to_idp', arnToUse, syncFromBdaMode);
+                      setSyncFromBdaArnInput('');
+                      setSyncFromBdaMode('replace');
+                    }}
+                    loading={syncingDirection === 'bda_to_idp'}
+                    disabled={!currentVersion?.bdaProjectArn && (!syncFromBdaArnInput.trim() || !syncFromBdaArnInput.startsWith('arn:aws'))}
+                  >
+                    Sync from BDA
+                  </Button>
+                </SpaceBetween>
               </Box>
-              . You can enter a different ARN below to override.
-            </Box>
-          )}
-          <FormField
-            label="BDA Project ARN"
-            description={
-              currentVersion?.bdaProjectArn
-                ? 'Optional — leave empty to use the linked project.'
-                : 'Enter the ARN of the BDA Data Automation project to sync from.'
             }
-            errorText={syncFromBdaArnInput && !syncFromBdaArnInput.startsWith('arn:aws') ? 'ARN must start with arn:aws' : ''}
           >
-            <Input
-              value={syncFromBdaArnInput}
-              onChange={({ detail }) => setSyncFromBdaArnInput(detail.value)}
-              placeholder="arn:aws:bedrock:us-east-1:123456789012:data-automation-project/..."
-            />
-          </FormField>
-        </SpaceBetween>
-      </Modal>
+            <SpaceBetween size="m">
+              {syncFromBdaMode === 'replace' && (
+                <Alert type="warning">
+                  <strong>Replace</strong> mode will remove all document classes in this configuration profile that are not in the BDA
+                  project.
+                </Alert>
+              )}
+              <FormField label="Sync Mode" description="Choose how BDA blueprints are applied to your configuration profile.">
+                <RadioGroup
+                  value={syncFromBdaMode}
+                  onChange={({ detail }) => setSyncFromBdaMode(detail.value)}
+                  items={[
+                    {
+                      value: 'replace',
+                      label: 'Replace',
+                      description: 'Align configuration profile with BDA project. Classes not in BDA will be removed.',
+                    },
+                    {
+                      value: 'merge',
+                      label: 'Merge',
+                      description: 'Import BDA blueprints into configuration profile. Existing classes will be kept.',
+                    },
+                  ]}
+                />
+              </FormField>
+              {!currentVersion?.bdaProjectArn && (
+                <Box>
+                  No BDA project is currently linked to this configuration profile. Enter the ARN of the BDA project to import blueprints
+                  from. The project will be linked to this version for future syncs.
+                </Box>
+              )}
+              {Boolean(currentVersion?.bdaProjectArn) && (
+                <Box>
+                  Syncing from linked project:{' '}
+                  <Box variant="code" display="inline" fontSize="body-s">
+                    {currentVersion?.bdaProjectArn as string}
+                  </Box>
+                  . You can enter a different ARN below to override.
+                </Box>
+              )}
+              <FormField
+                label="BDA Project ARN"
+                description={
+                  currentVersion?.bdaProjectArn
+                    ? 'Optional — leave empty to use the linked project.'
+                    : 'Enter the ARN of the BDA Data Automation project to sync from.'
+                }
+                errorText={syncFromBdaArnInput && !syncFromBdaArnInput.startsWith('arn:aws') ? 'ARN must start with arn:aws' : ''}
+              >
+                <Input
+                  value={syncFromBdaArnInput}
+                  onChange={({ detail }) => setSyncFromBdaArnInput(detail.value)}
+                  placeholder="arn:aws:bedrock:us-east-1:123456789012:data-automation-project/..."
+                />
+              </FormField>
+            </SpaceBetween>
+          </Modal>
+        </>
+      )}
     </SpaceBetween>
   );
 };

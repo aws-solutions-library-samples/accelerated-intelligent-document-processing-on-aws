@@ -932,11 +932,13 @@ def _list(spy, start_minute, end_minute, max_items=None):
 def test_get_test_runs_lists_every_run_in_the_range(tracking_table):
     """Past the old 100 cap: every run in the range, newest first, read in
     concurrent chunks of 100 that each retry their unprocessed keys, with the
-    index read page by page (#2364)."""
+    index read page by page (#2364). The clock is held still, because how much the
+    budget lets through is the deadline tests' subject, not this one's."""
     tracking_table(*[_run_row(n) for n in range(330)])
     spy = _Spy(tracking_table.client, page=70, unprocessed=True, hold=0.02)
 
-    runs = _list(spy, 10, 319)
+    with patch.object(index.time, "monotonic", lambda: 100.0):
+        runs = _list(spy, 10, 319)
 
     assert [r["testRunId"] for r in runs] == [f"run-{n:05d}" for n in range(319, 9, -1)]
     assert len(spy.queries) >= 310 // 70, "the index must be read past its first page"
@@ -953,11 +955,15 @@ def test_get_test_runs_lists_every_run_in_the_range(tracking_table):
 @pytest.mark.unit
 def test_get_test_runs_keeps_the_newest_at_the_ceiling(tracking_table):
     """A range holding more runs than the ceiling lists the newest ones, and a
-    caller's smaller ``maxItems`` the newest that many."""
+    caller's smaller ``maxItems`` the newest that many. The clock is held still, so
+    the ceiling rather than the budget decides where the list ends."""
     tracking_table(*[_run_row(n) for n in range(260)])
     spy = _Spy(tracking_table.client, page=90)
 
-    with patch.object(index, "_GET_TEST_RUNS_CEILING", 150):
+    with (
+        patch.object(index, "_GET_TEST_RUNS_CEILING", 150),
+        patch.object(index.time, "monotonic", lambda: 100.0),
+    ):
         at_ceiling = _list(spy, 0, 259)
         asked_for_seven = _list(spy, 0, 259, max_items=7)
 
