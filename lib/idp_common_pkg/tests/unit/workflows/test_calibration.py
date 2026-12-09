@@ -52,8 +52,10 @@ from .workflow_fixtures import (
     CLAIM_INPUTS,
     STEP_FUNCTION_ARN,
     GoldenEngine,
+    LineEngine,
     StubStepFunctions,
     claim_definition,
+    for_each_definition,
     parameters_rule_set,
     policy,
     record_rule_set_definition,
@@ -859,6 +861,36 @@ def test_a_second_run_of_the_draft_reuses_and_updates_its_machine(world):
     api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
     assert "create" not in sfn.calls and "update" in sfn.calls
     assert list(sfn.machines) == [DRAFT_MACHINE]
+
+
+def test_a_draft_with_a_decision_over_a_list_runs_and_each_case_is_compared(world):
+    """The run's cases reach the verdicts their lines lead to: a line missing its bill
+    ends the case in info_not_found, naming the bill."""
+    api = world["api"]
+    world["runner"].engine = LineEngine().engine()
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    draft = api.call(AUTHOR, "putWorkflowDraft", {"definition": for_each_definition()})
+    assert draft["problems"] == []
+    for name, lines, expected in (
+        ("lines", [{"billed": "640"}, {"billed": "200"}], {"amount": "351.00"}),
+        (
+            "a line with no bill",
+            [{"billed": "640"}, {}],
+            {"verdict": "info_not_found", "missing": ["Billed amount"]},
+        ),
+    ):
+        case = _claim_case(name, **{"verdict": "approve", **expected})
+        case["inputs"]["lines"] = lines
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    assert len(_run_executions(world)) == 2
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    by_name = {c["name"]: c for c in done["cases"]}
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    assert by_name["lines"]["actual"]["amount"] == "351"
+    assert set(by_name["a line with no bill"]["actual"]["missing"]) == {"Billed amount"}
 
 
 # --- scripted steps -------------------------------------------------------------------

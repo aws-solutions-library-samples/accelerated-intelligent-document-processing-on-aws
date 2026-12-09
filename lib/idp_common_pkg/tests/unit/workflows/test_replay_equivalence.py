@@ -36,8 +36,10 @@ from .workflow_fixtures import (
     CLAIM_INPUTS,
     STEP_FUNCTION_ARN,
     GoldenEngine,
+    LineEngine,
     StubStepFunctions,
     claim_definition,
+    for_each_definition,
     make_table,
     parameters_rule_set,
     policy,
@@ -403,3 +405,133 @@ def test_a_record_that_names_the_rule_set_binds_it_and_replays(world):
     state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
     assert state["context"]["ruleSet"] == {"id": "hpm", "revision": 1}
     assert state["context"]["clinic"]["terms"]["deductible_annual"] == "300.00"
+
+
+# --- a decision with forEach ---------------------------------------------------------
+
+LINES = [{"billed": "640"}, {"billed": "200"}, {"billed": "1000"}]
+
+
+def _lines_run(world, lines=LINES, **engine):
+    """Run ``for_each_definition`` on ``lines`` with ``LineEngine``; the case's state.
+
+    The replay check alone would not see a fold that gets ``decisions`` wrong: the next
+    step records any difference as an export, which repairs the fold. The runtime
+    writes ``decisions``, so no export may carry it."""
+    api, sfn, runner, _ = world
+    runner.engine = LineEngine(**engine).engine()
+    _setup(api, for_each_definition())
+    inputs = dict(CLAIM_INPUTS) if lines is None else {**CLAIM_INPUTS, "lines": lines}
+    started, output, machine, checks = _run(api, sfn, runner, inputs)
+    state = api.call(AUTHOR, "getCaseState", {"caseId": started["caseId"]})
+    exported = [
+        e["output"]["values"]
+        for e in state["events"]
+        if e["type"] == "context_exported"
+    ]
+    assert not [values for values in exported if "decisions" in values]
+    return output["output"], machine, checks, state
+
+
+def _line_events(state):
+    return [
+        e
+        for e in state["events"]
+        if e["type"] == "decision_evaluated" and e["stepId"] == "lines"
+    ]
+
+
+def test_a_decision_with_for_each_evaluates_each_item_and_replays_at_every_step(world):
+    verdict, _, checks, state = _lines_run(world)
+    assert checks == [
+        "lookup:policy",
+        "lookup:totals",
+        "decision:cover",
+        "decision_item:lines",
+        "decision_item:lines",
+        "decision_item:lines",
+        "decision:lines",
+        "decision:assess",
+        "accumulate:apply",
+        "verdict:approve",
+    ]
+    assert verdict["verdict"] == "approve"
+    # The deductible left is 250: 640 pays 351, 200 nothing, 1000 pays 675.
+    context = state["context"]
+    payable = [o["Payable amount"] for o in context["decisions"]["lines"]]
+    assert payable == ["351", "0", "675"]
+    assert context["linePayable"] == payable
+    events = _line_events(state)
+    # Each item's evaluation, with its position and inputs, then the step's list.
+    assert [e["output"].get("item") for e in events] == [0, 1, 2, None]
+    assert [e["inputsUsed"]["Billed amount"] for e in events[:3]] == [640, 200, 1000]
+    assert events[-1]["output"]["outputs"] == context["decisions"]["lines"]
+    assert events[-1]["output"]["outcome"] == "ok"
+    assert [e["summary"] for e in events] == [
+        "Item 1: Evaluated Payable amount",
+        "Item 2: Evaluated Payable amount",
+        "Item 3: Evaluated Payable amount",
+        "Evaluated Payable amount for 3 items",
+    ]
+    started = [e for e in state["events"] if e["type"] == "step_started"]
+    assert [e["stepId"] for e in started].count("lines") == 1
+    # The exports before the Map are recorded by its join, under the step before it;
+    # the step's export is recorded by the next step.
+    attributed = [
+        (e["stepId"], e["output"]["recordedBy"], sorted(e["output"]["values"]))
+        for e in state["events"]
+        if e["type"] == "context_exported"
+    ]
+    assert attributed == [
+        ("route", "lines", ["coverage", "policy", "routed", "totals"]),
+        ("lines", "assess", ["linePayable"]),
+        ("assess", "apply", ["payable"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lines", "count", "summary"),
+    [
+        ([], 0, "Evaluated Payable amount for 0 items"),
+        (None, 0, "Evaluated Payable amount for 0 items"),
+        ({"billed": "640"}, 1, "Evaluated Payable amount for 1 item"),
+    ],
+    ids=["empty", "absent", "one-value"],
+)
+def test_no_list_is_no_items_and_one_value_is_one_item(world, lines, count, summary):
+    """JSONata gives a missing list as nothing and a list of one as the item itself."""
+    verdict, machine, checks, state = _lines_run(world, lines)
+    assert checks.count("decision_item:lines") == count
+    assert "decision:lines" in checks and verdict["verdict"] == "approve"
+    listed = state["context"]["decisions"]["lines"]
+    assert isinstance(listed, list) and len(listed) == count
+    assert _line_events(state)[-1]["summary"] == summary
+    assert ("linePayable" in state["context"]) is bool(count)
+
+
+def test_one_item_that_refers_refers_the_step_after_every_item_is_evaluated(world):
+    lines = [{"billed": "640"}, {"billed": "six hundred"}, {"billed": "1000"}]
+    verdict, machine, checks, state = _lines_run(world, lines)
+    assert checks.count("decision_item:lines") == 3
+    assert "lines.route" in machine.visited and "assess" not in machine.visited
+    assert verdict["verdict"] == "refer"
+    (reason,) = verdict["reasons"]
+    assert reason["text"].startswith(
+        "item 2 of 3: required decision 'Payable amount' skipped: "
+    )
+    payable = [o.get("Payable amount") for o in state["context"]["decisions"]["lines"]]
+    assert payable == ["351", None, "675"]
+    events = _line_events(state)
+    assert [e["output"]["outcome"] for e in events] == ["ok", "refer", "ok", "refer"]
+    assert events[1]["summary"].startswith("Item 2: Referred: required decision")
+
+
+def test_an_item_whose_invoke_fails_fails_the_map_and_the_case_refers(world):
+    verdict, machine, checks, state = _lines_run(world, fail_on=Decimal("200"))
+    assert "lines.error" in machine.visited and "lines.join" not in machine.visited
+    assert verdict["verdict"] == "refer"
+    errors = [e for e in state["events"] if e["type"] == "error"]
+    assert [(e["stepId"], e["output"]["code"]) for e in errors] == [
+        ("lines", "RuntimeError")
+    ]
+    assert "lines" not in state["context"]["decisions"]

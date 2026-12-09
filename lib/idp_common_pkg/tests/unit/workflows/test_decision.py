@@ -12,7 +12,7 @@ from decimal import Decimal
 import pytest
 
 from idp_common.decision_tables.kie import KieEngine, dumps_exact, loads_exact
-from idp_common.workflows.decision import evaluate_decision_step
+from idp_common.workflows.decision import combine_items, evaluate_decision_step
 
 from .conftest import RecordedEngine, golden, model
 
@@ -105,3 +105,51 @@ def test_decimals_cross_the_wire_as_plain_numbers():
 def test_a_float_in_a_context_is_refused():
     with pytest.raises(TypeError, match="Decimal"):
         dumps_exact({"amount": 0.1})
+
+
+# --- a decision with forEach ---------------------------------------------------------
+
+GAP = {"item": "Billed amount", "required_by": "Payable amount"}
+MISSING = {
+    "status": "info_not_found",
+    "output": {},
+    "reason": "no bill",
+    "missing": [GAP],
+}
+
+
+def test_items_combine_in_order_and_no_items_pass():
+    assert combine_items([]) == {
+        "status": "ok",
+        "output": [],
+        "reason": "",
+        "missing": [],
+    }
+    first, second = ({"status": "ok", "output": {"A": str(n)}} for n in (1, 2))
+    assert combine_items([first, second]) == {
+        "status": "ok",
+        "output": [{"A": "1"}, {"A": "2"}],
+        "reason": "",
+        "missing": [],
+    }
+
+
+def test_an_item_missing_a_value_ends_the_step_in_info_not_found_naming_each_item():
+    combined = combine_items([MISSING, {"status": "ok", "output": {"A": "1"}}, MISSING])
+    assert combined["status"] == "info_not_found"
+    assert combined["reason"] == "item 1 of 3: no bill; item 3 of 3: no bill"
+    assert combined["missing"] == [GAP]
+    assert combined["output"] == [{}, {"A": "1"}, {}]
+
+
+def test_an_item_that_refers_refers_the_step_and_the_unknown_refers():
+    refer = {"status": "refer", "output": {"A": None}, "reason": "A failed"}
+    combined = combine_items([MISSING, refer, "not a result", {"status": "odd"}])
+    assert combined["status"] == "refer"
+    assert combined["reason"] == (
+        "item 2 of 4: A failed; item 3 of 4: no reason given; "
+        "item 4 of 4: no reason given"
+    )
+    # The gaps of the items that did not refer still travel with the refer.
+    assert combined["missing"] == [GAP]
+    assert combined["output"] == [{}, {"A": None}, {}, {}]

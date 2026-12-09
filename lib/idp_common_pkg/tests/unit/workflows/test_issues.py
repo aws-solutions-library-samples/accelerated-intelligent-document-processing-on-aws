@@ -568,6 +568,14 @@ CASES = [
     ),
     (
         "workflow",
+        _wf(lambda d: _set(d, "/steps/3/inputs", "{% {'Billed amount': $item} %}")),
+        "expr.item",
+        "/steps/3/inputs",
+        "{% {'Billed amount': $item} %}",
+        "assess",
+    ),
+    (
+        "workflow",
         _wf(lambda d: _set(d, "/steps/2/export/as", _merge("verdict"))),
         "export.reserved_key",
         "/steps/2/export/as",

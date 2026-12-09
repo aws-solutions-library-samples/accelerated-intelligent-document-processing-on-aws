@@ -139,7 +139,9 @@ class DecisionStep(_Step):
     #: Decisions whose result must not be null. A null one refers the case, or ends it
     #: in ``info_not_found`` when the null comes from a missing input.
     required: list[str] = Field(default_factory=list)
-    #: Maps the decision over a list (compiled to a Map state).
+    #: Evaluates the decision once per item of this list (compiled to an inline Map
+    #: state); ``inputs`` reads the item as ``$item``. The step's output is the list of
+    #: the items' results, in order.
     for_each: Optional[Expression] = Field(default=None, alias="forEach")
     #: Where a refer goes. Empty means the workflow's default refer step.
     on_refer: str = Field(default="", alias="onRefer")
@@ -959,8 +961,6 @@ def unshipped_steps(definition: WorkflowDefinition) -> dict[str, str]:
             and step.service not in EXECUTABLE_LOOKUP_SERVICES
         ):
             out[step.id] = f"step {step.id!r} looks up {step.service}"
-        elif isinstance(step, DecisionStep) and step.for_each:
-            out[step.id] = f"step {step.id!r} uses forEach"
     _unshipped_actions_and_agents(definition, out)
     return out
 
@@ -1030,6 +1030,16 @@ def _check_expressions(definition: WorkflowDefinition, found: _Found) -> None:
                     "expr.output",
                     f"step {step.id!r} {field} reads $output, which only the export of "
                     "a step with a result can read",
+                    step,
+                )
+            if references(expression, "item") and not (
+                field == "inputs" and isinstance(step, DecisionStep) and step.for_each
+            ):
+                found.add(
+                    found.at(step, *tokens),
+                    "expr.item",
+                    f"step {step.id!r} {field} reads $item, which only the inputs of "
+                    "a decision with forEach can read",
                     step,
                 )
         if step.export is not None:

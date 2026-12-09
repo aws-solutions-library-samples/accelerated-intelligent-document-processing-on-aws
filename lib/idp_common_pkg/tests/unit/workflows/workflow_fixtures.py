@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT-0
 
 """Shared fixtures for the runtime tests: moto tables, a claim workflow that uses every
-executable step type, its rule set and policy, an engine that answers with the DMN
-engine's recorded responses, the host's review queues a human task meets, and a stub
+executable step type (and a variant with a decision over a list), its rule set and
+policy, an engine that answers with the DMN engine's recorded responses, the host's
+review queues a human task meets, and a stub
 Step Functions client."""
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+from decimal import Decimal
 from typing import Any, Optional
 from unittest.mock import MagicMock
 
@@ -322,6 +324,31 @@ def record_rule_set_definition() -> dict[str, Any]:
     }
 
 
+def for_each_definition() -> dict[str, Any]:
+    """``claim_definition`` with ``lines`` between the route and the assessment: a
+    decision with forEach that works out the payable amount of each of ``$input.lines``
+    and exports the list as ``linePayable``."""
+    definition = claim_definition()
+    definition["steps"][2]["cases"][0]["then"] = "lines"
+    definition["steps"].insert(
+        3,
+        {
+            "id": "lines",
+            "type": "decision",
+            "title": "Assess each line",
+            "model": "ruleset:claim-assessment",
+            "decisions": ["Payable amount"],
+            "required": ["Payable amount"],
+            "forEach": "{% $input.lines %}",
+            "inputs": "{% {'Billed amount': $item.billed, 'Deductible remaining': $context.totals.deductible.remaining, 'Reimbursement rate': $context.policy.terms.reimbursement_rate, 'Limit remaining': $context.totals.limit.remaining} %}",
+            "export": {
+                "as": "{% $merge([$context, {'linePayable': $output.'Payable amount'}]) %}"
+            },
+        },
+    )
+    return definition
+
+
 class GoldenEngine:
     """Answers each engine request with the recorded response for the decisions it asks
     for (the engine's own golden files), and keeps the requests."""
@@ -423,6 +450,38 @@ class ReviewDesk:
     def deliver(self, item: Any) -> str:
         """The Object Created event of ``item``'s result, again if need be."""
         return self.signal.on_object("out", case_result_key(item))
+
+
+class LineEngine(GoldenEngine):
+    """``GoldenEngine``, answering ``Payable amount`` from each request as payable.dmn
+    works it out, less its rounding to the cent: the bill less the deductible it uses,
+    times the rate, at most the limit remaining. A request with no bill gets the
+    recorded missing-input answer, one whose bill is text the recorded FEEL error, and
+    one for ``fail_on`` an error."""
+
+    def __init__(self, fail_on: Optional[Decimal] = None) -> None:
+        super().__init__()
+        self.fail_on = fail_on
+
+    def __call__(self, request: dict) -> dict:
+        if tuple(request.get("decisions") or ()) != ("Payable amount",):
+            return super().__call__(request)
+        self.requests.append(request)
+        context = request["context"]
+        billed = context.get("Billed amount")
+        if not isinstance(billed, Decimal):
+            name = "missing-billed-amount" if billed is None else "feel-error"
+            return copy.deepcopy(golden(name)["response"])
+        if billed == self.fail_on:
+            raise RuntimeError("engine unavailable")
+        applied = min(billed, context["Deductible remaining"])
+        reimbursed = (billed - applied) * context["Reimbursement rate"] / 100
+        payable = min(reimbursed, context["Limit remaining"]).normalize()
+        decisions = [
+            {"name": "Deductible applied", "status": "SUCCEEDED", "result": applied},
+            {"name": "Payable amount", "status": "SUCCEEDED", "result": payable},
+        ]
+        return {"ok": True, "decisions": decisions, "trace": []}
 
 
 class StubStepFunctions:

@@ -334,6 +334,11 @@ metering}`), or an `error` event with the code `AgentOutputInvalid` when its ans
 not match its schema after a retry. A `decision_evaluated` event whose inputs may have
 read an agent step's output carries `agentValuesRead`, the ids of those agent steps.
 
+A decision with `forEach` records one `decision_evaluated` per item, with `item`, the
+item's position from 0, and then one for the step, whose `outputs` is the list of the
+items' outputs. `getCaseState` folds only the step's event into `decisions.<stepId>`
+(see [Decisions over a list](workflows-design.md#decisions-over-a-list)).
+
 Each event carries a one-line `summary` for the case timeline. The summary of the
 `case_started` event names the claim and the policy when the case has the identifiers
 `claim_number` and `policy_number`: "Claim CLM-2026-0001 received for policy HPM-1001",
@@ -585,6 +590,7 @@ Where a problem involves more than one place, the pointer names one of them:
 | `value.queue` | A step's `queue` is not a review queue id |
 | `expr.states` | An expression reads `$states` |
 | `expr.output` | An expression reads `$output` where there is none |
+| `expr.item` | An expression reads `$item` outside the `inputs` of a decision with `forEach` |
 | `export.reserved_key` | An export writes a context key the runtime owns |
 | `task.no_questions` | A task type's questionnaire has no questions |
 | `task.sla_after_timeout` | A task type is due after its step's timeout |
@@ -670,7 +676,7 @@ cannot be activated. A warning does not stop it. The errors are:
 | A validation code | The revision's validation issues, as `validateDraft` reports them: a definition that does not match the format, a step that names no step, a last step that does not end the case (`flow.no_end`), and the others in the table above |
 | `engine.<code>` | The decision engine refused the DMN models (`dmn` of a rule set, `models` of a workflow). `<code>` is the engine's: `COMPILE_FAILED` when a model does not compile (an unknown variable, a type it cannot resolve), `MODEL_REFUSED` when a model names code. The message gives the engine's reason |
 | `requires.unmet` | A rule set does not meet a workflow's `requires`, for a pairing the workflow's calibration cases record through their fixture policy's `ruleSet.id`: a workflow revision is checked against the live revision of each rule set its cases name, and a rule set revision against the live revision of each workflow whose cases name it. The message names the workflow and rule set revisions and each required term the rule set lacks or has as another type (with both types), and each required decision no model of it defines, never a term's value |
-| `step.unshipped` | A step this release does not run: `collect_set`, an `action` whose target is an `https` binding, a `cases` lookup, a decision with `forEach`, or a `human_task` or `agent` step inside a fork branch. `run_profile`, `human_task`, `wait_document` and `agent` steps run, and so do `action` steps to SQS targets |
+| `step.unshipped` | A step this release does not run: `collect_set`, an `action` whose target is an `https` binding, a `cases` lookup, or a `human_task` or `agent` step inside a fork branch. `run_profile`, `human_task`, `wait_document` and `agent` steps run, and so do decisions with `forEach` and `action` steps to SQS targets |
 | `binding.outside_stack` | A binding names an SQS queue in another partition, Region or account than the stack's |
 | `agent.model` | An `agent` step names a `model` other than the stack's `WorkflowsAgentModelId`, the one inference profile the step function's role may invoke |
 | `flow.unreachable` | No step leads to the step. Step Functions refuses a state no transition reaches |

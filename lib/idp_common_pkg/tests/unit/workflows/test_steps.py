@@ -1238,6 +1238,41 @@ def test_a_float_with_a_fraction_in_decision_inputs_refers(world):
     assert engine.requests == []
 
 
+def test_an_item_that_cannot_be_evaluated_refers_and_records_its_position(world):
+    runner, engine = world
+    case_id = _case(runner)
+    step = {"model": "ruleset:claim-assessment", "decisions": ["Payable amount"]}
+    args = {"index": 1, "inputs": {"Billed amount": 640.5}}
+    out = _step(runner, case_id, "decision_item", step, args, step_id="lines")
+    assert out["status"] == "refer" and "binary floating-point" in out["reason"]
+    assert engine.requests == []
+    events = runner.cases.events(case_id)
+    # An item is not a step: no step_started, and replay leaves decisions alone.
+    assert [e["type"] for e in events[1:]] == ["decision_evaluated"]
+    assert events[-1]["output"]["item"] == 1
+    assert events[-1]["output"]["outcome"] == "refer"
+    assert fold(events)["decisions"] == {}
+
+
+def test_the_step_of_a_decision_with_for_each_names_what_its_items_evaluated(world):
+    runner, _ = world
+    case_id = _case(runner)
+    step = {"model": "ruleset:claim-assessment", "forEach": True}
+    items = [
+        {"status": "ok", "output": {"A": "1", "B": "2"}},
+        {"status": "ok", "output": {"B": "3", "C": "4"}},
+    ]
+    out = _step(runner, case_id, "decision", step, items, step_id="lines")
+    assert out["output"] == [{"A": "1", "B": "2"}, {"B": "3", "C": "4"}]
+    event = runner.cases.events(case_id)[-1]
+    assert event["output"]["decisionNames"] == ["A", "B", "C"]
+    assert "item" not in event["output"]
+    assert fold(runner.cases.events(case_id))["decisions"]["lines"] == out["output"]
+    # Anything but the list the Map passes on refers.
+    out = _step(runner, case_id, "decision", step, {"A": "1"}, step_id="lines")
+    assert out["status"] == "refer" and "did not arrive as a list" in out["reason"]
+
+
 # --- verdicts, errors, exports ---------------------------------------------------------
 
 

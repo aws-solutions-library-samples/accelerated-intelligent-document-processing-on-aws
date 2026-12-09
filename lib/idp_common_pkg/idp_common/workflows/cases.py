@@ -219,7 +219,10 @@ def fold(
                 )
             context["facts"][step] = copy.deepcopy(data.get("facts") or {})
         elif kind == "decision_evaluated":
-            context["decisions"][step] = copy.deepcopy(data.get("outputs") or {})
+            # One item of a decision with forEach carries its position as ``item``;
+            # the step's own event, after its items, holds their list (maybe empty).
+            if "item" not in data:
+                context["decisions"][step] = copy.deepcopy(data.get("outputs", {}))
         elif kind == "context_exported":
             for key, value in (data.get("values") or {}).items():
                 if key in ("caseId", "workflow", "ruleSet"):
@@ -284,14 +287,20 @@ def summarize(event: Mapping[str, Any]) -> str:
     if kind == "decision_evaluated":
         outcome = data.get("outcome", "ok")
         names = ", ".join(data.get("decisionNames") or []) or "decisions"
+        outputs = data.get("outputs")
         if outcome == "ok":
-            return f"Evaluated {names}"
-        if outcome == "info_not_found":
+            line = f"Evaluated {names}"
+            if isinstance(outputs, list):
+                line += f" for {len(outputs)} item{'' if len(outputs) == 1 else 's'}"
+        elif outcome == "info_not_found":
             missing = ", ".join(
                 sorted({m.get("item", "") for m in data.get("missing") or []})
             )
-            return f"Could not decide: missing {missing}"
-        return f"Referred: {data.get('reason', 'the decision could not be made')}"
+            line = f"Could not decide: missing {missing}"
+        else:
+            line = f"Referred: {data.get('reason', 'the decision could not be made')}"
+        item = data.get("item")
+        return f"Item {item + 1}: {line}" if isinstance(item, int) else line
     if kind == "context_exported":
         return f"Recorded {', '.join(sorted((data.get('values') or {}).keys()))}"
     if kind == "lookup_result":
