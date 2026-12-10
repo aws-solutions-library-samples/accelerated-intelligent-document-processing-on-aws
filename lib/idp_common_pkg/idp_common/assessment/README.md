@@ -1585,6 +1585,113 @@ Key behaviors:
   synthetic table, grounding took 1.02 s before and 1.26 s after with the rows on
   one line and no header, and 1.01 s and 1.62 s with a `(kg)` header, where the
   second figure includes the work that now gives each row its own box.
+- **Row order counts the rows that carry the value** (`_OccurrenceRanks`,
+  `_align_row_occurrence`). Under `ocr_only`, `_ground_node` passes each list leaf an
+  `occurrence_index` that `_choose_candidate` uses to index the candidates sorted
+  into reading order. That index is the leaf's **rank among the list's items that
+  carry the value**, not the item's position in the list: in a column reading `F`,
+  `M`, `M` the second row is the first `M`, and its position 1 pointed at the third
+  row's line while the third clamped onto the same one. An item carries a value when
+  any of its scalars, in any field and in the groups inside it, is that value by
+  `_occurrence_key`: numbers compare by value and dates by the date they name, as
+  the matcher's format variants do, and anything else by its normalized text. A list
+  inside an item is ranked on its own. A decomposed-string fragment is ranked among
+  the items whose strings hold it as a piece (`_is_piece_of`).
+
+  The rank alone is wrong for a row holding the value in two fields (a unit price
+  equal to the line total), because the row prints it once when OCR reads the row
+  as one line and twice when it reads each cell as a line of its own. So the walk
+  also passes a `_RowOccurrence`, which carries how many fields of each earlier
+  carrying item hold the value, and `_align_row_occurrence` walks the candidates:
+  each earlier item accounts for one line per field when its visual row offers that
+  many from where it starts, and for one line otherwise, and the leaf takes its
+  field's position among its own row's lines on the same test. Counting visual
+  rows instead (one per row, whatever it holds) fails for a form whose list items
+  sit side by side on one visual row, which it counts as one row; on the corpus
+  below that put 808 more boxes off their own line than the plain rank.
+
+  The walk counts a line towards an item only when the line looks like that item's
+  row. Each `_RowOccurrence` also carries every carrying item's other values, and an
+  item's share starts at the first line from the cursor whose visual row carries all
+  of them, by `_row_evidence`'s rule, or failing that the first carrying any of them.
+  A header, a note above the table or a summary line printing the value carries
+  none of the row's values and is passed over rather than taking the first rank,
+  and another row printing the value in a different column carries a different
+  item's values. When no later line carries any of the item's values (nothing it
+  holds besides this value is printed as extracted), nothing is passed over. Two
+  rules settle a line that carries the row and prints the value only in another
+  form, which the matcher ranks equal to one printing it as extracted: the first
+  such line gives way to the next line carrying the row that prints the value as
+  extracted (a quantity `10kg` reads as the `10` of `10.00` on the row above), and a
+  field that takes one line of its visual row takes the one printing the value as
+  extracted before a bridged one beside it (a bare `31` printed left of `$ 31.00`).
+  The evidence read for a value, and where the walk stands after each item, are
+  cached on the list's ranks and shared by every leaf holding the value; without
+  the second, a list whose rows' other values are not printed costs the cube of its
+  rows, because each leaf rescans the page for every earlier item.
+
+  The verbatim preference that `_choose_candidate` applies to scalars (#1520) stays
+  off across the whole pool under a row mapping. A version that applied it when the
+  lines printing the value as extracted were at least as many as the items carrying
+  it lost more than it fixed when the model extracts an amount in another format
+  than the page prints it (`100` against `100.00`) and another cell prints it as
+  extracted: it then kept the other cells and dropped the rows.
+
+  `match_value_to_geometry` called directly, with `occurrence_index` and no
+  `row_occurrence`, indexes candidates as before; only the walk passes the new
+  information.
+
+  ⚠️ Residuals:
+
+  - The row test needs the item to have other values printed on the page. An item
+    holding only the repeated value (a one-column list) has none, so a header or a
+    note above the table printing the value still takes the first rank and shifts
+    every row below it by one; the list position used before was right there by
+    coincidence. The same holds for an unextracted column printing the value on an
+    item's own visual row (a quantity `100` beside an amount extracted as `100` and
+    printed `100.00`): it is on the right row, so the test cannot pass it over, and
+    the field may take the quantity's box. For the same reason a field whose own
+    cell matches only in another form (`Due 10` for `10.00`) takes an unextracted
+    cell on its visual row that prints the value as extracted.
+  - Two identical items, one row printing the value in another form than the
+    other (`10` and `10.00`), both take the row printing it as extracted, because
+    the first item's line gives way to the next line carrying the same values.
+  - Items side by side on one visual row (cards, a two-up form) that each hold the
+    value in two fields take each other's lines, because the first item finds two
+    lines on its visual row and takes both.
+  - Fields holding the same value are matched to a row's lines in the record's key
+    order, which is the schema's order, not the order the page prints them in. When
+    the two differ, the two fields swap boxes.
+
+  Measured on the same corpus, in a mode that makes every 2–10-word line of a
+  section a row of one list (each word a field) and grounds it through
+  `ground_assessment_geometry`, so the index comes from the walk: of 16,464 leaves,
+  6,742 moved onto their own line, 115 moved off it to another line printing the
+  value whole, 88 moved between two other such lines, and none moved onto a line
+  printing the value only in another form or inside a longer token. Of the 115, 114
+  sit below a line printing the value that is no item's field (prose, a one-word
+  label, a longer cell) that also carries some of the row's other words, so the
+  row test cannot tell it from the row. With only half the lines sampled as rows, so that non-row
+  lines printing the same words sit between them, 2,343 moved onto their own line,
+  1,001 off it (every one below such a line) and none onto a worse match. Over 1,500
+  random synthetic tables (names, statuses and amounts drawn from small pools, rows
+  sometimes repeated, the four header shapes of the row-evidence measurement, one to
+  three pages, one line per row or one per cell, and a weight column printing each
+  row's quantity as `1kg`, `2 kg`, …), 5,202 cells moved onto their own row and none
+  moved off it; that includes the identical rows under a header that the row
+  evidence alone leaves wrong. With a total column equal to the price half the time
+  and, in 30% of the tables, a note line above the table quoting one row, 9,949
+  moved on and none moved off. The harnesses do not produce the side-by-side and
+  key-order residuals; hand-built cases put them where they were before the row test
+  (3 of 8 and 2 of 6 boxes right, against 8 and 4 before this change), and how often
+  real documents have them is not measured. `match_value_to_geometry` called
+  directly gives byte-identical results on the word and table-cell modes above. On
+  the 300-row, four-column table, grounding took 1.33 s before and 1.33 s after with
+  the rows on one line and no header, 2.09 s and 1.94 s with a line per cell and a
+  `(kg)` header, and 1.44 s and 1.60 s when the rows' other values are not printed
+  (best of three runs each). A single repeated column of 800 rows whose other
+  values are not printed took 3.14 s before and 4.64 s after, and 1,600 rows 12.7 s
+  and 21.2 s.
 - **Word-span narrowing** of a value found inside a longer line (the value-in-line
   tiers, `_TIER_SUBSTRING`, `_TIER_SUBSTRING_EMBEDDED` and
   `_TIER_SUBSTRING_INSIDE_WORD`): `_word_span_box` joins the
