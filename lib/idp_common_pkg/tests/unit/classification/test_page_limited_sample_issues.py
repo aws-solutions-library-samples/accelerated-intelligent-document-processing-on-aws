@@ -87,7 +87,11 @@ def _reply(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _classify(
-    service: ClassificationService, route, pages: int = 4, document=None
+    service: ClassificationService,
+    route,
+    pages: int = 4,
+    document=None,
+    first_unsent: int = 3,
 ) -> Document:
     sent: List[str] = []
 
@@ -102,7 +106,9 @@ def _classify(
     ):
         result = service.classify_document(document or _document(pages))
     # The limit was in force: pages past the sample were never sent.
-    assert not any(f"PAGE-{n} " in text for text in sent for n in range(3, pages + 1))
+    assert not any(
+        f"PAGE-{n} " in text for text in sent for n in range(first_unsent, pages + 1)
+    )
     return result
 
 
@@ -168,7 +174,8 @@ class TestTheSamplesIssuesAreCarried:
         """Two warnings of different codes on the sample's section: a page with
         nothing to classify and a page coerced to the fallback."""
         document = _document(4)
-        # The sample's first page has whitespace-only text.
+        # The sample's first page has whitespace-only text, so it does not
+        # count toward the limit and the sample runs to page 3.
         document.pages["1"].parsed_text_uri = "s3://in/doc.pdf/pages/9/text.txt"
         result = _classify(
             _service(granularity="page"),
@@ -176,6 +183,7 @@ class TestTheSamplesIssuesAreCarried:
                 "class": "bank_statement" if "PAGE-2 " in text else "invoice"
             },
             document=document,
+            first_unsent=4,
         )
         (section,) = result.sections
         assert sorted(

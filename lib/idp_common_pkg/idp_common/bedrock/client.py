@@ -2823,6 +2823,26 @@ class BedrockClient:
                 body["text"] = text
             return json.dumps(body)
 
+    @staticmethod
+    def _cohere_embedding_from_response(response_body: Dict[str, Any]) -> List[float]:
+        """The first vector of a Cohere Embed v3 or v4 response.
+
+        Both versions answer under ``embeddings`` (plural), never ``embedding``.
+        Its shape depends on the request, not on the version:
+
+        - without ``embedding_types`` (how v3 is called here) it is a list of
+          vectors, ``{"embeddings": [[...]], "response_type": "embeddings_floats"}``;
+        - with ``embedding_types: ["float"]`` (how v4 is called here) it is keyed
+          by type, ``{"embeddings": {"float": [[...]]},
+          "response_type": "embeddings_by_type"}``.
+
+        One text or one image is sent per request, so the first vector is the one.
+        """
+        embeddings_obj = response_body.get("embeddings") or []
+        if isinstance(embeddings_obj, dict):
+            embeddings_obj = embeddings_obj.get("float") or []
+        return embeddings_obj[0] if embeddings_obj else []
+
     def _generate_embedding_with_retry(
         self,
         model_id: str,
@@ -2878,19 +2898,10 @@ class BedrockClient:
             response_body = json.loads(response["body"].read())
 
             # Handle different response formats based on the model
-            if "amazon.titan-embed" in model_id:
-                embedding = response_body.get("embedding", [])
-            elif "cohere" in model_id.lower() and "embed-v4" in model_id.lower():
-                # Cohere Embed v4 returns {"embeddings": {"float": [[...]]}}
-                embeddings_obj = response_body.get("embeddings", {})
-                if isinstance(embeddings_obj, dict):
-                    float_embeddings = embeddings_obj.get("float", [])
-                    embedding = float_embeddings[0] if float_embeddings else []
-                else:
-                    # Fallback for unexpected format
-                    embedding = embeddings_obj[0] if embeddings_obj else []
+            if "cohere" in model_id.lower():
+                embedding = self._cohere_embedding_from_response(response_body)
             else:
-                # Default extraction format (Cohere v3 and others)
+                # Amazon Titan (text and multimodal) and the default format
                 embedding = response_body.get("embedding", [])
 
             # Track successful requests and latency

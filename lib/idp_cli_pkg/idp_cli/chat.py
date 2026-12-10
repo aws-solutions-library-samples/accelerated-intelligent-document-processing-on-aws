@@ -11,7 +11,6 @@ Code Intelligence Agent and External MCP agents when their flags are given.
 
 import asyncio
 import logging
-import uuid
 from typing import Optional
 
 from rich.console import Console
@@ -47,7 +46,6 @@ def run_chat(
     console.print(f"[dim]Stack: {stack_name}[/dim]")
     console.print()
 
-    # Use IDPClient to access chat processor internals
     from idp_sdk import IDPClient
 
     # Suppress all logging — agents are very chatty
@@ -55,29 +53,29 @@ def run_chat(
 
     try:
         client = IDPClient(stack_name=stack_name, region=region)
-        processor = client.chat._get_processor()
-
-        with console.status("[bold]Discovering stack resources..."):
-            processor._setup_env()
-
-        session_id = f"cli-{uuid.uuid4().hex[:12]}"
 
         with console.status("[bold]Initializing agents..."):
-            processor._ensure_orchestrator(
-                session_id,
+            session = client.chat.start_session(
                 enable_code_intelligence=enable_code_intelligence,
                 enable_external_mcp_agents=enable_external_mcp_agents,
+                session_prefix="cli",
             )
+        conversation = _Conversation(
+            client.chat,
+            session.session_id,
+            enable_code_intelligence=enable_code_intelligence,
+            enable_external_mcp_agents=enable_external_mcp_agents,
+        )
 
-        # Show the agents this session's orchestrator was built with
-        agent_names = processor.agent_names
+        # Show the agents this session was started with
         console.print(
-            f"[green]✓ Ready[/green]  [dim]Agents: {' · '.join(agent_names)}[/dim]"
+            f"[green]✓ Ready[/green]  "
+            f"[dim]Agents: {' · '.join(session.agent_names)}[/dim]"
         )
         console.print("[dim]Type /quit to exit[/dim]\n")
 
         if prompt:
-            _handle_prompt(processor._orchestrator, prompt)
+            _handle_prompt(conversation, prompt)
             return
 
         # Interactive REPL — reuse a single event loop for the session
@@ -97,12 +95,41 @@ def run_chat(
                     console.print("[dim]Goodbye.[/dim]")
                     break
 
-                _handle_prompt(processor._orchestrator, text, loop=loop)
+                _handle_prompt(conversation, text, loop=loop)
         finally:
             loop.close()
     finally:
         # Restore logging so callers aren't permanently silenced
         logging.disable(logging.NOTSET)
+
+
+class _Conversation:
+    """One chat session, streamed through ``client.chat.stream_message``.
+
+    Every prompt names the session and repeats the opt-ins it was started with,
+    so the SDK continues that session and no other.
+    """
+
+    def __init__(
+        self,
+        chat,
+        session_id: str,
+        *,
+        enable_code_intelligence: bool,
+        enable_external_mcp_agents: bool,
+    ):
+        self._chat = chat
+        self.session_id = session_id
+        self._enable_code_intelligence = enable_code_intelligence
+        self._enable_external_mcp_agents = enable_external_mcp_agents
+
+    def stream_async(self, prompt: str):
+        return self._chat.stream_message(
+            prompt,
+            session_id=self.session_id,
+            enable_code_intelligence=self._enable_code_intelligence,
+            enable_external_mcp_agents=self._enable_external_mcp_agents,
+        )
 
 
 def _handle_prompt(orchestrator, prompt: str, loop=None):
@@ -261,27 +288,22 @@ async def _stream_response(orchestrator, prompt: str) -> str:
     # characters being withheld at that moment are answer text the user should see
     # before the error rather than text the failure silently swallows.
     #
-    # The agents' tools run with the operator's own AWS credentials, as the SDK's
-    # chat does, so the turn is recorded as the operator's: no per-user limit
-    # applies, and a tool that refuses a turn with no recorded caller (the
-    # Analytics agent's Athena tool, the Error Analyzer's tools) runs. Recorded
-    # inside the coroutine, so it holds whichever loop runs it.
-    from idp_common.agents.common.caller_context import operator_scope
-
+    # The SDK's stream records the turn as the operator's
+    # (`caller_context.operator_scope`), because the agents' tools run with the
+    # operator's own AWS credentials.
     try:
-        with operator_scope():
-            async for event in orchestrator.stream_async(prompt):
-                if "data" in event:
-                    show(thinking.feed(event["data"]))
+        async for event in orchestrator.stream_async(prompt):
+            if "data" in event:
+                show(thinking.feed(event["data"]))
 
-                elif "current_tool_use" in event:
-                    tool_name = event["current_tool_use"].get("name", "")
-                    if tool_name and tool_name != current_subagent:
-                        current_subagent = tool_name
-                        display_name = (
-                            tool_name.replace("_agent", "").replace("_", " ").title()
-                        )
-                        console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
+            elif "current_tool_use" in event:
+                tool_name = event["current_tool_use"].get("name", "")
+                if tool_name and tool_name != current_subagent:
+                    current_subagent = tool_name
+                    display_name = (
+                        tool_name.replace("_agent", "").replace("_", " ").title()
+                    )
+                    console.print(f"\n[dim]⟶ {display_name}[/dim]", highlight=False)
     finally:
         show(thinking.close())
 

@@ -51,32 +51,32 @@
     {
       "preset": "lending-package-sample",
       "class": "Payslip",
-      "prefix_tokens": 2331
+      "prefix_tokens": 2507
     },
     {
       "preset": "lending-package-sample",
       "class": "US-drivers-licenses",
-      "prefix_tokens": 1466
+      "prefix_tokens": 1916
     },
     {
       "preset": "lending-package-sample",
       "class": "Bank-checks",
-      "prefix_tokens": 941
+      "prefix_tokens": 1242
     },
     {
       "preset": "lending-package-sample",
       "class": "Bank-Statement",
-      "prefix_tokens": 1291
+      "prefix_tokens": 1783
     },
     {
       "preset": "lending-package-sample",
       "class": "W2",
-      "prefix_tokens": 1694
+      "prefix_tokens": 2361
     },
     {
       "preset": "lending-package-sample",
       "class": "Homeowners-Insurance-Application",
-      "prefix_tokens": 1770
+      "prefix_tokens": 2664
     },
     {
       "preset": "realkie-fcc-verified",

@@ -6,10 +6,10 @@
  * in the chat and in Quick Start, so the agent always receives English. Quick Start's heading
  * and placeholder read French, and so does the notice that opting in started a new
  * conversation, which the chat state holds as a token. Under `en` the same renders read today's
- * English.
+ * English. The English checks also cover the discovery count reported to Quick Start.
  */
 import React, { useEffect } from 'react';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import createChatWrapper from '@cloudscape-design/chat-components/test-utils/dom';
 import { MemoryRouter } from 'react-router';
@@ -42,10 +42,11 @@ vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: s
 vi.mock('../../../hooks/use-agent-chat', () => ({ default: () => state.chat }));
 vi.mock('../../../contexts/app', () => ({ default: () => state.app }));
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => state.versions }));
-vi.mock('../useQuickStartUpload', () => ({ default: () => state.upload }));
+vi.mock('../useQuickStartUpload', () => ({ default: vi.fn(() => state.upload) }));
 vi.mock('../AgentChatHistoryDropdown', () => ({ default: () => null }));
 vi.mock('../../../hooks/use-deployment-context', () => ({ default: () => state.deployment }));
 import AgentChatLayout from '../AgentChatLayout';
+import useQuickStartUpload from '../useQuickStartUpload';
 import { AgentChatProvider, useAgentChatContext } from '../../../contexts/agentChat';
 const CHAT_PROMPT = 'What capabilities do you have?';
 const QUICK_START_PROMPT = 'Bootstrap a config for employee paystubs';
@@ -96,6 +97,8 @@ const choosePromptAndSend = async (id: string): Promise<string> => {
 beforeEach(() => {
   state.chat.sendMessage.mockReset();
   state.chat.sendMessage.mockResolvedValue(undefined);
+  state.versions.fetchVersions.mockReset();
+  state.versions.fetchVersions.mockResolvedValue(null);
 });
 afterEach(() => {
   window.localStorage.clear();
@@ -132,6 +135,29 @@ describe('Agent Chat and Quick Start under fr-CA', () => {
   });
 });
 describe('Agent Chat and Quick Start under en', () => {
+  it.each([
+    { clustersFound: 0, expected: 2 },
+    { clustersFound: 3, expected: 3 },
+  ])('counts $expected types when discovery reports $clustersFound clusters', async ({ clustersFound, expected }) => {
+    renderWithIntl(page('quick_start'));
+
+    const onComplete = vi.mocked(useQuickStartUpload).mock.lastCall?.[0]?.onComplete;
+    expect(onComplete).toBeDefined();
+    await act(async () => {
+      onComplete!({
+        jobId: 'discovery-job',
+        totalDocuments: 2,
+        classNames: ['Invoice', '!!!'],
+        clustersFound,
+        configVersion: 'discovered',
+      });
+    });
+
+    expect(state.chat.sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining(`inferred ${expected} document type(s), including Invoice.`),
+      SEND_OPTIONS,
+    );
+  });
   it('shows and sends the chat suggested prompt in English', async () => {
     renderWithIntl(page('chat'));
     expect(chip('GeneralAgent').getElement()).toHaveTextContent(CHAT_PROMPT);

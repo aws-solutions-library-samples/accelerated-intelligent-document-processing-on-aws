@@ -19,6 +19,7 @@ from typing import Dict, Any, Optional
 from idp_common import get_config, evaluation
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
+from idp_common.lambda_deadline import lambda_deadline_scope, set_lambda_deadline_epoch
 from idp_common.utils import calculate_lambda_metering, merge_metering_data
 from idp_common.utils.transient_errors import is_transient_error, raise_if_transient
 
@@ -223,12 +224,28 @@ def handler(event, context):
     retried and its accuracy is not silently depressed (#2049). Deterministic
     errors keep their current outcome. The ``record_failure_only`` branch never
     raises, so the wrapper changes nothing there.
+
+    The invocation's deadline is published for the whole call, as the extraction
+    and assessment handlers do, so the Bedrock retry ladders the evaluation reaches
+    (the LLM judge on the shared client, and the SEMANTIC comparator's embedding
+    client) shorten their backoff sleeps and stop before the function is killed.
+    Without it a judge call that starts late in the invocation under sustained
+    throttling sleeps up to 128 s between attempts, runs past the timeout and ends
+    as ``Sandbox.Timedout`` instead of the ``TransientError`` EvaluationStep
+    retries.
     """
-    try:
-        return _handle(event, context)
-    except Exception as e:
-        raise_if_transient(e, where="evaluation")
-        raise
+    with lambda_deadline_scope():
+        try:
+            remaining_seconds = context.get_remaining_time_in_millis() / 1000.0
+            deadline_epoch = time.time() + remaining_seconds
+        except Exception:  # noqa: BLE001 - context may be absent in local/test runs
+            deadline_epoch = None
+        set_lambda_deadline_epoch(deadline_epoch)
+        try:
+            return _handle(event, context)
+        except Exception as e:
+            raise_if_transient(e, where="evaluation")
+            raise
 
 
 def _handle(event, context):

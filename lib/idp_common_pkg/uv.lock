@@ -1128,9 +1128,9 @@ requires-dist = [
     { name = "setuptools", marker = "extra == 'test'", specifier = ">=84.1.0" },
     { name = "sqlglot", marker = "extra == 'agents'", specifier = "==30.37.0" },
     { name = "sqlglot", marker = "extra == 'all'", specifier = "==30.37.0" },
-    { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'all'", specifier = "==1.0.2" },
-    { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'evaluation'", specifier = "==1.0.2" },
-    { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'test'", specifier = "==1.0.2" },
+    { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'all'", specifier = "==1.1.0" },
+    { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'evaluation'", specifier = "==1.1.0" },
+    { name = "stickler-eval", extras = ["docsplit"], marker = "extra == 'test'", specifier = "==1.1.0" },
     { name = "strands-agents", marker = "python_full_version >= '3.10' and extra == 'agentic-extraction'", specifier = "==1.48.0" },
     { name = "strands-agents", marker = "python_full_version >= '3.10' and extra == 'agents'", specifier = "==1.48.0" },
     { name = "strands-agents", marker = "python_full_version >= '3.10' and extra == 'all'", specifier = "==1.48.0" },
@@ -3295,7 +3295,7 @@ wheels = [
 
 [[package]]
 name = "stickler-eval"
-version = "1.0.2"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "json-schema-to-pydantic" },
@@ -3307,9 +3307,9 @@ dependencies = [
     { name = "python-dateutil" },
     { name = "rapidfuzz" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/78/77/0f1f32947b5d1dc8049ee5dbf46b303c066eebae83688d12cbf7e33f5093/stickler_eval-1.0.2.tar.gz", hash = "sha256:3d9cf8b5b09a7d5261e655b42608321f558ac66e7dedd324de6adf2d21dc7e38", size = 375490, upload-time = "2026-11-20T17:43:07.797Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e2/56/92d77ef5dac6733dbb0721f4507f538dd009c554b820d4789445c5ac05b5/stickler_eval-1.1.0.tar.gz", hash = "sha256:b352b2b20e33a2a40c37804bbc62acee450fa5120ecb978451cdfac05ab8de79", size = 458334, upload-time = "2026-12-04T18:22:46.288Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d4/62/1dc4c3113f916a2c591f3babff80722343a69684cea340544d9caca40c45/stickler_eval-1.0.2-py3-none-any.whl", hash = "sha256:63c940129ab0a60a2d49a4a59c62a667e7f30a9dc4b28c2a2fb2710b7c8f0aca", size = 392137, upload-time = "2026-11-20T17:43:06.464Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/5f/5c2c72461fbda51bbc258efc752b4a01af756b51039697a6a69f418a0483/stickler_eval-1.1.0-py3-none-any.whl", hash = "sha256:33ce3c7e04c0686902338b02d8bc7cf50f731b1d080f812089db0e4d3554742b", size = 470495, upload-time = "2026-12-04T18:22:44.521Z" },
 ]
 
 [package.optional-dependencies]

@@ -35,7 +35,13 @@ os.environ.setdefault("HUGGINGFACE_HUB_CACHE", "/tmp/huggingface/hub")  # nosec 
 
 import pyarrow.parquet as pq  # noqa: E402 - must follow the HF_HOME setup above
 from huggingface_hub import hf_hub_download  # noqa: E402
-from variants import HF_PARQUET_PATH, HF_REPO_ID, totals  # noqa: E402
+from variants import (  # noqa: E402
+    DATASET_SOURCE,
+    HF_PARQUET_PATH,
+    HF_REPO_ID,
+    TEST_SET_STATUS_UPDATING,
+    totals,
+)
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -88,7 +94,11 @@ def plan_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # fixed, so a user can already have a set by that name in Test Studio, and
     # this ingest must stop rather than replace that set's record and add files to
     # its folder. Raising sends the job to MarkFailed.
-    _register_test_set(test_set_id, "IN_PROGRESS", file_count=None)
+    #
+    # UPDATING is the host's own in-progress status, so Test Studio refuses to
+    # delete the set while this job writes it, and the host reaps it to FAILED if
+    # the job dies (each worker pass refreshes statusUpdatedAt; see index.py).
+    _register_test_set(test_set_id, TEST_SET_STATUS_UPDATING, file_count=None)
 
     os.makedirs(_CACHE_DIR, exist_ok=True)
     logger.info("Downloading ConfBench parquet metadata from %s", HF_REPO_ID)
@@ -178,11 +188,6 @@ def plan_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Host test-set registration
 # ---------------------------------------------------------------------------
-#: The ``source`` this extension stamps on its host test-set record. A record with
-#: any other source is a set somebody else created under the same id.
-DATASET_SOURCE = f"huggingface:{HF_REPO_ID}"
-
-
 class TestSetIdInUse(RuntimeError):
     """The host already has a test set with this id that ConfBench did not create."""
 
@@ -197,7 +202,9 @@ def _register_test_set(
 
     Test Studio lists ItemType='testset' rows. if_not_exists on the descriptive
     fields means a re-ingest (e.g. adding variants to an existing set) updates
-    status and counts while preserving anything an admin edited.
+    status and counts while preserving anything an admin edited. Every write
+    stamps ``statusUpdatedAt``, as the host's own status writers do: the host
+    ages an in-progress status by it.
 
     Conditional on the record being absent or ConfBench's own, as the host's
     dataset deployers do: Test Studio creates sets with
@@ -215,9 +222,11 @@ def _register_test_set(
         "#iet": "InitialEventTime",
         "#description": "description",
         "#source": "source",
+        "#statusUpdatedAt": "statusUpdatedAt",
     }
     values: Dict[str, Any] = {
         ":status": status,
+        ":now": now,
         ":itemType": "testset",
         ":id": test_set_id,
         ":name": _display_name(test_set_id),
@@ -232,6 +241,7 @@ def _register_test_set(
     }
     sets = [
         "#status = :status",
+        "#statusUpdatedAt = :now",
         "#itemType = :itemType",
         "#id = :id",
         "#name = if_not_exists(#name, :name)",
@@ -424,6 +434,47 @@ def finalize_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     }
 
 
+def _fail_test_set(test_set_id: str) -> None:
+    """Move this job's host record from UPDATING to FAILED, and nothing else.
+
+    Conditional on the record being ConfBench's and still UPDATING. A record
+    somebody else owns (the plan was refused for that reason) is left as it is,
+    and so is one Finalize already closed out: Finalize can fail after writing
+    COMPLETED, and the files it counted are there. Never creates a record.
+    """
+    try:
+        _ddb.Table(HOST_TRACKING_TABLE).update_item(
+            Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            UpdateExpression="SET #status = :failed, #statusUpdatedAt = :now",
+            ConditionExpression="#source = :source AND #status = :updating",
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#statusUpdatedAt": "statusUpdatedAt",
+                "#source": "source",
+            },
+            ExpressionAttributeValues={
+                ":failed": "FAILED",
+                ":now": _now(),
+                ":source": DATASET_SOURCE,
+                ":updating": TEST_SET_STATUS_UPDATING,
+            },
+        )
+        logger.info("Marked test set %s FAILED", test_set_id)
+    except ClientError as exc:
+        if (
+            exc.response.get("Error", {}).get("Code")
+            == "ConditionalCheckFailedException"
+        ):
+            logger.info(
+                "Test set %s is not ConfBench's UPDATING record; left as it is",
+                test_set_id,
+            )
+            return
+        logger.warning("Could not mark test set %s failed: %s", test_set_id, exc)
+    except Exception as exc:  # noqa: BLE001 - never mask the original failure
+        logger.warning("Could not mark test set %s failed: %s", test_set_id, exc)
+
+
 def fail_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     """Mark a job FAILED when the state machine's catch-all fires."""
     job_id = event.get("jobId", "unknown")
@@ -440,10 +491,6 @@ def fail_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not mark job %s failed: %s", job_id, exc)
     if test_set_id:
-        try:
-            _register_test_set(test_set_id, "FAILED", file_count=None)
-        except TestSetIdInUse as exc:
-            # The plan was refused for this reason; the other set stays as it is.
-            logger.warning("%s", exc)
+        _fail_test_set(test_set_id)
     logger.error("job=%s failed: %s", job_id, error)
     return {"jobId": job_id, "status": "FAILED", "error": error}
