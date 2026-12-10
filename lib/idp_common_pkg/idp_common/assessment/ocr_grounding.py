@@ -1480,8 +1480,23 @@ def _collect_candidates_in_page(
     # length bound is applied per distinct length rather than per line.
     value_stripped_len = _stripped_len(norm_value)
     if value_stripped_len is None or by_length is None:
-        reachable = [k for k, (norm_text, _ln) in enumerate(norm_lines) if norm_text]
+        # O(1) exact ceiling before the O(n·m) dynamic program, line by line —
+        # see _levenshtein_can_reach. This sweep reaches far more values since the
+        # _PARTIAL_MIN_COVERAGE floor stopped fragments from short-circuiting it,
+        # and the DP against every line on a page is what made that expensive.
+        reachable = [
+            k
+            for k, (norm_text, _ln) in enumerate(norm_lines)
+            if norm_text
+            and _levenshtein_can_reach(
+                norm_value,
+                norm_text,
+                _LEVENSHTEIN_MATCH_THRESHOLD,
+                a_stripped_len=value_stripped_len,
+            )
+        ]
     else:
+        # The same ceiling, applied once per distinct stripped length.
         reachable = sorted(
             k
             for lb, ks in by_length.items()
@@ -1490,17 +1505,6 @@ def _collect_candidates_in_page(
         )
     for k in reachable:
         norm_text, line = norm_lines[k]
-        # O(1) exact ceiling before the O(n·m) dynamic program — see
-        # _levenshtein_can_reach. This sweep reaches far more values since the
-        # _PARTIAL_MIN_COVERAGE floor stopped fragments from short-circuiting it,
-        # and the DP against every line on a page is what made that expensive.
-        if not _levenshtein_can_reach(
-            norm_value,
-            norm_text,
-            _LEVENSHTEIN_MATCH_THRESHOLD,
-            a_stripped_len=value_stripped_len,
-        ):
-            continue
         if _levenshtein_sim(norm_value, norm_text) >= _LEVENSHTEIN_MATCH_THRESHOLD:
             match = _build_match(line, page_num, _TIER_LEVENSHTEIN, _SOURCE_FUZZY)
             if match is not None:

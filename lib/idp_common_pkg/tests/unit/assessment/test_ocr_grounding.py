@@ -3083,6 +3083,15 @@ class TestAValueSpelledWithPunctuationIsOneToken:
         geom, _, _ = g.match_value_to_geometry("P.A.", pd)
         assert geom["boundingBox"]["top"] == pytest.approx(0.5)
 
+    def test_a_mark_then_a_character_of_the_other_class_is_glued(self):
+        # "A-1" then "-B": the mark continues the token, and the letter after it
+        # meets the value's digit, so the occurrence is glued, not cut, and a
+        # short value keeps its box.
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line("Form A-1-B", 0.1, 0.5)])}
+        geom, _, _ = g.match_value_to_geometry("A-1", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert g._word_starts("a-1", "a-1-b", allow_glued=True) == [0]
+
     @pytest.mark.parametrize(
         "needle, hay, expected",
         [
@@ -3276,10 +3285,28 @@ class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
         ]
         assert self._tops(lines, mode) == self._want()
 
+    def test_the_page_need_not_list_its_lines_top_to_bottom(self):
+        # pageData lists lines in the engine's order, which is not always top to
+        # bottom; the visual row is found by position, not by list order.
+        lines = [_line("(kg)", 0.5, 0.1)]
+        for n, q, t in self.ROWS:
+            lines += [_line(f"{n} {q}", 0.1, t), _line("kg", 0.5, t)]
+        lines = lines[::-1]
+        assert self._tops(lines) == self._want()
+
     def test_a_row_split_into_one_line_per_cell_is_read_as_one_row(self):
         lines = [_line("Weight (kg)", 0.5, 0.1)]
         for n, q, t in self.ROWS:
             lines += [_line(n, 0.1, t), _line(f"{q}kg", 0.5, t)]
+        assert self._tops(lines) == self._want()
+
+    def test_cells_of_one_row_need_not_share_a_top(self):
+        # OCR rarely puts a row's cells at exactly the same top; a cell whose
+        # centre falls inside the other's line is on the same visual row.
+        # The unit has a cell of its own, so only the other cell carries the row.
+        lines = [_line("(kg)", 0.5, 0.1)]
+        for n, q, t in self.ROWS:
+            lines += [_line(f"{n} {q}", 0.1, t + 0.006), _line("kg", 0.5, t)]
         assert self._tops(lines) == self._want()
 
     def test_without_the_row_values_on_the_page_the_header_still_wins(self):
@@ -3368,14 +3395,12 @@ class TestTheSweepsVisitOnlyLinesThatCanMatch:
         pd = {1: self._big_page()}
         with (
             patch.object(g, "_jaccard", wraps=g._jaccard) as jaccard,
-            patch.object(
-                g, "_levenshtein_can_reach", wraps=g._levenshtein_can_reach
-            ) as can_reach,
+            patch.object(g, "_levenshtein_sim", wraps=g._levenshtein_sim) as sim,
         ):
             assert g.match_value_to_geometry(value, pd, occurrence_index=0) is None
         # No line shares a token with these values, and none is short enough.
         assert jaccard.call_count == 0
-        assert can_reach.call_count == 0
+        assert sim.call_count == 0
 
     def test_the_sweeps_still_find_what_they_found(self):
         import unicodedata
