@@ -298,7 +298,7 @@ class TestAppendsKeepFitting:
         history = service.read_review_record(KEY)[REVIEW_HISTORY_ATTRIBUTE]
         _assert_tail(history, entries)
         assert int(history[0]["elidedUnmirrored"]) == 0
-        assert "Elided the" in caplog.text
+        assert "Elided " in caplog.text
 
 
 class TestAnAppendTheItemHasNoRoomFor:
@@ -406,7 +406,62 @@ class TestAnAppendTheItemHasNoRoomFor:
             stored_pages.append_review_history_entries(atomic, update)
         raw = _raw(table)
         assert "Filler" not in raw
-        assert _section_review(60_000) not in stored_pages.stored_review_history(raw)
+        # Nothing a fold could do would make room, so the history is left whole.
+        assert stored_pages.stored_review_history(raw) == full
+
+    def test_a_history_is_not_elided_for_room_it_cannot_make(self, table, atomic):
+        # The room is taken by something other than the history, which the
+        # document history has no copy of: a fold cannot help, so none is made.
+        records = [_legacy_review(n) for n in range(60)]
+        table.put_item(
+            Item={**ROW, "Filler": "x" * 380_000, REVIEW_HISTORY_ATTRIBUTE: records}
+        )
+        update = {
+            "Key": ROW,
+            "UpdateExpression": (
+                "SET #h = list_append(if_not_exists(#h, :none), :e), Big = :b"
+            ),
+            "ExpressionAttributeNames": {"#h": REVIEW_HISTORY_ATTRIBUTE},
+            "ExpressionAttributeValues": {
+                ":none": [],
+                ":e": [_section_review(1)],
+                ":b": "y" * 40_000,
+            },
+        }
+        with pytest.raises(ClientError, match="maximum allowed size"):
+            stored_pages.append_review_history_entries(atomic, update)
+        assert _raw(table)[REVIEW_HISTORY_ATTRIBUTE] == records
+
+    @pytest.mark.parametrize(
+        "code, message",
+        [
+            ("ConditionalCheckFailedException", "The conditional request failed"),
+            ("ValidationException", "Invalid UpdateExpression: syntax error"),
+        ],
+    )
+    def test_any_other_error_is_raised_without_a_fold(self, code, message):
+        error = ClientError({"Error": {"Code": code, "Message": message}}, "UpdateItem")
+        table = MagicMock()
+        table.update_item.side_effect = error
+        with pytest.raises(ClientError) as raised:
+            stored_pages.append_review_history_entries(
+                table, {"Key": ROW, "UpdateExpression": "SET x = :x"}
+            )
+        assert raised.value is error
+        assert table.update_item.call_count == 1
+        table.get_item.assert_not_called()
+
+    def test_the_service_reports_a_connection_failure_as_before(self, service):
+        from botocore.exceptions import EndpointConnectionError
+
+        from idp_common.dynamodb.client import DynamoDBError
+
+        service.client.table = MagicMock()
+        service.client.table.update_item.side_effect = EndpointConnectionError(
+            endpoint_url="https://dynamodb.us-east-1.amazonaws.com"
+        )
+        with pytest.raises(DynamoDBError):
+            service.append_review_history(KEY, [_section_review(1)])
 
 
 class TestConcurrentAppends:
@@ -425,6 +480,19 @@ class TestConcurrentAppends:
         with pytest.raises(Exception, match="ConditionalCheckFailed"):
             table.update_item(Key=ROW, **plan)
         assert _raw(table)[REVIEW_HISTORY_ATTRIBUTE][-1] == _section_review(999)
+
+    def test_a_fold_planned_before_the_history_was_replaced_is_refused(self, table):
+        # Cleared (a test-set reset) and appended to again as many times: the
+        # count matches, and the fold would put the old entries back.
+        entries = [_section_review(n) for n in range(200)]
+        table.put_item(Item={**ROW, REVIEW_HISTORY_ATTRIBUTE: entries})
+        plan = stored_pages.plan_review_history_fit(_raw(table))
+        assert plan is not None
+        newer = [_section_review(n) for n in range(5000, 5200)]
+        table.put_item(Item={**ROW, REVIEW_HISTORY_ATTRIBUTE: newer})
+        with pytest.raises(Exception, match="ConditionalCheckFailed"):
+            table.update_item(Key=ROW, **plan)
+        assert _raw(table)[REVIEW_HISTORY_ATTRIBUTE] == newer
 
     def test_a_fold_that_loses_the_race_folds_from_a_fresh_read(self, table):
         entries = [_section_review(n) for n in range(200)]

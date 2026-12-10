@@ -17,7 +17,7 @@ import uuid
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from idp_common import testrun_documents
 from idp_common.dynamodb.client import (
@@ -1945,6 +1945,8 @@ class DocumentDynamoDBService:
             raise DynamoDBError(
                 f"Update item failed: {error.get('Message')}", error.get("Code")
             ) from e
+        except BotoCoreError as e:
+            raise DynamoDBError(f"BotoCore error: {e}") from e
 
     def remove_attributes(self, object_key: str, names: Sequence[str]) -> None:
         """Remove the named attributes from a document's tracking row.

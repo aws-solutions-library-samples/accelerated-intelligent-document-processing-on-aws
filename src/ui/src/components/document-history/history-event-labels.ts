@@ -150,7 +150,7 @@ export const historyEventMessageByCode = defineMessages({
     id: 'documentHistory.event.reviewHistoryElided',
     defaultMessage: 'Older review records removed to fit the size limit',
     description:
-      "Event in a document's history: the document's review records had grown too large to store, so its oldest ones were removed and are no longer listed here. It sits where the removed records were.",
+      "Event in a document's history: the document's review records had grown too large to store, so its oldest ones that had no history entry of their own were removed and are no longer listed here. It sits where the removed records were.",
   },
   // Written by a reprocess (idp_common.run_plan.reprocess).
   superseded_by_reprocess: {

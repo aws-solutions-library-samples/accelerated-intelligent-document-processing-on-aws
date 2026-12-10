@@ -341,13 +341,14 @@ def expand_stored_pages(item: Any) -> Any:
 #    ``_REVIEW_HISTORY_ELIDE_TARGET``, and replaced by ONE marker entry at the
 #    head of the list (``action: review_history_elided``) that counts them and
 #    gives the span of their times. Entries carrying a ``historyId`` go first,
-#    because the document history keeps its own copy of each of those and still
-#    shows them; entries without one go only once those are exhausted, and the
+#    because the document history records its own entry for each of those (best
+#    effort, after the review is written) and shows that; entries without one go
+#    only once those are exhausted, and the
 #    marker counts them separately (``elidedUnmirrored``) so the document history
 #    can say that some of its records are gone. The writer logs a warning naming
-#    the counts. Measured at about 37 bytes per compressed entry, elision starts
-#    around 600 entries, and the first entries it removes are ones the document
-#    history still holds.
+#    the counts. Measured at 37 to 57 bytes per compressed entry (uniform to
+#    varied entries), elision starts after roughly 420 to 600 entries, and the
+#    first entries it removes are ones the document history also holds.
 #
 # An item written by an earlier release has only the inline list, which reads as
 # before. A writer from an earlier release appends inline beside a compressed
@@ -511,8 +512,9 @@ def _elide_review_history(
         count += 1
         encoded = encode(count)
     logger.warning(
-        "Elided the %d oldest review history entries of %s (%d of them not kept in "
-        "the document history) so its history fits the tracking item",
+        "Elided %d review history entries of %s, oldest first among those with a "
+        "document history entry and then among the rest (%d of them had none), so "
+        "its history fits the tracking item",
         count,
         document_key,
         sum(1 for i in order[:count] if i not in mirrored),
@@ -576,9 +578,15 @@ def plan_review_history_fit(
     """
     present = {k: item[k] for k in REVIEW_HISTORY_STORED_ATTRIBUTES if k in item}
     rest = {k: v for k, v in item.items() if k not in REVIEW_HISTORY_STORED_ATTRIBUTES}
-    budget = review_history_budget(updated_attributes_size(rest) + pending_bytes)
+    other_bytes = updated_attributes_size(rest) + pending_bytes
+    budget = review_history_budget(other_bytes)
     history_bytes = updated_attributes_size(present)
     if force and history_bytes:
+        if other_bytes >= DYNAMODB_ITEM_LIMIT:
+            # The rest of the item and the refused write fill it without the
+            # history: no fold can make room, so the history is left whole and
+            # the retry reports the refusal rather than this eliding everything.
+            return None
         budget = min(budget, history_bytes // 2)
     elif history_bytes <= budget:
         return None
@@ -589,8 +597,19 @@ def plan_review_history_fit(
     values: Dict[str, Any] = {":c": encoded}
     conditions = []
     if REVIEW_HISTORY_ATTRIBUTE in item:
+        inline = list(item[REVIEW_HISTORY_ATTRIBUTE] or [])
         conditions.append("size(#h) = :n")
-        values[":n"] = len(item[REVIEW_HISTORY_ATTRIBUTE] or [])
+        values[":n"] = len(inline)
+        # The count alone would accept a list replaced by as many other entries
+        # (the history cleared and appended to again since the read), so the last
+        # entry the read saw must still be where it was.
+        last = inline[-1] if inline and isinstance(inline[-1], Mapping) else {}
+        for field in ("historyId", "reviewedAt", "timestamp"):
+            if isinstance(last.get(field), str) and last[field]:
+                conditions.append(f"#h[{len(inline) - 1}].#k = :last")
+                names["#k"] = field
+                values[":last"] = last[field]
+                break
     else:
         conditions.append("attribute_not_exists(#h)")
     if REVIEW_HISTORY_COMPRESSED_ATTRIBUTE in item:

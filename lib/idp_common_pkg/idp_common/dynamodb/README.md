@@ -415,8 +415,15 @@ shows up as a missing field in the UI, not as a schema error.
   document history keeps its own copy of those), and replaced by one marker entry
   at the head of the list: `action: review_history_elided`, with `elidedEntries`,
   `elidedUnmirrored` (removed entries that had no `historyId`), `elidedFrom` and
-  `elidedThrough`. A warning is logged. Measured at about 37 bytes per compressed
-  entry, elision starts at about 600 entries. A recreated row
+  `elidedThrough`. A warning is logged. The document history's own entry for a
+  `historyId` record is written best effort, so a record whose entry failed to
+  write is still removed as one that has a copy. Measured at 37 to 57 bytes per
+  compressed entry (uniform to varied entries), elision starts after roughly 420 to
+  600 entries. A forced fold (after a refusal) is skipped when the rest of the item
+  and the refused write fill it without the history, so no fold that cannot make
+  room elides anything. A fold is also conditioned on the last inline entry the
+  read saw, so a history cleared and appended to again since is not overwritten.
+  A recreated row
   (`create_document(review_history=...)`) is written in the same form
   (`pack_review_history`). Code that reads the item itself passes it through
   `expand_stored_item` (both lists) or `expand_stored_review_history`; the
