@@ -528,9 +528,11 @@ string equality when an embedding fails — with the embedding function replaced
 - **Its own Bedrock client.** Requests go through an `idp_common.bedrock`
   `BedrockClient` built for this comparator with `EMBEDDING_MAX_RETRIES` (2)
   retries and backoff capped at `EMBEDDING_MAX_BACKOFF_SECONDS` (4 s), rather than
-  the shared client's seven retries of 2–128 s, because the evaluation Lambda
-  publishes no deadline that would clamp those sleeps. Its Bedrock client comes
-  from `get_bedrock_session`, so `BEDROCK_ASSUME_ROLE_ARN` is honoured. It
+  the shared client's seven retries of 2–128 s, because a SEMANTIC field asks
+  once per comparison and a long ladder repeated per matrix cell would spend the
+  invocation on backoff. Like every client in the process, it reads the deadline
+  the evaluation Lambda publishes (see "When a judge call fails" below). Its
+  Bedrock client comes from `get_bedrock_session`, so `BEDROCK_ASSUME_ROLE_ARN` is honoured. It
   publishes no CloudWatch metrics: the client's `BedrockThrottling` and
   `BedrockServiceUnavailable` feed `BedrockServiceOutageAlarm`, the circuit
   breaker that pauses document processing, and an embedding outage during
@@ -618,7 +620,7 @@ per-field `x-aws-stickler-comparator-config` channel the model config uses, and
 
 Every `LLM`-method field is judged with the service's `evaluation.llm_method`
 model, prompts and parameters. A field that also carries an
-`x-aws-idp-evaluation-method-config` (for example a `threshold`) has those keys
+`x-aws-idp-evaluation-method-config` (for example a `temperature`) has those keys
 laid on top of `evaluation.llm_method`, so it changes only what it names. When
 `LLMComparator` is given no model, or an empty one, or no prompt, it uses the
 `EvaluationLLMMethodConfig` field default, the same value
@@ -667,7 +669,12 @@ client's retries, a bare HTTP 5xx, a read timeout or dropped connection, as
 `evaluate_document` let it out instead of recording a failed section or a
 document error. The evaluation Lambda raises it too, without recording a failed
 evaluation, and `EvaluationStep` retries the document. Scoring such a field 0.0
-would have lowered the document's accuracy for a judge that never answered. Any
+would have lowered the document's accuracy for a judge that never answered. The
+Lambda publishes its invocation deadline (`idp_common.lambda_deadline`, as the
+extraction and assessment Lambdas do), so a judge call that starts late in the
+invocation under sustained throttling has its backoff sleeps shortened and raises
+before the function's timeout, instead of being killed and recorded as
+`TIMED_OUT`. Any
 other failure (a request Bedrock rejects, a reply that is not JSON, a prompt that
 cannot be formatted) still scores the field 0.0, and `compare_llm` returns
 `(False, 0.0, <reason>)` for it. Neither outcome is memoized, so the next
@@ -746,6 +753,13 @@ InvoiceDate:
 ```
 
 Notes:
+- A `threshold` key in `x-aws-idp-evaluation-method-config` sets the field's match
+  threshold for every method except `LLM` and `HUNGARIAN`, and must be a number
+  from 0.0 to 1.0. `SticklerConfigMapper` converts a quoted number, as it does for
+  `x-aws-idp-evaluation-threshold`; Stickler 1.1.0 fails the section on any other
+  string. `x-aws-idp-evaluation-threshold` takes precedence when both are set,
+  except on `NUMERIC_EXACT`, where the mapper turns it into the comparator's
+  numeric tolerance, so the method-config `threshold` is the match threshold.
 - `DATE` is for calendar dates only. Time-only values (e.g. `19:02`) score `0.0` — keep those on `EXACT`.
 - Fields that merely mention "date" in free text (e.g. a narrative statement) should stay on `LLM`/`SEMANTIC`, not `DATE`.
 
