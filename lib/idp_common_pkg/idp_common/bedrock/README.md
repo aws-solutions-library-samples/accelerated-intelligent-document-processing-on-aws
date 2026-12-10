@@ -111,6 +111,15 @@ embedding = client.generate_embedding(
 # Use embedding for vector search, clustering, etc.
 ```
 
+`generate_embedding` also takes `image_bytes` for the multimodal models (Titan
+Multimodal Embeddings, Cohere Embed v3 and v4). Cohere embeds a text **or** an
+image in one request: Bedrock refuses `texts` and `images` together for v3 and
+v4, so a Cohere call given both raises `ValueError` without calling Bedrock.
+Titan Multimodal takes both in one request. A Cohere image is sent as a `data:`
+URI; for Cohere v3 the client also sends `input_type: "image"` whatever
+`input_type` the caller passed, because v3 refuses an image under any other
+input type. Cohere v4 keeps the caller's `input_type` for images.
+
 ## Prompt Caching with CachePoint
 
 Prompt caching in Amazon Bedrock bills a repeated prompt prefix at a reduced cache-read rate. On most Claude models a read is 0.1× the input price (0.05× on Sonnet 5.5 and Opus 5.5) and a write 1.25×, so a prefix written and not read again within five minutes costs more than no caching, and a prefix below the model's minimum is never cached (see the minimum-token note below and `docs/benchmarking/studies/prompt-caching.md`). No benchmark in this repository has measured its effect on latency. The Bedrock client provides built-in support for this via the `<<CACHEPOINT>>` tag.
