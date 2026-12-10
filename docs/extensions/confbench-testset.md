@@ -170,6 +170,15 @@ Installing creates a Step Functions state machine. Starting a job runs:
    counters), consolidate any per-variant failure reports, and register the test
    set as `COMPLETED`.
 
+While a job runs, the test set's Test Studio record carries the host's own
+`UPDATING` status: Test Studio shows it as **Updating...** and refuses to delete
+it, so a delete cannot remove files the ingest is still writing. Every worker
+pass refreshes the record's `statusUpdatedAt`. If the job stops without closing
+the record, nothing refreshes it, and once two hours pass with no refresh Test
+Studio marks the set `FAILED` the next time it lists test sets; the set can then
+be deleted. A job that fails at any step, including Finalize, marks the set
+`FAILED` straight away, unless Finalize had already registered it `COMPLETED`.
+
 Nothing waits on a CloudFormation response, so a long transfer cannot fail a
 stack operation. A failed job is retryable and leaves whatever already
 transferred in place.
