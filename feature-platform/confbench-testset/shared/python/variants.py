@@ -34,6 +34,16 @@ HF_PARQUET_PATH = "data/test-00000-of-00001.parquet"
 # PDFs live at pdfs/{id} where id is "{doc_hash}__{noise_variant}.pdf".
 HF_PDF_DIR = "pdfs"
 
+#: The ``source`` the ingest stamps on its host test-set record. A record with any
+#: other source is a set somebody else created under the same id.
+DATASET_SOURCE = f"huggingface:{HF_REPO_ID}"
+
+#: The host's own in-progress test-set status, written for the whole of an ingest.
+#: The host's delete guard refuses a set in it, and its reaper fails one whose
+#: ``statusUpdatedAt`` has not moved for two hours, so every worker pass refreshes
+#: that stamp (``ingest/index.py``).
+TEST_SET_STATUS_UPDATING = "UPDATING"
+
 # Total across all variants — asserted against the sum of VARIANTS below.
 TOTAL_FILES = 1346
 TOTAL_BYTES = 32713674359
