@@ -409,6 +409,39 @@ class TestAnAppendTheItemHasNoRoomFor:
         # Nothing a fold could do would make room, so the history is left whole.
         assert stored_pages.stored_review_history(raw) == full
 
+    def test_a_row_deleted_before_the_fold_is_not_written_back(
+        self, service, table, full, caplog
+    ):
+        # The document is deleted between the refused append and the fold's read.
+        # The fold has nothing to fold, and must not write a row back; the retried
+        # append then reports that the row is gone.
+        class _DeletedAfterRefusal(_AtomicTable):
+            def __init__(self, table):
+                super().__init__(table)
+                self.updates = []
+
+            def update_item(self, **kwargs):
+                self.updates.append(kwargs)
+                try:
+                    return super().update_item(**kwargs)
+                except ClientError as e:
+                    if "maximum allowed size" in str(e):
+                        self._table.delete_item(Key=kwargs["Key"])
+                    raise
+
+        from idp_common.dynamodb.client import DynamoDBError
+
+        deleting = _DeletedAfterRefusal(table)
+        service.client.table = deleting
+        with caplog.at_level("WARNING", logger="idp_common.stored_pages"):
+            with pytest.raises(DynamoDBError) as raised:
+                service.append_review_history(KEY, [_section_review(60_000)])
+        assert "conditional request failed" in str(raised.value)
+        assert "Item" not in table.get_item(Key=ROW, ConsistentRead=True)
+        # The refused append and its retry, and no fold between them.
+        assert len(deleting.updates) == 2
+        assert "Could not fold" not in caplog.text
+
     def test_a_history_is_not_elided_for_room_it_cannot_make(self, table, atomic):
         # The room is taken by something other than the history, which the
         # document history has no copy of: a fold cannot help, so none is made.
@@ -545,6 +578,85 @@ class TestConcurrentAppends:
         assert racing.update_item.call_count == 3
         assert "concurrent appends" in caplog.text
         assert _raw(table)[REVIEW_HISTORY_ATTRIBUTE] == entries
+
+
+class TestAFoldThatCannotBeMadeNow:
+    def test_a_refused_fold_leaves_the_append_written(self, service, table, caplog):
+        # The append succeeds and the fold after it is throttled: the reviewer's
+        # entry is kept, the call succeeds, and the fold waits for the next append.
+        entries = [_section_review(n) for n in range(200)]
+        table.put_item(
+            Item={**ROW, "ObjectKey": KEY, REVIEW_HISTORY_ATTRIBUTE: entries}
+        )
+        assert (
+            _item_size({REVIEW_HISTORY_ATTRIBUTE: entries}) > REVIEW_HISTORY_MAX_BYTES
+        )
+
+        class _ThrottledFold:
+            def __init__(self, table):
+                self._table = table
+                self.folds = 0
+
+            def __getattr__(self, name):
+                return getattr(self._table, name)
+
+            def update_item(self, **kwargs):
+                if "#c" in kwargs.get("ExpressionAttributeNames", {}):
+                    self.folds += 1
+                    raise ClientError(
+                        {
+                            "Error": {
+                                "Code": "ProvisionedThroughputExceededException",
+                                "Message": "Rate of requests exceeds the allowed",
+                            }
+                        },
+                        "UpdateItem",
+                    )
+                return self._table.update_item(**kwargs)
+
+        throttled = _ThrottledFold(table)
+        service.client.table = throttled
+        late = _section_review(5000)
+        with caplog.at_level("WARNING", logger="idp_common.stored_pages"):
+            service.append_review_history(KEY, [late])
+        raw = _raw(table)
+        assert raw[REVIEW_HISTORY_ATTRIBUTE] == [*entries, late]
+        assert REVIEW_HISTORY_COMPRESSED_ATTRIBUTE not in raw
+        # Tried once, not retried as if it had lost a race.
+        assert throttled.folds == 1
+        assert "Could not fold the review history" in caplog.text
+        assert "concurrent appends" not in caplog.text
+
+    def test_an_entry_that_is_not_a_record_is_elided_without_a_time(
+        self, service, table
+    ):
+        # A history holding a value that is not a record (no writer here makes
+        # one, but the attribute is open to any writer). It is counted when it is
+        # elided, and contributes no time to the marker's span.
+        legacy_entries = [_legacy_review(n) for n in range(1, 3000)]
+        stored = ["reviewed by hand", *legacy_entries]
+        table.put_item(
+            Item={
+                **ROW,
+                "ObjectKey": KEY,
+                REVIEW_HISTORY_COMPRESSED_ATTRIBUTE: stored_pages._compress_list(
+                    stored
+                ),
+            }
+        )
+        # Without a history id, like every stored entry, so elision is oldest first.
+        late = _legacy_review(9000)
+        service.append_review_history(KEY, [late])
+        history = service.read_review_record(KEY)[REVIEW_HISTORY_ATTRIBUTE]
+        marker, kept = history[0], history[1:]
+        assert marker["action"] == REVIEW_HISTORY_ELIDED_ACTION
+        elided = int(marker["elidedEntries"])
+        assert kept == [*stored[elided:], late]
+        assert elided > 1
+        assert int(marker["elidedUnmirrored"]) == elided
+        assert marker["elidedFrom"] == legacy_entries[0]["reviewedAt"]
+        assert marker["elidedThrough"] == legacy_entries[elided - 2]["reviewedAt"]
+        assert marker["timestamp"] == marker["elidedThrough"]
 
 
 class TestWholeRowWrites:
