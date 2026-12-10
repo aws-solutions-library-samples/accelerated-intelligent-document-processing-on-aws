@@ -166,9 +166,10 @@ def _classify(service, page_count: int, fake: _FakeBedrockRuntime, monkeypatch):
         patch.object(bedrock.default_client, "_client", _runtime_client()),
         patch.object(BedrockClient, "_backoff_within_invocation", lambda s, n: 0.0),
         patch.object(BedrockClient, "_put_metric", lambda s, *a, **k: None),
-        # Also at the module every metric goes through. A put_metric that reaches
-        # the real CloudWatch client goes out through ``fake``, which raises for
-        # anything that is not Converse, and from botocore 1.43 the client retries
+        # Patched again at the module every metric goes through. A put_metric that
+        # reaches the real CloudWatch client goes out through ``fake``, which raises
+        # for anything that is not Converse, and from botocore 1.44.0 (whose default
+        # retry mode is ``standard``) the client retries
         # that HTTPClientError with jittered sleeps that alone can exhaust the
         # suite's 1 s sleep budget. Measured: with the patch above removed, this
         # test fails 10 of 10 on botocore 1.44.22 and 0 of 10 on 1.42.97. CI

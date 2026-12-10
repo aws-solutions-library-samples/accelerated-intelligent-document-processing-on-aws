@@ -7,7 +7,9 @@ A boto3 client built with no ``retries`` setting takes botocore's default, and
 botocore 1.44.0 changed that default from ``legacy`` to ``standard``. For the calls a
 document makes on every step (tracking-table writes, configuration reads, document
 payloads in S3), that shortens how long a throttle the client rides out before the
-step fails and Step Functions reruns it, Bedrock calls included. Measured through a
+step fails. Step Functions then reruns the whole step, including the step's Bedrock
+calls, which is the cost these settings avoid. (The Bedrock client itself is not
+affected: it states its own retry settings.) Measured through a
 real client on botocore 1.44.22, with every attempt throttled until a burst ends:
 
 =============================  ==========  ==========  ===========  ======================
@@ -22,7 +24,10 @@ So the per-document clients use ``standard`` mode with six attempts for DynamoDB
 whose worst case (about 27 s) matches the 25.5 s ``legacy`` spent, so no Lambda
 timeout sized against today's behaviour gets tighter; and five for S3, the attempt
 count ``legacy`` gave every service other than DynamoDB. The mode is stated rather
-than inherited, so a later botocore default cannot change it unnoticed.
+than inherited, so a later botocore default cannot change it unnoticed. The settings
+travel with ``idp_common``, so they apply wherever its clients are built: in the
+container images, which bundle botocore 1.44, and on the shared layers, which use the
+Lambda runtime's botocore.
 
 ``standard`` mode also keeps a per-client retry quota: under sustained failure a
 long-lived client stops retrying after a run of failed calls and starts again as

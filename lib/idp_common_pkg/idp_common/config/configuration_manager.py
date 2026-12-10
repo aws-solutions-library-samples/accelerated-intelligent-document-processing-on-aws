@@ -17,8 +17,8 @@ import logging
 from dataclasses import dataclass
 from boto3.dynamodb.types import Binary
 
-from idp_common.ddb_numbers import coerce_int
 from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
+from idp_common.ddb_numbers import coerce_int
 
 from .models import (
     IDPConfig,
