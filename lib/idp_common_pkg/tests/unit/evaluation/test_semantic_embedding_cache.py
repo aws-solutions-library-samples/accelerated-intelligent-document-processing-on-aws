@@ -116,9 +116,14 @@ class _EmbeddingStub:
         elif self.mode == "zeros":
             answer = {"embedding": [0.0] * 16}
         elif self.mode == "cohere-v3":
-            # Cohere Embed v3's response shape: a list of vectors under
-            # ``embeddings``, which BedrockClient reads as no vector.
-            answer = {"embeddings": [_vector(text)], "texts": [text]}
+            # Cohere Embed v3's response shape when called without
+            # ``embedding_types``: a list of vectors under ``embeddings``.
+            answer = {
+                "id": "stub",
+                "response_type": "embeddings_floats",
+                "embeddings": [_vector(text)],
+                "texts": [text],
+            }
         else:
             answer = {"embedding": _vector(text)}
         payload = json.dumps(answer).encode()
@@ -469,20 +474,19 @@ def _compare_with_deadline(model: Any, expected: Any, actual: Any, stub: Any) ->
     return result["r"]
 
 
-@pytest.mark.parametrize("mode", ["empty", "zeros", "cohere-v3"])
+@pytest.mark.parametrize("mode", ["empty", "zeros"])
 def test_an_unusable_vector_falls_back_to_equality_and_never_scores_nan(
     mode: str,
 ) -> None:
-    """No vector, an all-zero one, or Cohere v3's shape: equality, not nan."""
+    """No vector or an all-zero one: equality, not nan."""
     expected, actual = _rows(4)
     actual[0]["Description"] = expected[0]["Description"]
-    model_id = "cohere.embed-english-v3" if mode == "cohere-v3" else None
-    schema_model = _model(model_id=model_id)
+    schema_model = _model()
     result = _compare_with_deadline(
         schema_model, expected, actual, _EmbeddingStub(mode)
     )
     reference = _compare_with_deadline(
-        _model(model_id=model_id, comparator="ExactComparator"),
+        _model(comparator="ExactComparator"),
         expected,
         actual,
         _EmbeddingStub(mode),
@@ -490,6 +494,34 @@ def test_an_unusable_vector_falls_back_to_equality_and_never_scores_nan(
     assert _all_finite(result)
     assert result["field_scores"] == reference["field_scores"]
     assert result["overall_score"] == reference["overall_score"]
+
+
+def test_a_cohere_v3_field_scores_by_similarity() -> None:
+    """Cohere v3 answers under ``embeddings``; its vectors are scored, not dropped.
+
+    The stub returns the same vector for a text whichever shape it answers in, so
+    a Cohere v3 field must score exactly as the Titan-shaped answer does, and not
+    as the string-equality fallback an unreadable response falls back to.
+    """
+    expected, actual = _rows(4)
+    actual[0]["Description"] = expected[0]["Description"]
+    cohere = _compare_with_deadline(
+        _model(model_id="cohere.embed-english-v3"),
+        expected,
+        actual,
+        _EmbeddingStub("cohere-v3"),
+    )
+    titan = _compare_with_deadline(_model(), expected, actual, _EmbeddingStub())
+    fallback = _compare_with_deadline(
+        _model(model_id="cohere.embed-english-v3", comparator="ExactComparator"),
+        expected,
+        actual,
+        _EmbeddingStub("cohere-v3"),
+    )
+    assert _all_finite(cohere)
+    assert cohere["field_scores"] == titan["field_scores"]
+    assert cohere["overall_score"] == titan["overall_score"]
+    assert cohere["field_scores"] != fallback["field_scores"]
 
 
 def test_the_model_is_part_of_the_cache_key() -> None:
