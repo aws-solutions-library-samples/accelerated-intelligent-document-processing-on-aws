@@ -272,6 +272,12 @@ Resources:
                 IntervalSeconds: 10
                 MaxAttempts: 3
                 BackoffRate: 2.0
+            # Without this a Finalize that fails leaves the job RUNNING and the
+            # test set UPDATING; MarkFailed closes out both.
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: MarkFailed
             End: true
 
           MarkFailed:
@@ -355,7 +361,9 @@ Resources:
   #
   # All three need the host's TestSet bucket (write), its KMS key (the bucket is
   # SSE-KMS, so S3 transparently requires Encrypt/GenerateDataKey on write), and
-  # the job table. Only the planner and finalizer touch the host tracking table.
+  # the job table. All of them write the host tracking table's test-set record:
+  # the planner claims it, each worker pass refreshes its statusUpdatedAt, and
+  # the finalizer or fail function closes it out.
   ###########################################################################
   PlannerFunction:
     Type: AWS::Serverless::Function
@@ -415,6 +423,9 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           TESTSET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+          # Each pass refreshes the test-set record's statusUpdatedAt, so the
+          # host's reaper does not fail a long ingest that is still running.
+          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
           JOB_TABLE: !Ref IngestJobTable
           S3_ENDPOINT_URL: !If
             - HasS3VpcEndpoint
@@ -422,6 +433,14 @@ Resources:
             - !Ref 'AWS::NoValue'
       Policies:
         - !Ref IngestSharedPolicy
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                'Fn::Sub':
+                  - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
+                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
       LoggingConfig:
         LogGroup: !Ref IngestWorkerFunctionLogGroup
 

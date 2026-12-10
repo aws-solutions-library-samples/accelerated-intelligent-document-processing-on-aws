@@ -13,6 +13,10 @@ state over the selected noise variants (MaxConcurrency 4). Each invocation:
   3. Writes each document's ground truth as a baseline result.json.
   4. Reports per-variant counters back to the state machine.
 
+Before any of that it refreshes the host test-set record's ``statusUpdatedAt``,
+which keeps the set out of reach of the host's two-hour reaper for as long as
+passes keep starting (see ``_refresh_test_set_status``).
+
 Design notes vs the original PR #583 deployer
 ---------------------------------------------
 The original chained self-invocations across fixed 100-FILE chunks and only
@@ -54,7 +58,13 @@ from typing import Any, Dict, Iterator, List
 
 import boto3
 from botocore.config import Config
-from variants import HF_PDF_DIR, HF_REPO_ID
+from botocore.exceptions import ClientError
+from variants import (
+    DATASET_SOURCE,
+    HF_PDF_DIR,
+    HF_REPO_ID,
+    TEST_SET_STATUS_UPDATING,
+)
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -62,6 +72,7 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 TESTSET_BUCKET = os.environ["TESTSET_BUCKET"]
 STATE_BUCKET = os.environ["TESTSET_BUCKET"]
 JOB_TABLE = os.environ["JOB_TABLE"]
+HOST_TRACKING_TABLE = os.environ["HOST_TRACKING_TABLE"]
 
 # When S3_ENDPOINT_URL is set (private VPC mode), force virtual-host addressing
 # so the SigV4 host header matches the VPC interface endpoint's bucket-vhost
@@ -191,6 +202,51 @@ def _bump_job_counters(job_id: str, uploaded: int, skipped: int, failed: int) ->
         logger.warning("Could not update job counters for %s: %s", job_id, exc)
 
 
+def _refresh_test_set_status(test_set_id: str) -> None:
+    """Stamp ``statusUpdatedAt`` on the host test-set record this job holds.
+
+    The planner sets the record to the host's UPDATING status. The host refuses
+    to delete a set in that status and fails one whose ``statusUpdatedAt`` is
+    more than two hours old, on the reasoning that its job has died. An ingest
+    can run far longer than two hours, so every pass reports in here; a pass is
+    bounded by the function timeout, so a live job is never near the window.
+
+    Conditional on the record still being ConfBench's and still UPDATING: once
+    the host has reaped it, or it has been deleted and perhaps re-created by
+    somebody else, this writes nothing. Best effort, like the job counters.
+    """
+    try:
+        _ddb.Table(HOST_TRACKING_TABLE).update_item(
+            Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            UpdateExpression="SET #statusUpdatedAt = :now",
+            ConditionExpression="#source = :source AND #status = :updating",
+            ExpressionAttributeNames={
+                "#statusUpdatedAt": "statusUpdatedAt",
+                "#source": "source",
+                "#status": "status",
+            },
+            ExpressionAttributeValues={
+                ":now": _now(),
+                ":source": DATASET_SOURCE,
+                ":updating": TEST_SET_STATUS_UPDATING,
+            },
+        )
+    except ClientError as exc:
+        if (
+            exc.response.get("Error", {}).get("Code")
+            == "ConditionalCheckFailedException"
+        ):
+            logger.warning(
+                "Test set %s is no longer this ingest's UPDATING record; its "
+                "status was not refreshed",
+                test_set_id,
+            )
+            return
+        logger.warning("Could not refresh test set %s: %s", test_set_id, exc)
+    except Exception as exc:  # noqa: BLE001 - progress reporting is best-effort
+        logger.warning("Could not refresh test set %s: %s", test_set_id, exc)
+
+
 # ---------------------------------------------------------------------------
 # Transfer
 # ---------------------------------------------------------------------------
@@ -309,6 +365,8 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     test_set_id = event["testSetId"]
     offset = int(event.get("offset") or 0)
     prefix = f"{test_set_id}/"
+
+    _refresh_test_set_status(test_set_id)
 
     rows = [r for r in _load_rows(job_id) if r.get("noise_variant") == variant]
     # Sort defensively: a row missing `id` must not take down the whole shard

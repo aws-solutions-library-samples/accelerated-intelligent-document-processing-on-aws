@@ -24,6 +24,12 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterable, Optional, Sequence
 
+from idp_common.stored_pages import (
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+    stored_review_history,
+)
+
 from .legacy import edit_history_entries, review_history_entries
 from .models import DocumentHistoryEntry
 
@@ -141,8 +147,12 @@ def carry_before_row_replaced(s3: Any, store: Any, object_key: str) -> Optional[
     try:
         row = store.client.get_item(
             {"PK": doc_pk(object_key), "SK": "none"},
-            projection_expression="PK, #s, HITLReviewHistory",
-            expression_attribute_names={"#s": "Sections"},
+            projection_expression="PK, #s, #h, #hc",
+            expression_attribute_names={
+                "#s": "Sections",
+                "#h": REVIEW_HISTORY_ATTRIBUTE,
+                "#hc": REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+            },
         )
     except Exception as error:  # noqa: BLE001 — carrying never fails the action
         logger.warning(
@@ -152,7 +162,7 @@ def carry_before_row_replaced(s3: Any, store: Any, object_key: str) -> Optional[
         return None
     if row is None:
         return False
-    carry_review_history(store, object_key, row.get("HITLReviewHistory"))
+    carry_review_history(store, object_key, stored_review_history(row))
     carry_section_edits(
         s3,
         store,

@@ -3747,6 +3747,10 @@
     "message": "Téléversé de nouveau",
     "sourceHash": "4b95fc6e1fde0eeb"
   },
+  "documentHistory.event.reviewHistoryElided": {
+    "message": "Plus anciens dossiers de révision retirés pour respecter la taille maximale",
+    "sourceHash": "30d34db4bc3a4696"
+  },
   "documentHistory.event.runFinished": {
     "message": "Exécution de traitement terminée",
     "sourceHash": "f9d3a4ab2bbd1c71"

@@ -29,10 +29,11 @@ Design notes (see scratch/assessment-ocr-grounding-plan.md):
   and ``confidence_threshold_alerts`` are unaffected.
 """
 
+import bisect
 import logging
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from idp_common import s3
 
@@ -265,6 +266,11 @@ def _levenshtein_can_reach(
         return True
     if la is None:
         return True
+    return _length_can_reach(la, lb, threshold)
+
+
+def _length_can_reach(la: int, lb: int, threshold: float) -> bool:
+    """The length half of :func:`_levenshtein_can_reach`, on stripped lengths."""
     if not la or not lb:
         return False
     return min(la, lb) / max(la, lb) >= threshold
@@ -491,21 +497,43 @@ def _only_inside_longer_number(
     """True when every occurrence of a numeric variant in a line is digit-embedded.
 
     The question is whether the line prints the number as a whole token, or only
-    contains its digits inside a longer number. An occurrence counts as whole when
-    neither neighbour continues a digit run (see :func:`_joins_digit`); one whole
-    occurrence anywhere in the line is enough. A side is only checked where the
-    variant itself ends in a digit, so a sign or symbol that is part of the variant
-    is never mistaken for a neighbour. Callers apply this to NUMBER values only.
+    contains its digits inside a longer number; :func:`_whole_number_starts`
+    answers it per occurrence, and one whole occurrence anywhere in the line is
+    enough. False when the variant does not occur at all. Callers apply this to
+    NUMBER values only.
+    """
+    if not norm_variant or norm_variant not in norm_text:
+        return False
+    return (
+        next(_whole_number_starts(norm_variant, norm_text, value_number), None) is None
+    )
+
+
+def _whole_number_starts(
+    norm_variant: str, norm_text: str, value_number: Optional[float] = None
+) -> Iterator[int]:
+    """Start of every occurrence of a numeric variant that is a whole number (#1565).
+
+    An occurrence is whole when neither neighbour continues a digit run (see
+    :func:`_joins_digit`). A side is only checked where the variant itself ends
+    in a digit, so a sign or symbol that is part of the variant is never mistaken
+    for a neighbour.
 
     An occurrence also counts as whole when the longer number around it is the
     value itself written with more zeros (``"075.00"``, ``"75.000"``, or an item
     number ``"0075"`` for 75), compared via ``value_number`` (unsigned, as the
     unsigned variant already matches a value printed without its sign). Only a
     number joined by ``.`` or ``,`` is read this way, so a date component still
-    counts as embedded.
+    counts as embedded. Such a longer number yields one start, however many times
+    the variant recurs inside it.
+
+    The same rule decides two things, so they cannot disagree: the tier of a line
+    (:func:`_only_inside_longer_number`) and which word of the line a whole-number
+    match narrows to (:func:`_word_span_box`), so ``"75"`` on the line ``"Total 75
+    and 750"`` is boxed to the word ``"75"``.
     """
     if not norm_variant:
-        return False
+        return
     check_left = _is_digit(norm_variant[0])
     check_right = _is_digit(norm_variant[-1])
     # The skip below relies on the longer number around an occurrence holding only
@@ -513,28 +541,25 @@ def _only_inside_longer_number(
     # can recur just past the number around its first occurrence).
     can_skip = all(_is_digit(c) or c in ".," for c in norm_variant)
     start = norm_text.find(norm_variant)
-    if start == -1:
-        return False
     while start != -1:
         end = start + len(norm_variant)
         left_joined = check_left and _joins_digit(norm_text, start - 1, -1)
         right_joined = check_right and _joins_digit(norm_text, end, 1)
-        if not left_joined and not right_joined:
-            return False
         resume = start + 1
-        if value_number is not None:
+        if not left_joined and not right_joined:
+            yield start
+        elif value_number is not None:
             lo, hi = _containing_number(norm_text, start, end)
             if hi - lo > len(norm_variant) and _parse_number(norm_text[lo:hi]) == abs(
                 value_number
             ):
-                return False
+                yield start
             # Every later occurrence inside the same longer number is joined on
             # its left and has the same number around it, so it cannot decide
             # anything; skipping it keeps a long digit run linear, not quadratic.
             if can_skip:
                 resume = max(resume, hi)
         start = norm_text.find(norm_variant, resume)
-    return True
 
 
 #: Scripts whose words are separated by spaces and written without attached
@@ -594,30 +619,131 @@ def _edge_kind(edge: str, neighbour: str) -> str:
     return "cut" if cls == other else "glued"
 
 
+def _internal_marks(needle: str) -> frozenset:
+    """Punctuation printed inside ``needle``, between its first and last character.
+
+    Spaces are not marks: they separate words of a phrase rather than joining the
+    parts of one token.
+    """
+    return frozenset(
+        ch for ch in needle[1:-1] if not ch.isspace() and _word_class(ch) is None
+    )
+
+
+def _edge_kind_at(edge: str, hay: str, i: int, step: int, marks: frozenset) -> str:
+    """:func:`_edge_kind` of an occurrence edge against ``hay[i]``, reading by ``step``.
+
+    A value spelled with internal punctuation is a token made of parts joined by
+    that mark: ``"p.a"`` (``"P.A."``), ``"a-1"``, ``"12/05"``. The same mark
+    followed by a letter or digit therefore continues the token rather than ending
+    it, so ``"p.a"`` is cut, not whole, in ``"p.a.c.e"`` — it is a prefix of a
+    longer abbreviation exactly as ``"pa"`` is a prefix of ``"patient"``. The
+    character after the mark decides the kind, as a direct neighbour would.
+
+    Only a mark the value itself contains is read this way. For a value without it
+    the mark is a boundary as before: ``"co"`` is whole in ``"co-op"``, ``"smith"``
+    in ``"smith-jones"`` and ``"neil"`` in ``"o'neil"``, where the punctuation
+    joins two words rather than continuing one.
+    """
+    if not 0 <= i < len(hay):
+        return "clear"
+    ch = hay[i]
+    if ch in marks:
+        j = i + step
+        if _is_possessive(hay, i, step):
+            return "clear"
+        if 0 <= j < len(hay) and _word_class(hay[j]) is not None:
+            return _edge_kind(edge, hay[j])
+    return _edge_kind(edge, ch)
+
+
+def _is_possessive(hay: str, i: int, step: int) -> bool:
+    """Is ``hay[i]`` the apostrophe of a possessive ``'s`` ending a word?
+
+    ``"o'neil"`` in ``"o'neil's"``: the apostrophe is a mark of the value, but
+    ``'s`` is a clitic on the name, not more of it, so it ends the token.
+    """
+    if step < 0 or hay[i] not in "'’":
+        return False
+    j = i + 1
+    return (
+        j < len(hay)
+        and hay[j] == "s"
+        and (j + 1 >= len(hay) or _word_class(hay[j + 1]) is None)
+    )
+
+
 def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
     """Start of every occurrence of ``needle`` in ``hay`` that is a whole word.
 
     An occurrence is whole when neither edge is ``"cut"`` nor, unless
-    ``allow_glued``, ``"glued"`` (see :func:`_edge_kind`). So ``"pa"`` is whole
+    ``allow_glued``, ``"glued"`` (see :func:`_edge_kind_at`). So ``"pa"`` is whole
     in ``"philadelphia pa 19104"`` and ``"pa."``, whole only with ``allow_glued``
     in ``"pa19104"``, and never in ``"patient"`` or ``"spa"``; ``"suite 75"`` is
-    never whole in ``"suite 750"``. An edge that is itself punctuation (``"a+"``)
-    is always clear.
+    never whole in ``"suite 750"``, nor ``"p.a"`` in ``"p.a.c.e"``. An edge that
+    is itself punctuation (``"a+"``) is always clear.
     """
     starts: List[int] = []
     if not needle:
         return starts
     blocked = ("cut",) if allow_glued else ("cut", "glued")
     first, last = needle[0], needle[-1]
+    marks = _internal_marks(needle)
     start = hay.find(needle)
     while start != -1:
         end = start + len(needle)
-        left = start > 0 and _edge_kind(first, hay[start - 1]) in blocked
-        right = end < len(hay) and _edge_kind(last, hay[end]) in blocked
+        left = _edge_kind_at(first, hay, start - 1, -1, marks) in blocked
+        right = _edge_kind_at(last, hay, end, 1, marks) in blocked
         if not left and not right:
             starts.append(start)
         start = hay.find(needle, start + 1)
     return starts
+
+
+def _best_occurrence(needle: str, hay: str) -> Optional[str]:
+    """The best occurrence of ``needle`` in ``hay``: ``"clear"``, ``"glued"``, ``"cut"``.
+
+    ``"clear"`` when some occurrence is a whole word (``_word_starts(needle, hay)``
+    is non-empty), else ``"glued"`` when some occurrence is whole allowing glue
+    (``_word_starts(needle, hay, allow_glued=True)`` is non-empty), else ``"cut"``;
+    None when ``needle`` does not occur. One pass that stops at the first whole
+    occurrence, instead of the two full passes those calls make: on a short value
+    such as ``"m"`` most lines of a page hold it somewhere, and each occurrence
+    reads both its edges.
+    """
+    if not needle:
+        return None
+    first, last = needle[0], needle[-1]
+    marks = _internal_marks(needle)
+    best: Optional[str] = None
+    start = hay.find(needle)
+    while start != -1:
+        left = _edge_kind_at(first, hay, start - 1, -1, marks)
+        if left != "cut":
+            right = _edge_kind_at(last, hay, start + len(needle), 1, marks)
+            if right != "cut":
+                if left != "glued" and right != "glued":
+                    return "clear"
+                best = "glued"
+        if best is None:
+            best = "cut"
+        start = hay.find(needle, start + 1)
+    return best
+
+
+def _whole_starts_of(
+    norm_value: str, hint: str, value_number: Optional[float]
+) -> Callable[[str], List[int]]:
+    """The whole-occurrence rule for a value of this ``hint``, as a function of a text.
+
+    A number is whole by the digit-run rule (:func:`_whole_number_starts`, #1565),
+    anything else on word boundaries (:func:`_word_starts`, #2456). This is what a
+    line matched at ``_TIER_SUBSTRING`` was matched on, so narrowing the box uses
+    the same rule.
+    """
+    if hint == HINT_NUMBER:
+        return lambda text: list(_whole_number_starts(norm_value, text, value_number))
+    return lambda text: _word_starts(norm_value, text)
 
 
 def _short_value_max_len(threshold: float) -> int:
@@ -838,7 +964,9 @@ def _word_span_index(
 
 
 def _word_span_box(
-    line: Dict[str, Any], norm_value: str, whole_words: bool = False
+    line: Dict[str, Any],
+    norm_value: str,
+    whole_starts: Optional[Callable[[str], List[int]]] = None,
 ) -> Optional[Dict[str, float]]:
     """Box of the words inside ``line`` that spell ``norm_value``, or None.
 
@@ -863,17 +991,20 @@ def _word_span_box(
     than once, or covering a word that has no box. Lines without word geometry
     (plain LLM OCR, paragraph-level Mistral boxes) are therefore unchanged.
 
-    ``whole_words`` counts only occurrences that are whole words (see
-    :func:`_word_starts`), for a non-numeric value whose line matched on a word
-    boundary: ``"pa"`` in ``"Patient ... PA 19104"`` occurs twice as a substring
-    and once as a word, and the word is the one the line was matched on (#2456).
+    ``whole_starts``, given the joined words, returns the start of every whole
+    occurrence of the value, and only those are counted. It is passed for a line
+    that matched on a whole occurrence, so the box goes to the occurrence the line
+    was matched on: ``"pa"`` in ``"Patient ... PA 19104"`` occurs twice as a
+    substring and once as a word (:func:`_word_starts`, #2456), and ``"75"`` in
+    ``"Total 75 and 750"`` twice as a substring and once as a whole number
+    (:func:`_whole_number_starts`).
     """
     prepared = _word_span_index(line)
     if prepared is None:
         return None
     joined, norm_owner, boxes = prepared
-    if whole_words:
-        starts = _word_starts(norm_value, joined)
+    if whole_starts is not None:
+        starts = whole_starts(joined)
         if len(starts) != 1:
             return None
         start = starts[0]
@@ -894,9 +1025,10 @@ def _word_span_box(
 #   SUBSTRING - value contained in a single line (whole value covered)
 #   SUBSTRING_EMBEDDED - a NUMBER contained in a single line only inside a longer
 #               digit run ("75" in "08337510"); any other value written against
-#               a number ("kg" in "10kg"), or longer than _SHORT_VALUE_MAX_LEN
-#               and only inside a longer word; see
-#               _TIER_SUBSTRING_EMBEDDED
+#               a number ("kg" in "10kg"); see _TIER_SUBSTRING_EMBEDDED
+#   SUBSTRING_INSIDE_WORD - a non-numeric value longer than _SHORT_VALUE_MAX_LEN
+#               contained in a single line only inside a longer word
+#               ("Smith" in "Smithson"); see _TIER_SUBSTRING_INSIDE_WORD
 #   SPAN      - value reconstructed by joining consecutive lines (whole value covered)
 #   PARTIAL   - a single line is a fragment of the value (partial coverage)
 #   FUZZY     - token-overlap only
@@ -924,34 +1056,42 @@ _TIER_SUBSTRING = 2
 #: sweeps are skipped as for a substring hit, and an embedded hit still supplies
 #: the box wherever it did when nothing better exists.
 #:
-#: Any other value (string, date, phone) takes the same tier when a line holds
-#: it only inside a longer word — ``"Main"`` in ``"Maintenance"``,
-#: ``"Suite 75"`` in ``"Suite 750"`` — where a word boundary is read by
-#: :func:`_word_starts` rather than by the digit-run rule (#2456). That applies
-#: above :data:`_SHORT_VALUE_MAX_LEN`; a shorter value found only inside a word
-#: is not a candidate at all. A value written against a number (``"kg"`` in
-#: ``"10kg"``, ``"M"`` in ``"M1"``) takes this tier at any length: it is usually
-#: the word, so it keeps a box, and sometimes a letter of a code, so a line
-#: printing the value on its own outranks it. The reason
-#: for demoting rather than rejecting the longer ones is the number rule's: the
-#: line may still be the right one (OCR that ran two words together, a model
-#: that dropped a suffix), and with nothing better it keeps the box it had.
+#: Any other value (string, date, phone) takes this tier when it is written
+#: against a number (``"kg"`` in ``"10kg"``, ``"M"`` in ``"M1"``), with a word
+#: boundary read by :func:`_word_starts` rather than by the digit-run rule
+#: (#2456). It does so at any length: such a value is usually the word, so it
+#: keeps a box, and sometimes a letter of a code, so a line printing the value on
+#: its own outranks it.
 _TIER_SUBSTRING_EMBEDDED = 3
-_TIER_SPAN = 4
+#: A non-numeric value found in a line only inside a longer word: ``"Suite 75"``
+#: in ``"Suite 750"``, ``"Smith"`` in ``"Smithson"`` (#2456). Only a value longer
+#: than :data:`_SHORT_VALUE_MAX_LEN` reaches it; a shorter one found only inside a
+#: word is not a candidate at all.
+#:
+#: It ranks one place below ``_TIER_SUBSTRING_EMBEDDED``, as the short-value rule
+#: orders the same two shapes: a value written against a number is usually the
+#: word, a value inside a longer word usually a coincidence. At one tier, reading
+#: order would decide between ``"Ref 2Smith"`` and ``"Smithson"``. The reason
+#: for demoting rather than rejecting is the number rule's: the line may still be
+#: the right one (OCR that ran two words together, a model that dropped a suffix),
+#: and with nothing better it keeps the box it had. It sits above SPAN, as the
+#: embedded tier does, so the same sweeps are skipped as before.
+_TIER_SUBSTRING_INSIDE_WORD = 4
+_TIER_SPAN = 5
 # Type-aware equality (date/number/phone parse to the same value) — high
 # precision (both sides must parse), ranks just below direct text coverage and
 # above partial/token/char fuzzy. This is what bridges format reformatting
 # (e.g. 2022-04-04 == 04/04/2022) that text similarity cannot.
-_TIER_TYPED = 5
-_TIER_PARTIAL = 6
-_TIER_FUZZY = 7
+_TIER_TYPED = 6
+_TIER_PARTIAL = 7
+_TIER_FUZZY = 8
 # Character-level Levenshtein near-miss (OCR noise) — last resort.
-_TIER_LEVENSHTEIN = 8
+_TIER_LEVENSHTEIN = 9
 # A substring match covering less than _PARTIAL_MIN_COVERAGE of the value — a
 # FRAGMENT. Ranked last, BELOW the whole-string fuzzy tiers, because a line
 # accounting for a tenth of a value is weaker evidence of where that value sits
 # than a line resembling the whole of it (#1519).
-_TIER_WEAK_PARTIAL = 9
+_TIER_WEAK_PARTIAL = 10
 
 #: Coverage below which a substring match is demoted to ``_TIER_WEAK_PARTIAL``
 #: rather than ranked as a real ``_TIER_PARTIAL`` hit (#1519).
@@ -1064,6 +1204,110 @@ def _ensure_page_indexes(page_data: Dict[str, Any]) -> Dict[str, List[Dict[str, 
     return idx
 
 
+def _substring_tier(
+    norm_value: str, norm_text: str, hint: str, value_number: Optional[float]
+) -> Optional[int]:
+    """Tier of a line that contains ``norm_value`` without equalling it, or None.
+
+    None means the occurrence is no evidence at all and the line is not a
+    candidate. ``value_number`` is the parsed value for a NUMBER ``hint``.
+
+    - A number found only inside a longer digit run is demoted one place, not
+      rejected — see ``_TIER_SUBSTRING_EMBEDDED`` (#1565). A longer number that
+      is the value with more zeros (``"075.00"`` for 75) is the value, so it keeps
+      the substring tier.
+    - Any other value is read on word boundaries (#2456): whole is
+      ``_TIER_SUBSTRING``; written against a number (``"kg"`` in ``"10kg"``) is
+      kept at any length, one place below, so ``"Sex: M"`` beats ``"Room M1"``;
+      only inside a longer word is ``_TIER_SUBSTRING_INSIDE_WORD`` for a value
+      longer than :data:`_SHORT_VALUE_MAX_LEN` and no evidence for a shorter one
+      (``"pa"`` in ``"patient"``).
+
+    The decomposed-string check in :func:`_ground_node` asks the same question of
+    a sub-key and the extracted string, so the two cannot disagree.
+    """
+    if hint == HINT_NUMBER:
+        if _only_inside_longer_number(norm_value, norm_text, value_number):
+            return _TIER_SUBSTRING_EMBEDDED
+        return _TIER_SUBSTRING
+    kind = _best_occurrence(norm_value, norm_text)
+    if kind == "clear":
+        return _TIER_SUBSTRING
+    if kind == "glued":
+        return _TIER_SUBSTRING_EMBEDDED
+    if len(norm_value) <= _SHORT_VALUE_MAX_LEN:
+        return None
+    return _TIER_SUBSTRING_INSIDE_WORD
+
+
+def _is_piece_of(fragment: Any, norm_parent: str, schema_hint: Any = None) -> bool:
+    """Does ``fragment`` occur in the normalized string ``norm_parent`` as a piece?
+
+    The test :func:`_ground_node` applies before grounding a sub-key of a
+    decomposed string as a fragment of it. It accepts exactly what the matcher
+    would accept as a line holding the fragment (see :func:`_substring_tier`), so
+    ``"PA"`` is not a piece of ``"Patient Services"``: a plain substring test let
+    such a key through, and only the matcher's own boundary rule then kept it off
+    the page.
+    """
+    norm_fragment = _normalize(fragment)
+    if not norm_fragment or norm_fragment not in norm_parent:
+        return False
+    if norm_fragment == norm_parent:
+        return True
+    hint = _resolve_hint(fragment, schema_hint)
+    value_number = _parse_number(fragment) if hint == HINT_NUMBER else None
+    return _substring_tier(norm_fragment, norm_parent, hint, value_number) is not None
+
+
+#: Private page-data key caching :func:`_sweep_indexes`.
+_SWEEP_INDEX_CACHE_KEY = "__sweep_index_cache__"
+
+
+def _sweep_indexes(
+    page_data: Dict[str, Any],
+    norm_lines: List[Tuple[str, Dict[str, Any]]],
+    line_tokens: List[set],
+) -> Tuple[Dict[str, List[int]], Optional[Dict[int, List[int]]]]:
+    """Per-page indexes that bound the fuzzy and Levenshtein sweeps, built once.
+
+    ``(token -> lines holding it, stripped length -> lines of that length)``, by
+    position in ``norm_lines``, empty lines left out. Both sweeps used to visit
+    every line on the page for every value that reached them, and since #2456 a
+    short value found only inside longer words reaches them where it used to stop
+    at its embedded hit: on a 1,800-line page that was about three times the
+    per-call cost of the substring scan alone. Neither index changes a result:
+
+    - A line sharing no token with the value has a token overlap of 0, below
+      ``_FUZZY_MATCH_THRESHOLD`` (which is positive), so it cannot be a FUZZY
+      candidate.
+    - A line whose stripped length fails :func:`_length_can_reach` is skipped by
+      :func:`_levenshtein_can_reach` already; the index applies the same test
+      once per distinct length instead of once per line.
+
+    The length index is None when the evaluation module is absent, and the
+    Levenshtein sweep then visits every line as before.
+    """
+    cached = page_data.get(_SWEEP_INDEX_CACHE_KEY)
+    if cached is not None:
+        return cached
+    by_token: Dict[str, List[int]] = {}
+    by_length: Optional[Dict[int, List[int]]] = {}
+    for k, ((norm_text, _ln), tokens) in enumerate(zip(norm_lines, line_tokens)):
+        if not norm_text:
+            continue
+        for tok in tokens:
+            by_token.setdefault(tok, []).append(k)
+        if by_length is not None:
+            length = _stripped_len(norm_text)
+            if length is None:
+                by_length = None
+            else:
+                by_length.setdefault(length, []).append(k)
+    page_data[_SWEEP_INDEX_CACHE_KEY] = (by_token, by_length)
+    return page_data[_SWEEP_INDEX_CACHE_KEY]
+
+
 def _collect_candidates_in_page(
     norm_value: str,
     value_tokens: set,
@@ -1086,10 +1330,11 @@ def _collect_candidates_in_page(
          below (#1519). Read that constant before changing either. A NUMBER found
          only inside a longer digit run is ``_TIER_SUBSTRING_EMBEDDED``, one place
          below a substring hit on a whole numeric token (#1565). Any other value
-         written against a number, or found only inside a longer word, takes the
-         same tier, except that a value no longer than ``_SHORT_VALUE_MAX_LEN``
-         inside a longer word is no candidate at all; for such a short
-         value a line that is a piece of it cut mid-word is not one either (#2456).
+         written against a number takes the same tier; one found only inside a
+         longer word takes ``_TIER_SUBSTRING_INSIDE_WORD``, one place lower, or is
+         no candidate at all when it is no longer than ``_SHORT_VALUE_MAX_LEN``.
+         For such a short value a line that is a piece of it cut mid-word is not
+         a candidate either (#2456).
       2. SPAN — value text reconstructed across consecutive lines.
       3. TYPED — date/number/phone parse to the SAME logical value (``hint``); the
          robust bridge for reformatting that text similarity misses. Tagged
@@ -1129,31 +1374,10 @@ def _collect_candidates_in_page(
             if norm_text == nv:
                 tier = _TIER_EXACT
             elif nv in norm_text:
-                # A number found only inside a longer digit run is demoted one
-                # place, not rejected — see _TIER_SUBSTRING_EMBEDDED (#1565). A
-                # longer number that is the value with more zeros ("075.00" for
-                # 75) is the value, so it keeps the substring tier.
-                if hint == HINT_NUMBER:
-                    tier = (
-                        _TIER_SUBSTRING_EMBEDDED
-                        if _only_inside_longer_number(nv, norm_text, value_number)
-                        else _TIER_SUBSTRING
-                    )
-                elif _word_starts(nv, norm_text):
-                    tier = _TIER_SUBSTRING
-                elif _word_starts(nv, norm_text, allow_glued=True):
-                    # Written against a number ("kg" in "10kg"): kept at any
-                    # length, one place below a line printing it on its own, so
-                    # "Sex: M" beats "Room M1" (#2456).
-                    tier = _TIER_SUBSTRING_EMBEDDED
-                elif len(nv) <= _SHORT_VALUE_MAX_LEN:
-                    # Only inside a longer word: no evidence at all for a short
-                    # value ("pa" in "patient") (#2456).
+                substring_tier = _substring_tier(nv, norm_text, hint, value_number)
+                if substring_tier is None:
                     continue
-                else:
-                    # A longer value inside a longer word: one place below a
-                    # whole-word line, as an embedded number is.
-                    tier = _TIER_SUBSTRING_EMBEDDED
+                tier = substring_tier
             elif norm_text in nv:
                 # The same boundary rule from the other side: a line that is a
                 # piece of a short value cut mid-word (the line "a" for "pa") is
@@ -1187,7 +1411,12 @@ def _collect_candidates_in_page(
             # whole line (see _word_span_box).
             narrow_to = (
                 best_nv
-                if best_tier in (_TIER_SUBSTRING, _TIER_SUBSTRING_EMBEDDED)
+                if best_tier
+                in (
+                    _TIER_SUBSTRING,
+                    _TIER_SUBSTRING_EMBEDDED,
+                    _TIER_SUBSTRING_INSIDE_WORD,
+                )
                 else None
             )
             match = _build_match(
@@ -1196,7 +1425,11 @@ def _collect_candidates_in_page(
                 best_tier,
                 src,
                 narrow_to,
-                whole_words=hint != HINT_NUMBER and best_tier == _TIER_SUBSTRING,
+                whole_starts=(
+                    _whole_starts_of(best_nv, hint, value_number)
+                    if best_tier == _TIER_SUBSTRING
+                    else None
+                ),
             )
             if match is not None:
                 candidates.append(match)
@@ -1213,12 +1446,14 @@ def _collect_candidates_in_page(
     # Tier-aware early-out. The caller keeps only the MOST PRECISE tier that
     # matched, so a pass that can only produce a WORSE tier than what we already
     # have is pure waste. Tiers: EXACT=1 < SUBSTRING=2 < SUBSTRING_EMBEDDED=3 <
-    # SPAN=4 < TYPED=5 < PARTIAL=6 < FUZZY=7 < LEVENSHTEIN=8 < WEAK_PARTIAL=9.
-    #   • SPAN (4): skip only if we already have EXACT/SUBSTRING/SUBSTRING_EMBEDDED
+    # SUBSTRING_INSIDE_WORD=4 < SPAN=5 < TYPED=6 < PARTIAL=7 < FUZZY=8 <
+    # LEVENSHTEIN=9 < WEAK_PARTIAL=10.
+    #   • SPAN (5): skip only if we already have EXACT/SUBSTRING/SUBSTRING_EMBEDDED/
+    #     SUBSTRING_INSIDE_WORD
     #     (≤ SPAN). A mere PARTIAL/TYPED/WEAK_PARTIAL (>SPAN) must NOT skip it — a
     #     multi-line span can still win.
-    #   • FUZZY/LEVENSHTEIN (7/8): skip whenever a candidate BETTER THAN FUZZY
-    #     exists — those they can never beat. A ``_TIER_WEAK_PARTIAL`` (9)
+    #   • FUZZY/LEVENSHTEIN (8/9): skip whenever a candidate BETTER THAN FUZZY
+    #     exists — those they can never beat. A ``_TIER_WEAK_PARTIAL`` (10)
     #     candidate must fall through to them, since they outrank it; that is the
     #     substance of #1519 and the condition below is written on the tier for
     #     exactly this reason. Skipping these O(lines) sweeps where they cannot
@@ -1242,37 +1477,52 @@ def _collect_candidates_in_page(
         return candidates
 
     # Token-overlap fuzzy. Line token sets come from the page cache (see
-    # _ensure_page_indexes) rather than being rebuilt per value.
+    # _ensure_page_indexes) rather than being rebuilt per value, and only lines
+    # sharing a token with the value are visited (see _sweep_indexes).
     line_tokens = page_data.get("__norm_tokens_cache__") or [
         _tokens(nt) for nt, _ln in norm_lines
     ]
-    for (norm_text, line), tokens in zip(norm_lines, line_tokens):
-        if not norm_text:
-            continue
-        if _jaccard(value_tokens, tokens) >= _FUZZY_MATCH_THRESHOLD:
-            match = _build_match(line, page_num, _TIER_FUZZY)
+    by_token, by_length = _sweep_indexes(page_data, norm_lines, line_tokens)
+    sharing = sorted({k for tok in value_tokens for k in by_token.get(tok, ())})
+    for k in sharing:
+        if _jaccard(value_tokens, line_tokens[k]) >= _FUZZY_MATCH_THRESHOLD:
+            match = _build_match(norm_lines[k][1], page_num, _TIER_FUZZY)
             if match is not None:
                 candidates.append(match)
 
     # Character-level Levenshtein near-miss (last resort; OCR noise). The value's
     # stripped length is computed ONCE here: it is the same for every line, and
     # recomputing it inside the loop put two regex passes over the value on every
-    # line of the page — in the loop the guard exists to make cheap.
+    # line of the page — in the loop the guard exists to make cheap. The lines'
+    # stripped lengths are cached on the page (see _sweep_indexes), so the
+    # length bound is applied per distinct length rather than per line.
     value_stripped_len = _stripped_len(norm_value)
-    for norm_text, line in norm_lines:
-        if not norm_text:
-            continue
-        # O(1) exact ceiling before the O(n·m) dynamic program — see
-        # _levenshtein_can_reach. This sweep reaches far more values since the
+    if value_stripped_len is None or by_length is None:
+        # O(1) exact ceiling before the O(n·m) dynamic program, line by line —
+        # see _levenshtein_can_reach. This sweep reaches far more values since the
         # _PARTIAL_MIN_COVERAGE floor stopped fragments from short-circuiting it,
         # and the DP against every line on a page is what made that expensive.
-        if not _levenshtein_can_reach(
-            norm_value,
-            norm_text,
-            _LEVENSHTEIN_MATCH_THRESHOLD,
-            a_stripped_len=value_stripped_len,
-        ):
-            continue
+        reachable = [
+            k
+            for k, (norm_text, _ln) in enumerate(norm_lines)
+            if norm_text
+            and _levenshtein_can_reach(
+                norm_value,
+                norm_text,
+                _LEVENSHTEIN_MATCH_THRESHOLD,
+                a_stripped_len=value_stripped_len,
+            )
+        ]
+    else:
+        # The same ceiling, applied once per distinct stripped length.
+        reachable = sorted(
+            k
+            for lb, ks in by_length.items()
+            if _length_can_reach(value_stripped_len, lb, _LEVENSHTEIN_MATCH_THRESHOLD)
+            for k in ks
+        )
+    for k in reachable:
+        norm_text, line = norm_lines[k]
         if _levenshtein_sim(norm_value, norm_text) >= _LEVENSHTEIN_MATCH_THRESHOLD:
             match = _build_match(line, page_num, _TIER_LEVENSHTEIN, _SOURCE_FUZZY)
             if match is not None:
@@ -1341,11 +1591,11 @@ def _build_match(
     tier: int,
     source_override: Optional[str] = None,
     narrow_to: Optional[str] = None,
-    whole_words: bool = False,
+    whole_starts: Optional[Callable[[str], List[int]]] = None,
 ) -> Optional[Tuple[int, Dict[str, Any], str, Optional[float]]]:
     """Build a candidate tuple from a single OCR line, or None if it lacks geometry.
 
-    ``narrow_to`` and ``whole_words`` are passed to :func:`_word_span_box`.
+    ``narrow_to`` and ``whole_starts`` are passed to :func:`_word_span_box`.
 
     ``source_override`` tags format-bridged matches ("ocr-normalized"/"ocr-fuzzy")
     distinctly; otherwise provenance is "ocr"/"ocr-paragraph" from the line.
@@ -1360,7 +1610,7 @@ def _build_match(
         return None
     line_box = box
     if narrow_to:
-        box = _word_span_box(line, narrow_to, whole_words) or box
+        box = _word_span_box(line, narrow_to, whole_starts) or box
     if tier == _TIER_WEAK_PARTIAL:
         source = _SOURCE_WEAK
     elif source_override is not None:
@@ -1435,12 +1685,233 @@ def _reading_order_key(
     return (page, 0.0, 0.0)
 
 
+#: One candidate: ``(tier, geometry, geometry_source, ocr_confidence)``.
+_Candidate = Tuple[int, Dict[str, Any], str, Optional[float]]
+
+#: A row value prepared for :func:`_row_evidence`: its normalized surface
+#: forms, its hint and, for a number, its parsed value.
+_RowNeedle = Tuple[List[str], str, Optional[float]]
+
+
+def _row_needles(row_values: Optional[List[Any]], norm_value: str) -> List[_RowNeedle]:
+    """The other values of a value's row, prepared for :func:`_row_evidence`.
+
+    A value repeated down a table column (a unit, a currency, a status) is
+    printed on every row, and often once more on its own in the column header:
+    ``"Weight (kg)"`` above ``"Flour 10kg"``, ``"Sugar 5kg"``. The header is the
+    only line printing ``"kg"`` as a whole word, so it outranks every row, and
+    row order then hands that one box to every row. Tier and position cannot
+    tell a header from a row; what does is that a row's line also carries the
+    row's other values (``"Flour"``, ``"10"``) and the header carries none of
+    them. The matcher is given those values for that reason (``row_values``).
+
+    Values equal to ``norm_value``, empty ones and booleans are dropped: they
+    say nothing about which occurrence is this row's.
+    """
+    needles: List[_RowNeedle] = []
+    for raw in row_values or ():
+        if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+            continue
+        norm = _normalize(raw)
+        if not norm or norm == norm_value:
+            continue
+        hint = _infer_hint(raw)
+        forms = _dedup_norm_variants(_value_variants(raw, hint), norm)
+        number = _parse_number(raw) if hint == HINT_NUMBER else None
+        needles.append((forms, hint, number))
+    return needles
+
+
+#: Private page-data key caching :func:`_vertical_index`.
+_VERTICAL_INDEX_CACHE_KEY = "__vertical_index_cache__"
+
+
+def _vertical_index(
+    page_data: Dict[str, Any],
+) -> Tuple[List[float], List[Tuple[float, float, str]], float]:
+    """A page's lines sorted by top: ``(tops, [(top, bottom, text)], max height)``.
+
+    Built once per page, for finding the lines that share a visual row with a
+    box in O(log n) rather than O(lines) per candidate.
+    """
+    cached = page_data.get(_VERTICAL_INDEX_CACHE_KEY)
+    if cached is not None:
+        return cached
+    _ensure_page_indexes(page_data)
+    rows: List[Tuple[float, float, str]] = []
+    for norm_text, line in page_data.get("__norm_lines_cache__") or []:
+        box = _line_box(line)
+        if norm_text and box is not None:
+            rows.append((box["top"], box["top"] + box["height"], norm_text))
+    rows.sort(key=lambda r: r[0])
+    tops = [r[0] for r in rows]
+    max_height = max((r[1] - r[0] for r in rows), default=0.0)
+    page_data[_VERTICAL_INDEX_CACHE_KEY] = (tops, rows, max_height)
+    return page_data[_VERTICAL_INDEX_CACHE_KEY]
+
+
+def _row_evidence(
+    candidate: _Candidate,
+    page_data_by_page: Dict[int, Dict[str, Any]],
+    needles: List[_RowNeedle],
+) -> int:
+    """How many of the row's values a line on the candidate's visual row carries.
+
+    The visual row is every line on the same page whose vertical centre lies
+    within the candidate's line, or which holds the candidate line's centre, so a
+    table whose OCR splits each cell into its own line is read as well as one
+    printing the row as one line. The candidate's own line is part of it. A row
+    value counts when one of those lines prints it as a whole word or number, or
+    a word written against a number, by the matcher's own rule
+    (:func:`_substring_tier`); a number inside a longer number and a word inside
+    a longer word do not.
+    """
+    geometry = candidate[1]
+    page_data = page_data_by_page.get(geometry.get("page"))
+    box = geometry.get(_ORDER_BOX_KEY) or geometry.get("boundingBox")
+    if not isinstance(page_data, dict) or not isinstance(box, dict):
+        return 0
+    try:
+        top = float(box["top"])
+        bottom = top + float(box["height"])
+    except (KeyError, TypeError, ValueError):
+        return 0
+    centre = (top + bottom) / 2
+    tops, rows, max_height = _vertical_index(page_data)
+    lo = bisect.bisect_left(tops, top - max_height)
+    hi = bisect.bisect_right(tops, bottom)
+    row_lines = [
+        norm_text
+        for line_top, line_bottom, norm_text in rows[lo:hi]
+        if top <= (line_top + line_bottom) / 2 <= bottom
+        or line_top <= centre <= line_bottom
+    ]
+    # One containment test over the whole visual row before the per-line rule,
+    # which is what keeps a row whose values are not printed cheap to rule out.
+    row_text = "\n".join(row_lines)
+    found = 0
+    for forms, hint, number in needles:
+        accepted = (
+            (_TIER_SUBSTRING,)
+            if hint == HINT_NUMBER
+            else (_TIER_SUBSTRING, _TIER_SUBSTRING_EMBEDDED)
+        )
+        if any(
+            form in row_text
+            and any(
+                form == norm_text
+                or (
+                    form in norm_text
+                    and _substring_tier(form, norm_text, hint, number) in accepted
+                )
+                for norm_text in row_lines
+            )
+            for form in forms
+        ):
+            found += 1
+    return found
+
+
+def _prefer_row_evidence(
+    pick: _Candidate,
+    pick_score: int,
+    candidates: List[_Candidate],
+    page_data_by_page: Dict[int, Dict[str, Any]],
+    needles: List[_RowNeedle],
+    occurrence_index: Optional[int],
+    ref: Optional[Tuple[int, float, float]],
+    norm_value: str,
+) -> _Candidate:
+    """``pick``, or the candidate whose visual row carries this row's values.
+
+    Consulted when ``pick``'s visual row lacks some of the row's values
+    (``pick_score`` is how many it carries). The column-header shape
+    :func:`_row_needles` describes is the case with none; a header printed at the
+    rows' own tier shifts row order by one instead, so the pick is the previous
+    row's line and carries only the values the two rows share (the same quantity,
+    the same currency). A pick is replaced only by a line carrying more of the row's
+    values than it does. Eligible are the candidates holding the value on one line as a whole
+    word or number, or written against a number (``_TIER_SUBSTRING_EMBEDDED`` or
+    better), because the header usually wins on tier: it prints ``"kg"`` alone,
+    the rows ``"10kg"``. A line holding the value only inside a longer word is not
+    eligible, so evidence never moves a whole-word pick onto ``"Smithson"``.
+
+    Evidence is bounded so that it moves a pick only when it identifies a row:
+
+    - The winner must carry at least two of the row's values, or every value when
+      the row has only one. A single shared value (a quantity ``"10"``, a word
+      like ``"of"``) also sits on other rows, and a correct pick can lack evidence
+      of its own (a cell wrapped onto a second visual line, a value OCR misread).
+    - Under ``llm_grounded`` (``ref`` set) the winner must also be nearer the
+      model's box than ``pick``; the model's box is this mode's own evidence of
+      which row it meant.
+    - Several equal winners (identical rows) are told apart by row order, counted
+      over the eligible candidates that can be rows (not ``pick``, nor another
+      line with no evidence at a better tier than the winners, such as a header
+      reprinted on a later page): the winner nearest that position, the later
+      one on a tie, since a line counted that is not a row sits above the rows
+      more often than below them.
+    """
+    scored = [
+        (_row_evidence(c, page_data_by_page, needles), c)
+        for c in candidates
+        if c[0] <= _TIER_SUBSTRING_EMBEDDED
+    ]
+    most = max((score for score, _c in scored), default=0)
+    if most < min(2, len(needles)) or most <= pick_score:
+        return pick
+    pool = [c for score, c in scored if score == most]
+    top = min(c[0] for c in pool)
+    pool = [c for c in pool if c[0] == top]
+    if ref is not None:
+        chosen = _choose_candidate(pool, None, ref, norm_value)
+        if chosen is None or _ref_distance(chosen, ref) >= _ref_distance(pick, ref):
+            return pick
+        return chosen
+    if occurrence_index is None or len(pool) == 1:
+        chosen = _choose_candidate(pool, occurrence_index, None, norm_value)
+        return chosen if chosen is not None else pick
+    # Row order over the eligible candidates that can be rows: not the pick, which
+    # has no evidence for this row and is typically a header row order counted as
+    # one, and not any other evidence-less line at a better tier than the winners
+    # (a header reprinted on a later page). Rows of one column sit at one tier.
+    pick_key = _reading_order_key(pick)
+    ordered = sorted(
+        (
+            c
+            for score, c in scored
+            if _reading_order_key(c) != pick_key and (score or c[0] >= top)
+        ),
+        key=_reading_order_key,
+    )
+    target = min(max(occurrence_index, 0), len(ordered) - 1)
+    position = {id(c): k for k, c in enumerate(ordered)}
+    return min(
+        pool,
+        key=lambda c: (
+            abs(position.get(id(c), target) - target),
+            -position.get(id(c), target),
+        ),
+    )
+
+
+def _ref_distance(candidate: _Candidate, ref: Tuple[int, float, float]) -> float:
+    """Squared distance from a candidate's centre to the model's box, or inf."""
+    centre = _box_center(candidate[1])
+    if centre is None:
+        return float("inf")
+    if candidate[1].get("page") != ref[0]:
+        return float("inf")
+    return (centre[0] - ref[1]) ** 2 + (centre[1] - ref[2]) ** 2
+
+
 def match_value_to_geometry(
     value: Any,
     page_data_by_page: Dict[int, Dict[str, Any]],
     preferred_geometry: Optional[Dict[str, Any]] = None,
     occurrence_index: Optional[int] = None,
     schema_hint: Optional[Dict[str, Any]] = None,
+    row_values: Optional[List[Any]] = None,
 ) -> Optional[Tuple[Dict[str, Any], str, Optional[float]]]:
     """
     Match an extracted value to a real OCR line across the section's pages.
@@ -1469,6 +1940,10 @@ def match_value_to_geometry(
             (used only for spatial disambiguation; ignored when occurrence_index set).
         occurrence_index: 0-based position of this value among repeated occurrences,
             used for row-order disambiguation. Out-of-range clamps to the last.
+        row_values: The other values of the list item this value belongs to (a
+            table row's other cells). When the chosen line carries none of them
+            on its visual row, a line that does is preferred; see
+            :func:`_row_needles`.
 
     Returns:
         ``(geometry, geometry_source, ocr_confidence)`` where ``geometry`` is
@@ -1538,6 +2013,60 @@ def match_value_to_geometry(
     best_tier = min(tier for tier, *_ in candidates)
     best = [c for c in candidates if c[0] == best_tier]
 
+    pick = _choose_candidate(best, occurrence_index, ref, norm_value)
+
+    # A row's own values decide between the lines holding a repeated value; see
+    # _row_needles. Only consulted when the pick's row lacks some of them.
+    needles = _row_needles(row_values, norm_value)
+    pick_score = (
+        _row_evidence(pick, page_data_by_page, needles)
+        if needles and pick is not None
+        else 0
+    )
+    if needles and pick is not None and pick_score < len(needles):
+        if best_tier == _TIER_EXACT:
+            # The fast path stopped at EXACT; a row's line may hold the value as a
+            # substring ("10kg" under a "(kg)" header), so collect those too.
+            candidates = []
+            for page_num in sorted(page_data_by_page):
+                candidates.extend(
+                    _collect_candidates_in_page(
+                        norm_value,
+                        value_tokens,
+                        page_data_by_page[page_num],
+                        page_num,
+                        norm_variants=variants,
+                        raw_value=value,
+                        hint=hint,
+                    )
+                )
+        pick = _prefer_row_evidence(
+            pick,
+            pick_score,
+            candidates,
+            page_data_by_page,
+            needles,
+            occurrence_index,
+            ref,
+            norm_value,
+        )
+
+    if pick is None:
+        return None
+    _, geometry, source, ocr_conf = pick
+    return (_public_geometry(geometry), source, ocr_conf)
+
+
+def _choose_candidate(
+    best: List[_Candidate],
+    occurrence_index: Optional[int],
+    ref: Optional[Tuple[int, float, float]],
+    norm_value: str,
+) -> Optional[_Candidate]:
+    """Pick one of ``best``, candidates at one tier, or None when it is ambiguous.
+
+    See :func:`match_value_to_geometry` for the two disambiguators.
+    """
     # At the best matching tier the tie is about provenance rather than precision, so
     # prefer the line carrying the value as extracted over a format-bridged rendering
     # of it. Without this the tie-break below is positional, and collapsing a
@@ -1581,8 +2110,7 @@ def match_value_to_geometry(
             best = verbatim_at_tier
 
     if len(best) == 1:
-        _, geometry, source, ocr_conf = best[0]
-        return (_public_geometry(geometry), source, ocr_conf)
+        return best[0]
 
     # Ambiguous: multiple equally-good text matches (e.g. a value repeated across
     # table rows).
@@ -1595,8 +2123,7 @@ def match_value_to_geometry(
         idx = occurrence_index if occurrence_index < len(ordered) else len(ordered) - 1
         if idx < 0:
             idx = 0
-        _, geometry, source, ocr_conf = ordered[idx]
-        return (_public_geometry(geometry), source, ocr_conf)
+        return ordered[idx]
 
     # Spatial disambiguation (llm_grounded mode): proximity to the
     # LLM-estimated box, which sits at a roughly-correct distinct position per
@@ -1614,8 +2141,7 @@ def match_value_to_geometry(
 
         nearest = min(pool, key=_distance)
         if _distance(nearest) != float("inf"):
-            _, geometry, source, ocr_conf = nearest
-            return (_public_geometry(geometry), source, ocr_conf)
+            return nearest
 
     # A usable LLM reference was supplied (llm_grounded mode) but
     # couldn't disambiguate -> stay ambiguous and KEEP the LLM box (return None),
@@ -1634,9 +2160,7 @@ def match_value_to_geometry(
     # A scalar's value is identical wherever it appears, so the FIRST occurrence in
     # reading order is a sound, deterministic choice — better than no geometry.
     # (List items never reach here: they always pass an occurrence_index.)
-    first = sorted(best, key=_reading_order_key)[0]
-    _, geometry, source, ocr_conf = first
-    return (_public_geometry(geometry), source, ocr_conf)
+    return sorted(best, key=_reading_order_key)[0]
 
 
 def _field_schema_for(schema_node: Any, key: str) -> Optional[Dict[str, Any]]:
@@ -1666,6 +2190,7 @@ def _ground_node(
     occurrence_index: Optional[int] = None,
     schema_node: Optional[Dict[str, Any]] = None,
     skip_grounded: bool = False,
+    row_values: Optional[List[Any]] = None,
 ) -> None:
     """
     Recursively walk an assessment subtree, grounding leaf geometries in place.
@@ -1678,7 +2203,10 @@ def _ground_node(
     values. ``schema_node`` is the JSON-Schema fragment for the current node (its
     ``format``/``type`` give the format-matching hint), descended in parallel.
     ``skip_grounded`` leaves already-grounded leaves untouched (see
-    :func:`ground_assessment_geometry`).
+    :func:`ground_assessment_geometry`). ``row_values`` are the scalar values of
+    the list item the current node belongs to, which the matcher uses to tell a
+    row's occurrence of a repeated value from a column header's (see
+    :func:`_row_needles`); None outside a list item.
     """
     if isinstance(assessment_node, dict):
         if "confidence" in assessment_node:
@@ -1691,6 +2219,7 @@ def _ground_node(
                 geometry_mode,
                 occurrence_index,
                 schema_node,
+                row_values,
             )
             return
         # Group: descend into each child alongside the matching extraction value.
@@ -1703,15 +2232,16 @@ def _ground_node(
         #    the value (e.g. "Insurance Company": {"Fake Insurance Co": {...},
         #    "650 Davis Street": {...}}). The extraction value is then a string, not a
         #    dict. In that case the sub-key name itself is the text to ground, but only
-        #    when it is actually part of the extracted string — otherwise a genuine
-        #    group with a missing extraction value could spuriously match label text.
+        #    when it is actually a piece of the extracted string, read on the
+        #    matcher's boundaries (see _is_piece_of) — otherwise a genuine group with
+        #    a missing extraction value could spuriously match label text.
         extraction_is_str = isinstance(extraction_node, str)
         norm_parent = _normalize(extraction_node) if extraction_is_str else ""
         for key, child in assessment_node.items():
             if isinstance(extraction_node, dict):
                 child_extraction = extraction_node.get(key)
-            elif (
-                extraction_is_str and _normalize(key) and _normalize(key) in norm_parent
+            elif extraction_is_str and _is_piece_of(
+                key, norm_parent, _field_schema_for(schema_node, key)
             ):
                 # Decomposed-string fragment: match the fragment key text.
                 child_extraction = key
@@ -1728,6 +2258,7 @@ def _ground_node(
                 occurrence_index,
                 _field_schema_for(schema_node, key),
                 skip_grounded,
+                row_values,
             )
     elif isinstance(assessment_node, list):
         item_schema = _item_schema_of(schema_node)
@@ -1738,7 +2269,13 @@ def _ground_node(
                 else None
             )
             # The list index IS the occurrence index for row-order disambiguation;
-            # list items share the array's ``items`` schema fragment.
+            # list items share the array's ``items`` schema fragment. An item
+            # that is a record passes its scalar values down as the row's.
+            item_row_values = (
+                [v for v in item_extraction.values() if not isinstance(v, (dict, list))]
+                if isinstance(item_extraction, dict)
+                else None
+            )
             _ground_node(
                 item,
                 item_extraction,
@@ -1747,6 +2284,7 @@ def _ground_node(
                 idx,
                 item_schema,
                 skip_grounded,
+                item_row_values,
             )
 
 
@@ -1757,6 +2295,7 @@ def _ground_leaf(
     geometry_mode: str = "llm_grounded",
     occurrence_index: Optional[int] = None,
     schema_node: Optional[Dict[str, Any]] = None,
+    row_values: Optional[List[Any]] = None,
 ) -> None:
     """Ground a single leaf assessment (has a ``confidence`` key) in place."""
     existing_geometry = leaf.get("geometry")
@@ -1766,7 +2305,7 @@ def _ground_leaf(
         # NOT used as a reference — repeated values are disambiguated by row order
         # via occurrence_index. Match found -> real OCR box; no match -> no box.
         match = match_value_to_geometry(
-            value, page_data_by_page, None, occurrence_index, schema_node
+            value, page_data_by_page, None, occurrence_index, schema_node, row_values
         )
         if match is None:
             # No OCR match: drop any stray LLM-provided box so we never emit
@@ -1792,7 +2331,7 @@ def _ground_leaf(
         preferred_geometry = existing_geometry[0]
 
     match = match_value_to_geometry(
-        value, page_data_by_page, preferred_geometry, None, schema_node
+        value, page_data_by_page, preferred_geometry, None, schema_node, row_values
     )
     if match is None:
         # No OCR match -> keep the LLM box. Tag provenance only if a box exists.

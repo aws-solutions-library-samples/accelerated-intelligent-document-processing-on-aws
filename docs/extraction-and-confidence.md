@@ -1917,15 +1917,45 @@ on a line only where it stands as a word of its own, so `PA` matches
 `Medical` or `Male`. A value written against a number (`kg` in `10kg`, `PA` in
 `PA19104`) still matches, but a line printing the value on its own comes first,
 so `M` grounds to `Sex: M` rather than `Room M1`. A digit inside a longer number
-(`3a` in `13a`) does not match.
+(`3a` in `13a`) does not match. A value spelled with punctuation of its own is
+read as one token, so `P.A.` matches `Smith P.A.` and not the start of
+`P.A.C.E.`, and `U.S.` matches `U.S. law` and not `U.S.C.`; punctuation the value
+does not contain still separates words, so `Co` matches `Co-op`, and a possessive
+still ends a name, so `O'Neil` matches `O'Neil's`.
 When no line prints the value as a word, the field gets no box in `ocr_only` and
 keeps the model's box in `llm_grounded`, rather than a box on an unrelated word
 that looks like a verbatim OCR match. A longer value printed as a whole word on
-one line also beats a line that holds it only inside a longer word (`Main` in
-`Maintenance`), and the embedded line is still used when nothing better exists.
+one line also beats a line that holds it only inside a longer word (`Smith` in
+`Smithson`), and so does a line where it is written against a number
+(`Smith` in `Ref 2Smith` beats `Dr. Smithson`); the line holding it inside a longer
+word is still used when nothing better exists.
 Letters are read for word boundaries in Latin, Greek and Cyrillic text; in
 scripts without spaces between words, or that attach particles to words, letters
 match as before. Numbers keep their own rule, above.
+
+**A table row's value lands on its row, not on a column header.** A value
+repeated down a column, such as a unit, is often printed once more on its own in
+the column header (`Weight (kg)` above `Flour 10kg`, `Sugar 5kg`). The header is
+then the only line printing the value as a whole word, and every row's field used
+to be grounded on it. Grounding now also reads the row's other extracted values:
+when another line holding the value as a word, or written against a number,
+carries more of them on its visual row than the line it would choose, and carries
+at least two (or the only one, for a row with one other value), that line is used
+instead. That covers both header shapes: a header that prints the unit on its own
+and carries none of the row's values, and a header that holds the unit as the rows
+do (`Unit: kg` above `Flour 10 kg`), which shifts every row onto the previous
+row's line, a line sharing only some of its values. A row whose cells OCR splits into separate lines is read as one visual
+row. In `llm_grounded` the other line must also be nearer the model's box than
+the line it replaces. Two limits follow from those bounds. When the row's other
+values are not printed on the page as extracted (for example a date the model
+reformatted), grounding cannot tell the header from the rows and keeps its
+previous choice. And a row whose own line shows fewer of its other values than
+another row's line (a cell wrapped onto a second line, a value OCR misread) is
+given that row's box when that line carries at least two of them, or the only one
+for a row with one other value. Identical rows can still be given each other's
+boxes in that case, and so can a row that lost two of its values on its own line
+(a wrapped description and a misread amount) while sharing the rest with another
+row.
 
 **A value inside a longer line is boxed to its own words.** When the value is
 only part of an OCR line — a date after its label (`Issue Date 14.05.2024`), a
@@ -1937,11 +1967,13 @@ value, not its label or the other values on the line. Arabic and mixed
 Arabic/English lines benefit too wherever the OCR lists the line's words in
 reading order.
 
-The box stays on the whole line when the OCR backend gives no word boxes (the
-Mistral hook's paragraph boxes, the Cohere Parse hook's table and figure boxes,
-plain LLM OCR), when the value appears in more than one place on the line (a
-plain substring search, so `Main` on the line `Main Street Maintenance` counts
-twice), or when the line's `words[]` do not spell the value in the same order as the line's own text.
+A value matched as a whole word or a whole number is boxed to that occurrence,
+so `Main` on the line `Main Street Maintenance` gets the word `Main`, and `75` on
+`Total 75 and 750` the word `75`. The box stays on the whole line when the OCR
+backend gives no word boxes (the Mistral hook's paragraph boxes, the Cohere Parse
+hook's table and figure boxes, plain LLM OCR), when the value appears on the line
+more than once in the way it matched (`PA` twice on `PA to PA`), or when the
+line's `words[]` do not spell the value in the same order as the line's own text.
 `ocr_confidence` is still the line's.
 
 ![Whole-line box versus word-span box on fictional specimen documents: the whole-line box includes the label; the word-span box covers just the certificate number, reference number, application number and recipient name](../images/ocr-grounding-word-span-documents.png)
@@ -2058,10 +2090,11 @@ S3 and matches each extracted value to an OCR line.
 For each assessed leaf field, the service:
 
 1. Loads `pageData.json` for the section's pages via `Page.ocr_page_data_uri` (older documents without this artifact are skipped — see fallback).
-2. Matches the value against the page's OCR `lines[]`, in precision order: **exact** line → **value contained in a line** → **a number contained only inside a longer number** → **multi-line span** (boxes unioned) → **fragment covering at least half the value** → **token-overlap fuzzy** (Jaccard ≥ 0.6) → **character similarity** (≥ 0.8) → **fragment covering less than half the value** (last).
+2. Matches the value against the page's OCR `lines[]`, in precision order: **exact** line → **value contained in a line** as a whole word or number → **a number contained only inside a longer number, or a value written against a number** → **a value of five characters or more contained only inside a longer word** → **multi-line span** (boxes unioned) → **fragment covering at least half the value** → **token-overlap fuzzy** (Jaccard ≥ 0.6) → **character similarity** (≥ 0.8) → **fragment covering less than half the value** (last).
 3. When the value is contained in a longer line, narrows that candidate's box to the words that spell it (the backend's word boxes, from Textract or BDA OCR; the line box otherwise). This happens while the candidates are collected, so the next step compares the narrowed boxes.
-4. **Disambiguates repeated values spatially** (for `llm_grounded`): all candidates are collected and the one whose box center is nearest the LLM-estimated box is chosen. Without a usable LLM reference box, an ambiguous match keeps the LLM box rather than risk attaching the wrong row's geometry.
-5. On a confident match, **replaces** the field's `geometry` with the real OCR box and adds provenance keys.
+4. **Disambiguates repeated values spatially** (for `llm_grounded`): all candidates are collected and the one whose box center is nearest the LLM-estimated box is chosen. Without a usable LLM reference box, an ambiguous match keeps the LLM box rather than risk attaching the wrong row's geometry. In `ocr_only`, repeated values in a list are disambiguated by row order instead.
+5. **Prefers a list item's own row** (both modes): when another line holding the value carries more of the item's other values on its visual row than the chosen line does, and at least two of them (or the only one, for an item with one other value), that line is chosen instead, so a column header does not take every row's box (see above).
+6. On a confident match, **replaces** the field's `geometry` with the real OCR box and adds provenance keys.
 
 **Output additions** on grounded fields:
 

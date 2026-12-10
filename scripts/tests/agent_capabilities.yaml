@@ -601,6 +601,13 @@ entries:
       per request, and they are left out of (or refused within) any session in
       which a data agent has returned a result. A submitAgentQuery job naming one
       agent runs it directly with no gate: no other agent's result can reach it.
+      The SDK and CLI chat keep no durable per-session flag (they run as no
+      signed-in user), so ChatProcessor.open_session builds an orchestrator with
+      an opt-in agent only for a session id it has just generated (empty memory),
+      keeps it for the processor's life without rebuilding it, and raises
+      ChatSessionRefusedError for an opt-in request naming any other session, or
+      for a request naming one of its sessions with opt-ins other than the ones
+      that session was started with (with no session id, a new session starts).
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [reporting_tables, tracking_and_logs, chat_memory]
     inputs: [user_prompt, conversation_history, reporting_rows, logs_and_records,
@@ -623,6 +630,10 @@ entries:
          limits: deepwiki_mcp_server}
       - {symbol: lib/idp_common_pkg/idp_common/chat_session_agents.py::orchestrator_selection,
          limits: external_mcp_server}
+      - {symbol: lib/idp_sdk/idp_sdk/_core/chat_processor.py::ChatProcessor.open_session,
+         limits: deepwiki_mcp_server}
+      - {symbol: lib/idp_sdk/idp_sdk/_core/chat_processor.py::ChatProcessor.open_session,
+         limits: external_mcp_server}
       - *safe_markdown_images
       - *safe_markdown_schema
     test:
@@ -633,6 +644,9 @@ entries:
       - lib/idp_common_pkg/tests/unit/lambdas/test_agent_processor_session_gate.py::test_code_intelligence_is_refused_after_analytics_in_the_same_job
       - lib/idp_sdk/tests/unit/test_search_and_chat_processors.py::TestOrchestratorComposition::test_the_orchestrator_gets_the_session_gate
       - lib/idp_sdk/tests/unit/test_search_and_chat_processors.py::TestOrchestratorComposition::test_the_agents_are_selected_as_on_the_agent_chat_routes
+      - lib/idp_sdk/tests/unit/test_chat_opt_in_sessions.py::test_no_sequence_of_requests_builds_an_opt_in_agent_over_earlier_turns
+      - lib/idp_sdk/tests/unit/test_chat_opt_in_sessions.py::TestRefusal::test_an_opt_in_on_an_unknown_session_is_refused_with_its_reason
+      - lib/idp_sdk/tests/unit/test_chat_opt_in_sessions.py::TestContinuation::test_a_session_returned_to_is_never_rebuilt_and_keeps_its_gate
       - lib/idp_common_pkg/tests/unit/test_chat_session_owner.py::TestReadPath::test_the_row_a_message_used_to_create_is_not_ownership
       - lib/idp_common_pkg/tests/unit/agents/utils/test_memory_provider.py::TestConstructionAndKeys::test_two_users_naming_one_session_id_get_different_keys
       - lib/idp_common_pkg/tests/unit/test_chat_session_agents.py::TestSelection::test_a_flagged_session_gets_no_opt_in_agent_whatever_was_asked
