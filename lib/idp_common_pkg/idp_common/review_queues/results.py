@@ -200,7 +200,10 @@ def case_result_ids(key: str) -> Optional[tuple[str, str, str]]:
     """The case, step and cycle ids of a key :func:`case_result_key` makes; ``None``
     for any other key."""
     match = _CASE_RESULT_KEY.fullmatch(key)
-    return match.groups() if match else None
+    if not match:
+        return None
+    case_id, step_id, cycle_id = match.groups()
+    return case_id, step_id, cycle_id
 
 
 def publish_case_result(

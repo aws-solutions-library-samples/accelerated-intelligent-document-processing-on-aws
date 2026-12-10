@@ -167,9 +167,12 @@ def combine_items(results: list[Any]) -> dict[str, Any]:
         r.get("status") if r.get("status") in ("ok", "info_not_found") else "refer"
         for r in items
     ]
-    status: Status = next(
-        (s for s in ("refer", "info_not_found") if s in statuses), "ok"
-    )
+    status: Status = "ok"
+    worst_first: tuple[Status, ...] = ("refer", "info_not_found")
+    for worst in worst_first:
+        if worst in statuses:
+            status = worst
+            break
     reasons = [
         f"item {index + 1} of {len(items)}: {item.get('reason') or 'no reason given'}"
         for index, (item, item_status) in enumerate(zip(items, statuses))
