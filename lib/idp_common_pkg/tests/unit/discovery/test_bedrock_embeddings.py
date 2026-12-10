@@ -156,11 +156,16 @@ class TestGenerateEmbedding:
         assert result == [0.1, 0.2, 0.3]
 
     def test_image_only(self, client):
-        """Test image-only embedding."""
+        """Test image-only embedding, answered in Cohere v3's response shape."""
         mock_response = {
             "body": MagicMock(
                 read=MagicMock(
-                    return_value=json.dumps({"embedding": [0.4, 0.5, 0.6]}).encode()
+                    return_value=json.dumps(
+                        {
+                            "response_type": "embeddings_floats",
+                            "embeddings": [[0.4, 0.5, 0.6]],
+                        }
+                    ).encode()
                 )
             )
         }

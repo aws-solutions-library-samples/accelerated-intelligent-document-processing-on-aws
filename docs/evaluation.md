@@ -1824,6 +1824,11 @@ keeps its results. A missing object or an unreadable file keeps its existing out
 and a judge error a retry cannot fix (a request Bedrock rejects, a reply that is not
 JSON) still scores the field 0.0.
 
+The Bedrock client's retries also stop inside the evaluation Lambda's timeout. A
+judge call that starts late in the invocation under sustained throttling waits
+less between attempts and fails with `TransientError` in time to be retried,
+rather than running past the timeout and being recorded as `TIMED_OUT`.
+
 If you see `TIMED_OUT`, the document's extraction results are intact — only its
 score is missing. Re-run evaluation for that document after reducing the
 comparison work (see the warning about `LLM` methods inside lists, above). In a
