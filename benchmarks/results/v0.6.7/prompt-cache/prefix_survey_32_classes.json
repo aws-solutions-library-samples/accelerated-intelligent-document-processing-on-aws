@@ -56,7 +56,7 @@
     {
       "preset": "lending-package-sample",
       "class": "US-drivers-licenses",
-      "prefix_tokens": 1908
+      "prefix_tokens": 1916
     },
     {
       "preset": "lending-package-sample",
@@ -66,7 +66,7 @@
     {
       "preset": "lending-package-sample",
       "class": "Bank-Statement",
-      "prefix_tokens": 1782
+      "prefix_tokens": 1783
     },
     {
       "preset": "lending-package-sample",

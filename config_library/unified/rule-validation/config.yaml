@@ -25,35 +25,34 @@ classes:
     $defs:
       Address:
         description: >-
-          The complete business address of the employing company, including
-          street address,  city, state, and postal code information.
+          The complete address of the account holder, including street address,
+          city, state, and postal code information.
         type: object
         properties:
           City:
             description: >-
-              The city portion of the company's business address.
+              The city portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line1:
             description: >-
-              The primary street address line of the company's business
-              location.
+              The primary street address line of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           State:
             description: >-
-              The state or province portion of the company's business address.
+              The state or province portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           ZipCode:
             description: >-
-              The postal code portion of the company's business address.
+              The postal code portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line2:
             description: >-
-              The secondary address line for the company, such as suite or
-              floor number.
+              The secondary address line of the account holder's address, such
+              as an apartment or unit number.
             type: string
             x-aws-idp-evaluation-method: EXACT
       account_summaryItem:
