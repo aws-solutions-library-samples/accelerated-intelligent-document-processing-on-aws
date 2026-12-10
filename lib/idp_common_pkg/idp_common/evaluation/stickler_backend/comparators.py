@@ -1,33 +1,38 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""IDP's LLM comparator + Stickler registry integration.
+"""IDP's LLM and semantic comparators + Stickler registry integration.
 
-Owns two things:
+Owns three things:
 
 1. ``LLMComparator`` — IDP's Bedrock-backed semantic comparator, wired into
    Stickler's ``BaseComparator`` protocol. Kept in-tree (not upstream's
    strands-based version) so ``idp_common.bedrock`` retry / throttling /
    cost-metering / GovCloud-endpoint / robust-JSON-parsing behavior applies.
-2. ``register_idp_comparators()`` — idempotent registration of
-   ``IDPLLMComparator`` with Stickler's global registry (via the public API,
-   not the private ``_registry`` dict). Called by ``EvaluationService``
-   initialization.
+2. ``IDPSemanticComparator`` — Stickler's ``SemanticComparator`` with its
+   embedding function replaced by one that embeds each distinct value once per
+   evaluation (``cache_evaluation_embeddings()``) through ``idp_common.bedrock``,
+   and meters the calls.
+3. ``register_idp_comparators()`` — idempotent registration of both with
+   Stickler's global registry (via the public API, not the private
+   ``_registry`` dict). Called by ``EvaluationService`` initialization.
 
-The name ``IDPLLMComparator`` is distinct from Stickler's own
-``LLMComparator`` so we never need to overwrite an existing entry — Stickler's
-registry raises on duplicates.
+The names ``IDPLLMComparator`` and ``IDPSemanticComparator`` are distinct from
+Stickler's own ``LLMComparator`` and ``SemanticComparator`` so we never need to
+overwrite an existing entry — Stickler's registry raises on duplicates.
 """
 
+import inspect
 import json
 import logging
+import math
 import re
 import threading
 from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from idp_common.config.models import (
     EvaluationLLMMethodConfig,
@@ -35,7 +40,10 @@ from idp_common.config.models import (
     regional_field_default,
 )
 from idp_common.evaluation.contract import _is_match_true
-from idp_common.utils.transient_errors import reraise_if_transient
+from idp_common.utils.transient_errors import (
+    is_transient_error,
+    reraise_if_transient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +216,9 @@ def _cache_key(value1: Any, value2: Any) -> Tuple[str, str]:
 
 # Check if Stickler is available
 try:
+    from stickler.comparators.semantic import (
+        SemanticComparator as SticklerSemanticComparator,
+    )
     from stickler.structured_object_evaluator.models.comparator_registry import (
         BaseComparator as SticklerBaseComparator,
     )
@@ -222,6 +233,8 @@ except ImportError:
         """Placeholder BaseComparator base class."""
 
         pass
+
+    SticklerSemanticComparator = BaseComparator  # type: ignore[misc, assignment]
 
 
 class LLMComparator(BaseComparator):
@@ -812,6 +825,302 @@ def compare_llm(
         return False, 0.0, error_msg
 
 
+# ---------------------------------------------------------------------------
+# SEMANTIC: embeddings made once per distinct value, through idp_common.bedrock
+# ---------------------------------------------------------------------------
+#
+# Stickler's ``SemanticComparator`` embeds BOTH values on every ``compare`` call
+# and keeps nothing (checked on 1.0.2: ``_compare`` calls its embedding function
+# on each value, and ``generate_bedrock_embedding`` builds a new boto3 client per
+# call). Inside a structured list that is quadratic: Hungarian matching invokes
+# each item field's comparator for every cell of the N_gt x N_pred matrix and then
+# again for the matched pairs, so a SEMANTIC field made 2 x (N^2 + 2N) embedding
+# calls where 2N distinct values exist. Those calls also bypassed
+# ``idp_common.bedrock``: no metering and no cross-account role.
+#
+# ``IDPSemanticComparator`` keeps Stickler's comparator (its similarity function,
+# threshold handling and fallback to string equality when an embedding fails) and
+# replaces the embedding function, with one that reads a per-evaluation cache,
+# calls Bedrock through an ``idp_common.bedrock`` client on a miss, and records
+# the call's metering in the evaluation's collector. For the Titan text models
+# (Stickler's default is one) the request body is the one Stickler sends, so
+# scores do not change; only the number of calls does. For other models the
+# request is built by ``idp_common.bedrock`` rather than by Stickler, so scores can
+# differ (see ``lib/idp_common_pkg/idp_common/evaluation/README.md``). A vector
+# the comparator cannot score (empty, all zero, not finite) and a similarity that
+# is not a finite number are both treated as a failed embedding, so the field
+# falls back to string equality rather than handing ``nan`` to Hungarian
+# matching, which does not terminate on it.
+
+#: Retries for one embedding request. Fewer than the shared client's seven,
+#: because a SEMANTIC field asks per comparison: the shared ladder's 2-128 s
+#: sleeps, repeated per matrix cell, can outlast the evaluation Lambda.
+EMBEDDING_MAX_RETRIES = 2
+#: Longest single backoff sleep, in seconds, on that ladder.
+EMBEDDING_MAX_BACKOFF_SECONDS = 4.0
+#: Requests in one evaluation that may exhaust their retries on a transient
+#: failure before the rest of the evaluation stops asking. Past it every value
+#: not already embedded falls back to string equality, as Stickler's comparator
+#: does when its own request fails, so sustained throttling costs a bounded
+#: amount of sleep per document instead of one retry ladder per comparison.
+EMBEDDING_TRANSIENT_FAILURES_PER_EVALUATION = 3
+
+_embedding_client_lock = threading.Lock()
+_embedding_client: Any = None
+
+
+def _get_embedding_client() -> Any:
+    """The ``BedrockClient`` SEMANTIC comparisons use, built once per process.
+
+    A client of its own for the shorter retry ladder and for publishing no
+    CloudWatch metrics. It is built the same way as the shared default client
+    otherwise — same Region, and its Bedrock client comes from
+    ``get_bedrock_session``, so ``BEDROCK_ASSUME_ROLE_ARN`` is honoured.
+    """
+    global _embedding_client
+    with _embedding_client_lock:
+        if _embedding_client is None:
+            from idp_common.bedrock.client import BedrockClient
+
+            _embedding_client = BedrockClient(
+                max_retries=EMBEDDING_MAX_RETRIES,
+                initial_backoff=1.0,
+                max_backoff=EMBEDDING_MAX_BACKOFF_SECONDS,
+                # No CloudWatch metrics: BedrockThrottling and
+                # BedrockServiceUnavailable feed BedrockServiceOutageAlarm, the
+                # circuit breaker that pauses document processing, and an
+                # embedding outage during evaluation must not trip it. Stickler's
+                # own embedding calls never published them. Metering is separate
+                # (the usage dict below) and is unaffected.
+                metrics_enabled=False,
+            )
+        return _embedding_client
+
+
+class EmbeddingUnavailable(Exception):
+    """An embedding this evaluation already failed to get, raised afresh per ask."""
+
+
+class _EmbeddingCache:
+    """The embeddings of one evaluation, keyed by (model, normalised text).
+
+    Scoped to one evaluation rather than to a comparator instance, because
+    comparator instances live for the warm container: a per-instance cache would
+    have to be bounded, and Hungarian matching walks every predicted value once per
+    expected row, which defeats an LRU smaller than the list. Scoped to the
+    evaluation, it holds the distinct values of one document and is dropped with
+    it.
+
+    A deterministic failure (no model access, a validation error, a vector that
+    cannot be scored) is remembered as its type and message, and each later ask
+    raises a NEW ``EmbeddingUnavailable``. Re-raising the stored exception object
+    would prepend frames to its one traceback on every raise, from every thread,
+    and Stickler logs that traceback each time. A transient failure is not
+    remembered per value, but each one counts towards
+    ``EMBEDDING_TRANSIENT_FAILURES_PER_EVALUATION``.
+
+    Locked because ``EvaluationService.evaluate_document`` evaluates sections on a
+    thread pool that shares this object through the copied context. The Bedrock
+    call is made outside the lock, so two threads missing on the same value at the
+    same moment may both call; that is bounded by the pool size.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._vectors: Dict[Tuple[str, str], List[float]] = {}
+        self._failures: Dict[Tuple[str, str], str] = {}
+        self._transient_failures = 0
+
+    def get(self, key: Tuple[str, str]) -> Optional[List[float]]:
+        with self._lock:
+            failure = self._failures.get(key)
+            if failure is None and key not in self._vectors:
+                if (
+                    self._transient_failures
+                    >= EMBEDDING_TRANSIENT_FAILURES_PER_EVALUATION
+                ):
+                    failure = (
+                        f"{self._transient_failures} embedding requests in this "
+                        "evaluation failed after retries; not asking again"
+                    )
+        if failure is not None:
+            raise EmbeddingUnavailable(failure) from None
+        return self._vectors.get(key)
+
+    def put(self, key: Tuple[str, str], vector: List[float]) -> None:
+        with self._lock:
+            self._vectors[key] = vector
+
+    def put_failure(self, key: Tuple[str, str], exc: BaseException) -> None:
+        with self._lock:
+            if is_transient_error(exc):
+                self._transient_failures += 1
+            else:
+                self._failures[key] = f"{type(exc).__name__}: {exc}"
+
+
+_ACTIVE_EMBEDDING_CACHE: ContextVar[Optional[_EmbeddingCache]] = ContextVar(
+    "idp_evaluation_embeddings", default=None
+)
+
+
+@contextmanager
+def cache_evaluation_embeddings() -> Iterator[None]:
+    """Embed each distinct SEMANTIC value once for the evaluation inside.
+
+    ``EvaluationService.evaluate_document`` opens one per document. A comparison
+    made outside any such block embeds both values on every call, as Stickler's
+    own comparator does. Like the metering scope, it reaches a thread-pool worker
+    only through ``contextvars.copy_context().run``.
+    """
+    token = _ACTIVE_EMBEDDING_CACHE.set(_EmbeddingCache())
+    try:
+        yield
+    finally:
+        _ACTIVE_EMBEDDING_CACHE.reset(token)
+
+
+def _record_embedding_metering(model_id: str, input_tokens: Optional[int]) -> None:
+    """Record one embedding request in the evaluation's metering collector."""
+    collector = _ACTIVE_METERING.get()
+    if collector is None:
+        return
+    from idp_common.bedrock.model_utils import metering_model_id
+
+    units: Dict[str, Any] = {"requests": 1}
+    if input_tokens is not None:
+        units["inputTokens"] = input_tokens
+        units["totalTokens"] = input_tokens
+    collector.add(
+        {f"{EVALUATION_METERING_CONTEXT}/bedrock/{metering_model_id(model_id)}": units}
+    )
+
+
+def _scorable(vector: Any, model_id: str) -> List[float]:
+    """``vector`` as a list, or ValueError when cosine similarity cannot use it."""
+    values = [float(v) for v in (vector or [])]
+    if not values or not any(values) or not all(math.isfinite(v) for v in values):
+        raise ValueError(
+            f"embedding model {model_id} returned no usable vector "
+            f"({len(values)} values)"
+        )
+    return values
+
+
+def _call_embedding_model(text: str, model_id: str) -> List[float]:
+    """One Bedrock embedding request, metered, returning a scorable vector."""
+    usage: Dict[str, int] = {}
+    vector = _get_embedding_client().generate_embedding(
+        text=text, model_id=model_id, usage=usage
+    )
+    _record_embedding_metering(model_id, usage.get("inputTokens"))
+    return _scorable(vector, model_id)
+
+
+def embed_for_evaluation(text: Any, model_id: str) -> List[float]:
+    """The embedding of ``text``, from the evaluation's cache when it has one.
+
+    Follows the contract of Stickler's ``generate_bedrock_embedding``: an empty
+    or non-string value embeds to ``[]`` without a request.
+    """
+    if not text or not isinstance(text, str):
+        return []
+    cache = _ACTIVE_EMBEDDING_CACHE.get()
+    if cache is None:
+        return _call_embedding_model(text, model_id)
+    # Both clients send the whitespace-normalised text, so two values differing
+    # only in whitespace are one request.
+    key = (model_id, " ".join(text.split()))
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        vector = _call_embedding_model(text, model_id)
+    except Exception as e:
+        cache.put_failure(key, e)
+        raise
+    cache.put(key, vector)
+    return vector
+
+
+def _semantic_default(parameter: str) -> Any:
+    """A default of Stickler's ``SemanticComparator.__init__``, read rather than copied.
+
+    ``None`` when the parameter is absent, so a Stickler release that renames one
+    fails where the comparator is built, not at ``import idp_common.evaluation``.
+    """
+    if not STICKLER_AVAILABLE:
+        return None
+    param = inspect.signature(SticklerSemanticComparator.__init__).parameters.get(
+        parameter
+    )
+    return None if param is None else param.default
+
+
+_SEMANTIC_DEFAULT_MODEL: str = _semantic_default("model_id")
+_SEMANTIC_DEFAULT_SIM_FUNCTION: str = _semantic_default("sim_function")
+
+
+def _finite_similarity(similarity: Any) -> Any:
+    """Wrap a similarity function so a non-finite score raises instead of scoring."""
+
+    def finite(x: Any, y: Any) -> float:
+        score = float(similarity(x, y))
+        if not math.isfinite(score):
+            raise ValueError(f"similarity is not a finite number ({score})")
+        return score
+
+    return finite
+
+
+class IDPSemanticComparator(SticklerSemanticComparator):  # type: ignore[misc, valid-type]
+    """Stickler's ``SemanticComparator`` with IDP's cached, metered embeddings.
+
+    Registered as ``IDPSemanticComparator``; the mapper emits that name for the
+    ``SEMANTIC`` method, and evaluation results report it under Stickler's name
+    (``REPORTED_COMPARATOR_NAMES``). The signature is explicit, not ``**kwargs``,
+    because Stickler's registry reads it to drop and report unknown config keys,
+    and its base class reads the ``threshold`` default to tell an authored
+    threshold from an unset one. ``embedding_function`` is deliberately not a
+    parameter.
+    """
+
+    def __init__(
+        self,
+        model_id: str = _SEMANTIC_DEFAULT_MODEL,
+        sim_function: str = _SEMANTIC_DEFAULT_SIM_FUNCTION,
+        threshold: Optional[float] = None,
+    ):
+        super().__init__(  # type: ignore[call-arg]
+            model_id=model_id,
+            sim_function=sim_function,
+            embedding_function=self._embed,
+            threshold=threshold,
+        )
+        # Stickler's _compare calls this inside the try that falls back to string
+        # equality, so a raise here is that fallback.
+        self.similarity_function = _finite_similarity(self.similarity_function)
+
+    def _embed(self, text: Any) -> List[float]:
+        return embed_for_evaluation(text, self.model_id)
+
+
+#: The name evaluation results report for a comparator registered under an IDP
+#: name. ``IDPSemanticComparator`` scores as Stickler's ``SemanticComparator``
+#: does, so results keep that name and a Test Studio comparison across this change
+#: does not show every SEMANTIC field as a comparator change.
+REPORTED_COMPARATOR_NAMES: Dict[str, str] = {
+    "IDPSemanticComparator": "SemanticComparator",
+}
+
+
+def reported_comparator_name(name: Optional[str]) -> Optional[str]:
+    """The comparator name to report for a schema's ``x-aws-stickler-comparator``."""
+    if not isinstance(name, str):
+        return name
+    return REPORTED_COMPARATOR_NAMES.get(name, name)
+
+
 def register_idp_comparators() -> None:
     """Idempotently register IDP's comparators with Stickler's global registry.
 
@@ -833,3 +1142,6 @@ def register_idp_comparators() -> None:
     if not _global_registry.is_registered("IDPLLMComparator"):
         register_comparator("IDPLLMComparator", LLMComparator)  # type: ignore[arg-type]
         logger.info("Registered IDPLLMComparator with Stickler via public API")
+    if not _global_registry.is_registered("IDPSemanticComparator"):
+        register_comparator("IDPSemanticComparator", IDPSemanticComparator)  # type: ignore[arg-type]
+        logger.info("Registered IDPSemanticComparator with Stickler via public API")

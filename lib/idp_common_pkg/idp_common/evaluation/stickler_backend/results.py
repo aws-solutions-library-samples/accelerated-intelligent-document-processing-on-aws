@@ -38,6 +38,9 @@ from idp_common.evaluation.models import (
     AttributeEvaluationResult,
     SectionEvaluationResult,
 )
+from idp_common.evaluation.stickler_backend.comparators import (
+    reported_comparator_name,
+)
 
 if TYPE_CHECKING:
     from stickler import StructuredModel
@@ -260,7 +263,9 @@ def annotate_nested_comparison_methods(
         leaf_schema = resolve_leaf_schema(field_schema, key)
 
         if isinstance(leaf_schema, dict):
-            comparator = leaf_schema.get("x-aws-stickler-comparator")
+            comparator = reported_comparator_name(
+                leaf_schema.get("x-aws-stickler-comparator")
+            )
             threshold = leaf_schema.get("x-aws-stickler-threshold")
             weight = leaf_schema.get("x-aws-stickler-weight")
             # For a top-level list row (leaf_schema IS the array) the
@@ -605,7 +610,9 @@ def transform_stickler_result(
             # Reading it off the array field directly would return None and
             # collapse the display + verdict to the document default.
             "match_threshold": _read_match_threshold(field_schema),
-            "comparator": field_schema.get("x-aws-stickler-comparator"),
+            "comparator": reported_comparator_name(
+                field_schema.get("x-aws-stickler-comparator")
+            ),
             "weight": field_schema.get("x-aws-stickler-weight"),
         }
 

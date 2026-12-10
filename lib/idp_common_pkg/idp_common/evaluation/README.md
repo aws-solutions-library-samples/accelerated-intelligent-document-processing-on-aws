@@ -495,8 +495,75 @@ A score that floating-point rounding leaves within 1e-10 below its threshold cou
   - `EXACT`: Default comparator for exact string matching (after normalization)
   - `FUZZY`: Fuzzy string matching with configurable threshold
   - `NUMERIC`: Numeric comparison after normalizing currency symbols and formats
-- `SEMANTIC`: Efficient semantic similarity comparison using Bedrock Titan embeddings (amazon.titan-embed-text-v1)
+- `SEMANTIC`: Semantic similarity comparison using Bedrock embeddings (Stickler's `SemanticComparator` default model, `amazon.titan-embed-text-v2:0`; set `model_id` in `x-aws-idp-evaluation-method-config` to change it). Each distinct value is embedded once per document — see below.
 - `LLM`: LLM-based evaluation using Bedrock models (Claude or Titan) for semantically comparable values with detailed explanations. **Not supported on fields inside a structured list — see below.**
+
+#### `SEMANTIC` embeds each distinct value once per document
+
+The mapper emits `IDPSemanticComparator` for `SEMANTIC`, registered by
+`register_idp_comparators()` from `stickler_backend/comparators.py`. It is Stickler's
+`SemanticComparator` — same similarity function, threshold handling and fallback to
+string equality when an embedding fails — with the embedding function replaced:
+
+- **Cached per document.** Stickler's comparator embeds both values on every
+  `compare` call and keeps nothing, and Hungarian list matching calls an item
+  field's comparator for every cell of the `N_gt × N_pred` matrix and again for the
+  matched pairs, so a `SEMANTIC` field inside a list made `2 × (N² + 2N)` embedding
+  calls. `EvaluationService.evaluate_document` opens `cache_evaluation_embeddings()`
+  for each document, inside which each distinct (model, whitespace-normalised)
+  value is embedded once. Sections run on a thread pool that shares the cache, and
+  two threads missing on the same value at the same moment may both ask, so the
+  bound is one call per distinct value plus at most one per concurrent miss.
+  Outside that scope the comparator embeds both values on every call, as
+  Stickler's does.
+- **Failures.** A deterministic failure (no access to the model, a validation
+  error, a vector that cannot be scored) is remembered for the document, and each
+  later comparison of that value raises a new `EmbeddingUnavailable` and falls back
+  to string equality. A transient failure is retried by the next comparison, but
+  once `EMBEDDING_TRANSIENT_FAILURES_PER_EVALUATION` (3) requests in one document
+  have failed after their retries, no further values are requested for that
+  document and they fall back to string equality. Under sustained throttling the
+  document therefore sleeps a bounded amount instead of running a retry ladder per
+  matrix cell.
+- **Its own Bedrock client.** Requests go through an `idp_common.bedrock`
+  `BedrockClient` built for this comparator with `EMBEDDING_MAX_RETRIES` (2)
+  retries and backoff capped at `EMBEDDING_MAX_BACKOFF_SECONDS` (4 s), rather than
+  the shared client's seven retries of 2–128 s, because the evaluation Lambda
+  publishes no deadline that would clamp those sleeps. Its Bedrock client comes
+  from `get_bedrock_session`, so `BEDROCK_ASSUME_ROLE_ARN` is honoured. It
+  publishes no CloudWatch metrics: the client's `BedrockThrottling` and
+  `BedrockServiceUnavailable` feed `BedrockServiceOutageAlarm`, the circuit
+  breaker that pauses document processing, and an embedding outage during
+  evaluation must not trip it (Stickler's own embedding calls never published
+  them). The document's metering, below, is recorded either way.
+- **Metered.** Each request is recorded in the document's metering as
+  `Evaluation/bedrock/<model>` with `requests`, `inputTokens` and `totalTokens`
+  (from Bedrock's input-token-count header). `config_library/pricing.yaml` has no
+  entry for the Titan embedding models, so these calls are counted but not priced.
+- **Never `nan`.** An empty, all-zero or non-finite vector, and a similarity that is
+  not a finite number, count as a failed embedding. Stickler's Hungarian matching
+  does not terminate on a `nan` cost.
+
+Which scores this changes depends on the embedding model:
+
+- **Titan text models** (Stickler's default, `amazon.titan-embed-text-v2:0`, is
+  one): the request body is the one Stickler sends, so scores are unchanged. The
+  unit tests compare full results against Stickler's own comparator.
+- **Cohere models** set through `model_id`: Stickler sent `{"text": ...}`, while
+  `idp_common.bedrock` builds Cohere's own request format. A Cohere Embed v4 field
+  can therefore now score by similarity where it previously fell back to string
+  equality; this follows from the request bodies and has not been measured against
+  Bedrock. For Cohere Embed v3, `BedrockClient.generate_embedding` returns no vector
+  (it reads `embedding`, and Cohere v3 answers `embeddings`), so such a field falls
+  back to string equality.
+
+The cost is linear rather than quadratic, not zero: a list of `N` rows still makes
+up to `2N` sequential embedding calls per `SEMANTIC` field. Unlike `LLM`, `SEMANTIC`
+is therefore not downgraded inside a list.
+
+Evaluation results report the comparator under Stickler's name:
+`comparator_type` reads `SemanticComparator` (`REPORTED_COMPARATOR_NAMES`), and the
+report's method column says `Semantic`.
 
 #### ⚠️ `LLM` is not usable inside a structured list
 
