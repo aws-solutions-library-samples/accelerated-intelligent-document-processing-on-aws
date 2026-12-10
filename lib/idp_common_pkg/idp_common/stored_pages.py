@@ -3,11 +3,14 @@
 
 """How a document's page list is stored on its tracking and run items (#2439).
 
-Reading a stored list needs only the standard library, so a Lambda whose tests
-replace ``idp_common`` with a stub can load this file by path, as they load
-``config_scope.py``, and the API dispatcher can import it without loading the
-document service. Shortening reasons, which only the writer does, imports
-``idp_common.models`` when it runs.
+This module imports nothing outside the standard library, so a Lambda whose
+tests replace ``idp_common`` with a stub can load this file by path, as they load
+``config_scope.py``, the API dispatcher can import it without loading the
+document service, and a resolver with no idp_common layer can ship a verbatim
+copy of it. Shortening reasons is the one step that needs the library's elision
+helpers, so the writer supplies it: ``pack_pages`` takes it as
+``shorten_reasons``, and the document service passes
+``idp_common.models.shorten_class_reasons``.
 """
 
 import base64
@@ -15,7 +18,7 @@ import gzip
 import json
 import logging
 from decimal import Decimal
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +51,8 @@ logger = logging.getLogger(__name__)
 #    still serialises the item instead of failing on a ``Binary`` value. Every
 #    reader in this repository expands it with ``expand_stored_pages``.
 # 3. Compressed, with each page's classification reason shortened from the
-#    middle (``_elide_middle``) to the largest of ``_CLASS_REASON_STORAGE_CAPS``
+#    middle (``shorten_class_reasons`` in ``idp_common.models``, which the writer
+#    passes to ``pack_pages``) to the largest of ``_CLASS_REASON_STORAGE_CAPS``
 #    that fits. Nothing else on a page is touched: its class, confidence,
 #    boundary and every location stay, so viewing, reprocessing and chat keep
 #    working. A shortened reason carries the elision marker (``… [N bytes
@@ -186,38 +190,10 @@ def decompress_pages(encoded: Any) -> List[Dict[str, Any]]:
     return pages
 
 
-def _with_reasons_capped(
-    pages_data: List[Dict[str, Any]], cap: int
-) -> List[Dict[str, Any]]:
-    # Imported here so that reading a stored list needs nothing outside the
-    # standard library (see the module docstring); only the writer shortens.
-    from idp_common.models import (
-        _ELISION_MARKER_PREFIX,
-        _ELISION_MARKER_SUFFIX,
-        _elide_middle,
-    )
-
-    capped = []
-    for page in pages_data:
-        reason = page.get("ClassReason")
-        if not reason:
-            capped.append(page)
-            continue
-        page = dict(page)
-        if cap <= 0:
-            page["ClassReason"] = (
-                f"{_ELISION_MARKER_PREFIX}{len(reason.encode('utf-8'))} bytes"
-                f"{_ELISION_MARKER_SUFFIX}"
-            )
-        else:
-            page["ClassReason"] = _elide_middle(reason, cap, cap // 4)
-        capped.append(page)
-    return capped
-
-
 def pack_pages(
     pages_data: List[Dict[str, Any]],
     *,
+    shorten_reasons: Callable[[List[Dict[str, Any]], int], List[Dict[str, Any]]],
     budget: int = _MAX_STORED_PAGES_BYTES,
     document_key: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -227,6 +203,12 @@ def pack_pages(
     otherwise ``{"PagesCompressed": "..."}``, with the reasons shortened when the
     compressed list does not fit either. See the block comment above for the
     three forms.
+
+    ``shorten_reasons(pages_data, cap)`` returns a copy of the list with each
+    page's ``ClassReason`` bounded to ``cap`` bytes. It is a parameter rather
+    than an import so that this module needs nothing outside the standard
+    library (see the module docstring); the document service passes
+    ``idp_common.models.shorten_class_reasons``.
     """
     if dynamodb_attribute_size(pages_data) <= budget:
         return {PAGES_ATTRIBUTE: pages_data}
@@ -241,7 +223,7 @@ def pack_pages(
         return {PAGES_COMPRESSED_ATTRIBUTE: encoded}
     cap = 0
     for cap in _CLASS_REASON_STORAGE_CAPS:
-        encoded = compress_pages(_with_reasons_capped(pages_data, cap))
+        encoded = compress_pages(shorten_reasons(pages_data, cap))
         if len(encoded) <= budget:
             break
     else:
