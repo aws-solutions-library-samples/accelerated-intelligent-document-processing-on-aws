@@ -3043,3 +3043,58 @@ class TestAWholeNumberNarrowsToItsWord:
     )
     def test_whole_number_starts(self, variant, text, value, expected):
         assert list(g._whole_number_starts(variant, text, value)) == expected
+
+
+class TestAValueSpelledWithPunctuationIsOneToken:
+    """A value printed with internal punctuation (``"P.A."``, ``"A-1"``) is a
+    token whose parts that mark joins, so the same mark followed by a letter or
+    digit continues it: ``"P.A."`` is a prefix of ``"P.A.C.E."``, not a word in
+    it. A mark the value does not contain is still a boundary."""
+
+    @pytest.mark.parametrize(
+        "value, inside, whole",
+        [
+            ("P.A.", "P.A.C.E. program", "Smith P.A."),
+            ("U.S.", "18 U.S.C. 1544", "U.S. law"),
+            ("S.A.", "Made in U.S.A.", "Acme S.A."),  # the left edge
+            ("A-1", "Form A-1-B", "Grade A-1"),
+            ("A-1", "Form B-A-1", "Grade A-1"),
+            ("a.b.c", "a.b.c.d schema", "use a.b.c here"),  # longer than short
+        ],
+    )
+    def test_the_whole_token_wins_although_it_comes_second(self, value, inside, whole):
+        pd = {1: _page([_line(inside, 0.1, 0.1), _line(whole, 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert source == "ocr"
+
+    @pytest.mark.parametrize(
+        "value, inside", [("P.A.", "P.A.C.E. program"), ("U.S.", "U.S.C. 1621")]
+    )
+    def test_a_short_value_only_inside_a_longer_token_gets_no_box(self, value, inside):
+        pd = {1: _page([_line(inside, 0.1, 0.1)])}
+        assert g.match_value_to_geometry(value, pd) is None
+
+    @pytest.mark.parametrize(
+        "printed", ["Smith, P.A., Esq.", "(P.A.)", "P.A.", "P.A. 2024"]
+    )
+    def test_the_mark_before_a_space_or_the_end_is_a_boundary(self, printed):
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line(printed, 0.1, 0.5)])}
+        geom, _, _ = g.match_value_to_geometry("P.A.", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+
+    @pytest.mark.parametrize(
+        "needle, hay, expected",
+        [
+            ("p.a", "p.a.c.e", []),
+            ("p.a", "smith p.a.", [6]),
+            ("s.a", "u.s.a", []),
+            ("a-1", "a-1-b", []),
+            ("a-1", "a-1.b", [0]),  # "." is not a mark of "a-1"
+            ("co", "co-op", [0]),  # no mark inside "co": "-" stays a boundary
+            ("neil", "o'neil", [2]),
+            ("st. louis", "st. louis.mo", []),
+        ],
+    )
+    def test_word_starts(self, needle, hay, expected):
+        assert g._word_starts(needle, hay) == expected

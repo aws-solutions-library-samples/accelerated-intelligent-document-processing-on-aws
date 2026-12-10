@@ -613,26 +613,63 @@ def _edge_kind(edge: str, neighbour: str) -> str:
     return "cut" if cls == other else "glued"
 
 
+def _internal_marks(needle: str) -> frozenset:
+    """Punctuation printed inside ``needle``, between its first and last character.
+
+    Spaces are not marks: they separate words of a phrase rather than joining the
+    parts of one token.
+    """
+    return frozenset(
+        ch for ch in needle[1:-1] if not ch.isspace() and _word_class(ch) is None
+    )
+
+
+def _edge_kind_at(edge: str, hay: str, i: int, step: int, marks: frozenset) -> str:
+    """:func:`_edge_kind` of an occurrence edge against ``hay[i]``, reading by ``step``.
+
+    A value spelled with internal punctuation is a token made of parts joined by
+    that mark: ``"p.a"`` (``"P.A."``), ``"a-1"``, ``"12/05"``. The same mark
+    followed by a letter or digit therefore continues the token rather than ending
+    it, so ``"p.a"`` is cut, not whole, in ``"p.a.c.e"`` — it is a prefix of a
+    longer abbreviation exactly as ``"pa"`` is a prefix of ``"patient"``. The
+    character after the mark decides the kind, as a direct neighbour would.
+
+    Only a mark the value itself contains is read this way. For a value without it
+    the mark is a boundary as before: ``"co"`` is whole in ``"co-op"``, ``"smith"``
+    in ``"smith-jones"`` and ``"neil"`` in ``"o'neil"``, where the punctuation
+    joins two words rather than continuing one.
+    """
+    if not 0 <= i < len(hay):
+        return "clear"
+    ch = hay[i]
+    if ch in marks:
+        j = i + step
+        if 0 <= j < len(hay) and _word_class(hay[j]) is not None:
+            return _edge_kind(edge, hay[j])
+    return _edge_kind(edge, ch)
+
+
 def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
     """Start of every occurrence of ``needle`` in ``hay`` that is a whole word.
 
     An occurrence is whole when neither edge is ``"cut"`` nor, unless
-    ``allow_glued``, ``"glued"`` (see :func:`_edge_kind`). So ``"pa"`` is whole
+    ``allow_glued``, ``"glued"`` (see :func:`_edge_kind_at`). So ``"pa"`` is whole
     in ``"philadelphia pa 19104"`` and ``"pa."``, whole only with ``allow_glued``
     in ``"pa19104"``, and never in ``"patient"`` or ``"spa"``; ``"suite 75"`` is
-    never whole in ``"suite 750"``. An edge that is itself punctuation (``"a+"``)
-    is always clear.
+    never whole in ``"suite 750"``, nor ``"p.a"`` in ``"p.a.c.e"``. An edge that
+    is itself punctuation (``"a+"``) is always clear.
     """
     starts: List[int] = []
     if not needle:
         return starts
     blocked = ("cut",) if allow_glued else ("cut", "glued")
     first, last = needle[0], needle[-1]
+    marks = _internal_marks(needle)
     start = hay.find(needle)
     while start != -1:
         end = start + len(needle)
-        left = start > 0 and _edge_kind(first, hay[start - 1]) in blocked
-        right = end < len(hay) and _edge_kind(last, hay[end]) in blocked
+        left = _edge_kind_at(first, hay, start - 1, -1, marks) in blocked
+        right = _edge_kind_at(last, hay, end, 1, marks) in blocked
         if not left and not right:
             starts.append(start)
         start = hay.find(needle, start + 1)
