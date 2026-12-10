@@ -701,7 +701,7 @@ def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
 
 
 def _best_occurrence(needle: str, hay: str) -> Optional[str]:
-    """The best occurrence of ``needle`` in ``hay``: ``"clear"``, ``"glued"`` or ``"cut"``.
+    """The best occurrence of ``needle`` in ``hay``: ``"clear"``, ``"glued"``, ``"cut"``.
 
     ``"clear"`` when some occurrence is a whole word (``_word_starts(needle, hay)``
     is non-empty), else ``"glued"`` when some occurrence is whole allowing glue
@@ -1064,13 +1064,14 @@ _TIER_SUBSTRING = 2
 #: its own outranks it.
 _TIER_SUBSTRING_EMBEDDED = 3
 #: A non-numeric value found in a line only inside a longer word: ``"Suite 75"``
-#: in ``"Suite 750"``, ``"Smith"`` in ``"Smithson"`` (#2456). Only a value longer than :data:`_SHORT_VALUE_MAX_LEN`
-#: reaches it; a shorter one found only inside a word is not a candidate at all.
+#: in ``"Suite 750"``, ``"Smith"`` in ``"Smithson"`` (#2456). Only a value longer
+#: than :data:`_SHORT_VALUE_MAX_LEN` reaches it; a shorter one found only inside a
+#: word is not a candidate at all.
 #:
 #: It ranks one place below ``_TIER_SUBSTRING_EMBEDDED``, as the short-value rule
 #: orders the same two shapes: a value written against a number is usually the
-#: word, a value inside a longer word usually a coincidence. Ranked equal, they tied
-#: and reading order decided between ``"Ref 2Smith"`` and ``"Smithson"``. The reason
+#: word, a value inside a longer word usually a coincidence. At one tier, reading
+#: order would decide between ``"Ref 2Smith"`` and ``"Smithson"``. The reason
 #: for demoting rather than rejecting is the number rule's: the line may still be
 #: the right one (OCR that ran two words together, a model that dropped a suffix),
 #: and with nothing better it keeps the box it had. It sits above SPAN, as the
@@ -1728,7 +1729,7 @@ _VERTICAL_INDEX_CACHE_KEY = "__vertical_index_cache__"
 def _vertical_index(
     page_data: Dict[str, Any],
 ) -> Tuple[List[float], List[Tuple[float, float, str]], float]:
-    """Lines of a page sorted by top: ``(tops, [(top, bottom, norm_text)], max height)``.
+    """A page's lines sorted by top: ``(tops, [(top, bottom, text)], max height)``.
 
     Built once per page, for finding the lines that share a visual row with a
     box in O(log n) rather than O(lines) per candidate.
@@ -1813,6 +1814,7 @@ def _row_evidence(
 
 def _prefer_row_evidence(
     pick: _Candidate,
+    pick_score: int,
     candidates: List[_Candidate],
     page_data_by_page: Dict[int, Dict[str, Any]],
     needles: List[_RowNeedle],
@@ -1822,9 +1824,13 @@ def _prefer_row_evidence(
 ) -> _Candidate:
     """``pick``, or the candidate whose visual row carries this row's values.
 
-    Consulted only when ``pick``'s own row carries none of them, which is the
-    column-header shape :func:`_row_needles` describes; a pick with any evidence is
-    kept. Eligible are the candidates holding the value on one line as a whole
+    Consulted when ``pick``'s visual row lacks some of the row's values
+    (``pick_score`` is how many it carries). The column-header shape
+    :func:`_row_needles` describes is the case with none; a header printed at the
+    rows' own tier shifts row order by one instead, so the pick is the previous
+    row's line and carries only the values the two rows share (the same quantity,
+    the same currency). A pick is replaced only by a line carrying more of the row's
+    values than it does. Eligible are the candidates holding the value on one line as a whole
     word or number, or written against a number (``_TIER_SUBSTRING_EMBEDDED`` or
     better), because the header usually wins on tier: it prints ``"kg"`` alone,
     the rows ``"10kg"``. A line holding the value only inside a longer word is not
@@ -1840,8 +1846,11 @@ def _prefer_row_evidence(
       model's box than ``pick``; the model's box is this mode's own evidence of
       which row it meant.
     - Several equal winners (identical rows) are told apart by row order, counted
-      over the eligible candidates other than ``pick``: the winner nearest that
-      position, the earlier one on a tie.
+      over the eligible candidates that can be rows (not ``pick``, nor another
+      line with no evidence at a better tier than the winners, such as a header
+      reprinted on a later page): the winner nearest that position, the later
+      one on a tie, since a line counted that is not a row sits above the rows
+      more often than below them.
     """
     scored = [
         (_row_evidence(c, page_data_by_page, needles), c)
@@ -1849,7 +1858,7 @@ def _prefer_row_evidence(
         if c[0] <= _TIER_SUBSTRING_EMBEDDED
     ]
     most = max((score for score, _c in scored), default=0)
-    if most < min(2, len(needles)):
+    if most < min(2, len(needles)) or most <= pick_score:
         return pick
     pool = [c for score, c in scored if score == most]
     top = min(c[0] for c in pool)
@@ -1862,11 +1871,17 @@ def _prefer_row_evidence(
     if occurrence_index is None or len(pool) == 1:
         chosen = _choose_candidate(pool, occurrence_index, None, norm_value)
         return chosen if chosen is not None else pick
-    # Row order over the eligible candidates other than the pick, which has no
-    # evidence for this row and is typically the header row order counted as one.
+    # Row order over the eligible candidates that can be rows: not the pick, which
+    # has no evidence for this row and is typically a header row order counted as
+    # one, and not any other evidence-less line at a better tier than the winners
+    # (a header reprinted on a later page). Rows of one column sit at one tier.
     pick_key = _reading_order_key(pick)
     ordered = sorted(
-        (c for _score, c in scored if _reading_order_key(c) != pick_key),
+        (
+            c
+            for score, c in scored
+            if _reading_order_key(c) != pick_key and (score or c[0] >= top)
+        ),
         key=_reading_order_key,
     )
     target = min(max(occurrence_index, 0), len(ordered) - 1)
@@ -1875,7 +1890,7 @@ def _prefer_row_evidence(
         pool,
         key=lambda c: (
             abs(position.get(id(c), target) - target),
-            _reading_order_key(c),
+            -position.get(id(c), target),
         ),
     )
 
@@ -2001,13 +2016,14 @@ def match_value_to_geometry(
     pick = _choose_candidate(best, occurrence_index, ref, norm_value)
 
     # A row's own values decide between the lines holding a repeated value; see
-    # _row_needles. Only consulted when the pick has no such evidence.
+    # _row_needles. Only consulted when the pick's row lacks some of them.
     needles = _row_needles(row_values, norm_value)
-    if (
-        needles
-        and pick is not None
-        and not _row_evidence(pick, page_data_by_page, needles)
-    ):
+    pick_score = (
+        _row_evidence(pick, page_data_by_page, needles)
+        if needles and pick is not None
+        else 0
+    )
+    if needles and pick is not None and pick_score < len(needles):
         if best_tier == _TIER_EXACT:
             # The fast path stopped at EXACT; a row's line may hold the value as a
             # substring ("10kg" under a "(kg)" header), so collect those too.
@@ -2026,6 +2042,7 @@ def match_value_to_geometry(
                 )
         pick = _prefer_row_evidence(
             pick,
+            pick_score,
             candidates,
             page_data_by_page,
             needles,

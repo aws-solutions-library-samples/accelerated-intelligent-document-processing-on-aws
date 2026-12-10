@@ -3106,6 +3106,9 @@ class TestAValueSpelledWithPunctuationIsOneToken:
             ("o'neil", "o'neil's", [0]),  # a possessive ends the name
             ("d'or", "d'or’s", [0]),
             ("o'neil", "o'neill", []),
+            ("o'neil", "o'neil'd", []),  # only "'s" is a possessive
+            ("o’neil", "o’neil’s", [0]),  # the curly apostrophe too
+            ("s'a", "x's'a", []),  # the left edge is not a possessive
         ],
     )
     def test_word_starts(self, needle, hay, expected):
@@ -3380,6 +3383,89 @@ class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
             for i, (n, _t) in enumerate(rows)
         ]
         assert tops == [pytest.approx(t) for _n, t in rows]
+
+    def test_identical_rows_on_a_page_after_a_reprinted_header(self):
+        names = ["A", "B", "C", "D", "E", "F", "G", "H", "G", "J"]
+        lines = {
+            1: [_line("Weight (kg)", 0.1, 0.05)],
+            2: [_line("Weight (kg)", 0.1, 0.05)],
+        }
+        rows = []
+        for i, n in enumerate(names):
+            page, top = (1, 0.1 + i * 0.05) if i < 5 else (2, 0.1 + (i - 5) * 0.05)
+            lines[page].append(_line(f"{n}x 10kg", 0.1, top))
+            rows.append((n, page, top))
+        pd = {p: _page(ls) for p, ls in lines.items()}
+        got = [
+            (geom["page"], geom["boundingBox"]["top"])
+            for geom, _s, _c in (
+                g.match_value_to_geometry(
+                    "kg", pd, occurrence_index=i, row_values=[f"{n}x", "10"]
+                )
+                for i, (n, _p, _t) in enumerate(rows)
+            )
+        ]
+        assert got == [(p, pytest.approx(t)) for _n, p, t in rows]
+
+    @staticmethod
+    def _column(header, names, pages, unit):
+        """Rows ``"<name>x 10<unit>"`` split over ``pages``, each under ``header``."""
+        per = -(-len(names) // pages)
+        lines, rows = {}, []
+        for i, n in enumerate(names):
+            page, top = i // per + 1, 0.1 + (i % per) * 0.05
+            lines.setdefault(page, [_line(header, 0.1, 0.05)]).append(
+                _line(f"{n}x 10{unit}", 0.1, top)
+            )
+            rows.append((page, pytest.approx(top)))
+        pd = {p: _page(ls) for p, ls in lines.items()}
+        got = []
+        for i, n in enumerate(names):
+            geom, _s, _c = g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=[f"{n}x", "10"]
+            )
+            got.append((geom["page"], geom["boundingBox"]["top"]))
+        return got, rows
+
+    def test_a_header_at_the_rows_tier_does_not_shift_rows_sharing_a_value(self):
+        # "Unit: kg" prints "kg" whole, as every "Ax 10 kg" row does, so row order
+        # counts the header as row 0 and each pick is the previous row's line,
+        # which shares the quantity "10" but not the name.
+        got, rows = self._column("Unit: kg", ["A", "B", "C", "D"], 1, " kg")
+        assert got == rows
+
+    def test_identical_rows_over_pages_with_a_header_at_the_rows_tier(self):
+        got, rows = self._column("Unit: kg", ["B", "C", "A", "C"], 3, " kg")
+        assert got == rows
+
+    def test_identical_rows_over_pages_each_under_a_header_on_its_own_line(self):
+        # The headers rank above the "10kg" rows and carry no row value, so none
+        # of them is counted as a row when telling identical rows apart.
+        names = ["C", "F", "C", "G", "F", "G", "F"]
+        got, rows = self._column("(kg)", names, 3, "kg")
+        assert got == rows
+
+    def test_a_pick_is_moved_only_onto_a_line_carrying_more_of_the_row(self):
+        # The pick carries two of three values (the third is printed nowhere);
+        # its identical twin carries the same two, so the pick stays.
+        lines = [_line("A 10 kg", 0.1, 0.2), _line("A 10 kg", 0.1, 0.3)]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["A", "10", "Zq"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.2)
+
+    def test_the_distance_to_a_model_box_on_another_page_is_infinite(self):
+        candidate = (
+            2,
+            {
+                "page": 2,
+                "boundingBox": {"left": 0.1, "top": 0.1, "width": 0.1, "height": 0.02},
+            },
+            "ocr",
+            None,
+        )
+        assert g._ref_distance(candidate, (1, 0.15, 0.11)) == float("inf")
+        assert g._ref_distance(candidate, (2, 0.15, 0.11)) == pytest.approx(0.0)
 
     def test_one_shared_value_does_not_move_a_pick_whose_row_shows_none(self):
         # Row 0's cell wrapped onto a second visual line: its "kg" line carries

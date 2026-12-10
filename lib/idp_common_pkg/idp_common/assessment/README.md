@@ -1525,13 +1525,17 @@ Key behaviors:
   `_ground_node` passes each list item's scalar values down as `row_values`. When
   the pick's **visual row** (the lines on its page whose vertical centre falls in
   its line, or which hold its centre, found through a per-page index sorted by top,
-  `_vertical_index`) carries none of them, every candidate holding the value on a
+  `_vertical_index`) lacks some of them, every candidate holding the value on a
   single line as a whole word or number, or written against a number
   (`_TIER_SUBSTRING_EMBEDDED` or better; substring tiers are collected even when the
   exact-index fast path matched), is scored by how many of the row's values its
-  visual row carries, whole by `_substring_tier`'s rule. A pick that has evidence is
-  never moved, and the evidence is bounded so that it moves a pick only when it
-  identifies a row:
+  visual row carries, whole by `_substring_tier`'s rule. The pick is replaced only by
+  a line carrying more of the row's values than it does. That covers two header
+  shapes: one printing the unit alone carries none of the row's values, and one
+  holding it as the rows do (`Unit: kg` above `Flour 10 kg`, the same tier) makes
+  row order count the header as a row, so each pick is the previous row's line and
+  carries only the values the two rows share. The evidence is further bounded so
+  that it moves a pick only when it identifies a row:
 
   - The winner must carry at least two of the row's values, or all of them when the
     row has one. One shared value is not enough because it is usually on other rows
@@ -1544,26 +1548,36 @@ Key behaviors:
   - Under `llm_grounded` the winner must also be nearer the model's box than the
     pick: the box is that mode's own evidence of which row was meant.
   - Equal winners (identical rows) are told apart by row order counted over the
-    eligible candidates other than the pick, which is typically the header, and the
-    winner nearest that position is taken.
+    eligible candidates that can be rows: not the pick, and not a line with no
+    evidence at a better tier than the winners, such as a header reprinted on a
+    later page. The winner nearest that position is taken, the later one on a tie,
+    because a line counted that is not a row sits above the rows more often than
+    below them.
 
   ⚠️ Two residuals. When none of the row's values is printed as extracted (a
   reformatted date, a normalized name), nothing on the page tells the header from
-  the rows and the header still wins. And a row whose own visual row shows none of
-  its values is moved when another line carries two of them, so a correct pick can
-  still go to a row sharing two values with it.
+  the rows and the header still wins. And a correct pick whose visual row shows fewer
+  of its values than another row's (a wrapped cell, a misread value) is moved to
+  that row when it carries two of them, or the only one in a one-value row, so
+  identical rows can take each other's boxes; a pick shifted onto an identical twin
+  carries all the row's values and is kept.
 
   Measured on the same corpus, in a mode that grounds each word of a 2–10-word line
   as a table cell (occurrence index = rank of its line among lines printing it
   whole, the line's other words as `row_values`): against the code before these
-  follow-ups, 219 of 7,872 boxes moved onto the cell's own line, 4 onto a whole
-  occurrence from an embedded one, 6 between two other lines holding the word, and
-  none onto a weaker occurrence. That mode cannot exercise the residuals, because a
-  cell's row values come from its own line by construction; they are pinned by
-  tests. On a 300-row, four-column synthetic table, grounding took 1.03 s before and
-  1.13 s after with the rows on one line and no header, and 1.03 s and 1.45 s with a
-  `(kg)` header, where the second figure includes the work that now gives each row
-  its own box.
+  follow-ups, 223 of 7,872 boxes moved onto the cell's own line, 6 onto a whole
+  occurrence from an embedded one, 25 between two other lines holding the word
+  (mostly identical form labels such as `Date of Birth (mm/dd/yyyy)`, and
+  neighbouring cells of one visual row), and none onto a weaker occurrence. That
+  mode cannot exercise the residuals, because a cell's row values come from its own
+  line by construction; they are pinned by tests. Over 1,500 random synthetic unit
+  columns (three header shapes or none, one to three pages, glued or spaced units,
+  rows drawn with repeats), every row under a header was wrong before and 6,333 of
+  6,686 are right after; the 353 still wrong are identical rows under a header at
+  the rows' tier, and no row that was right became wrong. On a 300-row, four-column
+  synthetic table, grounding took 1.02 s before and 1.26 s after with the rows on
+  one line and no header, and 1.01 s and 1.62 s with a `(kg)` header, where the
+  second figure includes the work that now gives each row its own box.
 - **Word-span narrowing** of a value found inside a longer line (the value-in-line
   tiers, `_TIER_SUBSTRING`, `_TIER_SUBSTRING_EMBEDDED` and
   `_TIER_SUBSTRING_INSIDE_WORD`): `_word_span_box` joins the

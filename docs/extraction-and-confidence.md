@@ -1938,18 +1938,22 @@ repeated down a column, such as a unit, is often printed once more on its own in
 the column header (`Weight (kg)` above `Flour 10kg`, `Sugar 5kg`). The header is
 then the only line printing the value as a whole word, and every row's field used
 to be grounded on it. Grounding now also reads the row's other extracted values:
-when the line it would choose carries none of them on its visual row, and another
-line holding the value as a word, or written against a number, carries at least
-two of them (or the only one, for a row with one other value), that line is used
-instead. A row whose cells OCR splits into separate lines is read as one visual
+when another line holding the value as a word, or written against a number,
+carries more of them on its visual row than the line it would choose, and carries
+at least two (or the only one, for a row with one other value), that line is used
+instead. That covers both header shapes: a header that prints the unit on its own
+and carries none of the row's values, and a header that holds the unit as the rows
+do (`Unit: kg` above `Flour 10 kg`), which shifts every row onto the previous
+row's line, a line sharing only some of its values. A row whose cells OCR splits into separate lines is read as one visual
 row. In `llm_grounded` the other line must also be nearer the model's box than
 the line it replaces. Two limits follow from those bounds. When the row's other
 values are not printed on the page as extracted (for example a date the model
 reformatted), grounding cannot tell the header from the rows and keeps its
-previous choice. And a row whose own line shows none of its other values (a cell
-wrapped onto a second line, a value OCR misread) is moved only when another line
-carries two of them, so a row that shares two values with another row can still
-be given that row's box.
+previous choice. And a row whose own line shows fewer of its other values than
+another row's line (a cell wrapped onto a second line, a value OCR misread) is
+given that row's box when that line carries at least two of them, or the only one
+for a row with one other value; identical rows can still be given each other's
+boxes in that case.
 
 **A value inside a longer line is boxed to its own words.** When the value is
 only part of an OCR line — a date after its label (`Issue Date 14.05.2024`), a
@@ -2087,7 +2091,7 @@ For each assessed leaf field, the service:
 2. Matches the value against the page's OCR `lines[]`, in precision order: **exact** line → **value contained in a line** as a whole word or number → **a number contained only inside a longer number, or a value written against a number** → **a value of five characters or more contained only inside a longer word** → **multi-line span** (boxes unioned) → **fragment covering at least half the value** → **token-overlap fuzzy** (Jaccard ≥ 0.6) → **character similarity** (≥ 0.8) → **fragment covering less than half the value** (last).
 3. When the value is contained in a longer line, narrows that candidate's box to the words that spell it (the backend's word boxes, from Textract or BDA OCR; the line box otherwise). This happens while the candidates are collected, so the next step compares the narrowed boxes.
 4. **Disambiguates repeated values spatially** (for `llm_grounded`): all candidates are collected and the one whose box center is nearest the LLM-estimated box is chosen. Without a usable LLM reference box, an ambiguous match keeps the LLM box rather than risk attaching the wrong row's geometry. In `ocr_only`, repeated values in a list are disambiguated by row order instead.
-5. **Prefers a list item's own row** (both modes): when the chosen line's visual row carries none of the item's other values, and another line holding the value carries at least two of them, that line is chosen instead, so a column header does not take every row's box (see above).
+5. **Prefers a list item's own row** (both modes): when another line holding the value carries more of the item's other values on its visual row than the chosen line does, and at least two of them (or the only one, for an item with one other value), that line is chosen instead, so a column header does not take every row's box (see above).
 6. On a confident match, **replaces** the field's `geometry` with the real OCR box and adds provenance keys.
 
 **Output additions** on grounded fields:
