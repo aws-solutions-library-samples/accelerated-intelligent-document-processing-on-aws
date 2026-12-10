@@ -970,9 +970,10 @@ def _word_span_box(
 #   SUBSTRING - value contained in a single line (whole value covered)
 #   SUBSTRING_EMBEDDED - a NUMBER contained in a single line only inside a longer
 #               digit run ("75" in "08337510"); any other value written against
-#               a number ("kg" in "10kg"), or longer than _SHORT_VALUE_MAX_LEN
-#               and only inside a longer word; see
-#               _TIER_SUBSTRING_EMBEDDED
+#               a number ("kg" in "10kg"); see _TIER_SUBSTRING_EMBEDDED
+#   SUBSTRING_INSIDE_WORD - a non-numeric value longer than _SHORT_VALUE_MAX_LEN
+#               contained in a single line only inside a longer word
+#               ("Smith" in "Smithson"); see _TIER_SUBSTRING_INSIDE_WORD
 #   SPAN      - value reconstructed by joining consecutive lines (whole value covered)
 #   PARTIAL   - a single line is a fragment of the value (partial coverage)
 #   FUZZY     - token-overlap only
@@ -1000,34 +1001,42 @@ _TIER_SUBSTRING = 2
 #: sweeps are skipped as for a substring hit, and an embedded hit still supplies
 #: the box wherever it did when nothing better exists.
 #:
-#: Any other value (string, date, phone) takes the same tier when a line holds
-#: it only inside a longer word — ``"Main"`` in ``"Maintenance"``,
-#: ``"Suite 75"`` in ``"Suite 750"`` — where a word boundary is read by
-#: :func:`_word_starts` rather than by the digit-run rule (#2456). That applies
-#: above :data:`_SHORT_VALUE_MAX_LEN`; a shorter value found only inside a word
-#: is not a candidate at all. A value written against a number (``"kg"`` in
-#: ``"10kg"``, ``"M"`` in ``"M1"``) takes this tier at any length: it is usually
-#: the word, so it keeps a box, and sometimes a letter of a code, so a line
-#: printing the value on its own outranks it. The reason
-#: for demoting rather than rejecting the longer ones is the number rule's: the
-#: line may still be the right one (OCR that ran two words together, a model
-#: that dropped a suffix), and with nothing better it keeps the box it had.
+#: Any other value (string, date, phone) takes this tier when it is written
+#: against a number (``"kg"`` in ``"10kg"``, ``"M"`` in ``"M1"``), with a word
+#: boundary read by :func:`_word_starts` rather than by the digit-run rule
+#: (#2456). It does so at any length: such a value is usually the word, so it
+#: keeps a box, and sometimes a letter of a code, so a line printing the value on
+#: its own outranks it.
 _TIER_SUBSTRING_EMBEDDED = 3
-_TIER_SPAN = 4
+#: A non-numeric value found in a line only inside a longer word: ``"Main"`` in
+#: ``"Maintenance"``, ``"Suite 75"`` in ``"Suite 750"``, ``"Smith"`` in
+#: ``"Smithson"`` (#2456). Only a value longer than :data:`_SHORT_VALUE_MAX_LEN`
+#: reaches it; a shorter one found only inside a word is not a candidate at all.
+#:
+#: It ranks one place below ``_TIER_SUBSTRING_EMBEDDED``, as the short-value rule
+#: orders the same two shapes: a value written against a number is usually the
+#: word, a value inside a longer word usually a coincidence. Ranked equal, they tied
+#: and reading order decided between ``"Ref 2Smith"`` and ``"Smithson"``. The reason
+#: for demoting rather than rejecting is the number rule's: the line may still be
+#: the right one (OCR that ran two words together, a model that dropped a suffix),
+#: and with nothing better it keeps the box it had. It sits above SPAN, as the
+#: embedded tier does, so the same sweeps are skipped as before.
+_TIER_SUBSTRING_INSIDE_WORD = 4
+_TIER_SPAN = 5
 # Type-aware equality (date/number/phone parse to the same value) — high
 # precision (both sides must parse), ranks just below direct text coverage and
 # above partial/token/char fuzzy. This is what bridges format reformatting
 # (e.g. 2022-04-04 == 04/04/2022) that text similarity cannot.
-_TIER_TYPED = 5
-_TIER_PARTIAL = 6
-_TIER_FUZZY = 7
+_TIER_TYPED = 6
+_TIER_PARTIAL = 7
+_TIER_FUZZY = 8
 # Character-level Levenshtein near-miss (OCR noise) — last resort.
-_TIER_LEVENSHTEIN = 8
+_TIER_LEVENSHTEIN = 9
 # A substring match covering less than _PARTIAL_MIN_COVERAGE of the value — a
 # FRAGMENT. Ranked last, BELOW the whole-string fuzzy tiers, because a line
 # accounting for a tenth of a value is weaker evidence of where that value sits
 # than a line resembling the whole of it (#1519).
-_TIER_WEAK_PARTIAL = 9
+_TIER_WEAK_PARTIAL = 10
 
 #: Coverage below which a substring match is demoted to ``_TIER_WEAK_PARTIAL``
 #: rather than ranked as a real ``_TIER_PARTIAL`` hit (#1519).
@@ -1162,10 +1171,11 @@ def _collect_candidates_in_page(
          below (#1519). Read that constant before changing either. A NUMBER found
          only inside a longer digit run is ``_TIER_SUBSTRING_EMBEDDED``, one place
          below a substring hit on a whole numeric token (#1565). Any other value
-         written against a number, or found only inside a longer word, takes the
-         same tier, except that a value no longer than ``_SHORT_VALUE_MAX_LEN``
-         inside a longer word is no candidate at all; for such a short
-         value a line that is a piece of it cut mid-word is not one either (#2456).
+         written against a number takes the same tier; one found only inside a
+         longer word takes ``_TIER_SUBSTRING_INSIDE_WORD``, one place lower, or is
+         no candidate at all when it is no longer than ``_SHORT_VALUE_MAX_LEN``.
+         For such a short value a line that is a piece of it cut mid-word is not
+         a candidate either (#2456).
       2. SPAN — value text reconstructed across consecutive lines.
       3. TYPED — date/number/phone parse to the SAME logical value (``hint``); the
          robust bridge for reformatting that text similarity misses. Tagged
@@ -1227,9 +1237,9 @@ def _collect_candidates_in_page(
                     # value ("pa" in "patient") (#2456).
                     continue
                 else:
-                    # A longer value inside a longer word: one place below a
-                    # whole-word line, as an embedded number is.
-                    tier = _TIER_SUBSTRING_EMBEDDED
+                    # A longer value inside a longer word: below a whole-word
+                    # line and below one written against a number (#2456).
+                    tier = _TIER_SUBSTRING_INSIDE_WORD
             elif norm_text in nv:
                 # The same boundary rule from the other side: a line that is a
                 # piece of a short value cut mid-word (the line "a" for "pa") is
@@ -1263,7 +1273,12 @@ def _collect_candidates_in_page(
             # whole line (see _word_span_box).
             narrow_to = (
                 best_nv
-                if best_tier in (_TIER_SUBSTRING, _TIER_SUBSTRING_EMBEDDED)
+                if best_tier
+                in (
+                    _TIER_SUBSTRING,
+                    _TIER_SUBSTRING_EMBEDDED,
+                    _TIER_SUBSTRING_INSIDE_WORD,
+                )
                 else None
             )
             match = _build_match(
@@ -1293,12 +1308,14 @@ def _collect_candidates_in_page(
     # Tier-aware early-out. The caller keeps only the MOST PRECISE tier that
     # matched, so a pass that can only produce a WORSE tier than what we already
     # have is pure waste. Tiers: EXACT=1 < SUBSTRING=2 < SUBSTRING_EMBEDDED=3 <
-    # SPAN=4 < TYPED=5 < PARTIAL=6 < FUZZY=7 < LEVENSHTEIN=8 < WEAK_PARTIAL=9.
-    #   • SPAN (4): skip only if we already have EXACT/SUBSTRING/SUBSTRING_EMBEDDED
+    # SUBSTRING_INSIDE_WORD=4 < SPAN=5 < TYPED=6 < PARTIAL=7 < FUZZY=8 <
+    # LEVENSHTEIN=9 < WEAK_PARTIAL=10.
+    #   • SPAN (5): skip only if we already have EXACT/SUBSTRING/SUBSTRING_EMBEDDED/
+    #     SUBSTRING_INSIDE_WORD
     #     (≤ SPAN). A mere PARTIAL/TYPED/WEAK_PARTIAL (>SPAN) must NOT skip it — a
     #     multi-line span can still win.
-    #   • FUZZY/LEVENSHTEIN (7/8): skip whenever a candidate BETTER THAN FUZZY
-    #     exists — those they can never beat. A ``_TIER_WEAK_PARTIAL`` (9)
+    #   • FUZZY/LEVENSHTEIN (8/9): skip whenever a candidate BETTER THAN FUZZY
+    #     exists — those they can never beat. A ``_TIER_WEAK_PARTIAL`` (10)
     #     candidate must fall through to them, since they outrank it; that is the
     #     substance of #1519 and the condition below is written on the tier for
     #     exactly this reason. Skipping these O(lines) sweeps where they cannot

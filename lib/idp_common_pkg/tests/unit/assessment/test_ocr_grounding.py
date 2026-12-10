@@ -3098,3 +3098,64 @@ class TestAValueSpelledWithPunctuationIsOneToken:
     )
     def test_word_starts(self, needle, hay, expected):
         assert g._word_starts(needle, hay) == expected
+
+
+class TestALongValueAgainstANumberRanksAboveOneInsideAWord:
+    """For a value longer than ``_SHORT_VALUE_MAX_LEN``, a line holding it written
+    against a number ranks above one holding it inside a longer word, the order
+    the short-value rule gives the same two shapes (which rejects the second)."""
+
+    @pytest.mark.parametrize(
+        "value, inside, glued",
+        [
+            ("Smith", "Dr. Smithson", "Ref 2Smith"),
+            ("Smith", "Blacksmith shop", "Smith2 Ltd"),
+            ("Suite 75", "Suite 750", "Suite 75B"),
+        ],
+    )
+    @pytest.mark.parametrize("glued_first", [False, True])
+    def test_the_glued_line_wins_in_either_order(
+        self, value, inside, glued, glued_first
+    ):
+        lines = [(inside, 0.1), (glued, 0.5)]
+        if glued_first:
+            lines = [(glued, 0.1), (inside, 0.5)]
+        pd = {1: _page([_line(t, 0.1, top) for t, top in lines])}
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        want = 0.1 if glued_first else 0.5
+        assert geom["boundingBox"]["top"] == pytest.approx(want)
+        assert source == "ocr"
+
+    def test_with_nothing_better_the_inside_word_line_keeps_its_box(self):
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line("Dr. Smithson", 0.1, 0.5)])}
+        geom, _, _ = g.match_value_to_geometry("Smith", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+
+    def test_the_tier_sits_between_the_embedded_tier_and_span(self):
+        assert (
+            g._TIER_SUBSTRING
+            < g._TIER_SUBSTRING_EMBEDDED
+            < g._TIER_SUBSTRING_INSIDE_WORD
+            < g._TIER_SPAN
+        )
+
+    def test_an_inside_word_line_still_outranks_a_span(self):
+        # As before the split: a single line holding the value inside a longer
+        # word beats the value reconstructed across two lines.
+        pd = {
+            1: _page(
+                [
+                    _line("Main", 0.1, 0.10),
+                    _line("Street", 0.1, 0.13),
+                    _line("Old Main Streetcar", 0.1, 0.6),
+                ]
+            )
+        }
+        geom, _, _ = g.match_value_to_geometry("Main Street", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.6)
+
+    def test_an_inside_word_match_narrows_to_its_word(self):
+        pd = {1: _textract_page([(0.3, [("Dr.", 0.1, 0.04), ("Smithson", 0.2, 0.1)])])}
+        geom, _, _ = g.match_value_to_geometry("Smith", pd)
+        assert geom["boundingBox"]["left"] == pytest.approx(0.2)
+        assert geom["boundingBox"]["width"] == pytest.approx(0.1)
