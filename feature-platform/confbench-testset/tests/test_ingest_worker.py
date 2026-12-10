@@ -104,7 +104,6 @@ def worker(monkeypatch):
 
     monkeypatch.setattr(index, "_s3", FakeS3())
     monkeypatch.setattr(index, "_ddb", FakeDdb())
-    index._test_state = state  # type: ignore[attr-defined]
     return index, state
 
 
