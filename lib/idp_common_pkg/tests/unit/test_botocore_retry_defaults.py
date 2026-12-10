@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import io
 import json
+import pathlib
 import time
 from typing import Callable, List
 
@@ -43,7 +44,12 @@ _REAL_SEND = URLLib3Session.send
 #: Code and documents that state a figure measured here. A failure below means each
 #: of them needs re-reading against the new behaviour.
 DEPENDENT_SITES = (
+    "lib/idp_common_pkg/idp_common/aws_retry.py (docstring table and the attempt counts)",
     "lib/idp_common_pkg/idp_common/delete_documents.py (retry-layer note and docstring)",
+    "lib/idp_common_pkg/idp_common/README.md (document deletion notes)",
+    "lib/idp_common_pkg/idp_common/dynamodb/README.md (Retries)",
+    "lib/idp_common_pkg/idp_common/s3/README.md (Retries)",
+    "docs/configuration.md (Throttling and Retry)",
     "lib/idp_common_pkg/tests/unit/test_delete_documents_coverage.py (RETRYABLE_BY_CODE note)",
     "lib/idp_common_pkg/tests/unit/classification/test_throttle_fault_injection.py (metrics patch)",
 )
@@ -325,3 +331,13 @@ def test_a_logical_dynamodb_failure_is_not_classified_transient(monkeypatch):
     _Transport(monkeypatch, _json_error(_DDB, "ConditionalCheckFailedException", 400))
     client = boto3.client("dynamodb", **_KEY)
     assert not is_transient_error(_raised(_ddb_update(client)))
+
+
+def test_every_dependent_site_exists():
+    """The list is what a failure above sends a maintainer to read, so a path in it
+    that no longer exists would send them nowhere."""
+    root = pathlib.Path(__file__).resolve().parents[4]
+    missing = [
+        site for site in DEPENDENT_SITES if not (root / site.split(" (")[0]).is_file()
+    ]
+    assert not missing, f"DEPENDENT_SITES names files that do not exist: {missing}"
