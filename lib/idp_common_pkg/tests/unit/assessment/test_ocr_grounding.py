@@ -3159,3 +3159,58 @@ class TestALongValueAgainstANumberRanksAboveOneInsideAWord:
         geom, _, _ = g.match_value_to_geometry("Smith", pd)
         assert geom["boundingBox"]["left"] == pytest.approx(0.2)
         assert geom["boundingBox"]["width"] == pytest.approx(0.1)
+
+
+class TestADecomposedStringSubKeyIsAPieceOnWordBoundaries:
+    """A sub-key of a decomposed string is grounded as a fragment of it only when
+    it is a piece of that string on the matcher's own boundaries. A plain
+    substring test took ``"PA"`` as a piece of ``"Patient Services Inc"`` and
+    grounded it to an unrelated ``"PA"`` elsewhere on the page."""
+
+    def _ground(self, parent, key, mode="ocr_only"):
+        assessment = {"Provider": {key: {"confidence": 0.9}}}
+        extraction = {"Provider": parent}
+        pd = {
+            1: _page(
+                [
+                    _line("Patient Services Inc", 0.1, 0.10),
+                    _line("State: PA", 0.1, 0.40),
+                    _line("Flour 10kg", 0.1, 0.60),
+                ]
+            )
+        }
+        return g.ground_assessment_geometry(
+            assessment, extraction, pd, geometry_mode=mode
+        )["Provider"][key]
+
+    def test_a_key_inside_a_word_of_the_string_is_not_grounded(self):
+        leaf = self._ground("Patient Services Inc", "PA")
+        assert "geometry" not in leaf
+        assert "geometry_source" not in leaf
+
+    def test_a_key_that_is_a_word_of_the_string_is_grounded(self):
+        leaf = self._ground("Patient Services Inc, PA", "PA")
+        assert leaf["geometry_source"] == "ocr"
+        assert leaf["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.40)
+
+    def test_a_key_written_against_a_number_in_the_string_is_grounded(self):
+        leaf = self._ground("Flour 10kg", "kg")
+        assert leaf["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.60)
+
+    @pytest.mark.parametrize(
+        "fragment, parent, expected",
+        [
+            ("PA", "patient services inc", False),
+            ("PA", "philadelphia pa 19104", True),
+            ("kg", "flour 10kg", True),
+            ("Main", "maintenance dept", False),
+            ("Smith", "smithson & co", True),  # long: the matcher keeps it, demoted
+            ("P.A.", "p.a.c.e. program", False),
+            ("75", "suite 750", True),  # a number: the matcher keeps it, demoted
+            ("Davis Street", "650 davis street", True),
+            ("650 Davis Street", "650 davis street", True),
+            ("Elm", "650 davis street", False),
+        ],
+    )
+    def test_is_piece_of(self, fragment, parent, expected):
+        assert g._is_piece_of(fragment, parent) is expected

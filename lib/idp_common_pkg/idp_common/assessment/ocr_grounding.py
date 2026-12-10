@@ -1149,6 +1149,61 @@ def _ensure_page_indexes(page_data: Dict[str, Any]) -> Dict[str, List[Dict[str, 
     return idx
 
 
+def _substring_tier(
+    norm_value: str, norm_text: str, hint: str, value_number: Optional[float]
+) -> Optional[int]:
+    """Tier of a line that contains ``norm_value`` without equalling it, or None.
+
+    None means the occurrence is no evidence at all and the line is not a
+    candidate. ``value_number`` is the parsed value for a NUMBER ``hint``.
+
+    - A number found only inside a longer digit run is demoted one place, not
+      rejected — see ``_TIER_SUBSTRING_EMBEDDED`` (#1565). A longer number that
+      is the value with more zeros (``"075.00"`` for 75) is the value, so it keeps
+      the substring tier.
+    - Any other value is read on word boundaries (#2456): whole is
+      ``_TIER_SUBSTRING``; written against a number (``"kg"`` in ``"10kg"``) is
+      kept at any length, one place below, so ``"Sex: M"`` beats ``"Room M1"``;
+      only inside a longer word is ``_TIER_SUBSTRING_INSIDE_WORD`` for a value
+      longer than :data:`_SHORT_VALUE_MAX_LEN` and no evidence for a shorter one
+      (``"pa"`` in ``"patient"``).
+
+    The decomposed-string check in :func:`_ground_node` asks the same question of
+    a sub-key and the extracted string, so the two cannot disagree.
+    """
+    if hint == HINT_NUMBER:
+        if _only_inside_longer_number(norm_value, norm_text, value_number):
+            return _TIER_SUBSTRING_EMBEDDED
+        return _TIER_SUBSTRING
+    if _word_starts(norm_value, norm_text):
+        return _TIER_SUBSTRING
+    if _word_starts(norm_value, norm_text, allow_glued=True):
+        return _TIER_SUBSTRING_EMBEDDED
+    if len(norm_value) <= _SHORT_VALUE_MAX_LEN:
+        return None
+    return _TIER_SUBSTRING_INSIDE_WORD
+
+
+def _is_piece_of(fragment: Any, norm_parent: str, schema_hint: Any = None) -> bool:
+    """Does ``fragment`` occur in the normalized string ``norm_parent`` as a piece?
+
+    The test :func:`_ground_node` applies before grounding a sub-key of a
+    decomposed string as a fragment of it. It accepts exactly what the matcher
+    would accept as a line holding the fragment (see :func:`_substring_tier`), so
+    ``"PA"`` is not a piece of ``"Patient Services"``: a plain substring test let
+    such a key through, and only the matcher's own boundary rule then kept it off
+    the page.
+    """
+    norm_fragment = _normalize(fragment)
+    if not norm_fragment or norm_fragment not in norm_parent:
+        return False
+    if norm_fragment == norm_parent:
+        return True
+    hint = _resolve_hint(fragment, schema_hint)
+    value_number = _parse_number(fragment) if hint == HINT_NUMBER else None
+    return _substring_tier(norm_fragment, norm_parent, hint, value_number) is not None
+
+
 def _collect_candidates_in_page(
     norm_value: str,
     value_tokens: set,
@@ -1215,31 +1270,10 @@ def _collect_candidates_in_page(
             if norm_text == nv:
                 tier = _TIER_EXACT
             elif nv in norm_text:
-                # A number found only inside a longer digit run is demoted one
-                # place, not rejected — see _TIER_SUBSTRING_EMBEDDED (#1565). A
-                # longer number that is the value with more zeros ("075.00" for
-                # 75) is the value, so it keeps the substring tier.
-                if hint == HINT_NUMBER:
-                    tier = (
-                        _TIER_SUBSTRING_EMBEDDED
-                        if _only_inside_longer_number(nv, norm_text, value_number)
-                        else _TIER_SUBSTRING
-                    )
-                elif _word_starts(nv, norm_text):
-                    tier = _TIER_SUBSTRING
-                elif _word_starts(nv, norm_text, allow_glued=True):
-                    # Written against a number ("kg" in "10kg"): kept at any
-                    # length, one place below a line printing it on its own, so
-                    # "Sex: M" beats "Room M1" (#2456).
-                    tier = _TIER_SUBSTRING_EMBEDDED
-                elif len(nv) <= _SHORT_VALUE_MAX_LEN:
-                    # Only inside a longer word: no evidence at all for a short
-                    # value ("pa" in "patient") (#2456).
+                substring_tier = _substring_tier(nv, norm_text, hint, value_number)
+                if substring_tier is None:
                     continue
-                else:
-                    # A longer value inside a longer word: below a whole-word
-                    # line and below one written against a number (#2456).
-                    tier = _TIER_SUBSTRING_INSIDE_WORD
+                tier = substring_tier
             elif norm_text in nv:
                 # The same boundary rule from the other side: a line that is a
                 # piece of a short value cut mid-word (the line "a" for "pa") is
@@ -1800,15 +1834,16 @@ def _ground_node(
         #    the value (e.g. "Insurance Company": {"Fake Insurance Co": {...},
         #    "650 Davis Street": {...}}). The extraction value is then a string, not a
         #    dict. In that case the sub-key name itself is the text to ground, but only
-        #    when it is actually part of the extracted string — otherwise a genuine
-        #    group with a missing extraction value could spuriously match label text.
+        #    when it is actually a piece of the extracted string, read on the
+        #    matcher's boundaries (see _is_piece_of) — otherwise a genuine group with
+        #    a missing extraction value could spuriously match label text.
         extraction_is_str = isinstance(extraction_node, str)
         norm_parent = _normalize(extraction_node) if extraction_is_str else ""
         for key, child in assessment_node.items():
             if isinstance(extraction_node, dict):
                 child_extraction = extraction_node.get(key)
-            elif (
-                extraction_is_str and _normalize(key) and _normalize(key) in norm_parent
+            elif extraction_is_str and _is_piece_of(
+                key, norm_parent, _field_schema_for(schema_node, key)
             ):
                 # Decomposed-string fragment: match the fragment key text.
                 child_extraction = key
