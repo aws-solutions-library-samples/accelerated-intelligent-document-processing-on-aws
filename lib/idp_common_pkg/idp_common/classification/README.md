@@ -1117,6 +1117,7 @@ document-level issue would raise that count and then have no text to show for it
 | `error` | `no_content`, `page_empty` true or absent | `classification_page_no_content` | warning | `classify_page_bedrock` |
 | `error` | `no_content`, `page_empty` false | `classification_failed` | error | `classify_page_bedrock` (a read failed or an artifact is missing) |
 | `error` | `failed` (the default) | `classification_failed` | error | `classify_page_sagemaker` |
+| `error` | `no_content`, `page_empty` true | `classification_page_no_content` | warning | `_blank_packet_document`, for a text-only packet whose every page OCR read as blank |
 | `error` (a content-filter block) | `failed` | `classification_failed` | error | `_classify_pages_multimodal`, for a page whose Bedrock reply a content filter withheld (`_content_filtered_page_result`) |
 | `validation_error` | — | `classification_invalid_class_fallback` | warning | `classify_page_bedrock` |
 
@@ -1146,6 +1147,26 @@ strategy, page granularity, images resolved off; under `maxPagesForClassificatio
 recorder words it as a page given the asserted class. A failed read or a missing
 text URI is logged and not reported, and does not fail the document. Everywhere
 else the short-circuits still read nothing.
+
+**A text-only packet that OCR read as entirely blank completes the same way.** A
+packet call is never sent when no page has text and images are off, because every
+page would be the placeholder `[No text content for page N]`. `_packet_text_verdict`
+decides what happens instead, for the combined call and for the split-then-classify
+splitting call alike. With `ocr.backend: none`, or when any page's text could not be
+read (no `parsed_text_uri`, or the read failed), the document fails, with a message
+naming the cause. Otherwise a real OCR backend read every page and found nothing,
+which is what a blank fax looks like: `_blank_packet_document` gives each page the
+result `classify_page_bedrock` gives a blank page (`_create_unclassified_result` with
+`no_content` and `page_empty` true, pinned by `_pin_page_class` under a document-name
+regex match), builds sections through `_apply_section_splitting_strategy`, and lets
+this recorder put the warning on them, with no model call and nothing in
+`document.errors`. The backend is the only signal: OCR with `ocr.backend: none` and
+Textract on a blank page both write `{"text": ""}`. Under split-then-classify the
+shortcut also skips section classification, so it is taken only when that call sends
+no images either. When section classification does send images, labelling the pages
+without it would discard evidence the configuration asks for, and the text-only
+splitting call cannot give it segments, so the document fails with a message naming
+the splitting call's `modality.images`.
 
 `_create_unclassified_result` sets `unclassified_reason`, defaulting to `failed` so
 a call site added later is loud rather than quiet by omission.

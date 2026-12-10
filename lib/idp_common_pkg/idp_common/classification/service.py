@@ -104,6 +104,13 @@ logger = logging.getLogger(__name__)
 UNCLASSIFIED_FAILED = "failed"
 UNCLASSIFIED_NO_CONTENT = "no_content"
 
+# The ``metadata["error"]`` of a page that OCR read as blank, classified with
+# ``modality.images`` off: the one wording every path that finds such a page uses.
+NO_CONTENT_IMAGES_OFF_MESSAGE = (
+    "No content available for classification: the page has no OCR text and page "
+    "images are not sent (modality.images is off)"
+)
+
 # ``metadata`` key on a page classification pinned to a document-name regex
 # class: the class the page had before the pin (see ``_pin_page_class``).
 CLASS_BEFORE_PIN_KEY = "class_before_pin"
@@ -606,6 +613,11 @@ class ClassificationService:
     # `classificationMethod` values, each of which bundled one of each.
     GRANULARITY_PAGE = "page"
     GRANULARITY_PACKET = "packet"
+
+    # What a packet call does when no page has text; see _packet_text_verdict.
+    PACKET_TEXT_SEND = "send"
+    PACKET_TEXT_BLANK = "blank"
+    PACKET_TEXT_REFUSE = "refuse"
 
     # ⚠️ `classification_method` is removed, and it refuses rather than
     # disappearing. Reading a removed attribute raises on its own; **assigning
@@ -2930,11 +2942,7 @@ class ClassificationService:
             # has, because the page may well have content nobody looked at.
             page_is_empty = bool(text_uri) and not send_images and not load_errors
             if page_is_empty:
-                error_message = (
-                    "No content available for classification: the page has no "
-                    "OCR text and page images are not sent (modality.images is "
-                    "off)"
-                )
+                error_message = NO_CONTENT_IMAGES_OFF_MESSAGE
             elif load_errors:
                 error_message = "No content available for classification: " + (
                     "; ".join(load_errors)
@@ -5286,11 +5294,7 @@ class ClassificationService:
             )
         return {
             page_id: {
-                "error": (
-                    "No content available for classification: the page has no "
-                    "OCR text and page images are not sent (modality.images is "
-                    "off)"
-                ),
+                "error": NO_CONTENT_IMAGES_OFF_MESSAGE,
                 "unclassified_reason": UNCLASSIFIED_NO_CONTENT,
                 "page_empty": True,
                 CLASS_BEFORE_PIN_KEY: UNCLASSIFIED_CLASS,
@@ -5550,6 +5554,17 @@ class ClassificationService:
     ) -> tuple[Dict[str, str], int]:
         """Format document pages as text, and report how many carry real text.
 
+        See :meth:`_read_page_text_coverage`, which this returns the first two
+        values of.
+        """
+        pages_content, pages_with_text, _ = self._read_page_text_coverage(document)
+        return pages_content, pages_with_text
+
+    def _read_page_text_coverage(
+        self, document: Document
+    ) -> tuple[Dict[str, str], int, int]:
+        """Format document pages as text, and count which carry real text.
+
         The count is what distinguishes "this packet has a few image-only pages"
         from "this packet has no text at all", and only the caller can decide
         which matters. Packet classification needs the distinction because a
@@ -5559,14 +5574,18 @@ class ClassificationService:
         backend set to ``none`` EVERY page is that placeholder, so a text-only
         packet call used to classify the whole packet from nothing at all and
         return a confident, meaningless answer. See the guard in
-        :meth:`_assert_packet_text_available`.
+        :meth:`_packet_text_verdict`.
 
         Returns:
-            ``(pages_content, pages_with_text)`` where ``pages_with_text``
-            counts pages whose text was actually loaded and non-empty.
+            ``(pages_content, pages_with_text, pages_unread)`` where
+            ``pages_with_text`` counts pages whose text was actually loaded and
+            non-empty, and ``pages_unread`` counts pages whose text could not be
+            looked at — no text URI, or a read that failed. A page in neither
+            count was read and is blank.
         """
         pages_content = {}
         pages_with_text = 0
+        pages_unread = 0
 
         for page_id, page in document.pages.items():
             # Fetch page text content from S3 if available
@@ -5579,6 +5598,7 @@ class ClassificationService:
                     )
                     # Continue with empty content
                     pages_content[page_id] = f"[Error loading page {page_id} content]"
+                    pages_unread += 1
                 else:
                     pages_content[page_id] = text
                     if text and text.strip():
@@ -5586,8 +5606,9 @@ class ClassificationService:
             else:
                 # Page has no text content
                 pages_content[page_id] = f"[No text content for page {page_id}]"
+                pages_unread += 1
 
-        return pages_content, pages_with_text
+        return pages_content, pages_with_text, pages_unread
 
     def _parse_model_segments(
         self,
@@ -5739,42 +5760,112 @@ class ClassificationService:
 
         return parsed
 
-    def _packet_text_unavailable_error(
-        self, document: Document, pages_with_text: int
-    ) -> Optional[str]:
-        """Message to fail a packet call that would be sent with no text at all.
+    def _packet_text_verdict(self, document: Document) -> tuple[str, Optional[str]]:
+        """Decide whether a packet call has text to send, before it is sent.
 
-        Packet classification sends text. When no page has any — the shape an
-        OCR backend of ``none`` produces — every page is substituted with
-        ``[No text content for page N]`` and the request still goes out, so the
-        model returns segments and classes derived from nothing. The result is a
-        document that completes green with fabricated boundaries, which is worse
-        than a failure because nothing downstream can tell it apart from a real
-        one.
+        Packet classification sends text. When no page has any, every page is
+        substituted with ``[No text content for page N]`` and the request would
+        still go out, so the model would return segments and classes derived from
+        nothing — a document that completes green with fabricated boundaries,
+        which nothing downstream can tell apart from a real one. So a text-only
+        packet with no text is never sent, and what happens instead depends on
+        why there is no text:
 
-        Returns ``None`` when the call can legitimately proceed: at least one
-        page has text, or (from Phase 2 onwards) images are being sent and the
-        packet call therefore has real content to look at even with no OCR.
+        - :data:`PACKET_TEXT_SEND` — at least one page has text, or images are
+          sent and the call has real content to look at even with no OCR text.
+        - :data:`PACKET_TEXT_BLANK` — a real OCR backend ran, every page's text
+          was read, and every page is blank: a blank fax, a white sheet. That is
+          a legitimate result, not a fault, and it is handled exactly as
+          page granularity handles a blank page with images off (see
+          ``classify_page_bedrock``): every page ``unclassified`` with a
+          no-content reason, and a ``classification_page_no_content`` warning
+          on the section. See :meth:`_blank_packet_document`.
+        - :data:`PACKET_TEXT_REFUSE`, with a message — ``ocr.backend`` is
+          ``none``, which produces no text by design, so this is a configuration
+          that cannot work; or some page's text could not be read at all (no
+          text URI, or a failed read), and a page nobody could read is not
+          known to be blank. Both fail the document, as before.
+
+        ``ocr.backend: none`` with ``modality.images: false`` stated explicitly is
+        refused earlier, at configuration load
+        (``IDPConfig.refuse_classification_with_no_content``); this is the
+        residual where ``images`` is inferred from the prompt.
         """
-        if pages_with_text > 0:
-            return None
         if not document.pages:
-            return None
+            return self.PACKET_TEXT_SEND, None
+        _, pages_with_text, pages_unread = self._read_page_text_coverage(document)
+        if pages_with_text > 0:
+            return self.PACKET_TEXT_SEND, None
 
         _, send_images = self._resolve_modality()
         if send_images:
             # Images carry the content; a packet call with images and no OCR
             # text is a legitimate image-only configuration.
-            return None
+            return self.PACKET_TEXT_SEND, None
 
-        return (
-            f"Packet classification has no text to classify: none of the "
-            f"{len(document.pages)} pages has OCR text, and the classification "
-            f"prompt is text-only. This is what an OCR backend of 'none' "
-            f"produces. Either set the OCR backend to a real engine "
-            f"(Textract/Bedrock), or enable Classification > Modality > images "
-            f"so the page images are sent instead."
+        backend = str(self.config.ocr.backend or "").strip().lower()
+        if backend == "none":
+            return self.PACKET_TEXT_REFUSE, (
+                f"Packet classification has no text to classify: none of the "
+                f"{len(document.pages)} pages has OCR text, and the classification "
+                f"prompt is text-only. This is what an OCR backend of 'none' "
+                f"produces. Either set the OCR backend to a real engine "
+                f"(Textract/Bedrock), or enable Classification > Modality > images "
+                f"so the page images are sent instead."
+            )
+        if pages_unread:
+            return self.PACKET_TEXT_REFUSE, (
+                f"Packet classification has no text to classify: none of the "
+                f"{len(document.pages)} pages has OCR text, and the text of "
+                f"{pages_unread} of them could not be read (no OCR text output, or "
+                f"the read failed), so they are not known to be blank. The "
+                f"classification prompt is text-only. Check the OCR step's output "
+                f"for this document, or enable Classification > Modality > images "
+                f"so the page images are sent instead."
+            )
+        return self.PACKET_TEXT_BLANK, None
+
+    def _blank_packet_document(
+        self, document: Document, forced_class: Optional[str] = None
+    ) -> Document:
+        """Classify a packet whose every page OCR read as blank, without a model call.
+
+        The outcome page granularity gives the same pages, reached the same way:
+        each page gets ``_create_unclassified_result`` with the no-content reason
+        and ``page_empty`` set, a document-name class pin is applied as
+        ``_pin_page_class`` applies it, sections come from the shared
+        ``_apply_section_splitting_strategy``, and
+        ``_record_unclassified_page_issues`` records the warning-severity
+        ``classification_page_no_content`` issue on each section. Nothing is
+        added to ``document.errors``, so the document completes rather than
+        failing; the issue is what says why it holds no data.
+        """
+        logger.warning(
+            "Packet classification: OCR (backend '%s') read all %d page(s) as "
+            "blank and page images are not sent, so there is nothing to classify. "
+            "Labelling the page(s) '%s' without a model call; a "
+            "classification_page_no_content issue is recorded on the section.",
+            self.config.ocr.backend,
+            len(document.pages),
+            forced_class or UNCLASSIFIED_CLASS,
         )
+        page_results = []
+        for page_id, page in document.pages.items():
+            result = self._create_unclassified_result(
+                page_id=page_id,
+                image_uri=page.image_uri,
+                text_uri=page.parsed_text_uri,
+                raw_text_uri=page.raw_text_uri,
+                error_message=NO_CONTENT_IMAGES_OFF_MESSAGE,
+                reason=UNCLASSIFIED_NO_CONTENT,
+            )
+            result.classification.metadata["page_empty"] = True
+            if forced_class:
+                result = self._pin_page_class(result, forced_class)
+            page_results.append(result)
+        document = self._apply_section_splitting_strategy(document, page_results)
+        self._record_unclassified_page_issues(document, page_results)
+        return self._update_document_status(document)
 
     def _packet_windows(self, sorted_page_ids: List[str]) -> List[List[str]]:
         """Split a packet's pages into the windows each packet call will see.
@@ -6777,14 +6868,14 @@ class ClassificationService:
         )
 
         try:
-            no_text_error = self._packet_text_unavailable_error(
-                document, self._format_pages_with_coverage(document)[1]
-            )
-            if no_text_error:
+            verdict, no_text_error = self._packet_text_verdict(document)
+            if verdict == self.PACKET_TEXT_REFUSE:
                 logger.error(no_text_error)
                 return self._update_document_status(
                     document, success=False, error_message=no_text_error
                 )
+            if verdict == self.PACKET_TEXT_BLANK:
+                return self._blank_packet_document(document, forced_class)
 
             merged, metering, errors = self._packet_segments(
                 document,
@@ -7275,7 +7366,40 @@ class ClassificationService:
                 )
                 segments, metering, errors = known, {}, []
             else:
-                segments, metering, errors = self._detect_boundaries(document)
+                verdict, no_text_error = (
+                    self._packet_text_verdict(document)
+                    if self.granularity == self.GRANULARITY_PACKET
+                    else (self.PACKET_TEXT_SEND, None)
+                )
+                if verdict == self.PACKET_TEXT_BLANK:
+                    _, section_images = self._resolve_modality(
+                        stage=self.STAGE_SECTION_CLASSIFICATION
+                    )
+                    if not section_images:
+                        return self._blank_packet_document(document, forced_class)
+                    # Section classification would look at the page images, so
+                    # labelling the pages without it would discard evidence the
+                    # configuration asks for; but it needs segments, and the
+                    # text-only splitting call has nothing to find them from.
+                    verdict, no_text_error = (
+                        self.PACKET_TEXT_REFUSE,
+                        (
+                            f"Packet classification has no text to classify: OCR "
+                            f"(backend '{self.config.ocr.backend}') read all "
+                            f"{len(document.pages)} pages as blank, and the splitting "
+                            f"call is text-only, so it has nothing to find document "
+                            f"boundaries from. Section classification sends page "
+                            f"images, so the pages are not labelled without it. "
+                            f"Enable images for the splitting call "
+                            f"(classification.split_then_classify.splitting.llm."
+                            f"modality.images), or turn them off for section "
+                            f"classification to label blank pages 'unclassified'."
+                        ),
+                    )
+                if verdict == self.PACKET_TEXT_REFUSE:
+                    segments, metering, errors = [], {}, [str(no_text_error)]
+                else:
+                    segments, metering, errors = self._detect_boundaries(document)
             splitting_metering = metering
             document.metering = utils.merge_metering_data(document.metering, metering)
             document.errors.extend(errors)
@@ -7426,11 +7550,8 @@ class ClassificationService:
         cost at that granularity.
         """
         if self.granularity == self.GRANULARITY_PACKET:
-            no_text_error = self._packet_text_unavailable_error(
-                document, self._format_pages_with_coverage(document)[1]
-            )
-            if no_text_error:
-                return [], {}, [no_text_error]
+            # The caller has already asked _packet_text_verdict whether there is
+            # text to send, and does not get here when there is none.
             return self._packet_segments(document, stage=self.STAGE_SPLITTING)
         return self._detect_page_boundaries(document)
 
