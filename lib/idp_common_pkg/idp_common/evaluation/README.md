@@ -528,9 +528,11 @@ string equality when an embedding fails — with the embedding function replaced
 - **Its own Bedrock client.** Requests go through an `idp_common.bedrock`
   `BedrockClient` built for this comparator with `EMBEDDING_MAX_RETRIES` (2)
   retries and backoff capped at `EMBEDDING_MAX_BACKOFF_SECONDS` (4 s), rather than
-  the shared client's seven retries of 2–128 s, because the evaluation Lambda
-  publishes no deadline that would clamp those sleeps. Its Bedrock client comes
-  from `get_bedrock_session`, so `BEDROCK_ASSUME_ROLE_ARN` is honoured. It
+  the shared client's seven retries of 2–128 s, because a SEMANTIC field asks
+  once per comparison and a long ladder repeated per matrix cell would spend the
+  invocation on backoff. Like every client in the process, it reads the deadline
+  the evaluation Lambda publishes (see "When a judge call fails" below). Its
+  Bedrock client comes from `get_bedrock_session`, so `BEDROCK_ASSUME_ROLE_ARN` is honoured. It
   publishes no CloudWatch metrics: the client's `BedrockThrottling` and
   `BedrockServiceUnavailable` feed `BedrockServiceOutageAlarm`, the circuit
   breaker that pauses document processing, and an embedding outage during
@@ -668,7 +670,12 @@ client's retries, a bare HTTP 5xx, a read timeout or dropped connection, as
 `evaluate_document` let it out instead of recording a failed section or a
 document error. The evaluation Lambda raises it too, without recording a failed
 evaluation, and `EvaluationStep` retries the document. Scoring such a field 0.0
-would have lowered the document's accuracy for a judge that never answered. Any
+would have lowered the document's accuracy for a judge that never answered. The
+Lambda publishes its invocation deadline (`idp_common.lambda_deadline`, as the
+extraction and assessment Lambdas do), so a judge call that starts late in the
+invocation under sustained throttling has its backoff sleeps shortened and raises
+before the function's timeout, instead of being killed and recorded as
+`TIMED_OUT`. Any
 other failure (a request Bedrock rejects, a reply that is not JSON, a prompt that
 cannot be formatted) still scores the field 0.0, and `compare_llm` returns
 `(False, 0.0, <reason>)` for it. Neither outcome is memoized, so the next
