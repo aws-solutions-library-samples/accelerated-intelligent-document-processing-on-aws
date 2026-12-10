@@ -831,11 +831,11 @@ def compare_llm(
 # ---------------------------------------------------------------------------
 #
 # Stickler's ``SemanticComparator`` embeds BOTH values on every ``compare`` call
-# and keeps nothing (checked on 1.0.2: ``_compare`` calls its embedding function
-# on each value, and ``generate_bedrock_embedding`` builds a new boto3 client per
-# call). Inside a structured list that is quadratic: Hungarian matching invokes
-# each item field's comparator for every cell of the N_gt x N_pred matrix and then
-# again for the matched pairs, so a SEMANTIC field made 2 x (N^2 + 2N) embedding
+# and keeps nothing (checked on 1.0.2 and 1.1.0: ``_compare`` calls its
+# embedding function on each value, and ``generate_bedrock_embedding`` builds a
+# new boto3 client per call). Inside a structured list that is quadratic:
+# Hungarian matching invokes each item field's comparator for every cell of the
+# N_gt x N_pred matrix and then again for the matched pairs, so a SEMANTIC field made 2 x (N^2 + 2N) embedding
 # calls where 2N distinct values exist. Those calls also bypassed
 # ``idp_common.bedrock``: no metering and no cross-account role.
 #
@@ -851,7 +851,10 @@ def compare_llm(
 # the comparator cannot score (empty, all zero, not finite) and a similarity that
 # is not a finite number are both treated as a failed embedding, so the field
 # falls back to string equality rather than handing ``nan`` to Hungarian
-# matching, which does not terminate on it.
+# matching, which does not terminate on it. Stickler computes the similarity
+# itself: with numpy from 1.1.0, and with scipy before that, which the evaluation
+# Lambdas do not install, so on 1.0.2 every deployed SEMANTIC comparison fell
+# back to string equality after its embeddings had been requested.
 
 #: Retries for one embedding request. Fewer than the shared client's seven,
 #: because a SEMANTIC field asks per comparison: the shared ladder's 2-128 s
