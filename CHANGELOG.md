@@ -64,6 +64,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
+- **The default `lending-package-sample` preset now describes its extraction fields.** It, `review-routing-showcase` and `rule-validation` take the field descriptions the `lending-package-sample-govcloud` preset already carried for the same fields, so extraction and confidence prompts name what each field means rather than only its name. On a repeated live A/B over `samples/lending_package.pdf` the change made no measurable difference to extraction accuracy or cost. Fields the GovCloud preset does not describe are still undescribed.
 - **`stickler-eval` 1.1.0** (from 1.0.2). Scores move in four cases; other scores and verdicts are unchanged, and the stored comparison results keep the same keys.
   - A `SEMANTIC` field now gets an embedding similarity score in a deployed stack. On 1.0.2 the evaluation Lambda, which has no scipy, fell back to exact string equality. Scores move for `bank-statement-sample` (`Transactions[].Description`) and for any configuration that uses `SEMANTIC`.
   - A `threshold` in `x-aws-idp-evaluation-method-config` now sets the field's match threshold, and a value outside 0.0 to 1.0 fails the section, for every method except `LLM` and `HUNGARIAN`. A quoted number is read as a number. `x-aws-idp-evaluation-threshold` still takes precedence when both are set, except on `NUMERIC_EXACT`, where it is the numeric tolerance.
