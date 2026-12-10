@@ -856,7 +856,7 @@ If a document is "too large for chat context window" — i.e. Bedrock returns an
 
 ### Chat history
 
-The panel keeps earlier messages visible while you stay on the Document Detail screen. Each answer uses the current question and the document's extracted text. Include any details from earlier turns that the model should use.
+The panel keeps earlier messages visible while you stay on the Document Detail screen; leaving and returning erases them. Each answer uses the current question and the document's extracted text. Include any details from earlier turns that the model should use.
 
 Prompt caching is applied to the document contents across successive turns on the same document, so a turn that follows within five minutes can read them at the cache-read rate instead of the full input price. Its effect on latency has not been measured.
 

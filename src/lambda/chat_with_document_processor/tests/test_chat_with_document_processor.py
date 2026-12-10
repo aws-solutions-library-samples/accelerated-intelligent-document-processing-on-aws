@@ -2453,7 +2453,10 @@ class TestDefaultSystemPrompt:
     def test_configured_prompt_replaces_the_fallback(self):
         import index
 
-        config = {"chat": {"system_prompt": "Answer from the attached transcript."}}
+        config = {
+            "chat": {"system_prompt": "Answer from the attached transcript."},
+            "summarization": {"system_prompt": "Summarize the document."},
+        }
         with patch.object(index, "get_config", return_value=config):
             settings = index._resolve_chat_settings("v1")
         assert settings["system_prompt"] == "Answer from the attached transcript."
