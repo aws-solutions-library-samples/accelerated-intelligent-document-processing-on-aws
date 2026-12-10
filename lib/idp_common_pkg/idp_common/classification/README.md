@@ -694,7 +694,21 @@ class *and* confidence, so silence does not count as disagreement.
 `document_shape.maxPagesForClassification` applies only under `disabled`. There,
 `_limit_pages_for_classification` classifies the first N pages and the whole document
 takes the class that vote returns; a document at or under the limit is classified in
-full. `_apply_limited_classification_to_all_pages` then rebuilds the one section
+full. Where `_blank_text_is_no_content` holds (Bedrock backend, a real OCR backend,
+and no call sent page images, including section classification under
+split-then-classify), a page whose OCR text is blank does not count toward N: the
+sample runs from page 1 until it holds N pages with text (`_sample_page_ids`), or is
+every page when fewer have text. Its first round of reads is exactly the first N
+pages, so a document whose first N pages have text reads nothing else; later rounds
+read up to `max_workers` pages at once. On the model path the sampled pages are read
+again to classify them. On a mostly blank document the limit therefore does not cap
+the pages read or, at packet granularity, the pages sent in the one call. A blank page is
+`unclassified` and cannot vote, so a sample of only blank pages, such as a blank
+cover sheet under a limit of 1, used to give every page of the document
+`unclassified` with an issue naming only the sampled page. Blank pages inside the
+sample are classified as they are with no limit. With images on, or a page whose
+text could not be read, the sample is the first N pages as before.
+`_apply_limited_classification_to_all_pages` then rebuilds the one section
 over every page and carries the sample's `errors`, metering, metadata and the
 processing issues on the sample's section onto it, so a warning recorded on the
 sample (an out-of-vocabulary class coerced to the fallback, a page with nothing to
@@ -1142,7 +1156,7 @@ regex match, or a single-class configuration, under a `sectionSplitting` that ne
 no boundary signal goes to `_create_single_class_sections` and calls no model. There
 `_short_circuit_empty_pages` reads each page's text, but only where
 `classify_page_bedrock` would have reported the page (Bedrock backend, combined
-strategy, page granularity, images resolved off; under `maxPagesForClassification`, only the sample `_limit_pages_for_classification` picks), and gives a blank page the same
+strategy, page granularity, images resolved off; under `maxPagesForClassification`, only the sample `_limit_pages_for_classification` picks, reusing the reads it made to pick it), and gives a blank page the same
 `no_content` metadata with `class_before_pin` set to `unclassified`, so the
 recorder words it as a page given the asserted class. A failed read or a missing
 text URI is logged and not reported, and does not fail the document. Everywhere
