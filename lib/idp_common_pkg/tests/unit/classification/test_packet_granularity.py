@@ -1524,8 +1524,12 @@ class TestPacketTextUnavailable:
     boundaries, which is worse than a failure because nothing downstream can
     tell it apart from a real one."""
 
+    # Under a real OCR backend, a packet whose every page was read and is blank
+    # completes instead; see test_blank_packet_document.py.
+
     def test_no_text_anywhere_with_a_text_only_prompt_fails(self):
         service = _service(packet={"task_prompt": "text only {DOCUMENT_TEXT}"})
+        service.config.ocr.backend = "none"
         document = _document(3, with_images=False)
         with patch.object(service, "_invoke_bedrock_model") as invoke:
             result = service.packet_classify_document(document)
@@ -1535,6 +1539,7 @@ class TestPacketTextUnavailable:
 
     def test_the_message_names_both_remedies(self):
         service = _service(packet={"task_prompt": "text only {DOCUMENT_TEXT}"})
+        service.config.ocr.backend = "none"
         result = service.packet_classify_document(_document(1, with_images=False))
         message = " ".join(result.errors)
         assert "OCR backend" in message
