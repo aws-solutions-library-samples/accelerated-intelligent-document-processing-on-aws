@@ -934,12 +934,24 @@ class ClassificationService:
                 return doc_type.type_name
         return None
 
-    def _limit_pages_for_classification(self, document: Document) -> Document:
+    def _limit_pages_for_classification(
+        self, document: Document, blank_pages: Optional[Dict[str, bool]] = None
+    ) -> Document:
         """
         Limit the number of pages used for classification based on maxPagesForClassification setting.
 
+        Where a page whose OCR text is blank has nothing any call can see (see
+        :meth:`_blank_text_is_no_content`), such a page does not count toward the
+        limit: the sample runs from the first page until it holds N pages with
+        text. A blank page is labelled ``unclassified`` and cannot vote under
+        ``sectionSplitting: disabled``, so a sample of only blank pages gave every
+        page of the document ``unclassified``, pages with text included. Blank
+        pages inside the sample are classified as they are with no limit.
+
         Args:
             document: Original document
+            blank_pages: When given, filled with page id -> whether its text is
+                blank, for every page read to choose the sample.
 
         Returns:
             Document with limited pages for classification
@@ -968,7 +980,9 @@ class ClassificationService:
                 document.pages.keys(),
                 key=lambda x: int(x) if x.isdigit() else float("inf"),
             )
-            limited_page_ids = sorted_page_ids[:max_pages]
+            limited_page_ids = self._sample_page_ids(
+                document, sorted_page_ids, max_pages, blank_pages
+            )
 
             # Create limited document
             limited_pages = {pid: document.pages[pid] for pid in limited_page_ids}
@@ -981,7 +995,9 @@ class ClassificationService:
             )
 
             logger.info(
-                f"Limited classification to first {max_pages} pages out of {len(document.pages)} total pages"
+                f"Limited classification to the first {len(limited_page_ids)} "
+                f"pages (limit {max_pages}) out of "
+                f"{len(document.pages)} total pages"
             )
             return limited_document
 
@@ -990,6 +1006,84 @@ class ClassificationService:
                 f"Invalid maxPagesForClassification value: {self.max_pages_for_classification}, using ALL pages"
             )
             return document
+
+    def _blank_text_is_no_content(self) -> bool:
+        """Whether a page whose OCR text is blank has nothing any call can see.
+
+        True on the Bedrock backend with a real OCR backend when no call is sent
+        page images: the reading call (combined, or the splitting call) and,
+        under split-then-classify, section classification. ``ocr.backend:
+        none`` writes blank text for every page by design, so there blank text
+        says nothing about the page.
+        """
+        if self.backend != "bedrock":
+            return False
+        if str(self.config.ocr.backend or "").strip().lower() == "none":
+            return False
+        if self._resolve_modality()[1]:
+            return False
+        return not (
+            self.strategy == self.STRATEGY_SPLIT_THEN_CLASSIFY
+            and self._resolve_modality(stage=self.STAGE_SECTION_CLASSIFICATION)[1]
+        )
+
+    def _page_text_is_blank(self, page_id: str, text_uri: Optional[str]) -> bool:
+        """True only when the page's OCR text was read and is blank.
+
+        A page with no text URI, or whose read fails, is not known to be blank.
+        """
+        if not text_uri:
+            return False
+        try:
+            text = s3.get_text_content(text_uri)
+        except Exception as e:
+            logger.warning(
+                "Page %s: could not read its text (%s) to check it for "
+                "content; not treated as empty.",
+                page_id,
+                e,
+            )
+            return False
+        return not (text and text.strip())
+
+    def _sample_page_ids(
+        self,
+        document: Document,
+        page_ids: List[str],
+        max_pages: int,
+        blank_pages: Optional[Dict[str, bool]],
+    ) -> List[str]:
+        """The leading pages of ``page_ids`` that hold ``max_pages`` with text.
+
+        Every page when fewer than ``max_pages`` have text. Reads in rounds: the
+        first reads exactly the pages a sample with no blank page needs, so such
+        a document reads nothing beyond its sample; later rounds read up to
+        ``max_workers`` pages at once and may read past the last page chosen.
+        """
+        if not self._blank_text_is_no_content():
+            return page_ids[:max_pages]
+        with_text = 0
+        end = 0
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            while with_text < max_pages and end < len(page_ids):
+                size = max_pages - with_text
+                if end:
+                    size = max(size, self.max_workers)
+                chunk = page_ids[end : end + size]
+                verdicts = executor.map(
+                    lambda pid: self._page_text_is_blank(
+                        pid, document.pages[pid].parsed_text_uri
+                    ),
+                    chunk,
+                )
+                for page_id, blank in zip(chunk, verdicts):
+                    if with_text == max_pages:
+                        break
+                    end += 1
+                    with_text += not blank
+                    if blank_pages is not None:
+                        blank_pages[page_id] = blank
+        return page_ids[:end]
 
     def _apply_limited_classification_to_all_pages(
         self, original_document: Document, classified_document: Document
@@ -5268,28 +5362,20 @@ class ClassificationService:
         if send_images:
             return {}
 
-        def is_blank(page_id: str, text_uri: Optional[str]) -> bool:
-            if not text_uri:
-                return False
-            try:
-                text = s3.get_text_content(text_uri)
-            except Exception as e:
-                logger.warning(
-                    "Page %s: could not read its text (%s) to check it for "
-                    "content; not reported as empty.",
-                    page_id,
-                    e,
-                )
-                return False
-            return not (text and text.strip())
-
         # Under ``maxPagesForClassification`` the model path classifies only the
-        # first N pages and extrapolates, so only those are read and reported.
-        pages = list(self._limit_pages_for_classification(document).pages.items())
+        # sample and extrapolates, so only the sample is read and reported; a
+        # page read to choose it is not read again.
+        read: Dict[str, bool] = {}
+        pages = list(self._limit_pages_for_classification(document, read).pages.items())
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             blank = list(
                 executor.map(
-                    lambda item: is_blank(item[0], item[1].parsed_text_uri), pages
+                    lambda item: (
+                        read[item[0]]
+                        if item[0] in read
+                        else self._page_text_is_blank(item[0], item[1].parsed_text_uri)
+                    ),
+                    pages,
                 )
             )
         return {
