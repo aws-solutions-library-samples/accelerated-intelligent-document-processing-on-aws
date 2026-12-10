@@ -511,6 +511,13 @@ Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),
 produced by `make security-results`.
 
+GitHub also scans the repository through settings rather than anything in this
+tree: CodeQL code scanning (its `Analyze (…)` checks on pull requests and pushes to
+`develop`, plus a weekly run), secret scanning with push protection, and Dependabot
+security updates. None of them is a gate. For when every security test runs (per
+pull request, nightly, weekly or at release validation), see
+[When each security test runs](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/security/README.md#when-each-security-test-runs).
+
 ## 5. Integration smoke suite (CI only)
 
 The GitLab pipeline's `integration_tests` job deploys a stack and drives fourteen
@@ -703,7 +710,7 @@ write one:
 | Record | What it holds |
 |---|---|
 | [Release Validation Records](./release-validation/README.md) | one file per release, never overwritten: every tier that needs a live stack, its verdict, and what it found |
-| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST and RBAC static + dynamic |
+| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST, RBAC static + dynamic and, when it was run for that release, the AWS Continuum penetration test |
 | [Release Benchmark Audit Trail](./benchmarking/releases/README.md) | the release-vs-release A/B, with `n` and spread on every claim |
 
 Everything else — raw logs, probe output, UX recordings — stays in gitignored

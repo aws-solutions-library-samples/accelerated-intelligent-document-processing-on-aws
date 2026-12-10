@@ -55,6 +55,10 @@ VPC stack-tests auto-discover a suitable VPC via the `run-stack-tests` skill
 
 ## Security tests: coverage & auditable results
 
+When each security test runs — on every pull request, on a schedule, or at
+release validation — is tabulated in
+[`security/README.md` § When each security test runs](../../../security/README.md#when-each-security-test-runs).
+
 The four security tests — **SRT** (SAST/deps), **ZAP DAST** (dynamic API scan),
 and **RBAC static + dynamic** (authorization) — are documented as a set, with
 their goals and threat-model cross-references, in
