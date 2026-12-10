@@ -650,9 +650,27 @@ def _edge_kind_at(edge: str, hay: str, i: int, step: int, marks: frozenset) -> s
     ch = hay[i]
     if ch in marks:
         j = i + step
+        if _is_possessive(hay, i, step):
+            return "clear"
         if 0 <= j < len(hay) and _word_class(hay[j]) is not None:
             return _edge_kind(edge, hay[j])
     return _edge_kind(edge, ch)
+
+
+def _is_possessive(hay: str, i: int, step: int) -> bool:
+    """Is ``hay[i]`` the apostrophe of a possessive ``'s`` ending a word?
+
+    ``"o'neil"`` in ``"o'neil's"``: the apostrophe is a mark of the value, but
+    ``'s`` is a clitic on the name, not more of it, so it ends the token.
+    """
+    if step < 0 or hay[i] not in "'’":
+        return False
+    j = i + 1
+    return (
+        j < len(hay)
+        and hay[j] == "s"
+        and (j + 1 >= len(hay) or _word_class(hay[j + 1]) is None)
+    )
 
 
 def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
@@ -1045,9 +1063,8 @@ _TIER_SUBSTRING = 2
 #: keeps a box, and sometimes a letter of a code, so a line printing the value on
 #: its own outranks it.
 _TIER_SUBSTRING_EMBEDDED = 3
-#: A non-numeric value found in a line only inside a longer word: ``"Main"`` in
-#: ``"Maintenance"``, ``"Suite 75"`` in ``"Suite 750"``, ``"Smith"`` in
-#: ``"Smithson"`` (#2456). Only a value longer than :data:`_SHORT_VALUE_MAX_LEN`
+#: A non-numeric value found in a line only inside a longer word: ``"Suite 75"``
+#: in ``"Suite 750"``, ``"Smith"`` in ``"Smithson"`` (#2456). Only a value longer than :data:`_SHORT_VALUE_MAX_LEN`
 #: reaches it; a shorter one found only inside a word is not a candidate at all.
 #:
 #: It ranks one place below ``_TIER_SUBSTRING_EMBEDDED``, as the short-value rule
@@ -1807,31 +1824,70 @@ def _prefer_row_evidence(
 
     Consulted only when ``pick``'s own row carries none of them, which is the
     column-header shape :func:`_row_needles` describes; a pick with any evidence is
-    kept. Every candidate holding the value on a single line is eligible
-    (``_TIER_SUBSTRING_INSIDE_WORD`` or better), because the header usually wins
-    on tier: it prints ``"kg"`` alone, the rows ``"10kg"``.
+    kept. Eligible are the candidates holding the value on one line as a whole
+    word or number, or written against a number (``_TIER_SUBSTRING_EMBEDDED`` or
+    better), because the header usually wins on tier: it prints ``"kg"`` alone,
+    the rows ``"10kg"``. A line holding the value only inside a longer word is not
+    eligible, so evidence never moves a whole-word pick onto ``"Smithson"``.
 
-    The candidates carrying the most of the row's values win. When several tie,
-    two or more shared values still identify a row (two identical rows), so the
-    usual disambiguators choose among them; a single shared value is too weak to
-    choose by — a quantity ``"1"``, a word like ``"of"`` — so ``pick`` is kept.
+    Evidence is bounded so that it moves a pick only when it identifies a row:
+
+    - The winner must carry at least two of the row's values, or every value when
+      the row has only one. A single shared value (a quantity ``"10"``, a word
+      like ``"of"``) also sits on other rows, and a correct pick can lack evidence
+      of its own (a cell wrapped onto a second visual line, a value OCR misread).
+    - Under ``llm_grounded`` (``ref`` set) the winner must also be nearer the
+      model's box than ``pick``; the model's box is this mode's own evidence of
+      which row it meant.
+    - Several equal winners (identical rows) are told apart by row order, counted
+      over the eligible candidates other than ``pick``: the winner nearest that
+      position, the earlier one on a tie.
     """
     scored = [
         (_row_evidence(c, page_data_by_page, needles), c)
         for c in candidates
-        if c[0] <= _TIER_SUBSTRING_INSIDE_WORD
+        if c[0] <= _TIER_SUBSTRING_EMBEDDED
     ]
     most = max((score for score, _c in scored), default=0)
-    if most == 0:
+    if most < min(2, len(needles)):
         return pick
     pool = [c for score, c in scored if score == most]
-    if len(pool) > 1 and most < 2:
-        return pick
     top = min(c[0] for c in pool)
-    chosen = _choose_candidate(
-        [c for c in pool if c[0] == top], occurrence_index, ref, norm_value
+    pool = [c for c in pool if c[0] == top]
+    if ref is not None:
+        chosen = _choose_candidate(pool, None, ref, norm_value)
+        if chosen is None or _ref_distance(chosen, ref) >= _ref_distance(pick, ref):
+            return pick
+        return chosen
+    if occurrence_index is None or len(pool) == 1:
+        chosen = _choose_candidate(pool, occurrence_index, None, norm_value)
+        return chosen if chosen is not None else pick
+    # Row order over the eligible candidates other than the pick, which has no
+    # evidence for this row and is typically the header row order counted as one.
+    pick_key = _reading_order_key(pick)
+    ordered = sorted(
+        (c for _score, c in scored if _reading_order_key(c) != pick_key),
+        key=_reading_order_key,
     )
-    return chosen if chosen is not None else pick
+    target = min(max(occurrence_index, 0), len(ordered) - 1)
+    position = {id(c): k for k, c in enumerate(ordered)}
+    return min(
+        pool,
+        key=lambda c: (
+            abs(position.get(id(c), target) - target),
+            _reading_order_key(c),
+        ),
+    )
+
+
+def _ref_distance(candidate: _Candidate, ref: Tuple[int, float, float]) -> float:
+    """Squared distance from a candidate's centre to the model's box, or inf."""
+    centre = _box_center(candidate[1])
+    if centre is None:
+        return float("inf")
+    if candidate[1].get("page") != ref[0]:
+        return float("inf")
+    return (centre[0] - ref[1]) ** 2 + (centre[1] - ref[2]) ** 2
 
 
 def match_value_to_geometry(

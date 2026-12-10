@@ -3103,6 +3103,9 @@ class TestAValueSpelledWithPunctuationIsOneToken:
             ("co", "co-op", [0]),  # no mark inside "co": "-" stays a boundary
             ("neil", "o'neil", [2]),
             ("st. louis", "st. louis.mo", []),
+            ("o'neil", "o'neil's", [0]),  # a possessive ends the name
+            ("d'or", "d'or’s", [0]),
+            ("o'neil", "o'neill", []),
         ],
     )
     def test_word_starts(self, needle, hay, expected):
@@ -3357,6 +3360,125 @@ class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
             for i in (0, 1)
         ]
         assert tops == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_identical_rows_anywhere_in_the_column_keep_row_order(self):
+        rows = [
+            ("Flour", 0.2),
+            ("Sugar", 0.3),
+            ("Flour", 0.4),
+            ("Salt", 0.5),
+            ("Flour", 0.6),
+        ]
+        lines = [_line("Weight (kg)", 0.1, 0.1)] + [
+            _line(f"{n} 10kg", 0.1, t) for n, t in rows
+        ]
+        pd = {1: _page(lines)}
+        tops = [
+            g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=[n, "10"]
+            )[0]["boundingBox"]["top"]
+            for i, (n, _t) in enumerate(rows)
+        ]
+        assert tops == [pytest.approx(t) for _n, t in rows]
+
+    def test_one_shared_value_does_not_move_a_pick_whose_row_shows_none(self):
+        # Row 0's cell wrapped onto a second visual line: its "kg" line carries
+        # neither "Organic flour" nor "10". Row 1 carries "10", one of two values.
+        lines = [
+            _line("Organic", 0.1, 0.10),
+            _line("10", 0.4, 0.10),
+            _line("flour kg", 0.1, 0.12),
+            _line("Rye 10 kg", 0.1, 0.20),
+        ]
+        pd = {1: _page(lines)}
+        kwargs = {"occurrence_index": 0}
+        plain = g.match_value_to_geometry("kg", pd, **kwargs)
+        with_row = g.match_value_to_geometry(
+            "kg", pd, row_values=["Organic flour", "10"], **kwargs
+        )
+        assert with_row == plain
+        assert plain[0]["boundingBox"]["top"] == pytest.approx(0.12)
+
+    def test_evidence_never_moves_a_pick_onto_a_line_inside_a_longer_word(self):
+        pd = {
+            1: _page([_line("Smith Jon", 0.1, 0.1), _line("Smithson John", 0.1, 0.2)])
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "Smith", pd, occurrence_index=0, row_values=["John"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.1)
+
+    def test_under_llm_grounded_the_model_box_on_the_pick_is_kept(self):
+        lines = [
+            _line("Organic", 0.1, 0.10),
+            _line("10", 0.4, 0.10),
+            _line("flour kg", 0.1, 0.12),
+            _line("Rye 10 kg", 0.1, 0.20),
+            _line("Oat 10 kg", 0.1, 0.30),
+        ]
+        model = {
+            "page": 1,
+            "boundingBox": {"left": 0.1, "top": 0.12, "width": 0.1, "height": 0.02},
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, model, row_values=["Rye", "10"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.12)
+
+    def test_a_short_row_line_inside_a_tall_unit_line_is_on_its_row(self):
+        # Only the row line's centre lies inside the unit line.
+        lines = [_line("(kg)", 0.5, 0.05)]
+        for n, q, t in self.ROWS:
+            lines += [
+                _line("kg", 0.5, t, height=0.04),
+                _line(f"{n} {q}", 0.1, t + 0.025, height=0.01),
+            ]
+        assert self._tops(lines) == self._want()
+
+    def test_a_tall_row_line_holding_the_unit_line_is_on_its_row(self):
+        # Only the unit line's centre lies inside the row line, which starts
+        # above it, so the search window must reach back by the tallest line.
+        lines = [_line("(kg)", 0.5, 0.05)]
+        for n, q, t in self.ROWS:
+            lines += [
+                _line("kg", 0.5, t, height=0.01),
+                _line(f"{n} {q}", 0.1, t - 0.03, height=0.05),
+            ]
+        assert self._tops(lines) == self._want()
+
+    def test_among_equal_evidence_the_better_tier_wins(self):
+        lines = [
+            _line("(kg)", 0.5, 0.1),
+            _line("Flour 10kg", 0.1, 0.2),
+            _line("Flour 10 kg", 0.6, 0.2),
+        ]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["Flour", "10"]
+        )
+        assert geom["boundingBox"]["left"] == pytest.approx(0.6)
+
+    def test_a_row_value_written_against_a_number_is_evidence(self):
+        lines = [
+            _line("(kg)", 0.5, 0.1),
+            _line("X1 kg", 0.1, 0.2),
+            _line("Y1 kg", 0.1, 0.3),
+        ]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["X"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.2)
+
+    def test_a_row_number_inside_a_longer_number_is_not_evidence(self):
+        # "1" is not on the "10 kg" row, so only the "1 kg" row carries both values.
+        lines = [
+            _line("(kg)", 0.5, 0.1),
+            _line("Flour 10 kg", 0.1, 0.2),
+            _line("Flour 1 kg", 0.1, 0.3),
+        ]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["Flour", "1"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.3)
 
     def test_the_row_values_that_say_nothing_are_dropped(self):
         needles = g._row_needles(

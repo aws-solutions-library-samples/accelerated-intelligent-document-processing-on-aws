@@ -1430,7 +1430,9 @@ Key behaviors:
   way. For a value without one the punctuation joins two words rather than
   continuing one (`Co` in `Co-op`, `Smith` in `Smith-Jones`, `Neil` in `O'Neil`), so
   it stays a boundary; reading every `.` or `-` beside a letter as a continuation
-  would reject those. An edge where a letter meets a digit is **glued**
+  would reject those. A possessive `'s` after a value's own apostrophe ends the
+  token (`_is_possessive`), so `O'Neil` is whole in `O'Neil's` and a short name such
+  as `D'Or` keeps its candidate in `D'Or's`. An edge where a letter meets a digit is **glued**
   (`_edge_kind`): `kg` in `10kg`, `USD` in `USD1,250.00` and `CA` in `CA95112` are
   usually the word, and `M` in `M1` or `B` in `4B` usually a letter of a code, so
   a glued occurrence is kept at any length and ranked as `_TIER_SUBSTRING_EMBEDDED`,
@@ -1479,7 +1481,9 @@ Key behaviors:
   grounded it on an unrelated `PA` elsewhere on the page; a short key inside a
   longer word of the string is no longer a piece, while a longer key inside a word,
   and a number inside a longer number, still are, because the matcher keeps those
-  as demoted candidates.
+  as demoted candidates. The check reads the key as written: a fragment the matcher
+  would find only through a reformatted variant (a date written another way) is not
+  a piece, as it was not before.
 
   **Measured on lines from the PDF text layer of `samples/`, not on Textract
   output.** Grounding every distinct letter-bearing word of 51 sections (up to three
@@ -1522,28 +1526,44 @@ Key behaviors:
   the pick's **visual row** (the lines on its page whose vertical centre falls in
   its line, or which hold its centre, found through a per-page index sorted by top,
   `_vertical_index`) carries none of them, every candidate holding the value on a
-  single line (`_TIER_SUBSTRING_INSIDE_WORD` or better; substring tiers are
-  collected even when the exact-index fast path matched) is scored by how many of
-  the row's values its visual row carries, whole by `_substring_tier`'s rule. The
-  highest score wins. A tie at two or more values (two identical rows) goes to the
-  usual disambiguators; a tie at one is too weak to choose by (a quantity `1`, a word
-  like `of`) and the pick is kept, as it is when no candidate scores. A pick that
-  already has evidence is never moved. ⚠️ The residual: when none of the row's values
-  is printed as extracted (a reformatted date, a normalized name), nothing on the
-  page tells the header from the rows and the header still wins.
+  single line as a whole word or number, or written against a number
+  (`_TIER_SUBSTRING_EMBEDDED` or better; substring tiers are collected even when the
+  exact-index fast path matched), is scored by how many of the row's values its
+  visual row carries, whole by `_substring_tier`'s rule. A pick that has evidence is
+  never moved, and the evidence is bounded so that it moves a pick only when it
+  identifies a row:
 
-  Measured on the same corpus, in a mode that grounds each word of a
-  2–10-word line as a table cell (occurrence index = rank of its line among lines
-  printing it whole, the line's other words as `row_values`): 171 of 7,872 boxes
-  moved onto the cell's own line, 32 moved between two other lines holding the
-  word, mostly onto a neighbouring cell of the same visual row, and none moved off
-  its own line or onto a weaker occurrence. A first version that accepted any one
-  shared value moved two boxes onto a weaker line (`5` of `Page 1 of 5` onto
-  `06/05`, through `1` and `of`), which is why a single shared value does not
-  decide a tie. On a 300-row, four-column synthetic table, grounding took 1.13 s
-  before and 1.22 s after with the rows on one line and no header, and 1.12 s and
-  1.62 s with a `(kg)` header, where the second figure includes the work that now
-  gives each row its own box.
+  - The winner must carry at least two of the row's values, or all of them when the
+    row has one. One shared value is not enough because it is usually on other rows
+    too, and because a correct pick can lack evidence of its own: a cell wrapped
+    onto a second visual line, or a value OCR misread. Measured on the same corpus,
+    accepting one shared value moved `5` of `Page 1 of 5` onto `06/05` through `1`
+    and `of`.
+  - A line holding the value only inside a longer word is never a winner, so a
+    whole-word `Smith` is not moved onto `Smithson` by a shared first name.
+  - Under `llm_grounded` the winner must also be nearer the model's box than the
+    pick: the box is that mode's own evidence of which row was meant.
+  - Equal winners (identical rows) are told apart by row order counted over the
+    eligible candidates other than the pick, which is typically the header, and the
+    winner nearest that position is taken.
+
+  ⚠️ Two residuals. When none of the row's values is printed as extracted (a
+  reformatted date, a normalized name), nothing on the page tells the header from
+  the rows and the header still wins. And a row whose own visual row shows none of
+  its values is moved when another line carries two of them, so a correct pick can
+  still go to a row sharing two values with it.
+
+  Measured on the same corpus, in a mode that grounds each word of a 2–10-word line
+  as a table cell (occurrence index = rank of its line among lines printing it
+  whole, the line's other words as `row_values`): against the code before these
+  follow-ups, 219 of 7,872 boxes moved onto the cell's own line, 4 onto a whole
+  occurrence from an embedded one, 6 between two other lines holding the word, and
+  none onto a weaker occurrence. That mode cannot exercise the residuals, because a
+  cell's row values come from its own line by construction; they are pinned by
+  tests. On a 300-row, four-column synthetic table, grounding took 1.03 s before and
+  1.13 s after with the rows on one line and no header, and 1.03 s and 1.45 s with a
+  `(kg)` header, where the second figure includes the work that now gives each row
+  its own box.
 - **Word-span narrowing** of a value found inside a longer line (the value-in-line
   tiers, `_TIER_SUBSTRING`, `_TIER_SUBSTRING_EMBEDDED` and
   `_TIER_SUBSTRING_INSIDE_WORD`): `_word_span_box` joins the
@@ -1640,9 +1660,11 @@ that pass the same exact ceiling `_levenshtein_can_reach` applies
 (`_length_can_reach`). Neither changes a result: over the sample corpus described
 under the word-boundary rule every box was unchanged, as was every call the test suite makes. They matter most for a
 short value found only inside longer words, which since #2456 has no candidate to
-stop at: on a synthetic 1,800-line page `M` took 11.6 ms per call before and 3.6 ms
-after (3.3 ms before #2456), `PA` 8.8 ms and 1.9 ms (1.7 ms), and a value matching
-nothing about 7.5 ms and 0.9 ms. Without the evaluation module the length index is
+stop at: on a synthetic 1,800-line page `M` took 10.8 ms per call before and 3.3 ms
+after (3.0 ms before #2456), `PA` 8.1 ms and 1.7 ms (1.6 ms), and a value matching
+nothing about 6.9 ms and 0.8 ms. A value that does match a whole word got slower,
+by the internal-punctuation check on every occurrence: `Card` 1.44 ms and 1.62 ms,
+`Deposit` 1.48 ms and 1.74 ms. Without the evaluation module the length index is
 not built and the character pass applies the ceiling per line, as before. `_ground_shard_assessment` logs the row count + duration so a
 regression can never again be a silent multi-minute hang.
 
