@@ -342,21 +342,22 @@ def _get_document(event: Dict[str, Any]) -> Any:
     # Computed rather than stored, so the web UI can tell a test-run document from
     # an upload without repeating the rule (it hides Use As Evaluation Baseline,
     # which copyToBaseline refuses for such a document).
-    item = dict(_expand_stored_pages(item))
+    item = dict(_expand_stored_item(item))
     item["IsTestRunDocument"] = is_test_run
     return _to_native(item)
 
 
-def _expand_stored_pages(item: Dict[str, Any]) -> Dict[str, Any]:
-    """The row with a compressed page list expanded back into ``Pages``.
+def _expand_stored_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """The row with its compressed page list and review history expanded.
 
     A document whose page list does not fit the item inline stores it compressed
-    (``idp_common.stored_pages.pack_pages``, GitHub #2439), and the web UI reads
-    ``Pages`` from this answer.
+    (``idp_common.stored_pages.pack_pages``, GitHub #2439), and a long review
+    history is folded the same way (``plan_review_history_fit``). The web UI
+    reads ``Pages`` and ``HITLReviewHistory`` from this answer.
     """
-    from idp_common.stored_pages import expand_stored_pages
+    from idp_common.stored_pages import expand_stored_item
 
-    return expand_stored_pages(item)
+    return expand_stored_item(item)
 
 
 def _may_read_test_runs(event: Dict[str, Any]) -> bool:

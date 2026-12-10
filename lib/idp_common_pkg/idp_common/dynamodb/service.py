@@ -17,6 +17,8 @@ import uuid
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
+from botocore.exceptions import BotoCoreError, ClientError
+
 from idp_common import testrun_documents
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
@@ -37,9 +39,14 @@ from idp_common.models import (
 from idp_common.review_queues.statuses import LEGACY_PENDING
 from idp_common.stored_pages import (
     PAGES_STORED_ATTRIBUTES,
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
     UNWRITTEN_ATTRIBUTES_RESERVE,
+    append_review_history_entries,
     expand_stored_pages,
+    expand_stored_review_history,
     pack_pages,
+    pack_review_history,
     page_list_budget,
     stored_pages,
     updated_attributes_size,
@@ -48,15 +55,17 @@ from idp_common.utils import cumulative_metering, merge_metering_data
 
 logger = logging.getLogger(__name__)
 
-#: The tracking-row attribute holding a document's review history: the legacy
-#: review's records, and an entry for each reprocess that superseded a finished
-#: review (``idp_common.run_plan.reprocess``).
-REVIEW_HISTORY_ATTRIBUTE = "HITLReviewHistory"
+# REVIEW_HISTORY_ATTRIBUTE, imported above, is the tracking-row attribute holding
+# a document's review history: the legacy review's records, and an entry for each
+# reprocess that superseded a finished review (``idp_common.run_plan.reprocess``).
+# A long history is folded into REVIEW_HISTORY_COMPRESSED_ATTRIBUTE; see
+# ``idp_common.stored_pages``.
 
 #: What ``read_review_record`` reads: the history, who finished the last review,
 #: and the queue cycle it was.
 REVIEW_RECORD_ATTRIBUTES = (
     REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
     "HITLStatus",
     "HITLReviewedBy",
     "HITLReviewedByEmail",
@@ -1601,7 +1610,14 @@ class DocumentDynamoDBService:
         # Create the main document item
         doc_item = self._document_to_create_item(document, expires_after)
         if review_history:
-            doc_item[REVIEW_HISTORY_ATTRIBUTE] = [dict(e) for e in review_history]
+            # Inline while it fits, folded as an append would leave it otherwise.
+            doc_item.update(
+                pack_review_history(
+                    [dict(e) for e in review_history],
+                    other_bytes=updated_attributes_size(doc_item),
+                    document_key=document.input_key,
+                )
+            )
 
         # Generate shard information for list partition
         list_pk, list_sk = self._generate_shard_info(document.queued_time)
@@ -1878,7 +1894,8 @@ class DocumentDynamoDBService:
 
         ``HITLReviewHistory`` and the attributes that say who finished the last
         review and in which queue cycle (``REVIEW_RECORD_ATTRIBUTES``). None of
-        them is on the ``Document`` model. Empty when the row does not exist.
+        them is on the ``Document`` model. Empty when the row does not exist. A
+        folded history is expanded, so ``HITLReviewHistory`` is the whole of it.
 
         Raises:
             DynamoDBError: If the DynamoDB operation fails
@@ -1890,7 +1907,7 @@ class DocumentDynamoDBService:
             projection_expression=", ".join(names),
             expression_attribute_names=names,
         )
-        return dict(item or {})
+        return dict(expand_stored_review_history(item or {}))
 
     def append_review_history(
         self, object_key: str, entries: Sequence[Mapping[str, Any]]
@@ -1898,26 +1915,38 @@ class DocumentDynamoDBService:
         """Append entries to a document's ``HITLReviewHistory``.
 
         Appended by DynamoDB (``list_append``), as every writer of the attribute
-        does, so a concurrent append is not lost. Requires the row to exist.
+        does, so a concurrent append is not lost, and the history folded after
+        if it no longer fits (``idp_common.stored_pages``). Requires the row to
+        exist.
 
         Raises:
             DynamoDBError: If the DynamoDB operation fails
         """
         if not entries:
             return
-        self.client.update_item(
-            key={"PK": f"doc#{object_key}", "SK": "none"},
-            update_expression=(
-                "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
-            ),
-            expression_attribute_names={"#h": REVIEW_HISTORY_ATTRIBUTE},
-            expression_attribute_values={
-                ":empty": [],
-                ":entries": [dict(e) for e in entries],
-            },
-            return_values="NONE",
-            condition_expression="attribute_exists(PK)",
-        )
+        try:
+            append_review_history_entries(
+                self.client.table,
+                {
+                    "Key": {"PK": f"doc#{object_key}", "SK": "none"},
+                    "UpdateExpression": (
+                        "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
+                    ),
+                    "ExpressionAttributeNames": {"#h": REVIEW_HISTORY_ATTRIBUTE},
+                    "ExpressionAttributeValues": {
+                        ":empty": [],
+                        ":entries": [dict(e) for e in entries],
+                    },
+                    "ConditionExpression": "attribute_exists(PK)",
+                },
+            )
+        except ClientError as e:
+            error = e.response.get("Error") or {}
+            raise DynamoDBError(
+                f"Update item failed: {error.get('Message')}", error.get("Code")
+            ) from e
+        except BotoCoreError as e:
+            raise DynamoDBError(f"BotoCore error: {e}") from e
 
     def remove_attributes(self, object_key: str, names: Sequence[str]) -> None:
         """Remove the named attributes from a document's tracking row.

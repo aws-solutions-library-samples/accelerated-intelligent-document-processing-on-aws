@@ -3747,6 +3747,10 @@
     "defaultMessage": "Uploaded again",
     "description": "Event in a document's history: a file with the same name was uploaded again, replacing the document's results."
   },
+  "documentHistory.event.reviewHistoryElided": {
+    "defaultMessage": "Older review records removed to fit the size limit",
+    "description": "Event in a document's history: the document's review records had grown too large to store, so its oldest ones that had no history entry of their own were removed and are no longer listed here. It sits where the removed records were."
+  },
   "documentHistory.event.runFinished": {
     "defaultMessage": "Processing run finished",
     "description": "Event in a document's history: a processing run of the document ended (successfully or not)."
