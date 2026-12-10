@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Mapping, Optional, Union
 
 import boto3
 
+from idp_common.aws_retry import S3_RETRY_CONFIG
+
 from ..utils import parse_s3_uri
 
 logger = logging.getLogger(__name__)
@@ -26,7 +28,7 @@ def get_s3_client():
     """
     global _s3_client
     if _s3_client is None:
-        _s3_client = boto3.client("s3")
+        _s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
     return _s3_client
 
 

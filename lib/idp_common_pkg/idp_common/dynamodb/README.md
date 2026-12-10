@@ -426,6 +426,22 @@ except DynamoDBError as e:
     logger.error(f"Error code: {e.error_code}")
 ```
 
+A `DynamoDBError` raised from a failed call chains the botocore error it wraps
+(`raise ... from`), so `idp_common.utils.transient_errors.is_transient_error` sees a
+throttle or a 5xx underneath it and a Lambda handler can let the state machine retry
+the step.
+
+## Retries
+
+`DynamoDBClient` builds its resource with `idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`:
+botocore's `standard` mode with 6 attempts per call. The mode is set rather than
+inherited because botocore 1.44.0 changed the default from `legacy` (10 attempts,
+25.5 s of backoff) to `standard` (4 attempts), and 4 attempts ride out a 5-second
+throttle burst only 14% of the time. `aws_retry`'s docstring has the measurements, and
+`tests/unit/test_aws_retry.py` drives this client through a real botocore client to
+check them. The configuration table's resource in `ConfigurationManager` uses the same
+setting.
+
 ## Environment Variables
 
 The module uses these environment variables:

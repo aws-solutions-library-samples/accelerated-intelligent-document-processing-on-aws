@@ -41,12 +41,22 @@ T = TypeVar("T")
 # call site.
 #
 # ⚠️ **It is not the only retry layer, and each attempt here is a whole client call.**
-# Measured against the installed botocore (1.42.97): with no ``retries`` override a
-# client runs in ``legacy`` mode, and legacy's DynamoDB entry in botocore's own
-# ``_retry.json`` is ``max_attempts: 10`` with exponential backoff from a 0.05 s base —
-# 25.5 s of sleeps inside ONE call to ``table.delete_item``. So a bare
-# ``boto3.resource("dynamodb")`` already retries a throttle beneath this ladder, and an
-# attempt count here multiplies that: four attempts is up to 103 s, which outlives the
+# A client built with no ``retries`` override runs botocore's DEFAULT mode, and which
+# mode that is depends on the botocore in the process: ``legacy`` before 1.44.0 (the
+# Lambda runtime's bundled copy, for a function on the shared layers, may still be one
+# of those) and ``standard`` from 1.44.0. Measured through a real client
+# (``tests/unit/test_botocore_retry_defaults.py`` pins the ``standard`` figures):
+#
+# - ``legacy``: DynamoDB's entry in botocore's ``_retry.json`` is ``max_attempts: 10``
+#   with exponential backoff from a 0.05 s base, 25.5 s of sleeps inside ONE call to
+#   ``table.delete_item``.
+# - ``standard``: 4 attempts, with jittered sleeps that measured about 3 s a call and
+#   at most about 5.5 s, plus a per-client retry quota, so a long-lived client stops
+#   retrying after a run of failed calls (measured: 34 consecutive throttles).
+#
+# So a bare ``boto3.resource("dynamodb")`` already retries a throttle beneath this
+# ladder, and an attempt count here multiplies that. The bound to design against is
+# legacy's: four attempts is up to 103 s, which outlives the
 # 60 s timeout on the delete resolver and the 29 s on its dispatcher. Two stacked ladders
 # is how a retry becomes an outage (the note in ``idp_common.bedrock.client`` records the
 # same defect costing 900 s inside a 900 s function), and a ladder that outlives its
@@ -59,9 +69,12 @@ T = TypeVar("T")
 # ordinary case, where a momentary throttle clears in well under a second.
 #
 # Two consequences worth stating rather than leaving to be inferred. Under *sustained*
-# throttling with a bare client, the first attempt alone spends the client's 25.5 s, so
-# this ladder contributes one attempt and no sleeps: the retrying is botocore's, and this
-# layer's value there is that it stops rather than multiplies. And the bound is on attempt
+# throttling with a bare ``legacy`` client, the first attempt alone spends the client's
+# 25.5 s, so this ladder contributes one attempt and no sleeps: the retrying is
+# botocore's, and this layer's value there is that it stops rather than multiplies.
+# With a ``standard`` client the first attempt spends a few seconds, so this ladder
+# adds an attempt or two inside its budget, and once that client's retry quota is
+# spent its calls fail at once and every retry left is this ladder's. And the bound is on attempt
 # *starts*, so an attempt that runs long after the budget was checked still runs to
 # completion — four fast attempts followed by one slow one exceeds 5 s of added time.
 #
@@ -150,8 +163,9 @@ def _call_with_retry(description: str, call: Callable[..., T], **kwargs: Any) ->
 
     ⚠️ **The budget is in seconds as well as attempts, because the attempt count alone
     does not bound the wall clock.** Each attempt here is a whole *client* call, and a
-    client in botocore's default ``legacy`` mode spends up to 25.5 s of its own retries
-    inside one of them for DynamoDB — so four attempts is up to 103 s, against a 60 s
+    client in botocore's ``legacy`` mode (the default before botocore 1.44.0) spends up
+    to 25.5 s of its own retries inside one of them for DynamoDB; ``standard`` (the
+    default from 1.44.0) spends a few seconds. With legacy, four attempts is up to 103 s, against a 60 s
     Lambda timeout on the delete resolver and 29 s on the dispatcher in front of it. A
     ladder that runs past the caller's timeout reports nothing at all, which is worse than
     the failure it was trying to avoid. So no further attempt **starts** once

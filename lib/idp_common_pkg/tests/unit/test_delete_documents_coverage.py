@@ -2243,11 +2243,13 @@ class TestSelectionReadsThePartitionKey:
 
 #: How the retryability partition below is expected to fall, by error code. Written out
 #: rather than computed from the same checkers the implementation consults, which would
-#: assert nothing. Measured against botocore 1.42.97's own throttling and transient
-#: tables; the two write-conflict shapes are the ones worth reading twice — botocore's
-#: `standard` checkers do not treat either as retryable, so this ladder does not retry
-#: them, while legacy client-level retries (what a bare `boto3.resource` gets) do retry
-#: `ReplicatedWriteConflictException` through a 409 policy of their own.
+#: assert nothing. Taken from botocore's throttling and transient tables, which this
+#: ladder consults and which are the same in botocore 1.42.97 and 1.44.22; the two
+#: write-conflict shapes are the ones worth reading twice — those two checkers do not
+#: treat either as retryable, so this ladder does not retry them, while a bare client
+#: does retry `ReplicatedWriteConflictException` beneath it: `legacy` mode through a 409
+#: policy of its own, `standard` mode through `ModeledRetryableChecker`, because the
+#: service model marks it retryable (`test_botocore_retry_defaults.py` measures it).
 RETRYABLE_BY_CODE = {
     "ThrottlingException": True,
     "ProvisionedThroughputExceededException": True,
