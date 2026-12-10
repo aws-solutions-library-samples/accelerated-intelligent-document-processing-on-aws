@@ -32,8 +32,18 @@ from idp_common.models import (
     coerce_revision,
     deserialize_issue_list,
     serialize_issue_list,
+    shorten_class_reasons,
 )
 from idp_common.review_queues.statuses import LEGACY_PENDING
+from idp_common.stored_pages import (
+    PAGES_STORED_ATTRIBUTES,
+    UNWRITTEN_ATTRIBUTES_RESERVE,
+    expand_stored_pages,
+    pack_pages,
+    page_list_budget,
+    stored_pages,
+    updated_attributes_size,
+)
 from idp_common.utils import cumulative_metering, merge_metering_data
 
 logger = logging.getLogger(__name__)
@@ -910,7 +920,10 @@ class DocumentDynamoDBService:
             expression_names["#PageCount"] = "PageCount"
             expression_values[":PageCount"] = document.num_pages
 
-        # Convert pages
+        # Convert pages. Packed below, once every other value of this update is
+        # known, because the page list's budget is what the rest leaves (#2439).
+        page_removals: List[str] = []
+        pages_to_store: List[Dict[str, Any]] = []
         if document.pages:
             pages_data = []
             for page_id, page in document.pages.items():
@@ -941,10 +954,7 @@ class DocumentDynamoDBService:
                 page_data.update(serialize_page_classification_signals(page))
                 pages_data.append(page_data)
 
-            if pages_data:
-                set_expressions.append("#Pages = :Pages")
-                expression_names["#Pages"] = "Pages"
-                expression_values[":Pages"] = pages_data
+            pages_to_store = pages_data
 
         # Convert sections
         if document.sections:
@@ -1252,6 +1262,27 @@ class DocumentDynamoDBService:
                 expression_names["#HasProcessingIssues"] = "HasProcessingIssues"
                 expression_values[":HasProcessingIssues"] = "true"
 
+        if pages_to_store:
+            # In whichever form fits what the rest of this update leaves (#2439),
+            # with the other form removed so a document that crossed the threshold
+            # between two steps does not keep a stale copy beside the current one.
+            stored = pack_pages(
+                pages_to_store,
+                shorten_reasons=shorten_class_reasons,
+                budget=page_list_budget(
+                    updated_attributes_size(expression_values),
+                    reserve=UNWRITTEN_ATTRIBUTES_RESERVE,
+                ),
+                document_key=document.input_key,
+            )
+            for name in PAGES_STORED_ATTRIBUTES:
+                expression_names[f"#{name}"] = name
+                if name in stored:
+                    set_expressions.append(f"#{name} = :{name}")
+                    expression_values[f":{name}"] = stored[name]
+                else:
+                    page_removals.append(f"#{name}")
+
         # Build update expression with optional REMOVE clause
         update_expression = "SET " + ", ".join(set_expressions)
 
@@ -1260,6 +1291,7 @@ class DocumentDynamoDBService:
         if document.hitl_status:
             if document.hitl_status not in LEGACY_PENDING:
                 remove_expressions.append("HITLPendingReview")
+        remove_expressions.extend(page_removals)
         if remove_expressions:
             update_expression += " REMOVE " + ", ".join(remove_expressions)
 
@@ -1334,9 +1366,9 @@ class DocumentDynamoDBService:
                 logger.warning(f"Error processing metering data: {e}, using empty dict")
                 doc.metering = {}
 
-        # Convert pages
-        pages_data = item.get("Pages", [])
-        if pages_data is not None:  # Ensure pages_data is not None before iterating
+        # Convert pages, from whichever form they were stored in (#2439).
+        pages_data = stored_pages(item)
+        if pages_data:
             for page_data in pages_data:
                 page_id = str(page_data.get("Id"))
                 text_uri = page_data.get("TextUri")
@@ -2817,6 +2849,7 @@ class DocumentDynamoDBService:
                 sections_data.append(section_data)
             item["Sections"] = sections_data
 
+        run_pages: List[Dict[str, Any]] = []
         if document.pages:
             pages_data = []
             for page_id, page in document.pages.items():
@@ -2838,10 +2871,25 @@ class DocumentDynamoDBService:
                 page_snapshot.update(serialize_page_classification_signals(page))
                 pages_data.append(page_snapshot)
             if pages_data:
-                item["Pages"] = pages_data
+                run_pages = pages_data
 
         if expires_after:
             item["ExpiresAfter"] = expires_after
+
+        if run_pages:
+            # Bounded like the live item's list (#2439): a run item is the same
+            # size problem, written whole once with put_item, so everything else
+            # on it is known and only a small margin is reserved.
+            item.update(
+                pack_pages(
+                    run_pages,
+                    shorten_reasons=shorten_class_reasons,
+                    budget=page_list_budget(
+                        updated_attributes_size(item), reserve=1024
+                    ),
+                    document_key=document.input_key,
+                )
+            )
 
         item = convert_floats_to_decimal(item)  # type: ignore[assignment]
         # Idempotent create: EventBridge delivers Step Functions events
@@ -2902,7 +2950,7 @@ class DocumentDynamoDBService:
             if exclusive_start_key:
                 kwargs["exclusive_start_key"] = exclusive_start_key
             response = self.client.query(**kwargs)
-            runs.extend(response.get("Items", []))
+            runs.extend(expand_stored_pages(run) for run in response.get("Items", []))
             exclusive_start_key = response.get("LastEvaluatedKey")
             if not exclusive_start_key:
                 break
@@ -2915,7 +2963,9 @@ class DocumentDynamoDBService:
     ) -> Optional[Dict[str, Any]]:
         """Get a single run (version) item for a document."""
         item = self.client.get_item({"PK": f"doc#{object_key}", "SK": f"run#{run_id}"})
-        return convert_decimals_to_native(item) if item else None  # type: ignore[return-value]
+        if not item:
+            return None
+        return convert_decimals_to_native(expand_stored_pages(item))  # type: ignore[return-value]
 
     def delete_document_run(self, object_key: str, run_id: str) -> bool:
         """

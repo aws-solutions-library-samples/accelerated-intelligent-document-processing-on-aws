@@ -31,6 +31,7 @@ from idp_common.review_queues.testset_docs import (
 from idp_common.review_queues.testset_summaries import summarize_document
 from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.sender import EVENT_DOCUMENT_RUN_REQUESTED, send_run
+from idp_common.stored_pages import expand_stored_pages
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -1168,7 +1169,9 @@ def build_document_response(object_key):
     """Build standard document response."""
     table = dynamodb.Table(TRACKING_TABLE_NAME)
     response = table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    doc = response.get("Item", {})
+    # A long document's page list may be stored compressed (#2439); the response
+    # carries it as ``Pages`` either way.
+    doc = expand_stored_pages(response.get("Item", {}))
 
     # Convert all Decimal values for JSON serialization
     doc = _convert_decimals(doc)

@@ -69,6 +69,7 @@ from idp_common.config_scope import (
     unscoped_is_denied,
 )
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
+from idp_common.stored_pages import expand_stored_pages
 from idp_common.testrun_documents import (
     RunRecordLookup,
     is_test_run_document,
@@ -246,7 +247,9 @@ def _default_model_for_region() -> str:
 def _get_document_record(object_key: str) -> dict:
     tracking_table = _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
     resp = tracking_table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    return resp.get("Item") or {}
+    # A long document's page list may be stored compressed (#2439); every page
+    # reader below reads ``Pages``.
+    return expand_stored_pages(resp.get("Item") or {})
 
 
 class ScopeLookupError(Exception):
