@@ -77,7 +77,11 @@ class SticklerConfigMapper:
         EVALUATION_METHOD_NUMERIC_EXACT: "NumericComparator",
         EVALUATION_METHOD_FUZZY: "FuzzyComparator",
         EVALUATION_METHOD_LEVENSHTEIN: "LevenshteinComparator",
-        EVALUATION_METHOD_SEMANTIC: "SemanticComparator",
+        # IDP's subclass of Stickler's SemanticComparator (same scores for the Titan
+        # models; see stickler_backend/comparators.py), but each
+        # distinct value is embedded once per evaluation through
+        # idp_common.bedrock (metered) rather than twice per compare call.
+        EVALUATION_METHOD_SEMANTIC: "IDPSemanticComparator",
         EVALUATION_METHOD_DATE: "DateComparator",  # Stickler v0.5.0+
         EVALUATION_METHOD_LLM: "IDPLLMComparator",  # IDP's Bedrock-backed comparator
         EVALUATION_METHOD_HUNGARIAN: None,  # Built-in for arrays
