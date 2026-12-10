@@ -177,3 +177,147 @@ def test_clip_under_threshold_scores_a_list_item_below_its_match_threshold_as_ze
     ).attributes[0]
     assert clipped.score == pytest.approx(0.5)
     assert unclipped.score == pytest.approx(0.75)
+
+
+# ``evaluation_threshold`` on the attribute reports the configured threshold the
+# field was scored against, whichever spelling configured it.
+
+_REPORTED_VALUES = {
+    "EXACT": ("string", "Acme Corporation", "Acme Corp"),
+    "FUZZY": ("string", "Acme Corporation", "Acme Corp"),
+    "LEVENSHTEIN": ("string", "Acme Corporation", "Acme Corp"),
+    "DATE": ("string", "2024-01-05", "2024-01-06"),
+    "NUMERIC_EXACT": ("number", 100, 250),
+}
+
+
+def _reported(method, **keys):
+    kind, expected, actual = _REPORTED_VALUES[method]
+    field = {"v": {"type": kind, "x-aws-idp-evaluation-method": method, **keys}}
+    return _evaluate(field, {"v": expected}, {"v": actual}).attributes[0]
+
+
+def _method_config(threshold):
+    return {"x-aws-idp-evaluation-method-config": {"threshold": threshold}}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("method", sorted(_REPORTED_VALUES))
+def test_a_method_config_threshold_is_reported_on_the_attribute(method):
+    attribute = _reported(method, **_method_config(0.6))
+    assert attribute.evaluation_threshold == pytest.approx(0.6)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("method", ["EXACT", "FUZZY", "LEVENSHTEIN", "DATE"])
+def test_both_threshold_spellings_report_the_same_threshold(method):
+    """``x-aws-idp-evaluation-threshold`` is a tolerance on NUMERIC_EXACT, so
+    that method has no equivalent field-level spelling and is left out."""
+    by_field = _reported(method, **{"x-aws-idp-evaluation-threshold": 0.6})
+    by_method_config = _reported(method, **_method_config(0.6))
+    assert by_method_config.evaluation_threshold == by_field.evaluation_threshold
+    assert by_method_config.matched == by_field.matched
+    assert by_method_config.score == by_field.score
+
+
+@pytest.mark.unit
+def test_a_quoted_method_config_threshold_is_reported_as_a_number():
+    attribute = _reported("FUZZY", **_method_config("0.6"))
+    assert attribute.evaluation_threshold == pytest.approx(0.6)
+
+
+@pytest.mark.unit
+def test_a_method_config_threshold_of_zero_is_reported_as_zero():
+    attribute = _reported("EXACT", **_method_config(0.0))
+    assert attribute.evaluation_threshold == 0.0
+    assert attribute.matched
+
+
+@pytest.mark.unit
+def test_the_field_threshold_is_reported_when_both_are_set():
+    attribute = _reported(
+        "FUZZY", **{"x-aws-idp-evaluation-threshold": 0.3, **_method_config(0.6)}
+    )
+    assert attribute.evaluation_threshold == pytest.approx(0.3)
+
+
+@pytest.mark.unit
+def test_on_numeric_exact_the_method_config_threshold_is_reported_beside_a_tolerance():
+    """The tolerance is not a match threshold, so the method-config value is the
+    threshold the field was scored against and the one reported."""
+    attribute = _reported(
+        "NUMERIC_EXACT",
+        **{"x-aws-idp-evaluation-threshold": 0.3, **_method_config(0.0)},
+    )
+    assert attribute.evaluation_threshold == 0.0
+    assert attribute.matched
+
+    tolerance_only = _reported(
+        "NUMERIC_EXACT", **{"x-aws-idp-evaluation-threshold": 0.3}
+    )
+    assert tolerance_only.evaluation_threshold == pytest.approx(0.3)
+
+
+@pytest.mark.unit
+def test_a_method_config_without_a_threshold_reports_none():
+    attribute = _reported(
+        "DATE", **{"x-aws-idp-evaluation-method-config": {"dayfirst": False}}
+    )
+    assert attribute.evaluation_threshold is None
+    assert _reported("FUZZY").evaluation_threshold is None
+
+
+@pytest.mark.unit
+def test_an_llm_method_config_threshold_is_not_reported(monkeypatch):
+    """The LLM comparator does not adopt a method-config threshold, so the field
+    is not scored against it and it is not reported."""
+    from idp_common.evaluation.stickler_backend import comparators
+
+    monkeypatch.setattr(
+        comparators, "compare_llm", lambda e, a, **k: (e == a, float(e == a), "stub")
+    )
+    field = {
+        "v": {
+            "type": "string",
+            "x-aws-idp-evaluation-method": "LLM",
+            **_method_config(0.6),
+        }
+    }
+    attribute = _evaluate(field, {"v": "a"}, {"v": "b"}).attributes[0]
+    assert attribute.evaluation_threshold is None
+
+
+@pytest.mark.unit
+def test_adopted_comparator_threshold_without_model_metadata_is_none():
+    from idp_common.evaluation.stickler_backend.results import (
+        adopted_comparator_threshold,
+    )
+
+    class _NoExtra:
+        json_schema_extra = None
+
+    assert adopted_comparator_threshold(None) is None
+    assert adopted_comparator_threshold(_NoExtra()) is None
+
+
+@pytest.mark.unit
+def test_adopted_comparator_threshold_reads_only_a_threshold_the_field_took():
+    from stickler.comparators import LevenshteinComparator
+    from stickler.structured_object_evaluator.models.comparable_field import (
+        ComparableField,
+    )
+
+    from idp_common.evaluation.stickler_backend.results import (
+        adopted_comparator_threshold,
+    )
+
+    adopted = ComparableField(comparator=LevenshteinComparator(threshold=0.9))
+    assert adopted_comparator_threshold(adopted) == pytest.approx(0.9)
+    # The field states its own threshold, so the comparator's is not adopted.
+    stated = ComparableField(
+        comparator=LevenshteinComparator(threshold=0.9), threshold=0.3
+    )
+    assert adopted_comparator_threshold(stated) is None
+    # A comparator's default threshold is not adopted either.
+    default = ComparableField(comparator=LevenshteinComparator())
+    assert adopted_comparator_threshold(default) is None

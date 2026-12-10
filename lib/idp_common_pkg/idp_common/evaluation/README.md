@@ -760,6 +760,14 @@ Notes:
   string. `x-aws-idp-evaluation-threshold` takes precedence when both are set,
   except on `NUMERIC_EXACT`, where the mapper turns it into the comparator's
   numeric tolerance, so the method-config `threshold` is the match threshold.
+- `AttributeEvaluationResult.evaluation_threshold` reports the configured
+  threshold the field was scored against: `x-aws-idp-evaluation-threshold` when
+  set, otherwise a method-config `threshold` that Stickler adopted (read back
+  from the built model by `results.adopted_comparator_threshold`, because no
+  schema extension records it), otherwise the `NUMERIC_EXACT` tolerance, otherwise
+  `None`. The two spellings therefore report the same value, and on
+  `NUMERIC_EXACT` a method-config `threshold` beside a tolerance is the one
+  reported. `LLM` does not adopt a method-config `threshold`, so it reports `None`.
 - `DATE` is for calendar dates only. Time-only values (e.g. `19:02`) score `0.0` — keep those on `EXACT`.
 - Fields that merely mention "date" in free text (e.g. a narrative statement) should stay on `LLM`/`SEMANTIC`, not `DATE`.
 
