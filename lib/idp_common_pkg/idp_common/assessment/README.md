@@ -1415,6 +1415,65 @@ Key behaviors:
   the same, and the tag now names the form that matched whole, `"ocr-normalized"`.
   Over the same sample documents (all but the 17-page fund factsheet, left out of
   that pass for time) none of 11,466 unchanged boxes changed tag.
+- **Word boundaries for every value but a number**
+  ([#2456](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2456)).
+  A string, date or phone value is found in a line as a whole word only when
+  neither edge meets a letter or digit on the line that would continue it
+  (`_word_starts`; a punctuation edge, or a neighbour of a script whose letters are
+  not read, is clear), so `PA` is
+  whole in `Philadelphia, PA 19104`, `PA.` and `PA-19104`, and not in `Patient`,
+  `SPA` or `PA19104`. An edge where a letter meets a digit is **glued**
+  (`_edge_kind`): `kg` in `10kg`, `USD` in `USD1,250.00` and `CA` in `CA95112` are
+  usually the word, and `M` in `M1` or `B` in `4B` usually a letter of a code, so
+  a glued occurrence is kept at any length and ranked as `_TIER_SUBSTRING_EMBEDDED`,
+  below a line printing the value on its own. A unit column grounds row by row
+  when no line prints the unit on its own, because every row then sits at that
+  tier; a header such as `Weight (kg)` is a whole-word line, so every row takes the
+  header's box, which is no better than the base, where the header shifted every
+  row by one. An edge where two letters or two digits
+  meet **cuts** through a word. A letter is read only in Latin, Greek and Cyrillic,
+  plus combining marks (`_word_class`): Han, Kana and Thai have no spaces between
+  words, and Arabic, Hebrew and Hangul attach articles and particles to the word
+  they govern, so a value inside a longer run of those letters keeps plain
+  substring matching. A digit is read in every script, so `3a` is not whole in
+  `13a` or `１３a`. Numbers keep the digit-run rule above.
+
+  A line holding the value only inside a longer word (cut) ranks as
+  `_TIER_SUBSTRING_EMBEDDED`, one place below a whole-word line, for the reason the
+  number tier is demoted rather than rejected: the line may still be the right one
+  (OCR that ran two words together), and with nothing better it keeps the box. For a
+  value of at most `_SHORT_VALUE_MAX_LEN` characters after normalization such a line
+  is **not a candidate at all**, and neither is a line that is a piece of the value
+  cut mid-word (`A` for `PA`): the field takes the no-match path, so `ocr_only`
+  emits no box and `llm_grounded` keeps the model's box tagged `"llm"`. Four
+  characters is derived from `_LEVENSHTEIN_MATCH_THRESHOLD` rather than chosen: it is
+  the longest value for which one differing character already falls below the
+  character-similarity threshold, so the ladder accepts no approximate evidence for
+  it anywhere else either (`_short_value_max_len`). A short value with no whole-word line
+  now runs the fuzzy and character-similarity passes that an embedded hit used to
+  short-circuit, the same path any unmatched value takes, measured at
+  about three times the per-call cost on a synthetic 1,800-line page. Narrowing a whole-word match to
+  its words counts whole-word occurrences only, so `PA` on the line
+  `Patient lives in PA` is boxed to its own word.
+
+  **Measured on lines from the PDF text layer of `samples/`, not on Textract
+  output.** Grounding every distinct letter-bearing word of 51 sections (up to three
+  pages each) with no disambiguator put the box on a line holding the word only
+  inside a longer word for 62% of one-character values, 57% of two, 16% of three, 13%
+  of four and 1-4% from five on, though every value was printed as a whole word in
+  its section. With the rule, 824 of those 7,290 words and 51 of 9,173 two-word
+  phrases moved onto a whole-word line, 19 more kept their line and were narrowed to
+  the word, and no box was lost or moved off a whole-word line. Every value it
+  grounds is printed as a whole word somewhere in its section, so it cannot see the
+  glued shapes; those are pinned by tests instead. With a noisy model
+  box (the word's own box plus Gaussian noise of 0.03), 156 boxes moved onto the
+  value's own line and 2 moved off it to another whole occurrence of the same common
+  word, because narrowing moved the box centres the proximity tie-break compares.
+  The 800 date- and phone-shaped values of the same pages were unchanged. The
+  measurement judges a box by the same whole-word property the rule implements, so
+  it shows where boxes moved, not that they moved to the occurrence a model meant;
+  the harness was ad hoc and is not kept in the repository.
+
 - **Word-span narrowing** of a value found inside a longer line (the value-in-line
   tiers, `_TIER_SUBSTRING` and `_TIER_SUBSTRING_EMBEDDED`): `_word_span_box` joins the
   line's `words[]` in the order the line lists them, normalizes the result the way
