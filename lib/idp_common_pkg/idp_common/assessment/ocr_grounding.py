@@ -29,6 +29,7 @@ Design notes (see scratch/assessment-ocr-grounding-plan.md):
   and ``confidence_threshold_alerts`` are unaffected.
 """
 
+import bisect
 import logging
 import re
 import unicodedata
@@ -1566,12 +1567,180 @@ def _reading_order_key(
     return (page, 0.0, 0.0)
 
 
+#: One candidate: ``(tier, geometry, geometry_source, ocr_confidence)``.
+_Candidate = Tuple[int, Dict[str, Any], str, Optional[float]]
+
+#: A row value prepared for :func:`_row_evidence`: its normalized surface
+#: forms, its hint and, for a number, its parsed value.
+_RowNeedle = Tuple[List[str], str, Optional[float]]
+
+
+def _row_needles(row_values: Optional[List[Any]], norm_value: str) -> List[_RowNeedle]:
+    """The other values of a value's row, prepared for :func:`_row_evidence`.
+
+    A value repeated down a table column (a unit, a currency, a status) is
+    printed on every row, and often once more on its own in the column header:
+    ``"Weight (kg)"`` above ``"Flour 10kg"``, ``"Sugar 5kg"``. The header is the
+    only line printing ``"kg"`` as a whole word, so it outranks every row, and
+    row order then hands that one box to every row. Tier and position cannot
+    tell a header from a row; what does is that a row's line also carries the
+    row's other values (``"Flour"``, ``"10"``) and the header carries none of
+    them. The matcher is given those values for that reason (``row_values``).
+
+    Values equal to ``norm_value``, empty ones and booleans are dropped: they
+    say nothing about which occurrence is this row's.
+    """
+    needles: List[_RowNeedle] = []
+    for raw in row_values or ():
+        if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
+            continue
+        norm = _normalize(raw)
+        if not norm or norm == norm_value:
+            continue
+        hint = _infer_hint(raw)
+        forms = _dedup_norm_variants(_value_variants(raw, hint), norm)
+        number = _parse_number(raw) if hint == HINT_NUMBER else None
+        needles.append((forms, hint, number))
+    return needles
+
+
+#: Private page-data key caching :func:`_vertical_index`.
+_VERTICAL_INDEX_CACHE_KEY = "__vertical_index_cache__"
+
+
+def _vertical_index(
+    page_data: Dict[str, Any],
+) -> Tuple[List[float], List[Tuple[float, float, str]], float]:
+    """Lines of a page sorted by top: ``(tops, [(top, bottom, norm_text)], max height)``.
+
+    Built once per page, for finding the lines that share a visual row with a
+    box in O(log n) rather than O(lines) per candidate.
+    """
+    cached = page_data.get(_VERTICAL_INDEX_CACHE_KEY)
+    if cached is not None:
+        return cached
+    _ensure_page_indexes(page_data)
+    rows: List[Tuple[float, float, str]] = []
+    for norm_text, line in page_data.get("__norm_lines_cache__") or []:
+        box = _line_box(line)
+        if norm_text and box is not None:
+            rows.append((box["top"], box["top"] + box["height"], norm_text))
+    rows.sort(key=lambda r: r[0])
+    tops = [r[0] for r in rows]
+    max_height = max((r[1] - r[0] for r in rows), default=0.0)
+    page_data[_VERTICAL_INDEX_CACHE_KEY] = (tops, rows, max_height)
+    return page_data[_VERTICAL_INDEX_CACHE_KEY]
+
+
+def _row_evidence(
+    candidate: _Candidate,
+    page_data_by_page: Dict[int, Dict[str, Any]],
+    needles: List[_RowNeedle],
+) -> int:
+    """How many of the row's values a line on the candidate's visual row carries.
+
+    The visual row is every line on the same page whose vertical centre lies
+    within the candidate's line, or which holds the candidate line's centre, so a
+    table whose OCR splits each cell into its own line is read as well as one
+    printing the row as one line. The candidate's own line is part of it. A row
+    value counts when one of those lines prints it as a whole word or number, or
+    a word written against a number, by the matcher's own rule
+    (:func:`_substring_tier`); a number inside a longer number and a word inside
+    a longer word do not.
+    """
+    geometry = candidate[1]
+    page_data = page_data_by_page.get(geometry.get("page"))
+    box = geometry.get(_ORDER_BOX_KEY) or geometry.get("boundingBox")
+    if not isinstance(page_data, dict) or not isinstance(box, dict):
+        return 0
+    try:
+        top = float(box["top"])
+        bottom = top + float(box["height"])
+    except (KeyError, TypeError, ValueError):
+        return 0
+    centre = (top + bottom) / 2
+    tops, rows, max_height = _vertical_index(page_data)
+    lo = bisect.bisect_left(tops, top - max_height)
+    hi = bisect.bisect_right(tops, bottom)
+    row_lines = [
+        norm_text
+        for line_top, line_bottom, norm_text in rows[lo:hi]
+        if top <= (line_top + line_bottom) / 2 <= bottom
+        or line_top <= centre <= line_bottom
+    ]
+    # One containment test over the whole visual row before the per-line rule,
+    # which is what keeps a row whose values are not printed cheap to rule out.
+    row_text = "\n".join(row_lines)
+    found = 0
+    for forms, hint, number in needles:
+        accepted = (
+            (_TIER_SUBSTRING,)
+            if hint == HINT_NUMBER
+            else (_TIER_SUBSTRING, _TIER_SUBSTRING_EMBEDDED)
+        )
+        if any(
+            form in row_text
+            and any(
+                form == norm_text
+                or (
+                    form in norm_text
+                    and _substring_tier(form, norm_text, hint, number) in accepted
+                )
+                for norm_text in row_lines
+            )
+            for form in forms
+        ):
+            found += 1
+    return found
+
+
+def _prefer_row_evidence(
+    pick: _Candidate,
+    candidates: List[_Candidate],
+    page_data_by_page: Dict[int, Dict[str, Any]],
+    needles: List[_RowNeedle],
+    occurrence_index: Optional[int],
+    ref: Optional[Tuple[int, float, float]],
+    norm_value: str,
+) -> _Candidate:
+    """``pick``, or the candidate whose visual row carries this row's values.
+
+    Consulted only when ``pick``'s own row carries none of them, which is the
+    column-header shape :func:`_row_needles` describes; a pick with any evidence is
+    kept. Every candidate holding the value on a single line is eligible
+    (``_TIER_SUBSTRING_INSIDE_WORD`` or better), because the header usually wins
+    on tier: it prints ``"kg"`` alone, the rows ``"10kg"``.
+
+    The candidates carrying the most of the row's values win. When several tie,
+    two or more shared values still identify a row (two identical rows), so the
+    usual disambiguators choose among them; a single shared value is too weak to
+    choose by — a quantity ``"1"``, a word like ``"of"`` — so ``pick`` is kept.
+    """
+    scored = [
+        (_row_evidence(c, page_data_by_page, needles), c)
+        for c in candidates
+        if c[0] <= _TIER_SUBSTRING_INSIDE_WORD
+    ]
+    most = max((score for score, _c in scored), default=0)
+    if most == 0:
+        return pick
+    pool = [c for score, c in scored if score == most]
+    if len(pool) > 1 and most < 2:
+        return pick
+    top = min(c[0] for c in pool)
+    chosen = _choose_candidate(
+        [c for c in pool if c[0] == top], occurrence_index, ref, norm_value
+    )
+    return chosen if chosen is not None else pick
+
+
 def match_value_to_geometry(
     value: Any,
     page_data_by_page: Dict[int, Dict[str, Any]],
     preferred_geometry: Optional[Dict[str, Any]] = None,
     occurrence_index: Optional[int] = None,
     schema_hint: Optional[Dict[str, Any]] = None,
+    row_values: Optional[List[Any]] = None,
 ) -> Optional[Tuple[Dict[str, Any], str, Optional[float]]]:
     """
     Match an extracted value to a real OCR line across the section's pages.
@@ -1600,6 +1769,10 @@ def match_value_to_geometry(
             (used only for spatial disambiguation; ignored when occurrence_index set).
         occurrence_index: 0-based position of this value among repeated occurrences,
             used for row-order disambiguation. Out-of-range clamps to the last.
+        row_values: The other values of the list item this value belongs to (a
+            table row's other cells). When the chosen line carries none of them
+            on its visual row, a line that does is preferred; see
+            :func:`_row_needles`.
 
     Returns:
         ``(geometry, geometry_source, ocr_confidence)`` where ``geometry`` is
@@ -1669,6 +1842,58 @@ def match_value_to_geometry(
     best_tier = min(tier for tier, *_ in candidates)
     best = [c for c in candidates if c[0] == best_tier]
 
+    pick = _choose_candidate(best, occurrence_index, ref, norm_value)
+
+    # A row's own values decide between the lines holding a repeated value; see
+    # _row_needles. Only consulted when the pick has no such evidence.
+    needles = _row_needles(row_values, norm_value)
+    if (
+        needles
+        and pick is not None
+        and not _row_evidence(pick, page_data_by_page, needles)
+    ):
+        if best_tier == _TIER_EXACT:
+            # The fast path stopped at EXACT; a row's line may hold the value as a
+            # substring ("10kg" under a "(kg)" header), so collect those too.
+            candidates = []
+            for page_num in sorted(page_data_by_page):
+                candidates.extend(
+                    _collect_candidates_in_page(
+                        norm_value,
+                        value_tokens,
+                        page_data_by_page[page_num],
+                        page_num,
+                        norm_variants=variants,
+                        raw_value=value,
+                        hint=hint,
+                    )
+                )
+        pick = _prefer_row_evidence(
+            pick,
+            candidates,
+            page_data_by_page,
+            needles,
+            occurrence_index,
+            ref,
+            norm_value,
+        )
+
+    if pick is None:
+        return None
+    _, geometry, source, ocr_conf = pick
+    return (_public_geometry(geometry), source, ocr_conf)
+
+
+def _choose_candidate(
+    best: List[_Candidate],
+    occurrence_index: Optional[int],
+    ref: Optional[Tuple[int, float, float]],
+    norm_value: str,
+) -> Optional[_Candidate]:
+    """Pick one of ``best``, candidates at one tier, or None when it is ambiguous.
+
+    See :func:`match_value_to_geometry` for the two disambiguators.
+    """
     # At the best matching tier the tie is about provenance rather than precision, so
     # prefer the line carrying the value as extracted over a format-bridged rendering
     # of it. Without this the tie-break below is positional, and collapsing a
@@ -1712,8 +1937,7 @@ def match_value_to_geometry(
             best = verbatim_at_tier
 
     if len(best) == 1:
-        _, geometry, source, ocr_conf = best[0]
-        return (_public_geometry(geometry), source, ocr_conf)
+        return best[0]
 
     # Ambiguous: multiple equally-good text matches (e.g. a value repeated across
     # table rows).
@@ -1726,8 +1950,7 @@ def match_value_to_geometry(
         idx = occurrence_index if occurrence_index < len(ordered) else len(ordered) - 1
         if idx < 0:
             idx = 0
-        _, geometry, source, ocr_conf = ordered[idx]
-        return (_public_geometry(geometry), source, ocr_conf)
+        return ordered[idx]
 
     # Spatial disambiguation (llm_grounded mode): proximity to the
     # LLM-estimated box, which sits at a roughly-correct distinct position per
@@ -1745,8 +1968,7 @@ def match_value_to_geometry(
 
         nearest = min(pool, key=_distance)
         if _distance(nearest) != float("inf"):
-            _, geometry, source, ocr_conf = nearest
-            return (_public_geometry(geometry), source, ocr_conf)
+            return nearest
 
     # A usable LLM reference was supplied (llm_grounded mode) but
     # couldn't disambiguate -> stay ambiguous and KEEP the LLM box (return None),
@@ -1765,9 +1987,7 @@ def match_value_to_geometry(
     # A scalar's value is identical wherever it appears, so the FIRST occurrence in
     # reading order is a sound, deterministic choice — better than no geometry.
     # (List items never reach here: they always pass an occurrence_index.)
-    first = sorted(best, key=_reading_order_key)[0]
-    _, geometry, source, ocr_conf = first
-    return (_public_geometry(geometry), source, ocr_conf)
+    return sorted(best, key=_reading_order_key)[0]
 
 
 def _field_schema_for(schema_node: Any, key: str) -> Optional[Dict[str, Any]]:
@@ -1797,6 +2017,7 @@ def _ground_node(
     occurrence_index: Optional[int] = None,
     schema_node: Optional[Dict[str, Any]] = None,
     skip_grounded: bool = False,
+    row_values: Optional[List[Any]] = None,
 ) -> None:
     """
     Recursively walk an assessment subtree, grounding leaf geometries in place.
@@ -1809,7 +2030,10 @@ def _ground_node(
     values. ``schema_node`` is the JSON-Schema fragment for the current node (its
     ``format``/``type`` give the format-matching hint), descended in parallel.
     ``skip_grounded`` leaves already-grounded leaves untouched (see
-    :func:`ground_assessment_geometry`).
+    :func:`ground_assessment_geometry`). ``row_values`` are the scalar values of
+    the list item the current node belongs to, which the matcher uses to tell a
+    row's occurrence of a repeated value from a column header's (see
+    :func:`_row_needles`); None outside a list item.
     """
     if isinstance(assessment_node, dict):
         if "confidence" in assessment_node:
@@ -1822,6 +2046,7 @@ def _ground_node(
                 geometry_mode,
                 occurrence_index,
                 schema_node,
+                row_values,
             )
             return
         # Group: descend into each child alongside the matching extraction value.
@@ -1860,6 +2085,7 @@ def _ground_node(
                 occurrence_index,
                 _field_schema_for(schema_node, key),
                 skip_grounded,
+                row_values,
             )
     elif isinstance(assessment_node, list):
         item_schema = _item_schema_of(schema_node)
@@ -1870,7 +2096,13 @@ def _ground_node(
                 else None
             )
             # The list index IS the occurrence index for row-order disambiguation;
-            # list items share the array's ``items`` schema fragment.
+            # list items share the array's ``items`` schema fragment. An item
+            # that is a record passes its scalar values down as the row's.
+            item_row_values = (
+                [v for v in item_extraction.values() if not isinstance(v, (dict, list))]
+                if isinstance(item_extraction, dict)
+                else None
+            )
             _ground_node(
                 item,
                 item_extraction,
@@ -1879,6 +2111,7 @@ def _ground_node(
                 idx,
                 item_schema,
                 skip_grounded,
+                item_row_values,
             )
 
 
@@ -1889,6 +2122,7 @@ def _ground_leaf(
     geometry_mode: str = "llm_grounded",
     occurrence_index: Optional[int] = None,
     schema_node: Optional[Dict[str, Any]] = None,
+    row_values: Optional[List[Any]] = None,
 ) -> None:
     """Ground a single leaf assessment (has a ``confidence`` key) in place."""
     existing_geometry = leaf.get("geometry")
@@ -1898,7 +2132,7 @@ def _ground_leaf(
         # NOT used as a reference — repeated values are disambiguated by row order
         # via occurrence_index. Match found -> real OCR box; no match -> no box.
         match = match_value_to_geometry(
-            value, page_data_by_page, None, occurrence_index, schema_node
+            value, page_data_by_page, None, occurrence_index, schema_node, row_values
         )
         if match is None:
             # No OCR match: drop any stray LLM-provided box so we never emit
@@ -1924,7 +2158,7 @@ def _ground_leaf(
         preferred_geometry = existing_geometry[0]
 
     match = match_value_to_geometry(
-        value, page_data_by_page, preferred_geometry, None, schema_node
+        value, page_data_by_page, preferred_geometry, None, schema_node, row_values
     )
     if match is None:
         # No OCR match -> keep the LLM box. Tag provenance only if a box exists.

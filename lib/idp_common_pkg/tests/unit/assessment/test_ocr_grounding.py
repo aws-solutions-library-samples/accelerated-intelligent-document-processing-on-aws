@@ -3214,3 +3214,125 @@ class TestADecomposedStringSubKeyIsAPieceOnWordBoundaries:
     )
     def test_is_piece_of(self, fragment, parent, expected):
         assert g._is_piece_of(fragment, parent) is expected
+
+
+class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
+    """A column header that prints the unit on its own (``"Weight (kg)"``) is the
+    only line holding ``"kg"`` as a whole word, so it outranked every row and row
+    order handed its box to every row. A row's line also carries the row's other
+    values and the header carries none of them; the matcher is given those values
+    and prefers a line that carries them when its pick carries none."""
+
+    ROWS = [("Flour", "10", 0.2), ("Sugar", "5", 0.3), ("Salt", "1", 0.4)]
+
+    def _tops(self, lines, mode="ocr_only", item=lambda n, q: n):
+        assessment = {
+            "Lines": [
+                {
+                    "Item": {"confidence": 0.9},
+                    "Qty": {"confidence": 0.9},
+                    "Unit": {
+                        "confidence": 0.9,
+                        "geometry": [
+                            {
+                                "page": 1,
+                                "boundingBox": {
+                                    "left": 0.3,
+                                    "top": t,
+                                    "width": 0.05,
+                                    "height": 0.02,
+                                },
+                            }
+                        ],
+                    },
+                }
+                for _, _, t in self.ROWS
+            ]
+        }
+        extraction = {
+            "Lines": [
+                {"Item": item(n, q), "Qty": q, "Unit": "kg"} for n, q, _ in self.ROWS
+            ]
+        }
+        out = g.ground_assessment_geometry(
+            assessment, extraction, {1: _page(lines)}, geometry_mode=mode
+        )
+        return [
+            r["Unit"]["geometry"][0]["boundingBox"]["top"]
+            if "geometry" in r["Unit"]
+            # A missing box reads as None rather than failing the comprehension.
+            else None
+            for r in out["Lines"]
+        ]
+
+    def _want(self):
+        return [pytest.approx(t) for _, _, t in self.ROWS]
+
+    @pytest.mark.parametrize("mode", ["ocr_only", "llm_grounded"])
+    @pytest.mark.parametrize("header", ["Item Weight (kg) Price", "(kg)", "Unit: kg"])
+    def test_each_row_gets_its_own_line(self, header, mode):
+        lines = [_line(header, 0.1, 0.1)] + [
+            _line(f"{n} {q}kg 4.00", 0.1, t) for n, q, t in self.ROWS
+        ]
+        assert self._tops(lines, mode) == self._want()
+
+    def test_a_row_split_into_one_line_per_cell_is_read_as_one_row(self):
+        lines = [_line("Weight (kg)", 0.5, 0.1)]
+        for n, q, t in self.ROWS:
+            lines += [_line(n, 0.1, t), _line(f"{q}kg", 0.5, t)]
+        assert self._tops(lines) == self._want()
+
+    def test_without_the_row_values_on_the_page_the_header_still_wins(self):
+        # The residual: nothing on the page tells the rows from the header.
+        lines = [_line("Weight (kg)", 0.1, 0.1)] + [
+            _line(f"Row {q}9kg", 0.1, t) for _, q, t in self.ROWS
+        ]
+        assert self._tops(lines, item=lambda n, q: n + "zz") == [pytest.approx(0.1)] * 3
+
+    def test_a_pick_whose_row_carries_a_row_value_is_kept(self):
+        # Row 1's value "kg" is printed whole on row 0's line and on its own; row
+        # order picks its own line, which carries "Sugar", and nothing changes.
+        pd = {
+            1: _page(
+                [_line(f"{n} {q} kg", 0.1, t) for n, q, t in self.ROWS],
+            )
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", pd, occurrence_index=1, row_values=["Sugar", "5"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.3)
+
+    def test_one_shared_value_on_several_rows_is_too_weak_to_choose_by(self):
+        # Only the quantity "1" is printed, and on two rows: the pick is kept.
+        lines = [
+            _line("Unit kg", 0.1, 0.1),
+            _line("Zed 1kg", 0.1, 0.2),
+            _line("Yon 1kg", 0.1, 0.3),
+        ]
+        pd = {1: _page(lines)}
+        kwargs = {"occurrence_index": 0}
+        plain = g.match_value_to_geometry("kg", pd, **kwargs)
+        with_row = g.match_value_to_geometry(
+            "kg", pd, row_values=["Qux", "1"], **kwargs
+        )
+        assert with_row == plain
+        assert plain[0]["boundingBox"]["top"] == pytest.approx(0.1)
+
+    def test_two_identical_rows_are_told_apart_by_row_order(self):
+        lines = [_line("Weight (kg)", 0.1, 0.1)] + [
+            _line("Flour 10kg", 0.1, t) for t in (0.2, 0.3)
+        ]
+        pd = {1: _page(lines)}
+        tops = [
+            g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=["Flour", "10"]
+            )[0]["boundingBox"]["top"]
+            for i in (0, 1)
+        ]
+        assert tops == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_the_row_values_that_say_nothing_are_dropped(self):
+        needles = g._row_needles(
+            ["kg", "", None, True, {"a": 1}, ["x"], "Flour", 10], "kg"
+        )
+        assert [forms[0] for forms, _hint, _n in needles] == ["flour", "10"]
