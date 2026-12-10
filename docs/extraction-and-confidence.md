@@ -1952,8 +1952,10 @@ reformatted), grounding cannot tell the header from the rows and keeps its
 previous choice. And a row whose own line shows fewer of its other values than
 another row's line (a cell wrapped onto a second line, a value OCR misread) is
 given that row's box when that line carries at least two of them, or the only one
-for a row with one other value; identical rows can still be given each other's
-boxes in that case.
+for a row with one other value. Identical rows can still be given each other's
+boxes in that case, and so can a row that lost two of its values on its own line
+(a wrapped description and a misread amount) while sharing the rest with another
+row.
 
 **A value inside a longer line is boxed to its own words.** When the value is
 only part of an OCR line — a date after its label (`Issue Date 14.05.2024`), a

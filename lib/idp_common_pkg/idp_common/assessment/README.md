@@ -1560,7 +1560,14 @@ Key behaviors:
   of its values than another row's (a wrapped cell, a misread value) is moved to
   that row when it carries two of them, or the only one in a one-value row, so
   identical rows can take each other's boxes; a pick shifted onto an identical twin
-  carries all the row's values and is kept.
+  carries all the row's values and is kept. The same holds when a row loses two
+  values on its own line (a wrapped description and a misread price) while it
+  shares the rest with another row: it carries only the shared value, the other
+  row carries that and more, and the row takes the other row's box. Requiring the
+  winner to carry every value the pick carries does not separate the two, because
+  the other row carries the shared value as well; the shape is indistinguishable
+  from a header shifting the pick onto the previous row, which is what the rule
+  exists to correct.
 
   Measured on the same corpus, in a mode that grounds each word of a 2–10-word line
   as a table cell (occurrence index = rank of its line among lines printing it

@@ -3454,6 +3454,19 @@ class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
         )
         assert geom["boundingBox"]["top"] == pytest.approx(0.2)
 
+    def test_rows_carrying_equal_evidence_keep_row_order(self):
+        # Every row prints two of its three values and not its misread name, and
+        # the page lists its lines bottom to top: each pick is already its row's.
+        tops = [0.10, 0.15, 0.20, 0.25]
+        pd = {1: _page([_line("Item 10 kg 5.00", 0.1, t) for t in reversed(tops)])}
+        got = [
+            g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=[f"Zq{i}", "10", "5.00"]
+            )[0]["boundingBox"]["top"]
+            for i in range(len(tops))
+        ]
+        assert got == [pytest.approx(t) for t in tops]
+
     def test_the_distance_to_a_model_box_on_another_page_is_infinite(self):
         candidate = (
             2,
