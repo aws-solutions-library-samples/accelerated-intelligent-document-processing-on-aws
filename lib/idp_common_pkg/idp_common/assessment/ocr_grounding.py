@@ -266,6 +266,11 @@ def _levenshtein_can_reach(
         return True
     if la is None:
         return True
+    return _length_can_reach(la, lb, threshold)
+
+
+def _length_can_reach(la: int, lb: int, threshold: float) -> bool:
+    """The length half of :func:`_levenshtein_can_reach`, on stripped lengths."""
     if not la or not lb:
         return False
     return min(la, lb) / max(la, lb) >= threshold
@@ -675,6 +680,37 @@ def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
             starts.append(start)
         start = hay.find(needle, start + 1)
     return starts
+
+
+def _best_occurrence(needle: str, hay: str) -> Optional[str]:
+    """The best occurrence of ``needle`` in ``hay``: ``"clear"``, ``"glued"`` or ``"cut"``.
+
+    ``"clear"`` when some occurrence is a whole word (``_word_starts(needle, hay)``
+    is non-empty), else ``"glued"`` when some occurrence is whole allowing glue
+    (``_word_starts(needle, hay, allow_glued=True)`` is non-empty), else ``"cut"``;
+    None when ``needle`` does not occur. One pass that stops at the first whole
+    occurrence, instead of the two full passes those calls make: on a short value
+    such as ``"m"`` most lines of a page hold it somewhere, and each occurrence
+    reads both its edges.
+    """
+    if not needle:
+        return None
+    first, last = needle[0], needle[-1]
+    marks = _internal_marks(needle)
+    best: Optional[str] = None
+    start = hay.find(needle)
+    while start != -1:
+        left = _edge_kind_at(first, hay, start - 1, -1, marks)
+        if left != "cut":
+            right = _edge_kind_at(last, hay, start + len(needle), 1, marks)
+            if right != "cut":
+                if left != "glued" and right != "glued":
+                    return "clear"
+                best = "glued"
+        if best is None:
+            best = "cut"
+        start = hay.find(needle, start + 1)
+    return best
 
 
 def _whole_starts_of(
@@ -1176,9 +1212,10 @@ def _substring_tier(
         if _only_inside_longer_number(norm_value, norm_text, value_number):
             return _TIER_SUBSTRING_EMBEDDED
         return _TIER_SUBSTRING
-    if _word_starts(norm_value, norm_text):
+    kind = _best_occurrence(norm_value, norm_text)
+    if kind == "clear":
         return _TIER_SUBSTRING
-    if _word_starts(norm_value, norm_text, allow_glued=True):
+    if kind == "glued":
         return _TIER_SUBSTRING_EMBEDDED
     if len(norm_value) <= _SHORT_VALUE_MAX_LEN:
         return None
@@ -1203,6 +1240,54 @@ def _is_piece_of(fragment: Any, norm_parent: str, schema_hint: Any = None) -> bo
     hint = _resolve_hint(fragment, schema_hint)
     value_number = _parse_number(fragment) if hint == HINT_NUMBER else None
     return _substring_tier(norm_fragment, norm_parent, hint, value_number) is not None
+
+
+#: Private page-data key caching :func:`_sweep_indexes`.
+_SWEEP_INDEX_CACHE_KEY = "__sweep_index_cache__"
+
+
+def _sweep_indexes(
+    page_data: Dict[str, Any],
+    norm_lines: List[Tuple[str, Dict[str, Any]]],
+    line_tokens: List[set],
+) -> Tuple[Dict[str, List[int]], Optional[Dict[int, List[int]]]]:
+    """Per-page indexes that bound the fuzzy and Levenshtein sweeps, built once.
+
+    ``(token -> lines holding it, stripped length -> lines of that length)``, by
+    position in ``norm_lines``, empty lines left out. Both sweeps used to visit
+    every line on the page for every value that reached them, and since #2456 a
+    short value found only inside longer words reaches them where it used to stop
+    at its embedded hit: on a 1,800-line page that was about three times the
+    per-call cost of the substring scan alone. Neither index changes a result:
+
+    - A line sharing no token with the value has a token overlap of 0, below
+      ``_FUZZY_MATCH_THRESHOLD`` (which is positive), so it cannot be a FUZZY
+      candidate.
+    - A line whose stripped length fails :func:`_length_can_reach` is skipped by
+      :func:`_levenshtein_can_reach` already; the index applies the same test
+      once per distinct length instead of once per line.
+
+    The length index is None when the evaluation module is absent, and the
+    Levenshtein sweep then visits every line as before.
+    """
+    cached = page_data.get(_SWEEP_INDEX_CACHE_KEY)
+    if cached is not None:
+        return cached
+    by_token: Dict[str, List[int]] = {}
+    by_length: Optional[Dict[int, List[int]]] = {}
+    for k, ((norm_text, _ln), tokens) in enumerate(zip(norm_lines, line_tokens)):
+        if not norm_text:
+            continue
+        for tok in tokens:
+            by_token.setdefault(tok, []).append(k)
+        if by_length is not None:
+            length = _stripped_len(norm_text)
+            if length is None:
+                by_length = None
+            else:
+                by_length.setdefault(length, []).append(k)
+    page_data[_SWEEP_INDEX_CACHE_KEY] = (by_token, by_length)
+    return page_data[_SWEEP_INDEX_CACHE_KEY]
 
 
 def _collect_candidates_in_page(
@@ -1374,26 +1459,37 @@ def _collect_candidates_in_page(
         return candidates
 
     # Token-overlap fuzzy. Line token sets come from the page cache (see
-    # _ensure_page_indexes) rather than being rebuilt per value.
+    # _ensure_page_indexes) rather than being rebuilt per value, and only lines
+    # sharing a token with the value are visited (see _sweep_indexes).
     line_tokens = page_data.get("__norm_tokens_cache__") or [
         _tokens(nt) for nt, _ln in norm_lines
     ]
-    for (norm_text, line), tokens in zip(norm_lines, line_tokens):
-        if not norm_text:
-            continue
-        if _jaccard(value_tokens, tokens) >= _FUZZY_MATCH_THRESHOLD:
-            match = _build_match(line, page_num, _TIER_FUZZY)
+    by_token, by_length = _sweep_indexes(page_data, norm_lines, line_tokens)
+    sharing = sorted({k for tok in value_tokens for k in by_token.get(tok, ())})
+    for k in sharing:
+        if _jaccard(value_tokens, line_tokens[k]) >= _FUZZY_MATCH_THRESHOLD:
+            match = _build_match(norm_lines[k][1], page_num, _TIER_FUZZY)
             if match is not None:
                 candidates.append(match)
 
     # Character-level Levenshtein near-miss (last resort; OCR noise). The value's
     # stripped length is computed ONCE here: it is the same for every line, and
     # recomputing it inside the loop put two regex passes over the value on every
-    # line of the page — in the loop the guard exists to make cheap.
+    # line of the page — in the loop the guard exists to make cheap. The lines'
+    # stripped lengths are cached on the page (see _sweep_indexes), so the
+    # length bound is applied per distinct length rather than per line.
     value_stripped_len = _stripped_len(norm_value)
-    for norm_text, line in norm_lines:
-        if not norm_text:
-            continue
+    if value_stripped_len is None or by_length is None:
+        reachable = [k for k, (norm_text, _ln) in enumerate(norm_lines) if norm_text]
+    else:
+        reachable = sorted(
+            k
+            for lb, ks in by_length.items()
+            if _length_can_reach(value_stripped_len, lb, _LEVENSHTEIN_MATCH_THRESHOLD)
+            for k in ks
+        )
+    for k in reachable:
+        norm_text, line = norm_lines[k]
         # O(1) exact ceiling before the O(n·m) dynamic program — see
         # _levenshtein_can_reach. This sweep reaches far more values since the
         # _PARTIAL_MIN_COVERAGE floor stopped fragments from short-circuiting it,

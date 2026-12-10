@@ -3336,3 +3336,121 @@ class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
             ["kg", "", None, True, {"a": 1}, ["x"], "Flour", 10], "kg"
         )
         assert [forms[0] for forms, _hint, _n in needles] == ["flour", "10"]
+
+
+class TestTheSweepsVisitOnlyLinesThatCanMatch:
+    """A value with no substring candidate runs the token-overlap and
+    character-similarity sweeps. They visit only lines that share a token with the
+    value, and lines whose stripped length can reach the similarity threshold,
+    through indexes built once per page. Neither changes a result."""
+
+    @staticmethod
+    def _big_page(n=1800):
+        import random
+
+        rnd = random.Random(2456)
+        words = ["Amount", "Payment", "Medical", "Patient", "Main", "Market", "Ref"]
+        return _page(
+            [
+                _line(
+                    f"{rnd.randint(1, 28):02d}/11/2026 "
+                    + " ".join(rnd.choice(words) for _ in range(5))
+                    + f" {rnd.randint(1, 9999)}.{rnd.randint(0, 99):02d}",
+                    0.1,
+                    i / n,
+                )
+                for i in range(n)
+            ]
+        )
+
+    @pytest.mark.parametrize("value", ["M", "PA", "Zq", "Merchant X"])
+    def test_a_value_with_no_match_visits_no_line_of_a_large_page(self, value):
+        pd = {1: self._big_page()}
+        with (
+            patch.object(g, "_jaccard", wraps=g._jaccard) as jaccard,
+            patch.object(
+                g, "_levenshtein_can_reach", wraps=g._levenshtein_can_reach
+            ) as can_reach,
+        ):
+            assert g.match_value_to_geometry(value, pd, occurrence_index=0) is None
+        # No line shares a token with these values, and none is short enough.
+        assert jaccard.call_count == 0
+        assert can_reach.call_count == 0
+
+    def test_the_sweeps_still_find_what_they_found(self):
+        import unicodedata
+
+        # A short value has no substring candidate in either line, and each sweep
+        # still supplies a box: token overlap on a decomposed accent, character
+        # similarity one insertion away.
+        nfd = unicodedata.normalize("NFD", "pá")
+        pd = {1: _page([_line("patient", 0.1, 0.1), _line(nfd, 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry("pa", pd)
+        assert (geom["boundingBox"]["top"], source) == (pytest.approx(0.5), "ocr")
+        pd = {1: _page([_line("maintenance", 0.1, 0.1), _line("mains", 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry("main", pd)
+        assert (geom["boundingBox"]["top"], source) == (
+            pytest.approx(0.5),
+            "ocr-fuzzy",
+        )
+
+    def test_the_indexed_sweeps_equal_visiting_every_line(self):
+        import random
+
+        rnd = random.Random(31)
+        alphabet = "ab cd.-1" + "é"
+        lines = ["".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 9)))]
+        lines += [
+            "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 9)))
+            for _ in range(300)
+        ]
+        values = [
+            "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 7)))
+            for _ in range(300)
+        ]
+
+        def everything(page_data, norm_lines, line_tokens):
+            every = [k for k, (nt, _ln) in enumerate(norm_lines) if nt]
+            return ({t: every for toks in line_tokens for t in toks}, None)
+
+        def run():
+            page = _page([_line(t, 0.1, i / 400) for i, t in enumerate(lines)])
+            return [
+                g._collect_candidates_in_page(
+                    g._normalize(v), g._tokens(g._normalize(v)), page, 1
+                )
+                for v in values
+            ]
+
+        indexed = run()
+        with patch.object(g, "_sweep_indexes", everything):
+            full = run()
+        assert indexed == full
+        assert sum(len(c) for c in indexed) > 0
+
+
+class TestTheOccurrenceReadIsOnePass:
+    """``_best_occurrence`` answers in one pass what the two ``_word_starts``
+    calls answered, so the tier read from it cannot move."""
+
+    def test_it_agrees_with_word_starts(self):
+        import random
+
+        rnd = random.Random(2456)
+        alphabet = "pa.-1 " + "é́" + "東"
+        cases = 0
+        for _ in range(12000):
+            needle = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 4)))
+            hay = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 12)))
+            if needle not in hay:
+                continue
+            cases += 1
+            if g._word_starts(needle, hay):
+                want = "clear"
+            elif g._word_starts(needle, hay, allow_glued=True):
+                want = "glued"
+            else:
+                want = "cut"
+            assert g._best_occurrence(needle, hay) == want, (needle, hay)
+        assert cases > 1000
+        assert g._best_occurrence("x", "abc") is None
