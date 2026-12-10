@@ -63,6 +63,7 @@ from variants import (
     DATASET_SOURCE,
     HF_PDF_DIR,
     HF_REPO_ID,
+    INGEST_JOB_ATTRIBUTE,
     TEST_SET_STATUS_UPDATING,
 )
 
@@ -202,7 +203,7 @@ def _bump_job_counters(job_id: str, uploaded: int, skipped: int, failed: int) ->
         logger.warning("Could not update job counters for %s: %s", job_id, exc)
 
 
-def _refresh_test_set_status(test_set_id: str) -> None:
+def _refresh_test_set_status(test_set_id: str, job_id: str) -> None:
     """Stamp ``statusUpdatedAt`` on the host test-set record this job holds.
 
     The planner sets the record to the host's UPDATING status. The host refuses
@@ -211,24 +212,29 @@ def _refresh_test_set_status(test_set_id: str) -> None:
     can run far longer than two hours, so every pass reports in here; a pass is
     bounded by the function timeout, so a live job is never near the window.
 
-    Conditional on the record still being ConfBench's and still UPDATING: once
-    the host has reaped it, or it has been deleted and perhaps re-created by
-    somebody else, this writes nothing. Best effort, like the job counters.
+    Conditional on the record still being ConfBench's, still UPDATING and still
+    held by this job (the planner's ``confbenchJobId``): once the host has reaped
+    it, it has been deleted and perhaps re-created by somebody else, or another
+    writer holds it, this writes nothing. Best effort, like the job counters.
     """
     try:
         _ddb.Table(HOST_TRACKING_TABLE).update_item(
             Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
             UpdateExpression="SET #statusUpdatedAt = :now",
-            ConditionExpression="#source = :source AND #status = :updating",
+            ConditionExpression=(
+                "#source = :source AND #status = :updating AND #job = :job"
+            ),
             ExpressionAttributeNames={
                 "#statusUpdatedAt": "statusUpdatedAt",
                 "#source": "source",
                 "#status": "status",
+                "#job": INGEST_JOB_ATTRIBUTE,
             },
             ExpressionAttributeValues={
                 ":now": _now(),
                 ":source": DATASET_SOURCE,
                 ":updating": TEST_SET_STATUS_UPDATING,
+                ":job": job_id,
             },
         )
     except ClientError as exc:
@@ -366,7 +372,7 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     offset = int(event.get("offset") or 0)
     prefix = f"{test_set_id}/"
 
-    _refresh_test_set_status(test_set_id)
+    _refresh_test_set_status(test_set_id, job_id)
 
     rows = [r for r in _load_rows(job_id) if r.get("noise_variant") == variant]
     # Sort defensively: a row missing `id` must not take down the whole shard
