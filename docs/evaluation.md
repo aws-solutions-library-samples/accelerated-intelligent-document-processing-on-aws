@@ -424,7 +424,7 @@ The evaluation framework provides different comparison methods optimized for var
 | **Hungarian** | Arrays of structured objects | Yes (match_threshold) | 0.8 | Optimal bipartite matching algorithm for list comparison. Uses the class-level match threshold for item pairing |
 | **AggregateObject** | Nested objects | No | N/A | Recursive field-by-field comparison of nested structures. No top-level threshold |
 
-A `threshold` key in a field's `x-aws-idp-evaluation-method-config` sets that field's match threshold for every method except LLM and HUNGARIAN, and must be a number from 0.0 to 1.0 (a quoted number is read as one). `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on NUMERIC_EXACT, where it is the numeric tolerance rather than a match threshold.
+A `threshold` key in a field's `x-aws-idp-evaluation-method-config` sets that field's match threshold for every method except LLM and HUNGARIAN, and must be a number from 0.0 to 1.0 (a quoted number is read as one). `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on NUMERIC_EXACT, where it is the numeric tolerance rather than a match threshold. The attribute's `evaluation_threshold` in the results reports the threshold the field was scored against, whichever key set it, so a method-config `threshold` appears there as an `x-aws-idp-evaluation-threshold` does; on NUMERIC_EXACT it is the method-config value when one is set and the tolerance otherwise. A method-config `threshold` on LLM is not applied and not reported.
 
 ### ⚠️ Do not use `LLM` on a field inside a list
 
