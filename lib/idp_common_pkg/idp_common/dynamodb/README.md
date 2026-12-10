@@ -366,6 +366,27 @@ shows up as a missing field in the UI, not as a schema error.
   read by the Python services only and is not on the API `Page` type; the web UI
   reads TextConfidenceUri from the row, so for standard OCR pages, where it is
   derived rather than stored, the UI does not receive it
+- **PagesCompressed**: the same page list, written instead of **Pages** when the
+  inline list does not fit its budget: what the rest of the write leaves under
+  DynamoDB's 409,600-byte item limit, less a reserve for attributes the update
+  does not rewrite, and never more than 200,000 bytes
+  (`page_list_budget` in `idp_common/stored_pages.py`). The rest matters because
+  **Sections** also grows with the document. It holds the list's JSON,
+  gzip-compressed and base64-encoded into a string. If even that does not fit,
+  each page's `ClassReason` is shortened from the middle to the largest cap in
+  `_CLASS_REASON_STORAGE_CAPS` that fits, and keeps the `… [N bytes elided] …`
+  marker in its text; nothing else on a page changes. A **Sections** list that
+  alone approaches the limit still fails the write. `update_document` removes the
+  form it did not write. An item carries both only if a writer from before this
+  form existed rewrote **Pages**, and then readers take **Pages**, the newer copy.
+  Run items (`create_document_run`) are stored the same way. `get_document`,
+  `get_document_run` and `list_document_runs` read either form, and any code that
+  reads the item itself must pass it through
+  `idp_common.stored_pages.expand_stored_pages`, which returns it with the list
+  in **Pages** (and the item unchanged when it was stored inline). The
+  `listDocumentsByDateRange` resolver, which has no `idp_common` layer, carries a
+  verbatim copy of the module, checked by
+  `tests/unit/test_stored_pages_vendored.py`
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
 - **Metering**: JSON string of the document's cumulative metering: `Document.metering_baseline` (the usage of earlier runs) plus `Document.metering` (this run's own), written as `idp_common.utils.cumulative_metering(document)`. Reading the row back puts that total in `Document.metering`
 - **FailedAttemptMetering**: Map from `<execution ARN>|<attempt id>` to the JSON
