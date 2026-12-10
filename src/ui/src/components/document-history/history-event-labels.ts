@@ -144,6 +144,14 @@ export const historyEventMessageByCode = defineMessages({
     defaultMessage: 'Section review completed',
     description: "Event in a document's review history: the review of one of its sections was completed.",
   },
+  // The marker of entries removed from a review history too long for the document's record
+  // (idp_common.stored_pages); shown only when some of them had no history entry of their own.
+  review_history_elided: {
+    id: 'documentHistory.event.reviewHistoryElided',
+    defaultMessage: 'Older review records removed to fit the size limit',
+    description:
+      "Event in a document's history: the document's review records had grown too large to store, so its oldest ones were removed and are no longer listed here. It sits where the removed records were.",
+  },
   // Written by a reprocess (idp_common.run_plan.reprocess).
   superseded_by_reprocess: {
     id: 'reviewQueues.reviewHistory.event.supersededByReprocess',

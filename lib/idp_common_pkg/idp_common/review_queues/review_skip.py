@@ -149,10 +149,17 @@ def classify(
 
 
 def read_row(table: Any, object_key: str) -> Optional[dict[str, Any]]:
-    """The tracking row, read consistently (``None`` when it doesn't exist)."""
+    """The tracking row, read consistently (``None`` when it doesn't exist).
+
+    A folded review history is expanded into ``HITLReviewHistory``, whose last
+    entry ``_skipped_by_job`` reads.
+    """
+    from idp_common.stored_pages import expand_stored_review_history
+
     from .legacy_skip import tracking_key
 
-    return table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get("Item")
+    row = table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get("Item")
+    return None if row is None else dict(expand_stored_review_history(row))
 
 
 def _resubmit(deps: SkipDeps, object_key: str, job_id: Optional[str]) -> Optional[str]:
