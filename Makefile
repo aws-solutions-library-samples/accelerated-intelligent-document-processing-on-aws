@@ -2376,18 +2376,19 @@ ai-ux-test-stories-report: ## Write report.html, a story run as one page to open
 
 # The screen review of the translated web UI (scripts/sdlc/ai_ux_translation_review.py)
 # in the Docker runner (scripts/ux_runner/run_in_docker.py translation): fr-CA, then the
-# pseudo-locale en-XA, each in its own confined browser, with a model that may only
+# pseudo-locale en-XA, and ko when LOCALE=ko names it, each in its own confined browser, with a model that may only
 # look (no click, no typing) under a spending cap (MAX_USD, default 40). STACK names
 # the stack; the UI is its web URL, or WEB_URL=, or BUILD_DIR=, and must hold the
 # locales (src/ui/src/i18n/README.md, "Reviewing translated screens"). GLOSSARY is the
-# fr-CA CSV (default src/ui/src/i18n/glossary.fr-CA.csv); LOCALE= reviews one locale.
+# one translated locale's CSV (default src/ui/src/i18n/glossary.fr-CA.csv; the others are read
+# from glossary.<locale>.csv beside it); LOCALE= reviews one locale.
 # BUILD_DIR and GLOSSARY reach the recipe through the environment, so a path with a
 # space arrives whole. Writes test-reports/ux-translation-review/<time>-review/ and
 # posts nothing. Needs host AWS credentials, UX_TEST_PERSONAS and
 # UX_TEST_AWS_ACCOUNT_ID, as ai-ux-test-local.
 .PHONY: ai-ux-translation-review
 
-ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
+ai-ux-translation-review: ## Review the translated UI's screens in fr-CA and the pseudo-locale (LOCALE=ko for Korean) in Docker, look-only, posting nothing (STACK= required; WEB_URL= or BUILD_DIR=; GLOSSARY=; LOCALE=; MAX_USD=)
 	@$(if $(STACK),,$(error set STACK=<stack name>, e.g. make ai-ux-translation-review STACK=idp-fr-test))
 	@$(PYTHON) scripts/ux_runner/run_in_docker.py translation --stack $(STACK) \
 		$(if $(WEB_URL),--web-url $(WEB_URL)) $(if $(BUILD_DIR),--build-dir "$$BUILD_DIR") \

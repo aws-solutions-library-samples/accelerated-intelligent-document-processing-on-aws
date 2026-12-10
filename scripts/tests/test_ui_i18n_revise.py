@@ -508,6 +508,31 @@ def test_the_prefix_asks_for_canadian_french_and_holds_the_rules_and_the_glossar
     assert request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_revision"
 
 
+@pytest.mark.parametrize("locale", ["fr-CA", "ko"])
+def test_the_instructions_hold_the_review_rules_the_revision_rules_and_the_glossary(
+    tmp_path, locale
+):
+    path = tmp_path / f"glossary.{locale}.csv"
+    path.write_text(
+        f"en,{locale},note\nreview queue,X,Noun phrase.\n", encoding="utf-8"
+    )
+
+    text = MODULE.instructions(locale, REVIEW.read_glossary(path, locale))
+
+    assert f"You revise {locale} translations" in text
+    assert REVIEW.STYLE_RULES[locale] in text
+    assert MODULE.REVISE_RULES[locale] in text
+    assert "review queue,X,Noun phrase." in text
+
+
+def test_the_korean_revision_rules_ask_for_the_console_wording_and_keep_the_korean_rules():
+    rules = MODULE.REVISE_RULES["ko"]
+
+    assert "the Korean AWS console and of Cloudscape's Korean bundle" in rules
+    assert "particle, counter-word, parenthesis and control-name rules above" in rules
+    assert "no space inside parentheses or quotation marks" in rules
+
+
 def test_an_entry_edited_after_its_review_is_left_out(tmp_path, monkeypatch, capsys):
     texts = dict(FR_TEXT, **{"nav.greeting": "Bonjour, {name}"})
     layout, report_path, notes_path, _ = _tree(tmp_path, monkeypatch, fr=_fr(texts))

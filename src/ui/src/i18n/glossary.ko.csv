@@ -1,0 +1,190 @@
+en,ko,note
+access key,액세스 키,Noun; AWS console usage.
+admin,관리자,Role name.
+administrator,관리자,Noun; same term as the admin role.
+agent,에이전트,Noun in this UI (AI agent).
+agent chat,에이전트 채팅,Noun phrase.
+Amazon Athena,Amazon Athena,"Product name, unchanged."
+Amazon Bedrock,Amazon Bedrock,"Product name, unchanged."
+Amazon Cognito,Amazon Cognito,"Product name, unchanged."
+Amazon GuardDuty,Amazon GuardDuty,"Product name, unchanged."
+Amazon S3,Amazon S3,"Product name, unchanged."
+Amazon Textract,Amazon Textract,"Product name, unchanged."
+annotator,주석 작성자,Role name. Alternative: 어노테이터.
+annotators,주석 작성자,"Noun, plural; Korean marks no plural, so the singular term is reused."
+API key,API 키,Noun phrase.
+assessment,신뢰도 평가,Noun; the Assessment step judges extraction confidence. Kept apart from evaluation (평가).
+assignment,할당,Noun; alternative: 배정.
+assignments,할당,"Noun, plural."
+attribute lookup,속성 조회,Noun phrase. Finding documents by an indexed document attribute.
+attribute mapping,속성 매핑,Noun phrase; a configuration attribute mapping.
+authentication,인증,Noun.
+author,작성자,Role name (the Author role).
+AWS Lambda,AWS Lambda,"Product name, unchanged."
+AWS Secrets Manager,AWS Secrets Manager,"Product name, unchanged."
+AWS Step Functions,AWS Step Functions,"Product name, unchanged."
+background job,백그라운드 Job,Noun phrase; follows the job decision (English kept).
+baseline,기준선,Noun (evaluation baseline).
+Bedrock Data Automation,Bedrock Data Automation,"Product name, unchanged."
+bounding box,경계 상자,Noun phrase; Amazon Textract Korean docs usage.
+bounding boxes,경계 상자,"Noun phrase, plural."
+breadcrumbs,이동 경로,"Noun, UI nav; Cloudscape Korean usage. Not 탐색 경로, so it stays apart from side navigation."
+capacity planning,용량 계획,Noun phrase; AWS console usage.
+change history,변경 기록,Noun phrase.
+chat history,채팅 기록,Noun phrase.
+checklist,체크리스트,"Noun; a review queue's list of yes/no items, replaced by its questionnaire. Loanword, as the AWS console writes it."
+circuit breaker,서킷 브레이커,"Noun; software pattern, kept as the Korean developers' loanword. Alternative: 회로 차단기."
+class,클래스,Noun (document or page class); never a verb in this UI.
+classification,분류,Noun (pipeline step).
+classification method,분류 방법,Noun phrase.
+confidence,신뢰도,Noun.
+confidence alert,신뢰도 알림,Noun phrase.
+confidence score,신뢰도 점수,Noun phrase.
+confidence threshold,신뢰도 임계값,Noun phrase; AWS console usage for threshold.
+configuration,구성,Noun; AWS console usage. Kept apart from settings (설정).
+configuration profile,구성 프로필,Noun phrase.
+configuration version,구성 버전,Noun phrase.
+conflict mode,충돌 모드,Noun phrase.
+credential,자격 증명,Noun; AWS console usage.
+credentials,자격 증명,"Noun, plural."
+custom model,사용자 지정 모델,Noun phrase; AWS console usage for custom.
+data extraction,데이터 추출,Noun phrase.
+date range,날짜 범위,Noun phrase.
+default configuration,기본 구성,Noun phrase.
+discovery,디스커버리,"Noun; feature name, transliterated. 탐색 is what Cloudscape's Korean uses for navigation (탐색 창), so it is not reused here. Team to confirm."
+document,문서,Noun.
+document attributes,문서 속성,Noun phrase. Key-value attributes a caller attaches to a document.
+document class,문서 클래스,Noun phrase.
+document classes,문서 클래스,"Noun phrase, plural."
+document classification,문서 분류,Noun phrase.
+document extraction,문서 추출,Noun phrase.
+document ID,문서 ID,Noun phrase.
+document list,문서 목록,Noun phrase.
+document page,문서 페이지,Noun phrase.
+document processing,문서 처리,Noun phrase.
+document source,문서 소스,Noun phrase.
+document viewer,문서 뷰어,"Noun phrase (the viewer component, not the Viewer role)."
+downstream processing,다운스트림 처리,Noun phrase.
+e-mail,이메일,Noun.
+e-mail address,이메일 주소,Noun phrase.
+end date,종료 날짜,Noun phrase.
+endpoint,엔드포인트,Noun; AWS console usage.
+error message,오류 메시지,Noun phrase; AWS console usage (오류).
+evaluation,평가,Noun (accuracy evaluation against a baseline).
+evaluation baseline,평가 기준선,Noun phrase.
+evaluation report,평가 보고서,Noun phrase.
+evaluation results,평가 결과,Noun phrase.
+extension,확장 기능,Noun (feature-platform extension).
+extracted data,추출된 데이터,"Noun phrase. Also the name of a queue setting (Edit, View only, Hidden)."
+extraction,추출,Noun (pipeline step).
+extraction results,추출 결과,Noun phrase.
+extraction schema,추출 스키마,Noun phrase.
+few-shot examples,퓨샷 예제,Noun phrase; a class's sample documents shown to the model inside the prompt. 퓨샷 as the Bedrock Korean docs write it.
+field,필드,Noun (extracted field).
+field metrics,필드 지표,Noun phrase.
+ground truth,정답 데이터,Noun; ML term. Alternative: 실측 데이터.
+home,홈,"Navigation label (Home, Home › Tasks)."
+hrs,시간,Unit word for hours; Korean has no abbreviation.
+human review,사람 검토,Noun phrase; team decision (not 인적 검토).
+inbox,수신함,Noun; also the reviewer task inbox. Alternative: 받은 편지함.
+input bucket,입력 버킷,Noun phrase.
+job,Job,"Noun (an asynchronous operation); English kept, team decision, so that it stays apart from task."
+job ID,Job ID,Noun phrase; follows the job decision.
+jobs,Jobs,"Noun, plural; English kept (the Jobs page)."
+knowledge base,지식 기반,Noun phrase; Amazon Bedrock Korean console usage.
+learn more,자세히 알아보기,Fixed UI phrase; AWS console usage.
+loading profiles,프로필 로드 중,Noun phrase (gerund as noun).
+malware,맬웨어,Noun; GuardDuty Korean console usage.
+manual review,수동 검토,Noun phrase.
+MCP,MCP,"Acronym, unchanged (Model Context Protocol)."
+MCP agent,MCP 에이전트,Noun phrase.
+MCP client,MCP 클라이언트,Noun phrase.
+MCP connector,MCP 커넥터,Noun phrase.
+MCP server,MCP 서버,Noun phrase.
+N/A,해당 없음,Fixed UI phrase; alternative: N/A unchanged where space is tight.
+next page,다음 페이지,Noun phrase.
+no configuration,구성 없음,Fixed UI phrase.
+no documents,문서 없음,Fixed UI phrase.
+no pending reviews,대기 중인 검토 없음,Fixed UI phrase.
+no test sets,테스트 세트 없음,Fixed UI phrase.
+OCR,OCR,"Acronym, unchanged."
+output bucket,출력 버킷,Noun phrase.
+page,페이지,Noun.
+page class,페이지 클래스,Noun phrase.
+page grouping,페이지 그룹화,Noun phrase.
+page size,페이지 크기,Noun phrase.
+PDF viewer,PDF 뷰어,Noun phrase (component).
+pending reviews,대기 중인 검토,Noun phrase.
+placeholder,자리 표시자,"Noun; a {NAME} token in a prompt template, filled in at run time. Also an input's placeholder text."
+policy group,정책 그룹,Noun phrase.
+policy schema,정책 스키마,Noun phrase.
+post-processing hook,후처리 훅,Noun phrase.
+prefix mapping,접두사 매핑,Noun phrase.
+previous page,이전 페이지,Noun phrase.
+processing settings,처리 설정,Noun phrase.
+production queue,프로덕션 대기열,Noun phrase.
+profile,프로필,Noun (configuration profile); never a verb in this UI.
+profiles,프로필,"Noun, plural."
+progress bar,진행률 표시줄,Noun phrase.
+prompt template,프롬프트 템플릿,Noun phrase.
+questionnaire,질문지,"Noun; a review queue's questions, with a version. 질문지, not 설문지: the reviewer answers questions about a document, it is not a survey."
+questionnaires,질문지,"Noun, plural; Korean has no plural marker here."
+queue,대기열,Noun; Amazon SQS Korean usage; never a verb in this UI.
+queues,대기열,"Noun, plural."
+Quick Start,빠른 시작,"Feature name, translated."
+reason code,이유 코드,Noun phrase.
+Region,리전,AWS Region; AWS console usage.
+review history,검토 기록,Noun phrase.
+review management,검토 관리,Noun phrase.
+review queue,검토 대기열,Noun phrase.
+review result,검토 결과,Noun phrase; what a submitted review item records (its outcome and answers).
+review results,검토 결과,"Noun phrase, plural; Korean has no plural marker here."
+Review Studio,검토 스튜디오,"Feature name, translated; team decision."
+review studio documents,검토 스튜디오 문서,Noun phrase; follows the Review Studio decision.
+reviewer,검토자,Role name.
+reviewer inbox,검토자 수신함,Noun phrase.
+reviewers,검토자,"Noun, plural."
+revision,리비전,"Noun: a saved version of a configuration profile (r2). Never 개정, nor 버전: 구성 버전 was the old name of a configuration profile."
+role,역할,Noun.
+rule validation,규칙 검증,Noun phrase.
+secret,보안 암호,Noun; AWS Secrets Manager Korean console usage.
+section,섹션,Noun (document section).
+sections,섹션,"Noun, plural."
+security group,보안 그룹,Noun phrase; AWS term.
+selected document,선택한 문서,Noun phrase.
+selected documents,선택한 문서,"Noun phrase, plural."
+service role,서비스 역할,Noun phrase; AWS term.
+session,세션,Noun.
+settings,설정,Noun (settings page and panels). Kept apart from configuration (구성).
+Show when,표시 조건,"Name of a question's display condition in the questionnaire editor: its Show field set to Only when (조건 충족 시에만). The editor's Shown column reads 표시 조건, so help text names it the same way."
+side navigation,측면 탐색,Noun phrase; AWS console usage (탐색 창).
+side panel,측면 패널,Noun phrase.
+stack,스택,Noun; CloudFormation stack.
+stack-managed profile,스택 관리 프로필,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
+start date,시작 날짜,Noun phrase.
+status,상태,Noun.
+summarization,요약,Noun (pipeline step).
+system prompt,시스템 프롬프트,Noun phrase.
+tags,태그,"Noun, plural."
+task,Task,"Noun (a reviewer work item, Home › Tasks); English kept, team decision, so that it stays apart from job."
+task prompt,Task 프롬프트,"Noun phrase. Task stays English as the Job/Task decision says, so the Preview prompts tab reads Task 프롬프트 beside 시스템 프롬프트."
+tasks,Tasks,"Noun, plural; English kept (Home › Tasks)."
+tenant,테넌트,Noun.
+test execution,테스트 실행,Noun phrase.
+test executions,테스트 실행,"Noun phrase, plural."
+test run,테스트 실행,Noun phrase; same target as test execution on purpose.
+test set,테스트 세트,Noun phrase.
+test sets,테스트 세트,"Noun phrase, plural."
+Test Studio,테스트 스튜디오,"Feature name, translated; team decision."
+test studio documents,테스트 스튜디오 문서,Noun phrase; follows the Test Studio decision.
+token,토큰,"Noun (a model token or an access token). Counted as 토큰 #개, never #토큰."
+tokens,토큰,"Noun, plural; Korean has no plural marker here."
+tool schema,도구 스키마,Noun phrase; the input schema of a tool sent to the model.
+unknown error,알 수 없는 오류,Noun phrase.
+unread messages,읽지 않은 메시지,Noun phrase.
+user guide,사용 설명서,Noun phrase; AWS docs usage.
+user management,사용자 관리,Noun phrase.
+user name,사용자 이름,Noun phrase; matches the sign-in form's Username.
+version history,버전 기록,Noun phrase.
+web UI,웹 UI,Noun phrase.
+workflow,워크플로,Noun; AWS Korean console spelling (no 우).

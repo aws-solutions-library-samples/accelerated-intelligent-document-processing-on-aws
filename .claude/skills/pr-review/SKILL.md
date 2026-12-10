@@ -291,11 +291,12 @@ runtime code that looks resources up through CloudFormation.
   - Responsive behavior reasonable
   - Translations (`src/ui/src/i18n/`), by the criteria in `.claude/skills/ui-i18n/SKILL.md`
     ("Reviewing a change's translations"): English added or edited in `en.json`
-    comes with its French in `fr-CA.json`, or with its stale entries dropped
-    (`make ui-i18n-drop-stale`); a new product term has its glossary row; and the
-    French leaves no English behind and keeps the English's meaning, the
-    glossary's terms, the register, every argument, plural and tag, and fits its
-    place. These are comments. Only `make check-ui-i18n-catalog` blocks a merge:
+    comes with its French in `fr-CA.json` and its Korean in `ko.json`, or with the
+    stale entries dropped (`make ui-i18n-drop-stale`) for the locale it could not
+    write; a new product term has its row in each glossary; and each translation
+    leaves no English behind (Korean keeps `Job`/`Task` and a control's quoted name
+    in English on purpose) and keeps the English's meaning, the glossary's terms,
+    the register, every argument, plural and tag, and fits its place. These are comments. Only `make check-ui-i18n-catalog` blocks a merge:
     on a stale entry, an entry the build rejects (for example a changed argument or
     tag), or a dead one. A missing translation never does
 - **Backend / API**:
@@ -467,11 +468,12 @@ Flag these immediately when seen in any diff:
 - `Principal: "*"` in a new resource policy
 - `console.log(` in production UI code
 - English UI text added or edited in `src/ui/src/i18n/en.json` with no matching
-  `fr-CA.json` change and no `make ui-i18n-drop-stale`, or a new product term
-  with no row in `glossary.fr-CA.csv` (a comment, not a block)
-- An entry of `src/ui/src/i18n/fr-CA.json` whose English changed but whose French
-  did not (only its `sourceHash` moved): check that the French still says what the
-  new English says
+  `fr-CA.json` or `ko.json` change and no `make ui-i18n-drop-stale`, or a new
+  product term with no row in `glossary.fr-CA.csv` or `glossary.ko.csv` (a comment,
+  not a block)
+- An entry of `src/ui/src/i18n/fr-CA.json` or `ko.json` whose English changed but
+  whose translation did not (only its `sourceHash` moved): check that it still says
+  what the new English says
 - `print(` used for logging in Lambda code
 - New Lambda without dedicated LogGroup + KMS
 - New IAM role without a `PermissionsBoundary` conditional

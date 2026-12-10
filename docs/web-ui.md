@@ -34,7 +34,7 @@ _The Document List, filtered to a folder of processed sample documents, with sta
 - **Inbox** — a bell and an Inbox page for messages addressed to you or your groups, with read state, bulk actions and per-type muting (see [Inbox](#inbox))
 - **Home** and **Review Studio** — every user gets Home with their Inbox, and Annotators and Reviewers also get their Tasks and Queues there; Admins and Reviewers also get **Jobs** (bulk Skip All Reviews runs); Admins manage the Default review queue and assign its items in Review Studio › Review Management; every document edit opens one edit page (see [Review Studio](#review-studio))
 - **Feedback & issue reporting** — report bugs or request features on GitHub directly from the UI, with your deployment details pre-filled
-- **Interface language** — use the everyday screens in English or French (Canada), chosen from the language menu in the top navigation (see [Interface language](#interface-language))
+- **Interface language** — use the everyday screens in English, French (Canada) or Korean, chosen from the language menu in the top navigation (see [Interface language](#interface-language))
 
 ## Welcome page and guided tour
 
@@ -1219,10 +1219,10 @@ Very long findings are length-capped so the URL stays inside GitHub's limit; use
 
 ## Interface language
 
-The web UI is available in English and French (Canada). The **language menu** in the top
-navigation, the globe just before your user name, shows the current language and lists each
-language under its own name: **English** and **Français (Canada)**. Choosing one switches the
-page in place, without a reload.
+The web UI is available in English, French (Canada) and Korean. The **language menu** in the
+top navigation, the globe just before your user name, shows the current language and lists each
+language under its own name: **English**, **Français (Canada)** and **한국어**. Choosing one
+switches the page in place, without a reload.
 
 
 
@@ -1234,8 +1234,8 @@ https://github.com/user-attachments/assets/33b46ac6-00ff-49e6-951e-bfd107e524d5
 
 1. the language last chosen from the menu in this browser;
 2. the first of the browser's preferred languages that the UI offers, in any region: a browser
-   set to French (France) or French (Belgium) opens in French (Canada), and one set to English
-   (United Kingdom) opens in English;
+   set to French (France) or French (Belgium) opens in French (Canada), one set to Korean
+   (South Korea) opens in Korean, and one set to English (United Kingdom) opens in English;
 3. English.
 
 The sign-in page follows the same rule; it has no language menu of its own. Nothing in the
@@ -1248,7 +1248,8 @@ account.
 
 **Dates, numbers and amounts follow the language**, in the browser's time zone. In French
 (Canada) a date reads `30 octobre 2026`, a time `17 h 40`, a number `1 234,56` and an amount
-`1 234,50 US$`. Amounts name the currency as `US$` in every language.
+`1 234,50 US$`; in Korean a date reads `2026년 10월 30일`, a time `오후 5:40`, a number `1,234.56`
+and an amount `US$1,234.50`. Amounts name the currency as `US$` in every language.
 
 **What stays English.** These are not translated:
 
@@ -1272,6 +1273,12 @@ account.
   fallbacks shown when an error has no text of its own, such as `Unknown error`;
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types and for the review queues, such as the **Default** queue;
+- in Korean only: **Job**, **Jobs**, **Task** and **Tasks**, the names of Home › Tasks and Home ›
+  Jobs and of what they list, kept in English so the two stay apart. A help panel or notice
+  that names a button, menu item or tab in a sentence names it as the screen shows it: in
+  Korean once that control is translated (**페이지 그룹화 편집**, **저장**), and in English while
+  the control itself is still English, such as the configuration page's **Processing
+  Settings** tab;
 - extensions that do not translate their own text, and the names extensions are listed under.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in French around its English
@@ -1279,8 +1286,8 @@ account.
 - document data, always: extracted values, document class names, configuration content and file
   names appear as they were written.
 
-A message without a French (Canada) translation is shown in English; `make ui-i18n-coverage`
-lists those messages by id.
+A message without a translation in the chosen language is shown in English;
+`make ui-i18n-coverage` lists those messages by id, per language.
 
 Developers: the [i18n README](../src/ui/src/i18n/README.md) explains how a message is declared
 and how a language is added.

@@ -268,7 +268,10 @@ class FakeRuntime(review.Runtime):
         self.sessions.append(
             {"prompt": prompt, "argv": argv, "env": env, "config": config, "root": root}
         )
-        locale = "fr-CA" if "fr-CA" in prompt.split("\n", 1)[0] else "en-XA"
+        first_line = prompt.split("\n", 1)[0]
+        locale = next(
+            (loc for loc in ("fr-CA", "ko") if f"({loc})" in first_line), "en-XA"
+        )
         for name in (f"{locale}-documents.png", f"{locale}-upload.png"):
             (root / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
         answer = self.answers[index] if index < len(self.answers) else _report(locale)
@@ -798,6 +801,44 @@ def test_the_pseudo_locale_alone_needs_no_glossary(
     code, record, _ = _run(tmp_path, runtime, "--locale", "en-XA", glossary=False)
     assert code == 0
     assert "glossary_terms" not in record
+
+
+@pytest.mark.unit
+def test_each_translated_locale_reads_the_glossary_of_its_own_name(
+    tmp_path: Path, runtime: FakeRuntime
+) -> None:
+    """``--glossary`` names one locale's file; the others are its siblings."""
+    (tmp_path / "glossary.ko.csv").write_text(
+        "en,ko,note\nqueue,대기열,Noun.\nreviewer,검토자,Noun.\n", encoding="utf-8"
+    )
+    code, record, _ = _run(tmp_path, runtime, "--locale", "fr-CA", "--locale", "ko")
+    assert code == 0
+    assert runtime.locales == ["fr-CA", "ko"]
+    assert record["glossary_terms"] == GLOSSARY.count("\n") - 1 + 2
+    prompts = [s["prompt"] for s in runtime.sessions]
+    assert "- queue → 대기열 (Noun.)" in prompts[1] and "대기열" not in prompts[0]
+    assert "Korean version (ko)" in prompts[1]
+
+    # Without the sibling file, the Korean review cannot start, and says which file.
+    again = tmp_path / "again"
+    again.mkdir()
+    code, record, _ = _run(again, FakeRuntime(), "--locale", "ko")
+    assert code == 1 and "glossary.ko.csv" in record["detail"]
+
+
+@pytest.mark.unit
+def test_glossary_path_follows_the_name_of_the_given_file() -> None:
+    fr = Path("src/ui/src/i18n/glossary.fr-CA.csv")
+    assert review.glossary_path(fr, "fr-CA") == fr
+    assert review.glossary_path(fr, "ko") == fr.with_name("glossary.ko.csv")
+    ko = Path("/glossary/glossary.ko.csv")
+    assert review.glossary_path(ko, "ko") == ko
+    assert review.glossary_path(ko, "fr-CA") == ko.with_name("glossary.fr-CA.csv")
+    # A name that says nothing is the French file, as every earlier run passed it.
+    other = Path("/tmp/terms.csv")
+    assert review.glossary_path(other, "fr-CA") == other
+    assert review.glossary_path(other, "ko") == other.with_name("glossary.ko.csv")
+    assert review.DEFAULT_LOCALES == ("fr-CA", "en-XA")
 
 
 @pytest.mark.unit

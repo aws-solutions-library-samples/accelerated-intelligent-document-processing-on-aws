@@ -180,21 +180,25 @@ not passed and not failed.
 is only on an unmerged branch, the stack will not have it and the flow is
 **blocked**, not broken. Say which, so nobody chases a phantom bug.
 
-## Reviewing in French (Canada)
+## Reviewing in another language
 
 For a release, and for a change to translated screens, run the flows again in
-`fr-CA`. Switch the signed-in UI the way `signin.set_locale`
+`fr-CA` and in `ko`. Switch the signed-in UI the way `signin.set_locale`
 (`scripts/ux_runner/signin.py`) switches it for the unattended reviews: with
-`evaluate_script`, set the `localStorage` key `idp-locale` to `fr-CA` and reload,
-then go on once `<html lang>` is `fr-CA` and the sidebar's stack name has left its
-English label, which is when the catalog has arrived. A person does the same from
-the language menu in the top navigation. The choice stays in the debug profile, so
-switch back to `en` the same way when you finish.
+`evaluate_script`, set the `localStorage` key `idp-locale` to `fr-CA` or `ko` and
+reload, then go on once `<html lang>` names that locale and the sidebar's stack name
+has left its English label, which is when the catalog has arrived. A person does the
+same from the language menu in the top navigation. The choice stays in the debug
+profile, so switch back to `en` the same way when you finish.
 
-Look for what only the French shows: English left on a French screen, text cut off
-by its layout, a placeholder shown raw, a term wrong for its place. Whether a
-message means what its English means is the catalog review's question
-([ui-i18n.md](../ui-i18n/SKILL.md)), not this one's.
+Look for what only the translated screen shows: English left where the user should
+read French or Korean, text cut off by its layout, a placeholder shown raw, a term
+wrong for its place. In Korean, `Job`, `Jobs`, `Task` and `Tasks` are English on
+purpose; help text names a control as the control reads, so an English name for a
+control the screen shows in Korean is a finding, and so is a Korean word split across
+two lines inside a button or badge. Whether a message means what its
+English means is the catalog review's question ([ui-i18n.md](../ui-i18n/SKILL.md)),
+not this one's.
 
 ## Recording a review (optional)
 
