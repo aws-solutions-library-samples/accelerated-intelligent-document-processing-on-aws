@@ -32,7 +32,7 @@ Design notes (see scratch/assessment-ocr-grounding-plan.md):
 import logging
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from idp_common import s3
 
@@ -491,21 +491,43 @@ def _only_inside_longer_number(
     """True when every occurrence of a numeric variant in a line is digit-embedded.
 
     The question is whether the line prints the number as a whole token, or only
-    contains its digits inside a longer number. An occurrence counts as whole when
-    neither neighbour continues a digit run (see :func:`_joins_digit`); one whole
-    occurrence anywhere in the line is enough. A side is only checked where the
-    variant itself ends in a digit, so a sign or symbol that is part of the variant
-    is never mistaken for a neighbour. Callers apply this to NUMBER values only.
+    contains its digits inside a longer number; :func:`_whole_number_starts`
+    answers it per occurrence, and one whole occurrence anywhere in the line is
+    enough. False when the variant does not occur at all. Callers apply this to
+    NUMBER values only.
+    """
+    if not norm_variant or norm_variant not in norm_text:
+        return False
+    return (
+        next(_whole_number_starts(norm_variant, norm_text, value_number), None) is None
+    )
+
+
+def _whole_number_starts(
+    norm_variant: str, norm_text: str, value_number: Optional[float] = None
+) -> Iterator[int]:
+    """Start of every occurrence of a numeric variant that is a whole number (#1565).
+
+    An occurrence is whole when neither neighbour continues a digit run (see
+    :func:`_joins_digit`). A side is only checked where the variant itself ends
+    in a digit, so a sign or symbol that is part of the variant is never mistaken
+    for a neighbour.
 
     An occurrence also counts as whole when the longer number around it is the
     value itself written with more zeros (``"075.00"``, ``"75.000"``, or an item
     number ``"0075"`` for 75), compared via ``value_number`` (unsigned, as the
     unsigned variant already matches a value printed without its sign). Only a
     number joined by ``.`` or ``,`` is read this way, so a date component still
-    counts as embedded.
+    counts as embedded. Such a longer number yields one start, however many times
+    the variant recurs inside it.
+
+    The same rule decides two things, so they cannot disagree: the tier of a line
+    (:func:`_only_inside_longer_number`) and which word of the line a whole-number
+    match narrows to (:func:`_word_span_box`), so ``"75"`` on the line ``"Total 75
+    and 750"`` is boxed to the word ``"75"``.
     """
     if not norm_variant:
-        return False
+        return
     check_left = _is_digit(norm_variant[0])
     check_right = _is_digit(norm_variant[-1])
     # The skip below relies on the longer number around an occurrence holding only
@@ -513,28 +535,25 @@ def _only_inside_longer_number(
     # can recur just past the number around its first occurrence).
     can_skip = all(_is_digit(c) or c in ".," for c in norm_variant)
     start = norm_text.find(norm_variant)
-    if start == -1:
-        return False
     while start != -1:
         end = start + len(norm_variant)
         left_joined = check_left and _joins_digit(norm_text, start - 1, -1)
         right_joined = check_right and _joins_digit(norm_text, end, 1)
-        if not left_joined and not right_joined:
-            return False
         resume = start + 1
-        if value_number is not None:
+        if not left_joined and not right_joined:
+            yield start
+        elif value_number is not None:
             lo, hi = _containing_number(norm_text, start, end)
             if hi - lo > len(norm_variant) and _parse_number(norm_text[lo:hi]) == abs(
                 value_number
             ):
-                return False
+                yield start
             # Every later occurrence inside the same longer number is joined on
             # its left and has the same number around it, so it cannot decide
             # anything; skipping it keeps a long digit run linear, not quadratic.
             if can_skip:
                 resume = max(resume, hi)
         start = norm_text.find(norm_variant, resume)
-    return True
 
 
 #: Scripts whose words are separated by spaces and written without attached
@@ -618,6 +637,21 @@ def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
             starts.append(start)
         start = hay.find(needle, start + 1)
     return starts
+
+
+def _whole_starts_of(
+    norm_value: str, hint: str, value_number: Optional[float]
+) -> Callable[[str], List[int]]:
+    """The whole-occurrence rule for a value of this ``hint``, as a function of a text.
+
+    A number is whole by the digit-run rule (:func:`_whole_number_starts`, #1565),
+    anything else on word boundaries (:func:`_word_starts`, #2456). This is what a
+    line matched at ``_TIER_SUBSTRING`` was matched on, so narrowing the box uses
+    the same rule.
+    """
+    if hint == HINT_NUMBER:
+        return lambda text: list(_whole_number_starts(norm_value, text, value_number))
+    return lambda text: _word_starts(norm_value, text)
 
 
 def _short_value_max_len(threshold: float) -> int:
@@ -838,7 +872,9 @@ def _word_span_index(
 
 
 def _word_span_box(
-    line: Dict[str, Any], norm_value: str, whole_words: bool = False
+    line: Dict[str, Any],
+    norm_value: str,
+    whole_starts: Optional[Callable[[str], List[int]]] = None,
 ) -> Optional[Dict[str, float]]:
     """Box of the words inside ``line`` that spell ``norm_value``, or None.
 
@@ -863,17 +899,20 @@ def _word_span_box(
     than once, or covering a word that has no box. Lines without word geometry
     (plain LLM OCR, paragraph-level Mistral boxes) are therefore unchanged.
 
-    ``whole_words`` counts only occurrences that are whole words (see
-    :func:`_word_starts`), for a non-numeric value whose line matched on a word
-    boundary: ``"pa"`` in ``"Patient ... PA 19104"`` occurs twice as a substring
-    and once as a word, and the word is the one the line was matched on (#2456).
+    ``whole_starts``, given the joined words, returns the start of every whole
+    occurrence of the value, and only those are counted. It is passed for a line
+    that matched on a whole occurrence, so the box goes to the occurrence the line
+    was matched on: ``"pa"`` in ``"Patient ... PA 19104"`` occurs twice as a
+    substring and once as a word (:func:`_word_starts`, #2456), and ``"75"`` in
+    ``"Total 75 and 750"`` twice as a substring and once as a whole number
+    (:func:`_whole_number_starts`).
     """
     prepared = _word_span_index(line)
     if prepared is None:
         return None
     joined, norm_owner, boxes = prepared
-    if whole_words:
-        starts = _word_starts(norm_value, joined)
+    if whole_starts is not None:
+        starts = whole_starts(joined)
         if len(starts) != 1:
             return None
         start = starts[0]
@@ -1196,7 +1235,11 @@ def _collect_candidates_in_page(
                 best_tier,
                 src,
                 narrow_to,
-                whole_words=hint != HINT_NUMBER and best_tier == _TIER_SUBSTRING,
+                whole_starts=(
+                    _whole_starts_of(best_nv, hint, value_number)
+                    if best_tier == _TIER_SUBSTRING
+                    else None
+                ),
             )
             if match is not None:
                 candidates.append(match)
@@ -1341,11 +1384,11 @@ def _build_match(
     tier: int,
     source_override: Optional[str] = None,
     narrow_to: Optional[str] = None,
-    whole_words: bool = False,
+    whole_starts: Optional[Callable[[str], List[int]]] = None,
 ) -> Optional[Tuple[int, Dict[str, Any], str, Optional[float]]]:
     """Build a candidate tuple from a single OCR line, or None if it lacks geometry.
 
-    ``narrow_to`` and ``whole_words`` are passed to :func:`_word_span_box`.
+    ``narrow_to`` and ``whole_starts`` are passed to :func:`_word_span_box`.
 
     ``source_override`` tags format-bridged matches ("ocr-normalized"/"ocr-fuzzy")
     distinctly; otherwise provenance is "ocr"/"ocr-paragraph" from the line.
@@ -1360,7 +1403,7 @@ def _build_match(
         return None
     line_box = box
     if narrow_to:
-        box = _word_span_box(line, narrow_to, whole_words) or box
+        box = _word_span_box(line, narrow_to, whole_starts) or box
     if tier == _TIER_WEAK_PARTIAL:
         source = _SOURCE_WEAK
     elif source_override is not None:

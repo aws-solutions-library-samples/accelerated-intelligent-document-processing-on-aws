@@ -2988,3 +2988,58 @@ class TestAValueGluedToANumberRanksBelowAWholeWord:
         geom, source, _ = g.match_value_to_geometry("M", pd)
         assert geom["boundingBox"]["top"] == pytest.approx(0.5)
         assert source == "ocr"
+
+
+class TestAWholeNumberNarrowsToItsWord:
+    """A number matched as a whole token is boxed to that token, by the digit-run
+    rule that ranked the line (#1565), as a whole word is for any other value. A
+    plain substring count saw ``"75"`` twice on ``"Total 75 and 750"`` and kept
+    the whole line's box."""
+
+    def _row(self, *words):
+        left = 0.10
+        placed = []
+        for w in words:
+            placed.append((w, left, 0.06))
+            left += 0.10
+        return {1: _textract_page([(0.30, placed)])}
+
+    @pytest.mark.parametrize(
+        "words, value, left",
+        [
+            (("Total", "75", "and", "750"), 75, 0.20),
+            (("Total", "750", "and", "75"), 75, 0.40),
+            (("Total", "1,275", "and", "75"), 75, 0.40),
+            (("Paid", "17", "on", "12/17/2024"), 17, 0.20),
+            (("Item", "0075", "of", "750"), 75, 0.20),  # the value with more zeros
+            (("Rate", "6.0", "x", "126.00"), 6.0, 0.20),
+        ],
+    )
+    def test_the_box_is_the_whole_number(self, words, value, left):
+        geom, source, _ = g.match_value_to_geometry(
+            value, self._row(*words), schema_hint={"type": "number"}
+        )
+        assert geom["boundingBox"]["left"] == pytest.approx(left)
+        assert geom["boundingBox"]["width"] == pytest.approx(0.06)
+        assert source == "ocr"
+
+    def test_a_number_only_inside_longer_numbers_still_narrows_to_that_word(self):
+        # Embedded tier: one plain occurrence, so the box is that word, as before.
+        geom, _, _ = g.match_value_to_geometry(
+            75, self._row("Invoice", "08337510"), schema_hint={"type": "number"}
+        )
+        assert geom["boundingBox"]["left"] == pytest.approx(0.20)
+
+    @pytest.mark.parametrize(
+        "variant, text, value, expected",
+        [
+            ("75", "total 75 and 750", None, [6]),
+            ("75", "750 75 1,275 75.5 175", None, [4]),
+            ("75", "0075 and 75", 75.0, [2, 9]),
+            ("0", "0.000", 0.0, [0]),  # one start for the longer number
+            ("17", "12/17/2024 17", None, [11]),
+            ("75", "7575", None, []),
+        ],
+    )
+    def test_whole_number_starts(self, variant, text, value, expected):
+        assert list(g._whole_number_starts(variant, text, value)) == expected
