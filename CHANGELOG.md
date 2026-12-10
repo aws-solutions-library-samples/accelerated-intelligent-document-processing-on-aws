@@ -275,6 +275,12 @@ SPDX-License-Identifier: MIT-0
 
 - **The nightly edge sweep no longer stops reviewing about an hour into a run.** Its Bedrock review role is assumed from the CI job's own session, which limits it to an hour, so later reviews failed with an API error. The sweep and the MR review now renew that session before a review that would outlive it. A renewal that is refused stops the run with that reason and fails the job; renewal works only while the CI job's own session lasts.
 
+- **Quick Start counts every discovered document type.** The discovery summary gives the full count even when some names are omitted. Its [long-table guidance](docs/quick-start.md) also reflects the published benchmarks ([#2285](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2285)).
+
+- **Quick Start distinguishes failed saves and activations from protected-profile refusals.** Ordinary errors explicitly report `refused: false` ([#2285](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2285)).
+
+- **Document chat's default prompt reflects the context it receives.** It no longer asks for prior turns, since the handler sends the document and current question ([#2285](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2285)).
+
 - **The nightly cross-feature edge sweep reviews three edges at once.** A run's reviews are bounded by the CI job's own session, which renewal of the review role's session cannot outlast, so three at a time a run reaches more edges before that limit; the rest are still marked not run. The edges are still reported in the plan's order.
 
 - **The PII Anonymizer's Config Pairing wizard switches preprocessing off on the companion profile instead of leaving the section out.** The host saves a new profile on top of the `default` profile, so a companion without the section kept any preprocessing hook `default` had, and the redacted copy ran through that hook. To fix a pair made with an earlier version, run the wizard again on the same base profile; it rewrites both profiles of the pair. The extension's version is 0.2.15 ([#2387](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2387)).
