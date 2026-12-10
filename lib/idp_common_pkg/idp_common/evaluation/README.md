@@ -747,8 +747,12 @@ InvoiceDate:
 
 Notes:
 - A `threshold` key in `x-aws-idp-evaluation-method-config` sets the field's match
-  threshold for every method except `LLM` and `HUNGARIAN`, and must be 0.0 to 1.0;
-  `x-aws-idp-evaluation-threshold` takes precedence when both are set.
+  threshold for every method except `LLM` and `HUNGARIAN`, and must be a number
+  from 0.0 to 1.0. `SticklerConfigMapper` converts a quoted number, as it does for
+  `x-aws-idp-evaluation-threshold`; Stickler 1.1.0 fails the section on any other
+  string. `x-aws-idp-evaluation-threshold` takes precedence when both are set,
+  except on `NUMERIC_EXACT`, where the mapper turns it into the comparator's
+  numeric tolerance, so the method-config `threshold` is the match threshold.
 - `DATE` is for calendar dates only. Time-only values (e.g. `19:02`) score `0.0` — keep those on `EXACT`.
 - Fields that merely mention "date" in free text (e.g. a narrative statement) should stay on `LLM`/`SEMANTIC`, not `DATE`.
 

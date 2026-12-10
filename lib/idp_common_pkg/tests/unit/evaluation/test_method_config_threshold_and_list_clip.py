@@ -99,6 +99,44 @@ def test_a_method_config_threshold_outside_0_to_1_fails_the_section():
     assert "comparator-config" in reason
 
 
+@pytest.mark.unit
+def test_a_quoted_method_config_threshold_is_read_as_a_number():
+    """Configurations quote numbers; the mapper converts this one as it does
+    ``x-aws-idp-evaluation-threshold``, rather than Stickler failing the section."""
+    field = _name_field(**{"x-aws-idp-evaluation-method-config": {"threshold": "0.9"}})
+    result = _evaluate(field, EXPECTED, ACTUAL)
+    assert result.metrics.get("failure_type") is None
+    assert not result.attributes[0].matched
+
+    field = _name_field(**{"x-aws-idp-evaluation-method-config": {"threshold": "0.5"}})
+    assert _evaluate(field, EXPECTED, ACTUAL).attributes[0].matched
+
+
+@pytest.mark.unit
+def test_a_method_config_threshold_that_is_not_a_number_fails_the_section():
+    field = _name_field(**{"x-aws-idp-evaluation-method-config": {"threshold": "high"}})
+    result = _evaluate(field, EXPECTED, ACTUAL)
+    assert result.metrics["failure_type"] == "schema_configuration_error"
+    assert not result.attributes[0].matched
+
+
+@pytest.mark.unit
+def test_on_numeric_exact_the_field_threshold_is_a_tolerance_not_a_precedence():
+    """``x-aws-idp-evaluation-threshold`` is NUMERIC_EXACT's tolerance, so a
+    method-config ``threshold`` is that field's match threshold even beside it."""
+    field = {
+        "amount": {
+            "type": "number",
+            "x-aws-idp-evaluation-method": "NUMERIC_EXACT",
+            "x-aws-idp-evaluation-threshold": 0.01,
+            "x-aws-idp-evaluation-method-config": {"threshold": 0.0},
+        }
+    }
+    attribute = _evaluate(field, {"amount": 100}, {"amount": 250}).attributes[0]
+    assert attribute.score == 0.0
+    assert attribute.matched
+
+
 ROW = {
     "type": "object",
     "properties": {
