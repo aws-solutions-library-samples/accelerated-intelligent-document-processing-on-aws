@@ -1528,25 +1528,30 @@ class TestKeepsTheBoxWhenOnlyAnEmbeddedHitExists:
         assert geom["boundingBox"]["top"] == pytest.approx(0.5)
 
 
-class TestTheDemotionIsScopedToNumbers:
-    """Only a NUMBER value is demoted, and that is a scope decision.
+class TestAStringInsideALongerWordIsDemoted:
+    """A string value found only inside a longer word ranks one place below a
+    line printing it as a whole word, as a number inside a longer digit run does
+    (#1565, #2456). The measurement behind it is in the assessment README."""
 
-    The coincidence this addresses comes from the numeric surface forms
-    (``_value_variants``), and its effect was measured over numeric values only.
-    A string value that contains digits ("Suite 75") is left exactly as it was;
-    extending the rule to strings would need its own measurement, so this test
-    pins the current scope rather than asserting it is the ideal one."""
-
-    def test_a_string_value_keeps_reading_order(self):
+    def test_a_whole_word_line_beats_an_earlier_embedded_one(self):
         pd = {
             1: _page(
                 [_line("Suite 750", 0.1, 0.1), _line("Suite 75, Floor 2", 0.1, 0.5)]
             )
         }
-        geom, _source, _conf = g.match_value_to_geometry(
+        geom, source, _conf = g.match_value_to_geometry(
             "Suite 75", pd, schema_hint={"type": "string"}
         )
-        assert geom["boundingBox"]["top"] == pytest.approx(0.1)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert source == "ocr"
+
+    def test_with_nothing_better_a_long_value_keeps_its_embedded_box(self):
+        # Five characters is above _SHORT_VALUE_MAX_LEN: OCR that ran two words
+        # together still points at the right line, so the box is kept.
+        pd = {1: _page([_line("Header", 0.1, 0.05), _line("JohnSmith", 0.1, 0.5)])}
+        geom, source, _conf = g.match_value_to_geometry("Smith", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert source == "ocr"
 
 
 class TestOnlyInsideLongerNumber:
@@ -2477,3 +2482,509 @@ class TestWordSpanEdges:
             geom, _, _ = g.match_value_to_geometry("14.05.2024", {1: _page([line])})
         spy.assert_not_called()
         assert geom["boundingBox"] == pytest.approx(g._line_box(line))
+
+
+def _textract_page(rows):
+    """pageData built by the real builder from Textract LINE/WORD blocks.
+
+    ``rows`` is ``[(top, [(word, left, width), ...]), ...]``; each row becomes one
+    LINE whose text is its words joined by spaces, with a WORD child per word.
+    """
+    from idp_common.ocr.service import OcrService
+
+    def geometry(left, top, width):
+        return {
+            "BoundingBox": {"Left": left, "Top": top, "Width": width, "Height": 0.02}
+        }
+
+    blocks = []
+    for li, (top, words) in enumerate(rows):
+        ids = []
+        for wi, (text, left, width) in enumerate(words):
+            ids.append(f"W{li}-{wi}")
+            blocks.append(
+                {
+                    "BlockType": "WORD",
+                    "Id": ids[-1],
+                    "Text": text,
+                    "Confidence": 99.0,
+                    "Geometry": geometry(left, top, width),
+                }
+            )
+        left = words[0][1]
+        right = words[-1][1] + words[-1][2]
+        blocks.append(
+            {
+                "BlockType": "LINE",
+                "Id": f"L{li}",
+                "Text": " ".join(text for text, _, _ in words),
+                "Confidence": 98.0,
+                "Geometry": geometry(left, top, right - left),
+                "Relationships": [{"Type": "CHILD", "Ids": ids}],
+            }
+        )
+    svc = OcrService.__new__(OcrService)
+    return svc._build_page_data({"Blocks": blocks}, "", "textract")
+
+
+def _box(geom):
+    bb = geom["boundingBox"]
+    return (geom["page"], bb["left"], bb["top"])
+
+
+class TestShortValuesMatchOnWordBoundaries:
+    """A value of at most ``_SHORT_VALUE_MAX_LEN`` characters counts as found in a
+    line only as a whole word (#2456). Inside a longer word ("PA" in "Patient",
+    "M" in "Medical") it is no evidence of where the value is, so such a line is
+    not a candidate, and the field takes the no-match path rather than receiving
+    a box that reads as a verbatim OCR match."""
+
+    def _state_pages(self):
+        return {
+            1: _textract_page(
+                [(0.10, [("Patient", 0.10, 0.10), ("Information", 0.22, 0.15)])]
+            ),
+            2: _textract_page(
+                [
+                    (
+                        0.47,
+                        [
+                            ("Philadelphia,", 0.50, 0.15),
+                            ("PA", 0.66, 0.03),
+                            ("19104", 0.70, 0.06),
+                        ],
+                    )
+                ]
+            ),
+        }
+
+    def test_a_state_code_grounds_to_the_word_not_the_earlier_page(self):
+        geom, source, _ = g.match_value_to_geometry("PA", self._state_pages())
+        assert _box(geom) == (2, pytest.approx(0.66), pytest.approx(0.47))
+        assert geom["boundingBox"]["width"] == pytest.approx(0.03)
+        assert source == "ocr"
+
+    @pytest.mark.parametrize("value", ["pa", "Pa", "PA.", "(PA)", " PA "])
+    def test_case_and_surrounding_punctuation_of_the_value(self, value):
+        geom, _, _ = g.match_value_to_geometry(value, self._state_pages())
+        assert _box(geom)[0] == 2
+
+    @pytest.mark.parametrize(
+        "printed",
+        ["PA.", "(PA)", "PA,", "PA-19104", "PA/NJ", "PA's", "pa"],
+    )
+    def test_punctuation_around_the_printed_word_is_a_boundary(self, printed):
+        pd = {
+            1: _textract_page([(0.10, [("Patient", 0.10, 0.10)])]),
+            2: _textract_page(
+                [(0.40, [("State:", 0.10, 0.08), (printed, 0.20, 0.08)])]
+            ),
+        }
+        geom, _, _ = g.match_value_to_geometry("PA", pd)
+        assert _box(geom) == (2, pytest.approx(0.20), pytest.approx(0.40))
+
+    def test_a_single_letter_inside_words_only_gets_no_box(self):
+        # "M" occurs in "Medical" and in "Male", never as a word of its own.
+        pd = {
+            1: _textract_page(
+                [
+                    (0.10, [("Medical", 0.10, 0.10), ("Record", 0.22, 0.10)]),
+                    (0.20, [("Sex:", 0.10, 0.05), ("Male", 0.16, 0.05)]),
+                ]
+            )
+        }
+        assert g.match_value_to_geometry("M", pd) is None
+
+    def test_a_single_letter_printed_as_a_word_is_found_below_the_others(self):
+        pd = {
+            1: _textract_page(
+                [
+                    (0.10, [("Medical", 0.10, 0.10), ("Record", 0.22, 0.10)]),
+                    (0.20, [("Sex:", 0.10, 0.05), ("M", 0.16, 0.02)]),
+                ]
+            )
+        }
+        geom, source, _ = g.match_value_to_geometry("M", pd)
+        assert _box(geom) == (1, pytest.approx(0.16), pytest.approx(0.20))
+        assert source == "ocr"
+
+    @pytest.mark.parametrize(
+        "value, printed",
+        [
+            ("PA", "PA19104"),  # a state code against its ZIP
+            ("kg", "10kg"),  # a unit against its quantity
+            ("USD", "USD1,250.00"),  # a currency code against its amount
+        ],
+    )
+    def test_a_letter_beside_a_digit_is_a_boundary(self, value, printed):
+        pd = {
+            1: _textract_page([(0.10, [("Patient", 0.10, 0.1), ("kgs", 0.3, 0.05)])]),
+            2: _textract_page([(0.40, [("Ref", 0.10, 0.04), (printed, 0.20, 0.1)])]),
+        }
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        assert _box(geom) == (2, pytest.approx(0.20), pytest.approx(0.40))
+        assert source == "ocr"
+
+    def test_a_unit_column_keeps_row_order(self):
+        rows = [(0.2, "10kg"), (0.3, "5kg"), (0.4, "1kg")]
+        pd = {
+            1: _textract_page(
+                [(top, [("Item", 0.1, 0.05), (q, 0.3, 0.05)]) for top, q in rows]
+            )
+        }
+        assessment = {"Lines": [{"Unit": {"confidence": 0.9}} for _ in rows]}
+        extraction = {"Lines": [{"Unit": "kg"} for _ in rows]}
+        out = g.ground_assessment_geometry(
+            assessment, extraction, pd, geometry_mode="ocr_only"
+        )
+        tops = [r["Unit"]["geometry"][0]["boundingBox"]["top"] for r in out["Lines"]]
+        assert tops == [pytest.approx(t) for t, _ in rows]
+
+    @pytest.mark.parametrize(
+        "value, printed",
+        [("3a", "13a"), ("٣a", "١٣a"), ("３a", "１３a")],
+    )
+    def test_a_digit_edge_inside_a_longer_digit_run_is_not_whole(self, value, printed):
+        # Any script's decimal digits continue a digit run. Each value has a
+        # letter so it is a string, not a number the #1565 rule would decide.
+        pd = {1: _textract_page([(0.10, [("No.", 0.10, 0.04), (printed, 0.2, 0.05)])])}
+        assert (
+            g.match_value_to_geometry(value, pd, schema_hint={"type": "string"}) is None
+        )
+
+    def test_the_word_is_found_on_a_line_that_also_holds_it_embedded(self):
+        # "pa" occurs twice in the joined words, once as a word: the box narrows
+        # to that word instead of staying on the whole line.
+        pd = {
+            1: _textract_page(
+                [
+                    (
+                        0.30,
+                        [
+                            ("Patient", 0.10, 0.10),
+                            ("lives", 0.22, 0.06),
+                            ("PA", 0.30, 0.03),
+                        ],
+                    )
+                ]
+            )
+        }
+        geom, _, _ = g.match_value_to_geometry("PA", pd)
+        assert geom["boundingBox"]["left"] == pytest.approx(0.30)
+        assert geom["boundingBox"]["width"] == pytest.approx(0.03)
+
+    def test_a_value_printed_across_two_lines_still_unions_them(self):
+        pd = {
+            1: _textract_page(
+                [
+                    (0.10, [("Apartment", 0.10, 0.10)]),
+                    (0.30, [("4", 0.10, 0.02)]),
+                    (0.33, [("B", 0.10, 0.02)]),
+                ]
+            )
+        }
+        geom, source, _ = g.match_value_to_geometry("4 B", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.30)
+        assert geom["boundingBox"]["height"] == pytest.approx(0.05)
+        assert source == "ocr"
+
+    def test_a_line_that_is_a_piece_of_a_short_value_cut_mid_word_is_no_match(self):
+        # The other direction of the same rule: the line "A" is inside "PA" only
+        # as half a word.
+        pd = {1: _textract_page([(0.10, [("A", 0.10, 0.02)])])}
+        assert g.match_value_to_geometry("PA", pd) is None
+
+    def test_a_line_glued_to_the_rest_of_a_short_value_is_still_a_fragment(self):
+        # The line "4" is the digit part of "4B": glued, not cut, so it stays a
+        # fragment candidate as it was.
+        pd = {1: _textract_page([(0.10, [("4", 0.10, 0.02)])])}
+        geom, _, _ = g.match_value_to_geometry("4B", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.10)
+
+    def test_a_line_that_is_a_whole_word_of_a_short_value_is_still_a_fragment(self):
+        pd = {1: _textract_page([(0.10, [("A", 0.10, 0.02)])])}
+        geom, source, _ = g.match_value_to_geometry("A 1", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.10)
+        assert source == "ocr-weak"  # a third of the value: #1519's weak tier
+
+    def test_four_characters_is_short_and_five_is_not(self):
+        assert g._SHORT_VALUE_MAX_LEN == 4
+        pd = {1: _textract_page([(0.10, [("Johnsons", 0.10, 0.10)])])}
+        assert g.match_value_to_geometry("John", pd) is None
+        geom, _, _ = g.match_value_to_geometry("Johns", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.10)
+
+    @pytest.mark.parametrize(
+        "threshold, expected", [(0.8, 4), (0.75, 3), (0.5, 1), (0.85, 6), (0.9, 9)]
+    )
+    def test_short_is_derived_from_the_levenshtein_threshold(self, threshold, expected):
+        # The longest n for which one differing character, (n - 1) / n, falls
+        # below the threshold.
+        assert g._short_value_max_len(threshold) == expected
+
+    def test_the_length_is_measured_after_normalization(self):
+        # "M." normalizes to "m", which is short.
+        pd = {1: _textract_page([(0.10, [("Medical", 0.10, 0.10)])])}
+        assert g.match_value_to_geometry("M.", pd) is None
+
+    def test_a_number_keeps_its_own_rule(self):
+        # The digit-run rule (#1565) keeps an embedded number's box.
+        pd = {
+            1: _textract_page(
+                [(0.10, [("Invoice", 0.10, 0.08), ("08337510", 0.2, 0.1)])]
+            )
+        }
+        geom, source, _ = g.match_value_to_geometry(
+            75, pd, schema_hint={"type": "number"}
+        )
+        assert geom is not None and source == "ocr"
+
+
+class TestDatesAndPhonesUseTheSameBoundary:
+    """The boundary rule covers every value but a NUMBER, which has its own
+    digit-run rule (#1565). Over the date- and phone-shaped values of the same
+    sample PDFs it changed no box; it exists for the shape below."""
+
+    def test_a_rendering_inside_a_different_date_loses_to_the_date(self):
+        # "4/4/2022", a rendering of the value, occurs inside "14/4/2022" too.
+        pd = {
+            1: _textract_page([(0.10, [("Due", 0.10, 0.04), ("14/4/2022", 0.2, 0.1)])]),
+            2: _textract_page([(0.50, [("Paid", 0.10, 0.04), ("4/4/2022", 0.2, 0.1)])]),
+        }
+        geom, source, _ = g.match_value_to_geometry(
+            "2022-04-04", pd, schema_hint={"type": "string", "format": "date"}
+        )
+        assert _box(geom) == (2, pytest.approx(0.2), pytest.approx(0.50))
+        assert source == "ocr-normalized"
+
+    def test_with_nothing_better_the_embedded_rendering_keeps_its_box(self):
+        pd = {
+            1: _textract_page([(0.10, [("Due", 0.10, 0.04), ("14/4/2022", 0.2, 0.1)])])
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "2022-04-04", pd, schema_hint={"type": "string", "format": "date"}
+        )
+        assert geom is not None
+
+
+class TestShortValuesUnderEachGeometryMode:
+    """What the no-match path means for a short value with no whole-word line."""
+
+    def _pages(self):
+        return {
+            1: _textract_page(
+                [
+                    (0.10, [("Medical", 0.10, 0.10), ("Record", 0.22, 0.10)]),
+                    (0.20, [("Sex:", 0.10, 0.05), ("Male", 0.16, 0.05)]),
+                ]
+            )
+        }
+
+    def _assessment(self):
+        return {
+            "Gender": {
+                "confidence": 0.9,
+                "geometry": [
+                    {
+                        "boundingBox": {
+                            "left": 0.16,
+                            "top": 0.20,
+                            "width": 0.05,
+                            "height": 0.02,
+                        },
+                        "page": 1,
+                    }
+                ],
+            }
+        }
+
+    def test_ocr_only_emits_no_box(self):
+        out = g.ground_assessment_geometry(
+            self._assessment(), {"Gender": "M"}, self._pages(), geometry_mode="ocr_only"
+        )
+        assert "geometry" not in out["Gender"]
+        assert "geometry_source" not in out["Gender"]
+
+    def test_llm_grounded_keeps_the_model_box(self):
+        out = g.ground_assessment_geometry(
+            self._assessment(),
+            {"Gender": "M"},
+            self._pages(),
+            geometry_mode="llm_grounded",
+        )
+        assert out["Gender"]["geometry_source"] == "llm"
+        assert out["Gender"]["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.20)
+
+
+class TestShortValuesInATableColumn:
+    """Row order is the i-th candidate in reading order, so an embedded hit in the
+    candidate pool shifts every row below it onto the wrong line."""
+
+    def test_each_row_gets_its_own_line(self):
+        pd = {
+            1: _textract_page(
+                [
+                    (0.05, [("Member", 0.10, 0.10), ("Form", 0.22, 0.06)]),
+                    (0.20, [("Ann", 0.10, 0.05), ("M", 0.40, 0.02)]),
+                    (0.30, [("Bea", 0.10, 0.05), ("F", 0.40, 0.02)]),
+                    (0.40, [("Cal", 0.10, 0.05), ("M", 0.40, 0.02)]),
+                ]
+            )
+        }
+        assessment = {
+            "Members": [
+                {"Sex": {"confidence": 0.9}},
+                {"Sex": {"confidence": 0.9}},
+                {"Sex": {"confidence": 0.9}},
+            ]
+        }
+        extraction = {"Members": [{"Sex": "M"}, {"Sex": "F"}, {"Sex": "M"}]}
+        out = g.ground_assessment_geometry(
+            assessment, extraction, pd, geometry_mode="ocr_only"
+        )
+        tops = [
+            row["Sex"]["geometry"][0]["boundingBox"]["top"] for row in out["Members"]
+        ]
+        assert tops == [pytest.approx(0.20), pytest.approx(0.30), pytest.approx(0.40)]
+
+
+class TestWordBoundariesAcrossScripts:
+    """The boundary is read only in scripts that separate words with spaces and
+    attach no clitics; elsewhere matching is exactly as it was."""
+
+    @pytest.mark.parametrize(
+        "value, embedded, whole",
+        [
+            ("caf", "caf\u00e9", "caf"),  # precomposed letter continues the word
+            # Decomposed: the combining accent continues the word it is part of,
+            # so "cafe" is not a whole word in "cafe\u0301".
+            ("cafe", "cafe\u0301", "cafe"),
+            # An enclosing mark (category Me) continues the letter it encloses.
+            ("cafe", "cafe\u20dd", "cafe"),
+            ("ΑΘ", "ΑΘΗΝΑ", "ΑΘ"),  # Greek
+            ("МО", "МОСКВА", "МО"),  # Cyrillic
+            ("ss", "straße", "ss"),  # casefolds to "strasse"
+        ],
+    )
+    def test_space_delimited_scripts(self, value, embedded, whole):
+        pd = {
+            1: _textract_page([(0.10, [(embedded, 0.10, 0.10)])]),
+            2: _textract_page([(0.40, [("Code:", 0.10, 0.05), (whole, 0.20, 0.05)])]),
+        }
+        geom, _, _ = g.match_value_to_geometry(value, pd)
+        assert geom["page"] == 2
+
+    @pytest.mark.parametrize(
+        "value, line",
+        [
+            ("北京", "北京市朝阳区"),  # no spaces between words
+            ("東京", "東京都"),
+            ("الرياض", "والرياض"),  # attached conjunction
+            ("서울", "서울에서"),  # attached particle
+            ("ไทย", "ประเทศไทย"),
+        ],
+    )
+    def test_other_scripts_keep_substring_matching(self, value, line):
+        pd = {1: _textract_page([(0.10, [(line, 0.10, 0.10)])])}
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.10)
+        assert source == "ocr"
+
+    def test_a_latin_value_beside_a_han_character_is_a_whole_word(self):
+        pd = {1: _textract_page([(0.10, [("ABC公司", 0.10, 0.10)])])}
+        geom, _, _ = g.match_value_to_geometry("ABC", pd)
+        assert geom is not None
+
+    @pytest.mark.parametrize(
+        "needle, hay, expected",
+        [
+            ("pa", "philadelphia pa 19104", [13]),
+            ("pa", "patient", []),
+            ("pa", "pa19104", []),  # glued to a number: see the next test
+            ("75", "x750", []),
+            ("a", "1a2", []),
+            ("+a", "b+a", [1]),  # a punctuation left edge never cuts
+            ("+a", "+ab", []),
+            ("pa", "spa", []),
+            ("pa", "pa pa", [0, 3]),
+            ("pa", "pa_x", [0]),  # underscore is a boundary, as in _tokens
+            ("a+", "a+b", [0]),  # a punctuation edge is not checked
+            ("@@", "@@@", [0, 1]),  # overlapping occurrences are all found
+            ("", "anything", []),
+        ],
+    )
+    def test_word_starts(self, needle, hay, expected):
+        assert g._word_starts(needle, hay) == expected
+
+    @pytest.mark.parametrize(
+        "needle, hay, expected",
+        [
+            ("pa", "pa19104", [0]),
+            ("a", "1a2", [1]),
+            ("kg", "10kg", [2]),
+            ("pa", "patient", []),  # a cut is never allowed
+            ("3a", "13a", []),
+        ],
+    )
+    def test_word_starts_allowing_glue(self, needle, hay, expected):
+        assert g._word_starts(needle, hay, allow_glued=True) == expected
+
+
+class TestWholeWordNarrowingKeepsTheLineBoxWhenUnsure:
+    """Narrowing on whole words is as cautious as narrowing on substrings: it
+    needs exactly one occurrence in the line's words, or the line box stays."""
+
+    def _row(self, words):
+        return _textract_page([(0.30, words)])
+
+    def test_a_word_printed_twice_keeps_the_line_box(self):
+        pd = {
+            1: self._row([("PA", 0.10, 0.03), ("to", 0.20, 0.03), ("PA", 0.30, 0.03)])
+        }
+        geom, _, _ = g.match_value_to_geometry("PA", pd)
+        assert geom["boundingBox"]["left"] == pytest.approx(0.10)
+        assert geom["boundingBox"]["width"] == pytest.approx(0.23)
+
+    def test_a_number_printed_twice_keeps_the_line_box(self):
+        pd = {1: self._row([("75", 0.10, 0.03), ("x", 0.20, 0.03), ("75", 0.30, 0.03)])}
+        geom, _, _ = g.match_value_to_geometry(75, pd, schema_hint={"type": "number"})
+        assert geom["boundingBox"]["width"] == pytest.approx(0.23)
+
+    def test_words_that_do_not_spell_the_value_keep_the_line_box(self):
+        # The line text holds "PA" as a word, its words only inside "PAX".
+        line = _worded_line([_word("Ref", 0.10), _word("PAX", 0.20)])
+        line["text"] = "Ref PA"
+        geom, _, _ = g.match_value_to_geometry("PA", {1: _page([line])})
+        assert geom["boundingBox"] == pytest.approx(g._line_box(line))
+
+
+class TestAValueGluedToANumberRanksBelowAWholeWord:
+    """A letter written against a digit is usually the word (a unit, a currency
+    or state code) and sometimes a letter of a code, so it keeps a candidate at
+    any length but ranks one place below a line printing the value on its own."""
+
+    @pytest.mark.parametrize(
+        "value, glued, whole",
+        [
+            ("M", "Room M1 ward", "Sex: M"),
+            ("A", "Ref A1B2C3", "Grade: A"),
+            ("B", "Apt 4B", "Type: B"),
+            ("O", "Code 1O5", "Blood type O"),  # OCR read a 0 as O
+            ("a", "Opens 8:00a.m.", "Plan a"),
+            ("x", "Qty 2x", "Mark x"),
+            ("Smith", "Ref 2Smith", "Dr. Smith"),
+        ],
+    )
+    def test_the_whole_word_line_wins_although_it_comes_second(
+        self, value, glued, whole
+    ):
+        pd = {1: _page([_line(glued, 0.1, 0.1), _line(whole, 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert source == "ocr"
+
+    def test_with_nothing_better_the_glued_line_keeps_its_box(self):
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line("Room M1 ward", 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry("M", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert source == "ocr"

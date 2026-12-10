@@ -31,6 +31,7 @@ Design notes (see scratch/assessment-ocr-grounding-plan.md):
 
 import logging
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from idp_common import s3
@@ -536,6 +537,123 @@ def _only_inside_longer_number(
     return True
 
 
+#: Scripts whose words are separated by spaces and written without attached
+#: clitics, so two adjacent letters are inside one word and a letter beside a space
+#: or punctuation starts or ends one. Only there does a word boundary carry
+#: information: Han, Kana and Thai text has no spaces between words, and Arabic,
+#: Hebrew and Hangul attach articles, prepositions and particles to the word they
+#: govern (``والرياض``, ``서울에서``), so a value inside a longer run of those scripts
+#: is often the word itself. Letters of other scripts are therefore never read
+#: as continuing a word, which leaves letter matching there as it was. Digits are
+#: read in every script: a ``"3"`` inside ``"13号楼"`` is part of the number 13.
+_SPACE_DELIMITED_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
+
+
+#: Character classes for :func:`_word_class`.
+_WORD_LETTER = "letter"
+_WORD_DIGIT = "digit"
+
+
+def _word_class(ch: str) -> Optional[str]:
+    """``_WORD_LETTER``, ``_WORD_DIGIT``, or None for a character that is a boundary.
+
+    A letter is an ASCII letter, a letter of one of
+    :data:`_SPACE_DELIMITED_SCRIPTS`, or a combining mark (the accent of a
+    decomposed ``"é"`` belongs to the letter before it). A digit is any decimal
+    digit, in any script. Everything else is None: underscore and punctuation,
+    as in :func:`_tokens`; letters of other scripts; and a character with no
+    Unicode name, which cannot be placed in a script.
+    """
+    if ch.isascii():
+        if ch.isalpha():
+            return _WORD_LETTER
+        return _WORD_DIGIT if ch.isdigit() else None
+    if ch.isdecimal():
+        return _WORD_DIGIT
+    if unicodedata.category(ch).startswith("M"):
+        return _WORD_LETTER
+    if ch.isalpha() and unicodedata.name(ch, "").startswith(_SPACE_DELIMITED_SCRIPTS):
+        return _WORD_LETTER
+    return None
+
+
+def _edge_kind(edge: str, neighbour: str) -> str:
+    """How an occurrence ending in ``edge`` meets ``neighbour`` on the line.
+
+    ``"cut"`` when both are letters or both are digits: the occurrence is part
+    of a longer word or number (``"pa"`` in ``"patient"``, ``"75"`` in
+    ``"750"``). ``"glued"`` when one is a letter and the other a digit: a unit,
+    currency code or state code written against a number (``"10kg"``,
+    ``"USD1,250.00"``, ``"CA95112"``), which is usually the word, and sometimes a
+    letter of a code (``"m"`` in ``"m1"``). ``"clear"`` otherwise.
+    """
+    cls = _word_class(edge)
+    other = _word_class(neighbour)
+    if cls is None or other is None:
+        return "clear"
+    return "cut" if cls == other else "glued"
+
+
+def _word_starts(needle: str, hay: str, allow_glued: bool = False) -> List[int]:
+    """Start of every occurrence of ``needle`` in ``hay`` that is a whole word.
+
+    An occurrence is whole when neither edge is ``"cut"`` nor, unless
+    ``allow_glued``, ``"glued"`` (see :func:`_edge_kind`). So ``"pa"`` is whole
+    in ``"philadelphia pa 19104"`` and ``"pa."``, whole only with ``allow_glued``
+    in ``"pa19104"``, and never in ``"patient"`` or ``"spa"``; ``"suite 75"`` is
+    never whole in ``"suite 750"``. An edge that is itself punctuation (``"a+"``)
+    is always clear.
+    """
+    starts: List[int] = []
+    if not needle:
+        return starts
+    blocked = ("cut",) if allow_glued else ("cut", "glued")
+    first, last = needle[0], needle[-1]
+    start = hay.find(needle)
+    while start != -1:
+        end = start + len(needle)
+        left = start > 0 and _edge_kind(first, hay[start - 1]) in blocked
+        right = end < len(hay) and _edge_kind(last, hay[end]) in blocked
+        if not left and not right:
+            starts.append(start)
+        start = hay.find(needle, start + 1)
+    return starts
+
+
+def _short_value_max_len(threshold: float) -> int:
+    """Longest value the character-similarity tier cannot match with one typo.
+
+    That tier accepts a line at ``1 - distance / length >= threshold``, so a value
+    of ``n`` characters tolerates a single differing character only when
+    ``(n - 1) / n >= threshold``. Below that length the ladder already treats the
+    value as too short for any approximate evidence; a value found *inside* a
+    longer word is approximate evidence of the same kind. Computed in integers
+    so a float rounding of ``1 / (1 - threshold)`` cannot move the bound.
+    """
+    n = 1
+    while (n - 1) < threshold * n:
+        n += 1
+    return n - 1
+
+
+#: A value other than a NUMBER that is at most this long (after
+#: :func:`_normalize`) is matched only on word boundaries (#2456). Derived from
+#: :data:`_LEVENSHTEIN_MATCH_THRESHOLD`: four
+#: characters at the 0.8 threshold. See :func:`_short_value_max_len`.
+#:
+#: The coincidence rate is what makes these values different. Over the PDF text
+#: layers in ``samples/``, grounding every distinct word with no disambiguator put
+#: the box on a line holding the word only inside a longer word for 62% of
+#: one-character values, 57% of two, 16% of three and 13% of four, against 4% or
+#: less from five characters on — although every one of them was printed as a
+#: whole word in the same section. ``"PA"`` inside ``"Patient"`` or ``"M"`` inside
+#: ``"Medical"`` says nothing about where the value is, so such a hit is not a
+#: candidate at all: the field takes the no-match path (no box under
+#: ``ocr_only``, the model's box tagged ``"llm"`` under ``llm_grounded``) rather
+#: than a box that reads as a verbatim OCR match.
+_SHORT_VALUE_MAX_LEN = _short_value_max_len(_LEVENSHTEIN_MATCH_THRESHOLD)
+
+
 def load_page_ocr_data(
     pages: Dict[str, Any], page_ids: List[str], page_offset: int = 0
 ) -> Dict[int, Dict[str, Any]]:
@@ -719,7 +837,9 @@ def _word_span_index(
     return result
 
 
-def _word_span_box(line: Dict[str, Any], norm_value: str) -> Optional[Dict[str, float]]:
+def _word_span_box(
+    line: Dict[str, Any], norm_value: str, whole_words: bool = False
+) -> Optional[Dict[str, float]]:
     """Box of the words inside ``line`` that spell ``norm_value``, or None.
 
     A value found as a SUBSTRING of a longer OCR line (``"14.05.2024"`` in
@@ -742,14 +862,25 @@ def _word_span_box(line: Dict[str, Any], norm_value: str) -> Optional[Dict[str, 
     instance words listed in another order than the line text), found there more
     than once, or covering a word that has no box. Lines without word geometry
     (plain LLM OCR, paragraph-level Mistral boxes) are therefore unchanged.
+
+    ``whole_words`` counts only occurrences that are whole words (see
+    :func:`_word_starts`), for a non-numeric value whose line matched on a word
+    boundary: ``"pa"`` in ``"Patient ... PA 19104"`` occurs twice as a substring
+    and once as a word, and the word is the one the line was matched on (#2456).
     """
     prepared = _word_span_index(line)
     if prepared is None:
         return None
     joined, norm_owner, boxes = prepared
-    start = joined.find(norm_value)
-    if start < 0 or joined.find(norm_value, start + 1) >= 0:
-        return None
+    if whole_words:
+        starts = _word_starts(norm_value, joined)
+        if len(starts) != 1:
+            return None
+        start = starts[0]
+    else:
+        start = joined.find(norm_value)
+        if start < 0 or joined.find(norm_value, start + 1) >= 0:
+            return None
     covered = sorted({k for k in norm_owner[start : start + len(norm_value)] if k >= 0})
     covered_boxes = [boxes[k] for k in covered]
     if not covered_boxes or any(bb is None for bb in covered_boxes):
@@ -762,7 +893,10 @@ def _word_span_box(line: Dict[str, Any], norm_value: str) -> Optional[Dict[str, 
 #   EXACT     - line text equals the value
 #   SUBSTRING - value contained in a single line (whole value covered)
 #   SUBSTRING_EMBEDDED - a NUMBER contained in a single line only inside a longer
-#               digit run ("75" in "08337510"); see _TIER_SUBSTRING_EMBEDDED
+#               digit run ("75" in "08337510"); any other value written against
+#               a number ("kg" in "10kg"), or longer than _SHORT_VALUE_MAX_LEN
+#               and only inside a longer word; see
+#               _TIER_SUBSTRING_EMBEDDED
 #   SPAN      - value reconstructed by joining consecutive lines (whole value covered)
 #   PARTIAL   - a single line is a fragment of the value (partial coverage)
 #   FUZZY     - token-overlap only
@@ -789,6 +923,19 @@ _TIER_SUBSTRING = 2
 #: Every other comparison is as before — this tier sits above SPAN, so the same
 #: sweeps are skipped as for a substring hit, and an embedded hit still supplies
 #: the box wherever it did when nothing better exists.
+#:
+#: Any other value (string, date, phone) takes the same tier when a line holds
+#: it only inside a longer word — ``"Main"`` in ``"Maintenance"``,
+#: ``"Suite 75"`` in ``"Suite 750"`` — where a word boundary is read by
+#: :func:`_word_starts` rather than by the digit-run rule (#2456). That applies
+#: above :data:`_SHORT_VALUE_MAX_LEN`; a shorter value found only inside a word
+#: is not a candidate at all. A value written against a number (``"kg"`` in
+#: ``"10kg"``, ``"M"`` in ``"M1"``) takes this tier at any length: it is usually
+#: the word, so it keeps a box, and sometimes a letter of a code, so a line
+#: printing the value on its own outranks it. The reason
+#: for demoting rather than rejecting the longer ones is the number rule's: the
+#: line may still be the right one (OCR that ran two words together, a model
+#: that dropped a suffix), and with nothing better it keeps the box it had.
 _TIER_SUBSTRING_EMBEDDED = 3
 _TIER_SPAN = 4
 # Type-aware equality (date/number/phone parse to the same value) — high
@@ -938,7 +1085,11 @@ def _collect_candidates_in_page(
          every whole-string tier, and no longer able to short-circuit the sweeps
          below (#1519). Read that constant before changing either. A NUMBER found
          only inside a longer digit run is ``_TIER_SUBSTRING_EMBEDDED``, one place
-         below a substring hit on a whole numeric token (#1565).
+         below a substring hit on a whole numeric token (#1565). Any other value
+         written against a number, or found only inside a longer word, takes the
+         same tier, except that a value no longer than ``_SHORT_VALUE_MAX_LEN``
+         inside a longer word is no candidate at all; for such a short
+         value a line that is a piece of it cut mid-word is not one either (#2456).
       2. SPAN — value text reconstructed across consecutive lines.
       3. TYPED — date/number/phone parse to the SAME logical value (``hint``); the
          robust bridge for reformatting that text similarity misses. Tagged
@@ -982,13 +1133,37 @@ def _collect_candidates_in_page(
                 # place, not rejected — see _TIER_SUBSTRING_EMBEDDED (#1565). A
                 # longer number that is the value with more zeros ("075.00" for
                 # 75) is the value, so it keeps the substring tier.
-                tier = (
-                    _TIER_SUBSTRING_EMBEDDED
-                    if hint == HINT_NUMBER
-                    and _only_inside_longer_number(nv, norm_text, value_number)
-                    else _TIER_SUBSTRING
-                )
+                if hint == HINT_NUMBER:
+                    tier = (
+                        _TIER_SUBSTRING_EMBEDDED
+                        if _only_inside_longer_number(nv, norm_text, value_number)
+                        else _TIER_SUBSTRING
+                    )
+                elif _word_starts(nv, norm_text):
+                    tier = _TIER_SUBSTRING
+                elif _word_starts(nv, norm_text, allow_glued=True):
+                    # Written against a number ("kg" in "10kg"): kept at any
+                    # length, one place below a line printing it on its own, so
+                    # "Sex: M" beats "Room M1" (#2456).
+                    tier = _TIER_SUBSTRING_EMBEDDED
+                elif len(nv) <= _SHORT_VALUE_MAX_LEN:
+                    # Only inside a longer word: no evidence at all for a short
+                    # value ("pa" in "patient") (#2456).
+                    continue
+                else:
+                    # A longer value inside a longer word: one place below a
+                    # whole-word line, as an embedded number is.
+                    tier = _TIER_SUBSTRING_EMBEDDED
             elif norm_text in nv:
+                # The same boundary rule from the other side: a line that is a
+                # piece of a short value cut mid-word (the line "a" for "pa") is
+                # a coincidence, not a fragment of it (#2456).
+                if (
+                    hint != HINT_NUMBER
+                    and len(nv) <= _SHORT_VALUE_MAX_LEN
+                    and not _word_starts(norm_text, nv, allow_glued=True)
+                ):
+                    continue
                 # A line covering less than half the value is a fragment. It is
                 # DEMOTED rather than rejected — see _TIER_WEAK_PARTIAL — so a
                 # whole-string match can outrank it where one exists, and it still
@@ -1015,7 +1190,14 @@ def _collect_candidates_in_page(
                 if best_tier in (_TIER_SUBSTRING, _TIER_SUBSTRING_EMBEDDED)
                 else None
             )
-            match = _build_match(line, page_num, best_tier, src, narrow_to)
+            match = _build_match(
+                line,
+                page_num,
+                best_tier,
+                src,
+                narrow_to,
+                whole_words=hint != HINT_NUMBER and best_tier == _TIER_SUBSTRING,
+            )
             if match is not None:
                 candidates.append(match)
             continue
@@ -1159,8 +1341,11 @@ def _build_match(
     tier: int,
     source_override: Optional[str] = None,
     narrow_to: Optional[str] = None,
+    whole_words: bool = False,
 ) -> Optional[Tuple[int, Dict[str, Any], str, Optional[float]]]:
     """Build a candidate tuple from a single OCR line, or None if it lacks geometry.
+
+    ``narrow_to`` and ``whole_words`` are passed to :func:`_word_span_box`.
 
     ``source_override`` tags format-bridged matches ("ocr-normalized"/"ocr-fuzzy")
     distinctly; otherwise provenance is "ocr"/"ocr-paragraph" from the line.
@@ -1175,7 +1360,7 @@ def _build_match(
         return None
     line_box = box
     if narrow_to:
-        box = _word_span_box(line, narrow_to) or box
+        box = _word_span_box(line, narrow_to, whole_words) or box
     if tier == _TIER_WEAK_PARTIAL:
         source = _SOURCE_WEAK
     elif source_override is not None:

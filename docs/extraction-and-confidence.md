@@ -1910,6 +1910,23 @@ rule reads one line at a time, a value written inside a list with no spaces
 (`10,20,30`) or inside a date, or a value the model shortened (`14` for `14.8`),
 now gets the box of another line that prints the same digits on their own.
 
+**A short value matches only a whole word.** A state code, a single-letter
+code or any other value of up to four characters that is not a number is found
+on a line only where it stands as a word of its own, so `PA` matches
+`Philadelphia, PA 19104` and not `Patient`, and `M` matches `Sex: M` and not
+`Medical` or `Male`. A value written against a number (`kg` in `10kg`, `PA` in
+`PA19104`) still matches, but a line printing the value on its own comes first,
+so `M` grounds to `Sex: M` rather than `Room M1`. A digit inside a longer number
+(`3a` in `13a`) does not match.
+When no line prints the value as a word, the field gets no box in `ocr_only` and
+keeps the model's box in `llm_grounded`, rather than a box on an unrelated word
+that looks like a verbatim OCR match. A longer value printed as a whole word on
+one line also beats a line that holds it only inside a longer word (`Main` in
+`Maintenance`), and the embedded line is still used when nothing better exists.
+Letters are read for word boundaries in Latin, Greek and Cyrillic text; in
+scripts without spaces between words, or that attach particles to words, letters
+match as before. Numbers keep their own rule, above.
+
 **A value inside a longer line is boxed to its own words.** When the value is
 only part of an OCR line — a date after its label (`Issue Date 14.05.2024`), a
 name inside a sentence, an amount at the end of a row — the box is narrowed from
