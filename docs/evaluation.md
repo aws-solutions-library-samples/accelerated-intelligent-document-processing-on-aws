@@ -219,7 +219,10 @@ The evaluation service stores confidence scores from extraction results alongsid
    - Writes a markdown report built directly from the comparison results. No model
      is called to write the report. Model calls in evaluation come only from the
      comparisons themselves: an `LLM`-method field calls a Bedrock model, and a
-     `SEMANTIC`-method field calls a Bedrock embedding model
+     `SEMANTIC`-method field calls a Bedrock embedding model, once per distinct
+     value in the document. Both appear in the document's metering under the
+     `Evaluation` context; the Titan embedding models have no entry in
+     `config_library/pricing.yaml`, so their calls are counted but not priced
 
 3. **Evaluation Reports**
    - Compare section classification accuracy
@@ -415,7 +418,7 @@ The evaluation framework provides different comparison methods optimized for var
 | **NumericExact** | Amounts, quantities | No (uses tolerance) | N/A | Numeric comparison with configurable tolerance for rounding differences. Uses absolute/relative tolerance, not similarity threshold |
 | **Fuzzy** | Names, addresses, general text | Yes | 0.7 | Token-based fuzzy matching allowing minor variations and reordering. Threshold controls minimum similarity score |
 | **Levenshtein** | Text with typos, variations | Yes | 0.7 | Edit distance-based string comparison for detecting character-level differences. Threshold controls minimum similarity score |
-| **Semantic** | Descriptions, free text | Yes | 0.7 | Embedding-based similarity using Bedrock Titan embeddings for meaning comparison. Threshold controls minimum similarity score |
+| **Semantic** | Descriptions, free text | Yes | 0.7 | Embedding-based similarity using Bedrock Titan embeddings for meaning comparison. Threshold controls minimum similarity score. Each distinct value is embedded once per document, so a field inside a list costs about one call per distinct value rather than two per pair compared; the calls are metered under `Evaluation`. A failed or throttled embedding falls back to string equality |
 | **Date** | Dates, date ranges | No (binary) | N/A | Format-insensitive date comparison (Stickler's `DateComparator`). Parses both values into dates first, so `01/05/2024`, `2024-01-05`, and `January 5, 2024` all match. Handles ranges. Optionally tuned via `x-aws-idp-evaluation-method-config` (`dayfirst`, `tolerance`, `range_mode`). Not for time-only values |
 | **LLM** | Complex semantic equivalence on **scalar** fields | No (binary) | N/A | AI-powered comparison with detailed reasoning. Returns binary match decision (1.0 or 0.0), not similarity score. Judged with the `evaluation.llm_method` model and prompts, including on a field that sets its own `x-aws-idp-evaluation-method-config`. **Not supported inside a list** — see below |
 | **Hungarian** | Arrays of structured objects | Yes (match_threshold) | 0.8 | Optimal bipartite matching algorithm for list comparison. Uses the class-level match threshold for item pairing |
