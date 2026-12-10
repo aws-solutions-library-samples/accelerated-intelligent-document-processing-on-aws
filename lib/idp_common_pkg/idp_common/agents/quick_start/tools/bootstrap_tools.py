@@ -824,9 +824,9 @@ def set_processing_options(
         long_tables: True when a document can hold a long list of rows (more than
             about a page of line items, transactions or log entries): extraction
             then uses the advanced engine, which kept every row in the long-table
-            benchmarks. With table-aware OCR, advanced also cost less on statements
-            with at least 100 rows in those benchmarks. False for short documents.
-            Omit to leave it.
+            benchmarks and, with the Sonnet 4.6 control model, was cheaper from
+            about 100 rows; it is slower and costs more on short documents. False
+            for short documents. Omit to leave it.
     """
     return set_processing_options_impl(
         version_name, documents_per_file, summaries, long_tables

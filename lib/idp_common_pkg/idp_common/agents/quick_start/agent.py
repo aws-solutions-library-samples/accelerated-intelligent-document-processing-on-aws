@@ -184,9 +184,9 @@ Processing options (how files become documents, and summaries):
   transactions, log entries) and a document may hold more than about a page of
   them: bank statements, transaction logs, long invoices. Simple extraction can
   stop partway through a long list. The advanced engine kept every row in the
-  long-table benchmarks and, with table-aware OCR, cost less on statements with
-  at least 100 rows.
-  Pass long_tables=False for short documents and forms.
+  long-table benchmarks and, with the Sonnet 4.6 control model, was cheaper from
+  about 100 rows; on short documents it is slower and costs more, so pass
+  long_tables=False for short documents and forms.
   Ask one plain question only if you cannot tell, e.g. "Can one of these run to
   more than a page of line items?"
 - After setting them, tell the user in one plain sentence what you chose, e.g.
