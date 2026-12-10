@@ -176,7 +176,10 @@ class TestChatOperationSendMessage:
         assert result.response == "42 documents"
         assert result.session_id == "sdk-abc123"
         mock_processor.send_message.assert_called_once_with(
-            prompt="how many documents?", session_id=None
+            prompt="how many documents?",
+            session_id=None,
+            enable_code_intelligence=False,
+            enable_external_mcp_agents=False,
         )
 
     @patch("idp_sdk._core.chat_processor.ChatProcessor")
@@ -195,7 +198,10 @@ class TestChatOperationSendMessage:
 
         assert result.response == "by type: W2=20, 1099=22"
         mock_processor.send_message.assert_called_once_with(
-            prompt="break down by type", session_id="sdk-abc123"
+            prompt="break down by type",
+            session_id="sdk-abc123",
+            enable_code_intelligence=False,
+            enable_external_mcp_agents=False,
         )
 
     @patch("idp_sdk._core.chat_processor.ChatProcessor")

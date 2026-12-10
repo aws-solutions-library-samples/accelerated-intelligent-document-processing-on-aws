@@ -9,16 +9,18 @@ Sets up environment and runs the Agent Companion Chat orchestrator locally.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
 import uuid
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, AsyncGenerator, Optional
 
 import boto3
 
 from idp_sdk._core.region import resolve_region
 from idp_sdk._core.stack_info import StackInfo
+from idp_sdk.exceptions import ChatSessionRefusedError
 
 if TYPE_CHECKING:
     from idp_sdk.models.chat import ChatResponse
@@ -27,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 #: Owner of the conversation memory the SDK's local chat writes and reads.
 SDK_MEMORY_OWNER = "sdk-local"
+
+#: Prefix of a generated session id, ``<prefix>-<12 hex>``.
+DEFAULT_SESSION_PREFIX = "sdk"
 
 
 class ChatProcessor:
@@ -40,6 +45,11 @@ class ChatProcessor:
         self._agent_ids: list[str] = []
         self._agent_names: list[str] = []
         self._env_ready = False
+        #: The opt-ins of every session this processor started or continued.
+        self._session_opt_ins: dict[str, frozenset] = {}
+        #: The orchestrator of every session started with an opt-in agent, kept
+        #: for the processor's life and never rebuilt (see `open_session`).
+        self._opt_in_sessions: dict[str, _LiveSession] = {}
 
     def _setup_env(self):
         """Discover stack resources and set env vars for idp_common agents."""
@@ -94,70 +104,136 @@ class ChatProcessor:
 
         self._env_ready = True
 
-    def _ensure_orchestrator(
+    def open_session(
         self,
         session_id: Optional[str] = None,
+        *,
         enable_code_intelligence: bool = False,
         enable_external_mcp_agents: bool = False,
-    ):
-        """Create orchestrator if not already created.
+        new: bool = False,
+        session_prefix: str = DEFAULT_SESSION_PREFIX,
+    ) -> str:
+        """Make a session the current one, starting it if need be; return its id.
 
         The agents are chosen, and the session gate is built, the way the Agent
         Chat processors do it (``idp_common.chat_session_agents``): the Quick
         Start agent is never included, the Code Intelligence Agent and External
         MCP agents only when asked for, and once a data agent (Analytics, Error
-        Analyzer) has returned a result in this session an opt-in agent answers
-        that it is not available instead of running. The gate lives as long as
-        the orchestrator, which is one session, so it covers every later turn of
-        that session in this process.
-        """
-        if self._orchestrator:
-            return
+        Analyzer) has returned a result in a session an opt-in agent answers
+        that it is not available instead of running.
 
+        The SDK keeps no durable record of whether a session holds data-agent
+        results (the Agent Chat processors keep one per signed-in user, in
+        ``idp_common.chat_session_owner``, and the SDK has no such user).
+        Building an orchestrator reads the session's memory back by session id,
+        so one built with an opt-in agent for a session that already has turns
+        would put any earlier Analytics or Error Analyzer results in front of
+        that agent, behind a gate that believes there are none. So:
+
+        * an orchestrator with an opt-in agent is built only for a new session,
+          whose id is generated here as ``<session_prefix>-<12 hex>``;
+        * it is kept for the life of this processor and never rebuilt, so its
+          gate keeps what the session has returned;
+        * a session is continued only with the opt-ins it was started with.
+
+        Which session a call uses:
+
+        * ``session_id`` omitted: the current session if its opt-ins match the
+          request's and ``new`` is not set; otherwise a new session.
+        * ``session_id`` names a session this processor started or continued:
+          that session if the opt-ins match; refused if they do not.
+        * ``session_id`` names any other session: with no opt-in, that session,
+          built from its memory, as the SDK always has; with an opt-in, refused.
+
+        Raises:
+            ChatSessionRefusedError: the request may not continue ``session_id``.
+                Nothing is built and the current session is unchanged.
+        """
+        from idp_common.chat_session_agents import requested_opt_ins
+
+        opt_ins = requested_opt_ins(
+            enable_code_intelligence=enable_code_intelligence,
+            enable_external_mcp_agents=enable_external_mcp_agents,
+        )
+
+        if session_id is None:
+            current = self._session_id
+            if (
+                not new
+                and current is not None
+                and self._session_opt_ins.get(current) == opt_ins
+            ):
+                return current
+            generated = f"{session_prefix}-{uuid.uuid4().hex[:12]}"
+            self._start(generated, opt_ins)
+            return generated
+
+        started_with = self._session_opt_ins.get(session_id)
+        if started_with is None:
+            if opt_ins:
+                raise ChatSessionRefusedError(
+                    f"Session '{session_id}' was not started by this client, so "
+                    f"it cannot be continued with {_describe(opt_ins)}. A session "
+                    "that includes the Code Intelligence Agent or External MCP "
+                    "agents can be continued only by the client that started it, "
+                    "in the same process: the SDK cannot tell whether earlier "
+                    "turns of a session it did not start returned Analytics or "
+                    "Error Analyzer results, which would reach the opt-in agent. "
+                    "Omit session_id to start a new session with these agents."
+                )
+        elif started_with != opt_ins:
+            raise ChatSessionRefusedError(
+                f"Session '{session_id}' was started with "
+                f"{_describe(started_with)}, and this request asks for "
+                f"{_describe(opt_ins)}. A session keeps the agents it was "
+                "started with; omit session_id to start a new session with "
+                "these agents."
+            )
+
+        if session_id == self._session_id:
+            return session_id
+        live = self._opt_in_sessions.get(session_id)
+        if live is not None:
+            self._activate(session_id, live)
+            return session_id
+        # Only a session with no opt-in agent reaches this: built from its memory.
+        self._start(session_id, opt_ins)
+        return session_id
+
+    def _start(self, session_id: str, opt_ins: frozenset) -> None:
+        """Build an orchestrator for ``session_id`` and make it the current one.
+
+        :meth:`open_session` calls this with opt-ins only for a session id it
+        has just generated, so the memory the orchestrator loads is empty.
+        """
         self._setup_env()
 
         from idp_common.agents.analytics.config import get_analytics_config
         from idp_common.agents.factory import agent_factory
-        from idp_common.chat_session_agents import (
-            orchestrator_selection,
-            requested_opt_ins,
-        )
+        from idp_common.chat_session_agents import orchestrator_selection
 
-        self._session_id = session_id or f"sdk-{uuid.uuid4().hex[:12]}"
         config = get_analytics_config()
         session = boto3.Session(region_name=self.region)
 
         registered = agent_factory.list_available_agents()
         agent_ids, session_gate = orchestrator_selection(
             registered,
-            opt_ins=requested_opt_ins(
-                enable_code_intelligence=enable_code_intelligence,
-                enable_external_mcp_agents=enable_external_mcp_agents,
-            ),
-            # The SDK keeps no per-session flag, so every orchestrator starts
-            # as if its session held no data-agent results. That is correct
-            # only while no caller can build an orchestrator with an opt-in
-            # agent for a session id that has been used before: memory is read
-            # back by session id, so an earlier turn's Analytics or Error
-            # Analyzer results would reach the opt-in agent. Today the opt-in
-            # agents are reachable only through the CLI's flags, and the CLI
-            # starts a new session id on every run; `send_message`, which does
-            # accept a session id, builds no opt-in agent. A route that lets a
-            # caller opt in and also resume a session must record and read the
-            # flag (`idp_common.chat_session_owner`), as the Agent Chat
-            # processors do, or start a new session when the request opts in
-            # (`chat_session_agents.needs_new_session`).
+            opt_ins=opt_ins,
+            # True of every orchestrator built here: one with an opt-in agent is
+            # built only for a new session, so its memory is empty, and one
+            # without has no agent for the gate to close. From then on the gate
+            # records any data result the session returns, for as long as the
+            # orchestrator lives, which for an opt-in session is the life of this
+            # processor (`open_session`).
             holds_data_results=False,
         )
-        self._agent_ids = agent_ids
         names = {
             a["agent_id"]: a.get("agent_name") or a["agent_id"] for a in registered
         }
-        self._agent_names = [names[agent_id] for agent_id in agent_ids]
 
-        self._orchestrator = agent_factory.create_conversational_orchestrator(
+        orchestrator = agent_factory.create_conversational_orchestrator(
             agent_ids=agent_ids,
-            session_id=self._session_id,
+            session_id=session_id,
             config=config,
             session=session,
             # Memory is stored per user and session. This runs with the
@@ -167,60 +243,77 @@ class ChatProcessor:
             user_id=SDK_MEMORY_OWNER,
             session_gate=session_gate,
         )
+        live = _LiveSession(
+            orchestrator=orchestrator,
+            agent_ids=list(agent_ids),
+            agent_names=[names[agent_id] for agent_id in agent_ids],
+        )
+        self._session_opt_ins[session_id] = opt_ins
+        if opt_ins:
+            self._opt_in_sessions[session_id] = live
+        self._activate(session_id, live)
+
+    def _activate(self, session_id: str, live: _LiveSession) -> None:
+        self._session_id = session_id
+        self._orchestrator = live.orchestrator
+        self._agent_ids = live.agent_ids
+        self._agent_names = live.agent_names
+
+    def stream_events(self, prompt: str) -> AsyncGenerator[dict, None]:
+        """The orchestrator events of one turn of the current session.
+
+        Each step of the stream runs inside ``caller_context.operator_scope``:
+        the agents' tools run with this process's own AWS credentials, which can
+        already read everything those tools read, so the turn is recorded as the
+        operator's. No per-user limit applies, and a tool that refuses a turn
+        with no recorded caller runs. The scope is entered and left within each
+        step rather than held across a ``yield``, so it never covers the
+        caller's own code between events.
+        """
+        if self._orchestrator is None:
+            raise RuntimeError("No chat session is open; call open_session first.")
+        return _operator_events(self._orchestrator, prompt)
 
     def send_message(
-        self, prompt: str, session_id: Optional[str] = None
-    ) -> "ChatResponse":  # noqa: F821
+        self,
+        prompt: str,
+        session_id: Optional[str] = None,
+        *,
+        enable_code_intelligence: bool = False,
+        enable_external_mcp_agents: bool = False,
+    ) -> ChatResponse:
         """
         Send a message and get the full response.
 
         Args:
             prompt: The user's message
             session_id: Optional session ID for conversation continuity
+            enable_code_intelligence: Include the Code Intelligence Agent
+            enable_external_mcp_agents: Include the External MCP agents
 
         Returns:
             ChatResponse with response text, session_id, and the names of the
             agents the session's orchestrator was built with
+
+        Raises:
+            ChatSessionRefusedError: see :meth:`open_session`.
         """
         from idp_sdk._core.async_utils import run_async
         from idp_sdk.models.chat import ChatResponse
 
-        if session_id and session_id != self._session_id:
-            self._orchestrator = None
-            self._session_id = None
+        used = self.open_session(
+            session_id,
+            enable_code_intelligence=enable_code_intelligence,
+            enable_external_mcp_agents=enable_external_mcp_agents,
+        )
 
-        self._ensure_orchestrator(session_id)
-
-        text = run_async(self._collect_response(prompt))
+        text = run_async(_collect_response(self.stream_events(prompt)))
 
         return ChatResponse(
             response=text,
-            session_id=self._session_id,
+            session_id=used,
             agent_names=list(self._agent_names),
         )
-
-    async def _collect_response(self, prompt: str) -> str:
-        """Stream and collect the full response text.
-
-        The agents' tools run with this process's own AWS credentials, which can
-        already read everything those tools read, so the turn is recorded as the
-        operator's (``caller_context.operator_scope``): no per-user limit applies,
-        and a tool that refuses a turn with no recorded caller runs. Recorded
-        inside the coroutine, so it holds whichever loop ``run_async`` uses.
-        """
-        from idp_common.agents.common.caller_context import operator_scope
-
-        full_text = ""
-        with operator_scope():
-            async for event in self._orchestrator.stream_async(prompt):
-                if "data" in event:
-                    full_text += event["data"]
-                elif "result" in event:
-                    break
-
-        return re.sub(
-            r"<thinking>.*?</thinking>", "", full_text, flags=re.DOTALL
-        ).strip()
 
     @property
     def session_id(self) -> Optional[str]:
@@ -235,3 +328,70 @@ class ChatProcessor:
     def agent_ids(self) -> list[str]:
         """The agents the current orchestrator was built with."""
         return list(self._agent_ids)
+
+
+class _LiveSession:
+    """An orchestrator and the agents it was built with."""
+
+    __slots__ = ("orchestrator", "agent_ids", "agent_names")
+
+    def __init__(self, *, orchestrator, agent_ids: list[str], agent_names: list[str]):
+        self.orchestrator = orchestrator
+        self.agent_ids = agent_ids
+        self.agent_names = agent_names
+
+
+def _describe(opt_ins: frozenset) -> str:
+    """The opt-in agents of ``opt_ins``, in words, for a refusal message."""
+    from idp_common.chat_session_agents import (
+        OPT_IN_CODE_INTELLIGENCE,
+        OPT_IN_EXTERNAL_MCP,
+    )
+
+    parts = []
+    if OPT_IN_CODE_INTELLIGENCE in opt_ins:
+        parts.append("the Code Intelligence Agent")
+    if OPT_IN_EXTERNAL_MCP in opt_ins:
+        parts.append("the External MCP agents")
+    return " and ".join(parts) if parts else "no opt-in agents"
+
+
+async def _operator_events(orchestrator, prompt: str) -> AsyncGenerator[dict, None]:
+    """``orchestrator.stream_async(prompt)``, each step under ``operator_scope``.
+
+    The orchestrator's stream is closed when this one is, including when the
+    caller stops reading early. Strands holds the agent's invocation lock until
+    its stream is closed, so a stream left suspended makes every later turn of
+    the session fail with ``ConcurrencyException``.
+    """
+    from idp_common.agents.common.caller_context import operator_scope
+
+    stream = orchestrator.stream_async(prompt)
+    try:
+        while True:
+            with operator_scope():
+                try:
+                    event = await stream.__anext__()
+                except StopAsyncIteration:
+                    return
+            yield event
+    finally:
+        with operator_scope():
+            await stream.aclose()
+
+
+async def _collect_response(events: AsyncGenerator[dict, None]) -> str:
+    """Join a turn's text events, stopping at its ``result`` event.
+
+    The stream is closed before this returns, so the orchestrator is free for
+    the next turn (see :func:`_operator_events`).
+    """
+    full_text = ""
+    async with contextlib.aclosing(events):
+        async for event in events:
+            if "data" in event:
+                full_text += event["data"]
+            elif "result" in event:
+                break
+
+    return re.sub(r"<thinking>.*?</thinking>", "", full_text, flags=re.DOTALL).strip()
