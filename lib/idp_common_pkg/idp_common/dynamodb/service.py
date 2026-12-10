@@ -32,6 +32,7 @@ from idp_common.models import (
     coerce_revision,
     deserialize_issue_list,
     serialize_issue_list,
+    shorten_class_reasons,
 )
 from idp_common.review_queues.statuses import LEGACY_PENDING
 from idp_common.stored_pages import (
@@ -1267,6 +1268,7 @@ class DocumentDynamoDBService:
             # between two steps does not keep a stale copy beside the current one.
             stored = pack_pages(
                 pages_to_store,
+                shorten_reasons=shorten_class_reasons,
                 budget=page_list_budget(
                     updated_attributes_size(expression_values),
                     reserve=UNWRITTEN_ATTRIBUTES_RESERVE,
@@ -2881,6 +2883,7 @@ class DocumentDynamoDBService:
             item.update(
                 pack_pages(
                     run_pages,
+                    shorten_reasons=shorten_class_reasons,
                     budget=page_list_budget(
                         updated_attributes_size(item), reserve=1024
                     ),

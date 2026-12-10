@@ -30,7 +30,7 @@ from idp_common import stored_pages as stored_pages_module
 from idp_common.dynamodb import service as service_module
 from idp_common.dynamodb.client import DynamoDBClient
 from idp_common.dynamodb.service import DocumentDynamoDBService
-from idp_common.models import Document, Page, Section, Status
+from idp_common.models import Document, Page, Section, Status, shorten_class_reasons
 from idp_common.stored_pages import (
     PAGES_ATTRIBUTE,
     PAGES_COMPRESSED_ATTRIBUTE,
@@ -528,10 +528,21 @@ class TestCodec:
             {"Id": 2, "Class": "W2"},
             {"Id": 3, "ClassReason": ""},
         ]
-        capped = stored_pages_module._with_reasons_capped(pages, 128)
+        capped = shorten_class_reasons(pages, 128)
         assert [p["Id"] for p in capped] == [1, 2, 3]
         assert capped[1] == {"Id": 2, "Class": "W2"}
         assert len(capped[0]["ClassReason"].encode("utf-8")) <= 128
+        # At the last cap a stored reason becomes the elision marker; an empty
+        # one must stay empty rather than claim "0 bytes elided".
+        assert shorten_class_reasons(pages, 0)[2] == {"Id": 3, "ClassReason": ""}
+
+    def test_shortening_leaves_the_callers_list_whole(self):
+        # pack_pages shortens the same list once per cap, so a shortener that
+        # edited its input would measure each smaller cap against a reason an
+        # earlier cap had already cut, and the marker would understate it.
+        pages = [{"Id": 1, "ClassReason": "x" * 500}]
+        shorten_class_reasons(pages, 128)
+        assert pages == [{"Id": 1, "ClassReason": "x" * 500}]
 
     def test_a_binary_value_is_measured_by_its_bytes(self):
         from boto3.dynamodb.types import Binary
@@ -541,16 +552,16 @@ class TestCodec:
     def test_a_list_that_cannot_fit_is_not_reported_as_shortened(self, caplog):
         pages = [{"Id": Decimal(i), "ClassReason": "x" * 50} for i in range(1, 50)]
         with caplog.at_level("WARNING", logger="idp_common.stored_pages"):
-            stored = stored_pages_module.pack_pages(pages, budget=10)
+            stored = stored_pages_module.pack_pages(
+                pages, shorten_reasons=shorten_class_reasons, budget=10
+            )
         assert list(stored) == [PAGES_COMPRESSED_ATTRIBUTE]
         messages = [(r.levelname, r.getMessage()) for r in caplog.records]
         assert any(level == "ERROR" for level, _ in messages)
         assert not any("Shortened" in text for _, text in messages)
 
     def test_a_reason_not_stored_at_all_still_says_so(self):
-        (page,) = stored_pages_module._with_reasons_capped(
-            [{"Id": 1, "ClassReason": "x" * 500}], 0
-        )
+        (page,) = shorten_class_reasons([{"Id": 1, "ClassReason": "x" * 500}], 0)
         assert "500 bytes" in page["ClassReason"]
         assert "elided" in page["ClassReason"]
 
@@ -585,7 +596,9 @@ class TestCodec:
             for i in range(1, 81)
         ]
         assert _ddb_size(pages) > 200_000
-        stored = stored_pages_module.pack_pages(pages)
+        stored = stored_pages_module.pack_pages(
+            pages, shorten_reasons=shorten_class_reasons
+        )
         assert list(stored) == [PAGES_COMPRESSED_ATTRIBUTE]
         assert stored_pages_module.stored_pages(stored) == pages
 
