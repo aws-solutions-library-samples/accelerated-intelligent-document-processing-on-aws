@@ -72,9 +72,9 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
     version. Check the reported `last known affected range` — the fix may have
     shipped outside the registry (SheetJS/`xlsx` publishes patches to
     `cdn.sheetjs.com`, which OSV cannot model).
-  - Bumping a pin can be blocked downstream: `bedrock-agentcore`'s fix needs
-    `boto3>=1.43.31` against a deliberate `boto3<1.43.0` pin, and a Pillow bump
-    can break SAM's arm64 build (see `feature-platform/pii-anonymizer/hook/Makefile`
+  - Bumping a pin can be blocked downstream: a fix release may raise its own
+    floor on a package another manifest caps (check `requires_dist` on PyPI
+    before planning the bump), and a Pillow bump can break SAM's arm64 build (see `feature-platform/pii-anonymizer/hook/Makefile`
     for the multi-`--platform` workaround).
 
 ## Suppressing a finding so it stays suppressed (SRT *and* ASH)
