@@ -131,7 +131,7 @@ The evaluation framework is powered by [Stickler](https://github.com/awslabs/sti
 - **Extensible Comparators**: Support for exact, fuzzy, numeric, semantic, and LLM-based comparison
 - **Native JSON Schema Support**: Direct use of JSON Schema with custom extensions
 
-The IDP solution installs Stickler from PyPI (`stickler-eval==1.0.2`, verified at import via `idp_common.evaluation.stickler_version`).
+The IDP solution installs Stickler from PyPI (`stickler-eval==1.1.0`, verified at import via `idp_common.evaluation.stickler_version`).
 
 ### Architecture
 
@@ -423,6 +423,8 @@ The evaluation framework provides different comparison methods optimized for var
 | **LLM** | Complex semantic equivalence on **scalar** fields | No (binary) | N/A | AI-powered comparison with detailed reasoning. Returns binary match decision (1.0 or 0.0), not similarity score. Judged with the `evaluation.llm_method` model and prompts, including on a field that sets its own `x-aws-idp-evaluation-method-config`. **Not supported inside a list** — see below |
 | **Hungarian** | Arrays of structured objects | Yes (match_threshold) | 0.8 | Optimal bipartite matching algorithm for list comparison. Uses the class-level match threshold for item pairing |
 | **AggregateObject** | Nested objects | No | N/A | Recursive field-by-field comparison of nested structures. No top-level threshold |
+
+A `threshold` key in a field's `x-aws-idp-evaluation-method-config` sets that field's match threshold for every method except LLM and HUNGARIAN, and must be a number from 0.0 to 1.0 (a quoted number is read as one). `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on NUMERIC_EXACT, where it is the numeric tolerance rather than a match threshold.
 
 ### ⚠️ Do not use `LLM` on a field inside a list
 
@@ -1677,7 +1679,7 @@ All existing configurations are compatible through the `SticklerConfigMapper`, w
 
 ### Stickler Version Information
 
-The solution installs Stickler from PyPI (`stickler-eval==1.0.2`, pinned in
+The solution installs Stickler from PyPI (`stickler-eval==1.1.0`, pinned in
 `lib/idp_common_pkg/pyproject.toml`). The resolved version is
 exposed at runtime via
 `idp_common.evaluation.stickler_version.STICKLER_VERSION` — derived from
@@ -1823,6 +1825,11 @@ So such a failure no longer appears as fields scored as misses or a judge score 
 keeps its results. A missing object or an unreadable file keeps its existing outcome,
 and a judge error a retry cannot fix (a request Bedrock rejects, a reply that is not
 JSON) still scores the field 0.0.
+
+The Bedrock client's retries also stop inside the evaluation Lambda's timeout. A
+judge call that starts late in the invocation under sustained throttling waits
+less between attempts and fails with `TransientError` in time to be retried,
+rather than running past the timeout and being recorded as `TIMED_OUT`.
 
 If you see `TIMED_OUT`, the document's extraction results are intact — only its
 score is missing. Re-run evaluation for that document after reducing the
