@@ -105,7 +105,7 @@ than trusting this list):
 | `NUMERIC_EXACT` | `NumericComparator` |
 | `FUZZY` | `FuzzyComparator` |
 | `LEVENSHTEIN` | `LevenshteinComparator` |
-| `SEMANTIC` | `SemanticComparator` |
+| `SEMANTIC` | `IDPSemanticComparator` (Stickler's `SemanticComparator` with a per-document embedding cache; results still report `SemanticComparator`) |
 | `DATE` | `DateComparator` |
 | `LLM` | `IDPLLMComparator` (Bedrock-backed) |
 | `HUNGARIAN` | none — built in for arrays |
