@@ -6237,7 +6237,7 @@ class IDPConfig(BaseModel):
         unset it is inferred from the prompt, and the prompt the inference reads
         depends on the granularity, so the residual case is caught at the point
         the request is built instead (see
-        ``ClassificationService._packet_text_unavailable_error``). That split is
+        ``ClassificationService._packet_text_verdict``). That split is
         deliberate: a config-load failure must be a thing the operator can act
         on from the message alone.
         """
