@@ -108,7 +108,10 @@ one page, newest first, in two phases:
 2. The legacy phase (`legacy.collect`), once the `hist#` entries are exhausted: the
    records a document kept before the history existed, mapped to entries with
    `legacy=True` and `source="legacy"`, sorted newest first and paged by offset. It
-   reads the row's `HITLReviewHistory` entries without `historyId`, the review
+   reads the row's whole `HITLReviewHistory` (with its folded part,
+   `idp_common.stored_pages.stored_review_history`) entries without `historyId`,
+   and maps the `review_history_elided` marker to an entry of that event only when
+   it stands for removed entries that had no `historyId`, the review
    queue's `H#` items without `Mirrored` (with `hitl`; not on a headless stack), the
    queue item's recorded results only when the document has no native result entry,
    and each section result's `_editHistory` entries without `historyId` (from S3, 8

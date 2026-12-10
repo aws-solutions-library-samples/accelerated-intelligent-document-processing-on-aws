@@ -19,6 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional, Tuple
 
+from idp_common.stored_pages import (
+    append_review_history_entries,
+    expand_stored_review_history,
+)
+
 from .exceptions import ReviewHeldByOther
 from .statuses import (
     FINISHED_HITL_STATUSES,
@@ -84,10 +89,17 @@ def no_review_pending_error(action: str) -> ValueError:
 
 
 def read_review_row(table: Any, object_key: str) -> dict[str, Any]:
-    """The tracking row, read consistently so a review finished a moment ago shows."""
-    return (
-        table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get("Item")
-        or {}
+    """The tracking row, read consistently so a review finished a moment ago shows.
+
+    A folded review history is expanded into ``HITLReviewHistory``.
+    """
+    return dict(
+        expand_stored_review_history(
+            table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get(
+                "Item"
+            )
+            or {}
+        )
     )
 
 
@@ -288,7 +300,9 @@ def skip_legacy_review(
     if conditions:
         update["ConditionExpression"] = " AND ".join(conditions)
     try:
-        table.update_item(**update)
+        # Folds the history after the append when it no longer fits, and retries
+        # an append the item had no room for (idp_common.stored_pages).
+        append_review_history_entries(table, update)
     except Exception as e:
         if not _is_condition_failure(e):
             raise
