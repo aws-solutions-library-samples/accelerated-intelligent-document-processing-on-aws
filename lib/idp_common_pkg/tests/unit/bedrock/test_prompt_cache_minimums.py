@@ -182,8 +182,8 @@ def test_estimate_is_within_ten_percent_of_bedrocks_count(preset):
 def test_every_class_the_survey_found_under_the_sonnet_minimum_gets_flagged():
     """The validator flags a class as "never" below the minimum and as "may not
     cache" within the estimate's 10% band above it. Every surveyed class that is
-    really under the 1,024 minimum (GLOSSARY 949, SHIFT_SCHEDULE 1000, Bank-checks
-    941, rvl-cdip specification 1021, news_article 967) must land in one of those
+    really under the 1,024 minimum (GLOSSARY 949, SHIFT_SCHEDULE 1000,
+    rvl-cdip specification 1021, news_article 967) must land in one of those
     two buckets, and every class measured clear of the band must be flagged by
     neither — across all five surveyed presets, not a convenient subset."""
     from idp_common.bedrock.prompt_cache import ESTIMATE_TOLERANCE
