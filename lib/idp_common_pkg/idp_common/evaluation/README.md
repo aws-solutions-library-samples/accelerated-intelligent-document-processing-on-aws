@@ -555,9 +555,8 @@ Which scores this changes depends on the embedding model:
   `idp_common.bedrock` builds Cohere's own request format. A Cohere Embed v4 field
   can therefore now score by similarity where it previously fell back to string
   equality; this follows from the request bodies and has not been measured against
-  Bedrock. For Cohere Embed v3, `BedrockClient.generate_embedding` returns no vector
-  (it reads `embedding`, and Cohere v3 answers `embeddings`), so such a field falls
-  back to string equality.
+  Bedrock. Cohere Embed v3 behaves the same way: `BedrockClient.generate_embedding`
+  reads its vector from `embeddings`, the key Cohere v3 and v4 both answer under.
 
 The cost is linear rather than quadratic, not zero: a list of `N` rows still makes
 up to `2N` sequential embedding calls per `SEMANTIC` field. Unlike `LLM`, `SEMANTIC`
