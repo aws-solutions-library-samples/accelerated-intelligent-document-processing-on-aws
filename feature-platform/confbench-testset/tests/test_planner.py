@@ -190,7 +190,7 @@ class TestPlanner:
         values = state["job_updates"][0]["ExpressionAttributeValues"]
         assert values[":s"] == "RUNNING"
 
-    def test_registers_the_test_set_as_in_progress(self, planner, monkeypatch):
+    def test_registers_the_test_set_as_updating(self, planner, monkeypatch):
         """Test Studio should show the set arriving, not nothing at all."""
         planner_mod, state = planner
         _fake_parquet(
@@ -203,7 +203,8 @@ class TestPlanner:
         assert state["tracking_updates"]
         upd = state["tracking_updates"][0]
         assert upd["Key"] == {"PK": "testset#confbench-clean", "SK": "metadata"}
-        assert upd["ExpressionAttributeValues"][":status"] == "IN_PROGRESS"
+        assert upd["ExpressionAttributeValues"][":status"] == "UPDATING"
+        assert upd["ExpressionAttributeValues"][":now"]
         assert upd["ExpressionAttributeValues"][":itemType"] == "testset"
 
     def test_warns_but_proceeds_when_row_count_differs_from_catalog(
@@ -414,10 +415,11 @@ class TestFailHandler:
         )
         assert result["status"] == "FAILED"
         assert state["job_updates"][0]["ExpressionAttributeValues"][":s"] == "FAILED"
-        assert (
-            state["tracking_updates"][0]["ExpressionAttributeValues"][":status"]
-            == "FAILED"
-        )
+        upd = state["tracking_updates"][0]
+        assert upd["ExpressionAttributeValues"][":failed"] == "FAILED"
+        # Only from this ingest's own UPDATING record (behaviour: see
+        # test_host_record_ownership.py::TestTheIngestHoldsTheHostsBusyStatus).
+        assert upd["ExpressionAttributeValues"][":updating"] == "UPDATING"
 
     def test_bounds_the_error_string(self, planner):
         planner_mod, state = planner

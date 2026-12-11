@@ -38,6 +38,7 @@ roots=(
   "nested/api-resolvers/src/lambda"
   "src/lambda"
   "feature-platform/main-stack-extensions/lambdas"
+  "nested/workflows/src"
 )
 
 if [[ ! -f "$canonical" ]]; then

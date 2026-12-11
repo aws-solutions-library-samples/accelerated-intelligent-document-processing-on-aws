@@ -17,6 +17,8 @@ import { TourHotspot } from '../../contexts/tourHotspots';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import { buildReviewStudioNavSection, buildHomeNavSection } from './review-queues-nav-items';
 import useQuickStartAvailable from '../../hooks/use-quick-start-available';
+import useFeatureNavSources from '../../hooks/use-feature-nav-sources';
+import { activeFeatureNavHref, buildFeatureNavSection, containsHref, isLandingUser, parseLandingGroups } from './feature-nav-sections';
 import './navigation.css';
 
 import {
@@ -88,6 +90,7 @@ const messages = defineMessages<{
   updateStackHelp: NoMessageValues;
   contactAdministrator: NoMessageValues;
   quickStart: NoMessageValues;
+  landingDocumentProcessing: NoMessageValues;
 }>({
   documentsSection: {
     id: 'navigation.documents.section',
@@ -322,6 +325,12 @@ const messages = defineMessages<{
     id: 'navigation.quickStart.button',
     defaultMessage: 'Quick Start',
     description: 'Button above the side navigation that opens the Quick Start guide of the application.',
+  },
+  landingDocumentProcessing: {
+    id: 'navigation.landing.documentProcessing',
+    defaultMessage: 'Document processing',
+    description:
+      'Collapsed group of the side navigation shown to business users whose home page is an extension: it holds the usual sections of the application (Home, Documents, Configuration and so on). Sentence case.',
   },
 });
 
@@ -781,7 +790,7 @@ const FullNavigation = ({
   const path = location.pathname;
   let activeHref = `#${DEFAULT_PATH}`;
   const { settings } = useSettingsContext();
-  const { loading: roleLoading, isAdmin, isAuthor, isViewerOnly, isQueueWorker, canReview } = useUserRole();
+  const { loading: roleLoading, groups, isAdmin, isAuthor, isViewerOnly, isQueueWorker, canReview } = useUserRole();
   const quickStartAvailable = useQuickStartAvailable();
   const reviewWork = useOptionalReviewWork();
   const reviewCount = reviewWork?.count ?? null;
@@ -791,6 +800,18 @@ const FullNavigation = ({
   const { features: installedFeatures } = useInstalledFeatures();
   const { features: catalogFeatures } = useCatalogFeatures();
   const { unreadCount } = useInbox();
+  const defaultFeatureId = (settings?.DefaultFeatureId as string | undefined) || undefined;
+  // Extensions that declare side-navigation entries (FeatureRegistration.nav), the
+  // landing feature first. Navigation only: the routes and the API are unchanged.
+  const featureNavSources = useFeatureNavSources(installedFeatures, defaultFeatureId);
+  // A business user whose every group is a landing group gets the landing feature's
+  // section and, collapsed below it, the rest of the navigation. An Admin never does.
+  const landingUser = isLandingUser({
+    groups: groups ?? [],
+    landingGroups: parseLandingGroups(settings?.LandingFeatureGroups),
+    isAdmin,
+    defaultFeatureId,
+  });
 
   // Dynamic "Extensions" section: installed features plus catalog features
   // with showInNav !== false, ending with a "Browse catalog" link. Always
@@ -953,14 +974,43 @@ const FullNavigation = ({
   } else if (path === AGENT_CHAT_PATH) {
     activeHref = `#${AGENT_CHAT_PATH}`;
   } else if (path.startsWith(FEATURES_PATH_PREFIX)) {
-    activeHref = `#${path}`;
+    // A declared entry of the feature on the page, else the page's own URL (the
+    // feature's link in the Extensions section, at its root).
+    activeHref = activeFeatureNavHref(path, featureNavSources) ?? `#${path}`;
   }
+  const resolvedActiveHref = resolveActiveHref(pinned, activeHref);
 
   // Create navigation items with deployment info
-  const navigationItems: SideNavigationProps.Item[] = [...filteredItems] as SideNavigationProps.Item[];
+  const hostItems: SideNavigationProps.Item[] = [...filteredItems] as SideNavigationProps.Item[];
 
   const deploymentInfo = useDeploymentInfoNavSection();
-  if (deploymentInfo) navigationItems.push(deploymentInfo);
+  if (deploymentInfo) hostItems.push(deploymentInfo);
+
+  // Sections declared by extensions come first, expanded. A page that passes its own
+  // `items` gets exactly those.
+  const featureSections: SideNavigationProps.Item[] = items ? [] : featureNavSources.map(buildFeatureNavSection);
+  let navigationItems: SideNavigationProps.Item[];
+  if (landingUser && !items) {
+    const hasLandingSection = featureNavSources[0]?.featureId === defaultFeatureId;
+    const landingSection = hasLandingSection ? featureSections[0] : undefined;
+    const otherSections = hasLandingSection ? featureSections.slice(1) : featureSections;
+    const groupItems = [...otherSections, ...hostItems];
+    navigationItems = [
+      ...(landingSection ? [landingSection] : []),
+      {
+        type: 'section',
+        text: intl.formatMessage(messages.landingDocumentProcessing),
+        // Collapsed, unless the page shown is one of its entries and not one of the
+        // landing section's (the landing feature's own Extensions link is in here
+        // too), so the user can see where they are.
+        defaultExpanded:
+          containsHref(groupItems, resolvedActiveHref) && !(landingSection && containsHref([landingSection], resolvedActiveHref)),
+        items: groupItems,
+      },
+    ];
+  } else {
+    navigationItems = [...featureSections, ...hostItems];
+  }
 
   if (roleLoading && !items) {
     return (
@@ -982,12 +1032,7 @@ const FullNavigation = ({
           </TourHotspot>
         </div>
       )}
-      <SideNavigation
-        items={withNavHotspots(navigationItems)}
-        header={header}
-        activeHref={resolveActiveHref(pinned, activeHref)}
-        onFollow={onFollowHandler}
-      />
+      <SideNavigation items={withNavHotspots(navigationItems)} header={header} activeHref={resolvedActiveHref} onFollow={onFollowHandler} />
     </div>
   );
 };

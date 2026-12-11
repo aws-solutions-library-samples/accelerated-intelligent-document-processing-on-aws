@@ -28,6 +28,7 @@ import io
 import json
 import logging
 import math
+import sys
 import threading
 import traceback
 import urllib.parse
@@ -772,3 +773,28 @@ def test_the_comparator_client_publishes_no_metrics_and_still_meters(
         assert collector.snapshot() == {
             key: {"requests": 2, "inputTokens": 4, "totalTokens": 4}
         }
+
+
+def test_a_list_is_scored_by_similarity_where_scipy_is_absent() -> None:
+    """The evaluation Lambdas install no scipy, and a SEMANTIC field still scores.
+
+    stickler-eval 1.0.2 computed cosine similarity with scipy, so without it every
+    SEMANTIC comparison raised inside Stickler's ``_compare`` and fell back to
+    string equality after the embeddings had been requested. 1.1.0 computes it with
+    numpy, so the result is the one a process with scipy gets, from the same
+    one request per distinct value.
+    """
+    expected, actual = _rows(4)
+    with_scipy = _EmbeddingStub()
+    reference = _compare(_model(), expected, actual, with_scipy, scoped=True)
+    without = _EmbeddingStub()
+    with patch.dict(sys.modules, {"scipy": None, "scipy.spatial": None}):
+        result = _compare(_model(), expected, actual, without, scoped=True)
+
+    # Every predicted description differs from its expected one, so string
+    # equality would score each of them 0 and the list well below this.
+    assert result["overall_score"] > 0.9
+    assert json.dumps(result, sort_keys=True, default=str) == json.dumps(
+        reference, sort_keys=True, default=str
+    )
+    assert len(without.texts) == len(with_scipy.texts) == 2 * 4

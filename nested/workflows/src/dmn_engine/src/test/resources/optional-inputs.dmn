@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test fixture: inputs an outcome needs, beside inputs that may be null by design
+     (Received date, Allowance remaining). -->
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/"
+             id="optional_inputs" name="optional-inputs" namespace="urn:idp:workflows:test:optional-inputs">
+  <inputData id="service_date" name="Service date"><variable id="service_date_v" name="Service date" typeRef="date"/></inputData>
+  <inputData id="received_date" name="Received date"><variable id="received_date_v" name="Received date" typeRef="date"/></inputData>
+  <inputData id="window" name="Filing window"><variable id="window_v" name="Filing window" typeRef="number"/></inputData>
+  <inputData id="start_date" name="Start date"><variable id="start_date_v" name="Start date" typeRef="date"/></inputData>
+  <inputData id="end_date" name="End date"><variable id="end_date_v" name="End date" typeRef="date"/></inputData>
+  <inputData id="amount" name="Amount"><variable id="amount_v" name="Amount" typeRef="number"/></inputData>
+  <inputData id="allowance" name="Allowance remaining"><variable id="allowance_v" name="Allowance remaining" typeRef="number"/></inputData>
+  <inputData id="status" name="Status"><variable id="status_v" name="Status" typeRef="string"/></inputData>
+
+  <decision id="days_to_receipt" name="Days to receipt">
+    <variable id="days_to_receipt_v" name="Days to receipt" typeRef="number"/>
+    <informationRequirement id="r1"><requiredInput href="#service_date"/></informationRequirement>
+    <informationRequirement id="r2"><requiredInput href="#received_date"/></informationRequirement>
+    <literalExpression id="e1"><text>if Received date = null then null else (Received date - Service date).days</text></literalExpression>
+  </decision>
+  <decision id="late" name="Late">
+    <variable id="late_v" name="Late" typeRef="boolean"/>
+    <informationRequirement id="r3"><requiredDecision href="#days_to_receipt"/></informationRequirement>
+    <informationRequirement id="r4"><requiredInput href="#window"/></informationRequirement>
+    <literalExpression id="e2"><text>Days to receipt != null and Days to receipt &gt; Filing window</text></literalExpression>
+  </decision>
+  <decision id="in_term" name="In term">
+    <variable id="in_term_v" name="In term" typeRef="boolean"/>
+    <informationRequirement id="r5"><requiredInput href="#service_date"/></informationRequirement>
+    <informationRequirement id="r6"><requiredInput href="#start_date"/></informationRequirement>
+    <informationRequirement id="r7"><requiredInput href="#end_date"/></informationRequirement>
+    <literalExpression id="e3"><text>Service date &gt;= Start date and Service date &lt;= End date</text></literalExpression>
+  </decision>
+  <decision id="covered" name="Covered amount">
+    <variable id="covered_v" name="Covered amount" typeRef="number"/>
+    <informationRequirement id="r8"><requiredDecision href="#in_term"/></informationRequirement>
+    <informationRequirement id="r9"><requiredInput href="#amount"/></informationRequirement>
+    <informationRequirement id="r10"><requiredInput href="#allowance"/></informationRequirement>
+    <literalExpression id="e4"><text>if not(In term) then 0 else if Allowance remaining = null then Amount else min([Amount, Allowance remaining])</text></literalExpression>
+  </decision>
+  <decision id="outcome" name="Outcome">
+    <variable id="outcome_v" name="Outcome" typeRef="string"/>
+    <informationRequirement id="r11"><requiredInput href="#status"/></informationRequirement>
+    <informationRequirement id="r12"><requiredDecision href="#late"/></informationRequirement>
+    <informationRequirement id="r13"><requiredDecision href="#covered"/></informationRequirement>
+    <decisionTable id="outcome_dt" hitPolicy="UNIQUE">
+      <input id="o_status" label="Status"><inputExpression id="o_status_ie" typeRef="string"><text>Status</text></inputExpression></input>
+      <input id="o_late" label="Late"><inputExpression id="o_late_ie" typeRef="boolean"><text>Late</text></inputExpression></input>
+      <input id="o_covered" label="Covered amount"><inputExpression id="o_covered_ie" typeRef="number"><text>Covered amount</text></inputExpression></input>
+      <output id="o_out" name="Outcome" typeRef="string"/>
+      <rule id="outcome-inactive"><inputEntry id="o1a"><text>not("active")</text></inputEntry><inputEntry id="o1b"><text>-</text></inputEntry><inputEntry id="o1c"><text>-</text></inputEntry><outputEntry id="o1o"><text>"inactive"</text></outputEntry></rule>
+      <rule id="outcome-late"><inputEntry id="o2a"><text>"active"</text></inputEntry><inputEntry id="o2b"><text>true</text></inputEntry><inputEntry id="o2c"><text>-</text></inputEntry><outputEntry id="o2o"><text>"late"</text></outputEntry></rule>
+      <rule id="outcome-pay"><inputEntry id="o3a"><text>"active"</text></inputEntry><inputEntry id="o3b"><text>false</text></inputEntry><inputEntry id="o3c"><text>&gt; 0</text></inputEntry><outputEntry id="o3o"><text>"pay"</text></outputEntry></rule>
+      <rule id="outcome-nothing"><inputEntry id="o4a"><text>"active"</text></inputEntry><inputEntry id="o4b"><text>false</text></inputEntry><inputEntry id="o4c"><text>0</text></inputEntry><outputEntry id="o4o"><text>"nothing to pay"</text></outputEntry></rule>
+    </decisionTable>
+  </decision>
+</definitions>

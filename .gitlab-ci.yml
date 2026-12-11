@@ -1638,8 +1638,47 @@ pages:
 # every security job green. This job matches the repo's pinned Python and Node
 # dependency manifests against OSV and fails on HIGH/CRITICAL.
 #
-# Cheap and AWS-free like the other fast_checks jobs, so it runs on every push
-# and MR with needs: [] (in parallel, adding no wall-clock to the gate).
+# WHEN IT RUNS. The verdict depends on the dependency files in the tree AND on
+# OSV's advisory database, which changes without any commit. Run on every pipeline,
+# a newly published advisory turned unrelated MRs red. So it runs:
+#
+#   - on an MR, or a branch push, that changes something that can change its
+#     verdict: the `changes:` list below, which must stay identical to the
+#     `paths:` list in .github/workflows/dep-audit.yml
+#     (scripts/tests/test_ci_gate_parity.py asserts it). It is derived from what
+#     the audit reads — generate-dep-manifest.sh reads every tracked uv.lock,
+#     requirements*.txt and package-lock.json at any depth and
+#     lib/*/pyproject.toml, dep_audit.py reads the allowlist — plus package.json,
+#     every pyproject.toml and .npmrc, which it reads only through their
+#     lockfiles, uv.toml, which `uv pip compile` reads from the directory it runs
+#     in and which can change the versions it resolves, its own two scripts, and
+#     this file;
+#   - on the nightly schedule, on develop, whatever changed, so a new advisory
+#     against an unchanged tree is reported within a day. Not on the weekly
+#     variant-probe, region, Terraform or load-probe schedules: they are told
+#     apart from the nightly by their variables, the same way the
+#     ux_story_nightly rules do it, and one run a day is the point;
+#   - in a pipeline started by hand (Run pipeline), where GitLab evaluates
+#     `changes:` as true.
+#
+# Each name is listed bare as well as under `**/`: GitLab matches with Ruby's
+# File.fnmatch, whose documentation does not say whether `**/` matches zero
+# directories, and the repository root holds a package.json.
+#
+# ⚠️ No `compare_to`, on purpose. Without it an MR pipeline compares the MR with
+# its target branch, and a branch pipeline compares the push with the branch's
+# previous commit, so a merge pushed to develop that changes a manifest runs the
+# audit. `compare_to: refs/heads/develop` would compare develop with itself on
+# that push and never run there. A new branch, or a pipeline with no push event,
+# evaluates `changes:` as true, which is the safe direction. A feature branch's
+# later push that touches no manifest skips it, but a branch with an open MR runs
+# only the MR pipeline (see `workflow:`), and that compares the whole MR. A push
+# that creates no pipeline (`-o ci.skip`, a failed pipeline creation) is not
+# re-examined by the next one, so do not push a manifest change to develop with
+# `-o ci.skip`; the nightly run is what catches it if that happens.
+#
+# Cheap and AWS-free like the other fast_checks jobs, with needs: [] (in
+# parallel, adding no wall-clock to the gate).
 dep_audit:
   stage: fast_checks
   interruptible: true
@@ -1648,8 +1687,46 @@ dep_audit:
   timeout: 20m
 
   rules:
+    # The weekly schedules, before anything else: a scheduled pipeline also sets
+    # CI_COMMIT_BRANCH and evaluates `changes:` as true, so the branch rule below
+    # would otherwise run the audit on every one of them.
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_PROBES =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_TEST_REGION
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_IAC =~ /^\s*terraform\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: &dep_audit_inputs
+        - "requirements*.txt"
+        - "pyproject.toml"
+        - "uv.lock"
+        - "package.json"
+        - "package-lock.json"
+        - ".npmrc"
+        - "**/requirements*.txt"
+        - "**/pyproject.toml"
+        - "**/uv.lock"
+        - "**/package.json"
+        - "**/package-lock.json"
+        - "**/.npmrc"
+        - "uv.toml"
+        - "**/uv.toml"
+        - scripts/generate-dep-manifest.sh
+        - scripts/security/dep_audit.py
+        - scripts/security/dep_audit_allowlist.json
+        - .gitlab-ci.yml
     - if: $CI_COMMIT_BRANCH
+      changes: *dep_audit_inputs
 
   needs: []
 

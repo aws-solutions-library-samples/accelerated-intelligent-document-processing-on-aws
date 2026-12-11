@@ -861,7 +861,20 @@ class SticklerConfigMapper:
                 # verbatim to create_comparator().
                 method_config = schema.get(X_AWS_IDP_EVALUATION_METHOD_CONFIG)
                 if isinstance(method_config, dict) and method_config:
-                    schema["x-aws-stickler-comparator-config"] = dict(method_config)
+                    comparator_config = dict(method_config)
+                    # Stickler 1.1.0 takes a ``threshold`` here as the field's
+                    # match threshold and refuses one that is not a number,
+                    # failing the section. Configurations quote numbers
+                    # (``x-aws-idp-evaluation-threshold: "0.8"`` is coerced
+                    # below), so a quoted one here is read as a number too. A
+                    # string that is not one is left for Stickler to refuse.
+                    quoted = comparator_config.get("threshold")
+                    if isinstance(quoted, str):
+                        try:
+                            comparator_config["threshold"] = float(quoted)
+                        except ValueError:
+                            pass
+                    schema["x-aws-stickler-comparator-config"] = comparator_config
 
                 # LLM method: emit the caller-supplied llm_config as the
                 # per-field comparator-config. Stickler will pass this to

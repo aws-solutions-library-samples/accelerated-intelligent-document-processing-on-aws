@@ -88,7 +88,13 @@ Cloudscape/aws-amplify (see the provided example).
 
 The host passes the `FeatureContext` fields to `App` as props, including
 `locale`, the web UI's language (see
-[Follow the web UI's language](../../docs/feature-platform-developer-guide.md#optional-follow-the-web-uis-language)).
+[Follow the web UI's language](../../docs/feature-platform-developer-guide.md#optional-follow-the-web-uis-language)),
+`setToolsContent` and `openTools` for the host's help panel (see
+[Supply the help panel](../../docs/feature-platform-developer-guide.md#optional-supply-the-help-panel)),
+and `subPath` and `navigate` for bookmarkable URLs inside your extension (see
+[Deep-linkable sub-paths](../../docs/feature-platform-developer-guide.md#optional-deep-linkable-sub-paths)).
+The registration may also carry `nav`, entries for the host's side navigation (see
+[Side-navigation entries](../../docs/feature-platform-developer-guide.md#optional-side-navigation-entries)).
 
 ### Backend API (optional)
 If your feature needs a backend, `template.yaml` should create an HTTP API

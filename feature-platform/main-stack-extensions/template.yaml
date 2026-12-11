@@ -630,17 +630,82 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
+  # registerFeature / unregisterFeature has its own role, because it is the one
+  # function here that checks a feature's Workflow API service-role registration
+  # against the registering stack's resources (cloudformation:ListStackResources),
+  # and the other functions sharing FeaturePlatformLambdaRole have no use for that.
+  # It needs nothing of that role's Marketplace, configuration or stack grants.
+  RegisterFeatureFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub "lambda.${AWS::URLSuffix}" }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        # X-Ray write, as for FeaturePlatformLambdaRole (see the note there).
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: InstalledFeaturesTableAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                Resource: !GetAtt InstalledFeaturesTable.Arn
+        # The catalog entry's declared workflowServiceRoles. Single-object read of
+        # catalog.json, as listCatalogFeatures does; no ListBucket.
+        - !If
+          - HasConfigurationBucket
+          - PolicyName: CatalogRead
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub 'arn:${AWS::Partition}:s3:::${ConfigurationBucketName}/${CatalogKey}'
+                # The ConfigurationBucket is encrypted with the host's key.
+                - !If
+                  - HasCustomerManagedEncryptionKey
+                  - Effect: Allow
+                    Action: kms:Decrypt
+                    Resource: !Ref CustomerManagedEncryptionKeyArn
+                  - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
+        # A role named in workflowServicePrincipals must be an AWS::IAM::Role
+        # resource of the stack calling registerFeature. Feature stacks have no
+        # name convention the host can rely on (an admin names them at launch), so
+        # the grant covers the stacks of this account and Region; it cannot be
+        # narrowed further by resource, and the action reads resource ids and
+        # types only, never a template, parameter or output.
+        - PolicyName: ListRegisteringStackResources
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudformation:ListStackResources
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
+
   RegisterFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
       Architectures: [arm64]
       CodeUri: ./lambdas/register_feature/
       Handler: index.handler
-      Role: !GetAtt FeaturePlatformLambdaRole.Arn
+      Role: !GetAtt RegisterFeatureFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Environment:
         Variables:
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          CATALOG_KEY: !Ref CatalogKey
           LOG_LEVEL: !Ref LogLevel
 
   GetFeatureLaunchUrlFunction:

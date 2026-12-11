@@ -900,6 +900,42 @@ The default brings up:
 - the `InstalledFeatures` DDB table + feature-platform Lambdas,
 - `catalog.json` in the ConfigurationBucket, listing the [bundled extensions](#bundled-extensions).
 
+### An extension as the home page
+
+Two optional parameters make an installed extension the home page of the web
+UI, for example for business users who work in one extension and rarely need
+the rest of the application:
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `DefaultFeatureId` | `''` | The `featureId` of the extension that signed-in users land on (`#/features/<featureId>`) instead of the welcome page or the document list. That extension is shown full-bleed: no breadcrumb, a one-line version notice only when an update is available, and its subscription notices only to Admins. |
+| `LandingFeatureGroups` | `''` | Comma-separated Cognito group names. A user all of whose groups are in this list, and who is not an Admin, sees a reduced side navigation: the landing extension's own entries first, then a collapsed **Document processing** group holding the navigation they would otherwise see. Has no effect while `DefaultFeatureId` is empty. |
+
+```bash
+idp-cli deploy --stack-name my-idp \
+  --parameters "DefaultFeatureId=claims-desk,LandingFeatureGroups=Viewer,ClaimsAgents"
+```
+
+A value may contain commas: everything up to the next `Key=` belongs to
+`LandingFeatureGroups`.
+
+Both reach the web UI through the stack's SSM settings parameter, so a stack
+update changes them without a web UI rebuild; users see the change the next
+time they load the web UI.
+
+⚠️ `LandingFeatureGroups` changes **navigation only**. It does not change what
+any user may open: every route and every API operation authorizes exactly as it
+does without it, so a landing-group user who follows a link or types a URL to a
+page their groups allow still reaches it. Restrict access with Cognito groups,
+not with this parameter. Group names are compared exactly, as Cognito compares
+them, and Annotator-only and Reviewer-only users keep their own review-queue
+navigation.
+
+The landing extension's entries come from the `nav` field of its registration;
+see [Side-navigation entries](feature-platform-developer-guide.md#optional-side-navigation-entries).
+An extension that declares none shows no section of its own, and a landing-group
+user then sees only the collapsed group.
+
 ### Enabling the platform on an existing stack
 
 On a stack **already running 0.6.10 or later**, setting `EnableFeaturePlatform=true`

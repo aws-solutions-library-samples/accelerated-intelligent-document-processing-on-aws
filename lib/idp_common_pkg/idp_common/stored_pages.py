@@ -1,7 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""How a document's page list is stored on its tracking and run items (#2439).
+"""How a document's page list (#2439) and review history are stored on its items.
+
+Both grow with the document, and both are stored inline while they fit and as
+gzip-compressed JSON when they do not. The page list is described in the first
+block comment below, the review history (``HITLReviewHistory``) in the second.
+Every reader of a whole tracking item expands both with ``expand_stored_item``.
 
 This module imports nothing outside the standard library, so a Lambda whose
 tests replace ``idp_common`` with a stub can load this file by path, as they load
@@ -85,10 +90,9 @@ _MAX_STORED_PAGES_BYTES = 200_000
 
 #: Held back from the tracking item's budget for the attributes a whole-document
 #: update does not rewrite, and so cannot measure: the review history and
-#: results, failed-attempt metering, list keys and test-run markers. A margin,
-#: not a bound: it is a judgement rather than a measurement, and the review
-#: history (``HITLReviewHistory``) is appended to without a cap, so a heavily
-#: reviewed document can still outgrow it.
+#: results, failed-attempt metering, list keys and test-run markers. The review
+#: history is held to ``REVIEW_HISTORY_MAX_BYTES`` of it (see below); the rest is
+#: a judgement rather than a measurement.
 UNWRITTEN_ATTRIBUTES_RESERVE = 40_000
 
 #: Per-page reason caps tried, largest first, when even the compressed list does
@@ -165,29 +169,39 @@ def _json_number(value: Any) -> Any:
     raise TypeError(f"{type(value).__name__} is not JSON serializable")
 
 
-def compress_pages(pages_data: List[Dict[str, Any]]) -> str:
-    """The page list as ``PAGES_COMPRESSED_ATTRIBUTE`` stores it."""
-    payload = json.dumps(pages_data, default=_json_number, separators=(",", ":"))
+def _compress_list(values: List[Any]) -> str:
+    """A list as a compressed attribute stores it: base64 of gzip of its JSON."""
+    payload = json.dumps(values, default=_json_number, separators=(",", ":"))
     # mtime=0 keeps the gzip header free of the write time, so the same list
     # always encodes to the same value and an unchanged list is an unchanged write.
     compressed = gzip.compress(payload.encode("utf-8"), mtime=0)
     return base64.b64encode(compressed).decode("ascii")
 
 
-def decompress_pages(encoded: Any) -> List[Dict[str, Any]]:
-    """The page list from ``PAGES_COMPRESSED_ATTRIBUTE``, numbers as Decimal.
+def _decompress_list(encoded: Any, what: str) -> List[Any]:
+    """The list ``_compress_list`` encoded, numbers as Decimal.
 
     Numbers come back as ``Decimal`` so an expanded item has the same types as
     one read with an inline list, and every reader converts it the way it
     already converts the rest of the item.
     """
     raw = base64.b64decode(bytes(encoded) if not isinstance(encoded, str) else encoded)
-    pages = json.loads(
+    values = json.loads(
         gzip.decompress(raw).decode("utf-8"), parse_float=Decimal, parse_int=Decimal
     )
-    if not isinstance(pages, list):
-        raise ValueError("the stored page list is not a list")
-    return pages
+    if not isinstance(values, list):
+        raise ValueError(f"the stored {what} is not a list")
+    return values
+
+
+def compress_pages(pages_data: List[Dict[str, Any]]) -> str:
+    """The page list as ``PAGES_COMPRESSED_ATTRIBUTE`` stores it."""
+    return _compress_list(pages_data)
+
+
+def decompress_pages(encoded: Any) -> List[Dict[str, Any]]:
+    """The page list from ``PAGES_COMPRESSED_ATTRIBUTE``, numbers as Decimal."""
+    return _decompress_list(encoded, "page list")
 
 
 def pack_pages(
@@ -290,3 +304,424 @@ def expand_stored_pages(item: Any) -> Any:
     expanded = {k: v for k, v in item.items() if k != PAGES_COMPRESSED_ATTRIBUTE}
     expanded[PAGES_ATTRIBUTE] = stored_pages(item)
     return expanded
+
+
+# ---------------------------------------------------------------------------
+# Where a document's review history is stored on its tracking item.
+#
+# Every finished section review, Skip All Reviews and superseded review appends
+# an entry to ``HITLReviewHistory``, and nothing ever removed one, so a document
+# with many sections reviewed many times could push its item past the ceiling.
+# The review write then failed and the reviewer's change was lost: the failure
+# #2439 fixed for the page list, by another attribute. Measured with the entry
+# shapes the writers build (about 180 bytes for a section review), a 20-page
+# document crossed the ceiling at about 2,000 entries and a 2,000-page document
+# split into 1,000 sections at about 1,000, its first review.
+#
+# Appends stay what they were: ``list_append`` on ``HITLReviewHistory``, done by
+# DynamoDB, so two reviewers finishing sections at once cannot lose an entry.
+# After each one the writer reads the item the append returned and, when the
+# history no longer fits its budget, folds it (``plan_review_history_fit``):
+#
+# 1. Inline, as ``HITLReviewHistory``, for as long as the history, inline and
+#    compressed together, is within ``REVIEW_HISTORY_MAX_BYTES``. That bound sits
+#    inside the page-list writer's ``UNWRITTEN_ATTRIBUTES_RESERVE``, so the two
+#    bounds compose: a whole-document write sized against the reserve still fits
+#    beside the history. The budget is smaller when the rest of the item leaves
+#    less room.
+# 2. Folded: the whole history, oldest first, gzip-compressed into the string
+#    attribute ``HITLReviewHistoryCompressed``, and ``HITLReviewHistory`` removed.
+#    Later appends start a new inline list, so the full history is the
+#    compressed entries followed by the inline ones (``stored_review_history``).
+#    The fold is conditional on neither attribute having changed since the item
+#    was read, so a concurrent append is never folded away; a fold that loses
+#    that race is retried from a fresh read.
+# 3. Elided, when even the compressed history exceeds ``_REVIEW_HISTORY_FOLD_TARGET``:
+#    entries are removed, oldest first, until it is within
+#    ``_REVIEW_HISTORY_ELIDE_TARGET``, and replaced by ONE marker entry at the
+#    head of the list (``action: review_history_elided``) that counts them and
+#    gives the span of their times. Entries carrying a ``historyId`` go first,
+#    because the document history records its own entry for each of those (best
+#    effort, after the review is written) and shows that; entries without one go
+#    only once those are exhausted, and the
+#    marker counts them separately (``elidedUnmirrored``) so the document history
+#    can say that some of its records are gone. The writer logs a warning naming
+#    the counts. Measured at 37 to 57 bytes per compressed entry (uniform to
+#    varied entries), elision starts after roughly 420 to 600 entries, and the
+#    first entries it removes are ones the document history also holds.
+#
+# An item written by an earlier release has only the inline list, which reads as
+# before. A writer from an earlier release appends inline beside a compressed
+# history it does not know about; its entries are still the newest, which is the
+# order ``stored_review_history`` reads them in.
+# ---------------------------------------------------------------------------
+
+#: The inline review history's attribute, the target of every append.
+REVIEW_HISTORY_ATTRIBUTE = "HITLReviewHistory"
+#: The folded review history's attribute: base64 of gzip of the entries' JSON.
+REVIEW_HISTORY_COMPRESSED_ATTRIBUTE = "HITLReviewHistoryCompressed"
+#: Both stored forms, read together and cleared together.
+REVIEW_HISTORY_STORED_ATTRIBUTES = (
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+)
+
+#: The most the review history may take on the item, inline and compressed
+#: together. Within ``UNWRITTEN_ATTRIBUTES_RESERVE`` on purpose (see above).
+REVIEW_HISTORY_MAX_BYTES = 32_000
+
+#: The most a fold leaves compressed, so the next appends have room inline
+#: (``REVIEW_HISTORY_MAX_BYTES`` less this, about 40 section reviews) before the
+#: next fold.
+_REVIEW_HISTORY_FOLD_TARGET = 24_000
+
+#: Where elision stops, below ``_REVIEW_HISTORY_FOLD_TARGET`` so that a fold
+#: after it has room to compress a few hundred more entries before eliding again.
+_REVIEW_HISTORY_ELIDE_TARGET = 16_000
+
+#: The ``action`` of the marker entry that stands for the elided entries.
+REVIEW_HISTORY_ELIDED_ACTION = "review_history_elided"
+
+#: Tries of a fold that keeps losing the race with a concurrent append.
+_REVIEW_HISTORY_FIT_ATTEMPTS = 3
+
+
+def stored_review_history(item: Mapping[str, Any]) -> List[Any]:
+    """An item's whole review history: the folded entries, then the inline ones.
+
+    An unreadable compressed history is logged and read as no folded entries
+    rather than failing the read of the whole item; the inline entries still
+    read.
+    """
+    inline = list(item.get(REVIEW_HISTORY_ATTRIBUTE) or [])
+    encoded = item.get(REVIEW_HISTORY_COMPRESSED_ATTRIBUTE)
+    if not encoded:
+        return inline
+    try:
+        folded = _decompress_list(encoded, "review history")
+    except Exception as e:  # noqa: BLE001 - a corrupt history must not fail the read
+        logger.error(
+            "Could not read the compressed review history of %s: %s",
+            item.get("ObjectKey") or item.get("PK"),
+            e,
+        )
+        folded = []
+    return folded + inline
+
+
+def expand_stored_review_history(item: Any) -> Any:
+    """``item`` with a folded review history expanded back into ``HITLReviewHistory``.
+
+    The same object when nothing is folded, as ``expand_stored_pages`` does.
+    """
+    if not isinstance(item, Mapping) or REVIEW_HISTORY_COMPRESSED_ATTRIBUTE not in item:
+        return item
+    expanded = {
+        k: v for k, v in item.items() if k != REVIEW_HISTORY_COMPRESSED_ATTRIBUTE
+    }
+    expanded[REVIEW_HISTORY_ATTRIBUTE] = stored_review_history(item)
+    return expanded
+
+
+def expand_stored_item(item: Any) -> Any:
+    """``item`` with its page list and its review history both expanded.
+
+    For every reader that hands a whole tracking item on as it was read (an API
+    response, an agent tool), so its consumer sees ``Pages`` and
+    ``HITLReviewHistory`` whichever form the writers chose.
+    """
+    return expand_stored_review_history(expand_stored_pages(item))
+
+
+def _entry_time(entry: Any) -> str:
+    if not isinstance(entry, Mapping):
+        return ""
+    value = entry.get("reviewedAt") or entry.get("timestamp")
+    return value if isinstance(value, str) else ""
+
+
+def _elided_marker(previous: Optional[Mapping[str, Any]], dropped: List[Any]) -> Dict:
+    """The marker standing for ``dropped`` and whatever ``previous`` stood for."""
+    previous = previous or {}
+    times = [t for t in (_entry_time(e) for e in dropped) if t]
+    times += [
+        t
+        for t in (previous.get("elidedFrom"), previous.get("elidedThrough"))
+        if isinstance(t, str) and t
+    ]
+    unmirrored = sum(
+        1 for e in dropped if not (isinstance(e, Mapping) and e.get("historyId"))
+    )
+    marker: Dict[str, Any] = {
+        "action": REVIEW_HISTORY_ELIDED_ACTION,
+        "elidedEntries": int(previous.get("elidedEntries") or 0) + len(dropped),
+        "elidedUnmirrored": int(previous.get("elidedUnmirrored") or 0) + unmirrored,
+    }
+    if times:
+        marker["elidedFrom"] = min(times)
+        marker["elidedThrough"] = max(times)
+        # Where the document history places the marker: after what it replaced.
+        marker["timestamp"] = max(times)
+    return marker
+
+
+def _elide_review_history(
+    entries: List[Any], target: int, document_key: Optional[str]
+) -> str:
+    """The compressed history with the fewest entries elided that fits ``target``.
+
+    Entries with a ``historyId`` are elided first, oldest first, then the rest,
+    oldest first (see the block comment above). The order of what is kept is
+    unchanged. When even the marker alone does not fit, the marker alone is
+    returned: the write then fails as it did before rather than this dropping
+    the marker too.
+    """
+    previous = None
+    if (
+        entries
+        and isinstance(entries[0], Mapping)
+        and entries[0].get("action") == REVIEW_HISTORY_ELIDED_ACTION
+    ):
+        previous, entries = entries[0], entries[1:]
+    order = [
+        i
+        for i, e in enumerate(entries)
+        if isinstance(e, Mapping) and e.get("historyId")
+    ]
+    mirrored = set(order)
+    order += [i for i in range(len(entries)) if i not in mirrored]
+
+    def encode(count: int) -> str:
+        dropped = set(order[:count])
+        kept = [e for i, e in enumerate(entries) if i not in dropped]
+        marker = _elided_marker(previous, [entries[i] for i in order[:count]])
+        return _compress_list([marker, *kept])
+
+    # The smallest count that fits. The size falls as the count grows, though
+    # not strictly, so the search's answer is checked and stepped past if needed.
+    low, high = min(1, len(entries)), len(entries)
+    while low < high:
+        middle = (low + high) // 2
+        if len(encode(middle)) <= target:
+            high = middle
+        else:
+            low = middle + 1
+    count = low
+    encoded = encode(count)
+    while len(encoded) > target and count < len(entries):
+        count += 1
+        encoded = encode(count)
+    logger.warning(
+        "Elided %d review history entries of %s, oldest first among those with a "
+        "document history entry and then among the rest (%d of them had none), so "
+        "its history fits the tracking item",
+        count,
+        document_key,
+        sum(1 for i in order[:count] if i not in mirrored),
+    )
+    return encoded
+
+
+def _compressed_review_history(
+    entries: List[Any], budget: int, document_key: Optional[str]
+) -> str:
+    """The history compressed into at most ``budget`` bytes, elided if it must be."""
+    target = max(
+        0,
+        min(_REVIEW_HISTORY_FOLD_TARGET, budget)
+        - len(REVIEW_HISTORY_COMPRESSED_ATTRIBUTE),
+    )
+    encoded = _compress_list(entries)
+    if len(encoded) <= target:
+        return encoded
+    return _elide_review_history(
+        entries, min(_REVIEW_HISTORY_ELIDE_TARGET, target), document_key
+    )
+
+
+def review_history_budget(other_bytes: int) -> int:
+    """What the review history may take beside ``other_bytes`` of other attributes."""
+    return max(0, min(REVIEW_HISTORY_MAX_BYTES, DYNAMODB_ITEM_LIMIT - other_bytes))
+
+
+def pack_review_history(
+    entries: List[Any], *, other_bytes: int, document_key: Optional[str] = None
+) -> Dict[str, Any]:
+    """The attributes that store ``entries`` on an item written whole.
+
+    ``{"HITLReviewHistory": [...]}`` when the history fits its budget inline,
+    and otherwise ``{"HITLReviewHistoryCompressed": "..."}``, elided if even that
+    does not fit. ``other_bytes`` is the size of the rest of the item.
+    """
+    budget = review_history_budget(other_bytes)
+    if updated_attributes_size({REVIEW_HISTORY_ATTRIBUTE: entries}) <= budget:
+        return {REVIEW_HISTORY_ATTRIBUTE: entries}
+    return {
+        REVIEW_HISTORY_COMPRESSED_ATTRIBUTE: _compressed_review_history(
+            entries, budget, document_key
+        )
+    }
+
+
+def plan_review_history_fit(
+    item: Mapping[str, Any], *, pending_bytes: int = 0, force: bool = False
+) -> Optional[Dict[str, Any]]:
+    """The update that folds ``item``'s review history, or ``None`` if it fits.
+
+    ``item`` is the whole tracking item as read. ``pending_bytes`` is room to
+    leave for a write not yet made (an append the item was too large for).
+    ``force`` is for when DynamoDB has refused that write: its accounting is the
+    authority, so the history is folded into at most half its present size even
+    if this module's estimate says it fits. The answer is ``update_item`` keyword
+    arguments without ``Key``, in the boto3 resource shape, conditioned on the
+    history being unchanged since the read.
+    """
+    present = {k: item[k] for k in REVIEW_HISTORY_STORED_ATTRIBUTES if k in item}
+    rest = {k: v for k, v in item.items() if k not in REVIEW_HISTORY_STORED_ATTRIBUTES}
+    other_bytes = updated_attributes_size(rest) + pending_bytes
+    budget = review_history_budget(other_bytes)
+    history_bytes = updated_attributes_size(present)
+    if force and history_bytes:
+        if other_bytes >= DYNAMODB_ITEM_LIMIT:
+            # The rest of the item and the refused write fill it without the
+            # history: no fold can make room, so the history is left whole and
+            # the retry reports the refusal rather than this eliding everything.
+            return None
+        budget = min(budget, history_bytes // 2)
+    elif history_bytes <= budget:
+        return None
+    document_key = item.get("ObjectKey") or item.get("PK")
+    entries = stored_review_history(item)
+    encoded = _compressed_review_history(entries, budget, document_key)
+    names = {"#h": REVIEW_HISTORY_ATTRIBUTE, "#c": REVIEW_HISTORY_COMPRESSED_ATTRIBUTE}
+    values: Dict[str, Any] = {":c": encoded}
+    conditions = []
+    if REVIEW_HISTORY_ATTRIBUTE in item:
+        inline = list(item[REVIEW_HISTORY_ATTRIBUTE] or [])
+        conditions.append("size(#h) = :n")
+        values[":n"] = len(inline)
+        # The count alone would accept a list replaced by as many other entries
+        # (the history cleared and appended to again since the read), so the last
+        # entry the read saw must still be where it was.
+        last = inline[-1] if inline and isinstance(inline[-1], Mapping) else {}
+        for field in ("historyId", "reviewedAt", "timestamp"):
+            if isinstance(last.get(field), str) and last[field]:
+                conditions.append(f"#h[{len(inline) - 1}].#k = :last")
+                names["#k"] = field
+                values[":last"] = last[field]
+                break
+    else:
+        conditions.append("attribute_not_exists(#h)")
+    if REVIEW_HISTORY_COMPRESSED_ATTRIBUTE in item:
+        conditions.append("#c = :old")
+        values[":old"] = item[REVIEW_HISTORY_COMPRESSED_ATTRIBUTE]
+    else:
+        conditions.append("attribute_not_exists(#c)")
+    logger.info(
+        "Folding the review history of %s: %d entries, %d bytes compressed",
+        document_key,
+        len(entries),
+        len(encoded),
+    )
+    return {
+        "UpdateExpression": "SET #c = :c"
+        + (" REMOVE #h" if REVIEW_HISTORY_ATTRIBUTE in item else ""),
+        "ConditionExpression": " AND ".join(conditions),
+        "ExpressionAttributeNames": names,
+        "ExpressionAttributeValues": values,
+    }
+
+
+def _error_code(error: Exception) -> str:
+    response = getattr(error, "response", None)
+    if isinstance(response, Mapping):
+        return str((response.get("Error") or {}).get("Code") or "")
+    return str(getattr(error, "error_code", "") or "")
+
+
+def is_item_size_error(error: Exception) -> bool:
+    """Whether DynamoDB refused a write because the item would exceed its limit."""
+    return _error_code(error) == "ValidationException" and (
+        "maximum allowed size" in str(error)
+    )
+
+
+def fit_review_history(
+    table: Any,
+    key: Mapping[str, Any],
+    item: Optional[Mapping[str, Any]] = None,
+    *,
+    pending_bytes: int = 0,
+    force: bool = False,
+) -> None:
+    """Fold the review history of the item at ``key`` if it no longer fits.
+
+    ``table`` is a boto3 ``Table`` resource. ``item`` is the item as an append
+    returned it (``ReturnValues="ALL_NEW"``); without it, or after a fold lost
+    the race with a concurrent append, the item is read again, consistently.
+    ``pending_bytes`` and ``force`` are ``plan_review_history_fit``'s. Never
+    raises: after an append the entries are already stored and a fold that
+    cannot be made now is made after the next one, and before a retried append
+    the retry reports the refusal itself.
+    """
+    for _ in range(_REVIEW_HISTORY_FIT_ATTEMPTS):
+        try:
+            if item is None:
+                item = table.get_item(Key=dict(key), ConsistentRead=True).get("Item")
+            if not item:
+                return
+            plan = plan_review_history_fit(
+                item, pending_bytes=pending_bytes, force=force
+            )
+            if plan is None:
+                return
+            table.update_item(Key=dict(key), **plan)
+            return
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            if _error_code(e) != "ConditionalCheckFailedException":
+                logger.warning("Could not fold the review history of %s: %s", key, e)
+                return
+            item = None
+    logger.warning(
+        "Did not fold the review history of %s: concurrent appends kept changing it",
+        key,
+    )
+
+
+def append_review_history_entries(
+    table: Any, update: Mapping[str, Any]
+) -> Dict[str, Any]:
+    """Run ``update``, which appends to the review history, then fit the history.
+
+    ``update`` is the keyword arguments, with ``Key``, of the boto3
+    ``Table.update_item`` that appends the new entries with ``list_append``, over
+    ``if_not_exists``: a fold removes the inline list, so the retry below appends
+    to an attribute that may no longer exist. If
+    DynamoDB refuses it because the item would exceed its limit, the history is
+    folded, leaving room for everything the update sets, and the update is made
+    once more, so the reviewer's change is written rather than lost. Any other
+    error, and a second refusal, propagate as before. Returns the response.
+    """
+    key = update["Key"]
+    kwargs = {**update, "ReturnValues": "ALL_NEW"}
+    try:
+        response = table.update_item(**kwargs)
+    except Exception as e:
+        if not is_item_size_error(e):
+            raise
+        logger.warning(
+            "The tracking item %s has no room for a review history append; "
+            "folding its history and writing again",
+            key,
+        )
+        fit_review_history(
+            table,
+            key,
+            pending_bytes=updated_attributes_size(
+                update.get("ExpressionAttributeValues") or {}
+            ),
+            force=True,
+        )
+        response = table.update_item(**kwargs)
+    fit_review_history(table, key, response.get("Attributes"))
+    return response

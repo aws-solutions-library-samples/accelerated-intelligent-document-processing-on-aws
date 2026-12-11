@@ -208,6 +208,30 @@ def applied_threshold_from_field_info(field_info: Any) -> Optional[float]:
     return threshold if isinstance(threshold, (int, float)) else None
 
 
+def adopted_comparator_threshold(field_info: Any) -> Optional[float]:
+    """Return the threshold a field took from its comparator, else ``None``.
+
+    Stickler 1.1.0 gives a field that declares no ``x-aws-stickler-threshold``
+    the threshold named in its comparator config, which is where the mapper
+    puts a ``threshold`` from ``x-aws-idp-evaluation-method-config``. That is a
+    threshold the author configured, but no schema extension records it, so it
+    is read back from the model: the field's own threshold was not stated
+    (``_threshold_explicit``) and its comparator was given one
+    (``threshold_was_set``, which a comparator that ignores a configured
+    threshold, such as the LLM one, leaves False). A comparator's default
+    threshold is not adopted and returns ``None`` here.
+    """
+    if field_info is None:
+        return None
+    extra = getattr(field_info, "json_schema_extra", None)
+    if extra is None or getattr(extra, "_threshold_explicit", True):
+        return None
+    comparator = getattr(extra, "_comparator_instance", None)
+    if not getattr(comparator, "threshold_was_set", False):
+        return None
+    return applied_threshold_from_field_info(field_info)
+
+
 def annotate_nested_comparison_methods(
     field_comparisons: List[Dict[str, Any]],
     field_schema: Dict[str, Any],
@@ -576,9 +600,10 @@ def transform_stickler_result(
     # that up as the display threshold so the report keeps showing the
     # user-configured value.
     #
-    # ``configured_threshold`` (schema extension or NUMERIC_EXACT tolerance)
-    # becomes ``AttributeEvaluationResult.evaluation_threshold`` — the user's
-    # explicit configuration, preserved as ``None`` when nothing was set.
+    # ``configured_threshold`` (schema extension, method-config threshold or
+    # NUMERIC_EXACT tolerance) becomes
+    # ``AttributeEvaluationResult.evaluation_threshold`` — the user's explicit
+    # configuration, preserved as ``None`` when nothing was set.
     # ``applied_threshold`` (from the Stickler model) is what
     # Stickler actually scored against; it's only used to build the Method
     # display string and is not persisted on the dataclass.
@@ -594,14 +619,23 @@ def transform_stickler_result(
         # survives. ``0.0 or tolerance`` would silently substitute the
         # tolerance and change the meaning of the comparison.
         explicit_threshold = field_schema.get("x-aws-stickler-threshold")
-        configured_threshold = (
-            explicit_threshold if explicit_threshold is not None else tolerance
-        )
         applied_threshold: Optional[float] = None
+        adopted_threshold: Optional[float] = None
         if root_model_cls is not None and hasattr(root_model_cls, "model_fields"):
-            applied_threshold = applied_threshold_from_field_info(
-                root_model_cls.model_fields.get(field_name)
-            )
+            field_info = root_model_cls.model_fields.get(field_name)
+            applied_threshold = applied_threshold_from_field_info(field_info)
+            adopted_threshold = adopted_comparator_threshold(field_info)
+        # A method-config ``threshold`` is a configured match threshold too.
+        # It ranks after ``x-aws-stickler-threshold`` (which Stickler applies
+        # instead of it) and before a NUMERIC_EXACT tolerance, which is not a
+        # match threshold: beside one, the method-config value is the one the
+        # field is scored against.
+        if explicit_threshold is not None:
+            configured_threshold = explicit_threshold
+        elif adopted_threshold is not None:
+            configured_threshold = adopted_threshold
+        else:
+            configured_threshold = tolerance
         field_configs[field_name] = {
             "threshold": configured_threshold,
             "applied_threshold": applied_threshold,

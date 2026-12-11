@@ -13,25 +13,64 @@ is overwritten with the new values. This lets feature stacks safely replay the C
 (e.g. during Update) and makes upgrading a feature to a newer version a simple
 overwrite.
 
+A `registerFeature` payload may carry `workflowServicePrincipals`, a map from IAM role
+ARN to the Workflow API service roles that role needs (docs/workflows-api.md, "Who the
+caller is"). It is validated in full, and any failure rejects the whole registration
+with a ValueError naming the reason; nothing is dropped silently:
+
+* each key is a plain IAM role ARN in this function's own account (no wildcard, no
+  assumed-role session ARN);
+* each value is a non-empty list of distinct service roles;
+* each role is an `AWS::IAM::Role` resource of the registering stack (`stackId`),
+  checked with `cloudformation:ListStackResources`, where a role's physical id is its
+  name. A role in a nested stack of the feature stack is not found;
+* the service roles requested are within the set the extension's catalog entry
+  declares (`workflowServiceRoles` in `catalog.json`, read as `listCatalogFeatures`
+  reads it). With that list the registration is stored `approved`; with no catalog
+  entry, or one without the list (an install from source), it is stored `pending`
+  until an Admin calls `approveFeatureServiceRoles` on the Workflow API.
+
+A re-registration whose map is the same as, or narrower than, the stored one keeps its
+status and approval; one that adds a principal or a role goes back to `pending` unless
+the catalog declares it. `unregisterFeature` deletes the row, and the registration with
+it; the Workflow API stops admitting the role within its 60-second cache bound.
+
 Environment:
     INSTALLED_FEATURES_TABLE   DynamoDB table name
+    CONFIGURATION_BUCKET       The stack's ConfigurationBucket (catalog.json lives here)
+    CATALOG_KEY                Key of the catalog manifest (default config_library/catalog.json)
     LOG_LEVEL                  Logging level (default INFO)
 """
 
+import json
 import logging
 import os
+import re
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
 
 _INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
+_CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
+_CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
 
 _dynamodb = boto3.resource("dynamodb")
+_s3 = boto3.client("s3")
+_cloudformation = boto3.client("cloudformation")
+
+# Mirrors SERVICE_ROLES in idp_common.workflows.api; this function ships without the
+# idp_common layer, so the four names and the role ARN shape are restated here.
+_SERVICE_ROLES = ("case-starter", "designer", "policy-librarian", "verdict-confirmer")
+_ROLE_ARN = re.compile(
+    r"^arn:(aws[a-z-]*):iam::(\d{12}):role/((?:[\w+=,.@-]+/)*)([\w+=,.@-]{1,64})$"
+)
+_APPROVED, _PENDING = "approved", "pending"
 
 # Required top-level fields on the `input` payload.
 _REQUIRED_FIELDS = (
@@ -87,9 +126,188 @@ def _validate_input(payload: Dict[str, Any]) -> None:
         raise ValueError(f"Invalid featureId {feature_id!r}: max length 63")
 
 
-def _register(payload: Dict[str, Any]) -> Dict[str, Any]:
+def _own_account(context: Any) -> str:
+    """This function's account, from the invocation's own ARN.
+
+    Read from the context rather than from STS GetCallerIdentity: it is on every
+    invocation, costs no network call, and names the account the function runs in,
+    which is the account whose Workflow API the registration is for.
+    """
+    arn = getattr(context, "invoked_function_arn", "") or ""
+    parts = arn.split(":")
+    if len(parts) < 5 or not re.fullmatch(r"\d{12}", parts[4]):
+        raise ValueError(
+            "registerFeature cannot determine its own account, so it cannot check "
+            "workflowServicePrincipals; the registration is rejected"
+        )
+    return parts[4]
+
+
+def _validate_principals(raw: Any, account: str) -> Dict[str, List[str]]:
+    """The map with each role list sorted, or a ValueError naming what is wrong."""
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(
+            "workflowServicePrincipals must be a non-empty map of role ARN to service roles"
+        )
+    out: Dict[str, List[str]] = {}
+    for arn, roles in raw.items():
+        match = _ROLE_ARN.match(arn) if isinstance(arn, str) else None
+        if not match:
+            raise ValueError(
+                f"workflowServicePrincipals key {arn!r} is not a plain IAM role ARN "
+                "(arn:<partition>:iam::<account>:role/<name>, no wildcard, not an "
+                "assumed-role session)"
+            )
+        if match.group(2) != account:
+            raise ValueError(
+                f"workflowServicePrincipals role {arn} is not in this account ({account})"
+            )
+        if (
+            not isinstance(roles, list)
+            or not roles
+            or not all(isinstance(r, str) for r in roles)
+            or len(set(roles)) != len(roles)
+            or not set(roles) <= set(_SERVICE_ROLES)
+        ):
+            raise ValueError(
+                f"workflowServicePrincipals[{arn}] must be a non-empty list of distinct "
+                f"service roles from {', '.join(_SERVICE_ROLES)}"
+            )
+        out[arn] = sorted(roles)
+    return out
+
+
+def _stack_role_names(stack_id: str) -> set:
+    """Physical ids (role names) of the AWS::IAM::Role resources of one stack."""
+    names = set()
+    kwargs: Dict[str, Any] = {"StackName": stack_id}
+    try:
+        while True:
+            page = _cloudformation.list_stack_resources(**kwargs)
+            for summary in page.get("StackResourceSummaries", []):
+                if summary.get("ResourceType") == "AWS::IAM::Role":
+                    names.add(summary.get("PhysicalResourceId", ""))
+            token = page.get("NextToken")
+            if not token:
+                return names
+            kwargs["NextToken"] = token
+    except (ClientError, BotoCoreError) as exc:
+        raise ValueError(
+            f"cannot list the resources of the registering stack {stack_id} to check "
+            f"workflowServicePrincipals ({type(exc).__name__}); the registration is "
+            "rejected"
+        ) from exc
+
+
+def _catalog_service_roles(feature_id: str) -> Optional[List[str]]:
+    """The `workflowServiceRoles` the feature's catalog entry declares, or None.
+
+    None means no catalog, no entry for the feature, or an entry without the list;
+    an unreadable catalog counts as none, which stores the registration pending
+    rather than approving anything.
+    """
+    if not _CONFIGURATION_BUCKET:
+        return None
+    try:
+        body = _s3.get_object(Bucket=_CONFIGURATION_BUCKET, Key=_CATALOG_KEY)["Body"]
+        catalog = json.loads(body.read().decode("utf-8"))
+    except (ClientError, BotoCoreError, ValueError) as exc:
+        logger.warning(
+            "Could not read the catalog to check %s's service roles (%s); its "
+            "registration is stored pending",
+            feature_id,
+            type(exc).__name__,
+        )
+        return None
+    features = catalog.get("features") if isinstance(catalog, dict) else None
+    for entry in features if isinstance(features, list) else []:
+        if isinstance(entry, dict) and entry.get("featureId") == feature_id:
+            roles = entry.get("workflowServiceRoles")
+            if isinstance(roles, list) and roles:
+                return [r for r in roles if isinstance(r, str)]
+            return None
+    return None
+
+
+def _within(new: Dict[str, List[str]], old: Any) -> bool:
+    """True when every principal and role of `new` is already in `old`."""
+    if not isinstance(old, dict):
+        return False
+    return all(set(roles) <= set(old.get(arn) or []) for arn, roles in new.items())
+
+
+def _service_role_fields(
+    payload: Dict[str, Any], context: Any, existing: Dict[str, Any], now: str
+) -> Dict[str, Any]:
+    """The registration attributes for the row, or {} when the payload carries none."""
+    raw = payload.get("workflowServicePrincipals")
+    if raw is None:
+        return {}
+    principals = _validate_principals(raw, _own_account(context))
+    stack_roles = _stack_role_names(payload["stackId"])
+    missing = sorted(
+        arn for arn in principals if _ROLE_ARN.match(arn).group(4) not in stack_roles
+    )
+    if missing:
+        raise ValueError(
+            "workflowServicePrincipals names roles that are not AWS::IAM::Role "
+            f"resources of the registering stack: {', '.join(missing)}"
+        )
+    requested = set().union(*principals.values())
+    declared = _catalog_service_roles(payload["featureId"])
+    fields: Dict[str, Any] = {"workflowServicePrincipals": principals}
+    previous = existing.get("workflowServicePrincipals")
+    keeps = _within(principals, previous) and existing.get("workflowServiceRolesStatus")
+    if declared is not None:
+        beyond = sorted(requested - set(declared))
+        if beyond:
+            raise ValueError(
+                "workflowServicePrincipals requests service roles the catalog entry "
+                f"for {payload['featureId']} does not declare: {', '.join(beyond)}"
+            )
+        if keeps == _APPROVED:
+            approval = {
+                "workflowServiceRolesApprovedBy": existing.get(
+                    "workflowServiceRolesApprovedBy"
+                ),
+                "workflowServiceRolesApprovedAt": existing.get(
+                    "workflowServiceRolesApprovedAt"
+                ),
+            }
+        else:
+            approval = {
+                "workflowServiceRolesApprovedBy": {
+                    "kind": "catalog",
+                    "id": payload["featureId"],
+                },
+                "workflowServiceRolesApprovedAt": now,
+            }
+        return {**fields, "workflowServiceRolesStatus": _APPROVED, **approval}
+    if keeps == _APPROVED:
+        return {
+            **fields,
+            "workflowServiceRolesStatus": _APPROVED,
+            "workflowServiceRolesApprovedBy": existing.get(
+                "workflowServiceRolesApprovedBy"
+            ),
+            "workflowServiceRolesApprovedAt": existing.get(
+                "workflowServiceRolesApprovedAt"
+            ),
+        }
+    return {**fields, "workflowServiceRolesStatus": _PENDING}
+
+
+def _register(payload: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
     _validate_input(payload)
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    table = _dynamodb.Table(_INSTALLED_FEATURES_TABLE)
+    existing = (
+        table.get_item(Key={"featureId": payload["featureId"]}).get("Item") or {}
+        if payload.get("workflowServicePrincipals") is not None
+        else {}
+    )
+    # Validated before anything is written: a rejected registration stores nothing.
+    service_role_fields = _service_role_fields(payload, context, existing, now)
 
     item: Dict[str, Any] = {
         "featureId": payload["featureId"],
@@ -127,7 +345,7 @@ def _register(payload: Dict[str, Any]) -> Dict[str, Any]:
         )
         item.pop("licenseMode")
 
-    table = _dynamodb.Table(_INSTALLED_FEATURES_TABLE)
+    item.update(service_role_fields)
     table.put_item(Item=item)
     logger.info(
         "Registered feature %s v%s (stack %s)",
@@ -152,6 +370,7 @@ def _register(payload: Dict[str, Any]) -> Dict[str, Any]:
         "iconUrl": item.get("iconUrl"),
         "installedAt": item["installedAt"],
         "installedBy": item.get("installedBy"),
+        "workflowServiceRolesStatus": item.get("workflowServiceRolesStatus"),
     }
 
 
@@ -178,7 +397,7 @@ def handler(event: Dict[str, Any], context: Any) -> Any:
     args = event.get("arguments", {}) or {}
 
     if field == "registerFeature":
-        return _register(args.get("input", {}) or {})
+        return _register(args.get("input", {}) or {}, context)
     if field == "unregisterFeature":
         return _unregister(args.get("featureId", ""))
 

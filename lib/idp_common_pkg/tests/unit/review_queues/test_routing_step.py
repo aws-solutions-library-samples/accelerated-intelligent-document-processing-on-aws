@@ -318,6 +318,61 @@ class TestTheBuiltInRulesHoldWhatReviewQueuesHeld:
         assert item.processing_mode == mode
         assert item_view(item).dump()["processingMode"] == mode
 
+    def test_a_document_a_workflow_read_names_its_case(self, store, s3):
+        """A workflow's run_profile step submits a document with the case's id, the
+        step's id and the case's identifiers as attributes, so its item gets the
+        case's title, which the API returns. Another document's item has none."""
+        from idp_common.review_queues.service import item_view
+
+        read = "workflows/c-0193a5b2c4d5e6f70819f8e7d6c/read/packet.pdf"
+        attributes = {
+            "case_id": "c-0193a5b2c4d5e6f70819f8e7d6c",
+            "step_id": "read",
+            "region": "west",
+            "order_number": "1042",
+        }
+        upload = "in/packet.pdf"
+        for key, more in ((read, attributes), (upload, {"order_number": "1042"})):
+            document = _document(
+                key, _section(key, s3, "1", alert=True), attributes=more
+            )
+            assert _decide(document, store, s3).decision == "hold"
+
+        title = "Order number 1042 · Region west"
+        assert store.get_item(read).case_title == title
+        assert item_view(store.get_item(read)).dump()["caseTitle"] == title
+        assert store.get_item(upload).case_title is None
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            # An ordinary upload carrying the attributes a workflow sets.
+            "in/packet.pdf",
+            # Under workflows/, but for another case or step than its attributes name.
+            "workflows/c-other/read/packet.pdf",
+            "workflows/c-0193a5b2c4d5e6f70819f8e7d6c/adjust/packet.pdf",
+            # Not the key the run_profile step writes.
+            "workflows/c-0193a5b2c4d5e6f70819f8e7d6c/read/sub/packet.pdf",
+            "x/workflows/c-0193a5b2c4d5e6f70819f8e7d6c/read/packet.pdf",
+        ],
+    )
+    def test_a_document_no_workflow_read_gets_no_case_title(self, store, s3, key):
+        """The case_id and step_id attributes alone make no case title: any upload
+        may carry them. Only a document a workflow's step submitted, under its
+        ``workflows/<caseId>/<stepId>/`` key, is titled with its case."""
+        attributes = {
+            "case_id": "c-0193a5b2c4d5e6f70819f8e7d6c",
+            "step_id": "read",
+            "order_number": "1042",
+        }
+        document = _document(
+            key, _section(key, s3, "1", alert=True), attributes=attributes
+        )
+
+        assert _decide(document, store, s3).decision == "hold"
+
+        assert store.get_item(key).case_title is None
+
     def test_a_held_document_records_its_sections_as_they_are_placed(self, store, s3):
         """Section id to a digest of its pages, excluded sections included: what
         a regrouped section is told apart against when the review is completed.

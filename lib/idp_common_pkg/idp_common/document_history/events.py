@@ -12,9 +12,11 @@ two sides equal in both directions.
 from types import MappingProxyType
 
 #: Events a review queue writes to its own history (``DOC#<key>`` / ``H#…``) and
-#: that are mirrored, as they are, into the document's history.
+#: that are mirrored, as they are, into the document's history. ``created`` is a
+#: case item's alone, and a case item's history has no document to mirror into.
 QUEUE_EVENTS = frozenset(
     {
+        "created",
         "claimed",
         "reclaimed_expired",
         "released",
@@ -43,7 +45,17 @@ QUEUE_EVENTS = frozenset(
 
 #: Events of the legacy (per-section) review, kept on the tracking row's
 #: ``HITLReviewHistory`` and recorded in the document's history too.
-LEGACY_EVENTS = frozenset({"skip_all", "section_reviewed", "superseded_by_reprocess"})
+#: ``review_history_elided`` is the marker that stands for entries removed from a
+#: review history too long for the row (``idp_common.stored_pages``); it is shown
+#: only when some of them had no history entry of their own.
+LEGACY_EVENTS = frozenset(
+    {
+        "skip_all",
+        "section_reviewed",
+        "superseded_by_reprocess",
+        "review_history_elided",
+    }
+)
 
 #: Events about the document itself: its uploads, runs and edits.
 DOCUMENT_EVENTS = frozenset(
@@ -78,6 +90,7 @@ RESULT_EVENTS = frozenset(
 #: The English label of each event, as the UI shows it.
 EVENT_LABELS = MappingProxyType(
     {
+        "created": "Created by a workflow",
         "claimed": "Claimed",
         "reclaimed_expired": "Claimed (previous claim expired)",
         "released": "Released",
@@ -104,6 +117,7 @@ EVENT_LABELS = MappingProxyType(
         "skip_all": "Review skipped (Skip All Reviews)",
         "section_reviewed": "Section review completed",
         "superseded_by_reprocess": "Finished review superseded by reprocessing",
+        "review_history_elided": "Older review records removed to fit the size limit",
         "uploaded": "Uploaded",
         "reuploaded": "Uploaded again",
         "run_finished": "Processing run finished",

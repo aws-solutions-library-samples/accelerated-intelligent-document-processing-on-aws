@@ -81,6 +81,7 @@ describe('the origin in the URL', () => {
     expect(withEditOrigin('/review-queues/test-sets/ts-1/items/a.pdf', 'inbox')).toBe(
       '/review-queues/test-sets/ts-1/items/a.pdf?from=inbox',
     );
+    expect(withEditOrigin('/review-queues/cases/CASE%23C-1%23s', 'inbox')).toBe('/review-queues/cases/CASE%23C-1%23s?from=inbox');
     expect(withEditOrigin('/documents/in%2Fa.pdf', 'inbox')).toBe('/documents/in%2Fa.pdf');
     expect(withEditOrigin('/test-studio?tab=sets', 'inbox')).toBe('/test-studio?tab=sets');
   });

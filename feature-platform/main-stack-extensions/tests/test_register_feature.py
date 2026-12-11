@@ -217,3 +217,306 @@ def test_absent_license_mode_persists_nothing(
         .get_item(Key={"featureId": "docs-by-status"})["Item"]
     )
     assert "licenseMode" not in row
+
+
+# ---------------------------------------------------------------------------
+# workflowServicePrincipals — an extension's Workflow API service-role registration
+# (docs/workflows-api.md, "Who the caller is"). Every failure rejects the whole
+# registration; nothing is dropped silently.
+# ---------------------------------------------------------------------------
+
+ACCOUNT = "111122223333"
+DESIGNER_ROLE = f"arn:aws:iam::{ACCOUNT}:role/feature/docs-designer"
+STARTER_ROLE = f"arn:aws:iam::{ACCOUNT}:role/docs-starter"
+
+
+class _Context:
+    invoked_function_arn = (
+        f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:host-RegisterFeatureFunction"
+    )
+
+
+class _FakeCloudFormation:
+    """ListStackResources over a fixed stack, two summaries per page."""
+
+    def __init__(self, resources, fail=False):
+        self.resources = resources
+        self.fail = fail
+        self.calls = []
+
+    def list_stack_resources(self, StackName, NextToken=None):  # noqa: N803
+        from botocore.exceptions import ClientError
+
+        self.calls.append((StackName, NextToken))
+        if self.fail:
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "no"}},
+                "ListStackResources",
+            )
+        start = int(NextToken or 0)
+        page = {"StackResourceSummaries": self.resources[start : start + 2]}
+        if start + 2 < len(self.resources):
+            page["NextToken"] = str(start + 2)
+        return page
+
+
+def _stack(*role_names, extra=()):
+    resources = [
+        {"ResourceType": "AWS::Lambda::Function", "PhysicalResourceId": "fn"},
+        *(
+            {"ResourceType": "AWS::IAM::Role", "PhysicalResourceId": name}
+            for name in role_names
+        ),
+        *extra,
+    ]
+    return _FakeCloudFormation(resources)
+
+
+def _load_with_catalog(monkeypatch, table, load_lambda, catalog_roles="absent"):
+    """Load the lambda with a ConfigurationBucket holding a catalog entry for the
+    feature: with `catalog_roles` as its workflowServiceRoles, without the list
+    ("no-list"), with no entry for the feature ("no-entry") or with no catalog."""
+    import json
+
+    bucket = "test-configuration-bucket"
+    if catalog_roles != "absent":
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket=bucket)
+        entry = {"featureId": "docs-by-status", "displayName": "Docs"}
+        if isinstance(catalog_roles, list):
+            entry["workflowServiceRoles"] = catalog_roles
+        features = [] if catalog_roles == "no-entry" else [entry]
+        s3.put_object(
+            Bucket=bucket,
+            Key="config_library/catalog.json",
+            Body=json.dumps({"schemaVersion": "1.1", "features": features}),
+        )
+    monkeypatch.setenv("CONFIGURATION_BUCKET", bucket)
+    return _preload(monkeypatch, table, load_lambda)
+
+
+def _register(mod, principals, context=_Context()):
+    payload = dict(VALID_INPUT, workflowServicePrincipals=principals)
+    return mod.handler(
+        make_appsync_event("registerFeature", {"input": payload}), context
+    )
+
+
+def _row(table):
+    return (
+        boto3.resource("dynamodb", region_name="us-east-1")
+        .Table(table)
+        .get_item(Key={"featureId": "docs-by-status"})
+        .get("Item")
+    )
+
+
+def test_a_catalog_declared_registration_is_stored_approved(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer", "case-starter"]
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer", "docs-starter"))
+    out = _register(mod, {DESIGNER_ROLE: ["designer"], STARTER_ROLE: ["case-starter"]})
+    assert out["workflowServiceRolesStatus"] == "approved"
+    row = _row(installed_features_table)
+    assert row["workflowServicePrincipals"] == {
+        DESIGNER_ROLE: ["designer"],
+        STARTER_ROLE: ["case-starter"],
+    }
+    assert row["workflowServiceRolesStatus"] == "approved"
+    assert row["workflowServiceRolesApprovedBy"] == {
+        "kind": "catalog",
+        "id": "docs-by-status",
+    }
+    assert row["workflowServiceRolesApprovedAt"]
+    # The stack checked was the registering one, read past its first page.
+    assert {name for name, _ in mod._cloudformation.calls} == {VALID_INPUT["stackId"]}
+    assert len(mod._cloudformation.calls) == 2
+
+
+@pytest.mark.parametrize("catalog", ["absent", "no-entry", "no-list"])
+def test_without_a_declared_list_the_registration_is_pending(
+    monkeypatch, installed_features_table, load_lambda, catalog
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, catalog
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer"))
+    _register(mod, {DESIGNER_ROLE: ["designer"]})
+    row = _row(installed_features_table)
+    assert row["workflowServiceRolesStatus"] == "pending"
+    assert "workflowServiceRolesApprovedBy" not in row
+
+
+def test_a_role_beyond_the_declared_set_rejects_the_registration(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer"))
+    with pytest.raises(ValueError, match="does not declare: case-starter"):
+        _register(mod, {DESIGNER_ROLE: ["designer", "case-starter"]})
+    assert _row(installed_features_table) is None
+
+
+@pytest.mark.parametrize(
+    ("principals", "reason"),
+    [
+        ({}, "non-empty map"),
+        ([DESIGNER_ROLE], "non-empty map"),
+        ({f"arn:aws:iam::{ACCOUNT}:role/*": ["designer"]}, "not a plain IAM role"),
+        ({f"arn:aws:iam::{ACCOUNT}:role/docs-*": ["designer"]}, "not a plain IAM role"),
+        (
+            {f"arn:aws:sts::{ACCOUNT}:assumed-role/docs-designer/s": ["designer"]},
+            "not a plain IAM role",
+        ),
+        ({f"arn:aws:iam::{ACCOUNT}:user/alice": ["designer"]}, "not a plain IAM role"),
+        (
+            {"arn:aws:iam::999999999999:role/docs-designer": ["designer"]},
+            "not in this account",
+        ),
+        ({DESIGNER_ROLE: []}, "non-empty list"),
+        ({DESIGNER_ROLE: ["designer", "designer"]}, "non-empty list"),
+        ({DESIGNER_ROLE: ["approver"]}, "non-empty list"),
+        ({DESIGNER_ROLE: "designer"}, "non-empty list"),
+    ],
+)
+def test_an_invalid_map_rejects_the_whole_registration(
+    monkeypatch, installed_features_table, load_lambda, principals, reason
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer"))
+    with pytest.raises(ValueError, match=reason):
+        _register(mod, principals)
+    assert _row(installed_features_table) is None
+
+
+def test_a_role_that_is_not_a_resource_of_the_stack_is_rejected(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    # A role of that NAME exists only as some other resource type.
+    monkeypatch.setattr(
+        mod,
+        "_cloudformation",
+        _stack(
+            "other-role",
+            extra=[
+                {
+                    "ResourceType": "AWS::IAM::InstanceProfile",
+                    "PhysicalResourceId": "docs-designer",
+                }
+            ],
+        ),
+    )
+    with pytest.raises(ValueError, match="not AWS::IAM::Role resources"):
+        _register(mod, {DESIGNER_ROLE: ["designer"]})
+    assert _row(installed_features_table) is None
+
+
+def test_an_unlistable_stack_rejects_the_registration(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _FakeCloudFormation([], fail=True))
+    with pytest.raises(ValueError, match="cannot list the resources"):
+        _register(mod, {DESIGNER_ROLE: ["designer"]})
+
+
+def test_an_unknown_own_account_rejects_the_registration(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer"))
+    with pytest.raises(ValueError, match="own account"):
+        _register(mod, {DESIGNER_ROLE: ["designer"]}, context=None)
+
+
+def _approve_row(table):
+    boto3.resource("dynamodb", region_name="us-east-1").Table(table).update_item(
+        Key={"featureId": "docs-by-status"},
+        UpdateExpression=(
+            "SET workflowServiceRolesStatus = :a, workflowServiceRolesApprovedBy = :b, "
+            "workflowServiceRolesApprovedAt = :t"
+        ),
+        ExpressionAttributeValues={
+            ":a": "approved",
+            ":b": {"kind": "user", "id": "sub-admin"},
+            ":t": "2026-12-05T00:00:00Z",
+        },
+    )
+
+
+def test_an_identical_or_narrower_re_registration_keeps_its_approval(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(monkeypatch, installed_features_table, load_lambda)
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer", "docs-starter"))
+    both = {DESIGNER_ROLE: ["designer", "policy-librarian"]}
+    _register(mod, both)
+    _approve_row(installed_features_table)
+    _register(mod, both)
+    row = _row(installed_features_table)
+    assert row["workflowServiceRolesStatus"] == "approved"
+    assert row["workflowServiceRolesApprovedBy"] == {"kind": "user", "id": "sub-admin"}
+    _register(mod, {DESIGNER_ROLE: ["designer"]})
+    assert _row(installed_features_table)["workflowServiceRolesStatus"] == "approved"
+
+
+@pytest.mark.parametrize(
+    "wider",
+    [
+        {DESIGNER_ROLE: ["designer", "case-starter"]},
+        {DESIGNER_ROLE: ["designer"], STARTER_ROLE: ["case-starter"]},
+    ],
+)
+def test_a_re_registration_that_adds_a_role_or_principal_goes_back_to_pending(
+    monkeypatch, installed_features_table, load_lambda, wider
+):
+    mod = _load_with_catalog(monkeypatch, installed_features_table, load_lambda)
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer", "docs-starter"))
+    _register(mod, {DESIGNER_ROLE: ["designer"]})
+    _approve_row(installed_features_table)
+    _register(mod, wider)
+    row = _row(installed_features_table)
+    assert row["workflowServiceRolesStatus"] == "pending"
+    assert "workflowServiceRolesApprovedBy" not in row
+
+
+def test_a_registration_without_principals_stores_none_and_calls_nothing(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(monkeypatch, installed_features_table, load_lambda)
+    fake = _stack()
+    monkeypatch.setattr(mod, "_cloudformation", fake)
+    mod.handler(make_appsync_event("registerFeature", {"input": VALID_INPUT}), None)
+    row = _row(installed_features_table)
+    assert "workflowServicePrincipals" not in row
+    assert "workflowServiceRolesStatus" not in row
+    assert fake.calls == []
+
+
+def test_unregister_removes_the_service_role_registration(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    monkeypatch.setattr(mod, "_cloudformation", _stack("docs-designer"))
+    _register(mod, {DESIGNER_ROLE: ["designer"]})
+    assert _row(installed_features_table)["workflowServiceRolesStatus"] == "approved"
+    mod.handler(
+        make_appsync_event("unregisterFeature", {"featureId": "docs-by-status"}), None
+    )
+    assert _row(installed_features_table) is None

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" name="m" namespace="urn:test:m">
+  <decision id="d" name="d"><variable id="d_v" name="d"/>
+    <literalExpression id="e"><text>"open string external {java: {}}</text></literalExpression>
+  </decision>
+</definitions>

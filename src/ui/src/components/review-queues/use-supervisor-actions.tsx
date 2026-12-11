@@ -14,7 +14,7 @@ import { QueueItemState } from '../common/review-status';
 import { describeApiError } from '../../hooks/utils/graphql-error';
 import AssignModal from './AssignModal';
 import { MoveItemModal, SkipReviewModal, UnassignModal } from './SupervisorModals';
-import { documentName, forceReleaseItem, moveItem, reassignItem, skipReviewItem } from './review-api';
+import { forceReleaseItem, isCaseItem, itemName, moveItem, reassignItem, skipReviewItem } from './review-api';
 import { eligibleAnnotators, listAnnotatorEmails } from './reviewer-assignment';
 
 export type SupervisorAction = 'assign' | 'unassign' | 'move' | 'remove';
@@ -28,8 +28,8 @@ export const isAssignable = (item: ReviewItem): boolean => item.state === QueueI
 /** Whether an item is assigned and can be taken back. */
 export const isUnassignable = (item: ReviewItem): boolean => item.state === QueueItemState.CLAIMED;
 
-/** Whether an item's review can be skipped (it is waiting, or assigned). */
-export const isRemovable = isAssignable;
+/** Whether an item's review can be skipped (it is waiting, or assigned). A case item's can't: it has no machine results. */
+export const isRemovable = (item: ReviewItem): boolean => isAssignable(item) && !isCaseItem(item);
 
 const ELIGIBLE: Record<SupervisorAction, (item: ReviewItem) => boolean> = {
   assign: isAssignable,
@@ -278,7 +278,8 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
               disabled: !removable,
               disabledReason: removable ? undefined : intl.formatMessage(messages.notWaiting),
             },
-          ],
+            // Skip review isn't offered for a case item, which has no machine results.
+          ].filter((entry) => entry.id !== 'remove' || !isCaseItem(item)),
         },
       ];
     },
@@ -296,7 +297,7 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
         await fn(item);
         ok += 1;
       } catch (err) {
-        failed.push(`${documentName(item.objectKey)} (${describeApiError(err, itemActionMessages[action], intl)})`);
+        failed.push(`${itemName(item)} (${describeApiError(err, itemActionMessages[action], intl)})`);
       }
     }
     setBusy(false);
@@ -316,7 +317,7 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
       <AssignModal
         visible={target?.action === 'assign'}
         count={items.length}
-        documentLabel={single ? documentName(single.objectKey) : undefined}
+        documentLabel={single ? itemName(single) : undefined}
         currentAssignee={single?.ownerEmail}
         candidates={eligibleAnnotators(annotators ?? [], firstQueue)}
         candidatesLoading={annotatorsLoading}

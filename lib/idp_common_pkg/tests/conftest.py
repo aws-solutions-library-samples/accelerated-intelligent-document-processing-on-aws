@@ -845,10 +845,43 @@ def pytest_make_collect_report(collector):
     return report
 
 
+# A ``patch()`` whose stub something put back after the patch exited (most often a
+# ``monkeypatch.setattr`` on the attribute the patch held) leaves that stub in
+# place for every later test in the worker. See tests/_stub_restore_guard.py.
+def _load_stub_restore_guard():
+    try:
+        from tests import _stub_restore_guard as guard
+    except ImportError:
+        # This file loaded by path from outside its own package (a probe does
+        # that), where ``tests`` names some other package.
+        import importlib.util as _util
+
+        spec = _util.spec_from_file_location(
+            "_idp_common_stub_restore_guard",
+            Path(__file__).with_name("_stub_restore_guard.py"),
+        )
+        assert spec and spec.loader
+        guard = _util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+    guard.install()
+    return guard
+
+
+_stub_restore_guard = _load_stub_restore_guard()
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item, nextitem):
     result = yield
+    # Both are read before either fails, so a leak is reported against this test
+    # rather than against the next one.
     problems = binding_problems()
+    leaks = _stub_restore_guard.take_leaks()
+    failures = []
     if problems:
-        pytest.fail(_binding_failure_text(item.nodeid, problems), pytrace=False)
+        failures.append(_binding_failure_text(item.nodeid, problems))
+    if leaks:
+        failures.append(_stub_restore_guard.failure_text(item.nodeid, leaks))
+    if failures:
+        pytest.fail("\n\n".join(failures), pytrace=False)
     return result

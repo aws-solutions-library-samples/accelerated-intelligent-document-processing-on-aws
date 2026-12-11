@@ -29,6 +29,8 @@ bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitat
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
 capacity planning,planification de la capacité,Noun phrase.
+case,dossier,"Noun; a workflow case, one business process a workflow runs, such as a claim or a loan application. Never cas."
+cases,dossiers,"Noun, plural."
 change history,historique des modifications,Noun phrase.
 chat history,historique de clavardage,Noun phrase.
 checklist,liste de vérification,"Noun; a review queue's list of yes/no items, replaced by its questionnaire."

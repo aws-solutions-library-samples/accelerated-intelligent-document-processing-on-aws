@@ -26,7 +26,7 @@ const messages = defineMessages<{ welcome: NoMessageValues; dismiss: NoMessageVa
 const dismissedInitialNotificationsStorageKey = 'dismissedInitialNotifications';
 
 /** The welcome banner's id, which also records its dismissal; its text is worded when returned. */
-const WELCOME_ID = 'welcome-1';
+export const WELCOME_NOTIFICATION_ID = 'welcome-1';
 
 // The state holds no UI text of its own: the welcome banner and every dismiss label are
 // worded where the hook returns them, in the UI's language.
@@ -35,7 +35,7 @@ const initialNotifications: Omit<Notification, 'onDismiss'>[] = [
     type: 'info',
     content: '',
     dismissible: true,
-    id: WELCOME_ID,
+    id: WELCOME_NOTIFICATION_ID,
   },
 ];
 
@@ -174,7 +174,7 @@ const useNotifications = (): Notification[] => {
     () =>
       notifications.map((n) => ({
         ...n,
-        content: n.id === WELCOME_ID ? intl.formatMessage(messages.welcome) : n.content,
+        content: n.id === WELCOME_NOTIFICATION_ID ? intl.formatMessage(messages.welcome) : n.content,
         dismissLabel: intl.formatMessage(messages.dismiss),
       })),
     [notifications, intl],

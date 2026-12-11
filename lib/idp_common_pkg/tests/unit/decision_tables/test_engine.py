@@ -233,8 +233,8 @@ class TestInputsUsedAndDeterminism:
 
 
 class TestEngineRegistry:
-    def test_builtin_is_the_default_and_the_only_engine(self):
-        assert set(ENGINES) == {"builtin"}
+    def test_builtin_is_the_default_and_kie_the_only_other_engine(self):
+        assert set(ENGINES) == {"builtin", "kie"}
         assert isinstance(ENGINES["builtin"], BuiltinEngine)
         assert evaluate(_table(_RULES), {"amount": 5000}) == evaluate(
             _table(_RULES), {"amount": 5000}, engine="builtin"

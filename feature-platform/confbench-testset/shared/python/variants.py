@@ -34,6 +34,63 @@ HF_PARQUET_PATH = "data/test-00000-of-00001.parquet"
 # PDFs live at pdfs/{id} where id is "{doc_hash}__{noise_variant}.pdf".
 HF_PDF_DIR = "pdfs"
 
+#: The ``source`` the ingest stamps on its host test-set record. A record with any
+#: other source is a set somebody else created under the same id.
+DATASET_SOURCE = f"huggingface:{HF_REPO_ID}"
+
+#: The host's own in-progress test-set status, written for the whole of an ingest.
+#: The host's delete guard refuses a set in it, and its reaper fails one whose
+#: ``statusUpdatedAt`` has not moved for two hours, so every worker pass refreshes
+#: that stamp (``ingest/index.py``).
+TEST_SET_STATUS_UPDATING = "UPDATING"
+
+#: The statuses the host treats as a job still writing a set's contents (its
+#: ``IN_FLUX_TEST_SET_STATUSES``; ``tests/test_host_record_ownership.py`` pins the
+#: two equal). A ConfBench claim refuses a set in one of these unless the job
+#: holding it is this ingest: Test Studio's add-documents copier moves a
+#: ConfBench set to UPDATING without changing its ``source``.
+HOST_IN_FLUX_STATUSES = frozenset({"UPDATING", "COPYING", "GENERATING", "QUEUED"})
+
+#: The host's status for a set whose files a Test Studio delete is removing
+#: (``DELETING_TEST_SET_STATUS``). Not one of its in-flux statuses, because a
+#: delete that stopped partway must be retryable, but a claim must not take it:
+#: the ingest would write files into a folder the delete is emptying.
+HOST_DELETING_STATUS = "DELETING"
+
+#: Statuses a ConfBench claim refuses unless this job is the one holding the set.
+CLAIM_REFUSED_STATUSES = HOST_IN_FLUX_STATUSES | {HOST_DELETING_STATUS}
+
+
+def busy_test_set_message(test_set_id: str, status: str) -> str:
+    """Why an ingest cannot start on a set in ``status``, and what to do about it.
+
+    DELETING gets its own remedy: a Test Studio delete that stopped partway
+    leaves the set there, nothing ages it out, and no job is left to finish.
+    """
+    if status == HOST_DELETING_STATUS:
+        return (
+            f"Test set '{test_set_id}' is DELETING in Test Studio: a delete of it "
+            "has not finished. Delete the set again, then start the ingest."
+        )
+    return (
+        f"Test set '{test_set_id}' is {status} in Test Studio: another job, such "
+        "as adding documents to it, still holds it. Start the ingest again once "
+        "that job finishes."
+    )
+
+
+#: Attribute naming the ingest job that holds the host record. The claim writes
+#: it, and every later write (worker refresh, Finalize, the failure handler)
+#: requires it to be the writer's own job id, which is what tells this ingest's
+#: UPDATING apart from the host copier's on a record whose ``source`` is the same.
+#: Finalize and the failure handler remove it when they close the set, so it
+#: never outlives the job's hold: the host's copier does not touch it.
+INGEST_JOB_ATTRIBUTE = "confbenchJobId"
+
+#: Attribute naming the job that last closed the set (COMPLETED or FAILED). Lets
+#: a retried Finalize recognise a close its own earlier attempt already wrote.
+INGEST_CLOSED_ATTRIBUTE = "confbenchClosedJobId"
+
 # Total across all variants — asserted against the sum of VARIANTS below.
 TOTAL_FILES = 1346
 TOTAL_BYTES = 32713674359

@@ -230,6 +230,16 @@
         }
       },
       "description": "Optional vertical-product pack config. When present, `idp-feature-cli publish-pack` produces a single-template deployment wrapper with all artifact URLs baked in as defaults, and `idp-feature-cli deploy-pack` deploys it with minimal arguments."
+    },
+    "workflowServiceRoles": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": ["designer", "case-starter", "verdict-confirmer", "policy-librarian"]
+      },
+      "description": "Workflow API service roles this extension's IAM roles may be registered with (docs/workflows-api.md, 'Who the caller is'). Published into the extension's catalog entry. At install, the extension's registerFeature call passes workflowServicePrincipals (role ARN to service roles); the host accepts only IAM roles that are resources of the registering stack. When the host's catalog entry for the extension carries this list, a request beyond it is refused and the registration takes effect at once; when it carries none (an install from source), the registration waits for an Admin's approveFeatureServiceRoles."
     }
   },
   "$defs": {

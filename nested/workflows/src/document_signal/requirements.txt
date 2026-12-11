@@ -1,0 +1,2 @@
+# Everything this function imports (idp_common, boto3, pydantic, jsonschema) comes
+# from the IDP common base layer.

@@ -29,7 +29,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | Module | What it owns |
 |---|---|
 | `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`, `not_reviewed`), `ReviewResult` (how a review ended), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`skipped`, and `removed`, what Remove from queue stored before Skip review replaced it). Standard library only, so the layer-free list resolvers, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
-| `models.py` | Pydantic records for the table (`ReviewItemRecord`, `ReviewResultEntry`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject` with `StatusReviewResult`, `ReviewDecision`, `CallerContext` |
+| `models.py` | Pydantic records for the table (`ReviewItemRecord`, its `CaseSubject` for a [case item](#case-items), `ReviewResultEntry`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject` with `StatusReviewResult`, `ReviewDecision`, `CallerContext` |
 | `review_results.py` | Review results, pure functions: `record_result` (appends one `ReviewResultEntry` to an item's `recorded_results`, capped at `MAX_REVIEW_RESULTS`), `results_of` and `latest_and_earlier`, `legacy_result` (an item finished before review results existed), `resolve_reason` (checks a reason against a queue's list for the result) and the carry rules `carried_results` and `carried_for_manual_send`. See [Review results](#review-results) |
 | `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
@@ -57,6 +57,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `api_models.py` | The camelCase API views and argument models |
 | `questionnaire.py` | Queue questionnaires: `Question`, `Questionnaire` (one saved version), the definition rules (`spec_from_input`, which also generates missing keys from labels), the checklist migration (`with_checklist`) and the answer checks (`check_answers`, `ANSWERS_INVALID`). See [Questionnaires](#questionnaires) |
 | `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
+| `parts.py` | The content parts a case item shows (CR-3): their types and the other names accepted for three of them, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
 | `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
 | `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
@@ -69,9 +70,9 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 
 ## Queue item lifecycle
 
-One item per document (`DOC#<docKey>` / `ITEM`), carrying the current review
-**cycle**. A reprocess or a fresh run that needs review starts a new cycle and
-supersedes the old one.
+One item per document (`DOC#<docKey>` / `ITEM`), or per step of a workflow case
+([case items](#case-items)), carrying the current review **cycle**. A reprocess or a
+fresh run that needs review starts a new cycle and supersedes the old one.
 
 ```text
 HOLDING ──phase 1 succeeds──▶ OPEN ──assign──▶ CLAIMED ──complete / reject──▶ FINALIZING ──finalize run──▶ COMPLETE / REJECTED
@@ -91,6 +92,138 @@ FINALIZING (complete) ──a routing rule places the reviewed document again─
 | `FINALIZE_FAILED` | The finalize run failed 3 times; an Admin must reprocess | `HITL_IN_PROGRESS` |
 | `WITHDRAWN` | The review no longer applies; the status object is deleted | whatever the new run sets |
 
+### Case items
+
+An item's subject is a document, or a step of a workflow case. A case item's key,
+`CASE#<caseId>#<stepId>` (`keys.case_item_key`), is its partition and its
+`objectKey`, so the operations that take an item's key address it, and its answers,
+result and history items sit in its partition. `ReviewItemRecord.subject` is read
+from the key. A case item carries `case` (`CaseSubject`): the case, the workflow and
+its revision, the step and the seq of its `task_created` event, a correlation id, a
+title, a reason, due and timeout times, the documents it names, which may be none
+or several, and `test`, set when a test case created it. The API returns them as
+`ReviewItem.subject` and `ReviewItem.case`.
+A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
+see one.
+
+The title is the case's: a workflow's step makes it from the case's identifiers
+(`workflows.cases.case_title`, "Order number 1042 · Region west"), and the listings,
+the item's page and its notices name the item by it. `workflow_name` and `step_title`
+are the workflow's name and the step's title, which the item's page shows. Both are
+optional: an item created without them shows the workflow's and the step's ids on its
+page instead.
+
+A document a workflow's `run_profile` step submits carries the case's id, the step's
+id and the case's identifiers as attributes. When routing or Send to review places
+it, its item keeps the case's title made from them (`case_title`,
+`routing.case_title_of`), which the API returns as `ReviewItem.caseTitle` and the
+listings show under the document's name.
+
+`ReviewQueueService.create_case_item(case, queue=, questionnaire_version=None,
+content=())` creates one, for the workflows stack, from
+`create_case_item_service()`, which wires no document dependency. That stack's
+step function may write only `CASE#*` partitions and read `QDEF` and `QNR#*`
+(`nested/workflows/template.yaml`, `WorkflowStepsReviewItemsPolicy`). The queue
+must exist, be on and ask questions; the item answers the version given, which must
+exist, or the queue's current one. It is written OPEN, kept for the stack's data
+retention, with its content parts (`CONTENT#<cycleId>`) and a `created` history
+entry in the same transaction. While the step's item is live, a create is refused
+(`LIVE_ITEM`), and `live_case_item(case_id, step_id)` finds that item for a
+retried call; once it has ended, a create starts a new cycle.
+
+A case item has no document, tracking row, status object or finalize run:
+
+- Opening it reads no document, so a missing one never withdraws it, and it shows
+  no sections or earlier results. Its detail returns its content parts
+  (`content`) and the drafts saved with its answers (`drafts`).
+- Submit and Reject save its result (`RESULT#<cycleId>`, with its content parts and
+  `drafts`) in the write that makes it FINALIZING, then publish the result for its workflow
+  (`finish_case_item`; the object is shown below) and end it COMPLETE or
+  REJECTED; no document is processed. A put that fails leaves it FINALIZING, and the sweeper publishes it
+  again. Neither is taken once the step's `timeout_at` has passed
+  (`CASE_TIMED_OUT`).
+- Move, a reroute (Submit with a reroute reason, which moves it to the reason's
+  target queue) and deleting its queue put it OPEN in another queue with the
+  questions it was asked (`questionnaire_queue`) and its saved answers.
+- `expire_case_item(key, cycle_id)`, for the workflows stack, withdraws an open or
+  claimed item as `expired` when its step times out, freeing its holder's claim.
+  The workflow is the one told, so nothing is published; an item being finished is
+  left to finish.
+- Skip review, Skip All Reviews, Send back, the completion plan, section drafts
+  and `listDocumentReviewResults` refuse it (`DOCUMENT_ONLY`).
+- Claim, Claim next, Release, assignment, take over, saved answers and
+  `getReviewResult` work as for a document's item, and write no status object or
+  tracking row. The listings, counts and overview show it beside documents.
+- The sweeper sends its reminders, publishes a finalizing one's result again,
+  and skips the tracking-row and phase-1 checks. Its history has no document
+  history twin, and its notices are titled with the case's title.
+- A key is a case item's only when it has the whole shape, `CASE#` + a case id
+  (`c-` and 32 hex digits, `workflows.ids.CASE_ID_PATTERN`) + `#` + a step id
+  (`keys.is_case_key`). A document whose key merely starts with `CASE#`, such as
+  `CASE#1234.pdf`, is reviewed like any other, under `DOC#CASE#1234.pdf`. Neither
+  document writer writes a key of the whole shape (`CASE_KEY`), and `withdraw`
+  and `purge_document` change nothing for one.
+
+A case item's result is published to the Output bucket as
+`cases/<caseId>/<stepId>/review/result-<cycleId>.json`
+(`results.publish_case_result`). The bucket sends its S3 events to EventBridge,
+where the workflows stack resumes the step. The object is the saved result with
+the case and the item, and the reason the reviewer chose, never the review note
+or the content, which the workflow gave the item:
+
+```json
+{
+  "correlation_id": "tk-...",
+  "case": {"case_id": "c-...", "workflow_id": "claim-review",
+           "workflow_revision": 3, "step_id": "adjust", "seq": 7},
+  "item": {"key": "CASE#c-...#adjust", "cycle_id": "..."},
+  "outcome": "complete",
+  "reason": null,
+  "queue": "adjusters",
+  "questionnaire": {"id": "adjusters", "version": 1},
+  "submitted_by": {"user": "...", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-12-08T10:42:08.000Z",
+  "answers": {"covered": true},
+  "labels": {},
+  "drafts": {"letter": "Dear clinic, …"}
+}
+```
+
+`outcome` is `complete` or `rejected`, and `reason` is the chosen reason's `key`
+and `label`, or `null`. A put retried after a failure writes the object again.
+
+#### Content parts
+
+A case item shows content parts beside its questionnaire, in their order (CR-3,
+`parts.py`): what its workflow knew when it created the item, kept with the cycle
+as `CONTENT#<cycleId>`, at most 200 KB as compact UTF-8 JSON (`CONTENT_TOO_LARGE`).
+A part is `{"type", "data"}`, and an item with a type outside this list is refused
+(`BAD_ARGUMENT`). Review Studio shows these fields of `data`, and nothing for a part
+without them:
+
+| Type | `data` | Shown as |
+|---|---|---|
+| `reason` | `{text}`, or the text | Why the item is in review, as a notice |
+| `facts` | `{title?, items: [{label, value}]}` | A table of labelled values |
+| `line_items` | `{title?, items: [{description, amount?, status?, note?, highlight?}]}` | A table of rows; a `highlight` row is bold |
+| `citation` | `{title?, text, source?, section?, page?}` | A quote, with where it is from |
+| `checks` | `{title?, items: [{label, passed, reason?}]}` | A table of checks, passed or not |
+| `prior_results` | `{title?, items: [{title, outcome?, note?}]}` | A table of earlier results |
+| `totals` | `{title?, items: [{label, used, limit}]}` | A table of amounts used and their limits |
+| `draft` | `{name, label, text, editable?}` | The text; the holder may edit it when `editable` is true |
+| `document` | `{key, label?}` | The document's pages, by its key in the Input bucket, read as the person may read that document |
+
+`policy_clause`, `prior_cases` and `accumulators` are accepted for `citation`,
+`prior_results` and `totals`, and `content_parts` turns them into those names.
+
+The holder's edits of the `draft` parts whose `editable` is true are the item's
+`drafts`, the text by the part's `name`, at most 64 KB together
+(`DRAFTS_TOO_LARGE`); a draft naming any other part is refused (`BAD_ARGUMENT`).
+`saveReviewAnswers` saves them with the answers, on the `ANSWERS#<cycleId>` item
+(left out, the saved ones are kept), and `completeReviewItem` and
+`rejectReviewItem` take them, or the saved ones when they are left out, and record
+them in the result and the published object.
+
 ### History items and the document's history
 
 Each event of a cycle is a history item, `DOC#<docKey>` / `H#<cycle>#<ms>#<hex4>`,
@@ -106,8 +239,8 @@ written by `ReviewStore.history_txn_item(s)` inside the action's transaction (or
   using it would expire the cycle's history with the holding item. Activation fills
   `HistoryExpiresAfter` when it is missing.
 - **The twin.** With `DOCUMENT_HISTORY_TABLE` set (`create_review_store` reads it;
-  opt-in, so a function without it writes the queue history only), every history
-  item gets its document history twin (`document_history.keys.queue_twin_put`) in
+  opt-in, so a function without it writes the queue history only), a document's
+  history item gets its twin (`document_history.keys.queue_twin_put`) in
   the same `TransactWriteItems`, appended after the items whose indices the action
   reads, and the queue item is marked `Mirrored` so the history read does not list it
   twice. The twin names its own table, which `transact_write_items` keeps (see the
@@ -1153,8 +1286,8 @@ send reason is shown to reviewers as the item's `sentToReview`.
 `SweepIndex` shards and, per due item: sends an assignment's time-limit reminder
 (`review.task_reminder`); replays a lost
 tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
-phase 1 failed; resends, retries or fails a stuck finalize; withdraws an item whose
-tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
+phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
+item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
 refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
 metrics. Every write is conditional on the item `Version`, so a concurrent writer
 always wins.
@@ -1175,7 +1308,8 @@ Review Management, whose counts (pending, assigned, in progress, annotators) com
 (`store_assigned_count`) for Test Studio queues. Links point at the document's edit
 page, `/documents/<encoded key>/edit` (`idp_common.notifications.links.document_edit_link`),
 which opens the item while the document is in review. The UI redirects an older
-`/review-queues/items/<encoded key>` link there, keeping its query.
+`/review-queues/items/<encoded key>` link there, keeping its query. A case item's
+links point at `/review-queues/cases/<encoded key>` (`case_item_link`).
 
 ## Review status contract
 

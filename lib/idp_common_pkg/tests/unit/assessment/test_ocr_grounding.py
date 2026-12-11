@@ -2988,3 +2988,1122 @@ class TestAValueGluedToANumberRanksBelowAWholeWord:
         geom, source, _ = g.match_value_to_geometry("M", pd)
         assert geom["boundingBox"]["top"] == pytest.approx(0.5)
         assert source == "ocr"
+
+
+class TestAWholeNumberNarrowsToItsWord:
+    """A number matched as a whole token is boxed to that token, by the digit-run
+    rule that ranked the line (#1565), as a whole word is for any other value. A
+    plain substring count saw ``"75"`` twice on ``"Total 75 and 750"`` and kept
+    the whole line's box."""
+
+    def _row(self, *words):
+        left = 0.10
+        placed = []
+        for w in words:
+            placed.append((w, left, 0.06))
+            left += 0.10
+        return {1: _textract_page([(0.30, placed)])}
+
+    @pytest.mark.parametrize(
+        "words, value, left",
+        [
+            (("Total", "75", "and", "750"), 75, 0.20),
+            (("Total", "750", "and", "75"), 75, 0.40),
+            (("Total", "1,275", "and", "75"), 75, 0.40),
+            (("Paid", "17", "on", "12/17/2024"), 17, 0.20),
+            (("Item", "0075", "of", "750"), 75, 0.20),  # the value with more zeros
+            (("Rate", "6.0", "x", "126.00"), 6.0, 0.20),
+        ],
+    )
+    def test_the_box_is_the_whole_number(self, words, value, left):
+        geom, source, _ = g.match_value_to_geometry(
+            value, self._row(*words), schema_hint={"type": "number"}
+        )
+        assert geom["boundingBox"]["left"] == pytest.approx(left)
+        assert geom["boundingBox"]["width"] == pytest.approx(0.06)
+        assert source == "ocr"
+
+    def test_a_number_only_inside_longer_numbers_still_narrows_to_that_word(self):
+        # Embedded tier: one plain occurrence, so the box is that word, as before.
+        geom, _, _ = g.match_value_to_geometry(
+            75, self._row("Invoice", "08337510"), schema_hint={"type": "number"}
+        )
+        assert geom["boundingBox"]["left"] == pytest.approx(0.20)
+
+    @pytest.mark.parametrize(
+        "variant, text, value, expected",
+        [
+            ("75", "total 75 and 750", None, [6]),
+            ("75", "750 75 1,275 75.5 175", None, [4]),
+            ("75", "0075 and 75", 75.0, [2, 9]),
+            ("0", "0.000", 0.0, [0]),  # one start for the longer number
+            ("17", "12/17/2024 17", None, [11]),
+            ("75", "7575", None, []),
+        ],
+    )
+    def test_whole_number_starts(self, variant, text, value, expected):
+        assert list(g._whole_number_starts(variant, text, value)) == expected
+
+
+class TestAValueSpelledWithPunctuationIsOneToken:
+    """A value printed with internal punctuation (``"P.A."``, ``"A-1"``) is a
+    token whose parts that mark joins, so the same mark followed by a letter or
+    digit continues it: ``"P.A."`` is a prefix of ``"P.A.C.E."``, not a word in
+    it. A mark the value does not contain is still a boundary."""
+
+    @pytest.mark.parametrize(
+        "value, inside, whole",
+        [
+            ("P.A.", "P.A.C.E. program", "Smith P.A."),
+            ("U.S.", "18 U.S.C. 1544", "U.S. law"),
+            ("S.A.", "Made in U.S.A.", "Acme S.A."),  # the left edge
+            ("A-1", "Form A-1-B", "Grade A-1"),
+            ("A-1", "Form B-A-1", "Grade A-1"),
+            ("a.b.c", "a.b.c.d schema", "use a.b.c here"),  # longer than short
+        ],
+    )
+    def test_the_whole_token_wins_although_it_comes_second(self, value, inside, whole):
+        pd = {1: _page([_line(inside, 0.1, 0.1), _line(whole, 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert source == "ocr"
+
+    @pytest.mark.parametrize(
+        "value, inside", [("P.A.", "P.A.C.E. program"), ("U.S.", "U.S.C. 1621")]
+    )
+    def test_a_short_value_only_inside_a_longer_token_gets_no_box(self, value, inside):
+        pd = {1: _page([_line(inside, 0.1, 0.1)])}
+        assert g.match_value_to_geometry(value, pd) is None
+
+    @pytest.mark.parametrize(
+        "printed", ["Smith, P.A., Esq.", "(P.A.)", "P.A.", "P.A. 2024"]
+    )
+    def test_the_mark_before_a_space_or_the_end_is_a_boundary(self, printed):
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line(printed, 0.1, 0.5)])}
+        geom, _, _ = g.match_value_to_geometry("P.A.", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+
+    def test_a_mark_then_a_character_of_the_other_class_is_glued(self):
+        # "A-1" then "-B": the mark continues the token, and the letter after it
+        # meets the value's digit, so the occurrence is glued, not cut, and a
+        # short value keeps its box.
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line("Form A-1-B", 0.1, 0.5)])}
+        geom, _, _ = g.match_value_to_geometry("A-1", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+        assert g._word_starts("a-1", "a-1-b", allow_glued=True) == [0]
+
+    @pytest.mark.parametrize(
+        "needle, hay, expected",
+        [
+            ("p.a", "p.a.c.e", []),
+            ("p.a", "smith p.a.", [6]),
+            ("s.a", "u.s.a", []),
+            ("a-1", "a-1-b", []),
+            ("a-1", "a-1.b", [0]),  # "." is not a mark of "a-1"
+            ("co", "co-op", [0]),  # no mark inside "co": "-" stays a boundary
+            ("neil", "o'neil", [2]),
+            ("st. louis", "st. louis.mo", []),
+            ("o'neil", "o'neil's", [0]),  # a possessive ends the name
+            ("d'or", "d'or’s", [0]),
+            ("o'neil", "o'neill", []),
+            ("o'neil", "o'neil'd", []),  # only "'s" is a possessive
+            ("o’neil", "o’neil’s", [0]),  # the curly apostrophe too
+            ("s'a", "x's'a", []),  # the left edge is not a possessive
+        ],
+    )
+    def test_word_starts(self, needle, hay, expected):
+        assert g._word_starts(needle, hay) == expected
+
+
+class TestALongValueAgainstANumberRanksAboveOneInsideAWord:
+    """For a value longer than ``_SHORT_VALUE_MAX_LEN``, a line holding it written
+    against a number ranks above one holding it inside a longer word, the order
+    the short-value rule gives the same two shapes (which rejects the second)."""
+
+    @pytest.mark.parametrize(
+        "value, inside, glued",
+        [
+            ("Smith", "Dr. Smithson", "Ref 2Smith"),
+            ("Smith", "Blacksmith shop", "Smith2 Ltd"),
+            ("Suite 75", "Suite 750", "Suite 75B"),
+        ],
+    )
+    @pytest.mark.parametrize("glued_first", [False, True])
+    def test_the_glued_line_wins_in_either_order(
+        self, value, inside, glued, glued_first
+    ):
+        lines = [(inside, 0.1), (glued, 0.5)]
+        if glued_first:
+            lines = [(glued, 0.1), (inside, 0.5)]
+        pd = {1: _page([_line(t, 0.1, top) for t, top in lines])}
+        geom, source, _ = g.match_value_to_geometry(value, pd)
+        want = 0.1 if glued_first else 0.5
+        assert geom["boundingBox"]["top"] == pytest.approx(want)
+        assert source == "ocr"
+
+    def test_with_nothing_better_the_inside_word_line_keeps_its_box(self):
+        pd = {1: _page([_line("Header", 0.1, 0.1), _line("Dr. Smithson", 0.1, 0.5)])}
+        geom, _, _ = g.match_value_to_geometry("Smith", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.5)
+
+    def test_the_tier_sits_between_the_embedded_tier_and_span(self):
+        assert (
+            g._TIER_SUBSTRING
+            < g._TIER_SUBSTRING_EMBEDDED
+            < g._TIER_SUBSTRING_INSIDE_WORD
+            < g._TIER_SPAN
+        )
+
+    def test_an_inside_word_line_still_outranks_a_span(self):
+        # As before the split: a single line holding the value inside a longer
+        # word beats the value reconstructed across two lines.
+        pd = {
+            1: _page(
+                [
+                    _line("Main", 0.1, 0.10),
+                    _line("Street", 0.1, 0.13),
+                    _line("Old Main Streetcar", 0.1, 0.6),
+                ]
+            )
+        }
+        geom, _, _ = g.match_value_to_geometry("Main Street", pd)
+        assert geom["boundingBox"]["top"] == pytest.approx(0.6)
+
+    def test_an_inside_word_match_narrows_to_its_word(self):
+        pd = {1: _textract_page([(0.3, [("Dr.", 0.1, 0.04), ("Smithson", 0.2, 0.1)])])}
+        geom, _, _ = g.match_value_to_geometry("Smith", pd)
+        assert geom["boundingBox"]["left"] == pytest.approx(0.2)
+        assert geom["boundingBox"]["width"] == pytest.approx(0.1)
+
+
+class TestADecomposedStringSubKeyIsAPieceOnWordBoundaries:
+    """A sub-key of a decomposed string is grounded as a fragment of it only when
+    it is a piece of that string on the matcher's own boundaries. A plain
+    substring test took ``"PA"`` as a piece of ``"Patient Services Inc"`` and
+    grounded it to an unrelated ``"PA"`` elsewhere on the page."""
+
+    def _ground(self, parent, key, mode="ocr_only"):
+        assessment = {"Provider": {key: {"confidence": 0.9}}}
+        extraction = {"Provider": parent}
+        pd = {
+            1: _page(
+                [
+                    _line("Patient Services Inc", 0.1, 0.10),
+                    _line("State: PA", 0.1, 0.40),
+                    _line("Flour 10kg", 0.1, 0.60),
+                ]
+            )
+        }
+        return g.ground_assessment_geometry(
+            assessment, extraction, pd, geometry_mode=mode
+        )["Provider"][key]
+
+    def test_a_key_inside_a_word_of_the_string_is_not_grounded(self):
+        leaf = self._ground("Patient Services Inc", "PA")
+        assert "geometry" not in leaf
+        assert "geometry_source" not in leaf
+
+    def test_a_key_that_is_a_word_of_the_string_is_grounded(self):
+        leaf = self._ground("Patient Services Inc, PA", "PA")
+        assert leaf["geometry_source"] == "ocr"
+        assert leaf["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.40)
+
+    def test_a_key_written_against_a_number_in_the_string_is_grounded(self):
+        leaf = self._ground("Flour 10kg", "kg")
+        assert leaf["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.60)
+
+    @pytest.mark.parametrize(
+        "fragment, parent, expected",
+        [
+            ("PA", "patient services inc", False),
+            ("PA", "philadelphia pa 19104", True),
+            ("kg", "flour 10kg", True),
+            ("Main", "maintenance dept", False),
+            ("Smith", "smithson & co", True),  # long: the matcher keeps it, demoted
+            ("P.A.", "p.a.c.e. program", False),
+            ("75", "suite 750", True),  # a number: the matcher keeps it, demoted
+            ("Davis Street", "650 davis street", True),
+            ("650 Davis Street", "650 davis street", True),
+            ("Elm", "650 davis street", False),
+        ],
+    )
+    def test_is_piece_of(self, fragment, parent, expected):
+        assert g._is_piece_of(fragment, parent) is expected
+
+
+class TestAUnitHeaderDoesNotCaptureTheUnitColumn:
+    """A column header that prints the unit on its own (``"Weight (kg)"``) is the
+    only line holding ``"kg"`` as a whole word, so it outranked every row and row
+    order handed its box to every row. A row's line also carries the row's other
+    values and the header carries none of them; the matcher is given those values
+    and prefers a line that carries them when its pick carries none."""
+
+    ROWS = [("Flour", "10", 0.2), ("Sugar", "5", 0.3), ("Salt", "1", 0.4)]
+
+    def _tops(self, lines, mode="ocr_only", item=lambda n, q: n):
+        assessment = {
+            "Lines": [
+                {
+                    "Item": {"confidence": 0.9},
+                    "Qty": {"confidence": 0.9},
+                    "Unit": {
+                        "confidence": 0.9,
+                        "geometry": [
+                            {
+                                "page": 1,
+                                "boundingBox": {
+                                    "left": 0.3,
+                                    "top": t,
+                                    "width": 0.05,
+                                    "height": 0.02,
+                                },
+                            }
+                        ],
+                    },
+                }
+                for _, _, t in self.ROWS
+            ]
+        }
+        extraction = {
+            "Lines": [
+                {"Item": item(n, q), "Qty": q, "Unit": "kg"} for n, q, _ in self.ROWS
+            ]
+        }
+        out = g.ground_assessment_geometry(
+            assessment, extraction, {1: _page(lines)}, geometry_mode=mode
+        )
+        return [
+            r["Unit"]["geometry"][0]["boundingBox"]["top"]
+            if "geometry" in r["Unit"]
+            # A missing box reads as None rather than failing the comprehension.
+            else None
+            for r in out["Lines"]
+        ]
+
+    def _want(self):
+        return [pytest.approx(t) for _, _, t in self.ROWS]
+
+    @pytest.mark.parametrize("mode", ["ocr_only", "llm_grounded"])
+    @pytest.mark.parametrize("header", ["Item Weight (kg) Price", "(kg)", "Unit: kg"])
+    def test_each_row_gets_its_own_line(self, header, mode):
+        lines = [_line(header, 0.1, 0.1)] + [
+            _line(f"{n} {q}kg 4.00", 0.1, t) for n, q, t in self.ROWS
+        ]
+        assert self._tops(lines, mode) == self._want()
+
+    def test_the_page_need_not_list_its_lines_top_to_bottom(self):
+        # pageData lists lines in the engine's order, which is not always top to
+        # bottom; the visual row is found by position, not by list order.
+        lines = [_line("(kg)", 0.5, 0.1)]
+        for n, q, t in self.ROWS:
+            lines += [_line(f"{n} {q}", 0.1, t), _line("kg", 0.5, t)]
+        lines = lines[::-1]
+        assert self._tops(lines) == self._want()
+
+    def test_a_row_split_into_one_line_per_cell_is_read_as_one_row(self):
+        lines = [_line("Weight (kg)", 0.5, 0.1)]
+        for n, q, t in self.ROWS:
+            lines += [_line(n, 0.1, t), _line(f"{q}kg", 0.5, t)]
+        assert self._tops(lines) == self._want()
+
+    def test_cells_of_one_row_need_not_share_a_top(self):
+        # OCR rarely puts a row's cells at exactly the same top; a cell whose
+        # centre falls inside the other's line is on the same visual row.
+        # The unit has a cell of its own, so only the other cell carries the row.
+        lines = [_line("(kg)", 0.5, 0.1)]
+        for n, q, t in self.ROWS:
+            lines += [_line(f"{n} {q}", 0.1, t + 0.006), _line("kg", 0.5, t)]
+        assert self._tops(lines) == self._want()
+
+    def test_without_the_row_values_on_the_page_the_header_still_wins(self):
+        # The residual: nothing on the page tells the rows from the header.
+        lines = [_line("Weight (kg)", 0.1, 0.1)] + [
+            _line(f"Row {q}9kg", 0.1, t) for _, q, t in self.ROWS
+        ]
+        assert self._tops(lines, item=lambda n, q: n + "zz") == [pytest.approx(0.1)] * 3
+
+    def test_a_pick_whose_row_carries_a_row_value_is_kept(self):
+        # Row 1's value "kg" is printed whole on row 0's line and on its own; row
+        # order picks its own line, which carries "Sugar", and nothing changes.
+        pd = {
+            1: _page(
+                [_line(f"{n} {q} kg", 0.1, t) for n, q, t in self.ROWS],
+            )
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", pd, occurrence_index=1, row_values=["Sugar", "5"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.3)
+
+    def test_one_shared_value_on_several_rows_is_too_weak_to_choose_by(self):
+        # Only the quantity "1" is printed, and on two rows: the pick is kept.
+        lines = [
+            _line("Unit kg", 0.1, 0.1),
+            _line("Zed 1kg", 0.1, 0.2),
+            _line("Yon 1kg", 0.1, 0.3),
+        ]
+        pd = {1: _page(lines)}
+        kwargs = {"occurrence_index": 0}
+        plain = g.match_value_to_geometry("kg", pd, **kwargs)
+        with_row = g.match_value_to_geometry(
+            "kg", pd, row_values=["Qux", "1"], **kwargs
+        )
+        assert with_row == plain
+        assert plain[0]["boundingBox"]["top"] == pytest.approx(0.1)
+
+    def test_two_identical_rows_are_told_apart_by_row_order(self):
+        lines = [_line("Weight (kg)", 0.1, 0.1)] + [
+            _line("Flour 10kg", 0.1, t) for t in (0.2, 0.3)
+        ]
+        pd = {1: _page(lines)}
+        tops = [
+            g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=["Flour", "10"]
+            )[0]["boundingBox"]["top"]
+            for i in (0, 1)
+        ]
+        assert tops == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_identical_rows_anywhere_in_the_column_keep_row_order(self):
+        rows = [
+            ("Flour", 0.2),
+            ("Sugar", 0.3),
+            ("Flour", 0.4),
+            ("Salt", 0.5),
+            ("Flour", 0.6),
+        ]
+        lines = [_line("Weight (kg)", 0.1, 0.1)] + [
+            _line(f"{n} 10kg", 0.1, t) for n, t in rows
+        ]
+        pd = {1: _page(lines)}
+        tops = [
+            g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=[n, "10"]
+            )[0]["boundingBox"]["top"]
+            for i, (n, _t) in enumerate(rows)
+        ]
+        assert tops == [pytest.approx(t) for _n, t in rows]
+
+    def test_identical_rows_on_a_page_after_a_reprinted_header(self):
+        names = ["A", "B", "C", "D", "E", "F", "G", "H", "G", "J"]
+        lines = {
+            1: [_line("Weight (kg)", 0.1, 0.05)],
+            2: [_line("Weight (kg)", 0.1, 0.05)],
+        }
+        rows = []
+        for i, n in enumerate(names):
+            page, top = (1, 0.1 + i * 0.05) if i < 5 else (2, 0.1 + (i - 5) * 0.05)
+            lines[page].append(_line(f"{n}x 10kg", 0.1, top))
+            rows.append((n, page, top))
+        pd = {p: _page(ls) for p, ls in lines.items()}
+        got = [
+            (geom["page"], geom["boundingBox"]["top"])
+            for geom, _s, _c in (
+                g.match_value_to_geometry(
+                    "kg", pd, occurrence_index=i, row_values=[f"{n}x", "10"]
+                )
+                for i, (n, _p, _t) in enumerate(rows)
+            )
+        ]
+        assert got == [(p, pytest.approx(t)) for _n, p, t in rows]
+
+    @staticmethod
+    def _column(header, names, pages, unit):
+        """Rows ``"<name>x 10<unit>"`` split over ``pages``, each under ``header``."""
+        per = -(-len(names) // pages)
+        lines, rows = {}, []
+        for i, n in enumerate(names):
+            page, top = i // per + 1, 0.1 + (i % per) * 0.05
+            lines.setdefault(page, [_line(header, 0.1, 0.05)]).append(
+                _line(f"{n}x 10{unit}", 0.1, top)
+            )
+            rows.append((page, pytest.approx(top)))
+        pd = {p: _page(ls) for p, ls in lines.items()}
+        got = []
+        for i, n in enumerate(names):
+            geom, _s, _c = g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=[f"{n}x", "10"]
+            )
+            got.append((geom["page"], geom["boundingBox"]["top"]))
+        return got, rows
+
+    def test_a_header_at_the_rows_tier_does_not_shift_rows_sharing_a_value(self):
+        # "Unit: kg" prints "kg" whole, as every "Ax 10 kg" row does, so row order
+        # counts the header as row 0 and each pick is the previous row's line,
+        # which shares the quantity "10" but not the name.
+        got, rows = self._column("Unit: kg", ["A", "B", "C", "D"], 1, " kg")
+        assert got == rows
+
+    def test_identical_rows_over_pages_with_a_header_at_the_rows_tier(self):
+        got, rows = self._column("Unit: kg", ["B", "C", "A", "C"], 3, " kg")
+        assert got == rows
+
+    def test_identical_rows_over_pages_each_under_a_header_on_its_own_line(self):
+        # The headers rank above the "10kg" rows and carry no row value, so none
+        # of them is counted as a row when telling identical rows apart.
+        names = ["C", "F", "C", "G", "F", "G", "F"]
+        got, rows = self._column("(kg)", names, 3, "kg")
+        assert got == rows
+
+    def test_a_pick_is_moved_only_onto_a_line_carrying_more_of_the_row(self):
+        # The pick carries two of three values (the third is printed nowhere);
+        # its identical twin carries the same two, so the pick stays.
+        lines = [_line("A 10 kg", 0.1, 0.2), _line("A 10 kg", 0.1, 0.3)]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["A", "10", "Zq"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.2)
+
+    def test_rows_carrying_equal_evidence_keep_row_order(self):
+        # Every row prints two of its three values and not its misread name, and
+        # the page lists its lines bottom to top: each pick is already its row's.
+        tops = [0.10, 0.15, 0.20, 0.25]
+        pd = {1: _page([_line("Item 10 kg 5.00", 0.1, t) for t in reversed(tops)])}
+        got = [
+            g.match_value_to_geometry(
+                "kg", pd, occurrence_index=i, row_values=[f"Zq{i}", "10", "5.00"]
+            )[0]["boundingBox"]["top"]
+            for i in range(len(tops))
+        ]
+        assert got == [pytest.approx(t) for t in tops]
+
+    def test_the_distance_to_a_model_box_on_another_page_is_infinite(self):
+        candidate = (
+            2,
+            {
+                "page": 2,
+                "boundingBox": {"left": 0.1, "top": 0.1, "width": 0.1, "height": 0.02},
+            },
+            "ocr",
+            None,
+        )
+        assert g._ref_distance(candidate, (1, 0.15, 0.11)) == float("inf")
+        assert g._ref_distance(candidate, (2, 0.15, 0.11)) == pytest.approx(0.0)
+
+    def test_one_shared_value_does_not_move_a_pick_whose_row_shows_none(self):
+        # Row 0's cell wrapped onto a second visual line: its "kg" line carries
+        # neither "Organic flour" nor "10". Row 1 carries "10", one of two values.
+        lines = [
+            _line("Organic", 0.1, 0.10),
+            _line("10", 0.4, 0.10),
+            _line("flour kg", 0.1, 0.12),
+            _line("Rye 10 kg", 0.1, 0.20),
+        ]
+        pd = {1: _page(lines)}
+        kwargs = {"occurrence_index": 0}
+        plain = g.match_value_to_geometry("kg", pd, **kwargs)
+        with_row = g.match_value_to_geometry(
+            "kg", pd, row_values=["Organic flour", "10"], **kwargs
+        )
+        assert with_row == plain
+        assert plain[0]["boundingBox"]["top"] == pytest.approx(0.12)
+
+    def test_evidence_never_moves_a_pick_onto_a_line_inside_a_longer_word(self):
+        pd = {
+            1: _page([_line("Smith Jon", 0.1, 0.1), _line("Smithson John", 0.1, 0.2)])
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "Smith", pd, occurrence_index=0, row_values=["John"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.1)
+
+    def test_under_llm_grounded_the_model_box_on_the_pick_is_kept(self):
+        lines = [
+            _line("Organic", 0.1, 0.10),
+            _line("10", 0.4, 0.10),
+            _line("flour kg", 0.1, 0.12),
+            _line("Rye 10 kg", 0.1, 0.20),
+            _line("Oat 10 kg", 0.1, 0.30),
+        ]
+        model = {
+            "page": 1,
+            "boundingBox": {"left": 0.1, "top": 0.12, "width": 0.1, "height": 0.02},
+        }
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, model, row_values=["Rye", "10"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.12)
+
+    def test_a_short_row_line_inside_a_tall_unit_line_is_on_its_row(self):
+        # Only the row line's centre lies inside the unit line.
+        lines = [_line("(kg)", 0.5, 0.05)]
+        for n, q, t in self.ROWS:
+            lines += [
+                _line("kg", 0.5, t, height=0.04),
+                _line(f"{n} {q}", 0.1, t + 0.025, height=0.01),
+            ]
+        assert self._tops(lines) == self._want()
+
+    def test_a_tall_row_line_holding_the_unit_line_is_on_its_row(self):
+        # Only the unit line's centre lies inside the row line, which starts
+        # above it, so the search window must reach back by the tallest line.
+        lines = [_line("(kg)", 0.5, 0.05)]
+        for n, q, t in self.ROWS:
+            lines += [
+                _line("kg", 0.5, t, height=0.01),
+                _line(f"{n} {q}", 0.1, t - 0.03, height=0.05),
+            ]
+        assert self._tops(lines) == self._want()
+
+    def test_among_equal_evidence_the_better_tier_wins(self):
+        lines = [
+            _line("(kg)", 0.5, 0.1),
+            _line("Flour 10kg", 0.1, 0.2),
+            _line("Flour 10 kg", 0.6, 0.2),
+        ]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["Flour", "10"]
+        )
+        assert geom["boundingBox"]["left"] == pytest.approx(0.6)
+
+    def test_a_row_value_written_against_a_number_is_evidence(self):
+        lines = [
+            _line("(kg)", 0.5, 0.1),
+            _line("X1 kg", 0.1, 0.2),
+            _line("Y1 kg", 0.1, 0.3),
+        ]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["X"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.2)
+
+    def test_a_row_number_inside_a_longer_number_is_not_evidence(self):
+        # "1" is not on the "10 kg" row, so only the "1 kg" row carries both values.
+        lines = [
+            _line("(kg)", 0.5, 0.1),
+            _line("Flour 10 kg", 0.1, 0.2),
+            _line("Flour 1 kg", 0.1, 0.3),
+        ]
+        geom, _, _ = g.match_value_to_geometry(
+            "kg", {1: _page(lines)}, occurrence_index=0, row_values=["Flour", "1"]
+        )
+        assert geom["boundingBox"]["top"] == pytest.approx(0.3)
+
+    def test_the_row_values_that_say_nothing_are_dropped(self):
+        needles = g._row_needles(
+            ["kg", "", None, True, {"a": 1}, ["x"], "Flour", 10], "kg"
+        )
+        assert [forms[0] for forms, _hint, _n in needles] == ["flour", "10"]
+
+
+class TestTheSweepsVisitOnlyLinesThatCanMatch:
+    """A value with no substring candidate runs the token-overlap and
+    character-similarity sweeps. They visit only lines that share a token with the
+    value, and lines whose stripped length can reach the similarity threshold,
+    through indexes built once per page. Neither changes a result."""
+
+    @staticmethod
+    def _big_page(n=1800):
+        import random
+
+        rnd = random.Random(2456)
+        words = ["Amount", "Payment", "Medical", "Patient", "Main", "Market", "Ref"]
+        return _page(
+            [
+                _line(
+                    f"{rnd.randint(1, 28):02d}/11/2026 "
+                    + " ".join(rnd.choice(words) for _ in range(5))
+                    + f" {rnd.randint(1, 9999)}.{rnd.randint(0, 99):02d}",
+                    0.1,
+                    i / n,
+                )
+                for i in range(n)
+            ]
+        )
+
+    @pytest.mark.parametrize("value", ["M", "PA", "Zq", "Merchant X"])
+    def test_a_value_with_no_match_visits_no_line_of_a_large_page(self, value):
+        pd = {1: self._big_page()}
+        with (
+            patch.object(g, "_jaccard", wraps=g._jaccard) as jaccard,
+            patch.object(g, "_levenshtein_sim", wraps=g._levenshtein_sim) as sim,
+        ):
+            assert g.match_value_to_geometry(value, pd, occurrence_index=0) is None
+        # No line shares a token with these values, and none is short enough.
+        assert jaccard.call_count == 0
+        assert sim.call_count == 0
+
+    def test_the_sweeps_still_find_what_they_found(self):
+        import unicodedata
+
+        # A short value has no substring candidate in either line, and each sweep
+        # still supplies a box: token overlap on a decomposed accent, character
+        # similarity one insertion away.
+        nfd = unicodedata.normalize("NFD", "pá")
+        pd = {1: _page([_line("patient", 0.1, 0.1), _line(nfd, 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry("pa", pd)
+        assert (geom["boundingBox"]["top"], source) == (pytest.approx(0.5), "ocr")
+        pd = {1: _page([_line("maintenance", 0.1, 0.1), _line("mains", 0.1, 0.5)])}
+        geom, source, _ = g.match_value_to_geometry("main", pd)
+        assert (geom["boundingBox"]["top"], source) == (
+            pytest.approx(0.5),
+            "ocr-fuzzy",
+        )
+
+    def test_the_indexed_sweeps_equal_visiting_every_line(self):
+        import random
+
+        rnd = random.Random(31)
+        alphabet = "ab cd.-1" + "é"
+        lines = ["".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 9)))]
+        lines += [
+            "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 9)))
+            for _ in range(300)
+        ]
+        values = [
+            "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 7)))
+            for _ in range(300)
+        ]
+
+        def everything(page_data, norm_lines, line_tokens):
+            every = [k for k, (nt, _ln) in enumerate(norm_lines) if nt]
+            return ({t: every for toks in line_tokens for t in toks}, None)
+
+        def run():
+            page = _page([_line(t, 0.1, i / 400) for i, t in enumerate(lines)])
+            return [
+                g._collect_candidates_in_page(
+                    g._normalize(v), g._tokens(g._normalize(v)), page, 1
+                )
+                for v in values
+            ]
+
+        indexed = run()
+        with patch.object(g, "_sweep_indexes", everything):
+            full = run()
+        assert indexed == full
+        assert sum(len(c) for c in indexed) > 0
+
+
+class TestTheOccurrenceReadIsOnePass:
+    """``_best_occurrence`` answers in one pass what the two ``_word_starts``
+    calls answered, so the tier read from it cannot move."""
+
+    def test_it_agrees_with_word_starts(self):
+        import random
+
+        rnd = random.Random(2456)
+        alphabet = "pa.-1 " + "é́" + "東"
+        cases = 0
+        for _ in range(12000):
+            needle = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 4)))
+            hay = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(1, 12)))
+            if needle not in hay:
+                continue
+            cases += 1
+            if g._word_starts(needle, hay):
+                want = "clear"
+            elif g._word_starts(needle, hay, allow_glued=True):
+                want = "glued"
+            else:
+                want = "cut"
+            assert g._best_occurrence(needle, hay) == want, (needle, hay)
+        assert cases > 1000
+        assert g._best_occurrence("x", "abc") is None
+
+
+def _ground_list(rows, lines_by_page, fields=None):
+    """Ground ``rows`` (a list of records) in ``ocr_only`` and return each leaf's
+    box as ``(page, left, top)``, or None, keyed ``[row][field]``."""
+    fields = fields or list(rows[0])
+    assessment = {"T": [{f: {"confidence": 0.9} for f in fields} for _ in rows]}
+    pd = {p: _page(ls) for p, ls in lines_by_page.items()}
+    out = g.ground_assessment_geometry(
+        assessment, {"T": rows}, pd, geometry_mode="ocr_only"
+    )
+    return [
+        {
+            f: _box(leaf[f]["geometry"][0]) if "geometry" in leaf[f] else None
+            for f in fields
+        }
+        for leaf in out["T"]
+    ]
+
+
+class TestARepeatedValueMapsByItsRankAmongTheRowsCarryingIt:
+    """Row order hands the i-th line printing a value to the i-th list item
+    carrying it. The index used to be the item's position in the list, which is
+    that rank only when every row carries the value: in rows ``X, A, A`` the
+    second row is the first ``A`` but position 1, so it took the third row's box
+    and the third clamped onto the same one."""
+
+    def _column(self, values):
+        lines = [_line(v, 0.5, 0.1 + 0.1 * i) for i, v in enumerate(values)]
+        boxes = _ground_list([{"Sex": v} for v in values], {1: lines})
+        return [b["Sex"][2] for b in boxes]
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            ["F", "M", "M"],
+            ["M", "F", "M", "M"],
+            ["F", "F", "M", "F", "M", "M"],
+        ],
+    )
+    def test_each_row_gets_its_own_line(self, values):
+        assert self._column(values) == [
+            pytest.approx(0.1 + 0.1 * i) for i in range(len(values))
+        ]
+
+    def test_a_value_in_another_field_counts_as_carried(self):
+        # A debit above a credit of the same amount: the credit is the second line
+        # holding 100.00, whichever column the first one sat in. Every row also
+        # prints 0.00, so the row's other value cannot tell its lines apart.
+        rows = [
+            {"Debit": "0.00", "Credit": "7.00"},
+            {"Debit": "100.00", "Credit": "0.00"},
+            {"Debit": "0.00", "Credit": "100.00"},
+            {"Debit": "100.00", "Credit": "0.00"},
+        ]
+        lines = []
+        for i, r in enumerate(rows):
+            lines += [
+                _line(r["Debit"], 0.5, 0.1 + 0.1 * i),
+                _line(r["Credit"], 0.7, 0.1 + 0.1 * i),
+            ]
+        boxes = _ground_list(rows, {1: lines})
+        assert boxes[2]["Credit"] == (1, 0.7, pytest.approx(0.3))
+        assert boxes[3]["Debit"] == (1, 0.5, pytest.approx(0.4))
+
+    def test_numbers_are_one_value_however_they_are_written(self):
+        # "100" and "100.00" find the same lines, so the row extracted as "100"
+        # carries the value the later "100.00" row is ranked against.
+        rows = [{"Amount": "5.00"}, {"Amount": "100"}, {"Amount": "100.00"}]
+        lines = [
+            _line("5.00", 0.5, 0.1),
+            _line("100.00", 0.5, 0.2),
+            _line("100.00", 0.5, 0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [b["Amount"][2] for b in boxes] == [
+            pytest.approx(0.1),
+            pytest.approx(0.2),
+            pytest.approx(0.3),
+        ]
+
+    def test_ranks_cross_pages(self):
+        rows = [{"S": "Open"}, {"S": "Hold"}, {"S": "Open"}, {"S": "Open"}]
+        pages = {
+            1: [_line("Open", 0.5, 0.1), _line("Hold", 0.5, 0.2)],
+            2: [_line("Open", 0.5, 0.1), _line("Open", 0.5, 0.2)],
+        }
+        boxes = _ground_list(rows, pages)
+        assert [(b["S"][0], round(b["S"][2], 2)) for b in boxes] == [
+            (1, 0.1),
+            (1, 0.2),
+            (2, 0.1),
+            (2, 0.2),
+        ]
+
+    def test_a_value_on_fewer_lines_than_rows_clamps_to_the_last(self):
+        # The second row's "A" was not printed: the third row is ranked past the
+        # last line and is given it, as an out-of-range index always was.
+        rows = [{"V": "A"}, {"V": "A"}, {"V": "A"}]
+        boxes = _ground_list(rows, {1: [_line("A", 0.5, 0.1), _line("A", 0.5, 0.3)]})
+        assert [b["V"][2] for b in boxes] == [
+            pytest.approx(0.1),
+            pytest.approx(0.3),
+            pytest.approx(0.3),
+        ]
+
+    def test_a_shorter_extraction_list_does_not_stop_the_walk(self):
+        # Three assessed rows against two extracted ones, then a scalar: the third
+        # row has no value to rank, and the scalar after the list is still grounded.
+        assessment = {
+            "T": [{"V": {"confidence": 0.9}} for _ in range(3)],
+            "Vendor": {"confidence": 0.9},
+        }
+        extraction = {"T": [{"V": "A"}, {"V": "A"}], "Vendor": "ACME"}
+        pd = {
+            1: _page(
+                [_line("A", 0.5, 0.1), _line("A", 0.5, 0.2), _line("ACME", 0.1, 0.5)]
+            )
+        }
+        out = g.ground_assessment_geometry(assessment, extraction, pd, "ocr_only")
+        assert out["Vendor"]["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.5)
+        assert "geometry" not in out["T"][2]["V"]
+
+
+class TestAValueTwiceInOneRow:
+    """A row holding the value in two fields (a unit price equal to its total) is
+    one line printing it when OCR reads the row as one line, and two when it reads
+    each cell as its own; the earlier rows' share is counted on the page."""
+
+    ROWS = [
+        {"Price": "5.00", "Total": "5.00"},
+        {"Price": "2.00", "Total": "4.00"},
+        {"Price": "5.00", "Total": "5.00"},
+        {"Price": "5.00", "Total": "10.00"},
+    ]
+
+    def test_cell_per_line(self):
+        lines = []
+        for i, r in enumerate(self.ROWS):
+            top = 0.1 + 0.1 * i
+            lines += [_line(r["Price"], 0.5, top), _line(r["Total"], 0.7, top)]
+        boxes = _ground_list(self.ROWS, {1: lines})
+        for i, r in enumerate(self.ROWS):
+            top = pytest.approx(0.1 + 0.1 * i)
+            assert boxes[i] == {"Price": (1, 0.5, top), "Total": (1, 0.7, top)}, i
+
+    def test_row_per_line(self):
+        lines = [
+            _line(f"Item {r['Price']} {r['Total']}", 0.1, 0.1 + 0.1 * i, width=0.6)
+            for i, r in enumerate(self.ROWS)
+        ]
+        boxes = _ground_list(self.ROWS, {1: lines})
+        for i in range(len(self.ROWS)):
+            for field in ("Price", "Total"):
+                assert boxes[i][field][2] == pytest.approx(0.1 + 0.1 * i), (i, field)
+
+    def test_the_last_row_printed_as_one_line(self):
+        # The last row holds the value twice and is one line: the walk reaches the
+        # end of the lines while looking for its second.
+        rows = [{"Price": "5.00", "Total": "6.00"}, {"Price": "5.00", "Total": "5.00"}]
+        lines = [
+            _line(f"Item {r['Price']} {r['Total']}", 0.1, 0.1 + 0.1 * i, width=0.6)
+            for i, r in enumerate(rows)
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [boxes[1][f][2] for f in ("Price", "Total")] == [
+            pytest.approx(0.2),
+            pytest.approx(0.2),
+        ]
+
+    def test_a_row_offering_more_lines_than_fields(self):
+        # A third, unextracted cell printing the value at the right of the row: the
+        # row still offers a line for each of its two fields, in order.
+        rows = [{"Price": "5.00", "Total": "5.00"}]
+        lines = [
+            _line("5.00", 0.5, 0.1),
+            _line("5.00", 0.7, 0.1),
+            _line("5.00", 0.9, 0.1),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert boxes[0] == {
+            "Price": (1, 0.5, pytest.approx(0.1)),
+            "Total": (1, 0.7, pytest.approx(0.1)),
+        }
+
+
+class TestRowOrderOverMixedRenderings:
+    """The verbatim preference stays off under a row mapping (#1520), so rows
+    whose value is printed in another format keep their own lines."""
+
+    def test_not_when_the_verbatim_lines_are_fewer_than_the_rows(self):
+        # One row printed as extracted, two only through a variant, and a header
+        # printing a variant too: dropping the variants would leave one line for
+        # three rows. Nothing is dropped, so the rows keep three distinct lines.
+        rows = [{"D": "06/30/14"}, {"D": "06/30/14"}, {"D": "06/30/14"}]
+        lines = [
+            _line("06/30/14", 0.5, 0.1),
+            _line("06/30/2014", 0.5, 0.2),
+            _line("06/30/2014", 0.5, 0.3),
+            _line("06/30/2014", 0.5, 0.9),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [b["D"][2] for b in boxes] == [
+            pytest.approx(0.1),
+            pytest.approx(0.2),
+            pytest.approx(0.3),
+        ]
+
+
+class TestOccurrenceRanks:
+    """The bookkeeping :class:`_OccurrenceRanks` does for the walk."""
+
+    def test_groups_count_and_nested_lists_do_not(self):
+        items = [
+            {"Name": "A", "Addr": {"City": "Rome"}},
+            {"Name": "B", "Addr": {"City": "Oslo"}, "Sub": ["Rome"]},
+            {"Name": "C", "Addr": {"City": "Rome"}},
+        ]
+        ranks = g._OccurrenceRanks(items, None)
+        rank, occ = ranks.rank(2, ("Addr", "City"), "Rome", None)
+        assert rank == 1
+        assert occ[:3] == ((1,), 1, 0)
+        assert occ.others == (("A",), ("C",))
+
+    def test_a_second_field_holding_the_value_is_the_second_within_the_row(self):
+        items = [{"P": "5", "T": "5.00"}, {"P": "5.0", "Q": "x", "T": "5"}]
+        ranks = g._OccurrenceRanks(items, None)
+        rank, occ = ranks.rank(1, ("T",), "5", None)
+        assert (rank, occ[:3]) == (1, ((2,), 2, 1))
+        assert occ.others == ((), ("x",))
+        assert ranks.rank(1, ("P",), "5.0", None)[1].within == 0
+
+    def test_a_fragment_is_ranked_by_the_strings_holding_it(self):
+        items = [{"A": "Acme 1 Main St"}, {"A": "Zed 9 Oak Rd"}, {"A": "Acme 2 Elm"}]
+        ranks = g._OccurrenceRanks(items, None)
+        assert ranks.rank(2, ("A", "Acme"), "Acme", None) == (1, None)
+        assert ranks.rank(1, ("A", "Zed"), "Zed", None) == (0, None)
+
+    def test_a_fragment_equal_to_a_field_is_still_a_fragment(self):
+        # Which leaf is being ranked is decided by its path, not by its value.
+        items = [{"N": "Acme", "A": "Acme 1 Main"}, {"N": "Acme", "A": "Acme 2 Elm"}]
+        ranks = g._OccurrenceRanks(items, None)
+        assert ranks.rank(1, ("A", "Acme"), "Acme", None) == (1, None)
+        assert ranks.rank(1, ("N",), "Acme", None)[1] is not None
+
+    @pytest.mark.parametrize(
+        "a, b, same",
+        [
+            ("100", "100.00", True),
+            ("$1,000", "1000", True),
+            ("2024-01-02", "01/02/2024", True),
+            ("ACME", "acme", True),
+            ("100", "101", False),
+            ("Open", "Opened", False),
+        ],
+    )
+    def test_occurrence_key(self, a, b, same):
+        assert (g._occurrence_key(a, None) == g._occurrence_key(b, None)) is same
+
+    @pytest.mark.parametrize("value", [None, "", "   ", "$"])
+    def test_no_key_for_a_value_that_is_never_grounded(self, value):
+        assert g._occurrence_key(value, None) is None
+
+
+class TestADecomposedFragmentIsRankedAmongTheRowsHoldingIt:
+    def test_each_row_gets_its_own_line(self):
+        rows = ["Zed 9 Oak Rd", "Acme 1 Main St", "Acme 2 Elm St"]
+        assessment = {"T": [{"A": {"Acme": {"confidence": 0.9}}} for _ in rows]}
+        assessment["T"][0]["A"] = {"Zed": {"confidence": 0.9}}
+        pd = {1: _page([_line(t, 0.1, 0.1 + 0.1 * i) for i, t in enumerate(rows)])}
+        out = g.ground_assessment_geometry(
+            assessment, {"T": [{"A": r} for r in rows]}, pd, "ocr_only"
+        )
+        tops = [
+            next(iter(r["A"].values()))["geometry"][0]["boundingBox"]["top"]
+            for r in out["T"]
+        ]
+        assert tops == [pytest.approx(0.1), pytest.approx(0.2), pytest.approx(0.3)]
+
+
+class TestVisualRowNumbers:
+    """Which candidates :func:`_align_row_occurrence` reads as one visual row."""
+
+    @staticmethod
+    def _cand(page, top, height=0.02):
+        box = {"left": 0.1, "top": top, "width": 0.1, "height": height}
+        return (g._TIER_EXACT, {"page": page, "boundingBox": box}, "ocr", 99.0)
+
+    def test_the_same_height_on_another_page_is_another_row(self):
+        assert g._visual_row_numbers([self._cand(1, 0.5), self._cand(2, 0.5)]) == [
+            0,
+            1,
+        ]
+
+    def test_a_taller_line_holding_the_rows_centre_joins_it(self):
+        # The second line's centre (0.53) is outside the first (0.50-0.52), but
+        # the first line's centre (0.51) is inside the second (0.50-0.56).
+        ordered = [self._cand(1, 0.50), self._cand(1, 0.50, height=0.06)]
+        assert g._visual_row_numbers(ordered) == [0, 0]
+
+    def test_a_line_below_is_another_row(self):
+        assert g._visual_row_numbers([self._cand(1, 0.5), self._cand(1, 0.6)]) == [
+            0,
+            1,
+        ]
+
+
+class TestRowOrderCountsOnlyLinesThatAreTheItemsRows:
+    """A line printing the value counts towards an item only when its visual row
+    also carries the item's other values, so a header, a note or another row
+    printing the value in a different column is passed over."""
+
+    def test_a_note_above_the_table_is_passed_over(self):
+        rows = [{"N": "Ann", "S": "Open"}, {"N": "Bea", "S": "Open"}]
+        lines = [
+            _line("Status: Open", 0.1, 0.05, width=0.3),
+            _line("Ann Open", 0.1, 0.2, width=0.3),
+            _line("Bea Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert [b["S"][2] for b in boxes] == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_a_line_carrying_all_the_values_beats_one_carrying_some(self):
+        rows = [{"N": "Ann", "C": "Rome", "S": "Open"}]
+        lines = [
+            _line("Ann Open", 0.1, 0.05, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.2, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert boxes[0]["S"][2] == pytest.approx(0.2)
+
+    def test_an_earlier_item_also_waits_for_a_line_carrying_all(self):
+        # The note carries the name and status but not the city: the first row must
+        # not take it, or the second row is handed the first row's line.
+        rows = [{"N": "Ann", "C": "Rome", "S": "Open"}] * 2
+        lines = [
+            _line("Ann Open", 0.1, 0.05, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.2, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list([dict(r) for r in rows], {1: lines}, fields=["S"])
+        assert [b["S"][2] for b in boxes] == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_partial_evidence_is_used_when_no_line_carries_all(self):
+        # The city was not printed as extracted: the line carrying the name still
+        # beats a header carrying none of the row's values.
+        rows = [{"N": "Ann", "C": "Roma", "S": "Open"}]
+        lines = [
+            _line("Status Open", 0.1, 0.05, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.2, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert boxes[0]["S"][2] == pytest.approx(0.2)
+
+    def test_a_row_printing_the_value_in_another_form_gives_way(self):
+        # The first line reads "10kg" as the 10 of 10.00 and carries the row's
+        # other values too; the next line printing 10.00 as extracted is the row's.
+        rows = [
+            {"N": "Ann", "A": "25.00", "W": "kg"},
+            {"N": "Ann", "A": "10.00", "W": "kg"},
+        ]
+        lines = [
+            _line("Ann 25.00 10kg", 0.1, 0.1, width=0.5),
+            _line("Ann 10.00 2kg", 0.1, 0.2, width=0.5),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["A"])
+        assert boxes[1]["A"][2] == pytest.approx(0.2)
+
+    def test_a_bridged_line_is_kept_when_nothing_later_prints_it_as_extracted(self):
+        rows = [{"N": "Ann", "A": "10.00"}]
+        lines = [
+            _line("Total 10", 0.1, 0.05, width=0.5),
+            _line("Ann 10", 0.1, 0.1, width=0.5),
+            _line("Bea 10", 0.1, 0.2, width=0.5),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["A"])
+        assert boxes[0]["A"][2] == pytest.approx(0.1)
+
+    def test_the_first_of_two_bridged_lines_carrying_the_row(self):
+        rows = [{"N": "Ann", "A": "10.00"}]
+        lines = [
+            _line("Ann 10", 0.1, 0.1, width=0.5),
+            _line("Ann 10", 0.1, 0.2, width=0.5),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["A"])
+        assert boxes[0]["A"][2] == pytest.approx(0.1)
+
+    def test_an_earlier_identical_row_passes_over_the_note_too(self):
+        # Without it the first row takes the note and the second row the first's.
+        rows = [{"N": "Ann", "S": "Open"}, {"N": "Ann", "S": "Open"}]
+        lines = [
+            _line("Status: Open", 0.1, 0.05, width=0.3),
+            _line("Ann Open", 0.1, 0.2, width=0.3),
+            _line("Ann Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert [b["S"][2] for b in boxes] == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_the_line_printing_the_value_as_extracted_on_the_items_row(self):
+        # A bare "31" sorts before the fourth "$ 31.00" on its visual row.
+        rows = [{"Amount": "31.00", "N": f"n{i}"} for i in range(4)]
+        lines = [_line("$ 31.00", 0.75, 0.1 + 0.1 * i) for i in range(4)]
+        lines.append(_line("31", 0.05, 0.4))
+        boxes = _ground_list(rows, {1: lines}, fields=["Amount"])
+        assert [b["Amount"][1:] for b in boxes] == [
+            (0.75, pytest.approx(0.1 + 0.1 * i)) for i in range(4)
+        ]

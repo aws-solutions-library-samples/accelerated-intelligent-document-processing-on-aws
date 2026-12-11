@@ -3662,8 +3662,7 @@ class ChatConfig(RegionalModelDefaults):
         default=(
             "You are an assistant that answers questions about the attached "
             "document text. If you don't know the answer, say so. Do not "
-            "invent information. Use the prior chat history provided as "
-            "context. Respond in plain text, not JSON."
+            "invent information. Respond in plain text, not JSON."
         ),
         description="System prompt for the Chat-with-Document assistant",
     )

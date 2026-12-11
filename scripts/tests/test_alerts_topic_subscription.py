@@ -6,9 +6,10 @@
 Background
 ----------
 ``AlertsTopic`` is the destination for every CloudWatch alarm the solution
-creates but one — ``patterns/unified/template.yaml`` and every ``nested/*`` stack
-declare zero alarms, so alerting funnels through this one topic in the parent
-template. Eleven of the twelve alarms publish to it directly; the twelfth,
+creates but one. A nested stack that declares alarms is handed the topic's ARN
+as a parameter by the parent (see ``_parent_topics_for_parameter``), so alerting
+funnels through this one topic in the parent template. All but one of the alarms
+publish to it directly; the remaining one,
 ``BedrockServiceOutageAlarm``, publishes to ``CircuitBreakerTopic`` and reaches
 ``AlertsTopic`` via the circuit-breaker manager Lambda. For many releases
 *nothing was subscribed to* ``AlertsTopic``.
@@ -51,6 +52,7 @@ observe. See ``docs/monitoring.md``.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -232,6 +234,103 @@ def _subscription_can_serve(
         # Identical guard: the two resources appear and disappear together.
         return True
     return subscription_condition in OPERATOR_OPT_OUT_GUARDS
+
+
+_PACKAGED_TEMPLATE_URL = re.compile(r"^\./(.+?)/\.aws-sam/packaged\.ya?ml$")
+
+
+def _parent_topics_for_parameter(
+    nested_rel: str, parameter: str
+) -> list[tuple[str, str | None, set[str]]]:
+    """Where the parent gets a topic ARN it hands a nested stack as ``parameter``.
+
+    One entry per ``AWS::CloudFormation::Stack`` in the parent built from
+    ``nested_rel``: (stack resource name, its ``Condition``, the parent resources
+    the passed value references). The ``TemplateURL`` mapping is the one
+    ``test_nested_stack_parameters.py`` uses: ``./<dir>/.aws-sam/packaged.yaml``
+    is built from ``<dir>/template.yaml``. An empty list means no parent stack
+    passes the parameter, which the caller reports rather than trusting.
+    """
+    parent = _load(PARENT_TEMPLATE)
+    found: list[tuple[str, str | None, set[str]]] = []
+    for name, body in _of_type(parent, "AWS::CloudFormation::Stack").items():
+        properties = body.get("Properties") or {}
+        url = properties.get("TemplateURL")
+        match = (
+            _PACKAGED_TEMPLATE_URL.match(url.strip()) if isinstance(url, str) else None
+        )
+        if not match or f"{match.group(1)}/template.yaml" != nested_rel:
+            continue
+        passed = (properties.get("Parameters") or {}).get(parameter)
+        if passed is None:
+            continue
+        condition = body.get("Condition")
+        found.append(
+            (
+                name,
+                condition if isinstance(condition, str) else None,
+                _referenced_names(passed),
+            )
+        )
+    return found
+
+
+def _parameter_target_findings(
+    rel: str, alarm: str, alarm_condition: str | None, parameter: str
+) -> list[str]:
+    """Findings for an alarm whose action is a topic ARN passed in as a parameter.
+
+    The rule is the same one applied to a topic declared beside the alarm, one
+    template up: every parent stack that builds this template must pass a value
+    that references only ``AWS::SNS::Topic`` resources of the parent, and each of
+    those must have a subscription that can exist wherever the nested stack does.
+    The nested stack's own ``Condition`` stands in for the alarm's, because the
+    alarm exists exactly where that stack does (an alarm-level condition inside the
+    nested template is not comparable with the parent's condition names).
+    """
+    sources = _parent_topics_for_parameter(rel, parameter)
+    if not sources:
+        return [
+            f"{rel}: {alarm} points AlarmActions at parameter {parameter!r}, but no "
+            f"nested stack in {PARENT_TEMPLATE} built from {rel} passes it, so this "
+            f"check cannot see which topic it is."
+        ]
+    parent = _load(PARENT_TEMPLATE)
+    topics = _of_type(parent, "AWS::SNS::Topic")
+    subscriptions = _subscriptions_by_topic(parent)
+    findings: list[str] = []
+    for stack, stack_condition, names in sources:
+        if alarm_condition is not None:
+            findings.append(
+                f"{rel}: {alarm} carries Condition {alarm_condition!r} and publishes "
+                f"to a topic passed in by {PARENT_TEMPLATE}'s {stack}; the two "
+                f"templates' condition names cannot be compared, so drop the "
+                f"alarm's condition or extend this check."
+            )
+            continue
+        if not names or not names <= set(topics):
+            findings.append(
+                f"{rel}: {alarm} publishes to parameter {parameter!r}, which "
+                f"{PARENT_TEMPLATE}'s {stack} sets from {sorted(names) or 'a literal'}, "
+                f"not only from AWS::SNS::Topic resources declared there "
+                f"(topics there: {sorted(topics)})."
+            )
+            continue
+        for topic in sorted(names):
+            candidates = subscriptions.get(topic, {})
+            if any(
+                _subscription_can_serve(stack_condition, cond)
+                for cond in candidates.values()
+            ):
+                continue
+            findings.append(
+                f"{rel}: {alarm} publishes, through {PARENT_TEMPLATE}'s {stack} "
+                f"(Condition {stack_condition!r}), to {topic!r}, which has no "
+                f"AWS::SNS::Subscription that exists wherever that stack does, so "
+                f"it notifies nobody (#922). Subscriptions on that topic and their "
+                f"conditions: {candidates or 'none'}."
+            )
+    return findings
 
 
 def _intrinsic(node: Any, name: str) -> Any:
@@ -453,6 +552,7 @@ def test_every_alarm_notifies_a_subscribed_topic() -> None:
             continue
         total_alarms += len(alarms)
         topics = _of_type(template, "AWS::SNS::Topic")
+        parameters = set(template.get("Parameters") or {})
         subscriptions = _subscriptions_by_topic(template)
 
         for name, body in sorted(alarms.items()):
@@ -470,11 +570,15 @@ def test_every_alarm_notifies_a_subscribed_topic() -> None:
                 )
                 continue
             for target in targets:
+                if target not in topics and target in parameters:
+                    # A topic ARN the parent passes in: follow it there.
+                    findings.extend(
+                        _parameter_target_findings(rel, name, alarm_condition, target)
+                    )
+                    continue
                 if target not in topics:
-                    # Fail closed. Every alarm in the repo today points at a topic
-                    # declared beside it, so this cannot be reached without a new
-                    # wiring shape (a topic ARN passed in as a parameter, say)
-                    # whose subscriber this file has no way to see.
+                    # Fail closed: any other wiring shape is one whose subscriber
+                    # this file has no way to see.
                     findings.append(
                         f"{rel}: {name} points AlarmActions at {target!r}, which "
                         f"is not an AWS::SNS::Topic declared in that template "

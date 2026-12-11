@@ -17,6 +17,77 @@
 # earlier release left in a bad state). `applies_if` is always, or the condition
 # under which the note matters: a feature, setting, extension or integration.
 releases:
+  - version: 0.6.17
+    date: 2026-12-11
+    summary: >-
+      Workflows in preview (off by default), which run policy-derived cases over
+      documents, DMN decisions and people; review results with reroute, queue
+      questionnaires and a durable document History; document attributes from the
+      web UI and upload API, attribute lookup, attribute-to-profile mappings and
+      attributes in prompts; experimental Bedrock structured outputs for simple
+      extraction; extensions as the web UI's home page. Tightens role and scope checks
+      across the API and agents, and fixes lost review history, oversized tracking
+      records, Terraform inline policies on upgrade and several cost-reporting gaps.
+    action_required:
+      - text: Update the stack before using an updated UI, SDK or script, and update scripts and integrations that use the renamed review operations, fields and options (removeReviewItem, skipReasons, the note argument, ReviewItem's disposition fields, the SDK's skip_reasons and the CLI's --skip-reason); the old names have no aliases.
+        kind: action
+        applies_if: "a script, integration, SDK or CLI caller uses the review queue operations or fields"
+        affects: [capability:hitl-review-queues, capability:idp-sdk, capability:idp-cli]
+      - text: To re-run documents under a new profile after moving a mapping or activating a profile, name that profile when you reprocess; a reprocess naming no profile now keeps each document's recorded profile, and the MCP reprocess tool takes no profile.
+        kind: action
+        applies_if: "documents are reprocessed after a prefix or attribute mapping moves or another profile is activated"
+        affects: [capability:configuration-profiles, capability:idp-sdk, capability:idp-cli, capability:mcp-server]
+      - text: Re-baseline Test Studio comparisons for configurations that use SEMANTIC, a method-config threshold, or x-aws-idp-evaluation-clip-under-threshold on a list of objects; ECARB@30 can also differ when confidences tie at the 30% cutoff.
+        kind: action
+        applies_if: "Test Studio comparisons use SEMANTIC, a method-config threshold or clip-under-threshold on a list of objects"
+        affects: [capability:evaluation, capability:test-studio]
+      - text: Enable both GovCloud inference profiles for Claude Sonnet 5.5 and Claude Haiku 5.5 before processing documents with the GovCloud lending preset.
+        kind: action
+        applies_if: "the lending-package-sample-govcloud preset is used"
+        affects: [deployment:govcloud, capability:configuration-presets, capability:bedrock-model-choice]
+      - text: Grant dynamodb:DeleteItem on the configuration table to CLI and SDK callers of class discovery.
+        kind: action
+        applies_if: "the CLI or SDK runs class discovery"
+        affects: [capability:discovery, capability:idp-cli, capability:idp-sdk]
+      - text: Add {DOCUMENT_TEXT} or {DOCUMENT_IMAGE} to any class's x-aws-idp-extraction-task-prompt that lacks both; config-upload now refuses such a configuration, although a stored one still loads.
+        kind: action
+        applies_if: "a class sets x-aws-idp-extraction-task-prompt without a document placeholder"
+        affects: [extension:prompt-customisation, capability:simple-extraction, capability:advanced-extraction]
+      - text: When updating the IDP Data Generator extension with idp-feature-cli deploy, pass a GeneratorModelId you set again; previous parameter values are not kept and the default is now empty.
+        kind: action
+        applies_if: "the IDP Data Generator extension is installed with a GeneratorModelId set"
+        affects: [extension:feature-platform-extension]
+      - text: In an EU stack, edit the model_id hook argument of a PII Anonymizer configuration pair created before this release, which names a us. model, or create the pair again.
+        kind: recovery
+        applies_if: "a PII Anonymizer configuration pair was created in an EU stack before this release"
+        affects: [extension:feature-platform-extension, capability:bedrock-model-choice]
+      - text: Run the PII Anonymizer's Config Pairing wizard again on the same base profile to fix a pair made with an earlier version; it rewrites both profiles of the pair.
+        kind: recovery
+        applies_if: "a PII Anonymizer configuration pair was made with an earlier version of the extension"
+        affects: [extension:feature-platform-extension]
+      - text: Replace NOT LIKE '%/lambda/%' with NOT LIKE 'lambda/%' in a dashboard, saved query or notebook that copied it from the documentation; the old predicate counts pipeline Lambda compute twice.
+        kind: action
+        applies_if: "a dashboard, saved query or notebook copied the documentation's lambda exclusion predicate"
+        affects: [capability:cost-reporting, capability:reporting-database]
+      - text: If a producer sends attribute values with leading, trailing or repeated whitespace and both older and newer documents must be found by one attribute lookup, re-upload the documents ingested before the upgrade; they are indexed under the trimmed value and idp-cli attributes backfill-index does not reconcile them.
+        kind: action
+        applies_if: "attribute values with surrounding or repeated whitespace are indexed for lookup"
+        affects: [capability:document-attributes]
+      - text: Apply this release's Terraform module; a deployment still on 0.6.15 may need a second apply to restore every inline IAM policy.
+        kind: recovery
+        applies_if: "a Terraform deployment upgrades from 0.6.15"
+        affects: [deployment:terraform]
+      - text: Grant s3:ListBucket on the account's artifacts bucket to the identity that runs idp-cli deploy --headless or --govcloud without --from-code, and on the first such deploy in an account, permission to create the bucket and set its versioning and policy.
+        kind: action
+        applies_if: "idp-cli deploy --headless or --govcloud runs without --from-code under a restricted identity"
+        affects: [deployment:headless, deployment:govcloud, capability:idp-cli]
+      - text: Submit again any bulk Skip All Reviews job a non-Admin requested that was queued or running at the upgrade; such jobs stop with resubmit_required.
+        kind: action
+        applies_if: "a non-Admin's bulk Skip All Reviews job was queued or running during the upgrade"
+        affects: [capability:hitl-review-queues]
+    affects: [capability:workflows, capability:hitl-review-queues, capability:document-attributes, capability:simple-extraction, capability:ocr-backends, capability:web-ui, capability:configuration-profiles, capability:cost-reporting, extension:feature-platform-extension, deployment:terraform]
+    evidence: [CHANGELOG.md]
+
   - version: 0.6.16
     date: 2026-11-25
     summary: >-

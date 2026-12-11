@@ -41,7 +41,7 @@ def _worker(field, args):
 
 
 class TestAnswering:
-    def test_complete_passes_the_answers_and_the_channel(self, module):
+    def test_complete_passes_the_answers_drafts_and_channel(self, module):
         module._SERVICE.complete.return_value = MagicMock(
             model_dump=lambda **_: {"ok": True}
         )
@@ -51,6 +51,7 @@ class TestAnswering:
                 {
                     **ITEM,
                     "answers": json.dumps({"approve_change": True}),
+                    "drafts": json.dumps({"letter": "Dear clinic"}),
                     "channel": "web_ui",
                 },
             ),
@@ -62,19 +63,21 @@ class TestAnswering:
             "reason": None,
             "review_note": None,
             "answers": {"approve_change": True},
+            "drafts": {"letter": "Dear clinic"},
             "channel": "web_ui",
         }
 
-    def test_reject_passes_the_answers(self, module):
+    def test_reject_passes_the_answers_and_drafts(self, module):
         module._SERVICE.reject.return_value = MagicMock(model_dump=lambda **_: {})
         module.handler(
             _worker(
                 "rejectReviewItem",
-                {**ITEM, "reason": "Other (see note)", "answers": "{}"},
+                {**ITEM, "reason": "Other (see note)", "answers": "{}", "drafts": "{}"},
             ),
             None,
         )
-        assert module._SERVICE.reject.call_args.kwargs["answers"] == {}
+        kwargs = module._SERVICE.reject.call_args.kwargs
+        assert (kwargs["answers"], kwargs["drafts"]) == ({}, {})
 
     @pytest.mark.parametrize("channel", ["sdk", "cli", "agent", ""])
     def test_a_channel_other_than_web_ui_or_api_is_a_bad_request(self, module, channel):
@@ -95,7 +98,10 @@ class TestAnswering:
             model_dump=lambda **_: {"revision": 1}
         )
         module.handler(
-            _worker("saveReviewAnswers", {**ITEM, "answers": "{}", "baseRevision": 0}),
+            _worker(
+                "saveReviewAnswers",
+                {**ITEM, "answers": "{}", "baseRevision": 0, "drafts": '{"l": "x"}'},
+            ),
             None,
         )
         assert module._SERVICE.save_answers.call_args.args[1:] == (
@@ -103,6 +109,7 @@ class TestAnswering:
             "0" * 21,
             {},
             0,
+            {"l": "x"},
         )
 
     @pytest.mark.parametrize(

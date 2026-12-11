@@ -15,7 +15,8 @@
 // (getReviewCompletionPlan, read once for both endings while the dialog is open): the
 // step the run starts at, each step with whether it runs, and the sections extracted
 // again. When that cannot be read the dialog says so and offers Retry, and the review
-// can still be finished.
+// can still be finished. A case item's ending runs nothing here (its answers go back to
+// the workflow), so the dialog reads no plan for one.
 import React, { useCallback, useEffect, useState } from 'react';
 import type { SelectProps } from '@cloudscape-design/components';
 import { Alert, Box, Button, FormField, Modal, RadioGroup, Select, SpaceBetween, Textarea } from '@cloudscape-design/components';
@@ -35,6 +36,7 @@ const messages = defineMessages<{
   outcomeLabel: NoMessageValues;
   complete: NoMessageValues;
   completeDescription: NoMessageValues;
+  completeCaseDescription: NoMessageValues;
   reroute: NoMessageValues;
   rerouteDescription: NoMessageValues;
   sendBack: NoMessageValues;
@@ -74,6 +76,12 @@ const messages = defineMessages<{
     id: 'reviewQueues.completionModal.completeDescription',
     defaultMessage: 'Your corrections are kept and processing continues with them.',
     description: 'Help under the Complete the review option.',
+  },
+  completeCaseDescription: {
+    id: 'reviewQueues.completionModal.completeCaseDescription',
+    defaultMessage: 'Your answers go back to the workflow, which continues with them.',
+    description:
+      'Help under the Complete the review option for a case item, a review item about a step of a workflow case: completing it returns the answers to the workflow.',
   },
   reroute: {
     id: 'reviewQueues.completionModal.reroute',
@@ -184,6 +192,8 @@ interface ReviewCompletionModalProps {
   /** The review item the dialog finishes: its document, and the review cycle it is in. */
   objectKey: string;
   cycleId: string;
+  /** What the item is about: a document (the default), or a workflow case's step, whose ending runs nothing here. */
+  subject?: 'document' | 'case';
   /** Offer Send back for reprocessing. Without it the dialog confirms completion only. */
   canSendBack: boolean;
   /** The queue's accepted reasons; with none, Complete asks no reason. */
@@ -204,6 +214,7 @@ const ReviewCompletionModal = ({
   visible,
   objectKey,
   cycleId,
+  subject = 'document',
   canSendBack,
   acceptedReasons = [],
   reroutedReasons = [],
@@ -221,7 +232,8 @@ const ReviewCompletionModal = ({
   const [submitted, setSubmitted] = useState(false);
   // What each ending runs: one read for both, made while the dialog is open.
   const loadPlan = useCallback(() => getReviewCompletionPlan(objectKey, cycleId), [objectKey, cycleId]);
-  const planned = usePlannedRun<ReviewCompletionPlan>(loadPlan, visible);
+  const caseItem = subject === 'case';
+  const planned = usePlannedRun<ReviewCompletionPlan>(loadPlan, visible && !caseItem);
 
   // Each opening starts from the same choice: a dialog reopened after Cancel must not
   // come back set to send the document back.
@@ -298,7 +310,7 @@ const ReviewCompletionModal = ({
               {
                 value: 'complete',
                 label: intl.formatMessage(messages.complete),
-                description: intl.formatMessage(messages.completeDescription),
+                description: intl.formatMessage(caseItem ? messages.completeCaseDescription : messages.completeDescription),
                 disabled: working,
               },
               ...(reroutedReasons.length > 0

@@ -72,6 +72,10 @@ LIBRARY_QUEUE_SENDS = {
         "the data generator feature's queue, whose ARN comes from that feature's "
         "registration: asks it to generate sample documents"
     ),
+    "lib/idp_common_pkg/idp_common/workflows/actions.py": (
+        "a customer's queue that an approved workflow revision binds and its owner "
+        "tagged idp:workflow-target=true: an action step's message"
+    ),
 }
 
 SEND_METHODS = ("send_message", "send_message_batch")

@@ -94,7 +94,11 @@ class TestBuildEmbeddingRequestBody:
         assert "images" not in body
 
     def test_cohere_image_only(self, client):
-        """Test Cohere embed request body with image."""
+        """A Cohere v3 image goes as a data URI with input_type ``image``.
+
+        Bedrock refuses a v3 image under any other input type, and refuses raw
+        base64 (recorded live, 2026-12-10).
+        """
         img_bytes = b"fake_image_data"
         body = json.loads(
             client._build_embedding_request_body(
@@ -103,23 +107,20 @@ class TestBuildEmbeddingRequestBody:
                 input_type="clustering",
             )
         )
-        assert "images" in body
-        assert body["images"][0] == base64.b64encode(img_bytes).decode("utf-8")
-        assert body["input_type"] == "clustering"
+        assert body["images"] == [
+            "data:image/png;base64," + base64.b64encode(img_bytes).decode("utf-8")
+        ]
+        assert body["input_type"] == "image"
         assert "texts" not in body
 
     def test_cohere_text_and_image(self, client):
-        """Test Cohere embed request body with both text and image."""
-        img_bytes = b"fake_image_data"
-        body = json.loads(
+        """Cohere refuses texts and images together, so neither is sent."""
+        with pytest.raises(ValueError, match="not both"):
             client._build_embedding_request_body(
                 model_id="cohere.embed-english-v3",
                 text="hello",
-                image_bytes=img_bytes,
+                image_bytes=b"fake_image_data",
             )
-        )
-        assert body["texts"] == ["hello"]
-        assert len(body["images"]) == 1
 
     def test_default_format(self, client):
         """Test default format for unknown models."""

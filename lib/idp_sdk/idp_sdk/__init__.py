@@ -31,6 +31,7 @@ from ._core.terraform_deploy import (
 )
 from .client import IDPClient
 from .exceptions import (
+    ChatSessionRefusedError,
     IDPConfigurationError,
     IDPError,
     IDPProcessingError,
@@ -69,6 +70,7 @@ from .models import (
     CancelUpdateResult,
     # Chat models
     ChatResponse,
+    ChatSession,
     # Config models
     ConfigActivateResult,
     ConfigBootstrapResult,
@@ -172,7 +174,7 @@ from .models import (
     classify_document_state,
 )
 
-__version__ = "0.6.17.dev1"
+__version__ = "0.6.18.dev1"
 
 from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
@@ -190,6 +192,7 @@ __all__ = [
     "IDPResourceNotFoundError",
     "IDPTimeoutError",
     "ReprocessRefusedError",
+    "ChatSessionRefusedError",
     # Terraform: the latest-module pointer beside a template URL
     "default_terraform_pointer_url",
     # Enums
@@ -227,6 +230,7 @@ __all__ = [
     "BatchDeletionResult",
     # Chat models
     "ChatResponse",
+    "ChatSession",
     # Document models
     "DocumentStatus",
     "ReviewInfo",

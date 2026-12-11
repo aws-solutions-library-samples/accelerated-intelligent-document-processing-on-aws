@@ -99,7 +99,8 @@ CANONICAL = REPO_ROOT / "lib/idp_common_pkg/idp_common/utils/log_sanitizer.py"
 RESOLVER_ROOT = REPO_ROOT / "nested/api-resolvers/src/lambda"
 SRC_LAMBDA_ROOT = REPO_ROOT / "src/lambda"
 FEATURE_PLATFORM_ROOT = REPO_ROOT / "feature-platform/main-stack-extensions/lambdas"
-LAMBDA_ROOTS = (RESOLVER_ROOT, SRC_LAMBDA_ROOT, FEATURE_PLATFORM_ROOT)
+WORKFLOWS_ROOT = REPO_ROOT / "nested/workflows/src"
+LAMBDA_ROOTS = (RESOLVER_ROOT, SRC_LAMBDA_ROOT, FEATURE_PLATFORM_ROOT, WORKFLOWS_ROOT)
 
 # Templates are discovered by CONTENT, via the same script `make cfn-lint` and
 # `make check-arn-partitions` use, rather than from a list of paths kept here.

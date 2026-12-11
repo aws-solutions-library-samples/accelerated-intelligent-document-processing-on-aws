@@ -11,6 +11,11 @@ import { defineMessages, type IntlShape, type NoMessageValues, type TypedMessage
 
 /** Each event code the server records, and its label. */
 export const historyEventMessageByCode = defineMessages({
+  created: {
+    id: 'reviewQueues.reviewHistory.event.created',
+    defaultMessage: 'Created by a workflow',
+    description: "Event in a review item's history: a workflow created the item, asking a person to review a step of a case.",
+  },
   claimed: {
     id: 'reviewQueues.reviewHistory.event.claimed',
     defaultMessage: 'Claimed',
@@ -143,6 +148,14 @@ export const historyEventMessageByCode = defineMessages({
     id: 'reviewQueues.reviewHistory.event.sectionReviewed',
     defaultMessage: 'Section review completed',
     description: "Event in a document's review history: the review of one of its sections was completed.",
+  },
+  // The marker of entries removed from a review history too long for the document's record
+  // (idp_common.stored_pages); shown only when some of them had no history entry of their own.
+  review_history_elided: {
+    id: 'documentHistory.event.reviewHistoryElided',
+    defaultMessage: 'Older review records removed to fit the size limit',
+    description:
+      "Event in a document's history: the document's review records had grown too large to store, so its oldest ones that had no history entry of their own were removed and are no longer listed here. It sits where the removed records were.",
   },
   // Written by a reprocess (idp_common.run_plan.reprocess).
   superseded_by_reprocess: {

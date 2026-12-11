@@ -9,7 +9,7 @@
 # docs/extensions/decision-model-decider.md.
 featureId: decision-model-decider
 displayName: "Decision Model: Strands Decider"
-version: 0.1.0
+version: 0.1.1
 description: |
   Deploy the Strands Decider, a small decision model that picks between options and
   returns a probability for each, as a Lambda function in your account. Section

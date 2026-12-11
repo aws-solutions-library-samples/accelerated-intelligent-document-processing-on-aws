@@ -121,6 +121,7 @@ TEMPLATES = [
     "nested/api-resolvers/template.yaml",
     "nested/bedrockkb/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
+    "nested/workflows/template.yaml",
     "feature-platform/main-stack-extensions/template.yaml",
     "feature-platform/confbench-testset/template.yaml",
     "feature-platform/decision-model-decider/template.yaml",

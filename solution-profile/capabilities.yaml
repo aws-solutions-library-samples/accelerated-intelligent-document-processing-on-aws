@@ -66,14 +66,17 @@ capabilities:
       markdown tables and word-level confidence; it is available in the commercial
       partition only and not in ca-central-1. The Bedrock backend uses an LLM (or a
       custom Lambda hook) for OCR and gives no confidence data unless the hook
-      returns Textract-format blocks; none stores page images only.
+      returns Textract-format blocks; none stores page images only. With Textract,
+      ocr.mark_handwriting (off by default) marks handwritten words in the page text
+      the later steps read, so a prompt can prefer printed values.
     evidence:
       - docs/configuration.md#ocr-backend-configuration-pipeline-mode
+      - docs/configuration.md#marking-handwriting-in-the-page-text
       - lib/idp_common_pkg/idp_common/ocr/README.md#ocr-backend-options
       - docs/pattern-2.md#bedrock-ocr-feature
       - docs/govcloud-deployment.md#bedrock-data-automation-as-the-ocr-backend
     modes: [pipeline]
-    configuration: [ocr.backend, ocr.features, ocr.model_id]
+    configuration: [ocr.backend, ocr.features, ocr.model_id, ocr.mark_handwriting]
     related:
       - capability:language-support
       - capability:assessment-confidence
@@ -132,13 +135,17 @@ capabilities:
       800 rows were not measured. A 66-page document was refused as too large for one
       request on every run, and sizes between 33 and 66 pages were not measured. On
       real-world forms it cost about half of advanced mode for accuracy inside the
-      run-to-run noise.
+      run-to-run noise. The experimental extraction.structured_output.enabled setting
+      (off by default) sends the class schema to a Claude model as a Bedrock
+      structured-outputs schema, so the reply is JSON that matches it, and falls back
+      to the usual request where it does not apply.
     evidence:
       - docs/extraction-and-confidence.md#extraction-mode-simple-vs-advanced
+      - docs/schema-enforcement.md
       - docs/extraction-scaling-guide.md#simple-mode-two-limits
       - docs/benchmarking/config-guidance.md
     modes: [pipeline]
-    configuration: [extraction.mode, extraction.model, extraction.row_shortfall_action]
+    configuration: [extraction.mode, extraction.model, extraction.row_shortfall_action, extraction.structured_output.enabled]
     related:
       - capability:advanced-extraction
       - limitation:simple-extraction-row-limit
@@ -318,11 +325,20 @@ capabilities:
       hold a failed extraction, a confidence alert and a missing required field in the
       Default queue, and an Admin can add routing rules on document values, classes and
       policy rule results that send a document to another queue with a reason for the
-      reviewer. A reviewer completes the review, rejects the document or sends it back
-      for reprocessing. A newly created stack turns hitl.enabled on in the profiles it
-      creates, so unattended processing on a new stack must turn it off.
+      reviewer. A reviewer completes the review, reroutes the document to another
+      queue or team, rejects it, releases it or sends it back for reprocessing, and
+      every review ends with a review result and a reason from the queue's lists, which
+      routing rules can test on the next run. A queue can carry a versioned
+      questionnaire whose answers are saved as the item's result and reach later
+      pipeline hooks and review/status.json. Each document keeps a durable History of
+      its uploads, runs, reviews and field edits. A newly created stack turns
+      hitl.enabled on in the profiles it creates, so unattended processing on a new
+      stack must turn it off.
     evidence:
       - docs/human-review.md
+      - docs/human-review.md#review-history
+      - docs/review-queues.md#review-results
+      - docs/review-queues.md#questionnaires
       - docs/review-queues.md#overview
       - docs/review-queues.md#limits-and-behaviour-to-know
       - docs/review-routing.md
@@ -960,14 +976,54 @@ capabilities:
     description: >-
       Key-value identifiers such as an account id or claim number can be attached to
       a document at upload, as S3 object metadata, a JSON sidecar, idp-cli process
-      --attribute, the SDK or a manifest column. They are stored with the document,
-      returned unchanged with its results and status, and kept through reprocessing.
-      Keys, value types, count and size are bounded, and attributes are never used in
-      prompts or paths or logged. An uploaded object whose key ends in
-      .idp-attributes.json is treated as a sidecar and not processed.
+      --attribute, the SDK, a manifest column, the web UI's Upload Documents page, the
+      upload API or the MCP process tool. They are stored with the document, returned
+      unchanged with its results and status, and kept through reprocessing. Keys,
+      value types, count and size are bounded, and attribute values are never used in
+      paths or logged. Attributes reach a model only for the keys a profile lists in
+      classification.prompt_attributes or extraction.prompt_attributes (none by
+      default), marked as data. An Admin can index chosen keys (none by default) so
+      documents are looked up by an attribute value from the API, SDK, CLI, MCP and
+      the Documents list, within the caller's configuration scope, and can map an
+      attribute value to the configuration profile a document is processed under.
+      An uploaded object whose key ends in .idp-attributes.json is treated as a
+      sidecar and not processed.
     evidence:
       - docs/document-attributes.md
+      - docs/document-attributes.md#including-attributes-in-prompts
+      - docs/document-attributes.md#looking-documents-up-by-attribute
+      - docs/configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute
+    configuration: [classification.prompt_attributes, extraction.prompt_attributes]
     related:
       - capability:idp-cli
       - capability:idp-sdk
       - extension:downstream-integration
+
+  - id: workflows
+    title: Policy-derived case workflows over documents, DMN decisions and people
+    description: >-
+      Off by default (stack parameter EnableWorkflows, default false). When enabled,
+      a workflows stack runs a case through an approved workflow revision compiled to
+      a Step Functions state machine: steps process a document under a configuration
+      profile, wait for a correlated document, evaluate DMN decisions on an Apache KIE
+      engine with exact decimal arithmetic and a decision trace, look up policies,
+      running totals and JSON records in S3, ask a person through a review-queue item,
+      call one configured Bedrock model, send a message to an SQS queue the revision
+      binds, and reach a verdict. Revisions are compiled, can be calibrated against
+      cases with expected outcomes in isolation from live data, and are then
+      activated. The Workflow API is served on the stack's REST API and on a
+      SigV4-only API for registered services, and workflows publish CloudWatch
+      metrics in the IDP/Workflows namespace that carry no case data. DMN models that
+      name code are refused.
+    evidence:
+      - docs/workflows-design.md
+      - docs/workflows-api.md
+      - docs/workflows-api.md#metrics
+      - docs/review-queues.md#review-items-for-workflow-cases
+      - nested/workflows/template.yaml
+    status: preview
+    since: 0.6.17
+    related:
+      - capability:hitl-review-queues
+      - capability:rule-validation
+      - extension:feature-platform-extension
