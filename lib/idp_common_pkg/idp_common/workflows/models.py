@@ -26,13 +26,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic_core import PydanticCustomError
 
 from ..review_queues.parts import PART_TYPES, PartAlias, PartType
+from .ids import ID_PATTERN
 from .issues import Issue, append, pointer
 
 WORKFLOW_FORMAT = "idp-workflow/1"
 RULE_SET_FORMAT = "idp-ruleset/1"
 
-#: Ids of workflows, rule sets, steps and models: lowercase words joined by ``-`` or ``_``.
-ID_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"
 #: A reference from a decision step to a rule set's models: ``ruleset:<name>``.
 RULESET_REF = re.compile(r"^ruleset:([a-z][a-z0-9_-]{0,63})$")
 #: A JSONata expression, written ``{% … %}`` as Step Functions' JSONata states write it.

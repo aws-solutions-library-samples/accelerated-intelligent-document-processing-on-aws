@@ -17,7 +17,8 @@ from typing import Any, Literal, Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .keys import CASE_PART_PATTERN, is_case_key, queue_partition
+from ..workflows.ids import CASE_ID_PATTERN, ID_PATTERN
+from .keys import is_case_key, queue_partition
 from .statuses import ReviewResult, ReviewStatus
 
 #: The top-level key of a section result that holds its review record, written
@@ -237,13 +238,14 @@ class CaseSubject(_Record):
     are kept in UTC to the millisecond, so they compare as text.
     """
 
-    case_id: str = Field(pattern=CASE_PART_PATTERN)
+    #: A case id as the workflows stack makes one, so the item's key is a case key.
+    case_id: str = Field(pattern=CASE_ID_PATTERN)
     workflow_id: str
     #: The workflow's name; ``None`` when it has none.
     workflow_name: Optional[str] = Field(default=None, max_length=200)
     workflow_revision: int
     #: The step that created the item, and the seq of its ``task_created`` event.
-    step_id: str = Field(pattern=CASE_PART_PATTERN)
+    step_id: str = Field(pattern=ID_PATTERN)
     #: What the step asks of the person: the step's title, else its task type's.
     step_title: Optional[str] = Field(default=None, max_length=200)
     seq: int

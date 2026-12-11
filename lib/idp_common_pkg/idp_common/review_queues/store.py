@@ -95,7 +95,7 @@ def _refuse_case_key(record: ReviewItemRecord) -> None:
     if record.subject == "case":
         logger.warning("Rejecting a review placement: CASE_KEY")
         raise ReviewValidationError(
-            "CASE_KEY", "a document whose key starts with CASE# can't be reviewed"
+            "CASE_KEY", "a document whose key has a case item's shape can't be reviewed"
         )
 
 

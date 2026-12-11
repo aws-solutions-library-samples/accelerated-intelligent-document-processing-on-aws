@@ -34,6 +34,8 @@ from ._table import REGION
 
 pytestmark = pytest.mark.unit
 
+#: A well-formed case id no case has.
+UNKNOWN_CASE = "c-ffffffffffffffffffffffffffffffff"
 ANN = "ann@example.com"
 ANNOTATOR = CallerContext(reviewer_key=ANN, email=ANN, groups=frozenset({"Annotator"}))
 ADMIN = CallerContext(
@@ -116,7 +118,7 @@ class TestCreate:
     def test_an_item_a_test_case_creates_says_so(self, env):
         assert _create(env).case.test is False
 
-        record = _create(env, case_id="c-test", test=True)
+        record = _create(env, case_id="c-11111111111111111111111111111111", test=True)
 
         assert env.store.get_item(record.doc_key).case.test is True
         view = env.admin.get_item_detail(ADMIN, record.doc_key).item.dump()
@@ -129,7 +131,7 @@ class TestCreate:
 
         assert _create(env).questionnaire_version == 2
         given = env.cases.create_case_item(
-            case_subject(case_id="c-earlier"),
+            case_subject(case_id="c-22222222222222222222222222222222"),
             queue="adjusters",
             questionnaire_version=1,
         )
@@ -137,12 +139,12 @@ class TestCreate:
         for version in (3, 0):
             with pytest.raises(ReviewValidationError) as exc:
                 env.cases.create_case_item(
-                    case_subject(case_id="c-unknown"),
+                    case_subject(case_id=UNKNOWN_CASE),
                     queue="adjusters",
                     questionnaire_version=version,
                 )
             assert exc.value.code == "UNKNOWN_QUESTIONNAIRE"
-        assert env.store.get_item("CASE#c-unknown#adjust") is None
+        assert env.store.get_item(f"CASE#{UNKNOWN_CASE}#adjust") is None
 
     @pytest.mark.parametrize(
         "queue,code",

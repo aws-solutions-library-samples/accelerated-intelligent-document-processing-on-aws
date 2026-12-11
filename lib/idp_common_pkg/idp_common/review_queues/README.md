@@ -157,8 +157,12 @@ A case item has no document, tracking row, status object or finalize run:
 - The sweeper sends its reminders, publishes a finalizing one's result again,
   and skips the tracking-row and phase-1 checks. Its history has no document
   history twin, and its notices are titled with the case's title.
-- No document item is written under `CASE#`: both document writers refuse the key
-  (`CASE_KEY`), and `withdraw` and `purge_document` change nothing for one.
+- A key is a case item's only when it has the whole shape, `CASE#` + a case id
+  (`c-` and 32 hex digits, `workflows.ids.CASE_ID_PATTERN`) + `#` + a step id
+  (`keys.is_case_key`). A document whose key merely starts with `CASE#`, such as
+  `CASE#1234.pdf`, is reviewed like any other, under `DOC#CASE#1234.pdf`. Neither
+  document writer writes a key of the whole shape (`CASE_KEY`), and `withdraw`
+  and `purge_document` change nothing for one.
 
 A case item's result is published to the Output bucket as
 `cases/<caseId>/<stepId>/review/result-<cycleId>.json`

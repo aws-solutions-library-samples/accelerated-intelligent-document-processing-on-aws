@@ -18,7 +18,7 @@ from idp_common.review_queues.models import (
 from idp_common.review_queues.queue_defs import ASSIGNMENT_LEASE_MINUTES
 from idp_common.review_queues.store import item_to_dynamo
 
-CASE_ID = "c-0193a5b2c4d5e6f708192a3b4c"
+CASE_ID = "c-0193a5b2c4d5e6f708192a3b4c5d6e7f"
 STEP_ID = "adjust"
 CYCLE = "0" * 21
 KEY = keys.case_item_key(CASE_ID, STEP_ID)

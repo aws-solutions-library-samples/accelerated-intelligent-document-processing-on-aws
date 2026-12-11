@@ -360,10 +360,12 @@ class TestSweep:
     def test_a_sweep_reminds_and_expires_without_reading_a_document(self, env):
         now_ms = int(time.time() * 1000)
         due = {"sweep_at_ms": now_ms - 1}
-        reminded = _put_case(env, case_id="c-reminded", owner=ANNOTATOR, **due)
+        reminded = _put_case(
+            env, case_id="c-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", owner=ANNOTATOR, **due
+        )
         expired = _put_case(
             env,
-            case_id="c-expired",
+            case_id="c-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             owner=ANNOTATOR,
             lease_minutes=60,
             lease_expires_at_ms=now_ms - 1,
@@ -371,7 +373,9 @@ class TestSweep:
         )
         # A case item is never held; one that were is left alone. A finalizing
         # one has its result published (test_case_item_endings).
-        held = _put_case(env, case_id="c-held", state="HOLDING", **due)
+        held = _put_case(
+            env, case_id="c-cccccccccccccccccccccccccccccccc", state="HOLDING", **due
+        )
         untouched = {held.doc_key: _stored(env.store, held.doc_key)}
         sweeper = ReviewSweeper(
             env.store,

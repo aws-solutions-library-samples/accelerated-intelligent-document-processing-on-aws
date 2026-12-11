@@ -16,7 +16,9 @@ Base table (``PK`` / ``SK``):
 * ``CASE#<caseId>#<stepId>`` / ``ITEM``: a case item, the review of a workflow
   case's step. Its key is its partition and its API ``objectKey``
   (``case_item_key``), so its ``ANSWERS#``, ``RESULT#`` and ``H#`` items sit beside
-  it as a document item's do. No document item is ever written under ``CASE#``.
+  it as a document item's do. Only that full shape is a case item's
+  (``is_case_key``): a document whose key merely starts with ``CASE#``, such as
+  ``CASE#1234.pdf``, is a document like any other, under ``DOC#CASE#1234.pdf``.
 * ``CASE#<caseId>#<stepId>`` / ``CONTENT#<cycleId>``: the content parts the cycle's
   item shows (``parts``), written with it.
 * ``R#<reviewerKey>`` / ``COUNTER``: the reviewer's open-claim counter.
@@ -64,6 +66,7 @@ from typing import Any, Mapping, Optional
 
 from idp_common import page_tokens
 
+from ..workflows.ids import CASE_ID_PATTERN, ID_PATTERN
 from .exceptions import ReviewValidationError
 
 logger = logging.getLogger(__name__)
@@ -107,9 +110,23 @@ def case_item_key(case_id: str, step_id: str) -> str:
     return f"{CASE_PK_PREFIX}{case_id}#{step_id}"
 
 
+#: A case item's whole key: ``CASE#`` + a case id (``workflows.ids.CASE_ID_PATTERN``)
+#: + ``#`` + a step id (a definition id, ``workflows.ids.ID_PATTERN``).
+CASE_KEY_RE = re.compile(
+    rf"^{re.escape(CASE_PK_PREFIX)}{CASE_ID_PATTERN.strip('^$')}#"
+    rf"{ID_PATTERN.strip('^$')}$"
+)
+
+
 def is_case_key(key: str) -> bool:
-    """Whether ``key`` names a case item rather than a document."""
-    return key.startswith(CASE_PK_PREFIX)
+    """Whether ``key`` names a case item rather than a document.
+
+    Decided by the whole shape, ``CASE#<caseId>#<stepId>``, never by the prefix: a
+    document's S3 key may start with ``CASE#`` too (``CASE#1234.pdf``), and such a
+    document is reviewed under ``DOC#<key>`` as it always was. The one place every
+    such decision is made: the UI follows the ``subject`` the API derives from it.
+    """
+    return CASE_KEY_RE.fullmatch(key) is not None
 
 
 def doc_pk(doc_key: str) -> str:

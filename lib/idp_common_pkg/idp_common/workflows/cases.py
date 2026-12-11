@@ -100,7 +100,11 @@ def now_iso() -> str:
 
 
 def new_case_id() -> str:
-    """A sortable, unguessable case id: ``c-`` + 12 hex time + 20 hex random."""
+    """A sortable, unguessable case id: ``c-`` + 12 hex time + 20 hex random.
+
+    Its shape is ``ids.CASE_ID_PATTERN``, which is how a case item's key is told from a
+    document's (``review_queues.keys.is_case_key``).
+    """
     millis = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
     return f"c-{millis:012x}{uuid.uuid4().hex[:20]}"
 
