@@ -72,12 +72,15 @@ def test_the_template_declares_the_one_generic_lookup_index():
     assert defined[al.LOOKUP_KEY_ATTRIBUTE] == "S"
 
 
-def previous_release(changelog: str, version: str) -> str:
-    """The tag of the release before ``version``: the newest release heading in the
-    CHANGELOG that is not ``version`` itself, so it reads the same on develop, where
-    ``[Unreleased]`` comes first, and at a release, whose own heading comes first."""
+def _previous_release(changelog: str, version: str) -> str:
+    """The tag of the release before ``version``: the first release heading in the
+    CHANGELOG, which lists releases newest first, that is not ``version``'s own
+    release. A ``.dev`` stamp counts as its release, so it reads the same on develop,
+    at a release cut before or after ``VERSION`` is stamped, and at a release tag."""
+    release = re.match(r"\d+\.\d+\.\d+", version.strip())
+    own = release.group(0) if release else version.strip()
     for found in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE):
-        if found != version.strip():
+        if found != own:
             return f"v{found}"
     raise AssertionError("CHANGELOG.md names no release before this one")
 
@@ -87,10 +90,11 @@ def previous_release(changelog: str, version: str) -> str:
     [
         ("## [Unreleased]\n\n## [0.6.16]\n\n## [0.6.15]\n", "0.6.17.dev1", "v0.6.16"),
         ("## [0.6.16]\n\n## [0.6.15]\n", "0.6.16\n", "v0.6.15"),
+        ("## [0.6.17]\n\n## [0.6.16]\n", "0.6.17.dev1", "v0.6.16"),
     ],
 )
 def test_the_previous_release_is_read_from_the_changelog(changelog, version, expected):
-    assert previous_release(changelog, version) == expected
+    assert _previous_release(changelog, version) == expected
 
 
 def test_the_previous_release_lacks_only_this_index():
@@ -100,7 +104,7 @@ def test_the_previous_release_lacks_only_this_index():
     comparing against an older release."""
     import subprocess
 
-    tag = previous_release(
+    tag = _previous_release(
         (REPO / "CHANGELOG.md").read_text(), (REPO / "VERSION").read_text()
     )
     shown = subprocess.run(
