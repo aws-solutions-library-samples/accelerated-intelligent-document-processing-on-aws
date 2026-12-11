@@ -197,6 +197,8 @@ client.publish.print_deployment_urls(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
+client.chat.start_session(...)
+client.chat.stream_message(...)
 
 # Testing operations
 client.testing.load_test(...)
@@ -2844,25 +2846,90 @@ for finding in report.findings:
 
 ## Chat Operations
 
+The [Agent Companion Chat](./agent-companion-chat.md) from Python, with the operator's own AWS credentials. `idp-cli chat` is built on `start_session` and `stream_message`.
+
+A session always includes the Analytics and Error Analyzer agents and never the Quick Start agent. The Code Intelligence Agent and the External MCP agents are included only in a session started with `enable_code_intelligence=True` or `enable_external_mcp_agents=True`. Both send their question to a service outside the deployment, so they are off unless you ask for them.
+
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+
+### Sessions with the Code Intelligence Agent or External MCP agents
+
+An opt-in agent must never see the results of Analytics or Error Analyzer turns that ran before it was added to a conversation (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The web UI keeps a record of that per session for each signed-in user. The SDK runs with no signed-in user and keeps no such record, so it enforces the rule by refusing any request it cannot prove safe.
+
+What the opt-ins allow:
+
+- **A new session with the opt-in agents.** Call `start_session`, or call `send_message` or `stream_message` without a `session_id`. The session ID is generated, so the session starts with no memory.
+- **Continuing that session in the same process, through the same client, with the same opt-ins.** Every turn reaches the same orchestrator, and the session is never rebuilt from memory. Switching to another session and back is allowed.
+- **Within that session, the same rule as the web UI.** Once the Analytics or Error Analyzer agent has returned a result, the opt-in agents answer that they are not available for the rest of the session. Start a new session to use them again.
+
+What they do not allow, each raising `ChatSessionRefusedError` before anything is sent to any agent:
+
+- **Continuing a session this client did not start, with either opt-in.** That covers a session started by another process, by an earlier run of your program, by `idp-cli chat`, by the web UI, or by another `IDPClient` in the same process. The SDK cannot tell whether such a session's earlier turns hold Analytics or Error Analyzer results.
+- **Continuing a session with opt-ins other than the ones it was started with.** That covers adding an opt-in, removing one and switching between them. A session keeps the agents it was started with.
+
+A request with neither opt-in still continues any session by its ID, including one started elsewhere, as before. An opt-in session can never be resumed after the process that started it exits.
+
 ### chat.send_message()
 
-Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — the operation behind `idp-cli chat`.
+Send one message and return the whole reply.
 
 **Parameters:**
 - `prompt` (str, required): Natural-language message
-- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
+- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response. When omitted, the message continues this client's current session if that session was started with the same opt-ins, and starts a new session otherwise
 - `stack_name` (str, optional): Stack name override
+- `enable_code_intelligence` (bool, keyword-only, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, keyword-only, default `False`): Include the External MCP agents configured for the stack
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with). Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with).
 
-The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
-
-The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+**Raises:** `ChatSessionRefusedError` when the request may not continue `session_id` (see above); `IDPProcessingError` if the request fails.
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")
 follow_up = client.chat.send_message("Which classes?", session_id=reply.session_id)
 print(follow_up.response)
+
+# A session with the External MCP agents, continued with the same opt-in
+first = client.chat.send_message(
+    "What does the ticketing tool know about this error?",
+    enable_external_mcp_agents=True,
+)
+more = client.chat.send_message(
+    "And the one before it?",
+    session_id=first.session_id,
+    enable_external_mcp_agents=True,
+)
+```
+
+### chat.start_session()
+
+Start a new session and make it the client's current one, building its agents before any message is sent.
+
+**Parameters (all keyword-only):**
+- `enable_code_intelligence` (bool, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, default `False`): Include the External MCP agents
+- `session_prefix` (str, default `"sdk"`): The session ID is generated as `<session_prefix>-<12 hex characters>`; `idp-cli chat` uses `cli`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `ChatSession` with `session_id` and `agent_names`. Raises `IDPProcessingError` if the agents cannot be built.
+
+### chat.stream_message()
+
+Send one message and stream the orchestrator's events as they arrive. It chooses the session and refuses exactly as `send_message` does, and takes the same parameters. It returns an async iterator: an event with `"data"` carries reply text (which can include the agents' `<thinking>` blocks), one with `"current_tool_use"` names the agent being called, and `"result"` ends the turn. A refusal is raised when you call it, before iteration begins. An error raised while iterating comes from the orchestrator and is not wrapped. Start the session with `start_session` first if you need its ID.
+
+```python
+import asyncio
+
+session = client.chat.start_session(enable_code_intelligence=True)
+
+async def ask(prompt):
+    async for event in client.chat.stream_message(
+        prompt, session_id=session.session_id, enable_code_intelligence=True
+    ):
+        if "data" in event:
+            print(event["data"], end="")
+
+asyncio.run(ask("How is the extraction prompt assembled?"))
 ```
 
 ## Manifest Operations
@@ -3147,6 +3214,7 @@ from idp_sdk import (
     IDPResourceNotFoundError,
     IDPValidationError,
     IDPTimeoutError,
+    ChatSessionRefusedError,
 )
 ```
 

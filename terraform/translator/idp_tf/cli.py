@@ -256,6 +256,17 @@ def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
     return out
 
 
+def called_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
+    """Every module path the tree calls, with ``count`` or without."""
+    out: set[tuple] = set()
+    for plan in tr.plans.values():
+        if plan.kind == "module":
+            child = (*path, plan.name)
+            out.add(child)
+            out |= called_modules(tr.children[plan.name], child)
+    return out
+
+
 def render_tree(tr: Translator) -> None:
     """Render every nested module (the root is rendered by the caller)."""
     for child in tr.children.values():
@@ -320,7 +331,8 @@ def tree_checks(tr: Translator) -> tuple[list[str], list[str], list[safety.Edge]
 def load_manifest(source: str) -> dict:
     """A previous release's idp-terraform.json, from a path or an HTTPS URL.
 
-    One that cannot be read, or is not a JSON object, is a
+    One that cannot be read, is not a JSON object, or holds a value the move
+    generation cannot read (:func:`moved.manifest_errors`) is a
     :class:`TranslationError`."""
     try:
         if source.startswith("https://"):
@@ -340,6 +352,12 @@ def load_manifest(source: str) -> dict:
         raise TranslationError(
             f"--previous-manifest {source}: not an idp-terraform.json (a JSON "
             f"object), but a JSON {type(data).__name__}"
+        )
+    errors = moved.manifest_errors(data)
+    if errors:
+        raise TranslationError(
+            f"--previous-manifest {source}: not an idp-terraform.json: "
+            + "; ".join(errors)
         )
     return data
 
@@ -491,7 +509,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if errors else 0
         if errors:
             raise TranslationError("\n".join(errors))
-        placed = moved.place_moves(moves, counted_modules(tr), previous_calls)
+        placed = moved.place_moves(
+            moves, counted_modules(tr), previous_calls, called_modules(tr)
+        )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])
         if args.label_template:

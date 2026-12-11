@@ -273,3 +273,50 @@ def test_ecarb_merging_into_confidence_metrics():
         f"     - ECARB@30: {field1_ecarb_30['pct_errors_caught'] * 100:.0f}% ({field1_ecarb_30['gain']:.1f}x)"
     )
     print("\n✅ ECARB metrics successfully merged with existing confidence metrics")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("errors_first", [True, False])
+def test_ecarb_counts_a_tie_at_the_cutoff_by_the_share_reviewed(errors_first):
+    """A confidence tie split by the review budget does not depend on input order.
+
+    Ten fields share one confidence and three of them are wrong, so the 30%
+    budget reviews three fields from inside the tie. stickler-eval 1.1.0 counts
+    the tie's errors by the share of it reviewed (3 x 3/10), whichever order
+    the documents arrive in. 1.0.2 counted whichever three it sorted first, so
+    the answer moved with the order: two errors with them first, none last.
+    """
+    from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
+        BulkStructuredModelEvaluator,
+    )
+    from stickler.structured_object_evaluator.models.confidence import (
+        ErrorCaptureAtBudgetMetric,
+    )
+
+    matches = [False] * 3 + [True] * 7
+    if not errors_first:
+        matches.reverse()
+    evaluator = BulkStructuredModelEvaluator(
+        confidence_metrics=[ErrorCaptureAtBudgetMetric(budgets=[0.30])]
+    )
+    for doc in range(5):
+        pair = matches[2 * doc : 2 * doc + 2]
+        evaluator.update_from_comparison_result(
+            {
+                "field_comparisons": [
+                    {"actual_key": f, "expected_key": f, "match": m}
+                    for f, m in zip(("Field1", "Field2"), pair)
+                ],
+                "prediction_confidences": {"Field1": 0.5, "Field2": 0.5},
+                "confusion_matrix": {"tp": sum(pair), "fp": 0, "tn": 0, "fn": 0},
+                "overall_score": sum(pair) / 2,
+            }
+        )
+
+    ecarb_30 = evaluator.compute().confidence_metrics["overall"][
+        "error_capture_at_budget"
+    ]["budgets"]["0.30"]
+
+    assert ecarb_30["fields_reviewed"] == 3
+    assert ecarb_30["errors_found"] == pytest.approx(0.9)
+    assert ecarb_30["pct_errors_caught"] == pytest.approx(0.3)

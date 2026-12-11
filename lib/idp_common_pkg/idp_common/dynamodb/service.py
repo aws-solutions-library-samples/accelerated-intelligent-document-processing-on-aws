@@ -17,6 +17,8 @@ import uuid
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
+from botocore.exceptions import BotoCoreError, ClientError
+
 from idp_common import testrun_documents
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
@@ -32,21 +34,38 @@ from idp_common.models import (
     coerce_revision,
     deserialize_issue_list,
     serialize_issue_list,
+    shorten_class_reasons,
 )
 from idp_common.review_queues.statuses import LEGACY_PENDING
+from idp_common.stored_pages import (
+    PAGES_STORED_ATTRIBUTES,
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+    UNWRITTEN_ATTRIBUTES_RESERVE,
+    append_review_history_entries,
+    expand_stored_pages,
+    expand_stored_review_history,
+    pack_pages,
+    pack_review_history,
+    page_list_budget,
+    stored_pages,
+    updated_attributes_size,
+)
 from idp_common.utils import cumulative_metering, merge_metering_data
 
 logger = logging.getLogger(__name__)
 
-#: The tracking-row attribute holding a document's review history: the legacy
-#: review's records, and an entry for each reprocess that superseded a finished
-#: review (``idp_common.run_plan.reprocess``).
-REVIEW_HISTORY_ATTRIBUTE = "HITLReviewHistory"
+# REVIEW_HISTORY_ATTRIBUTE, imported above, is the tracking-row attribute holding
+# a document's review history: the legacy review's records, and an entry for each
+# reprocess that superseded a finished review (``idp_common.run_plan.reprocess``).
+# A long history is folded into REVIEW_HISTORY_COMPRESSED_ATTRIBUTE; see
+# ``idp_common.stored_pages``.
 
 #: What ``read_review_record`` reads: the history, who finished the last review,
 #: and the queue cycle it was.
 REVIEW_RECORD_ATTRIBUTES = (
     REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
     "HITLStatus",
     "HITLReviewedBy",
     "HITLReviewedByEmail",
@@ -910,7 +929,10 @@ class DocumentDynamoDBService:
             expression_names["#PageCount"] = "PageCount"
             expression_values[":PageCount"] = document.num_pages
 
-        # Convert pages
+        # Convert pages. Packed below, once every other value of this update is
+        # known, because the page list's budget is what the rest leaves (#2439).
+        page_removals: List[str] = []
+        pages_to_store: List[Dict[str, Any]] = []
         if document.pages:
             pages_data = []
             for page_id, page in document.pages.items():
@@ -941,10 +963,7 @@ class DocumentDynamoDBService:
                 page_data.update(serialize_page_classification_signals(page))
                 pages_data.append(page_data)
 
-            if pages_data:
-                set_expressions.append("#Pages = :Pages")
-                expression_names["#Pages"] = "Pages"
-                expression_values[":Pages"] = pages_data
+            pages_to_store = pages_data
 
         # Convert sections
         if document.sections:
@@ -1252,6 +1271,27 @@ class DocumentDynamoDBService:
                 expression_names["#HasProcessingIssues"] = "HasProcessingIssues"
                 expression_values[":HasProcessingIssues"] = "true"
 
+        if pages_to_store:
+            # In whichever form fits what the rest of this update leaves (#2439),
+            # with the other form removed so a document that crossed the threshold
+            # between two steps does not keep a stale copy beside the current one.
+            stored = pack_pages(
+                pages_to_store,
+                shorten_reasons=shorten_class_reasons,
+                budget=page_list_budget(
+                    updated_attributes_size(expression_values),
+                    reserve=UNWRITTEN_ATTRIBUTES_RESERVE,
+                ),
+                document_key=document.input_key,
+            )
+            for name in PAGES_STORED_ATTRIBUTES:
+                expression_names[f"#{name}"] = name
+                if name in stored:
+                    set_expressions.append(f"#{name} = :{name}")
+                    expression_values[f":{name}"] = stored[name]
+                else:
+                    page_removals.append(f"#{name}")
+
         # Build update expression with optional REMOVE clause
         update_expression = "SET " + ", ".join(set_expressions)
 
@@ -1260,6 +1300,7 @@ class DocumentDynamoDBService:
         if document.hitl_status:
             if document.hitl_status not in LEGACY_PENDING:
                 remove_expressions.append("HITLPendingReview")
+        remove_expressions.extend(page_removals)
         if remove_expressions:
             update_expression += " REMOVE " + ", ".join(remove_expressions)
 
@@ -1334,9 +1375,9 @@ class DocumentDynamoDBService:
                 logger.warning(f"Error processing metering data: {e}, using empty dict")
                 doc.metering = {}
 
-        # Convert pages
-        pages_data = item.get("Pages", [])
-        if pages_data is not None:  # Ensure pages_data is not None before iterating
+        # Convert pages, from whichever form they were stored in (#2439).
+        pages_data = stored_pages(item)
+        if pages_data:
             for page_data in pages_data:
                 page_id = str(page_data.get("Id"))
                 text_uri = page_data.get("TextUri")
@@ -1569,7 +1610,14 @@ class DocumentDynamoDBService:
         # Create the main document item
         doc_item = self._document_to_create_item(document, expires_after)
         if review_history:
-            doc_item[REVIEW_HISTORY_ATTRIBUTE] = [dict(e) for e in review_history]
+            # Inline while it fits, folded as an append would leave it otherwise.
+            doc_item.update(
+                pack_review_history(
+                    [dict(e) for e in review_history],
+                    other_bytes=updated_attributes_size(doc_item),
+                    document_key=document.input_key,
+                )
+            )
 
         # Generate shard information for list partition
         list_pk, list_sk = self._generate_shard_info(document.queued_time)
@@ -1846,7 +1894,8 @@ class DocumentDynamoDBService:
 
         ``HITLReviewHistory`` and the attributes that say who finished the last
         review and in which queue cycle (``REVIEW_RECORD_ATTRIBUTES``). None of
-        them is on the ``Document`` model. Empty when the row does not exist.
+        them is on the ``Document`` model. Empty when the row does not exist. A
+        folded history is expanded, so ``HITLReviewHistory`` is the whole of it.
 
         Raises:
             DynamoDBError: If the DynamoDB operation fails
@@ -1858,7 +1907,7 @@ class DocumentDynamoDBService:
             projection_expression=", ".join(names),
             expression_attribute_names=names,
         )
-        return dict(item or {})
+        return dict(expand_stored_review_history(item or {}))
 
     def append_review_history(
         self, object_key: str, entries: Sequence[Mapping[str, Any]]
@@ -1866,26 +1915,38 @@ class DocumentDynamoDBService:
         """Append entries to a document's ``HITLReviewHistory``.
 
         Appended by DynamoDB (``list_append``), as every writer of the attribute
-        does, so a concurrent append is not lost. Requires the row to exist.
+        does, so a concurrent append is not lost, and the history folded after
+        if it no longer fits (``idp_common.stored_pages``). Requires the row to
+        exist.
 
         Raises:
             DynamoDBError: If the DynamoDB operation fails
         """
         if not entries:
             return
-        self.client.update_item(
-            key={"PK": f"doc#{object_key}", "SK": "none"},
-            update_expression=(
-                "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
-            ),
-            expression_attribute_names={"#h": REVIEW_HISTORY_ATTRIBUTE},
-            expression_attribute_values={
-                ":empty": [],
-                ":entries": [dict(e) for e in entries],
-            },
-            return_values="NONE",
-            condition_expression="attribute_exists(PK)",
-        )
+        try:
+            append_review_history_entries(
+                self.client.table,
+                {
+                    "Key": {"PK": f"doc#{object_key}", "SK": "none"},
+                    "UpdateExpression": (
+                        "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
+                    ),
+                    "ExpressionAttributeNames": {"#h": REVIEW_HISTORY_ATTRIBUTE},
+                    "ExpressionAttributeValues": {
+                        ":empty": [],
+                        ":entries": [dict(e) for e in entries],
+                    },
+                    "ConditionExpression": "attribute_exists(PK)",
+                },
+            )
+        except ClientError as e:
+            error = e.response.get("Error") or {}
+            raise DynamoDBError(
+                f"Update item failed: {error.get('Message')}", error.get("Code")
+            ) from e
+        except BotoCoreError as e:
+            raise DynamoDBError(f"BotoCore error: {e}") from e
 
     def remove_attributes(self, object_key: str, names: Sequence[str]) -> None:
         """Remove the named attributes from a document's tracking row.
@@ -2817,6 +2878,7 @@ class DocumentDynamoDBService:
                 sections_data.append(section_data)
             item["Sections"] = sections_data
 
+        run_pages: List[Dict[str, Any]] = []
         if document.pages:
             pages_data = []
             for page_id, page in document.pages.items():
@@ -2838,10 +2900,25 @@ class DocumentDynamoDBService:
                 page_snapshot.update(serialize_page_classification_signals(page))
                 pages_data.append(page_snapshot)
             if pages_data:
-                item["Pages"] = pages_data
+                run_pages = pages_data
 
         if expires_after:
             item["ExpiresAfter"] = expires_after
+
+        if run_pages:
+            # Bounded like the live item's list (#2439): a run item is the same
+            # size problem, written whole once with put_item, so everything else
+            # on it is known and only a small margin is reserved.
+            item.update(
+                pack_pages(
+                    run_pages,
+                    shorten_reasons=shorten_class_reasons,
+                    budget=page_list_budget(
+                        updated_attributes_size(item), reserve=1024
+                    ),
+                    document_key=document.input_key,
+                )
+            )
 
         item = convert_floats_to_decimal(item)  # type: ignore[assignment]
         # Idempotent create: EventBridge delivers Step Functions events
@@ -2902,7 +2979,7 @@ class DocumentDynamoDBService:
             if exclusive_start_key:
                 kwargs["exclusive_start_key"] = exclusive_start_key
             response = self.client.query(**kwargs)
-            runs.extend(response.get("Items", []))
+            runs.extend(expand_stored_pages(run) for run in response.get("Items", []))
             exclusive_start_key = response.get("LastEvaluatedKey")
             if not exclusive_start_key:
                 break
@@ -2915,7 +2992,9 @@ class DocumentDynamoDBService:
     ) -> Optional[Dict[str, Any]]:
         """Get a single run (version) item for a document."""
         item = self.client.get_item({"PK": f"doc#{object_key}", "SK": f"run#{run_id}"})
-        return convert_decimals_to_native(item) if item else None  # type: ignore[return-value]
+        if not item:
+            return None
+        return convert_decimals_to_native(expand_stored_pages(item))  # type: ignore[return-value]
 
     def delete_document_run(self, object_key: str, run_id: str) -> bool:
         """

@@ -66,6 +66,14 @@ _FINISHED_HITL_STATUSES = frozenset(FINISHED_HITL_STATUSES)
 # scripts/tests/test_resolver_log_sanitizer.py.
 from log_sanitizer import sanitize_event_for_logging  # noqa: E402
 
+# Vendored verbatim from idp_common/stored_pages.py, for the same reason: a long
+# document's page list (#2439) and review history are stored compressed on its
+# record, and this answer returns the record whole, so both are expanded back
+# into Pages and HITLReviewHistory here.
+# lib/idp_common_pkg/tests/unit/test_stored_pages_vendored.py fails if the copy
+# drifts.
+from stored_pages import expand_stored_item  # noqa: E402
+
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
@@ -323,7 +331,7 @@ def _batch_get_documents(table_name, object_keys):
 
             for item in response.get("Responses", {}).get(table_name, []):
                 # Convert DynamoDB JSON to regular dict
-                doc = _unmarshall_item(item)
+                doc = expand_stored_item(_unmarshall_item(item))
                 if doc and doc.get("ObjectKey"):
                     documents[doc["ObjectKey"]] = doc
 

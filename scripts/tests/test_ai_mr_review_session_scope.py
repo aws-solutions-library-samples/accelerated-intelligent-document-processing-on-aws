@@ -18,9 +18,12 @@ loopback interface only, on a port the OS picks, for the length of one test.
 
 Runs offline whenever a usable CLI at the pinned version is present: the
 ``claude`` on ``PATH``, or ``AI_REVIEW_CLAUDE_BIN``. It skips, saying why,
-otherwise — neither CI job that runs this suite installs the CLI, so in CI it
-skips. ``AI_REVIEW_PROBE_ANY_VERSION=1`` runs it against another version, which is
-how to check a version before moving the pin.
+otherwise. In CI it runs: the jobs that run this suite (GitLab ``unit_tests``,
+GitHub ``scripts_coverage``) put the pinned CLI on ``PATH`` for
+``scripts/sdlc/tests/test_failure_agent_session_scope.py``, and only that test is
+made to fail rather than skip when the CLI is missing.
+``AI_REVIEW_PROBE_ANY_VERSION=1`` runs it against another version, which is how to
+check a version before moving the pin.
 
 Each case has a positive control (a file inside the worktree must be served), so
 a CLI that refuses everything cannot pass.

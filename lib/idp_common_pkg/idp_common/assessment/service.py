@@ -1886,6 +1886,14 @@ class AssessmentService:
                 image_content = image.prepare_image(
                     image_uri, target_width, target_height
                 )
+                # Fit here rather than only at attachment, so a page padded to the
+                # aspect ratio limit (#2435) is named in the warning; the fit at
+                # attachment is then a pass-through. Without the padding, a page
+                # Amazon Nova rejects for its shape fails the assessment of the
+                # section holding it on every attempt.
+                image_content, _fit = image.fit_image_to_bedrock_limit(
+                    image_content, image_label=f"page {page_id}"
+                )
                 page_images.append(image_content)
 
             t3 = time.time()

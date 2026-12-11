@@ -92,6 +92,14 @@ files = find_matching_files(
 files = find_matching_files(bucket="output-bucket", pattern="documents/**/result.json")
 ```
 
+## Retries
+
+`get_s3_client()` builds its client with `idp_common.aws_retry.S3_RETRY_CONFIG`,
+botocore's `standard` mode with 5 attempts, which is the attempt count `legacy` mode
+gave S3 before botocore 1.44.0 made `standard` (3 attempts) the default. `Document`'s
+compress, decompress and `from_s3` clients and the configuration revision store use the
+same setting.
+
 ## S3 URI Format
 
 All S3 functions accept URIs in the standard format: `s3://bucket-name/key/path`

@@ -815,6 +815,18 @@ in. A setting someone changed is left as it is, with a warning, for versioning
 policy (one without a deny on non-TLS requests). Every call on the bucket names your
 account as its expected owner.
 
+`idp-cli delete --terraform` makes the same owner check on the bucket that the
+directory's `backend.tf` names, before it runs `terraform init` or changes anything in
+the directory. If that bucket belongs to another account, or your credentials cannot
+list it, the delete stops with `✗ Error: state bucket <bucket> exists but is not
+readable as a bucket of account <account-id> ...` and exits 1. If the bucket no longer
+exists, it stops with an error saying there is no state of the deployment to destroy.
+Terraform's S3 backend sends no expected owner of its own, so a `terraform` command you
+run by hand in the directory does not get this check, and nor does a `backend.tf` you
+wrote yourself, which `idp-cli` leaves to you. The check reads `backend.tf` as
+`idp-cli` writes it, one setting per line; it does not follow an edit to that file, an
+`override.tf` or a `-backend-config` passed through `TF_CLI_ARGS_init`.
+
 Two directory changes are refused rather than carried out. A directory that already
 holds a local `terraform.tfstate` cannot be switched to `s3`, because moving an
 existing state into S3 (`terraform init -migrate-state`) is not supported yet; it is
@@ -827,8 +839,8 @@ own:
 
 | Permission | Resource | Why |
 |---|---|---|
-| `sts:GetCallerIdentity` | — | the account id in the bucket name |
-| `s3:ListBucket` | the state bucket | `HeadBucket`, and the backend listing the state |
+| `sts:GetCallerIdentity` | — | the account id in the bucket name, and the owner check on delete |
+| `s3:ListBucket` | the state bucket | `HeadBucket` (on deploy and on delete), and the backend listing the state |
 | `s3:CreateBucket`, `s3:PutBucketVersioning`, `s3:PutBucketPublicAccessBlock`, `s3:PutEncryptionConfiguration`, `s3:PutBucketPolicy` | the state bucket | creating it, on the first deploy |
 | `s3:GetBucketVersioning`, `s3:GetBucketPublicAccessBlock`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPolicy` | the state bucket | checking a reused bucket's settings |
 | `s3:GetObject`, `s3:PutObject` | `<bucket>/<stack-name>/terraform.tfstate` | reading and writing the state |
@@ -1149,6 +1161,9 @@ Three things in the module do what CloudFormation does implicitly on an update:
   earlier release, so an upgrade that skips releases is covered too. A block is in
   the `moved.tf` of the module that holds both of its ends (`modules/<name>/moved.tf`
   in the module tree), and only a move between modules is in the root `moved.tf`.
+  A nested stack that a release starts or stops creating conditionally gets a
+  block too, because its module call changes between `module.<name>` and
+  `module.<name>[0]`, which Terraform does not follow on its own.
   Terraform applies them as part of the plan; there is nothing to run.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a

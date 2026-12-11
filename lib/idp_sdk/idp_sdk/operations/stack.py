@@ -524,8 +524,14 @@ class StackOperation:
             StackDeletionResult whose ``retained_resources`` lists what was left,
             in the shape of the CloudFormation path's retained-resource report.
 
+        When the directory keeps its state in S3 (a ``backend.tf`` idp-cli
+        wrote), the state bucket must be a bucket of the caller's account, as
+        on deploy; that is checked before ``init`` and before anything in the
+        directory changes.
+
         Raises:
-            IDPConfigurationError: Binary or directory missing.
+            IDPConfigurationError: Binary or directory missing, or the state
+                bucket belongs to another account or does not exist.
             IDPStackError: A Terraform command failed.
         """
         from pathlib import Path
@@ -550,6 +556,10 @@ class StackOperation:
                 )
 
         role = tf.check_assume_role_arn(assume_role_arn)
+        # Terraform's S3 backend names no expected owner, so the bucket is
+        # checked here, as on deploy, before init reads anything from it and
+        # before the directory is changed.
+        tf.verify_state_backend(directory, self._client._region)
         if role:
             tf.set_assume_role(directory / "main.tf", role, self._client._region)
         # A module swap an interrupted deploy left half done is finished or

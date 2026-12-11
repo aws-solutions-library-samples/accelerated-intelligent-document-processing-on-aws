@@ -404,7 +404,18 @@ jobs:
           cfn-lint: "true"
           ui-deps: "true"
 
+      # The pinned Claude Code CLI: test_failure_agent_session_scope.py runs the
+      # failure agent's real argv on it and skips without it. The spec is
+      # failure_agent.CLAUDE_CODE_NPM_SPEC, asserted equal by test_failure_agent.py.
+      - name: Install the pinned Claude Code CLI
+        run: |
+          npm install -g "@anthropic-ai/claude-code@2.1.281"
+          claude --version
+
       - name: Coverage report and ratchet for the scripts tree
+        env:
+          # Fail, rather than skip, the session-scope test without the CLI above.
+          FAILURE_AGENT_REQUIRE_CLI: "1"
         run: |
           make coverage-all-cicd COVERAGE_CICD_SKIP= COVERAGE_ARGS="--only scripts"
           make check-coverage-debt CHECK_COVERAGE_DEBT_ARGS="--require-tree scripts"

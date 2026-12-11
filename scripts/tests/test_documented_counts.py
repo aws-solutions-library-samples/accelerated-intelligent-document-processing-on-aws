@@ -183,9 +183,11 @@ def derive_gates_in_developer_tests() -> int:
 def derive_requireable_contexts_with_a_shared_gate() -> int:
     """How many GitHub status-check contexts the shared gates are spread across.
 
-    A context is a job, so this counts jobs holding at least one shared gate: the one
-    in ``developer-tests.yml`` plus each job in ``security-checks.yml`` that holds
-    one.
+    A context is a job, so this counts jobs holding at least one shared gate in
+    ``developer-tests.yml`` and ``security-checks.yml``. ``dep-audit.yml`` holds the
+    dependency audit and is deliberately not read: its ``pull_request`` trigger is
+    path-filtered, so its context can never be required (see
+    ``MUST_STAY_ADVISORY`` in ``test_check_branch_protection.py``).
     """
     parity = _parity_module()
     contexts = 0
@@ -326,7 +328,7 @@ DOCUMENTED_COUNTS = (
         patterns=(rf"\b{_NUMBER}\s+requireable contexts\b",),
         probes=("so those gates produce {n}\nrequireable contexts",),
         documents=("CLAUDE.md", "scripts/sdlc/docs/CI_TEST_COVERAGE.md"),
-        why="GitHub jobs holding at least one shared gate, across the two workflows",
+        why="GitHub jobs holding at least one shared gate, across the two unfiltered gate workflows",
     ),
     DocumentedCount(
         name="tracked Python files",

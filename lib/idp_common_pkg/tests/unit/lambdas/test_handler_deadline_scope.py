@@ -3,9 +3,9 @@
 
 """A handler's invocation deadline ends with the invocation that published it.
 
-Three deployed entry points publish the time their invocation must finish, so the
+Four deployed entry points publish the time their invocation must finish, so the
 Bedrock retry ladders they reach stop before the function is killed: both extraction
-handlers and the assessment handler. ``set_lambda_deadline_epoch`` writes process-wide
+handlers, the assessment handler and the evaluation handler. ``set_lambda_deadline_epoch`` writes process-wide
 state as well as a ContextVar, and each of them used to leave both set when it
 returned, so whatever ran next in the same process read a deadline belonging to an
 invocation that had already ended. In a test run that is every later test on the same
@@ -70,6 +70,9 @@ shard_runtime = _load(
 )
 assessment_index = _load(
     "deadline_scope_assessment_index", "assessment_function/index.py"
+)
+evaluation_index = _load(
+    "deadline_scope_evaluation_index", "evaluation_function/index.py"
 )
 
 
@@ -175,12 +178,34 @@ def _drive_assessment(monkeypatch, seen, fail):
     )
 
 
+def _drive_evaluation(monkeypatch, seen, fail):
+    monkeypatch.setenv("WORKING_BUCKET", "")
+    monkeypatch.setattr(evaluation_index, "get_config", lambda **kw: IDPConfig())
+    monkeypatch.setattr(evaluation_index, "_get_document_service", MagicMock)
+    monkeypatch.setattr(
+        evaluation_index, "load_baseline_document", lambda key: _document()
+    )
+    # The reporting invoke is best-effort and caught; a stub keeps it offline.
+    monkeypatch.setattr(evaluation_index, "boto3", MagicMock())
+    service = MagicMock()
+    service.evaluate_document.side_effect = _service_call(
+        seen, fail, lambda **kw: kw["actual_document"]
+    )
+    monkeypatch.setattr(
+        evaluation_index,
+        "evaluation",
+        SimpleNamespace(EvaluationService=lambda **kw: service),
+    )
+    return evaluation_index.handler({"document": _document().to_dict()}, _Context())
+
+
 DRIVEN_PUBLISHERS: dict[str, Callable[..., Any]] = {
     "patterns/unified/src/extraction_function/index.py": _drive_extraction,
     "patterns/unified/src/extraction_function/sfn_runtime_handler.py": (
         _drive_shard_runtime
     ),
     "patterns/unified/src/assessment_function/index.py": _drive_assessment,
+    "patterns/unified/src/evaluation_function/index.py": _drive_evaluation,
 }
 
 
