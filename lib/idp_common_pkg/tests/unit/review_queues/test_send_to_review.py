@@ -150,6 +150,19 @@ class TestSend:
         assert env.store.get_item(read).case_title == "Order number 1042"
         assert env.store.get_item("b.pdf").case_title is None
 
+    def test_a_document_no_workflow_read_gets_no_case_title(self, env):
+        # The attributes a workflow sets, on documents no workflow submitted.
+        keys = ("in/packet.pdf", "workflows/c-other/read/packet.pdf")
+        env.sender.get_document = lambda key: SimpleNamespace(
+            **{**vars(_document(key)), "attributes": dict(READ_ATTRIBUTES)}
+        )
+        for key in keys:
+            _row(env, key)
+        _send(env, *keys)
+        for key in keys:
+            assert env.store.get_item(key).state == "OPEN"
+            assert env.store.get_item(key).case_title is None
+
     def test_the_view_carries_the_send_reason(self, env):
         from idp_common.review_queues.service import item_view
 

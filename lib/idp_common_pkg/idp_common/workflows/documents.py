@@ -62,6 +62,7 @@ from typing import Any, Optional
 from ..review_queues.statuses import LegacyHitlStatus, ReviewStatus
 from .cases import CaseStore, now_iso
 from .compiler import DOCUMENT_FAILED, DOCUMENT_TIMED_OUT
+from .ids import KEY_PREFIX
 from .metrics import WorkflowMetrics, seconds_between
 from .steps import (
     SYSTEM,
@@ -74,9 +75,6 @@ from .steps import (
 
 logger = logging.getLogger(__name__)
 
-#: Where submitted documents are written in the InputBucket, and where the host writes
-#: their results in the OutputBucket (the output key is the input key).
-KEY_PREFIX = "workflows/"
 DOCWAIT_PREFIX = "DOCWAIT#"
 DOCWAIT_SK = "DOCWAIT"
 TOKEN_PREFIX = "TOKEN#"

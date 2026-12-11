@@ -318,19 +318,28 @@ def recognize_finalize(
     )
 
 
-def case_title_of(document: Any) -> Optional[str]:
+def case_title_of(document: Any, object_key: Optional[str] = None) -> Optional[str]:
     """The title of the workflow case whose step read ``document``, or ``None``.
 
-    A workflow's ``run_profile`` step submits a document with the case's id, the
-    step's id and the case's identifiers as attributes. The title is made from them
-    as the case's own review items' title is (``workflows.cases.case_title``).
+    A workflow's ``run_profile`` step submits a document under
+    ``workflows/<caseId>/<stepId>/`` with the case's id, the step's id and the case's
+    identifiers as attributes (``workflows.ids.submitting_case``). The title is
+    made from them as the case's own review items' title is
+    (``workflows.cases.case_title``). Any other document has none, whatever
+    attributes it carries. ``object_key`` is the document's key, by default its
+    ``input_key``.
     """
-    from idp_common.workflows.cases import case_title
-
     attributes = getattr(document, "attributes", None) or {}
-    case_id = attributes.get("case_id")
-    if not isinstance(case_id, str) or not case_id or "step_id" not in attributes:
+    if "case_id" not in attributes or "step_id" not in attributes:
         return None
+    from idp_common.workflows.cases import case_title
+    from idp_common.workflows.ids import submitting_case
+
+    doc_key = object_key or getattr(document, "input_key", None) or ""
+    submitted = submitting_case(doc_key, attributes)
+    if submitted is None:
+        return None
+    case_id = submitted[0]
     identifiers = {
         key: value
         for key, value in attributes.items()
@@ -404,7 +413,7 @@ def place_for_review(
         supersede = item if live else None
     record = ReviewItemRecord(
         doc_key=doc_key,
-        case_title=case_title_of(document),
+        case_title=case_title_of(document, doc_key),
         cycle_id=cycle_id,
         profile=getattr(document, "config_version", None) or "default",
         config_revision=getattr(document, "config_revision", None),

@@ -208,7 +208,7 @@ class SendToReviewService:
         now_iso = _iso(now)
         record = ReviewItemRecord(
             doc_key=key,
-            case_title=case_title_of(document),
+            case_title=case_title_of(document, key),
             cycle_id=keys.new_cycle_id(now_ms),
             profile=getattr(document, "config_version", None)
             or row.get("ConfigVersion")
