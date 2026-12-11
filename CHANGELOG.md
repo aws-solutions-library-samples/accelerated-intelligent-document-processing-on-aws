@@ -139,6 +139,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The Test Sets page's generation outcome messages are in French (Canada).** The messages shown when a synthetic-data generation job completes or fails, and the name of a generating set started elsewhere without one, were English in both languages.
 
+- **`idp-feature-cli build` accepts an extension UI bundle up to 1 MiB.** The limit was 500 KiB, so a bundle that carries its own translations and is between the two sizes now builds instead of being rejected as suspiciously large. See [Follow the web UI's language](docs/feature-platform-developer-guide.md#optional-follow-the-web-uis-language).
+
 ### Fixed
 
 - **A ConfBench ingest and a Test Studio add-documents run no longer write the same test set at once, and a late-finishing ingest no longer re-registers a set that was failed or deleted.** The Test Set - ConfBench extension (0.1.5) now records which ingest job holds its test set. It refuses to start on a set that another job, such as Test Studio adding documents to it or deleting it, still holds, and says so when you start it. An ingest that no longer holds its set when it finishes leaves the set as it is and is marked failed with the reason; an ingest already running when the extension is updated ends this way and can be started again. The extension's permission on the host tracking table is also limited to its own test-set records. See [How the ingest works](docs/extensions/confbench-testset.md#how-the-ingest-works).
