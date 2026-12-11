@@ -45,7 +45,8 @@ labels for evaluating OCR, classification, and extraction:
 
 ## Where to use it
 
-Once installed, the generator is reachable from:
+Once installed, the generator is reachable from these places, for users in the
+`Admin` or `Author` group:
 
 - **Test Studio → Test Sets → Create test set → Generate synthetic documents** —
   a wizard option (shown only when this extension is installed) to generate from a
@@ -88,11 +89,13 @@ A self-contained extension stack that plugs into the host contract:
 
 - **FeatureApi** (HTTP API + Cognito JWT) — `POST /generate` and
   `/generate-from-config` enqueue a job (each takes a destination: `testSetName`
-  to create a new set, or `testSetId` to append to an existing one; both require
-  the caller to be in the `Admin` or `Author` group); `POST /estimate-cost`
-  returns a cost/time band; `POST /suggest-scenario` proposes scenario themes via
-  Bedrock; `GET /jobs` lists in-flight jobs and `GET /jobs/{id}` returns one
-  job's status.
+  to create a new set, or `testSetId` to append to an existing one);
+  `POST /estimate-cost` returns a cost/time band; `POST /suggest-scenario`
+  proposes scenario themes via Bedrock; `GET /jobs` lists in-flight jobs and
+  `GET /jobs/{id}` returns one job's status. The four `POST` routes require the
+  `Admin` or `Author` group, the groups that can create a test set. The `GET`
+  routes, including `GET /config`, require one of the groups Test Studio
+  serves: `Admin`, `Author` or `Annotator`.
 - **BootstrapProcessor** (SQS-driven Lambda) — authors/resolves the document
   class schema, writes it into the target configuration profile, and invokes the
   AgentCore Runtime asynchronously. A job generating from a class already in a

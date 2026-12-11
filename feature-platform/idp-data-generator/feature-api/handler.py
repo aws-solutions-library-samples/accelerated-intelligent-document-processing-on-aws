@@ -11,6 +11,11 @@ contracts/generation-job.schema.json specifies.
 
 Routes
 ------
+Every route requires a group before it reads its body: /generate,
+/generate-from-config, /estimate-cost and /suggest-scenario admit Admin and Author;
+/jobs, /jobs/{jobId} and /config admit Admin, Author and Annotator, the groups that
+can open Test Studio. Any other caller gets 403.
+
 POST /generate
     Body (one of):
       - { prompt: str, className?: str, scenario?: str, docCount?: int,
@@ -126,6 +131,7 @@ class _Forbidden(Exception):
 
 
 _WRITE_GROUPS = ("Admin", "Author")
+_TEST_STUDIO_GROUPS = ("Admin", "Author", "Annotator")
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
@@ -142,8 +148,21 @@ def _caller_groups(event: Dict[str, Any]) -> list:
 
 
 def _require_write_group(event: Dict[str, Any]) -> None:
+    """Generation and the generate form's helpers: the groups that can create a set."""
     if not any(g in _WRITE_GROUPS for g in _caller_groups(event)):
         raise _Forbidden("generating test sets requires the Admin or Author group")
+
+
+def _require_test_studio_group(event: Dict[str, Any]) -> None:
+    """Job progress and the feature's own details: the groups Test Studio serves.
+
+    The same groups as the host's ``TEST_STUDIO_GROUPS``, since Test Studio's lists are
+    what poll these routes.
+    """
+    if not any(g in _TEST_STUDIO_GROUPS for g in _caller_groups(event)):
+        raise _Forbidden(
+            "reading generation jobs requires the Admin, Author or Annotator group"
+        )
 
 
 def _int_field(body: Dict[str, Any], name: str, default: int, lo: int, hi: int) -> int:
@@ -580,14 +599,19 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             _require_write_group(event)
             return _handle_generate_from_config(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/estimate-cost"):
+            _require_write_group(event)
             return _handle_estimate_cost(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/suggest-scenario"):
+            _require_write_group(event)
             return _handle_suggest_scenario(json.loads(event.get("body") or "{}"))
         if method == "GET" and "/jobs/" in path:
+            _require_test_studio_group(event)
             return _handle_get_job(path.rsplit("/jobs/", 1)[-1])
         if method == "GET" and path.endswith("/jobs"):
+            _require_test_studio_group(event)
             return _handle_list_active_jobs()
         if method == "GET" and path.endswith("/config"):
+            _require_test_studio_group(event)
             return _resp(
                 200, {"featureId": "idp-data-generator", "version": _FEATURE_VERSION}
             )

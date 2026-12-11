@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
+from idp_common.aws_retry import S3_RETRY_CONFIG
+
 logger = logging.getLogger(__name__)
 
 
@@ -299,6 +301,36 @@ def _elide_middle(text: str, max_bytes: int, tail_bytes: int) -> str:
 
 def _already_elided(text: str) -> bool:
     return _ELISION_MARKER_PREFIX in text and _ELISION_MARKER_SUFFIX in text
+
+
+def shorten_class_reasons(
+    pages_data: List[Dict[str, Any]], cap: int
+) -> List[Dict[str, Any]]:
+    """A copy of a stored page list with each ``ClassReason`` bounded to ``cap`` bytes.
+
+    The reason-shortening step of ``idp_common.stored_pages.pack_pages``, which
+    takes it as a parameter so that module stays free of ``idp_common`` imports.
+    A reason is shortened from the middle (``_elide_middle``); at ``cap`` 0 it is
+    replaced by the elision marker alone, so a page whose reason was not stored
+    never reads as a page that had none. Pages without a reason are passed
+    through unchanged, and nothing else on a page is touched.
+    """
+    capped = []
+    for page in pages_data:
+        reason = page.get("ClassReason")
+        if not reason:
+            capped.append(page)
+            continue
+        page = dict(page)
+        if cap <= 0:
+            page["ClassReason"] = (
+                f"{_ELISION_MARKER_PREFIX}{len(reason.encode('utf-8'))} bytes"
+                f"{_ELISION_MARKER_SUFFIX}"
+            )
+        else:
+            page["ClassReason"] = _elide_middle(reason, cap, cap // 4)
+        capped.append(page)
+    return capped
 
 
 @dataclass
@@ -1545,7 +1577,7 @@ class Document:
         try:
             import boto3
 
-            s3_client = boto3.client("s3")
+            s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
             response = s3_client.head_object(Bucket=input_bucket, Key=input_key)
             metadata = response.get("Metadata", {})
             # Attribute VALUES are never logged: an account or claim number can be
@@ -1655,7 +1687,7 @@ class Document:
         from idp_common.utils.transient_errors import reraise_if_transient
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         # Create a basic document structure
         document = cls(
@@ -1817,7 +1849,7 @@ class Document:
         import boto3
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         # Generate unique S3 key with timestamp
         timestamp = str(int(time.time() * 1000))  # milliseconds for uniqueness
@@ -1892,7 +1924,7 @@ class Document:
         from idp_common.utils import parse_s3_uri
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         try:
             # Extract S3 key from URI

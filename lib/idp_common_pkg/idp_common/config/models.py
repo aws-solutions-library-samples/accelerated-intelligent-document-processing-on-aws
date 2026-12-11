@@ -3662,8 +3662,7 @@ class ChatConfig(RegionalModelDefaults):
         default=(
             "You are an assistant that answers questions about the attached "
             "document text. If you don't know the answer, say so. Do not "
-            "invent information. Use the prior chat history provided as "
-            "context. Respond in plain text, not JSON."
+            "invent information. Respond in plain text, not JSON."
         ),
         description="System prompt for the Chat-with-Document assistant",
     )
@@ -6237,7 +6236,7 @@ class IDPConfig(BaseModel):
         unset it is inferred from the prompt, and the prompt the inference reads
         depends on the granularity, so the residual case is caught at the point
         the request is built instead (see
-        ``ClassificationService._packet_text_unavailable_error``). That split is
+        ``ClassificationService._packet_text_verdict``). That split is
         deliberate: a config-load failure must be a thing the operator can act
         on from the message alone.
         """

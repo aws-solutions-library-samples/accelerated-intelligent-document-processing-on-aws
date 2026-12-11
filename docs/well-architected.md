@@ -382,9 +382,13 @@ in a VPC you supply, which is a prerequisite for `ApiGatewayVisibility=PRIVATE`.
 reference interface-endpoint stack is provided in `scripts/vpc-endpoints.yaml`. See
 [Private Network Deployment](./deployment-private-network.md).
 
-**Security in the build.** Two independent gates run on every GitHub pull request via
-`.github/workflows/security-checks.yml` and on every GitLab push and merge request in
-`fast_checks`. `make srt-scan` runs the Sample Security Review Tool for code and
+**Security in the build.** Two independent gates run in both CIs. `make srt-scan` runs
+on every GitHub pull request (`.github/workflows/security-checks.yml`) and every GitLab
+push and merge request (`fast_checks`). `make dep-audit` runs nightly on `develop` and
+on a pull request, merge request or push that touches a dependency file, the
+allowlist or the audit itself (`.github/workflows/dep-audit.yml`, and `fast_checks` on
+GitLab), so a newly published advisory is reported within a day without turning
+unrelated changes red. `make srt-scan` runs the Sample Security Review Tool for code and
 infrastructure findings and fails on high-priority findings. `make dep-audit` matches
 every pinned Python and Node dependency against the OSV database and fails on HIGH or
 above — SRT's SBOM stage inventories dependencies but does no vulnerability matching, so

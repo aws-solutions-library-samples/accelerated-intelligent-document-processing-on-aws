@@ -2431,6 +2431,10 @@
     "message": "Synchroniser avec BDA",
     "sourceHash": "bca9acd39bf9963e"
   },
+  "configuration.builder.generateWritersOnly": {
+    "message": "La génération d’un jeu de tests est réservée aux administrateurs et aux auteurs.",
+    "sourceHash": "ee70cdace3b66300"
+  },
   "configuration.builder.routingTab": {
     "message": "Règles d’acheminement",
     "sourceHash": "2cf589794a6f8d04"
@@ -2467,9 +2471,21 @@
     "message": "Configuration : {profile}",
     "sourceHash": "3db87faf4115ea44"
   },
+  "configuration.layout.syncAction": {
+    "message": "synchroniser ce profil avec BDA",
+    "sourceHash": "2115867b350cf835"
+  },
   "configuration.layout.unsavedChanges": {
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
+  },
+  "configuration.profiles.activateAction": {
+    "message": "rendre ce profil de configuration actif",
+    "sourceHash": "1372e66e224e14da"
+  },
+  "configuration.profiles.activateErrorHeader": {
+    "message": "Profil non activé",
+    "sourceHash": "79b261f2102382c7"
   },
   "configuration.profiles.cancel": {
     "message": "Annuler",
@@ -2498,6 +2514,14 @@
   "configuration.profiles.created": {
     "message": "Profil de configuration « {profile} » créé.",
     "sourceHash": "26b82a076288fccf"
+  },
+  "configuration.profiles.deleteAction": {
+    "message": "supprimer des profils de configuration",
+    "sourceHash": "95224392bfb04c81"
+  },
+  "configuration.profiles.deleteErrorHeader": {
+    "message": "Profils non supprimés",
+    "sourceHash": "39980752fc4ce85a"
   },
   "configuration.profiles.descriptionLabel": {
     "message": "Description (facultative)",
@@ -2683,13 +2707,13 @@
     "message": "La valeur de découpage en sections sera refusée",
     "sourceHash": "caac75677dca32c1"
   },
+  "configuration.profiles.syncAction": {
+    "message": "synchroniser ce profil vers BDA",
+    "sourceHash": "cb737f8d4e29cde9"
+  },
   "configuration.profiles.syncErrorHeader": {
     "message": "Erreur de synchronisation BDA/IDP",
     "sourceHash": "f836086ad018c780"
-  },
-  "configuration.profiles.syncFailed": {
-    "message": "Échec de la synchronisation : {message}",
-    "sourceHash": "ba347d2dd1ea14db"
   },
   "configuration.profiles.syncFailedGeneric": {
     "message": "L’opération de synchronisation a échoué",
@@ -3722,6 +3746,10 @@
   "documentHistory.event.reuploaded": {
     "message": "Téléversé de nouveau",
     "sourceHash": "4b95fc6e1fde0eeb"
+  },
+  "documentHistory.event.reviewHistoryElided": {
+    "message": "Plus anciens dossiers de révision retirés pour respecter la taille maximale",
+    "sourceHash": "30d34db4bc3a4696"
   },
   "documentHistory.event.runFinished": {
     "message": "Exécution de traitement terminée",
@@ -14951,6 +14979,14 @@
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
   },
+  "schemaBuilder.ruleJson.generateAction": {
+    "message": "générer le RuleJSON",
+    "sourceHash": "eec4493271f1ff77"
+  },
+  "schemaBuilder.ruleJson.notConfigured": {
+    "message": "Aucun RuleJSON n’est configuré pour cette règle.",
+    "sourceHash": "0dbea273459577c8"
+  },
   "tenantSelection.gate.applying": {
     "message": "Application de votre locataire…",
     "sourceHash": "73f48eba27385e09"
@@ -15078,6 +15114,10 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
+  },
+  "testStudio.createTestSetWizard.generateWritersOnly": {
+    "message": "La génération de documents synthétiques est réservée aux administrateurs et aux auteurs.",
+    "sourceHash": "31b38ac72157df0c"
   },
   "testStudio.createTestSetWizard.noConfiguration": {
     "message": "Pas encore de configuration? <link>Découverte</link> déduit des classes et des champs à partir d’exemples de documents.",
@@ -15450,6 +15490,10 @@
   "testStudio.selectedRuns.showOnlySelected": {
     "message": "Afficher uniquement la sélection",
     "sourceHash": "92849c6735455b0f"
+  },
+  "testStudio.testSetDetail.generateWritersOnly": {
+    "message": "Administrateurs et auteurs seulement",
+    "sourceHash": "e54c2630a26f7dc6"
   },
   "testStudio.testSets.delete.notDeleted": {
     "message": "Échec de la suppression des jeux de tests : {reason}",

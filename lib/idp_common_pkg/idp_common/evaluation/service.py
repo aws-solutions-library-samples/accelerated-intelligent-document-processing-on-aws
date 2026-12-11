@@ -43,6 +43,7 @@ from idp_common.evaluation.stickler_backend import (
     DocSplitClassificationMetrics,
     SticklerConfigMapper,
     attach_page_confidence,
+    cache_evaluation_embeddings,
     collect_evaluation_metering,
     compute_boundary_and_label_accuracy,
     compute_graded_packet_metrics,
@@ -119,6 +120,7 @@ def _normalize_comparator_name(comparator: str) -> str:
         "NumericComparator": "NumericExact",
         "LevenshteinComparator": "Levenshtein",
         "SemanticComparator": "Semantic",
+        "IDPSemanticComparator": "Semantic",
         "DateComparator": "Date",
         "LLMComparator": "LLM",
     }
@@ -1880,7 +1882,9 @@ class EvaluationService:
         """
         Evaluate extraction results for an entire document using Stickler.
 
-        The Bedrock usage of the evaluation's LLM comparisons is added to
+        Each distinct value a ``SEMANTIC`` field compares is embedded once for
+        the document (``cache_evaluation_embeddings``), and the Bedrock usage of
+        the evaluation's LLM comparisons and embeddings is added to
         ``actual_document.metering`` under the ``Evaluation`` context, on every
         exit including a failed evaluation, because those calls were billed
         either way.
@@ -1896,7 +1900,7 @@ class EvaluationService:
         Returns:
             Updated actual document with evaluation results
         """
-        with collect_evaluation_metering() as collector:
+        with collect_evaluation_metering() as collector, cache_evaluation_embeddings():
             try:
                 return self._evaluate_document(
                     actual_document, expected_document, store_results

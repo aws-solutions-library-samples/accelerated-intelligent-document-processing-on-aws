@@ -36,7 +36,7 @@ from .batch import (
     BatchResult,
     BatchStatus,
 )
-from .chat import ChatResponse
+from .chat import ChatResponse, ChatSession
 from .config import (
     ConfigActivateResult,
     ConfigBootstrapResult,
@@ -166,6 +166,7 @@ __all__ = [
     "BatchRerunResult",
     # Chat models
     "ChatResponse",
+    "ChatSession",
     "BatchReprocessResult",
     "BatchDownloadResult",
     "BatchDeletionResult",

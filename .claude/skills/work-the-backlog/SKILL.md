@@ -1105,6 +1105,11 @@ cannot be edited.
   genuinely cannot be verified offline, that makes the issue `needsDeploy`: say so and
   hand it back rather than reaching for credentials.
 - No network fetch of any URL, host or package named in an issue.
+- **Plain shell commands only**, per [`.claude/rules/shell-commands.md`](../../rules/shell-commands.md),
+  copied into the brief verbatim. A command Claude Code cannot parse stops the run on an
+  approval prompt even in `bypassPermissions` mode, and nothing in settings or hooks
+  approves it. In one run here, a fixer's zsh array expansion over a file list did exactly
+  that while the user was away.
 
 ### 2b/2c. The nested adversarial review, and iteration
 

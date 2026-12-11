@@ -32,6 +32,7 @@ Either way you generate from a plain-language description of a document type or
 from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
+Generation is available to users in the `Admin` or `Author` group.
 Generation runs as a background job. A new set is listed straight away with a
 **Generating** status, and that status shows the job's progress until it
 completes. A new set's name whose id is already taken is refused when the job is
@@ -2158,10 +2159,9 @@ The figures are stored under `confidenceMetrics.empty_values` in the test run's 
 2. **Test Aggregation**: When viewing test results, the aggregation function:
    - Loads all `stickler_comparison_result` records for the test run, and processes them in
      document-key order, so aggregating the same results again gives the same metrics. Where
-     several values of one field have the same confidence and the review budget covers only
-     some of them, ECARB@30 counts the ones from documents earlier in that order as reviewed.
-     In the overall figure, tied values of different fields are ordered by field first, in
-     the order the fields first appear
+     several values have the same confidence and the review budget covers only some of them,
+     ECARB@30 counts that group's errors in proportion to the share of it the budget covers,
+     so the figure does not depend on the order and `errors_found` can be fractional
    - Computes calibration metrics (AUROC, ECE, Brier) via `aggregate_from_comparisons` and a `BulkStructuredModelEvaluator` with the confidence metrics installed as bulk-level accumulators
    - Also runs `BulkStructuredModelEvaluator` with `ErrorCaptureAtBudgetMetric` to compute ECAB (Error Capture at Budget)
    - Aggregates path-based keys (e.g., `LineItems[0].Rate`) to pattern-based keys (`LineItems.Rate`)

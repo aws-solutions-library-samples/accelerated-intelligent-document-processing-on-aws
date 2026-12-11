@@ -454,7 +454,11 @@ declared, and no test can read a sentence — the name is the reliable route.
 
 ### CI parity between GitHub and GitLab
 
-GitLab and GitHub now run the **same** non-integration gates. Integration tests
+GitLab and GitHub now run the **same** non-integration gates, with one exception:
+`ai_review_gate`, which checks that the AI review exists (see [The advisory AI
+review runs on both platforms](#the-advisory-ai-review-runs-on-both-platforms)).
+It is GitLab-only because the setting that makes it block is a GitLab project
+setting, and on GitHub it could only report. Integration tests
 (`integration_tests`) remain GitLab-only, as they need AWS credentials.
 
 ⚠️ **`integration_tests` is scheduled plus a manual button — it is not a merge gate
@@ -478,8 +482,8 @@ schedule, not by the button.
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
-Of what runs only on GitLab, four things are left to describe here, and none is
-a gate, so the parity assertion is unaffected by them. `deployment_validation` is
+Of what runs only on GitLab apart from `ai_review_gate` (described below), four
+things are left to describe here, and none is a gate, so the parity assertion is unaffected by them. `deployment_validation` is
 the IAM check that runs alongside the deploy; it belongs to the deploy path
 above and is nightly-only for the same reason — note the *check itself* still runs on every MR
 as the last step of `static_checks`, where it needs no credentials. The advisory
@@ -506,6 +510,18 @@ GitLab's is `allow_failure: true`, GitHub's context is pinned in
 `MUST_STAY_ADVISORY` in `scripts/tests/test_check_branch_protection.py`, and both
 are deliberately **absent** from `SHARED_GATES` rather than missing from it. It
 approves nothing and blocks nothing.
+
+What *does* block on GitLab is a separate job, `ai_review_gate`. It fails only when
+the MR's head commit has no review from that reviewer, and never reads the
+verdict, so whether to act on a finding stays the author's call. On a Draft MR it
+is a manual job that leaves the pipeline blocked until someone presses it after
+marking the MR ready, which runs the missing review. GitLab starts no pipeline on
+that Draft-to-ready change, so without this an MR that was a Draft for every push
+merged unreviewed. ⚠️ It blocks nothing until a maintainer turns on "Pipelines must
+succeed", and that setting makes every other MR job without `allow_failure: true`
+blocking too. It has no GitHub copy, because there a check can only report (see
+[Visible is not blocking](#visible-is-not-blocking--make-check-branch-protection)).
+The details are under footnote ² in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 Three things about the GitHub arm are not guessable from the GitLab one:
 
@@ -730,13 +746,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs)
-and the other two in
-`security-checks.yml` (two), so the thirteen shared gates produce
-eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs),
+the SRT scan in `security-checks.yml` (one), and the dependency audit in
+`dep-audit.yml`, which is path-filtered and so can never be required (see
+[Security Scanning](#security-scanning)). The thirteen shared gates therefore produce
+seven requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
 than it looks** — the test suites and the Terraform gate are their own contexts now, so all
-eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-eight so that
+seven have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+seven so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -923,9 +940,20 @@ make dep-audit        # audit every pinned Python + Node dep against OSV (fails 
 make dep-audit-fast   # reuse existing dist/manifests instead of regenerating
 ```
 
-Gated in CI by the `dep_audit` job — GitLab (`fast_checks`, every push and MR)
-and GitHub (`.github/workflows/security-checks.yml`, every pull request). No AWS
-needed either side. Triage unreachable advisories in
+Gated in CI by the `dep_audit` job — GitLab (`fast_checks`) and GitHub
+(`.github/workflows/dep-audit.yml`), on the same triggers on both: nightly on
+`develop` (GitLab's nightly schedule only, not the weekly ones; a `schedule` cron on
+GitHub), on a merge request, pull request or GitLab branch push that touches
+something that can change its verdict, and on demand (`workflow_dispatch` on GitHub).
+That path list — every `requirements*.txt`, `pyproject.toml`, `uv.lock`,
+`package.json`, `package-lock.json`, `.npmrc` and `uv.toml`, the allowlist, the audit's two
+scripts and its own CI definition — is a `changes:` list on GitLab and a `paths:`
+list on GitHub, and `scripts/tests/test_ci_gate_parity.py` asserts that the two
+match and cover every file the manifest generator reads. ⚠️ The trade: a newly
+published advisory no longer turns unrelated pull requests red, so it is reported by
+the nightly run within a day, or by the next change that touches a manifest. Being
+path-filtered, the GitHub context can never be a required check. No AWS needed
+either side. Triage unreachable advisories in
 `scripts/security/dep_audit_allowlist.json` with a justification — the same
 pattern `scripts/srt/issues.json` uses for SRT. See
 `.claude/skills/srt-security-scan/SKILL.md`.

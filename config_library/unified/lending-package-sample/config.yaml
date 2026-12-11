@@ -216,54 +216,97 @@ classes:
       restrictions and endorsements.
     $defs:
       Address:
+        description: >-
+          The complete address of the license holder, including street address,
+          city, state, and postal code information.
         type: object
         properties:
           City:
+            description: >-
+              The city portion of the license holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line1:
+            description: >-
+              The primary street address line of the license holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           State:
+            description: >-
+              The state or province portion of the license holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           ZipCode:
+            description: >-
+              The postal code portion of the license holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line2:
+            description: >-
+              The secondary address line of the license holder's address, such
+              as an apartment or unit number.
             type: string
             x-aws-idp-evaluation-method: EXACT
       EmployeeName:
+        description: >-
+          The complete name of the license holder, including first name, middle
+          name, last name, and any suffix.
         type: object
         properties:
           SuffixName:
+            description: >-
+              Name suffix such as Jr., Sr., III, etc.
             type: string
             x-aws-idp-evaluation-method: EXACT
           LastName:
+            description: >-
+              The family name or surname of the license holder.
             type: string
             x-aws-idp-evaluation-method: EXACT
           MiddleName:
+            description: >-
+              The middle name or initial of the license holder.
             type: string
             x-aws-idp-evaluation-method: EXACT
           FirstName:
+            description: >-
+              The given name of the license holder.
             type: string
             x-aws-idp-evaluation-method: EXACT
       PERSONAL_DETAILS:
+        description: >-
+          Physical characteristics and personal details of the license holder
+          used for  identification purposes, including gender, height, weight,
+          and eye/hair color.
         type: object
         properties:
           HAIR_COLOR:
+            description: >-
+              The color of the license holder's hair, often abbreviated like
+              BLN, BRN, etc.
             type: string
             x-aws-idp-evaluation-method: EXACT
           HEIGHT:
+            description: >-
+              The physical height of the license holder, in feet and inches as
+              printed on the license, for example 5'11".
             type: string
             x-aws-idp-evaluation-method: EXACT
           WEIGHT:
+            description: >-
+              The weight of the license holder, typically in pounds.
             type: string
             x-aws-idp-evaluation-method: EXACT
           SEX:
+            description: >-
+              The gender of the license holder, typically 'M' for male or 'F'
+              for female.
             type: string
             x-aws-idp-evaluation-method: EXACT
           EYE_COLOR:
+            description: >-
+              The color of the license holder's eyes, often abbreviated like
+              BLU, BRN, GRN, etc.
             type: string
             x-aws-idp-evaluation-method: EXACT
     properties:
@@ -301,11 +344,17 @@ classes:
         $ref: "#/$defs/PERSONAL_DETAILS"
         x-aws-idp-evaluation-method: LLM
       ENDORSEMENTS:
+        description: >-
+          List of special driving endorsements or certifications held by the
+          license holder,  or 'NONE' if no special endorsements apply.
         type: array
         items:
           type: string
         x-aws-idp-evaluation-method: LLM
       RESTRICTIONS:
+        description: >-
+          List of driving restrictions or limitations that apply to the license
+          holder,  or 'NONE' if no restrictions apply.
         type: array
         items:
           type: string
@@ -320,34 +369,64 @@ classes:
       of money from the account holder's account to a designated payee.
     properties:
       date:
+        description: >-
+          The date when the check was written, typically handwritten or printed
+          in the  date field of the check.
         format: date
         type: string
         x-aws-idp-evaluation-method: DATE
       dollar_amount:
+        description: >-
+          The numerical amount to be paid as specified on the check, typically
+          found in  the amount box on the right side of the check.
         type: number
         x-aws-idp-evaluation-method: NUMERIC_EXACT
       check_number:
+        description: >-
+          The unique sequential number identifying this specific check, usually
+          found in  the upper right corner and bottom of the check.
         type: string
         x-aws-idp-evaluation-method: NUMERIC_EXACT
       account_holder_name:
+        description: >-
+          The name of the person or entity who owns the bank account and wrote
+          the check,  typically printed in the upper left corner.
         type: string
         x-aws-idp-evaluation-method: EXACT
       payee_name:
+        description: >-
+          The name of the person or entity receiving the payment, written on
+          the 'Pay to  the order of' line of the check.
         type: string
         x-aws-idp-evaluation-method: EXACT
       bank_name:
+        description: >-
+          The name of the financial institution where the account is held,
+          usually printed  prominently on the check.
         type: string
         x-aws-idp-evaluation-method: EXACT
       memo:
+        description: >-
+          Optional note or reference information written in the memo field,
+          typically in  the lower left area of the check.
         type: string
         x-aws-idp-evaluation-method: EXACT
       bank_routing_number:
+        description: >-
+          The bank's routing number for electronic transactions, typically
+          found in the  MICR line at the bottom of the check.
         type: string
         x-aws-idp-evaluation-method: EXACT
       amount_in_words:
+        description: >-
+          The payment amount written out in words, typically on the line below
+          the payee  name and ending with 'DOLLARS'.
         type: string
         x-aws-idp-evaluation-method: EXACT
       is_signed:
+        description: >-
+          A boolean indicator of whether the check has been signed by the
+          account holder  in the signature area.
         type: boolean
         x-aws-idp-evaluation-method: EXACT
 
@@ -360,80 +439,137 @@ classes:
       balances, and transactions over a specific time period.
     $defs:
       Address:
+        description: >-
+          The complete address of the account holder, including street address,
+          city, state, and postal code information.
         type: object
         properties:
           City:
+            description: >-
+              The city portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line1:
+            description: >-
+              The primary street address line of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           State:
+            description: >-
+              The state or province portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           ZipCode:
+            description: >-
+              The postal code portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line2:
+            description: >-
+              The secondary address line of the account holder's address, such
+              as an apartment or unit number.
             type: string
             x-aws-idp-evaluation-method: EXACT
       account_summaryItem:
         type: object
         properties:
           summary_desc:
+            description: >-
+              Description of the account summary item, such as opening balance
+              or closing balance.
             type: string
             x-aws-idp-evaluation-method: EXACT
           summary_amount:
+            description: >-
+              The monetary amount associated with this summary item.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
       transaction_detail:
         type: object
         properties:
           date:
+            description: >-
+              The date when the transaction occurred.
             type: string
             x-aws-idp-evaluation-method: DATE
           description:
+            description: >-
+              Description of the transaction or merchant information.
             type: string
             x-aws-idp-evaluation-method: EXACT
           balance:
+            description: >-
+              The account balance after this transaction.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           deposits:
+            description: >-
+              Amount deposited or credited to the account.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           withdrawals:
+            description: >-
+              Amount withdrawn or debited from the account.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
     properties:
       bank_name:
+        description: >-
+          The name of the financial institution issuing the statement,
+          typically displayed  prominently at the top of the document.
         type: string
         x-aws-idp-evaluation-method: EXACT
       account_holder_name:
+        description: >-
+          The name of the person or entity who owns the bank account, as
+          registered  with the financial institution.
         type: string
         x-aws-idp-evaluation-method: EXACT
       account_holder_address:
         $ref: "#/$defs/Address"
         x-aws-idp-evaluation-method: EXACT
       account_number:
+        description: >-
+          The unique identifier for the bank account, often partially masked
+          for security  purposes on the statement.
         type: string
         x-aws-idp-evaluation-method: EXACT
       account_type:
+        description: >-
+          The category of bank account such as checking, savings, money market,
+          etc.,  indicating the type of banking service.
         type: string
         x-aws-idp-evaluation-method: EXACT
       statement_start_date:
+        description: >-
+          The beginning date of the statement period, in ISO-8601 format
+          (YYYY-MM-DD) to match this field's `format: date`, indicating when
+          the reporting period began.
         format: date
         type: string
         x-aws-idp-evaluation-method: DATE
       statement_end_date:
+        description: >-
+          The ending date of the statement period, in ISO-8601 format
+          (YYYY-MM-DD) to match this field's `format: date`, indicating when
+          the reporting period concluded.
         format: date
         type: string
         x-aws-idp-evaluation-method: DATE
       account_summary:
+        description: >-
+          Summary of key account information including opening balance, closing
+          balance,  and other important account totals for the statement
+          period.
         type: array
         items:
           $ref: "#/$defs/account_summaryItem"
         x-aws-idp-evaluation-method: LLM
       transaction_details:
+        description: >-
+          Detailed listing of all transactions that occurred during the
+          statement period,  including deposits, withdrawals, and resulting
+          account balances.
         type: array
         items:
           $ref: "#/$defs/transaction_detail"
@@ -448,102 +584,173 @@ classes:
       earned and taxes withheld during the tax year.
     $defs:
       employer_info:
+        description: >-
+          Complete information about the employing organization including name,
+          address,  tax identification numbers, and control numbers for
+          processing.
         type: object
         properties:
           control_number:
+            description: >-
+              A unique identifier assigned by the employer for tracking and
+              processing purposes.
             type: string
             x-aws-idp-evaluation-method: EXACT
           employer_address:
+            description: >-
+              The complete business address of the employing company.
             type: string
             x-aws-idp-evaluation-method: EXACT
           employer_name:
+            description: >-
+              The legal name of the employing company or organization.
             type: string
             x-aws-idp-evaluation-method: EXACT
           ein:
+            description: >-
+              The federal Employer Identification Number of the company.
             type: string
             x-aws-idp-evaluation-method: EXACT
           employer_zip_code:
+            description: >-
+              The postal code portion of the employer's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
       employee_general_info:
+        description: >-
+          Complete personal information about the employee including full name,
+          address,  and Social Security Number for tax identification purposes.
         type: object
         properties:
           employee_last_name:
+            description: >-
+              The family name or surname of the employee.
             type: string
             x-aws-idp-evaluation-method: EXACT
           employee_name_suffix:
+            description: >-
+              Name suffix of the employee such as Jr., Sr., III, etc.
             type: string
             x-aws-idp-evaluation-method: EXACT
           employee_zip_code:
+            description: >-
+              The postal code portion of the employee's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           employee_address:
+            description: >-
+              The complete residential address of the employee.
             type: string
             x-aws-idp-evaluation-method: EXACT
           first_name:
+            description: >-
+              The given name of the employee.
             type: string
             x-aws-idp-evaluation-method: EXACT
           ssn:
+            description: >-
+              The Social Security Number of the employee.
             type: string
             x-aws-idp-evaluation-method: EXACT
       federal_wage_info:
+        description: >-
+          Federal wage and compensation information including total wages,
+          tips, and  amounts subject to Social Security and Medicare taxes.
         type: object
         properties:
           wages_tips_other_compensation:
+            description: >-
+              Total wages, tips, and other compensation paid to the employee.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           social_security_wages:
+            description: >-
+              Wages subject to Social Security tax.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           social_security_tips:
+            description: >-
+              Tips subject to Social Security tax reporting.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           medicare_wages_tips:
+            description: >-
+              Wages and tips subject to Medicare tax.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
       federal_tax_info:
+        description: >-
+          Federal tax withholding information including income tax, Social
+          Security tax,  Medicare tax, and allocated tips for federal tax
+          reporting.
         type: object
         properties:
           federal_income_tax:
+            description: >-
+              The amount of federal income tax withheld from the employee's
+              pay.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           social_security_tax:
+            description: >-
+              The amount of Social Security tax withheld from the employee's
+              pay.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           medicare_tax:
+            description: >-
+              The amount of Medicare tax withheld from the employee's pay.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           allocated_tips:
+            description: >-
+              Tips allocated by the employer to the employee for tax purposes.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
       state_taxes_tableItem:
         type: object
         properties:
           state_name:
+            description: >-
+              The name of the state for tax reporting purposes.
             type: string
             x-aws-idp-evaluation-method: EXACT
           state_wages_and_tips:
+            description: >-
+              Wages and tips subject to state income tax.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           state_income_tax:
+            description: >-
+              State income tax withheld for this jurisdiction.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           local_wages_tips:
+            description: >-
+              Wages and tips subject to local income tax.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           local_income_tax:
+            description: >-
+              Local income tax withheld for this jurisdiction.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           locality_name:
+            description: >-
+              The name of the local jurisdiction for local tax reporting.
             type: string
             x-aws-idp-evaluation-method: EXACT
       code:
         type: object
         properties:
           code:
+            description: >-
+              The letter code representing the type of compensation or benefit.
             type: string
             x-aws-idp-evaluation-method: EXACT
           amount:
+            description: >-
+              The monetary amount associated with this compensation code.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
     properties:
@@ -560,16 +767,28 @@ classes:
         $ref: "#/$defs/federal_tax_info"
         x-aws-idp-evaluation-method: LLM
       state_taxes_table:
+        description: >-
+          State and local tax information including wages subject to tax, taxes
+          withheld,  and jurisdiction details for state and local tax
+          reporting.
         type: array
         items:
           $ref: "#/$defs/state_taxes_tableItem"
         x-aws-idp-evaluation-method: LLM
       codes:
+        description: >-
+          Additional compensation codes and amounts representing various types
+          of benefits,  deferred compensation, or other taxable/non-taxable
+          items.
         type: array
         items:
           $ref: "#/$defs/code"
         x-aws-idp-evaluation-method: LLM
       other:
+        description: >-
+          Other compensation or benefits not covered in standard W2 boxes,
+          representing  additional taxable or non-taxable benefits provided to
+          the employee.
         type: string
         x-aws-idp-evaluation-method: EXACT
       nonqualified_plans_income:
@@ -585,136 +804,248 @@ classes:
       personal information, property details, and underwriting data.
     $defs:
       Primary Applicant Information:
+        description: >-
+          Complete information about the primary applicant including personal
+          details,  driver's license information, insurance history, and
+          existing policy details.
         type: object
         properties:
           Name:
+            description: >-
+              The full name of the primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Date of Birth:
+            description: >-
+              The birth date of the primary applicant.
             type: string
             x-aws-idp-evaluation-method: DATE
           Gender:
+            description: >-
+              The gender of the primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Marital Status:
+            description: >-
+              The marital status of the primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Education Level:
+            description: >-
+              The highest level of education completed by the primary
+              applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Drivers License Number:
+            description: >-
+              The driver's license number of the primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           DL State:
+            description: >-
+              The state that issued the primary applicant's driver's license.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Currently Insured Auto:
+            description: >-
+              Current auto insurance carrier for the primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Length of Time with Current Auto Carrier:
+            description: >-
+              Duration of relationship with current auto insurance provider for
+              primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Length of Time with Prior Auto Carrier:
+            description: >-
+              Duration of relationship with previous auto insurance provider
+              for primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Type of Current Property Policy:
+            description: >-
+              The type of current property insurance policy held by primary
+              applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Years with Prior Property Company:
+            description: >-
+              Number of years with previous property insurance company for
+              primary applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Existing Esurance Policy:
+            description: >-
+              Existing insurance policy number or reference for primary
+              applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
       Co-Applicant Information:
+        description: >-
+          Complete information about the co-applicant including personal
+          details, driver's  license information, insurance history, and
+          relationship to primary applicant.
         type: object
         properties:
           Name:
+            description: >-
+              The full name of the co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Date of Birth:
+            description: >-
+              The birth date of the co-applicant.
             type: string
             x-aws-idp-evaluation-method: DATE
           Gender:
+            description: >-
+              The gender of the co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Marital Status:
+            description: >-
+              The marital status of the co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Relationship to Primary Applicant:
+            description: >-
+              The relationship of the co-applicant to the primary policyholder.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Education Level:
+            description: >-
+              The highest level of education completed by the co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Drivers License Number:
+            description: >-
+              The driver's license number of the co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           DL State:
+            description: >-
+              The state that issued the co-applicant's driver's license.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Currently Insured- Auto:
+            description: >-
+              Current auto insurance carrier for the co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Length of Time with Current Auto Carrier:
+            description: >-
+              Duration of relationship with current auto insurance provider for
+              co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Length of Time with Prior Auto Carrier:
+            description: >-
+              Duration of relationship with previous auto insurance provider
+              for co-applicant.
             type: string
             x-aws-idp-evaluation-method: EXACT
       Auto Claims, Accidents, and Violations:
+        description: >-
+          Comprehensive history of auto claims, accidents, and traffic
+          violations for  underwriting risk assessment purposes.
         type: object
         properties:
           Number of Auto Accidents:
+            description: >-
+              The total number of auto accidents.
             type: string
             x-aws-idp-evaluation-method: EXACT
           At-Fault:
+            description: >-
+              Details about at-fault accidents or incidents.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Not-at-Fault:
+            description: >-
+              Details about not-at-fault accidents or incidents.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Number of Violations:
+            description: >-
+              The total number of traffic violations.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Major:
+            description: >-
+              Information about major auto claims or incidents.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Minor:
+            description: >-
+              Information about minor auto claims or incidents.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Number of Comp Claims:
+            description: >-
+              The number of comprehensive auto insurance claims filed.
             type: string
             x-aws-idp-evaluation-method: EXACT
     properties:
       Policy Number:
+        description: >-
+          The unique identifier assigned to the insurance policy for tracking
+          and reference  purposes throughout the policy lifecycle.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Effective Date:
+        description: >-
+          The date when the insurance coverage begins and becomes active,
+          marking the  start of the policy period.
         type: string
         x-aws-idp-evaluation-method: DATE
       Expiration Date:
+        description: >-
+          The date when the insurance policy expires and requires renewal,
+          indicating when  coverage will terminate if not renewed.
         type: string
         x-aws-idp-evaluation-method: DATE
       Purchase Date and Time:
+        description: >-
+          The specific date and time when the insurance policy was purchased,
+          including both  date and time components for precise transaction
+          recording.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Insurance Company:
+        description: >-
+          The name and address of the insurance provider issuing the policy,
+          including  complete company contact information.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Named Insured(s) and Mailing Address:
+        description: >-
+          The complete name and mailing address of the primary insured party,
+          representing  the policyholder and their contact information.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Insured Property:
+        description: >-
+          The complete address of the property being insured, representing the
+          physical  location covered by the homeowners insurance policy.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Primary Phone number:
+        description: >-
+          The main contact phone number for the policyholder, used for
+          communication  regarding the insurance policy and claims.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Alternate Phone number:
+        description: >-
+          The secondary contact phone number for the policyholder, providing an
+          alternative  method of communication for policy-related matters.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Primary Email:
+        description: >-
+          The main email address for the policyholder, used for electronic
+          communication  regarding policy matters and updates.
         type: string
         x-aws-idp-evaluation-method: EXACT
       Primary Applicant Information:

@@ -820,6 +820,89 @@ class TestAssessmentService:
         assert assessment_data["total_amount"]["confidence"] == 0.95
         assert assessment_data["total_amount"]["confidence_threshold"] == 0.9
 
+    @patch("idp_common.s3.get_json_content")
+    @patch("idp_common.s3.get_text_content")
+    @patch("idp_common.image.prepare_image")
+    @patch("idp_common.bedrock.invoke_model")
+    @patch("idp_common.s3.write_content")
+    @patch("idp_common.utils.parse_s3_uri")
+    @patch("idp_common.utils.merge_metering_data")
+    @patch("idp_common.metrics.put_metric")
+    def test_a_page_beyond_the_aspect_ratio_limit_is_padded_and_named(
+        self,
+        mock_put_metric,
+        mock_merge_metering,
+        mock_parse_s3_uri,
+        mock_write_content,
+        mock_invoke_model,
+        mock_prepare_image,
+        mock_get_text_content,
+        mock_get_json_content,
+        mock_config,
+        sample_document_with_extraction,
+        caplog,
+    ):
+        """#2435: a page a model rejects for its shape is padded when the section's
+        images are loaded, and the warning names the page. Without the padding the
+        request is refused on every attempt and the section loses its confidence."""
+        import io
+
+        from PIL import Image
+
+        from idp_common.image import BEDROCK_IMAGE_MAX_ASPECT_RATIO, aspect_ratio
+
+        # Images are attached only where the prompt places them.
+        config = json.loads(json.dumps(mock_config))
+        config["assessment"]["task_prompt"] += "\n{DOCUMENT_IMAGE}\n"
+        service = AssessmentService(region="us-west-2", config=config)
+
+        buf = io.BytesIO()
+        Image.new("RGB", (100, int(100 * BEDROCK_IMAGE_MAX_ASPECT_RATIO * 1.5))).save(
+            buf, format="PNG"
+        )
+        mock_get_json_content.side_effect = [
+            {
+                "document_class": {"type": "invoice"},
+                "inference_result": {"invoice_number": "INV-123"},
+                "metadata": {"parsing_succeeded": True},
+            }
+        ]
+        mock_get_text_content.return_value = "Page 1 text"
+        mock_prepare_image.return_value = buf.getvalue()
+        mock_parse_s3_uri.return_value = (
+            "output-bucket",
+            "test-document.pdf/sections/1/result.json",
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "output": {
+                    "message": {
+                        "content": [{"text": '{"invoice_number": {"confidence": 0.9}}'}]
+                    }
+                }
+            },
+            "metering": {"tokens": 1},
+        }
+        mock_merge_metering.return_value = {"tokens": 1}
+
+        with caplog.at_level("WARNING", logger="idp_common.image"):
+            service.process_document_section(sample_document_with_extraction, "1")
+
+        assert any(
+            "page 1" in r.getMessage() and "padded" in r.getMessage()
+            for r in caplog.records
+        ), [r.getMessage() for r in caplog.records]
+        mock_invoke_model.assert_called_once()
+        sent = [
+            block["image"]["source"]["bytes"]
+            for block in mock_invoke_model.call_args.kwargs["content"]
+            if isinstance(block, dict) and "image" in block
+        ]
+        assert sent, "the page image reached the model request"
+        for data in sent:
+            with Image.open(io.BytesIO(data)) as img:
+                assert aspect_ratio(*img.size) <= BEDROCK_IMAGE_MAX_ASPECT_RATIO
+
     @patch("idp_common.metrics.put_metric")
     def test_process_document_section_no_extraction_results(
         self, mock_put_metric, service, sample_document_with_extraction

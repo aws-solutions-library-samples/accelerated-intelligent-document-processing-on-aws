@@ -147,6 +147,7 @@ reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
 role,rôle,Noun.
 rule validation,validation des règles,Noun phrase.
+RuleJSON,RuleJSON,"Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is; masculine (le RuleJSON)."
 sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
 secret,secret,Noun (Secrets Manager); alternative: clé secrète.
 section,section,Noun (document section).
