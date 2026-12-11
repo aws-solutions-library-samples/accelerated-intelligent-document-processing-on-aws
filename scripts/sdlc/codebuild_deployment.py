@@ -64,8 +64,11 @@ from failure_agent import (  # noqa: E402
 )
 
 from idp_common.stepfunctions_history import (  # noqa: E402
+    TASK_LEVEL_FAILURE_EVENTS,
+    failed_child,
     failing_state,
     failing_state_is_resolvable,
+    to_chronological,
 )
 
 # Cap test/monitor commands so a hung inference run cannot consume the
@@ -8048,6 +8051,49 @@ def _fetch_failure_window(sfn, execution_arn):
     return events
 
 
+#: How many history pages the snapshot reads of each failed child execution.
+#: ``failed_child`` lists one failed child per Map Run and follows only the Map Run
+#: the failure ended in. A child's history is read oldest-first, so the bound caps it
+#: at 5,000 events, far above a section's; one longer would lose its terminal failure.
+_FAILED_CHILD_MAX_PAGES = 5
+
+
+def _failed_child_details(sfn, events):
+    """The failed child execution a DISTRIBUTED Map failure is in, or ``None``.
+
+    A DISTRIBUTED Map's iterations run as child executions, so a document whose
+    section failed in one ends on ``MapRunFailed`` and a Fail state such as
+    ``ProcessSectionsFailed``, and its own history holds neither the state that
+    failed nor its error. Those are on the child, which
+    ``idp_common.stepfunctions_history.failed_child`` finds through the Map Run,
+    following a section child's own shard Map Run down to the shard that failed.
+    Read only when the newest task-level failure in ``events`` is a Map Run's, so
+    a Map Run that succeeded earlier in the execution is not searched.
+    """
+    task_failures = [
+        event.get("type")
+        for event in to_chronological(events)
+        if event.get("type") in TASK_LEVEL_FAILURE_EVENTS
+    ]
+    if not task_failures or task_failures[-1] != "MapRunFailed":
+        return None
+    try:
+        child = failed_child(sfn, events, max_pages=_FAILED_CHILD_MAX_PAGES)
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"(could not read the Map Run's child executions: {e})"}
+    if child is None:
+        return {"error": "(no failed child execution found for the Map Run)"}
+    failure = child.get("failure") or {}
+    return {
+        "execution_arn": child.get("executionArn", ""),
+        "name": child.get("name", ""),
+        "depth": child.get("depth"),
+        "error": failure.get("error") or "(no error field)",
+        "cause": (failure.get("cause") or "(no cause field)")[:2000],
+        "failed_state": failure.get("state") or "(unknown state)",
+    }
+
+
 def get_workflow_failure_details(stack_name, max_executions=5):
     """Capture the real cause of a document processing failure before teardown.
 
@@ -8060,7 +8106,11 @@ def get_workflow_failure_details(stack_name, max_executions=5):
     instead of echoing "Unknown error".
 
     Returns a list of {execution_arn, name, error, cause, failed_state} dicts
-    (empty if none found or the stack has no reachable state machine).
+    (empty if none found or the stack has no reachable state machine). An
+    execution that failed in a DISTRIBUTED Map's child execution also carries
+    ``failed_child``: that child's {execution_arn, name, depth, error, cause,
+    failed_state}, or {error} saying why it could not be named. The top-level
+    fields stay the document execution's own, so ``failed_state`` names the Map.
     """
     try:
         cf = boto3.client("cloudformation")
@@ -8094,6 +8144,7 @@ def get_workflow_failure_details(stack_name, max_executions=5):
             # carries the concrete error + cause (Lambda stack trace, service
             # exception) that the tracking table flattens to "Unknown error".
             error = cause = failed_state = ""
+            child = None
             try:
                 events = _fetch_failure_window(sfn, arn)
                 for event in events:
@@ -8115,6 +8166,7 @@ def get_workflow_failure_details(stack_name, max_executions=5):
                 # error analyzer, which had the same bug (#1139): see
                 # idp_common.stepfunctions_history.
                 failed_state = failing_state(events) or ""
+                child = _failed_child_details(sfn, events)
             except Exception as e:  # noqa: BLE001
                 cause = f"(could not read execution history: {e})"
 
@@ -8127,6 +8179,7 @@ def get_workflow_failure_details(stack_name, max_executions=5):
                     # prompt stays small while keeping the actionable head.
                     "cause": (cause or "(no cause field)")[:2000],
                     "failed_state": failed_state or "(unknown state)",
+                    **({"failed_child": child} if child else {}),
                 }
             )
         return details

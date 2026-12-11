@@ -22,7 +22,7 @@ import pytest
 from idp_common.models import Document, Section, Status
 from idp_common.s3 import read_map_results
 from tests.unit.lambdas._assembly import assembled, run_pipeline, section_result
-from tests.unit.lambdas._review_env import BUCKET, KEY, config, result_uri
+from tests.unit.lambdas._review_env import ALERT, BUCKET, KEY, config, result_uri
 
 pytestmark = pytest.mark.unit
 
@@ -85,12 +85,13 @@ def _export(env, outputs, *, files: int = 1, failed=None, pending=None) -> dict:
     }
 
 
-def _section(section_id, marker="base"):
+def _section(section_id, marker="base", alert=False):
     return Section(
         section_id=section_id,
         classification=f"Invoice-{marker}",
         page_ids=[section_id],
         extraction_result_uri=result_uri(section_id),
+        confidence_threshold_alerts=[dict(ALERT)] if alert else [],
     )
 
 
@@ -193,11 +194,27 @@ class TestTheAssemblyReadsTheExport:
         ]
         assert exported["metering"] == inline["metering"]
 
-    def test_results_exported_out_of_order_keep_the_documents_order(self, review_env):
+    def test_results_exported_out_of_order_are_reviewed_in_the_documents_order(
+        self, review_env
+    ):
+        """What only the restored order decides: the legacy review's record order.
+
+        The sections themselves are merged by id, so their order would survive
+        any result order. The legacy review's ``hitl_metadata`` is appended in the
+        order the results are read, so it is the observable that an export read
+        without ``order`` gets wrong.
+        """
         base = _base("1", "2", "3")
-        results = [section_result(_section(i, marker="map")) for i in ("3", "1", "2")]
-        document = self._run(base, _export(review_env, results))
-        assert [s for s, _ in _summary(document)] == ["1", "2", "3"]
+        results = [
+            section_result(_section(i, marker="map", alert=True))
+            for i in ("3", "1", "2")
+        ]
+        response = run_pipeline(
+            None, base, _export(review_env, results), cfg=config(hitl=True)
+        )
+        document = assembled(response)
+        assert response["hitl_triggered"] is True
+        assert [m["record_number"] for m in document["hitl_metadata"]] == [1, 2, 3]
 
     def test_a_section_the_map_did_not_run_is_kept(self, review_env):
         base = _base("1", "2", "3")

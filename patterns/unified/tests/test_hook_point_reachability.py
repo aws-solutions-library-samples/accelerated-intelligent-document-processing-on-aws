@@ -59,7 +59,9 @@ TABLE = GEN.derive(GEN.load_asl())
 # The expected table, from issue #982. State names are qualified by the Map that
 # contains them, so `PostExtractionHook` appears as
 # `ProcessSections.PostExtractionHook` — it lives inside the section Map, which
-# the BDA branch never enters.
+# the BDA branch never enters. A document of more sections than `CheckSectionCount`
+# admits inline takes the DISTRIBUTED copy of that Map, where the same hook is
+# `ProcessSectionsDistributed.PostChildExtractionHook` (#2498).
 EXPECTED_ALWAYS = ["PreprocessingHook"]
 EXPECTED_BDA = [
     "PostRuleValidationHook",
@@ -75,6 +77,7 @@ EXPECTED_PIPELINE = [
     "PostprocessingHook",
     "PreprocessingHook",
     "ProcessSections.PostExtractionHook",
+    "ProcessSectionsDistributed.PostChildExtractionHook",
 ]
 
 

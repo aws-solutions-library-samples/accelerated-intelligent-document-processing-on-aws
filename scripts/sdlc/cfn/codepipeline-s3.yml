@@ -544,6 +544,17 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:idp-*'
                   - !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:idp-*:*'
+              # The child executions of a DISTRIBUTED Map, which the failure
+              # snapshot (get_workflow_failure_details) and the load probe read to
+              # name a failed section's state and error. ListExecutions with a
+              # mapRunArn is authorized against the Map Run's ARN, which neither ARN
+              # above matches. A child's own ARN is
+              # execution:<state machine>/<label>:<id>, so GetExecutionHistory on
+              # it is already granted by execution:idp-*:* above.
+              - Effect: Allow
+                Action:
+                  - states:ListExecutions
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:idp-*-DocumentProcessingWorkflow/*'
               # AppSync - cleanup of PRE-MIGRATION leftovers only.
               # No current template creates an AppSync API: the UI now calls an
               # API Gateway REST API (the APIRESOLVERSTACK nested stack), and zero

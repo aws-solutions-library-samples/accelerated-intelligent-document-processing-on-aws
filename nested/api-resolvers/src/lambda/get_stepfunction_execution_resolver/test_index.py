@@ -1,9 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
+import functools
+import importlib.util
 import json
 import os
+import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
 
 # Set BEFORE `import index`. That import reaches
@@ -718,6 +722,7 @@ class TestDenialShape:
 # ============================================================================
 
 
+@functools.lru_cache(maxsize=1)
 def _model():
     import botocore.session
 
@@ -739,7 +744,7 @@ class _Hist:
     def __init__(self):
         self.model = _model()
         self.types = set(self.model.shape_for("HistoryEventType").enum)
-        self.members = set(self.model.shape_for("HistoryEvent").members)
+        self.members = dict(self.model.shape_for("HistoryEvent").members)
         self.events = []
 
     def add(self, event_type, previous=None, **detail):
@@ -768,7 +773,7 @@ class _Hist:
             key = candidate if candidate in self.members else None
 
         if key is not None:
-            shape = self.model.shape_for(f"{key[0].upper()}{key[1:]}")
+            shape = self.members[key]
             for member in detail:
                 assert member in shape.members, (
                     f"{shape.name} has no member {member!r}; the model lists "
@@ -1567,3 +1572,719 @@ class TestACaughtFailureOnASucceededExecutionReadsFailed:
         history, _ = self._caught_then_recovered("LambdaFunctionTimedOut", True)
         steps = parse_execution_history(history.events)
         assert not [s for s in steps if s["type"] == "Execution"]
+
+
+ACCOUNT_PREFIX = "arn:aws:states:us-west-2:123456789012"
+SECTION_LABEL = "ProcessSectionsDistributed"
+SECTION_RUN = f"{ACCOUNT_PREFIX}:mapRun:{THIS_SM}/{SECTION_LABEL}:run-1"
+SHARD_RUN_1 = f"{ACCOUNT_PREFIX}:mapRun:{THIS_SM}/ChildExtractionShardMap:run-a"
+SHARD_RUN_2 = f"{ACCOUNT_PREFIX}:mapRun:{THIS_SM}/ChildExtractionShardMap:run-b"
+DOCUMENT_ARN = _execution_arn()
+LAMBDA_ERROR = json.dumps({"errorType": "ValueError", "errorMessage": "bad page"})
+
+
+class _FakeStepFunctions:
+    """``describe_execution``, ``list_executions`` and ``get_execution_history`` over
+    fixed data, both lists paginated as the service paginates them.
+
+    ``history_page`` caps a history page below the ``maxResults`` asked for, so a
+    test can make a child's history span pages without building a thousand events.
+    """
+
+    def __init__(
+        self,
+        histories,
+        children=None,
+        *,
+        list_page=2,
+        history_page=1000,
+        describe=None,
+        list_error=None,
+    ):
+        self.histories = histories
+        self.children = children or {}
+        self.list_page = list_page
+        self.history_page = history_page
+        self.describe = describe or _describe_response()
+        self.list_error = list_error
+        self.calls = []
+
+    def describe_execution(self, executionArn):
+        self.calls.append(("describe", executionArn, None))
+        return self.describe
+
+    def list_executions(
+        self, mapRunArn, statusFilter=None, nextToken=None, maxResults=None
+    ):
+        self.calls.append(("list", mapRunArn, nextToken))
+        if self.list_error is not None:
+            raise self.list_error
+        rows = [
+            child
+            for child in self.children.get(mapRunArn, [])
+            if statusFilter is None or child["status"] == statusFilter
+        ]
+        start = int(nextToken or 0)
+        page = {"executions": rows[start : start + self.list_page]}
+        if start + self.list_page < len(rows):
+            page["nextToken"] = str(start + self.list_page)
+        return page
+
+    def get_execution_history(
+        self, executionArn, maxResults=1000, nextToken=None, reverseOrder=False
+    ):
+        self.calls.append(("history", executionArn, nextToken))
+        events = self.histories.get(executionArn, [])
+        size = min(maxResults, self.history_page)
+        start = int(nextToken or 0)
+        page = {"events": events[start : start + size]}
+        if start + size < len(events):
+            page["nextToken"] = str(start + size)
+        return page
+
+    def listed(self):
+        return [arn for kind, arn, _ in self.calls if kind == "list"]
+
+    def read(self):
+        return [arn for kind, arn, _ in self.calls if kind == "history"]
+
+
+def _child_arn(label, name):
+    return f"{ACCOUNT_PREFIX}:execution:{THIS_SM}/{label}:{name}"
+
+
+def _listed(run, label, number, status):
+    """One ``ListExecutions`` row. Child ``number`` starts ``number`` minutes in, so
+    its iteration is numbered ``number``."""
+    start = datetime(2026, 3, 1, 11, 0, 0) + timedelta(minutes=number)
+    row = {
+        "executionArn": _child_arn(label, f"c{number:03d}"),
+        "stateMachineArn": THIS_SM_ARN,
+        "name": f"c{number:03d}",
+        "status": status,
+        "startDate": start,
+        "mapRunArn": run,
+    }
+    if status != "RUNNING":
+        row["stopDate"] = start + timedelta(seconds=30)
+    return row
+
+
+def _later(history, minutes):
+    """The events of ``history`` moved ``minutes`` later, as a child's history is."""
+    for event in history.events:
+        event["timestamp"] += timedelta(minutes=minutes)
+    return history.events
+
+
+def _section_child(section, *, fail_extraction=False):
+    """A section child's history: the INLINE processor's states, each named Child."""
+    history = (
+        _Hist()
+        .add("ExecutionStarted", input=json.dumps({"section_id": section}))
+        .add("ChoiceStateEntered", name="CheckChildSectionStart")
+        .add("ChoiceStateExited", name="CheckChildSectionStart")
+        .add("TaskStateEntered", name="ChildExtractionStep")
+        .add("TaskScheduled")
+        .add("TaskStarted")
+    )
+    if fail_extraction:
+        history.add("TaskFailed", error="ValueError", cause=LAMBDA_ERROR)
+        history.add("ExecutionFailed", error="ValueError", cause=LAMBDA_ERROR)
+        return _later(history, 60)
+    (
+        history.add("TaskSucceeded")
+        .add("TaskStateExited", name="ChildExtractionStep")
+        .add("TaskStateEntered", name="ChildAssessmentStep")
+        .add("TaskScheduled")
+        .add("TaskStarted")
+        .add("TaskSucceeded")
+        .add("TaskStateExited", name="ChildAssessmentStep")
+        .add("PassStateEntered", name="ChildSectionComplete")
+        .add("PassStateExited", name="ChildSectionComplete")
+        .add("ExecutionSucceeded", output=json.dumps({"section_id": section}))
+    )
+    return _later(history, 60)
+
+
+def _shard_child(error_message=None):
+    """A shard child's history, failing with ``error_message`` when one is given."""
+    history = (
+        _Hist()
+        .add("ExecutionStarted")
+        .add("TaskStateEntered", name="ChildShardExtractionStep")
+        .add("TaskScheduled")
+        .add("TaskStarted")
+    )
+    if error_message is None:
+        history.add("TaskSucceeded").add(
+            "TaskStateExited", name="ChildShardExtractionStep"
+        ).add("ExecutionSucceeded")
+        return _later(history, 70)
+    cause = json.dumps({"errorType": "ValueError", "errorMessage": error_message})
+    history.add("TaskFailed", error="ValueError", cause=cause)
+    history.add("ExecutionFailed", error="ValueError", cause=cause)
+    return _later(history, 70)
+
+
+def _distributed_document(failed, sections=120):
+    """A document whose sections ran in ``ProcessSectionsDistributed``'s children."""
+    history = (
+        _Hist()
+        .add("ExecutionStarted")
+        .add("TaskStateEntered", name="ClassificationStep")
+        .add("TaskStateExited", name="ClassificationStep")
+        .add("PassStateEntered", name="SetSectionCount")
+        .add("PassStateExited", name="SetSectionCount")
+        .add("ChoiceStateEntered", name="CheckSectionCount")
+        .add("ChoiceStateExited", name="CheckSectionCount")
+        .add("MapStateEntered", name=SECTION_LABEL)
+        .add("MapStateStarted", length=sections)
+        .add("MapRunStarted", mapRunArn=SECTION_RUN)
+    )
+    if failed:
+        (
+            history.add(
+                "MapRunFailed",
+                error="States.ExceedToleratedFailureThreshold",
+                cause="The specified tolerated failure threshold was exceeded",
+            )
+            .add("FailStateEntered", name="ProcessSectionsFailed")
+            .add(
+                "ExecutionFailed",
+                error="ProcessSectionsFailed",
+                cause=f"At least one of the {sections} sections did not complete "
+                "extraction and assessment",
+            )
+        )
+    else:
+        (
+            history.add("MapRunSucceeded")
+            .add("MapStateExited", name=SECTION_LABEL)
+            .add("TaskStateEntered", name="Pipeline_AssembleDocumentStep")
+            .add("TaskStateExited", name="Pipeline_AssembleDocumentStep")
+            .add("ExecutionSucceeded")
+        )
+    return history.events
+
+
+def _inline_document():
+    """Two sections run by the INLINE ``ProcessSections``: no Map Run anywhere."""
+    history = (
+        _Hist()
+        .add("ExecutionStarted")
+        .add("MapStateEntered", name="ProcessSections")
+        .add("MapStateStarted", length=2)
+    )
+    for position in (0, 1):
+        (
+            history.add("MapIterationStarted", name="ProcessSections", index=position)
+            .add("TaskStateEntered", name="ExtractionStep")
+            .add("TaskScheduled")
+            .add("TaskStarted")
+            .add("TaskSucceeded")
+            .add("TaskStateExited", name="ExtractionStep")
+            .add("MapIterationSucceeded", name="ProcessSections", index=position)
+        )
+    history.add("MapStateSucceeded").add("MapStateExited", name="ProcessSections")
+    history.add("ExecutionSucceeded")
+    return history.events
+
+
+def _handle(fake, monkeypatch, status="SUCCEEDED"):
+    """The resolver's answer for the document, through the handler, as an Admin."""
+    describe = _describe_response(execution_arn=DOCUMENT_ARN)
+    describe["status"] = status
+    if status != "SUCCEEDED":
+        describe["output"] = None
+    fake.describe = describe
+    monkeypatch.setattr(index, "stepfunctions", fake)
+    monkeypatch.setattr(index, "_STATE_MACHINE_ARN", THIS_SM_ARN)
+    index._user_scope_cache.clear()
+    return index.lambda_handler(_event(DOCUMENT_ARN, groups=["Admin"]), None)
+
+
+def _named(steps, name):
+    return [step for step in steps if step["name"] == name]
+
+
+@pytest.mark.unit
+class TestAnInlineHistoryIsUnchanged:
+    """A document within the inline section threshold records no Map Run, so nothing is listed."""
+
+    def test_the_steps_are_the_parse_of_the_history(self):
+        fake = _FakeStepFunctions({})
+        events = _inline_document()
+
+        steps = index._steps_with_child_executions(fake, events)
+
+        assert steps == parse_execution_history(events)
+        assert fake.calls == []
+
+    def test_the_handler_lists_no_child_execution(self, monkeypatch):
+        events = _inline_document()
+        fake = _FakeStepFunctions({DOCUMENT_ARN: events})
+
+        result = _handle(fake, monkeypatch)
+
+        assert result["steps"] == parse_execution_history(events)
+        assert fake.listed() == []
+        assert fake.read() == [DOCUMENT_ARN]
+
+
+@pytest.mark.unit
+class TestADistributedSectionMapShowsItsChildren:
+    """The children's iterations and steps reach the viewer in the INLINE shape."""
+
+    CHILDREN = 7
+
+    def _fake(self):
+        children = [
+            _listed(SECTION_RUN, SECTION_LABEL, number, "SUCCEEDED")
+            for number in range(1, self.CHILDREN + 1)
+        ]
+        histories = {
+            child["executionArn"]: _section_child(str(child["name"]))
+            for child in children
+        }
+        histories[DOCUMENT_ARN] = _distributed_document(failed=False)
+        return _FakeStepFunctions(histories, {SECTION_RUN: children})
+
+    def test_every_child_is_an_iteration_of_the_map_step(self, monkeypatch):
+        fake = self._fake()
+
+        steps = _handle(fake, monkeypatch)["steps"]
+
+        [map_step] = _named(steps, SECTION_LABEL)
+        assert map_step["mapIterations"] == self.CHILDREN
+        assert [i["name"] for i in map_step["mapIterationDetails"]] == [
+            f"{SECTION_LABEL} (Iteration {n})" for n in range(1, self.CHILDREN + 1)
+        ]
+        assert {i["type"] for i in map_step["mapIterationDetails"]} == {"MapIteration"}
+        assert {i["status"] for i in map_step["mapIterationDetails"]} == {"SUCCEEDED"}
+
+    def test_every_page_of_children_is_listed(self, monkeypatch):
+        fake = self._fake()
+
+        _handle(fake, monkeypatch)
+
+        assert fake.listed() == [SECTION_RUN] * 4
+
+    def test_a_sampled_childs_steps_join_the_list_under_their_inline_names(
+        self, monkeypatch
+    ):
+        fake = self._fake()
+
+        steps = _handle(fake, monkeypatch)["steps"]
+
+        extraction = _named(steps, "ExtractionStep")
+        assert len(extraction) == index.MAX_SAMPLED_CHILD_HISTORIES
+        assert {s["status"] for s in extraction} == {"SUCCEEDED"}
+        assert _named(steps, "AssessmentStep")
+        assert not [s for s in steps if "Child" in s["name"]]
+
+    def test_only_a_bounded_number_of_successful_histories_is_read(self, monkeypatch):
+        fake = self._fake()
+
+        _handle(fake, monkeypatch)
+
+        children_read = [arn for arn in fake.read() if arn != DOCUMENT_ARN]
+        assert len(children_read) == index.MAX_SAMPLED_CHILD_HISTORIES
+        assert len(set(children_read)) == len(children_read)
+
+    def test_a_read_child_carries_its_input_and_output_and_an_unread_one_none(
+        self, monkeypatch
+    ):
+        fake = self._fake()
+
+        steps = _handle(fake, monkeypatch)["steps"]
+
+        [map_step] = _named(steps, SECTION_LABEL)
+        details = map_step["mapIterationDetails"]
+        read = details[: index.MAX_SAMPLED_CHILD_HISTORIES]
+        unread = details[index.MAX_SAMPLED_CHILD_HISTORIES :]
+        assert all(json.loads(i["input"])["section_id"] for i in read)
+        assert all(json.loads(i["output"])["section_id"] for i in read)
+        assert all(i["input"] is None and i["output"] is None for i in unread)
+
+    def test_no_internal_field_reaches_the_response(self, monkeypatch):
+        fake = self._fake()
+
+        steps = _handle(fake, monkeypatch)["steps"]
+
+        internal = {"eventId", "isMapState", "mapRunArns", "isExecutionFailure"}
+        for step in steps:
+            assert not internal & set(step), step["name"]
+        json.dumps(steps)
+
+
+@pytest.mark.unit
+class TestAFailedSectionIsNamedNotTheFailState:
+    """``ProcessSectionsFailed`` is where the Map Run's failure is caught; the step that
+    failed is in a child, and the view names it."""
+
+    FAILED_NUMBER = 3
+
+    def _fake(self):
+        statuses = {self.FAILED_NUMBER: "FAILED", 5: "ABORTED", 6: "ABORTED"}
+        children = [
+            _listed(SECTION_RUN, SECTION_LABEL, n, statuses.get(n, "SUCCEEDED"))
+            for n in range(1, 13)
+        ]
+        histories = {
+            child["executionArn"]: _section_child(
+                child["name"], fail_extraction=child["status"] == "FAILED"
+            )
+            for child in children
+        }
+        histories[DOCUMENT_ARN] = _distributed_document(failed=True)
+        return _FakeStepFunctions(histories, {SECTION_RUN: children}, history_page=3)
+
+    def test_the_execution_error_names_the_childs_step_and_error(self, monkeypatch):
+        result = _handle(self._fake(), monkeypatch, status="FAILED")
+
+        assert result["error"] == "ExtractionStep: ValueError: bad page"
+
+    def test_the_childs_failed_step_is_in_the_list(self, monkeypatch):
+        steps = _handle(self._fake(), monkeypatch, status="FAILED")["steps"]
+
+        [failed] = [
+            s for s in _named(steps, "ExtractionStep") if s["status"] == "FAILED"
+        ]
+        assert failed["error"] == "ValueError: bad page"
+
+    def test_the_map_step_and_the_iteration_read_as_an_inline_map_would(
+        self, monkeypatch
+    ):
+        steps = _handle(self._fake(), monkeypatch, status="FAILED")["steps"]
+
+        [map_step] = _named(steps, SECTION_LABEL)
+        assert map_step["status"] == "FAILED"
+        assert map_step["error"] == "Map state failed: 1 of 12 iterations failed"
+        iteration = map_step["mapIterationDetails"][self.FAILED_NUMBER - 1]
+        assert iteration["status"] == "FAILED"
+        assert iteration["error"] == "ExtractionStep: ValueError: bad page"
+        assert map_step["mapIterationDetails"][4]["status"] == "ABORTED"
+
+    def test_the_failed_childs_history_is_read_in_full(self, monkeypatch):
+        """The failure is on the history's third page, past what a sample reads."""
+        fake = self._fake()
+
+        _handle(fake, monkeypatch, status="FAILED")
+
+        failed_arn = _child_arn(SECTION_LABEL, f"c{self.FAILED_NUMBER:03d}")
+        assert fake.read().count(failed_arn) == 3
+
+    def test_the_execution_step_no_longer_names_the_fail_state(self, monkeypatch):
+        steps = _handle(self._fake(), monkeypatch, status="FAILED")["steps"]
+
+        [execution] = [s for s in steps if s["type"] == "Execution"]
+        assert "ProcessSectionsFailed" not in execution["error"]
+        assert execution["error"] == "ExtractionStep: ValueError: bad page"
+
+
+def _shard_failed_section(recovered):
+    """A section child whose shard Map ran twice.
+
+    Not ``recovered``: both Map Runs failed and the Map's ``Catch`` failed the section.
+    ``recovered``: the retry succeeded and the section failed later, in assessment.
+    """
+    history = (
+        _Hist()
+        .add("ExecutionStarted")
+        .add("MapStateEntered", name="ChildExtractionShardMap")
+        .add("MapStateStarted", length=2)
+        .add("MapRunStarted", mapRunArn=SHARD_RUN_1)
+        .add("MapRunFailed", error="States.ExceedToleratedFailureThreshold", cause="x")
+        .add("MapRunStarted", mapRunArn=SHARD_RUN_2)
+    )
+    if not recovered:
+        (
+            history.add(
+                "MapRunFailed",
+                error="States.ExceedToleratedFailureThreshold",
+                cause="x",
+            )
+            .add("FailStateEntered", name="ChildExtractionShardMapFailed")
+            .add(
+                "ExecutionFailed",
+                error="ChildExtractionShardMapFailed",
+                cause="Sharded extraction failed for section 2",
+            )
+        )
+        return _later(history, 60)
+    assessment_error = json.dumps(
+        {"errorType": "AssessmentError", "errorMessage": "model refused"}
+    )
+    (
+        history.add("MapRunSucceeded")
+        .add("MapStateExited", name="ChildExtractionShardMap")
+        .add("TaskStateEntered", name="ChildAssessmentStep")
+        .add("TaskScheduled")
+        .add("TaskStarted")
+        .add("TaskFailed", error="AssessmentError", cause=assessment_error)
+        .add("ExecutionFailed", error="AssessmentError", cause=assessment_error)
+    )
+    return _later(history, 60)
+
+
+def _sharded_fake(recovered):
+    section = _listed(SECTION_RUN, SECTION_LABEL, 2, "FAILED")
+    first = _listed(SHARD_RUN_1, "ChildExtractionShardMap", 1, "FAILED")
+    second = _listed(
+        SHARD_RUN_2,
+        "ChildExtractionShardMap",
+        2,
+        "SUCCEEDED" if recovered else "FAILED",
+    )
+    histories = {
+        DOCUMENT_ARN: _distributed_document(failed=True),
+        section["executionArn"]: _shard_failed_section(recovered),
+        first["executionArn"]: _shard_child("shard 1 throttled"),
+        second["executionArn"]: _shard_child(
+            None if recovered else "shard 2 too large"
+        ),
+    }
+    children = {
+        SECTION_RUN: [_listed(SECTION_RUN, SECTION_LABEL, 1, "SUCCEEDED"), section],
+        SHARD_RUN_1: [first],
+        SHARD_RUN_2: [second],
+    }
+    histories[children[SECTION_RUN][0]["executionArn"]] = _section_child("1")
+    return _FakeStepFunctions(histories, children)
+
+
+@pytest.mark.unit
+class TestAShardFailureInsideASectionChildIsFollowed:
+    """The section child failed on its own DISTRIBUTED shard Map, whose child holds the
+    Lambda error, so the attribution descends one more level."""
+
+    def test_the_last_shard_map_runs_failed_child_is_named(self, monkeypatch):
+        result = _handle(_sharded_fake(recovered=False), monkeypatch, status="FAILED")
+
+        assert result["error"] == "ShardExtractionStep: ValueError: shard 2 too large"
+
+    def test_the_shard_map_shows_its_children_under_its_inline_name(self, monkeypatch):
+        steps = _handle(_sharded_fake(recovered=False), monkeypatch, "FAILED")["steps"]
+
+        [shard_map] = _named(steps, "ExtractionShardMap")
+        assert shard_map["mapIterations"] == 2
+        assert [i["status"] for i in shard_map["mapIterationDetails"]] == [
+            "FAILED",
+            "FAILED",
+        ]
+        assert len(_named(steps, "ShardExtractionStep")) == 2
+
+    def test_a_shard_map_the_retry_recovered_is_not_blamed(self, monkeypatch):
+        """The deepest failed child is the first shard Map Run's, which the retry
+        recovered; the section failed afterwards, in assessment."""
+        result = _handle(_sharded_fake(recovered=True), monkeypatch, status="FAILED")
+
+        assert result["error"] == "AssessmentStep: AssessmentError: model refused"
+
+
+@pytest.mark.unit
+class TestTheCostOfOneCallIsBounded:
+    def test_every_failed_and_timed_out_child_is_read_whatever_the_sample(self):
+        statuses = ["FAILED"] * 4 + ["TIMED_OUT"] * 4 + ["SUCCEEDED"] * 10
+        children = [
+            _listed(SECTION_RUN, SECTION_LABEL, n, status)
+            for n, status in enumerate(statuses, start=1)
+        ]
+        fake = _FakeStepFunctions({}, {SECTION_RUN: children})
+
+        steps = index._steps_with_child_executions(
+            fake, _distributed_document(failed=True)
+        )
+
+        read = fake.read()
+        failed_arns = {
+            c["executionArn"] for c in children if c["status"] != "SUCCEEDED"
+        }
+        assert failed_arns <= set(read)
+        assert len(set(read)) == len(failed_arns) + index.MAX_SAMPLED_CHILD_HISTORIES
+        [map_step] = _named(steps, SECTION_LABEL)
+        assert [i["status"] for i in map_step["mapIterationDetails"]][:8] == [
+            "FAILED"
+        ] * 8
+
+    def test_running_children_are_sampled_before_finished_ones(self):
+        statuses = ["SUCCEEDED"] * 6 + ["RUNNING"] * 3
+        children = [
+            _listed(SECTION_RUN, SECTION_LABEL, n, status)
+            for n, status in enumerate(statuses, start=1)
+        ]
+        fake = _FakeStepFunctions({}, {SECTION_RUN: children})
+
+        index._steps_with_child_executions(fake, _distributed_document(failed=False))
+
+        running = {c["executionArn"] for c in children if c["status"] == "RUNNING"}
+        assert running <= set(fake.read())
+
+    def test_only_a_bounded_number_of_map_runs_of_succeeded_maps_is_listed(self):
+        """An INLINE document whose sections shard records a Map Run per section."""
+        runs = [f"{ACCOUNT_PREFIX}:mapRun:{THIS_SM}/shards:r{n}" for n in range(14)]
+        history = _Hist().add("ExecutionStarted")
+        for run in runs[:-1]:
+            (
+                history.add("MapStateEntered", name="ExtractionShardMap")
+                .add("MapStateStarted", length=1)
+                .add("MapRunStarted", mapRunArn=run)
+                .add("MapRunSucceeded")
+                .add("MapStateExited", name="ExtractionShardMap")
+            )
+        (
+            history.add("MapStateEntered", name="ExtractionShardMap")
+            .add("MapStateStarted", length=1)
+            .add("MapRunStarted", mapRunArn=runs[-1])
+            .add("MapRunFailed", error="States.ExceedToleratedFailureThreshold")
+        )
+        children = {
+            run: [_listed(run, "shards", n, "SUCCEEDED")]
+            for n, run in enumerate(runs[:-1], start=1)
+        }
+        children[runs[-1]] = [_listed(runs[-1], "shards", 99, "FAILED")]
+        fake = _FakeStepFunctions({}, children)
+
+        index._steps_with_child_executions(fake, history.events)
+
+        assert fake.listed() == [runs[-1]] + runs[: index.MAX_LISTED_MAP_RUNS]
+
+    def test_a_failure_to_list_shows_the_executions_own_steps(self):
+        events = _distributed_document(failed=True)
+        fake = _FakeStepFunctions({}, list_error=RuntimeError("ThrottlingException"))
+
+        steps = index._steps_with_child_executions(fake, events)
+
+        assert steps == parse_execution_history(events)
+
+
+def _workflow_definition():
+    """The unified workflow, read through the reachability generator's own loader."""
+    root = Path(__file__).resolve().parents[5]
+    name = "hook_point_reachability_for_the_execution_resolver_tests"
+    spec = importlib.util.spec_from_file_location(
+        name, root / "scripts" / "generate_hook_point_reachability.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module.load_asl(
+        root / "patterns" / "unified" / "statemachine" / "workflow.asl.json"
+    )
+
+
+def _processor_states(map_state):
+    names = []
+    for name, state in map_state["ItemProcessor"]["States"].items():
+        names.append(name)
+        if state.get("Type") == "Map":
+            names.extend(_processor_states(state))
+    return names
+
+
+@pytest.mark.unit
+class TestTheInlineNamesAreTheWorkflowsOwn:
+    """``_inline_state_name`` is a rule, so it is checked against the definition: each
+    DISTRIBUTED section Map's states map one to one onto its INLINE twin's."""
+
+    def _pairs(self):
+        states = _workflow_definition()["States"]
+        pairs = []
+        for name, state in states.items():
+            mode = state.get("ItemProcessor", {}).get("ProcessorConfig", {}).get("Mode")
+            if state.get("Type") == "Map" and mode == "DISTRIBUTED":
+                twin = states[name.removesuffix("Distributed")]
+                pairs.append((_processor_states(state), _processor_states(twin)))
+        return pairs
+
+    def test_both_section_maps_have_a_distributed_twin(self):
+        assert len(self._pairs()) == 2
+
+    def test_every_child_state_maps_onto_its_inline_twin(self):
+        for child_states, inline_states in self._pairs():
+            mapped = [index._inline_state_name(name) for name in child_states]
+            assert sorted(mapped) == sorted(inline_states)
+
+    def test_every_child_state_is_renamed(self):
+        for child_states, _ in self._pairs():
+            assert all("Child" in name for name in child_states)
+
+
+def _two_shard_maps(failed_previous):
+    """Two sections' shard Maps in flight at once in one INLINE document's history;
+    the failure's ``previousEventId`` is ``failed_previous``."""
+    history = (
+        _Hist()
+        .add("ExecutionStarted")
+        .add("MapStateEntered", name="ExtractionShardMap")
+        .add("MapRunStarted", mapRunArn=SHARD_RUN_1)
+        .add("MapStateEntered", name="ExtractionShardMap")
+        .add("MapRunStarted", mapRunArn=SHARD_RUN_2)
+        .add(
+            "MapRunFailed",
+            previous=failed_previous,
+            error="States.ExceedToleratedFailureThreshold",
+        )
+    )
+    return history.events
+
+
+@pytest.mark.unit
+class TestAMapRunIsCorrelatedCausally:
+    """Concurrent shard Maps interleave in one history, so the nearest Map Run can be a
+    sibling's; the ``previousEventId`` chain decides, and position is the fallback."""
+
+    def test_the_failed_map_run_is_the_one_its_chain_names(self):
+        assert index._failing_map_run(_two_shard_maps(failed_previous=3)) == SHARD_RUN_1
+
+    def test_without_a_chain_the_latest_map_run_is_taken(self):
+        events = _two_shard_maps(failed_previous=3)
+        del events[-1]["previousEventId"]
+
+        assert index._failing_map_run(events) == SHARD_RUN_2
+
+    def test_a_map_run_that_did_not_end_the_execution_is_not_the_failure(self):
+        events = _two_shard_maps(failed_previous=5)
+        later = _Hist()
+        later.events = events
+        later.add("TaskStateEntered", name="AssessmentStep").add("TaskScheduled")
+        later.add("TaskFailed", error="Boom", cause="c")
+
+        assert index._failing_map_run(later.events) is None
+
+    def test_each_map_run_is_recorded_on_its_own_map_step(self):
+        events = _two_shard_maps(failed_previous=5)
+        events[4]["previousEventId"] = 2
+
+        steps = index._parse_steps(events)
+
+        maps = [s for s in steps if s["name"] == "ExtractionShardMap"]
+        assert [s.get("mapRunArns") for s in maps] == [[SHARD_RUN_1, SHARD_RUN_2], None]
+
+    def test_without_a_chain_a_map_run_goes_to_the_latest_map_step(self):
+        events = _two_shard_maps(failed_previous=5)
+        del events[4]["previousEventId"]
+
+        steps = index._parse_steps(events)
+
+        maps = [s for s in steps if s["name"] == "ExtractionShardMap"]
+        assert [s.get("mapRunArns") for s in maps] == [[SHARD_RUN_1], [SHARD_RUN_2]]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("cause", "expected"),
+    [
+        ("", "E"),
+        ("not json", "E: not json"),
+        ('["a list"]', "E"),
+        ('{"errorMessage": "m"}', "E: m"),
+        ('{"other": 1}', 'E: {\n  "other": 1\n}'),
+    ],
+)
+def test_an_execution_failure_renders_its_cause_as_before(cause, expected):
+    """The rendering the ``ExecutionFailed`` step has always had, now shared with the
+    failure a child execution is attributed."""
+    assert index._error_with_cause("E", cause) == expected

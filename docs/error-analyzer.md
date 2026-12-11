@@ -150,17 +150,20 @@ dispatching router tool between the model and the tools.
    - Invokes the lookup Lambda named by `LOOKUP_FUNCTION_NAME` to gather
      execution context, timing and Step Functions details
    - Extracts Lambda request IDs for correlating CloudWatch log searches
+   - For a failure inside a Distributed Map, reports `failed_child_execution` and
+     makes the child's last failed function and request id the primary failure
    - Argument: `document_id`
 
 7. **analyze_workflow_execution** (Step Functions)
    - Retrieves execution history, analyzes state transitions and identifies
      the failure point in the workflow
-   - Reads the document's own execution only. A section's extraction, assessment
-     and policy rule validation run in child executions of the section Maps, so a
-     failure there is reported as `ProcessSectionsFailed` or
-     `ValidatePolicyRulesBySectionFailed`, and the failing step is in the child,
-     reached through the Map Run (see
-     [Troubleshooting](troubleshooting.md#common-issues-and-resolutions))
+   - When a failed document ended in a Distributed Map (the section loop of a
+     document of more than 75 sections, or a section's shard Map), it follows the Map
+     Run to the failed child execution and reports that child's failing state, error,
+     cause, Lambda function and request id with the child execution ARN, beside the
+     document's own reading (`ProcessSectionsFailed` or
+     `ValidatePolicyRulesBySectionFailed`). If the child cannot be read, it names the
+     Map Run and why
    - Argument: `document_id`
 
 8. **analyze_document_trace** (X-Ray)

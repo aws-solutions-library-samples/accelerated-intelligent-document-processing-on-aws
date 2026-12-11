@@ -13394,6 +13394,25 @@ Resources:
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}*"
+            # analyze_workflow_execution and retrieve_document_context follow a
+            # failure inside a Distributed Map (the section loop of a large
+            # document, a section's shard Map) to the child execution it happened
+            # in, listed with ListExecutions(mapRunArn=...) (#2498). The service
+            # authorization reference lists both the mapRun and the stateMachine
+            # resource types for ListExecutions without saying which a mapRunArn
+            # request is checked against, so both are granted, for the document
+            # processing state machine only: its Map Runs and the state machine.
+            # The child's history is read under
+            # the grant above, whose trailing wildcard covers the child execution
+            # ARN execution:<state machine>/<label>:<id>.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${StateMachineName}/*"
+                  - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
+                - !GetAtt PATTERNSTACK.Outputs.StateMachineArn
             - Effect: Allow
               Action:
                 - xray:GetTraceSummaries
@@ -13740,6 +13759,25 @@ Resources:
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}*"
+            # analyze_workflow_execution and retrieve_document_context follow a
+            # failure inside a Distributed Map (the section loop of a large
+            # document, a section's shard Map) to the child execution it happened
+            # in, listed with ListExecutions(mapRunArn=...) (#2498). The service
+            # authorization reference lists both the mapRun and the stateMachine
+            # resource types for ListExecutions without saying which a mapRunArn
+            # request is checked against, so both are granted, for the document
+            # processing state machine only: its Map Runs and the state machine.
+            # The child's history is read under
+            # the grant above, whose trailing wildcard covers the child execution
+            # ARN execution:<state machine>/<label>:<id>.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${StateMachineName}/*"
+                  - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
+                - !GetAtt PATTERNSTACK.Outputs.StateMachineArn
             - Effect: Allow
               Action:
                 - xray:GetTraceSummaries
@@ -14646,6 +14684,25 @@ Resources:
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}*"
+            # analyze_workflow_execution and retrieve_document_context follow a
+            # failure inside a Distributed Map (the section loop of a large
+            # document, a section's shard Map) to the child execution it happened
+            # in, listed with ListExecutions(mapRunArn=...) (#2498). The service
+            # authorization reference lists both the mapRun and the stateMachine
+            # resource types for ListExecutions without saying which a mapRunArn
+            # request is checked against, so both are granted, for the document
+            # processing state machine only: its Map Runs and the state machine.
+            # The child's history is read under
+            # the grant above, whose trailing wildcard covers the child execution
+            # ARN execution:<state machine>/<label>:<id>.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${StateMachineName}/*"
+                  - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
+                - !GetAtt PATTERNSTACK.Outputs.StateMachineArn
             - Effect: Allow
               Action:
                 - xray:GetTraceSummaries

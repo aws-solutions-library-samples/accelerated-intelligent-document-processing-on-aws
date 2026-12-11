@@ -58,8 +58,46 @@ SECTION_OK = {
 SECTION_NO_CONFIDENCE = {"section_id": "2", "inference_result": {"Name": "A"}}
 
 
+class FakeSfn:
+    """The Step Functions reads of child executions, by Map Run.
+
+    ``children`` maps a Map Run ARN to ``[(execution ARN, status, events)]``.
+    """
+
+    def __init__(self):
+        self.children = {}
+        self.calls = []
+
+    def list_executions(self, **kwargs):
+        self.calls.append(("list_executions", kwargs))
+        wanted = kwargs.get("statusFilter")
+        return {
+            "executions": [
+                {"executionArn": arn, "name": arn.rsplit(":", 1)[-1], "status": status}
+                for arn, status, _ in self.children.get(kwargs["mapRunArn"], [])
+                if wanted in (None, status)
+            ]
+        }
+
+    def get_execution_history(self, **kwargs):
+        self.calls.append(("get_execution_history", kwargs))
+        for runs in self.children.values():
+            for arn, _, events in runs:
+                if arn == kwargs["executionArn"]:
+                    return {"events": list(events)}
+        raise AssertionError(f"no child {kwargs['executionArn']}")
+
+
 class FakeBackend:
-    """Records calls; `outcome(doc)` decides each document's fate."""
+    """Records calls; `outcome(doc)` decides each document's fate.
+
+    An outcome is ``(status, history, sections)``, with the child executions its
+    DISTRIBUTED Maps started as a fourth member when there are any. Those are read
+    through the real backend's methods, over :class:`FakeSfn`.
+    """
+
+    children = lp.AwsBackend.children
+    failed_child = lp.AwsBackend.failed_child
 
     def __init__(self, outcome=None, existing=()):
         self.calls = []
@@ -68,6 +106,7 @@ class FakeBackend:
         )
         self.existing = set(existing)
         self.docs = {}
+        self.sfn = FakeSfn()
 
     def max_concurrency(self):
         return 100
@@ -84,6 +123,7 @@ class FakeBackend:
         docs = [f"{batch_id}/{i}.pdf" for i in range(2)]
         for d in docs:
             self.docs[d] = self.outcome(d)
+            self.sfn.children.update(self.docs[d][3] if len(self.docs[d]) > 3 else {})
         return batch_id, docs
 
     def statuses(self, batch_id):
@@ -314,3 +354,276 @@ def test_the_probe_runs_on_its_own_schedule_and_that_schedule_runs_nothing_else(
             if schedule in cond and when != "never"
         )
         assert refuse is not None and refuse < admit, (name, ifs)
+
+
+# ------------------------------------------- a section in a child execution (#2498)
+_MAP_RUN = "arn:aws:states:us-east-1:111122223333:mapRun:sm/ProcessSectionsDistributed:"
+_CHILD = (
+    "arn:aws:states:us-east-1:111122223333:execution:sm/ProcessSectionsDistributed:"
+)
+CONTENT_FILTER = json.dumps(
+    {"errorType": "ValueError", "errorMessage": "Bedrock refused: content filter"}
+)
+
+
+def failed_section(first, state, error, cause=""):
+    """A section's task failing uncaught, which fails the execution it runs in."""
+    return [
+        entered(first, state),
+        event(first + 1, "LambdaFunctionScheduled", first),
+        event(
+            first + 2,
+            "LambdaFunctionFailed",
+            first + 1,
+            _key="lambdaFunctionFailedEventDetails",
+            error=error,
+            cause=cause,
+        ),
+        event(
+            first + 3,
+            "ExecutionFailed",
+            first + 2,
+            _key="executionFailedEventDetails",
+            error=error,
+            cause=cause,
+        ),
+    ]
+
+
+def retried_section(first, state):
+    """A section's task throttled once and then succeeding on its retry."""
+    return [
+        entered(first, state),
+        event(first + 1, "LambdaFunctionScheduled", first),
+        event(
+            first + 2,
+            "LambdaFunctionFailed",
+            first + 1,
+            _key="lambdaFunctionFailedEventDetails",
+            error="ThrottlingException",
+        ),
+        event(first + 3, "LambdaFunctionScheduled", first + 2),
+        event(first + 4, "LambdaFunctionSucceeded", first + 3, _key="x", output="{}"),
+    ]
+
+
+def shaped(topology, doc, section, failed):
+    """The outcome of a document whose one section ran ``section``, on one topology.
+
+    INLINE: the section's events are in the document's own history. DISTRIBUTED:
+    they are in a child execution, and the document's history holds the Map, its
+    Map Run, and on failure the Fail state the Map Run's failure is caught into.
+    """
+    if topology == "inline":
+        events = [entered(1, "ProcessSections"), *section(2, "ExtractionStep")]
+        return ("FAILED" if failed else "COMPLETED", events, [SECTION_OK])
+    map_run = _MAP_RUN + doc
+    events = [
+        entered(1, "ProcessSectionsDistributed"),
+        event(
+            2, "MapRunStarted", 1, _key="mapRunStartedEventDetails", mapRunArn=map_run
+        ),
+    ]
+    if failed:
+        events += [
+            event(
+                3,
+                "MapRunFailed",
+                2,
+                _key="mapRunFailedEventDetails",
+                error="States.ExceedToleratedFailureThreshold",
+            ),
+            entered(4, "ProcessSectionsFailed", 3),
+            event(
+                5,
+                "ExecutionFailed",
+                4,
+                _key="executionFailedEventDetails",
+                error="ProcessSectionsFailed",
+                cause="At least one of the 101 sections did not complete",
+            ),
+        ]
+    else:
+        events.append(event(3, "MapRunSucceeded", 2))
+    child = [event(1, "ExecutionStarted"), *section(2, "ChildExtractionStep")]
+    status = "FAILED" if failed else "SUCCEEDED"
+    return (
+        "FAILED" if failed else "COMPLETED",
+        events,
+        [SECTION_OK],
+        {map_run: [(_CHILD + doc, status, child)]},
+    )
+
+
+TOPOLOGIES = ("inline", "distributed")
+
+
+@pytest.mark.parametrize("topology", TOPOLOGIES)
+def test_a_failed_section_is_classified_by_its_own_error_on_both_topologies(
+    topology,
+):
+    def outcome(doc):
+        if doc.endswith("/0.pdf"):
+            return shaped(
+                topology,
+                doc,
+                lambda first, state: failed_section(
+                    first, state, "Lambda.TooManyRequestsException"
+                ),
+                failed=True,
+            )
+        return shaped(
+            topology,
+            doc,
+            lambda first, state: failed_section(
+                first, state, "ValueError", CONTENT_FILTER
+            ),
+            failed=True,
+        )
+
+    code, report, _ = run(FakeBackend(outcome), "--arms", "holistic")
+
+    assert code == lp.FAIL
+    transient, deterministic = report["arms"]["holistic"]["failures"]
+    assert (transient["kind"], transient["error"]) == (
+        "transient",
+        "Lambda.TooManyRequestsException",
+    )
+    assert (deterministic["kind"], deterministic["error"]) == (
+        "deterministic",
+        "ValueError",
+    )
+    assert "content filter" in deterministic["cause"]
+    assert report["findings"] == [
+        "loadprobe-r1-holistic/0.pdf: FAILED, transient cause "
+        "Lambda.TooManyRequestsException"
+    ]
+    named = [f.get("failed_child") for f in (transient, deterministic)]
+    if topology == "distributed":
+        assert named == ["loadprobe-r1-holistic/0.pdf", "loadprobe-r1-holistic/1.pdf"]
+    else:
+        assert named == [None, None]
+
+
+@pytest.mark.parametrize("topology", TOPOLOGIES)
+def test_retries_in_a_section_are_counted_on_both_topologies(topology):
+    def outcome(doc):
+        return shaped(topology, doc, retried_section, failed=False)
+
+    code, report, _ = run(FakeBackend(outcome), "--arms", "holistic")
+
+    assert code == lp.PASS, report
+    state = "ExtractionStep" if topology == "inline" else "ChildExtractionStep"
+    assert report["retries_by_state"] == {state: 2}
+    assert report["task_failures_by_error"] == {"ThrottlingException": 2}
+    assert report["arms"]["holistic"]["unread_children"] == {}
+
+
+def test_an_inline_history_reads_no_child_execution():
+    backend = FakeBackend(lambda doc: shaped("inline", doc, retried_section, False))
+
+    run(backend, "--arms", "holistic")
+
+    assert backend.sfn.calls == []
+
+
+def test_an_unreadable_child_is_recorded_and_its_failure_stays_unclassified():
+    class Denied(FakeSfn):
+        def list_executions(self, **kwargs):
+            raise RuntimeError("AccessDeniedException")
+
+    backend = FakeBackend(
+        lambda doc: shaped(
+            "distributed",
+            doc,
+            lambda first, state: failed_section(first, state, "ValueError"),
+            failed=True,
+        )
+    )
+    backend.sfn = Denied()
+
+    code, report, _ = run(backend, "--arms", "holistic")
+
+    assert code == lp.FAIL
+    arm = report["arms"]["holistic"]
+    assert set(arm["unread_children"]) == set(backend.docs)
+    assert all(
+        "AccessDeniedException" in why for why in arm["unread_children"].values()
+    )
+    assert {f["kind"] for f in arm["failures"]} == {"unclassified"}
+    assert all("unclassified cause" in finding for finding in report["findings"])
+
+
+def test_a_map_run_that_did_not_end_the_document_is_not_searched():
+    """A shard Map retried into success, then a later state failed the document.
+
+    The first Map Run's failed child is real, and it is not why the document
+    failed: classifying by it would report a recovered throttle as the cause.
+    """
+    shard_runs = [
+        _MAP_RUN.replace("ProcessSectionsDistributed", "Shards") + n for n in "12"
+    ]
+    shard = _CHILD.replace("ProcessSectionsDistributed", "Shards")
+    events = [
+        entered(1, "ProcessSections"),
+        entered(2, "ExtractionShardMap", 1),
+        event(
+            3,
+            "MapRunStarted",
+            2,
+            _key="mapRunStartedEventDetails",
+            mapRunArn=shard_runs[0],
+        ),
+        event(
+            4,
+            "MapRunFailed",
+            3,
+            _key="mapRunFailedEventDetails",
+            error="States.ExceedToleratedFailureThreshold",
+        ),
+        event(
+            5,
+            "MapRunStarted",
+            4,
+            _key="mapRunStartedEventDetails",
+            mapRunArn=shard_runs[1],
+        ),
+        event(6, "MapRunSucceeded", 5),
+        *failed_section(7, "Pipeline_AssembleDocumentStep", "ValidationException"),
+    ]
+    children = {
+        shard_runs[0]: [
+            (
+                shard + "1",
+                "FAILED",
+                failed_section(1, "ShardExtractionStep", "ThrottlingException"),
+            )
+        ],
+        shard_runs[1]: [
+            (shard + "2", "SUCCEEDED", [entered(1, "ShardExtractionStep")])
+        ],
+    }
+    backend = FakeBackend(lambda doc: ("FAILED", events, [], children))
+
+    _, report, _ = run(backend, "--arms", "holistic")
+
+    failures = report["arms"]["holistic"]["failures"]
+    assert [(f["error"], f["kind"]) for f in failures] == [
+        ("ValidationException", "deterministic")
+    ] * 2
+    assert not any("failed_child" in f for f in failures)
+    assert report["findings"] == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "ProcessSectionsFailed",
+        "ValidatePolicyRulesBySectionFailed",
+        "ChildExtractionShardMapFailed",
+        "ExtractionShardMapFailed",
+    ],
+)
+def test_a_fail_state_that_only_says_a_child_failed_is_unclassified(error):
+    """Read as a cause it would be ``deterministic``, which the run does not assert."""
+    assert lp.classify_failure(error, "At least one of the sections") == "unclassified"

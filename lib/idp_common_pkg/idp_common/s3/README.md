@@ -23,7 +23,7 @@ The S3 module provides utilities for reading, writing, and listing objects in Am
 
 ### Reading Distributed Map results
 
-The section Maps in the unified workflow (`ProcessSections` and `ValidatePolicyRulesBySection`) export their results to the working bucket under `map_results/`, because a result array held in the state passes the 256 KiB payload limit at a few hundred sections. The steps after them read the export:
+The Distributed section Maps in the unified workflow (`ProcessSectionsDistributed` and `ValidatePolicyRulesBySectionDistributed`, which a document of more sections than the inline threshold takes) export their results to the working bucket under `map_results/`, because a result array held in the state passes the 256 KiB payload limit at a few hundred sections. Their inline twins return a list at the same path. The steps after them read either shape:
 
 ```python
 from idp_common.s3 import read_map_results

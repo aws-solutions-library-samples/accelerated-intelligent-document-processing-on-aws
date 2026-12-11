@@ -729,6 +729,41 @@ cannot afford `strands`, which the error-analyzer agent tool pulls in. That is a
 the vocabulary is spelled out as a literal here and the derivation from the model lives in
 the tests.
 
+### Failures inside a Distributed Map
+
+A document of more sections than the unified workflow's inline threshold runs its section
+loops as Distributed Maps, and every sharded section runs its shards as one. A
+Distributed Map's iterations are child executions with histories of their own, so the
+failing step is in a child, and the document's history holds only the Map state, its
+`MapRunStarted` event and `MapRunFailed`. Read the child with the same module:
+
+```python
+from idp_common.stepfunctions_history import child_executions, failed_child
+
+failure = failed_child(sfn_client, events)
+children = child_executions(sfn_client, events, statuses=None, with_history=False)
+```
+
+- `failed_child(client, events, *, max_pages=None, depth=2)` follows only the Map Run
+  the failure ended in (`terminal_map_run_arn`), lists one failed or timed-out child of
+  it, reads its history, and descends while that child's own failure is a Map Run's.
+  It returns the child (`mapRunArn`, `executionArn`, `name`, `status`, `depth`,
+  `parent`, `events`) plus `failure`, which is `terminal_failure` of its history, or
+  `None`. A Map Run the workflow retried and recovered from is not followed, because
+  it still lists the child that failed before the retry.
+- `child_executions(client, events, *, statuses=("FAILED", "TIMED_OUT"), with_history=True, depth=2, limit=None, max_pages=None)`
+  lists the children of every Map Run in `events` (`statuses=None` for all) and,
+  with `with_history`, reads their histories and their own Map Runs.
+- `map_run_arns`, `list_map_run_children` and `execution_events` are the parts:
+  the Map Run ARNs a history records, one Map Run's children (paginated
+  `ListExecutions(mapRunArn=...)`), and one execution's history (paginated
+  `GetExecutionHistory`, oldest first).
+
+The module builds no client: pass a Step Functions client. The caller needs
+`states:ListExecutions` on the Map Runs and `states:GetExecutionHistory` on the child
+executions (`execution:<state machine>/<label>:<id>`). An INLINE Map writes no
+`MapRunStarted`, so a history without one costs no call.
+
 ## 🧹 Selecting documents to delete
 
 `delete_documents.py` deletes customer data irreversibly, so its two selectors —

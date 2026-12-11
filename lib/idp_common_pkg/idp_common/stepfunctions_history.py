@@ -47,6 +47,15 @@ rather than the neighbouring event, and it is a larger change than either caller
 made. Note that such a walk must start from an **outcome** event: a
 ``TaskStateEntered`` event precedes its own ``TaskScheduled``, so walking back from a
 state-transition event reaches the *previous* state's events, not its own.
+
+**A DISTRIBUTED Map's iterations are not in the history at all.** Each is a child
+execution with a history of its own, and the document's history holds the Map state,
+its ``MapRunStarted`` event and, on failure, ``States.ExceedToleratedFailureThreshold``.
+The section Maps run DISTRIBUTED for a large document (#2498), so a reader that has to
+name the failing step reads the children too: :func:`child_executions` lists them with
+``ListExecutions(mapRunArn=...)`` and reads their histories, and :func:`failed_child`
+picks the one the failure is in. Both take the caller's Step Functions client, so this
+module still builds none.
 """
 
 from __future__ import annotations
@@ -412,3 +421,264 @@ def failing_state_is_resolvable(
         event.get("type", "").endswith(STATE_ENTERED_SUFFIX)
         for event in events[failure_index + 1 :]
     )
+
+
+#: The history event a DISTRIBUTED Map writes when its Map Run starts. Its detail is
+#: the one place the document's own history names the Map Run.
+MAP_RUN_STARTED = "MapRunStarted"
+
+#: The child statuses that describe a failure. ``ABORTED`` is left out: it is what a
+#: Map Run does to the children still running once another one has failed, so it
+#: names a casualty rather than a cause.
+FAILED_CHILD_STATUSES = ("FAILED", "TIMED_OUT")
+
+#: The task-level failure a DISTRIBUTED Map's own execution records when its Map Run
+#: fails. The step that failed is then in a child execution's history, not this one.
+MAP_RUN_FAILED = "MapRunFailed"
+
+#: How many ``previousEventId`` links :func:`terminal_map_run_arn` follows from a
+#: ``MapRunFailed`` back to the ``MapRunStarted`` of the same Map Run.
+MAX_MAP_RUN_HOPS = 4
+
+#: How deep :func:`child_executions` follows Map Runs started inside a child: the
+#: section child holds the shard Map Run, and nothing in the workflow nests deeper.
+DEFAULT_CHILD_DEPTH = 2
+
+
+def map_run_arns(events: List[Dict[str, Any]]) -> List[str]:
+    """The ARNs of the Map Runs ``events`` record, oldest first, each once.
+
+    An INLINE Map writes none. A DISTRIBUTED Map writes one ``MapRunStarted`` per
+    Map Run, and a retried Map one per attempt, each a separate Map Run with its own
+    children.
+    """
+    arns: List[str] = []
+    for event in to_chronological(events):
+        if event.get("type") != MAP_RUN_STARTED:
+            continue
+        detail = event.get("mapRunStartedEventDetails") or {}
+        arn = detail.get("mapRunArn") if isinstance(detail, dict) else None
+        if isinstance(arn, str) and arn and arn not in arns:
+            arns.append(arn)
+    return arns
+
+
+def list_map_run_children(
+    client: Any,
+    map_run_arn: str,
+    *,
+    statuses: Optional[tuple] = None,
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """The child executions of one Map Run, as ``ListExecutions`` returns them.
+
+    ``client`` is a Step Functions client; this module builds none. ``statuses``
+    narrows the list to those statuses, one ``ListExecutions`` filter each, and
+    ``None`` lists every child. Every page is read unless ``limit`` stops it.
+    """
+    filters: List[Optional[str]] = list(statuses) if statuses else [None]
+    children: List[Dict[str, Any]] = []
+    for status in filters:
+        token: Optional[str] = None
+        while True:
+            request: Dict[str, Any] = {"mapRunArn": map_run_arn, "maxResults": 1000}
+            if status:
+                request["statusFilter"] = status
+            if token:
+                request["nextToken"] = token
+            page = client.list_executions(**request)
+            children.extend(page.get("executions") or [])
+            token = page.get("nextToken")
+            if not token or (limit is not None and len(children) >= limit):
+                break
+        if limit is not None and len(children) >= limit:
+            return children[:limit]
+    return children
+
+
+def execution_events(
+    client: Any, execution_arn: str, *, max_pages: Optional[int] = None
+) -> List[Dict[str, Any]]:
+    """An execution's history, oldest first, read with ``GetExecutionHistory``."""
+    events: List[Dict[str, Any]] = []
+    token: Optional[str] = None
+    pages = 0
+    while True:
+        request: Dict[str, Any] = {"executionArn": execution_arn, "maxResults": 1000}
+        if token:
+            request["nextToken"] = token
+        page = client.get_execution_history(**request)
+        events.extend(page.get("events") or [])
+        pages += 1
+        token = page.get("nextToken")
+        if not token or (max_pages is not None and pages >= max_pages):
+            break
+    return to_chronological(events)
+
+
+def child_executions(
+    client: Any,
+    events: List[Dict[str, Any]],
+    *,
+    statuses: Optional[tuple] = FAILED_CHILD_STATUSES,
+    with_history: bool = True,
+    depth: int = DEFAULT_CHILD_DEPTH,
+    limit: Optional[int] = None,
+    max_pages: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """The child executions the DISTRIBUTED Maps in ``events`` started.
+
+    ``events`` is one execution's history. Each child is returned as
+    ``{"mapRunArn", "executionArn", "name", "status", "depth", "parent", "events"}``:
+    ``depth`` is 1 for a child of a Map Run in ``events`` and 2 for a child of a Map
+    Run started inside one of those, ``parent`` is the execution ARN whose history
+    named the Map Run (``None`` at depth 1), and ``events`` is the child's history,
+    oldest first, or ``[]`` when ``with_history`` is false.
+
+    A child's own Map Runs are followed down to ``depth`` levels, so a shard that
+    failed inside a section's child is found from the document's history. Reading a
+    grandchild's Map Run needs the child's history, so ``with_history=False`` reads
+    one level only. ``statuses`` (failed and timed-out children by default; ``None``
+    for all) and ``limit`` (per Map Run) bound what is listed; ``max_pages`` bounds
+    each history read. An INLINE Map's iterations are not child executions, so a
+    history with no ``MapRunStarted`` event returns ``[]`` without calling AWS.
+    """
+    found: List[Dict[str, Any]] = []
+
+    def visit(history: List[Dict[str, Any]], parent: Optional[str], level: int):
+        for map_run in map_run_arns(history):
+            for child in list_map_run_children(
+                client, map_run, statuses=statuses, limit=limit
+            ):
+                arn = child.get("executionArn", "")
+                child_events = (
+                    execution_events(client, arn, max_pages=max_pages)
+                    if with_history and arn
+                    else []
+                )
+                found.append(
+                    {
+                        "mapRunArn": map_run,
+                        "executionArn": arn,
+                        "name": child.get("name", ""),
+                        "status": child.get("status", ""),
+                        "depth": level,
+                        "parent": parent,
+                        "events": child_events,
+                    }
+                )
+                if with_history and level < depth:
+                    visit(child_events, arn, level + 1)
+
+    visit(events, None, 1)
+    return found
+
+
+def terminal_map_run_arn(events: List[Dict[str, Any]]) -> Optional[str]:
+    """The Map Run the failure ``events`` ended on happened in, or ``None``.
+
+    Only a history whose **last** task-level failure is ``MapRunFailed`` has one: the
+    step that failed then ran in a child execution of that Map Run. Every other history
+    returns ``None`` — an INLINE failure, whose failing task is in ``events`` already, a
+    clean run, and a Map Run that failed and was retried before something else failed.
+    That last case is why "a Map Run with a failed child" is not the test: the Map Run a
+    ``Retry`` recovered from still lists its failed children, and following one would
+    name a step the workflow went on to survive.
+
+    The Map Run is found causally, by following ``previousEventId`` from the
+    ``MapRunFailed`` back to a ``MapRunStarted``, because the shard Maps of an INLINE
+    section loop run concurrently in one history and the nearest earlier
+    ``MapRunStarted`` can be a sibling's. Where the chain reaches a state transition
+    first, or the events carry no ``previousEventId``, the nearest earlier
+    ``MapRunStarted`` is taken. A chain that leads to an event outside ``events``
+    returns ``None`` rather than guessing.
+    """
+    ordered = to_chronological(events)
+    failure: Optional[Dict[str, Any]] = None
+    for event in ordered:
+        if event.get("type", "") in TASK_LEVEL_FAILURE_EVENTS:
+            failure = event
+    if failure is None or failure.get("type") != MAP_RUN_FAILED:
+        return None
+
+    by_id = {
+        event["id"]: event for event in ordered if isinstance(event.get("id"), int)
+    }
+    current = failure
+    for _ in range(MAX_MAP_RUN_HOPS):
+        previous = current.get("previousEventId")
+        if not previous:
+            break
+        if previous not in by_id:
+            return None
+        current = by_id[previous]
+        if current.get("type") == MAP_RUN_STARTED:
+            arns = map_run_arns([current])
+            return arns[0] if arns else None
+        if current.get("type", "").endswith(STATE_ENTERED_SUFFIX):
+            break
+
+    earlier = ordered[: ordered.index(failure)]
+    started = [event for event in earlier if event.get("type") == MAP_RUN_STARTED]
+    arns = map_run_arns(started[-1:])
+    return arns[0] if arns else None
+
+
+def failed_child(
+    client: Any,
+    events: List[Dict[str, Any]],
+    *,
+    max_pages: Optional[int] = None,
+    depth: int = DEFAULT_CHILD_DEPTH,
+) -> Optional[Dict[str, Any]]:
+    """The child execution the failure ``events`` ended on happened in, or ``None``.
+
+    ``events`` is one execution's history and ``client`` a Step Functions client. At
+    each level the Map Run is :func:`terminal_map_run_arn`'s, one failed or timed-out
+    child of it is listed (``ListExecutions`` with ``mapRunArn``) and its history read
+    (``GetExecutionHistory``, at most ``max_pages`` pages), and the walk goes on into
+    that child while its own failure is a Map Run's (a section that failed on its shard
+    Map), down to ``depth`` levels. So it costs nothing for a history that did not end
+    in a Map Run's failure, and at most one list and one history read per level
+    otherwise.
+
+    Following only the Map Run the failure ended in is what keeps the answer right
+    after a retry: the shard Map is retried once, and the Map Run it recovered from
+    still lists its failed child, so "the deepest failed child of any Map Run" names a
+    shard the workflow survived whenever the section went on to fail elsewhere.
+
+    Returns the deepest child reached, in the :func:`child_executions` shape, plus
+    ``"failure"``: :func:`terminal_failure` of its history. A child whose history holds
+    no failure is not returned. Errors from the client propagate: the caller decides
+    what an unreadable child means for its answer.
+    """
+    found: Optional[Dict[str, Any]] = None
+    history = events
+    parent: Optional[str] = None
+    for level in range(1, depth + 1):
+        map_run = terminal_map_run_arn(history)
+        if map_run is None:
+            break
+        listed = list_map_run_children(
+            client, map_run, statuses=FAILED_CHILD_STATUSES, limit=1
+        )
+        child = listed[0] if listed else {}
+        arn = child.get("executionArn", "")
+        if not arn:
+            break
+        child_events = execution_events(client, arn, max_pages=max_pages)
+        failure = terminal_failure(child_events)
+        if failure is None:
+            break
+        found = {
+            "mapRunArn": map_run,
+            "executionArn": arn,
+            "name": child.get("name", ""),
+            "status": child.get("status", ""),
+            "depth": level,
+            "parent": parent,
+            "events": child_events,
+            "failure": failure,
+        }
+        history, parent = child_events, arn
+    return found

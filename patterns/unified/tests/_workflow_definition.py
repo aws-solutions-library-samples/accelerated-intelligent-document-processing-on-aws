@@ -13,6 +13,7 @@ outside any package, so they are loaded by path.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from typing import Any, Iterator
@@ -72,6 +73,84 @@ def all_states(definition: dict[str, Any]) -> dict[str, dict[str, Any]]:
     ``ProcessSections.ExtractionShardMap.ShardExtractionStep``.
     """
     return dict(GEN.walk_states(definition["States"]))
+
+
+#: The word every state name carries in a section Map's DISTRIBUTED copy.
+CHILD_WORD = "Child"
+
+#: The leading words the naming rules (``test_state_names.py``) require a name to
+#: start with; ``CHILD_WORD`` goes after one of them rather than before it.
+_LEADING_WORDS = (
+    "Check",
+    "Post",
+    "Pre",
+    "Apply",
+    "Mark",
+    "Set",
+    "Normalize",
+    "Select",
+    "Skip",
+    "StartAt",
+)
+
+_CONTEXT_READ = re.compile(r"\$\$\.Execution\.(Id|Input)\b")
+
+
+def child_state_name(name: str) -> str:
+    """The name a state of an INLINE section processor has in its DISTRIBUTED copy."""
+    for lead in _LEADING_WORDS:
+        if name.startswith(lead) and name[len(lead) : len(lead) + 1].isupper():
+            return f"{lead}{CHILD_WORD}{name[len(lead) :]}"
+    return f"{CHILD_WORD}{name}"
+
+
+def _processor_state_names(processor: dict[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for name, state in processor["States"].items():
+        names.add(name)
+        for key in ("Iterator", "ItemProcessor"):
+            if key in state:
+                names |= _processor_state_names(state[key])
+    return names
+
+
+def distributed_processor(processor: dict[str, Any]) -> dict[str, Any]:
+    """The processor a section Map's DISTRIBUTED copy runs, made from the INLINE one.
+
+    Two changes, and nothing else. Every state name, and every mention of one, gains
+    ``CHILD_WORD``, because Step Functions refuses two states of one name anywhere in
+    a state machine (``DUPLICATE_STATE_NAME``). Every read of ``$$.Execution.Id`` or
+    ``$$.Execution.Input`` becomes a read of ``execution_arn`` or ``execution_input``
+    in the child's input, because in an INLINE iteration ``$$.Execution`` is the
+    document's execution and in a child execution it is the child's own. The
+    returned processor carries no ``ProcessorConfig``.
+    """
+    names = sorted(_processor_state_names(processor), key=len, reverse=True)
+    mention = re.compile(
+        r"(?<![A-Za-z0-9_])(" + "|".join(map(re.escape, names)) + r")(?![A-Za-z0-9_])"
+    )
+
+    def text(value: str) -> str:
+        value = _CONTEXT_READ.sub(
+            lambda m: (
+                "$$.Execution.Input.execution_arn"
+                if m.group(1) == "Id"
+                else "$$.Execution.Input.execution_input"
+            ),
+            value,
+        )
+        return mention.sub(lambda m: child_state_name(m.group(1)), value)
+
+    def convert(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {text(key): convert(value) for key, value in node.items()}
+        if isinstance(node, list):
+            return [convert(value) for value in node]
+        if isinstance(node, str):
+            return text(node)
+        return node
+
+    return convert({k: v for k, v in processor.items() if k != "ProcessorConfig"})
 
 
 def is_distributed(state: dict[str, Any]) -> bool:

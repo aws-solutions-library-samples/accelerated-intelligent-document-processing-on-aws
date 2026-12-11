@@ -1040,50 +1040,74 @@ If a future state genuinely must not retry — an idempotency hazard, for instan
 it to a named, commented exemption set in that test file rather than deleting the
 assertion.
 
-#### The section Maps: one child execution per section
+#### The section Maps: inline for most documents, child executions for large ones
 
-The two Maps that iterate a document's sections, `ProcessSections` (extraction and
-assessment) and `ValidatePolicyRulesBySection` (policy rule validation), are
-Distributed Maps. Each section runs as a **child execution** with its own execution
-history, so the number of sections in a document has no ceiling from the Step
-Functions history limit. That limit is 25,000 events per execution, and when these
-Maps were inline every section's events counted in the document's own execution, about
-31 per section: a document of about 800 sections failed with `States.Runtime: The
-execution reached the maximum number of history events (25000)`
-([#2498](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2498)).
-One section's child execution writes at most a few hundred events, even with every
-retrier exhausted, because the shards of a sharded section are themselves child
-executions of a further Distributed Map (below).
+Two loops iterate a document's sections: extraction and assessment, and policy rule
+validation. Each is a pair of Maps behind a size gate. A Pass state counts the
+sections and a Choice routes on the count:
 
-What carries over from the inline Maps unchanged: at most 10 sections run at once per
-document, a failed section fails the document (`ToleratedFailurePercentage` is `0`),
-and neither Map retries as a whole. Four things differ:
+| Sections | Extraction and assessment | Policy rule validation |
+|---|---|---|
+| Up to 75, zero included | `ProcessSections` (INLINE) | `ValidatePolicyRulesBySection` (INLINE) |
+| More than 75 | `ProcessSectionsDistributed` (DISTRIBUTED) | `ValidatePolicyRulesBySectionDistributed` (DISTRIBUTED) |
 
-- **The results go to S3.** Each Map writes its results to the working bucket under
-  `map_results/` (`ResultWriter`) and returns the Map Run ARN and the manifest
-  location, which the next step reads through `idp_common.s3.read_map_results`. A
-  result array held in the execution state would pass the 256 KiB payload limit at
-  around 500 sections.
-- **A failed section is named on its child, not on the document's execution.** The
-  document's execution fails with `ProcessSectionsFailed` or
-  `ValidatePolicyRulesBySectionFailed`, whose cause gives the section count and the
-  Map's error. The failing step and its own error, such as `HookFatalError` from a
-  `postExtraction` hook, are in the section's child execution: open the **Map Run**
-  from the Map's entry in the document's execution history, then the failed child
-  execution.
-- **Inside a child execution, `$$.Execution` is the child's.** Its `Id` is the
-  child's ARN and its `Input` is the section's input, so `ProcessSections` passes the
-  document execution's ARN and input in each section's input as `execution_arn` and
-  `execution_input`, and the states inside read `$$.Execution.Input.execution_arn`
-  and `$$.Execution.Input.execution_input.runPlan`. A state added inside the Map
-  that reads `$$.Execution.Id` or `$$.Execution.Input.runPlan` gets the section's
-  values, not the document's; `patterns/unified/tests/test_workflow_map_scaling.py`
-  fails on that, and on any Map that is not Distributed with `STANDARD` children.
+**Why there is a gate.** An INLINE Map spends two limits of the document's own
+execution. Every iteration's events count toward its 25,000-event history, about 31
+per section for extraction and assessment, and every result counts toward its 256 KiB
+state, about 470 bytes per section per loop. With no gate, a document of about 800
+sections failed with `States.Runtime: The execution reached the maximum number of
+history events (25000)`
+([#2498](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2498)),
+and the result arrays would have passed the payload limit at a few hundred. In a
+DISTRIBUTED Map each section is a **child execution** with a history of its own, and
+the results go to the working bucket under `map_results/` (`ResultWriter`), so
+neither limit grows with the section count. One section's child execution writes at
+most a few hundred events, even with every retrier exhausted, because the shards of a
+sharded section are child executions of a further Distributed Map (below).
+
+**Why 75.** It is the largest round count that keeps the INLINE branch inside both
+limits under the worst assumptions: every retrier of every section exhausted, every
+other state of the execution exhausted too, both loops in one execution, and section
+results sized for a 63-character bucket name and a 200-character object key with half
+the payload kept for the rest of the state. Those bounds come out at about 103
+sections for the history and about 76 for the payload.
+`patterns/unified/tests/test_workflow_map_scaling.py` recomputes them from the
+definition and fails if the threshold passes either.
+
+An ordinary document therefore runs as it always has: one execution history, no Map
+Run, no S3 export. Both Maps of a pair run at most 10 sections at once, write their
+result at the same path (`$.ExtractionResults`, `$.RuleValidationResults`) and go on
+to the same step, which reads an inline list or an export the same way through
+`idp_common.s3.read_map_results`. Neither retries as a whole, and a failed section
+fails the document on both: the INLINE Map with the section's own error, the
+DISTRIBUTED one (`ToleratedFailurePercentage` `0`) at `ProcessSectionsFailed` or
+`ValidatePolicyRulesBySectionFailed`, whose cause gives the section count and the
+Map's error.
+
+Three things are particular to the DISTRIBUTED branch:
+
+- **Its states carry the word `Child`.** A state machine may not hold two states of
+  one name, so the DISTRIBUTED processor is the INLINE one with every state renamed
+  (`ExtractionStep` is `ChildExtractionStep`, `PostExtractionHook` is
+  `PostChildExtractionHook`). The two processors are otherwise identical, and the test
+  above fails if they drift: change one and make the same change to the other.
+- **Inside a child execution, `$$.Execution` is the child's.** Its `Id` is the child's
+  ARN and its `Input` is the section's input, so `ProcessSectionsDistributed` passes
+  the document execution's ARN and input in each section's input as `execution_arn` and
+  `execution_input`, and its states read `$$.Execution.Input.execution_arn` and
+  `$$.Execution.Input.execution_input.runPlan` where the INLINE states read
+  `$$.Execution.Id` and `$$.Execution.Input.runPlan`.
 - **Open Map Runs are a per-account quota.** An account holds at most 1,000 open Map
-  Runs; a Map Run past that waits to start. A document holds one for its section
-  stage, and each sharded section opens one more for its shards, so a deployment
-  that runs on the order of 1,000 documents at once with sharded extraction can fill
+  Runs; a Map Run past that waits to start. A large document holds one for its section
+  stage, and each sharded section opens one more for its shards, so a deployment that
+  runs on the order of 1,000 large documents at once with sharded extraction can fill
   the quota with section stages whose shards are waiting to start.
+
+The failing step of a DISTRIBUTED section is in its child execution. The web UI's
+flow view, the Error Analyzer, the monitoring timeline and the deployment test
+harness read the child through `idp_common.stepfunctions_history` (`failed_child`,
+`child_executions`); in the Step Functions console, open the **Map Run** from the
+Map's entry in the document's execution history, then the failed child execution.
 
 #### Sharded extraction: the shard Map, and the budget inside one shard
 

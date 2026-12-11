@@ -212,6 +212,7 @@ def test_the_definition_reads_the_plan_in_choices():
     assert readers == {
         "CheckRunPlan",
         "CheckAssessmentSkipped",
+        "CheckChildAssessmentSkipped",
         "CheckReviewToApply",
         "CheckPolicyRuleValidationEnabled",
         "CheckSummarizationSkipped",
@@ -350,9 +351,11 @@ def test_the_steps_that_read_the_plan_get_the_execution_input(name):
 
 def test_a_hook_inside_a_section_reads_the_document_executions_arn():
     """``executionArn`` is the document's execution, not the section's child."""
-    payload = _state("PostExtractionHook")["Parameters"]["Payload"]
-    assert payload["executionArn.$"] == "$$.Execution.Input.execution_arn"
-    selector = TOP["ProcessSections"]["ItemSelector"]
+    inline = _state("PostExtractionHook")["Parameters"]["Payload"]
+    assert inline["executionArn.$"] == "$$.Execution.Id"
+    child = _state("PostChildExtractionHook")["Parameters"]["Payload"]
+    assert child["executionArn.$"] == "$$.Execution.Input.execution_arn"
+    selector = TOP["ProcessSectionsDistributed"]["ItemSelector"]
     assert selector["execution_arn.$"] == "$$.Execution.Id"
     assert selector["execution_input.$"] == "$$.Execution.Input"
 
@@ -444,15 +447,21 @@ def test_only_the_review_check_leads_to_select_assembled_document():
 
 @pytest.mark.parametrize("entry", EXTRACTION_ENTRIES)
 def test_a_run_that_extracts_again_reaches_apply_review_after_the_extraction(entry):
-    """Extraction and its hook are in the section Map; the review comes after."""
+    """Extraction and its hook are in the section Maps; the review comes after.
+
+    A run reaches one of the two section Maps by the section count, and both go on
+    to the assembly, so the review follows the extraction whichever one ran.
+    """
+    section_maps = {"ProcessSections", "ProcessSectionsDistributed"}
     assert "ProcessSections.PostExtractionHook" in STATES
-    assert first_work_after(TOP, PLAN_RULES[entry]) == {"ProcessSections"}
-    assert first_work_after(TOP, "ProcessSections") == {"Pipeline_AssembleDocumentStep"}
+    assert "ProcessSectionsDistributed.PostChildExtractionHook" in STATES
+    assert first_work_after(TOP, PLAN_RULES[entry]) == section_maps
+    for section_map in section_maps:
+        assert first_work_after(TOP, section_map) == {"Pipeline_AssembleDocumentStep"}
 
     after_the_assembly = reachable_from(TOP, "Pipeline_AssembleDocumentStep")
     assert "ApplyReviewChangesStep" in after_the_assembly
-    # There is no way back into the Map: the review is applied once, after it.
-    assert "ProcessSections" not in after_the_assembly
+    assert not section_maps & after_the_assembly
     assert first_work_after(TOP, "SelectAssembledDocument") == {
         "ApplyReviewChangesStep"
     }
