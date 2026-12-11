@@ -151,6 +151,21 @@ Pillow. `scripts/check_solution_profile.py` reads the routed extensions from
 `routed_file_type`, so a format added there must be described in the solution
 profile.
 
+## Helpers other callers share
+
+Three small modules answer questions about the OCR step without running it, so a
+caller that prices, counts or retries OCR agrees with the step that runs:
+
+| Module | Answers | Used by |
+|---|---|---|
+| `metering.py` | `textract_metering_key(features)`: the key a Textract page is recorded under, `OCR/textract/<api><features>` (for example `OCR/textract/analyze_document-Layout`), with `textract_api_name` and `textract_feature_combo` | `OcrService` itself, and any caller that prices OCR before running it |
+| `page_count.py` | `ocr_page_count(path_or_bytes, file_name)`: the pages `OcrService` reads and bills. A PDF has pypdfium2's page count; an image is one page (a multi-page TIFF too, because only its first frame is read); text, CSV, Excel and Word files are `None`, because they are converted into pages. `PageCountError.problem` is `unsupported-type`, `damaged`, `password-protected` or `no-pages` | the SDK's fit check, and upload counting before OCR |
+| `recovery.py` | `completed_pages(output_bucket, input_key)`: the pages an earlier attempt finished, each with an `image.*` and every file in `REQUIRED_PAGE_FILES` | the pipeline's OCR Lambda (`discover_existing_ocr_pages`), and any caller that retries OCR |
+
+`metering.py` and `page_count.py` import only the standard library at import time
+(pypdfium2 is imported when a PDF is counted), so neither needs the OCR service's
+dependencies.
+
 ## Usage Example
 
 ### New Simplified Pattern (Recommended)
@@ -214,7 +229,7 @@ failing it.
 For a PDF, `process_document` skips a page that already has its image, raw text
 and parsed text URIs on `document.pages`. That is how a retried `OCRStep` avoids
 processing the pages a failed attempt finished: the OCR Lambda finds them in S3
-and hands them in. The failed attempt was billed for those pages, but its metering
+with `idp_common.ocr.recovery.completed_pages` and hands them in. The failed attempt was billed for those pages, but its metering
 was lost with it, so each processed page also writes its own usage to
 `<input_key>/pages/<page_id>/metering.json` (the same dict the page adds to
 `document.metering`: Textract pages under the key for its API and features,
