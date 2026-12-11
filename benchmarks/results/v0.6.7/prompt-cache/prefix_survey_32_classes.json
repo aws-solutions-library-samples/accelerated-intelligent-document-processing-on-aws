@@ -6,37 +6,37 @@
     {
       "preset": "ocr-benchmark",
       "class": "BANK_CHECK",
-      "prefix_tokens": 1385
+      "prefix_tokens": 1882
     },
     {
       "preset": "ocr-benchmark",
       "class": "COMMERCIAL_LEASE_AGREEMENT",
-      "prefix_tokens": 1337
+      "prefix_tokens": 1738
     },
     {
       "preset": "ocr-benchmark",
       "class": "CREDIT_CARD_STATEMENT",
-      "prefix_tokens": 1178
+      "prefix_tokens": 1254
     },
     {
       "preset": "ocr-benchmark",
       "class": "DELIVERY_NOTE",
-      "prefix_tokens": 1712
+      "prefix_tokens": 2496
     },
     {
       "preset": "ocr-benchmark",
       "class": "EQUIPMENT_INSPECTION",
-      "prefix_tokens": 1307
+      "prefix_tokens": 1501
     },
     {
       "preset": "ocr-benchmark",
       "class": "GLOSSARY",
-      "prefix_tokens": 949
+      "prefix_tokens": 1075
     },
     {
       "preset": "ocr-benchmark",
       "class": "PETITION_FORM",
-      "prefix_tokens": 1189
+      "prefix_tokens": 1593
     },
     {
       "preset": "ocr-benchmark",
