@@ -786,6 +786,10 @@ Resources:
           # is not in a VPC, so it reaches it over Lambda's default egress.
           COGNITO_ISSUER: !Ref CognitoIssuer
           USER_POOL_CLIENT_ID: !Ref UserPoolClientId
+          # The IAM route admits an API Gateway event only when it names this
+          # REST API as its requestContext.apiId. No cycle: the API itself does
+          # not reference this function; its method and invoke permission do.
+          WORKFLOWS_IAM_API_ID: !Ref WorkflowsIamApi
           # Approval maps sqs trigger queues to this function
           # (WorkflowTriggersApiPolicy), and checks each queue's visibility timeout
           # against its timeout.

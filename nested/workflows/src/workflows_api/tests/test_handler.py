@@ -32,6 +32,8 @@ CLIENT_ID = "exampleclientid"
 KID = "kid-1"
 SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+#: The id of the stack's own IAM-route REST API (``WorkflowsIamApi``).
+IAM_API_ID = "a1b2c3d4e5"
 
 DEFINITION = {
     "schema": "idp-workflow/1",
@@ -91,6 +93,7 @@ def handler(monkeypatch):
     monkeypatch.delenv("DMN_ENGINE_FUNCTION", raising=False)
     monkeypatch.setenv("COGNITO_ISSUER", ISSUER)
     monkeypatch.setenv("USER_POOL_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("WORKFLOWS_IAM_API_ID", IAM_API_ID)
     monkeypatch.setattr(cognito_id_token, "_jwks_client", lambda _issuer: _jwks())
     with mock_aws():
         resource = boto3.resource("dynamodb")
@@ -151,11 +154,21 @@ def _user_event(field, arguments, groups=("Author",), token=None, claims=None):
     }
 
 
-def _iam_event(field, arguments, arn="arn:aws:sts::111122223333:assumed-role/pack/s"):
+def _iam_event(
+    field,
+    arguments,
+    arn="arn:aws:sts::111122223333:assumed-role/pack/s",
+    api_id=IAM_API_ID,
+):
+    """The proxy event API Gateway sends from the stack's IAM route; ``api_id=None``
+    leaves ``requestContext.apiId`` out."""
+    request_context = {"identity": {"userArn": arn}}
+    if api_id is not None:
+        request_context["apiId"] = api_id
     return {
         "httpMethod": "POST",
         "pathParameters": {"field": field},
-        "requestContext": {"identity": {"userArn": arn}},
+        "requestContext": request_context,
         "body": json.dumps({"arguments": arguments}),
     }
 
@@ -373,6 +386,44 @@ def test_the_iam_route_refuses_a_user_arn(handler, monkeypatch):
         )
     )
     assert out["statusCode"] == 403
+
+
+@pytest.mark.parametrize("api_id", [None, "", "zz9y8x7w6v"])
+def test_an_iam_shaped_event_from_anywhere_but_the_stack_s_api_is_refused(
+    handler, monkeypatch, caplog, api_id
+):
+    """A direct invoke carrying a proxy-shaped event, with a registered service role's
+    ARN, is not the IAM route unless it names this stack's REST API: it is refused as
+    an event with no identity is, and the refusal logs nothing from the event."""
+    monkeypatch.setattr(handler, "_service_roles", lambda key: frozenset({"designer"}))
+    event = _iam_event(
+        "putWorkflowDraft", {"input": {"definition": DEFINITION}}, api_id=api_id
+    )
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(PermissionError, match="^Unauthorized"),
+    ):
+        handler.handler(event)
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "putWorkflowDraft" not in logged and "assumed-role" not in logged
+    assert "zz9y8x7w6v" not in logged
+
+
+def test_the_iam_route_refuses_every_event_when_its_api_id_is_not_configured(
+    handler, monkeypatch
+):
+    """With the expected API id unknown, nothing can show an event came through the
+    route, so even the route's own event is refused (fail closed)."""
+    monkeypatch.setattr(handler, "_service_roles", lambda key: frozenset({"designer"}))
+    monkeypatch.setattr(handler, "_IAM_API_ID", "")
+    with pytest.raises(PermissionError, match="^Unauthorized"):
+        handler.handler(_iam_event("listWorkflows", {"input": {}}))
+
+
+def test_the_iam_route_admits_the_event_its_own_api_sends(handler, monkeypatch):
+    monkeypatch.setattr(handler, "_service_roles", lambda key: frozenset({"designer"}))
+    ok = handler.handler(_iam_event("listWorkflows", {"input": {}}))
+    assert ok["statusCode"] == 200
 
 
 def test_a_policy_round_trips_through_the_cognito_route(handler):

@@ -57,8 +57,25 @@ and scoping by workflow is deferred. Only Admin and Author see test cases, and o
 
 On the IAM route the caller is the IAM principal that signed the request. API Gateway
 reports it as `requestContext.identity.userArn`; for an assumed role this is the
-`assumed-role` session ARN, which is matched by its role. A principal is admitted to an
-operation only when its role is registered with a **service role**:
+`assumed-role` session ARN, which is matched by its role. The function takes an event of
+that shape as the IAM route's only when its `requestContext.apiId` is the id of the
+stack's own IAM-route REST API, which the stack passes to the function; any other event
+of that shape, or every one when no id is configured, is refused with `Unauthorized`, as
+an invocation with no identity is.
+
+⚠️ That check is not authentication. Lambda does not tell a function who invoked it, and
+API Gateway's event carries no signature, so the IAM route trusts the event it is given.
+The API id is not a secret: it is the host name in `WorkflowsIamApiUrl` and the
+`WorkflowsIamApiId` export. So a principal that may invoke the Workflow API function
+directly (`lambda:InvokeFunction` on `<StackName>-workflows-api`, which the host
+dispatcher's role holds in order to serve the Cognito route) can send the IAM route's
+event in the name of any registered service role's ARN. Treat a grant of direct invoke
+on that function as a grant of everything the registered service roles may call. The
+Cognito route does not have this property, because the function verifies the ID token
+itself.
+
+A principal is admitted to an operation only when its role is registered with a
+**service role**:
 
 | Service role | Granted operations | Typical principal |
 |---|---|---|

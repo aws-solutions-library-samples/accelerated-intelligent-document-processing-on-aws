@@ -15,11 +15,27 @@
   ``Conflict``/``ModelRefused``/``UnknownOperation``; ``Unavailable`` (an index still
   building) is raised as ``ReportedServerError``, whose message the dispatcher passes
   through.
-* **IAM route.** The workflows stack's REST API authenticates the caller with SigV4 and
-  sends an API Gateway proxy event; the caller is ``requestContext.identity.userArn``.
-  Errors are returned as HTTP responses with the same ``errorType`` values.
+* **IAM route.** The workflows stack's REST API (``WorkflowsIamApi``) authenticates the
+  caller with SigV4 and sends an API Gateway proxy event; the caller is
+  ``requestContext.identity.userArn``, and what it may call is decided by the service
+  roles registered for it (``principal_from_iam``). An event of that shape is taken
+  as the route's only when its ``requestContext.apiId`` is that API's id, which the
+  stack passes in ``WORKFLOWS_IAM_API_ID``; with no id configured, every such event is
+  refused. Errors are returned as HTTP responses with the same ``errorType`` values.
 
-An event with neither identity is refused: a direct invoke is not a route.
+What each route trusts. The Cognito route trusts nothing in the event but the ID token,
+whose signature this function checks. The IAM route trusts the event itself: Lambda
+tells a function nothing about who invoked it, and API Gateway's proxy event carries no
+signature, so ``userArn`` is evidence only when API Gateway wrote it. The ``apiId``
+check refuses an event addressed to any other API, or to none, but the id is not a
+secret (it is the host name of the route's URL, and a stack export), so a principal
+that may invoke this function directly (``lambda:InvokeFunction`` on it, as the host
+dispatcher's role holds for the Cognito route) can still send the route's event naming
+any registered service role's ARN. Granting direct invoke on this function is
+therefore granting what every registered service role may call.
+
+An event that is neither route's is refused as ``PermissionError``, the same refusal as
+for an event with no identity: a direct invoke is not a route.
 
 Workflow metrics (``CasesStarted``, ``TaskWaitSeconds``, ``TasksExpired`` and
 ``StepErrors`` for a case whose execution cannot start) are printed to stdout in the
@@ -53,6 +69,9 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 # from. Empty refuses every Cognito-route call (the IAM route does not use them).
 _COGNITO_ISSUER = os.environ.get("COGNITO_ISSUER", "")
 _USER_POOL_CLIENT_ID = os.environ.get("USER_POOL_CLIENT_ID", "")
+# The id of the stack's IAM-route REST API, which every event of that route names as
+# requestContext.apiId. Empty refuses every IAM-route call.
+_IAM_API_ID = os.environ.get("WORKFLOWS_IAM_API_ID", "")
 
 _resource = boto3.resource("dynamodb")
 _API = wf_api.Api(
@@ -207,6 +226,17 @@ def handler(event: dict[str, Any], context: Any = None) -> Any:
     request_context = event.get("requestContext") or {}
     caller_arn = (request_context.get("identity") or {}).get("userArn")
     if caller_arn and "httpMethod" in event:
+        if not _IAM_API_ID or request_context.get("apiId") != _IAM_API_ID:
+            # Nothing from the event is logged: none of it is evidence of anything.
+            logger.warning(
+                "workflows: refused an IAM-shaped event that %s",
+                "names no API or another API"
+                if _IAM_API_ID
+                else "cannot be checked, as no IAM API id is configured",
+            )
+            raise PermissionError(
+                "Unauthorized: the Workflow API is reached through its routes only"
+            )
         field = (event.get("pathParameters") or {}).get("field", "")
         try:
             body = json.loads(event.get("body") or "{}")
