@@ -1023,6 +1023,7 @@ def _manifest(version=_FEATURE_VERSION, **overrides):
         "configPreset": None,
         "agentSource": None,
         "template": types.SimpleNamespace(path="template.yaml"),
+        "workflowServiceRoles": [],
     }
     fields.update(overrides)
     return types.SimpleNamespace(**fields)

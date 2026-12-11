@@ -591,6 +591,7 @@ LAMBDA = LambdaMapper(
                 DEFAULTS: ("defaults", {"log_format": '"Text"'}),
             },
         ),
+        "SnapStart": ("block", "snap_start", {"ApplyOn": ("attr", "apply_on")}),
         "ImageConfig": (
             "block",
             "image_config",

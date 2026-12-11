@@ -7803,6 +7803,42 @@
     "message": "Modifier le document ou consulter sa source",
     "sourceHash": "9e15829b98ef69a5"
   },
+  "editScreen.caseItem.action.reject": {
+    "message": "rejeter l’élément",
+    "sourceHash": "7fb0fb8734e720e7"
+  },
+  "editScreen.caseItem.due": {
+    "message": "Échéance",
+    "sourceHash": "9071738f145962a6"
+  },
+  "editScreen.caseItem.primaryHint": {
+    "message": "Terminez la révision : soumettez vos réponses au flux de travail.",
+    "sourceHash": "5d2b00313717ea91"
+  },
+  "editScreen.caseItem.rejectBody": {
+    "message": "La révision prend fin et l’élément est rejeté. Le flux de travail reçoit le rejet, avec les réponses que vous avez données.",
+    "sourceHash": "b44d9513c90f9f46"
+  },
+  "editScreen.caseItem.rejectHeader": {
+    "message": "Rejeter cet élément",
+    "sourceHash": "bc48aea185ea8a49"
+  },
+  "editScreen.caseItem.rejectHint": {
+    "message": "Mettez fin à la révision et rejetez cet élément. Un motif vous est d’abord demandé.",
+    "sourceHash": "6ebe0614527a924f"
+  },
+  "editScreen.caseItem.step": {
+    "message": "Étape",
+    "sourceHash": "8e6a6cca7aae1d1e"
+  },
+  "editScreen.caseItem.submitted": {
+    "message": "{name} a été soumis.",
+    "sourceHash": "7f94b03510190a3f"
+  },
+  "editScreen.caseItem.workflow": {
+    "message": "Flux de travail",
+    "sourceHash": "2e2d5c5649b718b5"
+  },
   "editScreen.directEdit.baselineCopying": {
     "message": "Copie de {name} vers la référence d’évaluation en cours. Son statut d’évaluation s’affichera une fois la copie terminée.",
     "sourceHash": "50a128ed59136490"
@@ -8782,6 +8818,14 @@
   "editScreen.toolsPanel.title": {
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
+  },
+  "featurePage.landing.update": {
+    "message": "Mettre à jour",
+    "sourceHash": "c1c1009d3f37ec05"
+  },
+  "featurePage.landing.updateAvailable": {
+    "message": "Mise à jour disponible : v{version}",
+    "sourceHash": "72a02a8c458a40f4"
   },
   "guidedTour.i18n.closeAnnotation": {
     "message": "Fermer l’annotation",
@@ -10539,6 +10583,10 @@
     "message": "{count, plural, one {attribuée} other {attribuées}}",
     "sourceHash": "a843badba614871c"
   },
+  "navigation.landing.documentProcessing": {
+    "message": "Traitement de documents",
+    "sourceHash": "cd738a44164e9360"
+  },
   "navigation.quickStart.button": {
     "message": "Démarrage rapide",
     "sourceHash": "328908a83269e0db"
@@ -12027,6 +12075,10 @@
     "message": "Terminer la révision",
     "sourceHash": "f37ad14ee8682544"
   },
+  "reviewQueues.completionModal.completeCaseDescription": {
+    "message": "Vos réponses sont renvoyées au flux de travail, qui se poursuit avec celles-ci.",
+    "sourceHash": "5b407c180e261aee"
+  },
   "reviewQueues.completionModal.completeDescription": {
     "message": "Vos corrections sont conservées et le traitement se poursuit avec celles-ci.",
     "sourceHash": "1bea6a07f493e278"
@@ -12110,6 +12162,98 @@
   "reviewQueues.completionModal.sendBackDescription": {
     "message": "Le document est traité de nouveau sans cette révision. Il peut ensuite revenir dans une file d’attente de révision.",
     "sourceHash": "ddac51345f7f67f6"
+  },
+  "reviewQueues.contentParts.amount": {
+    "message": "Montant",
+    "sourceHash": "49e96d7cdf58069c"
+  },
+  "reviewQueues.contentParts.check": {
+    "message": "Vérification",
+    "sourceHash": "9d60841e0a7891df"
+  },
+  "reviewQueues.contentParts.checks": {
+    "message": "Vérifications",
+    "sourceHash": "de07d07209556c79"
+  },
+  "reviewQueues.contentParts.citation": {
+    "message": "Citation",
+    "sourceHash": "eb4cdebd82bf1194"
+  },
+  "reviewQueues.contentParts.document": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "reviewQueues.contentParts.draft": {
+    "message": "Ébauche",
+    "sourceHash": "ebf12ef47cf575b3"
+  },
+  "reviewQueues.contentParts.draftHint": {
+    "message": "Vous pouvez modifier ce texte. Votre version est transmise au flux de travail avec vos réponses.",
+    "sourceHash": "ca128e85ca569290"
+  },
+  "reviewQueues.contentParts.facts": {
+    "message": "Faits",
+    "sourceHash": "3683709dabc0ad05"
+  },
+  "reviewQueues.contentParts.item": {
+    "message": "Élément",
+    "sourceHash": "652bcc3a47842889"
+  },
+  "reviewQueues.contentParts.limit": {
+    "message": "Limite",
+    "sourceHash": "674b0ed54bf76673"
+  },
+  "reviewQueues.contentParts.lineItems": {
+    "message": "Postes",
+    "sourceHash": "c22ebe5a6c1c49a2"
+  },
+  "reviewQueues.contentParts.name": {
+    "message": "Nom",
+    "sourceHash": "dcd1d5223f73b3a9"
+  },
+  "reviewQueues.contentParts.note": {
+    "message": "Note",
+    "sourceHash": "d8da2c49df39d91d"
+  },
+  "reviewQueues.contentParts.outcome": {
+    "message": "Issue",
+    "sourceHash": "4e80abb5b14656d4"
+  },
+  "reviewQueues.contentParts.page": {
+    "message": "Page {page}",
+    "sourceHash": "7b2478a95138b0b2"
+  },
+  "reviewQueues.contentParts.passed": {
+    "message": "Réussie",
+    "sourceHash": "436fe71bb9561f05"
+  },
+  "reviewQueues.contentParts.priorResults": {
+    "message": "Résultats précédents",
+    "sourceHash": "c47df54738b144ea"
+  },
+  "reviewQueues.contentParts.reason": {
+    "message": "Motif",
+    "sourceHash": "f81ab834de5f8491"
+  },
+  "reviewQueues.contentParts.section": {
+    "message": "Section {section}",
+    "sourceHash": "ea1a1fb310fec739"
+  },
+  "reviewQueues.contentParts.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "reviewQueues.contentParts.totals": {
+    "message": "Totaux",
+    "sourceHash": "6bd6df68b5e9d5a5"
+  },
+  "reviewQueues.contentParts.used": {
+    "message": "Utilisé",
+    "sourceHash": "ae7d8dfac9ff5e0f"
+  },
+  "reviewQueues.contentParts.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
   },
   "reviewQueues.myQueues.column.items": {
     "message": "Éléments",
@@ -12287,6 +12431,10 @@
     "message": "Attribuer à…",
     "sourceHash": "ee88736d2d159b88"
   },
+  "reviewQueues.queuePage.casesTitle": {
+    "message": "Dossiers",
+    "sourceHash": "2249bd503ec47d72"
+  },
   "reviewQueues.queuePage.claim": {
     "message": "Réclamer",
     "sourceHash": "4ca41db028253700"
@@ -12342,6 +12490,10 @@
   "reviewQueues.queuePage.defaultDescription": {
     "message": "File d’attente de révision de production.",
     "sourceHash": "15c763cf421a1110"
+  },
+  "reviewQueues.queuePage.documentsAndCasesTitle": {
+    "message": "Documents et dossiers",
+    "sourceHash": "68e40e9c8192570c"
   },
   "reviewQueues.queuePage.documentsTitle": {
     "message": "Documents",
@@ -13235,6 +13387,10 @@
     "message": "Terminé",
     "sourceHash": "22a970d2e5b1cc23"
   },
+  "reviewQueues.reviewHistory.event.created": {
+    "message": "Créé par un flux de travail",
+    "sourceHash": "4d4d6a693022d805"
+  },
   "reviewQueues.reviewHistory.event.draftSaved": {
     "message": "Modifications enregistrées",
     "sourceHash": "4d1339c2d68f971d"
@@ -13731,9 +13887,17 @@
     "message": "Âge",
     "sourceHash": "39b7370f30a36139"
   },
+  "reviewQueues.workItemsTable.column.case": {
+    "message": "Dossier",
+    "sourceHash": "15f86e24ed25aed1"
+  },
   "reviewQueues.workItemsTable.column.document": {
     "message": "Document",
     "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "reviewQueues.workItemsTable.column.documentOrCase": {
+    "message": "Document ou dossier",
+    "sourceHash": "92eecb45c1856ecc"
   },
   "reviewQueues.workItemsTable.column.owner": {
     "message": "Annotateur",

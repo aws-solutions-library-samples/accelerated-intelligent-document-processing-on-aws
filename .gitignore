@@ -229,3 +229,6 @@ idp-terraform/
 
 # State file the AWS Context sample writes; it records the AWS account id.
 aws_context_demo_state.json
+
+# Maven output of the workflows DMN engine
+nested/workflows/src/dmn_engine/target/

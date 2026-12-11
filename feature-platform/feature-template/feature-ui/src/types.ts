@@ -53,12 +53,50 @@ export interface FeatureContext {
    * re-renders your component with the new value; it does not remount it.
    */
   locale?: string;
+  /**
+   * The part of the URL below `/features/<featureId>/`, without a leading or
+   * trailing slash: `''` at your root, `'claims/1234'` at
+   * `#/features/<featureId>/claims/1234`. Excludes the query string. A change
+   * re-renders your component; it does not remount it. Absent on older hosts.
+   */
+  subPath?: string;
+  /**
+   * Moves to `/features/<featureId>/<subPath>`, a URL the user can bookmark.
+   * `''` is your root. The value is used as given: encode each segment built
+   * from data with `encodeURIComponent`. Absent on older hosts.
+   */
+  navigate?: (subPath: string, options?: { replace?: boolean }) => void;
+  /**
+   * Supplies the host's right-hand tools (help) panel while your page is shown,
+   * in place of the host's Extensions panel; `null` gives it back. The host
+   * clears it when your page unmounts. Call it from an effect or an event
+   * handler, never during render. Absent on older hosts.
+   */
+  setToolsContent?: (content: React.ReactNode | null) => void;
+  /** Opens the host's tools panel. Absent on older hosts. */
+  openTools?: () => void;
+}
+
+/** One entry of the host's side navigation for this extension. */
+export interface FeatureNavItem {
+  /** Link text, shown as given. */
+  label: string;
+  /** Below `/features/<featureId>/`: `''` is your root, `'cases'` opens `#/features/<featureId>/cases`. */
+  subPath: string;
+  /** A Cloudscape icon name, shown after the label. */
+  icon?: string;
 }
 
 export interface FeatureRegistration {
   Component: React.ComponentType<FeatureContext>;
   version: string;
   displayName: string;
+  /**
+   * Optional side-navigation entries: the host shows a section titled with your
+   * display name, first and expanded, linking to these sub-paths. Older hosts
+   * ignore it.
+   */
+  nav?: FeatureNavItem[];
 }
 
 declare global {

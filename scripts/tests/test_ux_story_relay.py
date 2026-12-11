@@ -1809,6 +1809,8 @@ _ATTRIBUTE_MAPPINGS = "components/config-prefix-mappings/AttributeMappingsSectio
 _MCP = "components/mcp-configuration/McpConfigurationLayout.tsx"
 _TENANTS = "components/config-prefix-mappings/TenantsSection.tsx"
 _PRODUCTION_MODEL = "components/edit-screen/production-item-edit-model.tsx"
+#: A case item's edit model, whose Claim calls claimItem (:data:`CLAIM_CALL_SITES`).
+_CASE_MODEL = "components/edit-screen/case-item-edit-model.tsx"
 _ANSWERS = "components/edit-screen/use-review-answers.ts"
 _QUESTIONNAIRE_VIEW = "components/edit-screen/production-item-questionnaire.tsx"
 _QUEUE = "components/review-queues/ReviewQueuePage.tsx"
@@ -2574,6 +2576,8 @@ CLAIM_CALL_SITES: dict[tuple[str, str], tuple[Shipped, ...]] = {
         Shipped(_FRAME, "Claim"),
         Shipped(_EDIT_PAGE, "Claim"),
     ),
+    # A case item has no editor, so the edit page's read-only notice, and its Claim, never shows.
+    (_CASE_MODEL, "useCaseItemEditModel.state.claim"): (Shipped(_FRAME, "Claim"),),
     (_TEST_SET_MODEL, "useTestSetItemEditModel.state.claim"): (
         Shipped(_FRAME, "Claim"),
         Shipped(_EDIT_PAGE, "Claim"),

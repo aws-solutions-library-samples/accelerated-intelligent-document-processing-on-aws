@@ -9,10 +9,10 @@ from its state (:func:`index_attributes`), so a state and its index placement
 can't disagree. Drafts, history, counters and the registry are separate items in
 the same table (see :mod:`.keys`).
 
-With ``document_history_table`` set, every queue history item has a twin: the
-document history entry (``idp_common.document_history``) in the tracking table,
+With ``document_history_table`` set, a document's queue history item has a twin:
+the document history entry (``idp_common.document_history``) in the tracking table,
 written in the same transaction, and the queue item is marked ``Mirrored`` so the
-history read does not show it twice.
+history read does not show it twice. A case item's history has no twin.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from idp_common.dynamodb.client import (
 )
 
 from . import keys
+from .exceptions import ReviewValidationError
 from .models import DraftRecord, HistoryEntry, QueueRef, ReviewItemRecord, to_dynamo
 from .queue_defs import QueueDefStore
 from .statuses import TERMINAL_ITEM_STATES, QueueItemState
@@ -87,6 +88,15 @@ def item_to_dynamo(record: ReviewItemRecord) -> dict[str, Any]:
 
 def is_condition_failure(exc: Exception) -> bool:
     return isinstance(exc, DynamoDBError) and exc.error_code == CONDITIONAL_CHECK_FAILED
+
+
+def _refuse_case_key(record: ReviewItemRecord) -> None:
+    """Refuse a document's item under a case key, which is a case item's partition."""
+    if record.subject == "case":
+        logger.warning("Rejecting a review placement: CASE_KEY")
+        raise ReviewValidationError(
+            "CASE_KEY", "a document whose key has a case item's shape can't be reviewed"
+        )
 
 
 def _after_condition(
@@ -173,6 +183,7 @@ class ReviewStore:
         live cycle in one transaction, releasing its owner's claim slot, with
         ``history`` (``history_txn_items``) last.
         """
+        _refuse_case_key(record)
         item = item_to_dynamo(record)
         if supersede is None:
             values: dict[str, Any] = {":arn": record.phase1_execution_arn or ""}
@@ -222,6 +233,39 @@ class ReviewStore:
         (complete, rejected or withdrawn) at the ``Version`` read. Raises
         ``DynamoDBTransactionCanceledError`` when that no longer holds.
         """
+        _refuse_case_key(record)
+        self._put_new_cycle(record, replaces=replaces, history=history)
+
+    def put_case_item(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Sequence[dict[str, Any]] = (),
+        content_json: Optional[str] = None,
+    ) -> None:
+        """Create a case item, under the condition :meth:`put_manual_holding` has,
+        with its cycle's content parts (``parts.content_json``) when it has any."""
+        if record.subject != "case":
+            raise ValueError("put_case_item writes case items only")
+        content = []
+        if content_json:
+            item: dict[str, Any] = {
+                **keys.content_key(record.doc_key, record.cycle_id),
+                "ContentJson": content_json,
+            }
+            if record.expires_after:
+                item["ExpiresAfter"] = record.expires_after
+            content.append({"Put": {"Item": item}})
+        self._put_new_cycle(record, replaces=replaces, history=[*content, *history])
+
+    def _put_new_cycle(
+        self,
+        record: ReviewItemRecord,
+        *,
+        replaces: Optional[ReviewItemRecord],
+        history: Sequence[dict[str, Any]],
+    ) -> None:
         terminal = (
             QueueItemState.COMPLETE.value,
             QueueItemState.REJECTED.value,
@@ -698,7 +742,8 @@ class ReviewStore:
     def get_answers(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
         """The answers saved as a draft for the cycle's item, or ``None``.
 
-        A dict with ``answers`` (the answers, by key), ``revision``,
+        A dict with ``answers`` (the answers, by key), ``drafts`` (the edited text
+        of its editable draft parts, by name), ``revision``,
         ``questionnaire_version``, ``updated_by``, ``updated_at`` and
         ``logged_for_claim_ms``.
         """
@@ -709,6 +754,7 @@ class ReviewStore:
             return None
         return {
             "answers": json.loads(raw.get("AnswersJson") or "{}"),
+            "drafts": json.loads(raw.get("DraftsJson") or "{}"),
             "revision": int(raw.get("Revision") or 0),
             "questionnaire_version": int(raw.get("QuestionnaireVersion") or 0),
             "updated_by": raw.get("UpdatedBy"),
@@ -733,6 +779,7 @@ class ReviewStore:
         updated_at: str,
         logged_for_claim_ms: Optional[int],
         expires_after: Optional[int],
+        drafts_json: Optional[str] = None,
     ) -> dict[str, Any]:
         """A transact ``Put`` of the answers draft, conditional on its revision."""
         item: dict[str, Any] = {
@@ -743,6 +790,8 @@ class ReviewStore:
             "UpdatedBy": updated_by,
             "UpdatedAt": updated_at,
         }
+        if drafts_json:
+            item["DraftsJson"] = drafts_json
         if logged_for_claim_ms is not None:
             item["LoggedForClaimMs"] = logged_for_claim_ms
         if expires_after:
@@ -804,6 +853,13 @@ class ReviewStore:
             "Put": {"Item": item, "ConditionExpression": "attribute_not_exists(PK)"}
         }
 
+    def get_content(self, doc_key: str, cycle_id: str) -> list[dict[str, Any]]:
+        """The content parts of a cycle's item; ``[]`` for none."""
+        raw = self.client.get_item(
+            keys.content_key(doc_key, cycle_id), consistent_read=True
+        )
+        return json.loads(raw["ContentJson"]) if raw else []
+
     def get_result(self, doc_key: str, cycle_id: str) -> Optional[dict[str, Any]]:
         """The result of a cycle's item, in its published shape, or ``None``."""
         raw = self.client.get_item(
@@ -828,7 +884,8 @@ class ReviewStore:
         now_iso: str,
     ) -> list[dict[str, Any]]:
         """The transact items of one history entry: the queue's own item, then
-        its document history twin when the store has a tracking table.
+        its document history twin when the store has a tracking table and the
+        item is a document's.
 
         Callers put these items after every item whose cancellation reason they
         read by index, so the twin never shifts those indices.
@@ -844,7 +901,7 @@ class ReviewStore:
             item["Actor"] = actor
         if expires_after:
             item["ExpiresAfter"] = expires_after
-        if not self.document_history_table:
+        if not self.document_history_table or keys.is_case_key(doc_key):
             return [{"Put": {"Item": to_dynamo(item)}}]
         from idp_common.document_history.keys import queue_twin_put
 
@@ -896,7 +953,14 @@ class ReviewStore:
     # ------------------------------------------------------------------ purge
 
     def purge_document(self, doc_key: str, *, now_iso: str) -> int:
-        """Delete every item of the document; release a CLAIMED owner's slot first."""
+        """Delete every item of the document; release a CLAIMED owner's slot first.
+
+        A case key deletes nothing: it is a case item's partition, and no document
+        has items there.
+        """
+        if keys.is_case_key(doc_key):
+            logger.info("event=review_purge_skipped reason=case_key")
+            return 0
         record = self.get_item(doc_key)
         if record and record.state == QueueItemState.CLAIMED.value and record.owner_key:
             self.decrement_counter(record.owner_key, now_iso=now_iso)

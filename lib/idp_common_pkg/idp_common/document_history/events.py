@@ -12,9 +12,11 @@ two sides equal in both directions.
 from types import MappingProxyType
 
 #: Events a review queue writes to its own history (``DOC#<key>`` / ``H#…``) and
-#: that are mirrored, as they are, into the document's history.
+#: that are mirrored, as they are, into the document's history. ``created`` is a
+#: case item's alone, and a case item's history has no document to mirror into.
 QUEUE_EVENTS = frozenset(
     {
+        "created",
         "claimed",
         "reclaimed_expired",
         "released",
@@ -88,6 +90,7 @@ RESULT_EVENTS = frozenset(
 #: The English label of each event, as the UI shows it.
 EVENT_LABELS = MappingProxyType(
     {
+        "created": "Created by a workflow",
         "claimed": "Claimed",
         "reclaimed_expired": "Claimed (previous claim expired)",
         "released": "Released",
