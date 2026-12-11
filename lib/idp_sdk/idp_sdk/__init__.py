@@ -174,7 +174,7 @@ from .models import (
     classify_document_state,
 )
 
-__version__ = "0.6.17.dev1"
+__version__ = "0.6.17"
 
 from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
