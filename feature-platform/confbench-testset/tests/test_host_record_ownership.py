@@ -26,6 +26,7 @@ from unittest.mock import MagicMock, patch
 import boto3
 import pytest
 import yaml
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,8 @@ _TRACKING = "test-tracking-table"
 _JOBS = "test-job-table"
 _BUCKET = "test-testset-bucket"
 _SOURCE = "huggingface:amazon/ConfBench"
+_JOB_ATTR = "confbenchJobId"
+_CLOSED_ATTR = "confbenchClosedJobId"
 
 
 def _template_resource(path, name):
@@ -181,21 +184,37 @@ class TestTheIngestKeepsAUserSet:
 
         assert _row(aws) == original
 
-    def test_its_own_record_is_still_claimed_and_refreshed(self, aws, planner):
+    def test_its_own_record_is_still_claimed_and_completed(self, aws, planner):
         # The other half: a condition refusing everything would pass the above.
-        planner.module._register_test_set("confbench", "UPDATING", file_count=None)
-        assert _row(aws)["source"] == _SOURCE
+        planner.module._claim_test_set("confbench", "j1")
+        row = _row(aws)
+        assert (row["source"], row[_JOB_ATTR]) == (_SOURCE, "j1")
 
-        planner.module._register_test_set("confbench", "COMPLETED", file_count=5)
+        refused = planner.module._complete_test_set(
+            "confbench", "j1", "COMPLETED", file_count=5
+        )
 
         row = _row(aws)
-        assert row["status"] == "COMPLETED"
-        assert row["fileCount"] == 5
+        assert refused is None
+        assert (row["status"], row["fileCount"]) == ("COMPLETED", 5)
 
-    def test_a_failure_other_than_the_condition_is_still_swallowed(self, aws, planner):
+    def test_a_claim_that_cannot_be_written_stops_the_job(self, aws, planner):
+        # Unclaimed, nothing the job writes later could register the set, so it
+        # must not transfer anything; Plan's Retry and Catch take it from here.
         aws.tracking.delete()
 
-        planner.module._register_test_set("confbench", "FAILED", file_count=None)
+        with pytest.raises(ClientError, match="ResourceNotFoundException"):
+            _plan(planner)
+        planner.download.assert_not_called()
+
+    def test_a_completion_that_cannot_be_written_fails_finalize(self, aws, planner):
+        # Swallowed, the job would read COMPLETED over a set left UPDATING.
+        aws.tracking.delete()
+
+        with pytest.raises(ClientError, match="ResourceNotFoundException"):
+            planner.module.finalize_handler(
+                {"jobId": "j1", "testSetId": "confbench", "results": []}, None
+            )
 
 
 @pytest.fixture
@@ -309,7 +328,8 @@ class TestTheApiKeepsAUserSet:
 # ---------------------------------------------------------------------------
 # The ingest holds the host's own in-progress status (UPDATING) for its duration
 # ---------------------------------------------------------------------------
-def _own_set(aws, status="UPDATING", stamp="2026-01-01T00:00:00Z", **extra):
+def _own_set(aws, status="UPDATING", stamp="2026-01-01T00:00:00Z", job="j1", **extra):
+    """A ConfBench record; ``job`` is the ingest holding it (None: no holder)."""
     row = {
         **_user_set(aws),
         "source": _SOURCE,
@@ -317,6 +337,8 @@ def _own_set(aws, status="UPDATING", stamp="2026-01-01T00:00:00Z", **extra):
         "statusUpdatedAt": stamp,
         **extra,
     }
+    if job is not None:
+        row[_JOB_ATTR] = job
     aws.tracking.put_item(Item=row)
     return row
 
@@ -366,6 +388,7 @@ class TestTheIngestHoldsTheHostsBusyStatus:
         row = _row(aws)
         assert row["status"] == "UPDATING"
         assert row["source"] == _SOURCE
+        assert row[_JOB_ATTR] == "j1"
         assert _parse(row["statusUpdatedAt"]) >= before.replace(microsecond=0)
 
     # A resumed pass (offset > 0) is the one a long ingest depends on.
@@ -380,14 +403,21 @@ class TestTheIngestHoldsTheHostsBusyStatus:
         assert _parse(row["statusUpdatedAt"]) > _parse("2026-06-01T00:00:00Z")
 
     @pytest.mark.parametrize(
-        "status,source",
-        [("COMPLETED", _SOURCE), ("FAILED", _SOURCE), ("UPDATING", "uploaded")],
+        "status,source,job",
+        [
+            ("COMPLETED", _SOURCE, "j1"),
+            ("FAILED", _SOURCE, "j1"),
+            ("UPDATING", "uploaded", "j1"),
+            ("UPDATING", _SOURCE, "j0"),
+            ("UPDATING", _SOURCE, None),
+        ],
     )
     def test_the_refresh_leaves_a_record_that_is_not_this_ingests(
-        self, aws, worker, status, source
+        self, aws, worker, status, source, job
     ):
-        # FAILED is a set the host reaped; "uploaded" one somebody else created.
-        original = _own_set(aws, status=status, source=source)
+        # FAILED is a set the host reaped; "uploaded" one somebody else created;
+        # j0 and no holder are ConfBench sets another writer holds UPDATING.
+        original = _own_set(aws, status=status, source=source, job=job)
 
         _worker_pass(aws, worker)
 
@@ -419,6 +449,7 @@ class TestTheIngestHoldsTheHostsBusyStatus:
 
         row = _row(aws)
         assert row["status"] == "FAILED"
+        assert (_JOB_ATTR in row, row[_CLOSED_ATTR]) == (False, "j1")
         assert _parse(row["statusUpdatedAt"]) > _parse("2026-06-01T00:00:00Z")
 
     def test_the_failure_handler_keeps_what_finalize_completed(self, aws, planner):
@@ -630,3 +661,383 @@ def test_every_top_level_step_that_can_fail_reaches_mark_failed():
             for c in catchers
         ), name
         assert all(c.get("ResultPath") == "$.error" for c in catchers), name
+
+
+# ---------------------------------------------------------------------------
+# Another writer holding the set: Test Studio's add-documents copier, run from the
+# host resolver's own code, moves a COMPLETED ConfBench set to UPDATING without
+# changing its source. Only the job token tells the two UPDATINGs apart.
+# ---------------------------------------------------------------------------
+def _host_appends(host):
+    """Start a real Test Studio add-documents run on ``confbench``."""
+    with patch.object(host, "_queue_test_set_copy") as queued:
+        host.add_documents_to_test_set(
+            {"testSetId": "confbench", "filePattern": "*.pdf", "bucketType": "input"}
+        )
+    queued.assert_called_once()
+
+
+@pytest.mark.unit
+class TestAnotherWriterHoldsTheSet:
+    def test_the_mirrored_busy_statuses_are_the_hosts(self, host):
+        import variants
+
+        assert host.IN_FLUX_TEST_SET_STATUSES  # an empty pair would match
+        assert variants.HOST_IN_FLUX_STATUSES == host.IN_FLUX_TEST_SET_STATUSES
+        assert variants.HOST_DELETING_STATUS == host.DELETING_TEST_SET_STATUS
+
+    def test_the_plan_refuses_a_set_test_studio_is_adding_documents_to(
+        self, aws, planner, host
+    ):
+        _own_set(aws, status="COMPLETED", job="j0")
+        _host_appends(host)
+        held = _row(aws)
+        assert held["status"] == "UPDATING"
+
+        with pytest.raises(
+            planner.module.TestSetBusy, match=r"'confbench' is UPDATING"
+        ):
+            _plan(planner)
+
+        assert _row(aws) == held
+        planner.download.assert_not_called()
+        assert _keys(aws, "") == []
+
+    # None: a set completed before ConfBench recorded a holder, or closed since.
+    @pytest.mark.parametrize("job", ["j0", None])
+    def test_the_refused_jobs_failure_handler_leaves_the_copiers_status(
+        self, aws, planner, host, job
+    ):
+        # A refused Plan goes to MarkFailed; failing the set there would fail the
+        # copier's run underneath it.
+        _own_set(aws, status="COMPLETED", job=job)
+        _host_appends(host)
+        held = _row(aws)
+
+        planner.module.fail_handler(
+            {"jobId": "j1", "testSetId": "confbench", "error": {"Error": "x"}}, None
+        )
+
+        assert _row(aws) == held
+
+    def test_test_studio_cannot_add_documents_while_an_ingest_runs(
+        self, aws, planner, host
+    ):
+        # The other direction is the host's own guard, which UPDATING engages.
+        _plan(planner)
+
+        with pytest.raises(
+            ValueError, match=r"not in COMPLETED status \(current: UPDATING\)"
+        ):
+            _host_appends(host)
+        assert _row(aws)[_JOB_ATTR] == "j1"
+
+    @pytest.mark.parametrize(
+        "status", ["UPDATING", "COPYING", "GENERATING", "QUEUED", "DELETING"]
+    )
+    def test_the_plan_refuses_any_busy_status_another_job_holds(
+        self, aws, planner, status
+    ):
+        held = _own_set(aws, status=status, job="j0")
+
+        with pytest.raises(planner.module.TestSetBusy, match=status):
+            _plan(planner)
+
+        assert _row(aws) == held
+
+    def test_the_plan_refuses_a_set_test_studio_is_deleting(self, aws, planner, host):
+        # The host's own delete claim, on a ConfBench set no job holds.
+        _own_set(aws, status="COMPLETED", job=None)
+        assert host._claim_test_set_for_deletion("confbench") is True
+        held = _row(aws)
+        assert held["status"] == "DELETING"
+
+        with pytest.raises(planner.module.TestSetBusy, match="Delete the set again"):
+            _plan(planner)
+
+        assert _row(aws) == held
+
+    def test_the_plan_refuses_an_updating_set_with_no_holder(self, aws, planner):
+        # What a copier's UPDATING looks like on a set no ingest has claimed since
+        # this version, or one a pre-0.1.5 ingest claimed.
+        held = _own_set(aws, job=None)
+
+        with pytest.raises(planner.module.TestSetBusy):
+            _plan(planner)
+
+        assert _row(aws) == held
+
+    def test_a_retried_plan_takes_back_its_own_claim(self, aws, planner):
+        _own_set(aws)  # held UPDATING by j1, as a first Plan attempt leaves it
+
+        _plan(planner)
+
+        assert _row(aws)["status"] == "UPDATING"
+        planner.download.assert_called_once()
+
+    @pytest.mark.parametrize("status", ["COMPLETED", "FAILED"])
+    def test_the_plan_takes_a_settled_set_from_an_earlier_job(
+        self, aws, planner, status
+    ):
+        _own_set(aws, status=status, job="j0")
+
+        _plan(planner)
+
+        row = _row(aws)
+        assert (row["status"], row[_JOB_ATTR]) == ("UPDATING", "j1")
+        assert _CLOSED_ATTR not in row
+
+    @pytest.mark.parametrize("job", ["j0", None])
+    def test_the_worker_does_not_keep_the_copiers_run_alive(
+        self, aws, worker, host, job
+    ):
+        _own_set(aws, status="COMPLETED", job=job)
+        _host_appends(host)
+        held = _row(aws)
+
+        _worker_pass(aws, worker)
+
+        assert _row(aws) == held
+
+    def test_starting_an_ingest_while_test_studio_writes_the_set_is_refused(
+        self, aws, api, host
+    ):
+        _own_set(aws, status="COMPLETED", job="j0")
+        _host_appends(host)
+        held = _row(aws)
+
+        resp = _call(api, "POST", "/ingest", {"tier": "full"})
+
+        assert resp["statusCode"] == 409, resp
+        assert "is UPDATING in Test Studio" in json.loads(resp["body"])["error"]
+        api.sfn.start_execution.assert_not_called()
+        assert _row(aws) == held
+
+    @pytest.mark.parametrize(
+        "status", ["UPDATING", "COPYING", "GENERATING", "QUEUED", "DELETING"]
+    )
+    def test_starting_an_ingest_onto_any_busy_set_is_refused(self, aws, api, status):
+        held = _own_set(aws, status=status, job=None)
+
+        resp = _call(api, "POST", "/ingest", {"tier": "full"})
+
+        assert resp["statusCode"] == 409, resp
+        error = json.loads(resp["body"])["error"]
+        assert f"is {status} in Test Studio" in error
+        # A stopped delete has no job left to finish; the remedy is to delete again.
+        remedy = "Delete the set again" if status == "DELETING" else "once that job"
+        assert remedy in error
+        api.sfn.start_execution.assert_not_called()
+        assert _row(aws) == held
+
+    def test_starting_an_ingest_onto_its_own_settled_set_still_works(self, aws, api):
+        _own_set(aws, status="COMPLETED", job="j0")
+
+        resp = _call(api, "POST", "/ingest", {"tier": "full"})
+
+        assert resp["statusCode"] == 202, resp
+        api.sfn.start_execution.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Finalize completes only the set this job still holds
+# ---------------------------------------------------------------------------
+def _job_row(aws, job_id="j1"):
+    return aws.jobs.get_item(Key={"jobId": job_id}).get("Item")
+
+
+def _finalize(aws, planner, files=1):
+    aws.jobs.put_item(Item={"jobId": "j1", "testSetId": "confbench"})
+    for i in range(files):
+        aws.s3.put_object(Bucket=_BUCKET, Key=f"confbench/input/{i}.pdf", Body=b"x")
+    return planner.module.finalize_handler(
+        {"jobId": "j1", "testSetId": "confbench", "results": []}, None
+    )
+
+
+@pytest.mark.unit
+class TestFinalizeCompletesOnlyItsOwnSet:
+    def test_its_own_set_is_completed_and_the_job_too(self, aws, planner):
+        _own_set(aws)
+
+        result = _finalize(aws, planner)
+
+        assert result["status"] == "COMPLETED"
+        row = _row(aws)
+        assert row["status"] == "COMPLETED"
+        # The hold ends with the job; the closer is recorded for a retry.
+        assert _JOB_ATTR not in row
+        assert row[_CLOSED_ATTR] == "j1"
+        job = _job_row(aws)
+        assert job["jobStatus"] == "COMPLETED"
+        assert "lastError" not in job
+
+    def test_a_retried_finalize_recognises_its_own_completion(self, aws, planner):
+        # Step Functions retries Finalize when anything after the host write fails.
+        _own_set(aws)
+        _finalize(aws, planner)
+        closed = _row(aws)
+
+        result = _finalize(aws, planner)
+
+        assert result["status"] == "COMPLETED"
+        assert _row(aws) == closed
+        job = _job_row(aws)
+        assert job["jobStatus"] == "COMPLETED"
+        assert "lastError" not in job
+
+    def test_a_retry_after_test_studio_took_the_set_leaves_it_running(
+        self, aws, planner, host
+    ):
+        _own_set(aws)
+        _finalize(aws, planner)
+        _host_appends(host)
+        held = _row(aws)
+        assert held["status"] == "UPDATING"
+
+        result = _finalize(aws, planner)
+
+        assert _row(aws) == held
+        assert result["status"] == "COMPLETED"
+
+    def test_a_late_failure_handler_leaves_a_set_test_studio_took(
+        self, aws, planner, host
+    ):
+        # Finalize closed the set, Test Studio started adding documents, and then
+        # this job's MarkFailed ran (Finalize failed after its host write).
+        _own_set(aws)
+        _finalize(aws, planner)
+        _host_appends(host)
+        held = _row(aws)
+
+        planner.module.fail_handler(
+            {"jobId": "j1", "testSetId": "confbench", "error": {"Error": "x"}}, None
+        )
+
+        assert _row(aws) == held
+
+    def test_a_set_the_host_reaped_stays_failed(self, aws, planner, host):
+        # The job went quiet past the window, the host failed the set, and the job
+        # then resumed.
+        _own_set(aws, stamp=_stale_stamp(host))
+        _reap(aws, host)
+        reaped = _row(aws)
+        assert reaped["status"] == "FAILED"
+
+        result = _finalize(aws, planner)
+
+        assert _row(aws) == reaped
+        assert result["status"] == "FAILED"
+        job = _job_row(aws)
+        assert job["jobStatus"] == "FAILED"
+        assert "is now FAILED" in job["lastError"]
+        assert "start the ingest again" in job["lastError"]
+
+    def test_a_set_deleted_in_test_studio_is_not_re_registered(
+        self, aws, planner, host
+    ):
+        _own_set(aws, stamp=_stale_stamp(host))
+        _reap(aws, host)
+        assert _delete(host) is True
+
+        result = _finalize(aws, planner, files=0)
+
+        assert _row(aws) is None
+        assert result["status"] == "FAILED"
+        assert "no longer exists" in _job_row(aws)["lastError"]
+
+    def test_a_set_a_later_job_claimed_is_left_to_it(self, aws, planner):
+        held = _own_set(aws, job="j2")
+
+        _finalize(aws, planner)
+
+        assert _row(aws) == held
+        assert "is now UPDATING" in _job_row(aws)["lastError"]
+
+    def test_a_set_test_studio_is_adding_documents_to_is_left_running(
+        self, aws, planner, host
+    ):
+        _own_set(aws, status="COMPLETED", job="j0")
+        _host_appends(host)
+        held = _row(aws)
+
+        _finalize(aws, planner)
+
+        assert _row(aws) == held
+        assert _job_row(aws)["jobStatus"] == "FAILED"
+
+
+# ---------------------------------------------------------------------------
+# IAM: the host tracking-table grant reaches ConfBench's test-set records only
+# ---------------------------------------------------------------------------
+_LEADING_KEYS = {
+    "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["testset#confbench*"]}
+}
+
+
+def _tracking_table_update_grants():
+    """(resource name, statement) for every UpdateItem grant on the host table."""
+    found = []
+    for name, resource in _extension_template()["Resources"].items():
+        props = resource.get("Properties") or {}
+        documents = [{"Statement": props.get("PolicyDocument", {}).get("Statement")}]
+        documents += [p for p in props.get("Policies") or [] if isinstance(p, dict)]
+        for document in documents:
+            for statement in document.get("Statement") or []:
+                if _writes_tracking_table(statement):
+                    found.append((name, statement))
+    return found
+
+
+@pytest.mark.unit
+def test_every_tracking_table_update_grant_is_bounded_to_confbench_test_sets():
+    grants = _tracking_table_update_grants()
+    assert {name for name, _ in grants} == {
+        "PlannerFunction",
+        "IngestWorkerFunction",
+        "FinalizeFunction",
+        "FailFunction",
+    }
+    for name, statement in grants:
+        assert statement.get("Condition") == _LEADING_KEYS, name
+
+
+def _host_record_keys():
+    """Every literal partition-key shape ingest code passes to the host table."""
+    import ast
+
+    shapes = []
+    for path in sorted((_ROOT / "ingest").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Call)
+                and getattr(node.func.value.func, "attr", None) == "Table"
+                and ast.unparse(node.func.value.args[0]) == "HOST_TRACKING_TABLE"
+            ):
+                continue
+            key = next(k.value for k in node.keywords if k.arg == "Key")
+            shapes.append(ast.unparse(key))
+    return shapes
+
+
+@pytest.mark.unit
+def test_the_grant_covers_every_key_the_ingest_writes():
+    import fnmatch
+
+    import variants
+
+    shapes = _host_record_keys()
+    # claim, complete, fail, refresh: a walk that found nothing would pass below.
+    assert len(shapes) >= 4, shapes
+    assert set(shapes) == {"{'PK': f'testset#{test_set_id}', 'SK': 'metadata'}"}
+
+    (pattern,) = _LEADING_KEYS["ForAllValues:StringLike"]["dynamodb:LeadingKeys"]
+    owned = [str(t["testSetId"]) for t in variants.TIERS.values()]
+    owned.append(variants.CUSTOM_TEST_SET_ID)
+    for test_set_id in owned:
+        assert fnmatch.fnmatchcase(f"testset#{test_set_id}", pattern), test_set_id
+    # And it is a narrowing: a user's set and the host's document records are out.
+    for other in ("testset#mine", "doc#confbench/input/a.pdf", "confbench"):
+        assert not fnmatch.fnmatchcase(other, pattern), other
