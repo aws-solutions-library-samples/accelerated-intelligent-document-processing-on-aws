@@ -30,6 +30,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 
+from idp_common.stored_pages import (
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+    REVIEW_HISTORY_ELIDED_ACTION,
+    stored_review_history,
+)
+
 from .events import HISTORY_EVENTS, RESULT_EVENTS
 from .keys import HISTORY_SK_PREFIX, doc_pk
 from .models import DocumentHistoryEntry, HistoryKind
@@ -139,6 +146,14 @@ def review_history_entries(
         if not at or not event:
             continue
         details: dict[str, Any] = {}
+        if event == REVIEW_HISTORY_ELIDED_ACTION:
+            # The marker of entries elided from a long history. Entries with a
+            # historyId are still shown from their own history entries, so the
+            # marker is shown only for those that had none.
+            unmirrored = int(record.get("elidedUnmirrored") or 0)
+            if unmirrored <= 0:
+                continue
+            details["elided_entries"] = unmirrored
         for key, name in (
             ("reason", "reason"),
             ("note", "note"),
@@ -358,12 +373,16 @@ def collect(
     edits = wanted is None or "field_edited" in wanted
     row = tracking.get_item(
         {"PK": doc_pk(object_key), "SK": "none"},
-        projection_expression="HITLReviewHistory, #s",
-        expression_attribute_names={"#s": "Sections"},
+        projection_expression="#h, #hc, #s",
+        expression_attribute_names={
+            "#s": "Sections",
+            "#h": REVIEW_HISTORY_ATTRIBUTE,
+            "#hc": REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+        },
     )
     entries: list[DocumentHistoryEntry] = []
     if reviews and row:
-        entries.extend(review_history_entries(object_key, row.get("HITLReviewHistory")))
+        entries.extend(review_history_entries(object_key, stored_review_history(row)))
     if reviews and hitl is not None:
         from idp_common.review_queues import keys as queue_keys
 

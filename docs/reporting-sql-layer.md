@@ -472,7 +472,7 @@ Every hour, for the sealed hour N-1:
 | `policy-discovery` | Policy Discovery API + async processor | Admin action |
 | `finetuning` | Fine-tuning job management | Admin action |
 | `user-mgmt` | Cognito user CRUD + directory sync | Admin action |
-| `api-dispatch` | Main HTTP API dispatcher + document status lookup | Every UI page load |
+| `api-dispatch` | Main REST API dispatcher + document status lookup | Every UI page load |
 | `agent-core` | AgentCore MCP handler + gateway manager | Agent runtime invocation |
 | `blueprint-optimization` | LLM-driven blueprint (schema) optimizer | Admin action |
 | `circuit-breaker` | Bedrock throttle backpressure manager | Throttle event |

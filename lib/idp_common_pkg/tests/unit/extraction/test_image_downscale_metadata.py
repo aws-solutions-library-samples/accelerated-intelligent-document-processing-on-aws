@@ -434,3 +434,34 @@ def test_reset_context_clears_the_record_for_the_next_section(service, document)
     assert service._pending_image_fit_metadata
     service._reset_context()
     assert service._pending_image_fit_metadata is None
+
+
+def test_a_page_beyond_the_aspect_ratio_limit_is_padded_and_recorded(
+    service, document, caplog
+):
+    """#2435: the extraction pool is also what the agentic (Strands) path sends,
+    which bypasses the Bedrock client, so a page whose shape a model rejects has
+    to be padded here — and the change recorded and logged against its page."""
+    from idp_common.image import BEDROCK_IMAGE_MAX_ASPECT_RATIO, aspect_ratio
+
+    strip_size = (100, int(100 * BEDROCK_IMAGE_MAX_ASPECT_RATIO * 1.5))
+    buf = io.BytesIO()
+    Image.new("RGB", strip_size, (0, 0, 0)).save(buf, format="PNG")
+    strip, small = buf.getvalue(), _small_png()
+
+    with (
+        patch("idp_common.image.prepare_image", side_effect=[small, strip]),
+        caplog.at_level("WARNING", logger="idp_common.image"),
+    ):
+        images = service._load_document_images(document, ["1", "2"])
+
+    assert images[0] is small
+    assert aspect_ratio(*_page_dimensions(images[1])) <= BEDROCK_IMAGE_MAX_ASPECT_RATIO
+    pending = service._pending_image_fit_metadata
+    assert pending is not None and [e["page_id"] for e in pending] == ["2"]
+    assert "aspect ratio" in pending[0]["reason"]
+    assert (pending[0]["original_width"], pending[0]["original_height"]) == strip_size
+    assert any(
+        "page 2" in r.getMessage() and "padded" in r.getMessage()
+        for r in caplog.records
+    )

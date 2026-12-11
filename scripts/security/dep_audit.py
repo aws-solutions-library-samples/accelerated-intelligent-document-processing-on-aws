@@ -55,7 +55,8 @@ KNOWN LIMITS
   informational section, don't just trust the exit code.
 - **No reachability analysis.** A finding means the version is affected, not that
   the vulnerable code path is used. That judgement belongs in the allowlist
-  reason (see the ``bedrock-agentcore`` entry).
+  reason, which should name the vulnerable entry point and where the
+  repository's callers stop short of it.
 - **Version matching is OSV's, not ours.** Advisories with no ``fixed`` event and
   an open-ended range match every version; see ``last_known_affected()``.
 - **Unmapped advisories are reported, never gated.** GitHub publishes many

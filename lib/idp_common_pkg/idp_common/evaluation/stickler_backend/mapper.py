@@ -77,7 +77,11 @@ class SticklerConfigMapper:
         EVALUATION_METHOD_NUMERIC_EXACT: "NumericComparator",
         EVALUATION_METHOD_FUZZY: "FuzzyComparator",
         EVALUATION_METHOD_LEVENSHTEIN: "LevenshteinComparator",
-        EVALUATION_METHOD_SEMANTIC: "SemanticComparator",
+        # IDP's subclass of Stickler's SemanticComparator (same scores for the Titan
+        # models; see stickler_backend/comparators.py), but each
+        # distinct value is embedded once per evaluation through
+        # idp_common.bedrock (metered) rather than twice per compare call.
+        EVALUATION_METHOD_SEMANTIC: "IDPSemanticComparator",
         EVALUATION_METHOD_DATE: "DateComparator",  # Stickler v0.5.0+
         EVALUATION_METHOD_LLM: "IDPLLMComparator",  # IDP's Bedrock-backed comparator
         EVALUATION_METHOD_HUNGARIAN: None,  # Built-in for arrays
@@ -857,7 +861,20 @@ class SticklerConfigMapper:
                 # verbatim to create_comparator().
                 method_config = schema.get(X_AWS_IDP_EVALUATION_METHOD_CONFIG)
                 if isinstance(method_config, dict) and method_config:
-                    schema["x-aws-stickler-comparator-config"] = dict(method_config)
+                    comparator_config = dict(method_config)
+                    # Stickler 1.1.0 takes a ``threshold`` here as the field's
+                    # match threshold and refuses one that is not a number,
+                    # failing the section. Configurations quote numbers
+                    # (``x-aws-idp-evaluation-threshold: "0.8"`` is coerced
+                    # below), so a quoted one here is read as a number too. A
+                    # string that is not one is left for Stickler to refuse.
+                    quoted = comparator_config.get("threshold")
+                    if isinstance(quoted, str):
+                        try:
+                            comparator_config["threshold"] = float(quoted)
+                        except ValueError:
+                            pass
+                    schema["x-aws-stickler-comparator-config"] = comparator_config
 
                 # LLM method: emit the caller-supplied llm_config as the
                 # per-field comparator-config. Stickler will pass this to

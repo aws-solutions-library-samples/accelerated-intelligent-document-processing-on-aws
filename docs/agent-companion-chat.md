@@ -130,12 +130,16 @@ selecting an opt-in agent is the opt-in to it; see
 [Agent Analysis](agent-analysis.md#agent-selection)), `idp-cli chat`, which
 includes the Code Intelligence Agent and External MCP agents only with
 `--enable-code-intelligence` and `--enable-external-mcp-agents` respectively, and
-the SDK's `client.chat.send_message`, which includes neither. None of them
-includes the Quick Start agent. Those routes keep no
-record on `ChatSessionOwnersTable`: a `submitAgentQuery` job is a single turn with
-no conversation memory, the CLI starts a new session on every run, and the SDK
-includes no opt-in agent, so the rule is applied for as long as the orchestrator
-lives.
+the SDK's `client.chat`, which includes them only with `enable_code_intelligence`
+and `enable_external_mcp_agents`. None of them includes the Quick Start agent.
+Those routes keep no record on `ChatSessionOwnersTable`: a `submitAgentQuery` job
+is a single turn with no conversation memory, and the CLI and the SDK, which run
+with the operator's AWS credentials rather than as a signed-in user, include an
+opt-in agent only in a session they have just started. The CLI starts a new
+session on every run. The SDK continues such a session only through the client
+that started it, in the same process, with the same opt-ins, and refuses any other
+request naming it (see [Chat Operations](idp-sdk.md#chat-operations)), so the rule
+is applied for as long as that session's orchestrator lives.
 
 ### Data Storage and Retention
 

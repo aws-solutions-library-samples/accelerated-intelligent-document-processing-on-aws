@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // GraphQL-shaped client used across the UI. AWS AppSync has been removed; the
-// app talks to an API Gateway HTTP API via the thin REST client. Call sites
+// app talks to an API Gateway REST API via the thin REST client. Call sites
 // keep the historical shape:
 //
 //   import { generateClient } from '../api/client-shim';

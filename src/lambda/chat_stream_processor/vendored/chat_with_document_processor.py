@@ -69,6 +69,7 @@ from idp_common.config_scope import (
     unscoped_is_denied,
 )
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
+from idp_common.stored_pages import expand_stored_item
 from idp_common.testrun_documents import (
     RunRecordLookup,
     is_test_run_document,
@@ -87,8 +88,7 @@ _bedrock_runtime = None  # Lazily created in the target region
 DEFAULT_SYSTEM_PROMPT = (
     "You are an assistant that answers questions about the attached document "
     "text. If you don't know the answer, say so. Do not invent information. "
-    "Use the prior chat history provided as context. Respond in plain text, "
-    "not JSON."
+    "Respond in plain text, not JSON."
 )
 
 # Streaming throttle: publish a delta at most every ``STREAM_FLUSH_INTERVAL_S``
@@ -246,7 +246,9 @@ def _default_model_for_region() -> str:
 def _get_document_record(object_key: str) -> dict:
     tracking_table = _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
     resp = tracking_table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    return resp.get("Item") or {}
+    # A long document's page list (#2439) and review history may be stored
+    # compressed; every reader below reads ``Pages`` and ``HITLReviewHistory``.
+    return expand_stored_item(resp.get("Item") or {})
 
 
 class ScopeLookupError(Exception):

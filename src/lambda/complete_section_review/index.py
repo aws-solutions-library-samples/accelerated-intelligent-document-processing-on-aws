@@ -31,6 +31,7 @@ from idp_common.review_queues.testset_docs import (
 from idp_common.review_queues.testset_summaries import summarize_document
 from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.sender import EVENT_DOCUMENT_RUN_REQUESTED, send_run
+from idp_common.stored_pages import append_review_history_entries, expand_stored_item
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -618,10 +619,16 @@ def complete_section_review(
         expr_values[":reviewedByEmail"] = user_email or ""
         update_expr += " REMOVE HITLPendingReview"
 
-    table.update_item(
-        Key={"PK": f"doc#{object_key}", "SK": "none"},
-        UpdateExpression=update_expr,
-        ExpressionAttributeValues=expr_values,
+    # The history is folded after the append when it no longer fits the item,
+    # and an append the item has no room for is retried after folding, so a
+    # long-reviewed document does not lose this review (idp_common.stored_pages).
+    append_review_history_entries(
+        table,
+        {
+            "Key": {"PK": f"doc#{object_key}", "SK": "none"},
+            "UpdateExpression": update_expr,
+            "ExpressionAttributeValues": expr_values,
+        },
     )
 
     logger.info(
@@ -1168,7 +1175,9 @@ def build_document_response(object_key):
     """Build standard document response."""
     table = dynamodb.Table(TRACKING_TABLE_NAME)
     response = table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    doc = response.get("Item", {})
+    # A long document's page list (#2439) and review history may be stored
+    # compressed; the response carries them as ``Pages`` and ``HITLReviewHistory``.
+    doc = expand_stored_item(response.get("Item", {}))
 
     # Convert all Decimal values for JSON serialization
     doc = _convert_decimals(doc)

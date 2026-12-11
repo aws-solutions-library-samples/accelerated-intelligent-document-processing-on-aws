@@ -18,8 +18,8 @@ script pass vacuously:
 * a path-filtered ``pull_request`` trigger must NOT become a required check. Such
   a workflow does not run on a PR touching no matching path, so the check is
   never reported and a required one would sit pending forever, blocking every
-  merge. This repo has two of those (``build-docs.yml``,
-  ``generate-dep-manifest.yml``).
+  merge. This repo has three of those (``build-docs.yml``,
+  ``generate-dep-manifest.yml``, ``dep-audit.yml``).
 
 * the derivation must keep producing **all three** contexts that have to be
   required, not just the lint one. See ``MUST_BE_REQUIRED``: a guard covering one
@@ -87,7 +87,8 @@ EXPECTED = ["Dependency Audit (SCA)", "Static Checks (lint, types, scans)"]
 # The names are asserted directly because that is the string branch protection
 # has to match; the gate command is asserted alongside so that keeping the name
 # while gutting the job's work also fails.
-# The three test jobs are listed for the same reason the two security gates are.
+# The three test jobs are listed for the same reason the SRT gate is. (The
+# dependency audit is in MUST_STAY_ADVISORY: dep-audit.yml is path-filtered.)
 # `developer-tests.yml` used to be ONE job, so requiring the context that ran
 # `make lint-cicd` happened to require the unit suites, the package suites and the
 # UI tests along with it. It is now four independent jobs and each is its own
@@ -102,7 +103,6 @@ MUST_BE_REQUIRED = {
     "Package and Lambda Test Suites": "make test-packages-cicd",
     "UI Unit Tests": "npx vitest run",
     "SRT Security Review": "make srt-scan",
-    "Dependency Audit (SCA)": "scripts/security/dep_audit.py",
     "Terraform Checks (offline translate + validate)": "make terraform-check",
 }
 
@@ -112,6 +112,10 @@ MUST_BE_REQUIRED = {
 MUST_STAY_ADVISORY = {
     "build": "build-docs.yml is paths-filtered",
     "Generate Dependency Manifests": "generate-dep-manifest.yml is paths-filtered",
+    "Dependency Audit (SCA)": (
+        "dep-audit.yml is paths-filtered to the files that can change its verdict, "
+        "and also runs nightly; a PR touching none of them never reports it"
+    ),
     "Test Results": "action-created via check_name:, behind a conditional step",
     "AI PR Review (advisory)": (
         "ai-pr-review.yml is an advisory model review, not a gate: a job-level "
@@ -730,10 +734,10 @@ def test_context_that_must_be_required_is_eligible_and_runs_its_gate(
 
 @pytest.mark.unit
 def test_path_filtered_repo_workflows_are_reported_as_advisory_only() -> None:
-    """build-docs and generate-dep-manifest are path-filtered on purpose."""
+    """build-docs, generate-dep-manifest and dep-audit are path-filtered on purpose."""
     contexts = mod.discover_check_contexts(mod.WORKFLOWS_DIR)
     advisory = {c.workflow for c in contexts if not c.required_eligible}
-    assert {"build-docs.yml", "generate-dep-manifest.yml"} <= advisory
+    assert {"build-docs.yml", "generate-dep-manifest.yml", "dep-audit.yml"} <= advisory
 
 
 @pytest.mark.unit

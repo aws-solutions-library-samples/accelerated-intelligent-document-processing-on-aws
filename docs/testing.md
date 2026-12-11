@@ -30,7 +30,7 @@ record of its last run.
 | [1. Offline test suites](#1-offline-test-suites) | no | ✅ both CIs, but through two other targets — see below | `make test` |
 | [2. Static gates](#2-static-gates-lint-types-and-hand-written-scanners) | no | ✅ both CIs | `make lint-cicd` · `make typecheck` · `make terraform-check` |
 | [3. Web UI unit tests](#3-web-ui-unit-tests) | no | ✅ both CIs | `make ui-test` |
-| [4. Security scanning](#4-security-scanning-sast-and-sca) | no | ✅ both CIs | `make srt-scan` · `make dep-audit` |
+| [4. Security scanning](#4-security-scanning-sast-and-sca) | no | ✅ both CIs (`dep-audit` nightly and when a dependency file changes) | `make srt-scan` · `make dep-audit` |
 | [5. Integration smoke suite](#5-integration-smoke-suite-ci-only) | **yes** | ⚠️ GitLab **scheduled** (primary suite nightly) + manual button — not a merge gate | pipeline `integration_tests` |
 | [6. Live-stack tiers](#6-live-stack-tiers-manual-plus-the-weekly-probe-schedule) | **yes** | ❌ manual, except the ZAP DAST and deploy-variant rows (GitLab weekly schedule, while it is active) | see the table |
 | [7. Benchmarks](#7-benchmarks) | **yes** | ❌ manual | `make benchmark-release` |
@@ -396,17 +396,18 @@ asserts protection is enabled, that every context a PR produces is required, tha
 stale approvals are dismissed, that force-push and deletion are blocked, that an
 approving review is required, and that `enforce_admins` is on — without it an
 administrator can push straight past everything else. It also names the contexts
-that must **stay** advisory: the docs and dependency-manifest workflows are
-path-filtered, and `Test Results` is a check run an action creates behind an `if:`,
+that must **stay** advisory: the docs, dependency-manifest and dependency-audit
+workflows are path-filtered, and `Test Results` is a check run an action creates behind an `if:`,
 so none of them reports on every PR and requiring one would leave a check pending
 forever and block every merge.
 
 Three details are worth knowing about what it reads. Eleven of the thirteen shared gates
-live in `developer-tests.yml` and the other two — the SRT scan and the dependency
-audit — in `security-checks.yml`; because a context is a *job*, and those two
-workflows hold six and two jobs respectively, the thirteen gates produce eight
-requireable contexts. ⚠️ **Requiring only the lint context is therefore weaker than
-it looks**: the test suites are their own contexts, so all eight have to be required
+live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
+dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
+required; because a context is a *job*, and the first two workflows hold six jobs
+and one, the thirteen gates produce seven requireable contexts. ⚠️ **Requiring only
+the lint context is therefore weaker than it looks**: the test suites are their own
+contexts, so all seven have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic
@@ -474,7 +475,14 @@ make srt-scan       # Sample Security Review Tool: SAST over the checkout
 make dep-audit      # every pinned Python + Node dependency against OSV (fails on HIGH+)
 ```
 
-Both run on every pull request in **both** CIs, and neither needs AWS. They cover
+Both run in **both** CIs, and neither needs AWS. `srt-scan` runs on every pull
+request. `dep-audit` runs nightly on `develop`, and on a pull or merge request that
+touches something that can change its verdict (a `requirements*.txt`,
+`pyproject.toml`, `uv.lock`, `package.json`, `package-lock.json`, `.npmrc` or `uv.toml`, the
+allowlist, the audit's scripts or its CI definition). Its verdict also depends on
+OSV's advisory database, which changes without a commit, so a newly published
+advisory is reported by the nightly run within a day, or by the next change that
+touches a dependency file, rather than turning an unrelated pull request red. They cover
 different things and one does not imply the other: SRT's `syft` stage builds an SBOM
 (inventory only, no vulnerability matching), so dependency CVEs are `dep-audit`'s
 job alone.
@@ -495,7 +503,7 @@ with a pinned package's name and a range that includes the pinned version. It is
 list to review, not a gate: it is read from prose, and it never changes the exit
 code. It needs a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or a `gh` login), and
 says "not checked" without one; `make dep-audit DEP_AUDIT_ARGS=--no-unmapped`
-skips it. GitLab's `dep_audit` job runs it. GitHub's pull-request `dep_audit`
+skips it. GitLab's `dep_audit` job runs it. GitHub's `dep_audit` workflow
 passes `--no-unmapped`, because the Actions token's hourly request limit is shared
 by every job in the repository and one run of this report uses about a third of
 it. The one GitHub workflow that does run it is the daily dependency steward
@@ -510,6 +518,13 @@ package, at which point OSV reports it normally.
 Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),
 produced by `make security-results`.
+
+GitHub also scans the repository through settings rather than anything in this
+tree: CodeQL code scanning (its `Analyze (…)` checks on pull requests and pushes to
+`develop`, plus a weekly run), secret scanning with push protection, and Dependabot
+security updates. None of them is a gate. For when every security test runs (per
+pull request, nightly, weekly or at release validation), see
+[When each security test runs](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/security/README.md#when-each-security-test-runs).
 
 ## 5. Integration smoke suite (CI only)
 
@@ -703,7 +718,7 @@ write one:
 | Record | What it holds |
 |---|---|
 | [Release Validation Records](./release-validation/README.md) | one file per release, never overwritten: every tier that needs a live stack, its verdict, and what it found |
-| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST and RBAC static + dynamic |
+| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST, RBAC static + dynamic and, when it was run for that release, the AWS Continuum penetration test |
 | [Release Benchmark Audit Trail](./benchmarking/releases/README.md) | the release-vs-release A/B, with `n` and spread on every claim |
 
 Everything else — raw logs, probe output, UX recordings — stays in gitignored

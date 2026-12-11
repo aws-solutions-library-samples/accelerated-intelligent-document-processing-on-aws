@@ -43,6 +43,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 from idp_common.config import configuration_manager as cm
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
@@ -219,7 +220,9 @@ class TestInit:
         with patch("idp_common.config.configuration_manager.boto3") as mock_boto3:
             manager = ConfigurationManager(region="us-west-2")
         assert manager.region == "us-west-2"
-        mock_boto3.resource.assert_called_once_with("dynamodb", region_name="us-west-2")
+        mock_boto3.resource.assert_called_once_with(
+            "dynamodb", region_name="us-west-2", config=DYNAMODB_RETRY_CONFIG
+        )
 
 
 # ---------------------------------------------------------------------------

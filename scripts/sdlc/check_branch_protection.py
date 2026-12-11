@@ -38,9 +38,10 @@ A GitHub Actions status-check *context* is the job's ``name:`` if it declares
 one, otherwise the job **id**. So the mapping is per job, not per workflow and
 not per step. That matters here: eleven of the thirteen gates asserted by
 ``test_ci_gate_parity.py``'s ``SHARED_GATES`` live in
-``.github/workflows/developer-tests.yml`` and the other two — the SRT scan and the
-dependency audit — in ``security-checks.yml``. Those workflows hold six and two
-jobs, so the thirteen gates produce **eight** requireable contexts.
+``.github/workflows/developer-tests.yml``, the SRT scan in ``security-checks.yml``,
+and the dependency audit in ``dep-audit.yml``, which is path-filtered and so never
+requireable. The first two hold six jobs and one, so the thirteen gates produce
+**seven** requireable contexts.
 
 ⚠️ **Requiring only the lint context is weaker than requiring the whole workflow
 once was.** ``developer-tests.yml`` used to be a single job, so requiring the
@@ -69,9 +70,9 @@ path-filtered workflow. Actions that create a check run under a *default* name,
 with no ``check_name:`` input to read, remain outside this derivation; there are
 none in this repository today.
 
-Two workflows are deliberately **excluded** from the required list:
-``build-docs.yml`` and ``generate-dep-manifest.yml`` filter their
-``pull_request`` trigger on ``paths:``. A path-filtered workflow does not run at
+Three workflows are deliberately **excluded** from the required list:
+``build-docs.yml``, ``generate-dep-manifest.yml`` and ``dep-audit.yml`` filter
+their ``pull_request`` trigger on ``paths:``. A path-filtered workflow does not run at
 all on a PR that touches no matching path, so its check is never reported —
 and a required check that is never reported sits **pending forever**, blocking
 every merge. Requiring one of those would wedge the repository. They are listed

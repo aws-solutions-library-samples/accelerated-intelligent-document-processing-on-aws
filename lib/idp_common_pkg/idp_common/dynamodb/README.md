@@ -102,11 +102,15 @@ High-level service for document operations:
 - `read_review_record(object_key)` - A consistent read of the row's review
   attributes, none of which is on the `Document` model: `HITLReviewHistory`,
   `HITLStatus`, who finished the last review and its queue cycle and queue
-  (`REVIEW_RECORD_ATTRIBUTES`). Empty when there is no row
+  (`REVIEW_RECORD_ATTRIBUTES`). Empty when there is no row. A folded history
+  (**HITLReviewHistoryCompressed**, below) is expanded, so `HITLReviewHistory` is
+  the whole of it
 - `append_review_history(object_key, entries)` - Append entries to
   `HITLReviewHistory` with `list_append`, as every writer of it does, so a
-  concurrent append is not lost. Requires the row to exist. A reprocess that
-  supersedes a finished review records it this way (`idp_common.run_plan.reprocess`)
+  concurrent append is not lost, then fold the history if it no longer fits
+  (`idp_common.stored_pages.append_review_history_entries`). Requires the row to
+  exist. A reprocess that supersedes a finished review records it this way
+  (`idp_common.run_plan.reprocess`)
 - `update_document(document, expected_status=None, unless_status=None)` - Update
   existing documents. With `expected_status`, the write lands only if the stored
   `ObjectStatus` is still that value; with `unless_status`, it lands unless the
@@ -366,7 +370,64 @@ shows up as a missing field in the UI, not as a schema error.
   read by the Python services only and is not on the API `Page` type; the web UI
   reads TextConfidenceUri from the row, so for standard OCR pages, where it is
   derived rather than stored, the UI does not receive it
+- **PagesCompressed**: the same page list, written instead of **Pages** when the
+  inline list does not fit its budget: what the rest of the write leaves under
+  DynamoDB's 409,600-byte item limit, less a reserve for attributes the update
+  does not rewrite, and never more than 200,000 bytes
+  (`page_list_budget` in `idp_common/stored_pages.py`). The rest matters because
+  **Sections** also grows with the document. It holds the list's JSON,
+  gzip-compressed and base64-encoded into a string. If even that does not fit,
+  each page's `ClassReason` is shortened from the middle to the largest cap in
+  `_CLASS_REASON_STORAGE_CAPS` that fits, and keeps the `… [N bytes elided] …`
+  marker in its text; nothing else on a page changes. A **Sections** list that
+  alone approaches the limit still fails the write. `update_document` removes the
+  form it did not write. An item carries both only if a writer from before this
+  form existed rewrote **Pages**, and then readers take **Pages**, the newer copy.
+  Run items (`create_document_run`) are stored the same way. `get_document`,
+  `get_document_run` and `list_document_runs` read either form, and any code that
+  reads the item itself must pass it through
+  `idp_common.stored_pages.expand_stored_pages`, which returns it with the list
+  in **Pages** (and the item unchanged when it was stored inline), or through
+  `expand_stored_item`, which also expands the review history (below). The
+  `listDocumentsByDateRange` resolver, which has no `idp_common` layer, carries a
+  verbatim copy of the module, checked by
+  `tests/unit/test_stored_pages_vendored.py`
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
+- **HITLReviewHistory**: The review history: one entry per finished section
+  review, Skip All Reviews and superseded review, oldest first, appended with
+  `list_append` so concurrent reviewers cannot lose an entry. Every writer
+  (`append_review_history`, `complete_section_review`, `skip_legacy_review`) goes
+  through `idp_common.stored_pages.append_review_history_entries`, which asks for
+  the updated item and folds the history when it outgrows its budget, and, if
+  DynamoDB refuses an append because the item would exceed its limit, folds the
+  history and writes the append once more
+- **HITLReviewHistoryCompressed**: The folded part of the review history, as
+  gzip-compressed, base64-encoded JSON in a string. A fold moves the whole
+  history here and removes **HITLReviewHistory**, so later appends start a new
+  inline list and the full history is this attribute's entries followed by the
+  inline ones (`stored_review_history`). The history, both attributes together,
+  is held to `REVIEW_HISTORY_MAX_BYTES` (32,000 bytes), which is inside the page
+  list's `UNWRITTEN_ATTRIBUTES_RESERVE`, and less when the rest of the item leaves
+  less room. A fold is conditional on neither attribute having changed since the
+  item was read, and is retried from a fresh read when a concurrent append wins.
+  When the compressed history exceeds 24,000 bytes, its oldest entries are
+  removed until it is within 16,000, entries with a `historyId` first (the
+  document history keeps its own copy of those), and replaced by one marker entry
+  at the head of the list: `action: review_history_elided`, with `elidedEntries`,
+  `elidedUnmirrored` (removed entries that had no `historyId`), `elidedFrom` and
+  `elidedThrough`. A warning is logged. The document history's own entry for a
+  `historyId` record is written best effort, so a record whose entry failed to
+  write is still removed as one that has a copy. Measured at 37 to 57 bytes per
+  compressed entry (uniform to varied entries), elision starts after roughly 420 to
+  600 entries. A forced fold (after a refusal) is skipped when the rest of the item
+  and the refused write fill it without the history, so no fold that cannot make
+  room elides anything. A fold is also conditioned on the last inline entry the
+  read saw, so a history cleared and appended to again since is not overwritten.
+  A recreated row
+  (`create_document(review_history=...)`) is written in the same form
+  (`pack_review_history`). Code that reads the item itself passes it through
+  `expand_stored_item` (both lists) or `expand_stored_review_history`; the
+  test-set reset clears both attributes
 - **Metering**: JSON string of the document's cumulative metering: `Document.metering_baseline` (the usage of earlier runs) plus `Document.metering` (this run's own), written as `idp_common.utils.cumulative_metering(document)`. Reading the row back puts that total in `Document.metering`
 - **FailedAttemptMetering**: Map from `<execution ARN>|<attempt id>` to the JSON
   usage of one step attempt that failed transiently and was retried, with the time
@@ -404,6 +465,22 @@ except DynamoDBError as e:
     logger.error(f"DynamoDB operation failed: {e}")
     logger.error(f"Error code: {e.error_code}")
 ```
+
+A `DynamoDBError` raised from a failed call chains the botocore error it wraps
+(`raise ... from`), so `idp_common.utils.transient_errors.is_transient_error` sees a
+throttle or a 5xx underneath it and a Lambda handler can let the state machine retry
+the step.
+
+## Retries
+
+`DynamoDBClient` builds its resource with `idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`:
+botocore's `standard` mode with 6 attempts per call. The mode is set rather than
+inherited because botocore 1.44.0 changed the default from `legacy` (10 attempts,
+25.5 s of backoff) to `standard` (4 attempts), and 4 attempts ride out a 5-second
+throttle burst only 14% of the time. `aws_retry`'s docstring has the measurements, and
+`tests/unit/test_aws_retry.py` drives this client through a real botocore client to
+check them. The configuration table's resource in `ConfigurationManager` uses the same
+setting.
 
 ## Environment Variables
 

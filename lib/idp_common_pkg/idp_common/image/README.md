@@ -16,8 +16,9 @@ This module handles image preparation for multimodal LLM prompts and OCR process
 | `resize_image(image_data, target_width, target_height, allow_upscale)` | Resize image bytes while preserving aspect ratio |
 | `prepare_image(image_source, target_width, target_height, allow_upscale)` | Load image from S3 URI or bytes, then resize |
 | `apply_adaptive_binarization(image_data)` | Apply adaptive binarization for OCR preprocessing |
-| `prepare_bedrock_image_attachment(image_data)` | Format image bytes as a Bedrock API content block — fits the image to Bedrock's per-image limit first |
-| `fit_image_to_bedrock_limit(image_data, max_encoded_bytes, max_dimension, log_fit)` | Downscale an image until its **base64-encoded** size and dimensions fit Bedrock's limits; returns `(bytes, ImageFit | None)` |
+| `prepare_bedrock_image_attachment(image_data)` | Format image bytes as a Bedrock API content block — fits the image to Bedrock's per-image limits first |
+| `fit_image_to_bedrock_limit(image_data, max_encoded_bytes, max_dimension, log_fit, max_aspect_ratio, image_label)` | Pad an image to inside the aspect ratio limit, then downscale it until its **base64-encoded** size and dimensions fit Bedrock's limits; returns `(bytes, ImageFit | None)` |
+| `aspect_ratio(width, height)` | Long side over short side, the figure `BEDROCK_IMAGE_MAX_ASPECT_RATIO` is compared with |
 | `fit_images_in_request(messages)` | Apply Bedrock's **many-image** dimension cap across a whole Converse request, in place; returns the number of images downscaled |
 | `count_request_image_blocks(messages)` | How many blocks in a Converse request count against the many-image threshold (`image` **and** `document`, at any `toolResult` depth) |
 | `max_dimension_for_image_count(image_count)` | The per-image dimension cap that applies to a request carrying `image_count` image blocks (8,000 px, or 2,000 px above 20) |
@@ -95,6 +96,64 @@ naming the sizes if the image still does not fit after nine passes, so the failu
 attributable rather than Bedrock's generic error. Bytes PIL cannot read pass through
 unchanged; `prepare_bedrock_image_attachment` still raises its existing
 "Unsupported image format" for those.
+
+
+### A page beyond the aspect ratio limit is padded (#2435)
+
+Amazon Nova rejects an image whose long side is more than 20 times its short side
+(`The aspect ratio of the provided image must be a maximum of 20:1`), and every
+resize here preserves the ratio, so no downscale can fix it.
+`fit_image_to_bedrock_limit` therefore pads first (`_pad_to_aspect_ratio`): an image
+beyond `BEDROCK_IMAGE_MAX_ASPECT_RATIO` gets white added to the far end of its short
+side (the right of a tall page, the bottom of a wide one) until it is at 95% of the
+limit (`_ASPECT_PAD_MARGIN`), and only then do the byte and pixel fits run.
+
+- **Why the margin, and the top-up.** A proportional downscale rounds the short side
+  down with `int()`, which raises the ratio slightly: unpadded, a 161x3220 page,
+  exactly 20:1, capped at 2,000 px would come out 99x1999, which is 20.19:1. So the
+  fit loop checks every image it resizes and, if the ratio is past 95% of the limit,
+  pads it back to 95% before measuring its bytes. Whatever the function returns is
+  therefore either unchanged (within the limit, nothing to fit) or within 95% of the
+  limit, which also makes fitting it again a no-op — extraction and assessment fit a
+  page on load and again at attachment, and the second fit must not change what
+  `metadata.image_downscale` recorded.
+- **Padded at the size that will be sent.** An image longer than `max_dimension` is
+  downscaled to it first and padded at that size. Padding at full resolution would
+  build an image about L²/19 pixels in area: past Pillow's decompression-bomb limit
+  for a strip longer than about 58,000 px, which raises, and several times the
+  memory below it.
+- **Uniform, like the many-image cap.** It is applied for every model, because the
+  only images it touches are more than 19 times as long as they are wide, which no
+  ordinary page is, and a page within 20:1 that needs no downscale is not touched. Pass `max_aspect_ratio=None` to turn it off.
+- **No content is lost, and no resolution.** The long side is the side the 8,000 px
+  and 2,000 px caps and a model's own resize are measured on, so padding does not
+  change it.
+- **Formats and modes.** A JPEG page stays JPEG (quality 90); anything else is padded
+  as PNG, so a GIF or WEBP page comes back as PNG and the declared `format` must be
+  read from the bytes, which every caller here already does.
+  `_normalise_mode_for_resize` converts bilevel and palette pages (so LANCZOS is
+  used), rescales high-bit-depth greyscale into 8 bits (a direct conversion clips
+  every value above 255 to white and blanks the page): `I;16` always, `I` and `F`
+  when their values exceed 255, and `F` whose values all lie in 0..1 is scaled up
+  from a fraction of white. Any other mode goes to RGB (in CMYK, Pillow's "white" is
+  full ink). A transparent margin
+  is never produced.
+- **Always logged.** The padding is a `WARNING` even with `log_fit=False`, naming
+  `image_label` when the caller passes one. Extraction (`_load_document_images`)
+  and assessment (`process_document_section`) pass `"page <id>"`; the other callers
+  log the sizes and the ratio only. A top-up after a downscale is logged the same
+  way. The returned `ImageFit`'s `reason` names the padding (and a top-up), and
+  `passes` counts the downscale to `max_dimension` when one ran.
+- ⚠️ **Model-reported coordinates refer to the padded image.** A model asked for
+  bounding boxes on a padded page (`geometry.mode: llm` or `llm_grounded`) reports
+  them against the padded size; nothing maps them back.
+- **The figure is unverified.** 20:1 is what the Nova rejection states. The Converse
+  reference in botocore does not list an aspect ratio limit, and none has been
+  measured here.
+- **Not covered:** the discovery agent's own image compression
+  (`discovery_agent.py`), the embedding-based classifier's image preparation, and
+  the branch of `agentic_idp._prepare_prompt_content` that encodes a PIL image
+  prompt directly. None of them calls this function.
 
 ### A request with MORE THAN 20 images caps every image at 2,000 px (#994)
 
