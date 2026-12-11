@@ -30,7 +30,12 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
 ```
 
 - Implemented by `scripts/security/dep_audit.py`; gated in CI by the `dep_audit`
-  job (`fast_checks`, every push and MR, no AWS).
+  job (GitLab `fast_checks`, GitHub `.github/workflows/dep-audit.yml`, no AWS). It
+  runs nightly on `develop` and on a change that touches a dependency file, the
+  allowlist, the audit's scripts or its CI definition, not on every push or PR, so
+  a newly published advisory surfaces in the nightly run rather than on an
+  unrelated PR. **Run it locally before pushing** a change to the allowlist or a
+  manifest; CI will run it too, but only then.
 - Reads the manifests `scripts/generate-dep-manifest.sh` produces, covering
   `uv.lock`, every `package-lock.json` and every `requirements.txt`.
 - **Fails on HIGH/CRITICAL.** Triage the same way as SRT — but in
