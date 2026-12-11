@@ -244,8 +244,7 @@ from typing import Dict, Any
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-s3_client = boto3.client("s3")
-
+s3_client = boto3.client('s3')
 
 def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     """
@@ -253,78 +252,70 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     """
     try:
         # Parse the output from Step Functions
-        detail = event["detail"]
-        output_data = json.loads(detail["output"])
-        document = output_data["document"]
-
+        detail = event['detail']
+        output_data = json.loads(detail['output'])
+        document = output_data['document']
+        
         # Extract document details
-        document_id = document["id"]
-        input_bucket = document["input_bucket"]
-        input_key = document["input_key"]
-        output_bucket = document["output_bucket"]
-        num_pages = document["num_pages"]
-        sections = document.get("sections", [])
-
-        logger.info(
-            f"Processing completed document: {document_id} ({num_pages} pages, {len(sections)} sections)"
-        )
-
+        document_id = document['id']
+        input_bucket = document['input_bucket']
+        input_key = document['input_key']
+        output_bucket = document['output_bucket']
+        num_pages = document['num_pages']
+        sections = document.get('sections', [])
+        
+        logger.info(f"Processing completed document: {document_id} ({num_pages} pages, {len(sections)} sections)")
+        
         # Process each section
         for section in sections:
-            section_id = section["section_id"]
-            classification = section["classification"]
-            extraction_uri = section.get("extraction_result_uri")
-
+            section_id = section['section_id']
+            classification = section['classification']
+            extraction_uri = section.get('extraction_result_uri')
+            
             logger.info(f"Section {section_id}: {classification}")
-
+            
             # Download extraction results if available
             if extraction_uri:
                 extraction_results = download_from_s3_uri(extraction_uri)
                 process_section_results(section, extraction_results)
-
+        
         # Access metering data for cost tracking
-        metering = document.get("metering", {})
+        metering = document.get('metering', {})
         log_cost_data(document_id, metering)
-
+        
         return {
-            "statusCode": 200,
-            "body": json.dumps(
-                {
-                    "message": f"Successfully processed document {document_id}",
-                    "sectionsProcessed": len(sections),
-                }
-            ),
+            'statusCode': 200,
+            'body': json.dumps({
+                'message': f'Successfully processed document {document_id}',
+                'sectionsProcessed': len(sections)
+            })
         }
-
+        
     except Exception as e:
         logger.error(f"Error processing document: {str(e)}")
         # Re-raise to trigger retry logic
         raise e
 
-
 def download_from_s3_uri(s3_uri: str) -> Dict[str, Any]:
     """Download and parse JSON from S3 URI"""
     try:
         # Parse S3 URI (format: s3://bucket/key)
-        parts = s3_uri.replace("s3://", "").split("/", 1)
+        parts = s3_uri.replace('s3://', '').split('/', 1)
         bucket = parts[0]
         key = parts[1]
-
+        
         response = s3_client.get_object(Bucket=bucket, Key=key)
-        content = response["Body"].read().decode("utf-8")
+        content = response['Body'].read().decode('utf-8')
         return json.loads(content)
     except Exception as e:
         logger.error(f"Failed to download {s3_uri}: {str(e)}")
         raise e
 
-
-def process_section_results(
-    section: Dict[str, Any], extraction_results: Dict[str, Any]
-):
+def process_section_results(section: Dict[str, Any], extraction_results: Dict[str, Any]):
     """Process extraction results for a section"""
-    classification = section["classification"]
-    attributes = extraction_results.get("attributes", {})
-
+    classification = section['classification']
+    attributes = extraction_results.get('attributes', {})
+    
     if classification == "Invoice":
         process_invoice(attributes)
     elif classification == "Bank-Statement":
@@ -332,35 +323,30 @@ def process_section_results(
     else:
         logger.info(f"No specific processing for classification: {classification}")
 
-
 def process_invoice(attributes: Dict[str, Any]):
     """Process invoice-specific logic"""
-    invoice_number = attributes.get("invoice_number")
-    vendor_name = attributes.get("vendor_name")
-    total_amount = attributes.get("total_amount")
-
+    invoice_number = attributes.get('invoice_number')
+    vendor_name = attributes.get('vendor_name')
+    total_amount = attributes.get('total_amount')
+    
     logger.info(f"Invoice: {invoice_number} from {vendor_name} for {total_amount}")
-
+    
     # Example integrations:
     # - Update ERP system
     # - Send approval notifications
     # - Trigger payment workflows
-
-
+        
 def process_bank_statement(attributes: Dict[str, Any]):
     """Process bank statement-specific logic"""
-    account_number = attributes.get("account_number")
-    transactions = attributes.get("transactions", [])
-
-    logger.info(
-        f"Bank statement: Account {account_number} with {len(transactions)} transactions"
-    )
-
+    account_number = attributes.get('account_number')
+    transactions = attributes.get('transactions', [])
+    
+    logger.info(f"Bank statement: Account {account_number} with {len(transactions)} transactions")
+    
     # Example integrations:
     # - Update accounting system
     # - Reconcile transactions
     # - Generate financial reports
-
 
 def log_cost_data(document_id: str, metering: Dict[str, Any]):
     """Log cost/metering data for tracking"""
@@ -376,33 +362,33 @@ def log_cost_data(document_id: str, metering: Dict[str, Any]):
 ```python
 def integrate_with_erp_system(event: Dict[str, Any]):
     """Integrate processed documents with ERP systems"""
-
+    
     # Parse document from event
-    output_data = json.loads(event["detail"]["output"])
-    document = output_data["document"]
-
+    output_data = json.loads(event['detail']['output'])
+    document = output_data['document']
+    
     # Example: SAP integration for Invoice sections
-    for section in document.get("sections", []):
-        if section["classification"] == "Invoice":
+    for section in document.get('sections', []):
+        if section['classification'] == 'Invoice':
             # Download extraction results
-            extraction_uri = section.get("extraction_result_uri")
+            extraction_uri = section.get('extraction_result_uri')
             if extraction_uri:
-                attributes = download_from_s3_uri(extraction_uri).get("attributes", {})
-
+                attributes = download_from_s3_uri(extraction_uri).get('attributes', {})
+                
                 # Create vendor invoice in SAP
                 sap_payload = {
-                    "vendor_id": map_vendor_name_to_id(attributes.get("vendor_name")),
-                    "invoice_number": attributes.get("invoice_number"),
-                    "amount": parse_currency(attributes.get("total_amount")),
-                    "due_date": parse_date(attributes.get("due_date")),
-                    "gl_account": determine_gl_account(attributes),
+                    'vendor_id': map_vendor_name_to_id(attributes.get('vendor_name')),
+                    'invoice_number': attributes.get('invoice_number'),
+                    'amount': parse_currency(attributes.get('total_amount')),
+                    'due_date': parse_date(attributes.get('due_date')),
+                    'gl_account': determine_gl_account(attributes)
                 }
-
+                
                 # Post to SAP via API
                 post_to_sap_api(sap_payload)
-
+                
                 # Update document status in tracking system
-                update_document_status(document["id"], "ERP_INTEGRATED")
+                update_document_status(document['id'], 'ERP_INTEGRATED')
 ```
 
 ### Automated Workflow Triggers
@@ -410,19 +396,19 @@ def integrate_with_erp_system(event: Dict[str, Any]):
 ```python
 def trigger_approval_workflow(event: Dict[str, Any]):
     """Trigger approval workflows based on document content"""
-
+    
     # Parse document from event
-    output_data = json.loads(event["detail"]["output"])
-    document = output_data["document"]
-
-    for section in document.get("sections", []):
-        if section["classification"] == "Contract":
+    output_data = json.loads(event['detail']['output'])
+    document = output_data['document']
+    
+    for section in document.get('sections', []):
+        if section['classification'] == 'Contract':
             # Download extraction results
-            extraction_uri = section.get("extraction_result_uri")
+            extraction_uri = section.get('extraction_result_uri')
             if extraction_uri:
-                attributes = download_from_s3_uri(extraction_uri).get("attributes", {})
-                contract_value = parse_currency(attributes.get("contract_value", "0"))
-
+                attributes = download_from_s3_uri(extraction_uri).get('attributes', {})
+                contract_value = parse_currency(attributes.get('contract_value', '0'))
+                
                 # Route based on contract value
                 if contract_value > 100000:
                     trigger_executive_approval(document, section, attributes)
@@ -431,20 +417,17 @@ def trigger_approval_workflow(event: Dict[str, Any]):
                 else:
                     auto_approve_contract(document, section, attributes)
 
-
-def trigger_executive_approval(
-    document: Dict[str, Any], section: Dict[str, Any], attributes: Dict[str, Any]
-):
+def trigger_executive_approval(document: Dict[str, Any], section: Dict[str, Any], attributes: Dict[str, Any]):
     """Trigger executive approval workflow"""
     approval_payload = {
-        "document_id": document["id"],
-        "section_id": section["section_id"],
-        "approval_level": "EXECUTIVE",
-        "urgency": "HIGH",
-        "contract_value": attributes.get("contract_value"),
-        "summary_uri": section.get("attributes", {}).get("summary_uri"),
+        'document_id': document['id'],
+        'section_id': section['section_id'],
+        'approval_level': 'EXECUTIVE',
+        'urgency': 'HIGH',
+        'contract_value': attributes.get('contract_value'),
+        'summary_uri': section.get('attributes', {}).get('summary_uri')
     }
-
+    
     send_to_approval_system(approval_payload)
 ```
 
@@ -453,44 +436,43 @@ def trigger_executive_approval(
 ```python
 def send_intelligent_notifications(event: Dict[str, Any]):
     """Send context-aware notifications based on document content"""
-
+    
     # Parse document from event
-    output_data = json.loads(event["detail"]["output"])
-    document = output_data["document"]
-
+    output_data = json.loads(event['detail']['output'])
+    document = output_data['document']
+    
     # Check for low confidence alerts
-    for section in document.get("sections", []):
-        confidence_alerts = section.get("confidence_threshold_alerts", [])
-
+    for section in document.get('sections', []):
+        confidence_alerts = section.get('confidence_threshold_alerts', [])
+        
         if confidence_alerts:
             send_quality_alert(document, section, confidence_alerts)
-
+        
         # Classification-specific notifications
-        classification = section["classification"]
-        if classification == "Invoice":
+        classification = section['classification']
+        if classification == 'Invoice':
             send_invoice_notification(document, section)
-        elif classification == "Bank-Statement":
+        elif classification == 'Bank-Statement':
             send_bank_statement_notification(document, section)
-
 
 def send_quality_alert(document: Dict[str, Any], section: Dict[str, Any], alerts: list):
     """Send alerts for low-confidence extractions"""
     alert_message = {
-        "type": "QUALITY_ALERT",
-        "document_id": document["id"],
-        "section_id": section["section_id"],
-        "classification": section["classification"],
-        "low_confidence_fields": [
+        'type': 'QUALITY_ALERT',
+        'document_id': document['id'],
+        'section_id': section['section_id'],
+        'classification': section['classification'],
+        'low_confidence_fields': [
             {
-                "attribute": alert["attribute_name"],
-                "confidence": alert["confidence"],
-                "threshold": alert["confidence_threshold"],
+                'attribute': alert['attribute_name'],
+                'confidence': alert['confidence'],
+                'threshold': alert['confidence_threshold']
             }
             for alert in alerts
         ],
-        "requires_review": True,
+        'requires_review': True
     }
-
+    
     send_slack_notification(alert_message)
     send_email_alert(alert_message)
 ```
@@ -500,34 +482,34 @@ def send_quality_alert(document: Dict[str, Any], section: Dict[str, Any], alerts
 ```python
 def feed_data_pipeline(event: Dict[str, Any]):
     """Feed extracted data into analytics and ML pipelines"""
-
+    
     # Parse document from event
-    detail = event["detail"]
-    output_data = json.loads(detail["output"])
-    document = output_data["document"]
-
+    detail = event['detail']
+    output_data = json.loads(detail['output'])
+    document = output_data['document']
+    
     # Calculate processing time
-    start_date = detail["startDate"]
-    stop_date = detail["stopDate"]
+    start_date = detail['startDate']
+    stop_date = detail['stopDate']
     processing_time_ms = stop_date - start_date
-
+    
     # Transform data for analytics
     analytics_record = {
-        "document_id": document["id"],
-        "execution_arn": detail["executionArn"],
-        "processing_time_ms": processing_time_ms,
-        "num_pages": document["num_pages"],
-        "num_sections": len(document.get("sections", [])),
-        "status": document.get("status"),
-        "metering": document.get("metering", {}),
+        'document_id': document['id'],
+        'execution_arn': detail['executionArn'],
+        'processing_time_ms': processing_time_ms,
+        'num_pages': document['num_pages'],
+        'num_sections': len(document.get('sections', [])),
+        'status': document.get('status'),
+        'metering': document.get('metering', {})
     }
-
+    
     # Send to data lake
     send_to_kinesis_data_stream(analytics_record)
-
+    
     # Update ML feature store
     update_feature_store(analytics_record)
-
+    
     # Trigger batch analytics jobs if threshold reached
     check_and_trigger_batch_processing()
 ```
@@ -580,26 +562,26 @@ Implement appropriate data protection measures:
 ```python
 def sanitize_sensitive_data(document_data: Dict[str, Any]) -> Dict[str, Any]:
     """Remove or mask sensitive information"""
-
+    
     # Define sensitive fields by document type
     sensitive_fields = {
-        "Bank Statement": ["account_number", "routing_number", "ssn"],
-        "Medical Record": ["patient_id", "ssn", "dob"],
-        "Invoice": ["tax_id", "bank_account"],
+        'Bank Statement': ['account_number', 'routing_number', 'ssn'],
+        'Medical Record': ['patient_id', 'ssn', 'dob'],
+        'Invoice': ['tax_id', 'bank_account']
     }
-
-    document_class = document_data["documentClass"]
+    
+    document_class = document_data['documentClass']
     fields_to_mask = sensitive_fields.get(document_class, [])
-
+    
     # Create sanitized copy
     sanitized_data = copy.deepcopy(document_data)
-
-    for section in sanitized_data.get("sections", []):
-        attributes = section.get("attributes", {})
+    
+    for section in sanitized_data.get('sections', []):
+        attributes = section.get('attributes', {})
         for field in fields_to_mask:
             if field in attributes:
                 attributes[field] = mask_sensitive_value(attributes[field])
-
+    
     return sanitized_data
 ```
 
@@ -621,33 +603,40 @@ Add custom metrics to track your specific use cases:
 ```python
 import boto3
 
-cloudwatch = boto3.client("cloudwatch")
+cloudwatch = boto3.client('cloudwatch')
 
-
-def publish_custom_metrics(
-    document_data: Dict[str, Any], processing_result: Dict[str, Any]
-):
+def publish_custom_metrics(document_data: Dict[str, Any], processing_result: Dict[str, Any]):
     """Publish custom CloudWatch metrics"""
-
-    document_class = document_data["documentClass"]
-
+    
+    document_class = document_data['documentClass']
+    
     # Publish document class metrics
     cloudwatch.put_metric_data(
-        Namespace="IDP/PostProcessing",
+        Namespace='IDP/PostProcessing',
         MetricData=[
             {
-                "MetricName": "DocumentsProcessed",
-                "Dimensions": [{"Name": "DocumentClass", "Value": document_class}],
-                "Value": 1,
-                "Unit": "Count",
+                'MetricName': 'DocumentsProcessed',
+                'Dimensions': [
+                    {
+                        'Name': 'DocumentClass',
+                        'Value': document_class
+                    }
+                ],
+                'Value': 1,
+                'Unit': 'Count'
             },
             {
-                "MetricName": "ProcessingLatency",
-                "Dimensions": [{"Name": "DocumentClass", "Value": document_class}],
-                "Value": processing_result.get("processing_time_ms", 0),
-                "Unit": "Milliseconds",
-            },
-        ],
+                'MetricName': 'ProcessingLatency',
+                'Dimensions': [
+                    {
+                        'Name': 'DocumentClass',
+                        'Value': document_class
+                    }
+                ],
+                'Value': processing_result.get('processing_time_ms', 0),
+                'Unit': 'Milliseconds'
+            }
+        ]
     )
 ```
 
@@ -778,20 +767,17 @@ aws events put-events --entries file://test-event.json
 # Implement processing with timeout checks
 import signal
 
-
 class TimeoutError(Exception):
     pass
 
-
 def timeout_handler(signum, frame):
     raise TimeoutError("Processing timeout")
-
 
 def process_with_timeout(document_data, timeout_seconds=50):
     # Set up timeout handler
     signal.signal(signal.SIGALRM, timeout_handler)
     signal.alarm(timeout_seconds)
-
+    
     try:
         result = process_document_data(document_data)
         signal.alarm(0)  # Cancel timeout

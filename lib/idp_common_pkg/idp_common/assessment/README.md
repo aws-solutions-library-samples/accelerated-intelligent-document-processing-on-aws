@@ -95,7 +95,10 @@ from idp_common.assessment.service import AssessmentService
 from idp_common.models import Document
 
 # Initialize assessment service with configuration
-assessment_service = AssessmentService(region="us-east-1", config=config_dict)
+assessment_service = AssessmentService(
+    region="us-east-1",
+    config=config_dict
+)
 
 # Process a single section
 document = assessment_service.process_document_section(document, section_id="1")
@@ -1150,7 +1153,7 @@ block, so they record nothing.
 # Traditional approach (high token usage)
 prompt = f"OCR Data: {raw_textract_response}"  # ~50,000 tokens
 
-# Optimized approach (low token usage)
+# Optimized approach (low token usage)  
 prompt = f"Text Confidence Data: {text_confidence_data}"  # ~5,000 tokens
 ```
 
@@ -2109,21 +2112,23 @@ from idp_common.assessment.service import AssessmentService
 from idp_common.models import Document
 from idp_common import s3
 
-
 def lambda_handler(event, context):
     # Initialize service
     assessment_service = AssessmentService(
-        region=os.environ["AWS_REGION"], config=event.get("config", {})
+        region=os.environ['AWS_REGION'],
+        config=event.get('config', {})
     )
-
+    
     # Get document from event
-    document = Document.from_dict(event["document"])
-
+    document = Document.from_dict(event['document'])
+    
     # Assess all sections in the document
     assessed_document = assessment_service.assess_document(document)
-
+    
     # Return updated document
-    return {"document": assessed_document.to_dict()}
+    return {
+        'document': assessed_document.to_dict()
+    }
 ```
 
 ## Best Practices
@@ -2174,8 +2179,7 @@ class AttributeAssessment:
     confidence: float
     confidence_reason: str
 
-
-@dataclass
+@dataclass 
 class AssessmentResult:
     attributes: Dict[str, AttributeAssessment]
     metadata: Dict[str, Any]

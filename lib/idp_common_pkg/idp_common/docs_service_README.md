@@ -105,7 +105,7 @@ service = create_document_service()
 document = Document(
     input_key="my-document.pdf",
     status=Status.QUEUED,
-    queued_time="2024-01-01T12:00:00Z",
+    queued_time="2024-01-01T12:00:00Z"
 )
 
 service.create_document(document)
@@ -121,7 +121,6 @@ This is how the pattern Lambdas use it — see
 ```python
 from idp_common.docs_service import create_document_service
 from idp_common.models import Document, Status
-
 
 def lambda_handler(event, context):
     document = Document.load_document(
@@ -213,12 +212,10 @@ place:
 ```python
 # Direct
 from idp_common.dynamodb import DocumentDynamoDBService
-
 service = DocumentDynamoDBService(table_name=table_name)
 
 # Via the factory (equivalent)
 from idp_common.docs_service import create_document_service
-
 service = create_document_service(table_name=table_name)
 ```
 
@@ -231,12 +228,10 @@ Replace them with the factory and drop the endpoint argument:
 ```python
 # Before AppSync removal (no longer importable)
 from idp_common.appsync import DocumentAppSyncService
-
 service = DocumentAppSyncService(api_url=appsync_url)
 
 # Now
 from idp_common.docs_service import create_document_service
-
 service = create_document_service()
 ```
 

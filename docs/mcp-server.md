@@ -1101,18 +1101,21 @@ import requests
 import json
 
 # Configuration from CloudFormation outputs
-GATEWAY_URL = "<MCPServerEndpoint>"  # From stack outputs
-CLIENT_ID = "<client ID>"  # From the MCP Configuration page
-CLIENT_SECRET = "<client secret>"  # Shown once on creation; also in Secrets Manager
-TOKEN_URL = "<MCPTokenURL>"  # From stack outputs
-MCP_BUCKET = "<MCPContentBucket>"  # From stack outputs
+GATEWAY_URL = "<MCPServerEndpoint>"       # From stack outputs
+CLIENT_ID = "<client ID>"                # From the MCP Configuration page
+CLIENT_SECRET = "<client secret>"        # Shown once on creation; also in Secrets Manager
+TOKEN_URL = "<MCPTokenURL>"              # From stack outputs
+MCP_BUCKET = "<MCPContentBucket>"        # From stack outputs
 
 # Get access token via client_credentials flow
 token_response = requests.post(
     TOKEN_URL,
     headers={"Content-Type": "application/x-www-form-urlencoded"},
-    data={"grant_type": "client_credentials", "scope": "idp-mcp-connector/access"},
-    auth=(CLIENT_ID, CLIENT_SECRET),
+    data={
+        "grant_type": "client_credentials",
+        "scope": "idp-mcp-connector/access"
+    },
+    auth=(CLIENT_ID, CLIENT_SECRET)
 )
 access_token = token_response.json()["access_token"]
 
@@ -1123,18 +1126,18 @@ process_request = {
         "name": "process",
         "arguments": {
             "location": f"s3://{MCP_BUCKET}/documents/",
-            "prefix": "batch-001",
-        },
-    },
+            "prefix": "batch-001"
+        }
+    }
 }
 
 response = requests.post(
     GATEWAY_URL,
     headers={
         "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
+        "Content-Type": "application/json"
     },
-    json=process_request,
+    json=process_request
 )
 
 result = response.json()

@@ -15,8 +15,8 @@ inheritance), see [docs/configuration.md](../../../../docs/configuration.md).
 
 ```python
 from idp_common.config import (
-    get_config,  # Load merged config (dict or IDPConfig model)
-    ConfigurationReader,  # Read configuration records from DynamoDB
+    get_config,            # Load merged config (dict or IDPConfig model)
+    ConfigurationReader,   # Read configuration records from DynamoDB
     ConfigurationManager,  # Lower-level CRUD on the Configuration Table
 )
 from idp_common.config.models import IDPConfig
@@ -390,11 +390,11 @@ cannot drift:
 ```python
 from idp_common.config.class_names import is_valid_class_name, sanitize_class_name
 
-is_valid_class_name("Bank_Statement")  # True
-is_valid_class_name("Task cards")  # False
-sanitize_class_name("Task cards")  # "Task-cards"
-sanitize_class_name("Bank_Statement")  # "Bank_Statement"  (unchanged)
-sanitize_class_name("???")  # ""  -> caller decides
+is_valid_class_name("Bank_Statement")   # True
+is_valid_class_name("Task cards")       # False
+sanitize_class_name("Task cards")       # "Task-cards"
+sanitize_class_name("Bank_Statement")   # "Bank_Statement"  (unchanged)
+sanitize_class_name("???")              # ""  -> caller decides
 ```
 
 Two properties matter when calling it:

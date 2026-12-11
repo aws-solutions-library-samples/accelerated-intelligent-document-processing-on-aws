@@ -2067,17 +2067,13 @@ continues).
 {"StatementDate": {"confidence": 0.95, "bbox": [100, 200, 400, 250], "page": 1}}
 
 # Automatically Converted to UI Format
-{
-    "StatementDate": {
-        "confidence": 0.95,
-        "geometry": [
-            {
-                "boundingBox": {"top": 0.2, "left": 0.1, "width": 0.3, "height": 0.05},
-                "page": 1,
-            }
-        ],
-    }
-}
+{"StatementDate": {
+  "confidence": 0.95,
+  "geometry": [{
+    "boundingBox": {"top": 0.2, "left": 0.1, "width": 0.3, "height": 0.05},
+    "page": 1
+  }]
+}}
 ```
 
 - **`llm_grounded`**: the LLM box is grounded in real OCR coordinates where the value matches, falling back to the LLM box otherwise. The LLM box also disambiguates repeated values by **spatial proximity**.

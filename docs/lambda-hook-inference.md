@@ -516,59 +516,58 @@ The following examples show how to build Lambda hooks for various inference prov
 import json
 import boto3
 
-sagemaker_runtime = boto3.client("sagemaker-runtime")
-s3_client = boto3.client("s3")
-
+sagemaker_runtime = boto3.client('sagemaker-runtime')
+s3_client = boto3.client('s3')
 
 def lambda_handler(event, context):
     """Proxy inference to a SageMaker endpoint."""
-
+    
     # Extract prompts from Converse-compatible payload
-    system_text = event["system"][0]["text"]
-    user_content = event["messages"][0]["content"]
-
+    system_text = event['system'][0]['text']
+    user_content = event['messages'][0]['content']
+    
     # Build prompt for your model
     user_text = ""
     images = []
     for item in user_content:
-        if "text" in item:
-            user_text += item["text"]
-        elif "image" in item:
+        if 'text' in item:
+            user_text += item['text']
+        elif 'image' in item:
             # Download image from S3
-            s3_uri = item["image"]["source"]["s3Location"]["uri"]
-            bucket, key = s3_uri.replace("s3://", "").split("/", 1)
-            img_data = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
+            s3_uri = item['image']['source']['s3Location']['uri']
+            bucket, key = s3_uri.replace('s3://', '').split('/', 1)
+            img_data = s3_client.get_object(Bucket=bucket, Key=key)['Body'].read()
             images.append(img_data)
-
+    
     # Format for your SageMaker model
     payload = {
         "inputs": f"{system_text}\n\n{user_text}",
         "parameters": {
-            "temperature": event.get("inferenceConfig", {}).get("temperature", 0.0),
-            "max_new_tokens": event.get("inferenceConfig", {}).get("maxTokens", 4096),
-        },
+            "temperature": event.get('inferenceConfig', {}).get('temperature', 0.0),
+            "max_new_tokens": event.get('inferenceConfig', {}).get('maxTokens', 4096),
+        }
     }
-
+    
     response = sagemaker_runtime.invoke_endpoint(
-        EndpointName="my-model-endpoint",
-        ContentType="application/json",
-        Body=json.dumps(payload),
+        EndpointName='my-model-endpoint',
+        ContentType='application/json',
+        Body=json.dumps(payload)
     )
-
-    result = json.loads(response["Body"].read())
-
+    
+    result = json.loads(response['Body'].read())
+    
     return {
         "output": {
             "message": {
                 "role": "assistant",
-                "content": [{"text": result["generated_text"]}],
+                "content": [{"text": result['generated_text']}]
             }
         },
         "usage": {
-            "inputTokens": result.get("input_tokens", 0),
-            "outputTokens": result.get("output_tokens", 0),
-            "totalTokens": result.get("total_tokens", 0),
-        },
+            "inputTokens": result.get('input_tokens', 0),
+            "outputTokens": result.get('output_tokens', 0),
+            "totalTokens": result.get('total_tokens', 0),
+        }
     }
 ```
 

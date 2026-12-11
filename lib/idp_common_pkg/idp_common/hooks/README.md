@@ -31,9 +31,8 @@ Inside a Lambda source directory the same thing is expressed as a relative path 
 ```python
 from idp_common.hooks import load_hook_document, updated_document_result
 
-
 def lambda_handler(event, context):
-    document = load_hook_document(event)  # resolves compressed refs for you
+    document = load_hook_document(event)     # resolves compressed refs for you
 
     for section in document.sections:
         if section.classification == "Unknown":

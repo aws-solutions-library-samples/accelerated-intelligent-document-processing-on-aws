@@ -391,9 +391,8 @@ reacting to it. Return the modified document under `updatedDocument`; use
 ```python
 from idp_common.hooks import load_hook_document, updated_document_result
 
-
 def lambda_handler(event, context):
-    document = load_hook_document(event)  # resolves compressed refs for you
+    document = load_hook_document(event)      # resolves compressed refs for you
 
     # Business logic: anything on the Document model is fair game.
     for section in document.sections:

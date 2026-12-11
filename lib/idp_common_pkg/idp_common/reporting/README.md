@@ -82,15 +82,15 @@ config = {
             "name": "bedrock/us.anthropic.claude-3-sonnet-20240229-v1:0",
             "units": [
                 {"name": "inputTokens", "price": "3.0e-6"},
-                {"name": "outputTokens", "price": "1.5e-5"},
-            ],
+                {"name": "outputTokens", "price": "1.5e-5"}
+            ]
         }
     ]
 }
 reporter = SaveReportingData(
     reporting_bucket="my-reporting-bucket",
     database_name="my-glue-database",  # Optional for Glue table creation
-    config=config,  # Optional for cost calculations
+    config=config  # Optional for cost calculations
 )
 
 # Save specific data types for a document
@@ -119,8 +119,8 @@ from idp_common.reporting.pricing import build_pricing_map, estimate_metering_co
 
 pricing = build_pricing_map(IDPConfig.model_validate(config).pricing)
 cost = estimate_metering_cost(document.metering, pricing)
-cost.estimated_cost_usd  # None when no row had a price
-cost.unpriced_row_count  # rows left out of the figure
+cost.estimated_cost_usd   # None when no row had a price
+cost.unpriced_row_count   # rows left out of the figure
 ```
 
 `unit_cost(pricing, service_api, unit, value)` documents the resolution rules: an
@@ -160,20 +160,22 @@ config = {
                 {"name": "inputTokens", "price": "3.0e-6"},
                 {"name": "outputTokens", "price": "1.5e-5"},
                 {"name": "cacheReadInputTokens", "price": "1.5e-6"},
-                {"name": "cacheWriteInputTokens", "price": "1.875e-5"},
-            ],
+                {"name": "cacheWriteInputTokens", "price": "1.875e-5"}
+            ]
         },
         {
-            "name": "textract/analyze_document",
-            "units": [{"name": "pages", "price": "0.0015"}],
+            "name": "textract/analyze_document", 
+            "units": [
+                {"name": "pages", "price": "0.0015"}
+            ]
         },
         {
             "name": "bedrock/us.amazon.nova-pro-v1:0",
             "units": [
                 {"name": "inputTokens", "price": "8.0e-7"},
-                {"name": "outputTokens", "price": "3.2e-6"},
-            ],
-        },
+                {"name": "outputTokens", "price": "3.2e-6"}
+            ]
+        }
     ]
 }
 
@@ -181,7 +183,7 @@ config = {
 reporter = SaveReportingData(
     reporting_bucket="my-reporting-bucket",
     database_name="my-glue-database",
-    config=config,
+    config=config
 )
 ```
 
@@ -372,7 +374,8 @@ model's price.
 ```python
 # Get cost per input token for Claude
 cost = reporter._get_unit_cost(
-    "bedrock/us.anthropic.claude-3-sonnet-20240229-v1:0", "inputTokens"
+    "bedrock/us.anthropic.claude-3-sonnet-20240229-v1:0", 
+    "inputTokens"
 )
 # Result: 0.000003
 ```
@@ -408,7 +411,10 @@ from idp_common.models import Document
 
 # Initialize with cost calculation
 config = {"pricing": [...]}  # Your pricing configuration
-reporter = SaveReportingData(reporting_bucket="my-reporting-bucket", config=config)
+reporter = SaveReportingData(
+    reporting_bucket="my-reporting-bucket",
+    config=config
+)
 
 # Process document with cost calculation
 document = Document.from_dict(document_data)
@@ -712,35 +718,36 @@ To add support for a new data type:
 def save_document_metadata(self, document: Document) -> Optional[Dict[str, Any]]:
     """
     Save document metadata to the reporting bucket.
-
+    
     Args:
         document: Document object containing metadata
-
+        
     Returns:
         Dict with status and message, or None if no metadata
     """
     # Define schema specific to document metadata
-    metadata_schema = pa.schema(
-        [
-            ("document_id", pa.string()),
-            ("input_key", pa.string()),
-            ("created_at", pa.timestamp("ms")),
-            ("page_count", pa.int32()),
-            ("file_size", pa.int64()),
-            # Add other metadata fields as needed
-        ]
-    )
-
+    metadata_schema = pa.schema([
+        ('document_id', pa.string()),
+        ('input_key', pa.string()),
+        ('created_at', pa.timestamp('ms')),
+        ('page_count', pa.int32()),
+        ('file_size', pa.int64()),
+        # Add other metadata fields as needed
+    ])
+    
     # Implementation for saving document metadata
     # ...
-
-    return {"statusCode": 200, "body": "Successfully saved document metadata"}
+    
+    return {
+        'statusCode': 200,
+        'body': "Successfully saved document metadata"
+    }
 ```
 
 2. Update the `save` method to call this new method when the data type is requested:
 
 ```python
-if "document_metadata" in data_to_save:
+if 'document_metadata' in data_to_save:
     logger.info("Processing document metadata")
     result = self.save_document_metadata(document)
     if result:
@@ -755,22 +762,24 @@ The module is designed to be used in Lambda functions for saving document data t
 from idp_common.models import Document
 from idp_common.reporting import SaveReportingData
 
-
 def handler(event, context):
     # Extract parameters from the event
-    document_dict = event.get("document")
-    reporting_bucket = event.get("reporting_bucket")
-    data_to_save = event.get("data_to_save", [])
-
+    document_dict = event.get('document')
+    reporting_bucket = event.get('reporting_bucket')
+    data_to_save = event.get('data_to_save', [])
+    
     # Convert document dict to Document object
     document = Document.from_dict(document_dict)
-
+    
     # Use the SaveReportingData class to save the data
     reporter = SaveReportingData(reporting_bucket)
     results = reporter.save(document, data_to_save)
-
+    
     # Return success if all operations completed
-    return {"statusCode": 200, "body": "Successfully saved data to reporting bucket"}
+    return {
+        'statusCode': 200,
+        'body': "Successfully saved data to reporting bucket"
+    }
 ```
 
 ## Dependencies

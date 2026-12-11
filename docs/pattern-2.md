@@ -363,7 +363,10 @@ Configure DPI (Dots Per Inch) for PDF-to-image conversion:
 # Example OCR service initialization with custom DPI
 ocr_service = OcrService(
     dpi=400,  # Higher DPI for better quality (default: 300)
-    resize_config={"target_width": 1200, "target_height": 1600},
+    resize_config={
+        'target_width': 1200,
+        'target_height': 1600
+    }
 )
 ```
 

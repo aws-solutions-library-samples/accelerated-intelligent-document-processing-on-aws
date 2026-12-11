@@ -268,7 +268,7 @@ service = DocumentDynamoDBService()
 document = Document(
     input_key="my-document.pdf",
     status=Status.QUEUED,
-    queued_time="2024-01-01T12:00:00Z",
+    queued_time="2024-01-01T12:00:00Z"
 )
 
 # Create in DynamoDB
@@ -288,7 +288,10 @@ retrieved_doc = service.get_document("my-document.pdf")
 # Custom client configuration
 from idp_common.dynamodb import DynamoDBClient, DocumentDynamoDBService
 
-client = DynamoDBClient(table_name="my-tracking-table", region="us-east-1")
+client = DynamoDBClient(
+    table_name="my-tracking-table",
+    region="us-east-1"
+)
 service = DocumentDynamoDBService(dynamodb_client=client)
 
 # Create with TTL
@@ -299,11 +302,14 @@ service.create_document(document, expires_after=ttl)
 results = service.list_documents(
     start_date_time="2024-01-01T00:00:00Z",
     end_date_time="2024-01-31T23:59:59Z",
-    limit=100,
+    limit=100
 )
 
 # Query by date and hour
-hourly_docs = service.list_documents_date_hour(date="2024-01-01", hour=14)
+hourly_docs = service.list_documents_date_hour(
+    date="2024-01-01",
+    hour=14
+)
 ```
 
 ### Job Operations
@@ -316,7 +322,10 @@ from idp_common.models import Status
 job_service = create_job_service()
 
 # Create a job record
-job_service.create_job_record(job_id="a1b2c3d4", metadata={"source": "api"})
+job_service.create_job_record(
+    job_id="a1b2c3d4",
+    metadata={"source": "api"}
+)
 
 # Get job record (Files values returned as Status enum)
 record = job_service.get_job_record("a1b2c3d4")
@@ -325,13 +334,10 @@ record = job_service.get_job_record("a1b2c3d4")
 job_service.update_file_status("a1b2c3d4", "doc.pdf", Status.COMPLETED)
 
 # Replace entire Files map
-job_service.update_job_files(
-    "a1b2c3d4",
-    {
-        "doc_a.pdf": Status.COMPLETED,
-        "doc_b.pdf": Status.IN_PROGRESS,
-    },
-)
+job_service.update_job_files("a1b2c3d4", {
+    "doc_a.pdf": Status.COMPLETED,
+    "doc_b.pdf": Status.IN_PROGRESS,
+})
 ```
 
 ## Data Structure Compatibility

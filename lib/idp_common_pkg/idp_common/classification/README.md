@@ -251,12 +251,10 @@ Every path produces `list[Segment]` and one builder reads it:
 @dataclass
 class Segment:
     page_ids: List[str]
-    doc_class: Optional[str] = None  # None until section classification fills it
+    doc_class: Optional[str] = None   # None until section classification fills it
     confidence: Optional[float] = None
     candidates: List[Dict[str, Any]] = field(default_factory=list)
-    filled_page_ids: List[str] = field(
-        default_factory=list
-    )  # placed by the service, not the model
+    filled_page_ids: List[str] = field(default_factory=list)  # placed by the service, not the model
 ```
 
 `_sections_from_segments(document, segments, page_results=None)` is the only
@@ -980,7 +978,9 @@ config = get_config()
 
 # Initialize service - regex patterns are automatically used
 service = classification.ClassificationService(
-    region="us-east-1", config=config, backend="bedrock"
+    region="us-east-1",
+    config=config,
+    backend="bedrock"
 )
 
 # Classification automatically uses regex when patterns match
@@ -988,8 +988,8 @@ document = service.classify_document(document)
 
 # Check if regex was used
 for page_id, page in document.pages.items():
-    metadata = getattr(page, "metadata", {})
-    if metadata.get("regex_matched", False):
+    metadata = getattr(page, 'metadata', {})
+    if metadata.get('regex_matched', False):
         print(f"Page {page_id} was classified using regex patterns")
     else:
         print(f"Page {page_id} was classified using LLM")
@@ -1273,7 +1273,7 @@ config = get_config()
 service = classification.ClassificationService(
     region="us-east-1",
     config=config,
-    backend="bedrock",  # This is the default
+    backend="bedrock"  # This is the default
 )
 
 # Create or get a Document object
@@ -1287,9 +1287,9 @@ document = Document(
             "page_id": "1",
             "parsed_text_uri": "s3://bucket/document/pages/1/result.json",
             "image_uri": "s3://bucket/document/pages/1/image.jpg",
-            "raw_text_uri": "s3://bucket/document/pages/1/rawText.json",
+            "raw_text_uri": "s3://bucket/document/pages/1/rawText.json"
         }
-    },
+    }
 )
 
 # Classify the document - updates the Document object directly
@@ -1318,7 +1318,9 @@ config = get_config()
 
 # Initialize classification service with SageMaker backend
 service = classification.ClassificationService(
-    region="us-east-1", config=config, backend="sagemaker"
+    region="us-east-1",
+    config=config,
+    backend="sagemaker"
 )
 
 # Create or get a Document object
@@ -1332,9 +1334,9 @@ document = Document(
             "page_id": "1",
             "parsed_text_uri": "s3://bucket/document/pages/1/result.json",
             "image_uri": "s3://bucket/document/pages/1/image.jpg",
-            "raw_text_uri": "s3://bucket/document/pages/1/rawText.json",
+            "raw_text_uri": "s3://bucket/document/pages/1/rawText.json"
         }
-    },
+    }
 )
 
 # Classify the document using SageMaker
@@ -1353,7 +1355,7 @@ for page_id, page in document.pages.items():
 page_result = service.classify_page(
     page_id="1",
     text_uri="s3://bucket/document/pages/1/result.json",
-    image_uri="s3://bucket/document/pages/1/image.jpg",
+    image_uri="s3://bucket/document/pages/1/image.jpg"
 )
 
 # Print the classification result
@@ -1361,14 +1363,8 @@ print(f"Page classified as: {page_result.classification.doc_type}")
 
 # Classify multiple pages concurrently
 pages = {
-    "1": {
-        "parsedTextUri": "s3://bucket/document/pages/1/result.json",
-        "imageUri": "s3://bucket/document/pages/1/image.jpg",
-    },
-    "2": {
-        "parsedTextUri": "s3://bucket/document/pages/2/result.json",
-        "imageUri": "s3://bucket/document/pages/2/image.jpg",
-    },
+    "1": {"parsedTextUri": "s3://bucket/document/pages/1/result.json", "imageUri": "s3://bucket/document/pages/1/image.jpg"},
+    "2": {"parsedTextUri": "s3://bucket/document/pages/2/result.json", "imageUri": "s3://bucket/document/pages/2/image.jpg"}
 }
 
 result = service.classify_pages(pages)
@@ -1440,20 +1436,21 @@ top-level model key. The SageMaker backend takes its endpoint name from the
 from idp_common import classification, get_config
 from idp_common.models import Document, Status
 
-
 def handler(event, context):
     # Extract document from event
     document = Document.from_dict(event["OCRResult"]["document"])
-
+       
     # Initialize classification service
     config = get_config()
-    service = classification.ClassificationService(config=config)
-
+    service = classification.ClassificationService(config=config) 
+    
     # Classify document
     document = service.classify_document(document)
-
+    
     # Return response
-    return {"document": document.to_dict()}
+    return {
+        "document": document.to_dict()
+    }
 ```
 
 ### Using with SageMaker Backend
@@ -1462,23 +1459,27 @@ def handler(event, context):
 from idp_common import classification, get_config
 from idp_common.models import Document, Status
 
-
 def handler(event, context):
     # Extract document from event
     document = Document.from_dict(event["OCRResult"]["document"])
-
+    
     # The SageMaker backend reads the endpoint name from the
     # SAGEMAKER_ENDPOINT_NAME environment variable set on the function.
     config = get_config()
-
+    
     # Initialize classification service with SageMaker backend
-    service = classification.ClassificationService(config=config, backend="sagemaker")
-
+    service = classification.ClassificationService(
+        config=config,
+        backend="sagemaker"
+    )
+    
     # Classify document using SageMaker
     document = service.classify_document(document)
-
+    
     # Return response
-    return {"document": document.to_dict()}
+    return {
+        "document": document.to_dict()
+    }
 ```
 
 ## Data Models
@@ -1512,7 +1513,7 @@ service = classification.ClassificationService(
     region="us-east-1",
     config=config,
     backend="bedrock",
-    cache_table="classification-cache-table",  # Enable caching
+    cache_table="classification-cache-table"  # Enable caching
 )
 ```
 
@@ -1524,7 +1525,9 @@ export CLASSIFICATION_CACHE_TABLE=classification-cache-table
 ```python
 # Cache table will be automatically detected from environment
 service = classification.ClassificationService(
-    region="us-east-1", config=config, backend="bedrock"
+    region="us-east-1",
+    config=config,
+    backend="bedrock"
 )
 ```
 
@@ -1573,14 +1576,20 @@ service = classification.ClassificationService(
     region="us-east-1",
     config=config,
     backend="bedrock",
-    cache_table="classification-cache-table",
+    cache_table="classification-cache-table"
 )
 
 # Create document with 5 pages
 document = Document(
     id="doc-123",
     workflow_execution_arn="arn:aws:states:us-east-1:123456789012:execution:MyWorkflow:abc-123",
-    pages={"1": {...}, "2": {...}, "3": {...}, "4": {...}, "5": {...}},
+    pages={
+        "1": {...},
+        "2": {...},
+        "3": {...},
+        "4": {...},
+        "5": {...}
+    }
 )
 
 try:
@@ -1784,7 +1793,10 @@ from idp_common.models import Document
 config = get_config()
 
 # Initialize service - few shot examples are automatically used
-service = classification.ClassificationService(region="us-east-1", config=config)
+service = classification.ClassificationService(
+    region="us-east-1", 
+    config=config
+)
 
 # Examples are automatically included in prompts during classification
 document = service.classify_document(document)

@@ -331,7 +331,6 @@ python -c "import yaml; yaml.safe_load(open('config/main.yaml'))"
 Enable detailed logging in any notebook:
 ```python
 import logging
-
 logging.basicConfig(level=logging.DEBUG)
 ```
 
@@ -341,7 +340,6 @@ Each step saves detailed results that can be inspected:
 ```python
 # Inspect intermediate results
 import json
-
 with open("data/step3_extraction/extraction_summary.json") as f:
     results = json.load(f)
     print(json.dumps(results, indent=2))

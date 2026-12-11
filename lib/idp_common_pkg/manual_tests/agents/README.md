@@ -376,8 +376,7 @@ To add testing for a new agent type:
 1. **Create test script** (`test_new_agent.py`):
    ```python
    from idp_common.agents.new_agent import create_new_agent, get_new_agent_config
-
-
+   
    def main():
        config = get_new_agent_config()
        agent = create_new_agent(config)

@@ -436,19 +436,27 @@ If messages end up in a Dead Letter Queue:
 ```python
 import boto3
 
-sqs = boto3.client("sqs")
+sqs = boto3.client('sqs')
 
 # Get messages from DLQ
 response = sqs.receive_message(
-    QueueUrl="dlq-url", MaxNumberOfMessages=10, VisibilityTimeout=30
+    QueueUrl='dlq-url',
+    MaxNumberOfMessages=10,
+    VisibilityTimeout=30
 )
 
 # Move to main queue
-for message in response.get("Messages", []):
-    sqs.send_message(QueueUrl="main-queue-url", MessageBody=message["Body"])
+for message in response.get('Messages', []):
+    sqs.send_message(
+        QueueUrl='main-queue-url',
+        MessageBody=message['Body']
+    )
 
     # Delete from DLQ
-    sqs.delete_message(QueueUrl="dlq-url", ReceiptHandle=message["ReceiptHandle"])
+    sqs.delete_message(
+        QueueUrl='dlq-url',
+        ReceiptHandle=message['ReceiptHandle']
+    )
 ```
 
 ### Stopping Runaway Workflows

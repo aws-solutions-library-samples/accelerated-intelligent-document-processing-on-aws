@@ -245,12 +245,14 @@ Features:
                 "rule": "Rule description",
                 "rule_id": "statement_period.balance_dates_in_order",
                 "z3_rule_id": None,
-                "extracted_facts": [{"fact": "What the section says", "citation": "1"}],
+                "extracted_facts": [
+                    {"fact": "What the section says", "citation": "1"}
+                ],
                 "extraction_summary": "Summary of the evidence found",
-                "z3_parameters": None,
+                "z3_parameters": None
             }
         ]
-    },
+    }
 }
 ```
 
@@ -265,12 +267,21 @@ facts of every section.
     "overall_status": "COMPLETE",
     "total_policy_types": 4,
     "rule_summary": {
-        "policy_type_1": {"status": "COMPLETE", "total_rules": 5, "Pass": 4, "Fail": 1}
+        "policy_type_1": {
+            "status": "COMPLETE",
+            "total_rules": 5,
+            "Pass": 4,
+            "Fail": 1
+        }
     },
     "overall_statistics": {
         "total_rules": 20,
-        "recommendation_counts": {"Pass": 15, "Fail": 3, "Information Not Found": 2},
-        "verdict_counts": {"pass": 15, "fail": 3, "not_found": 2, "unknown": 0},
+        "recommendation_counts": {
+            "Pass": 15,
+            "Fail": 3,
+            "Information Not Found": 2
+        },
+        "verdict_counts": {"pass": 15, "fail": 3, "not_found": 2, "unknown": 0}
     },
     "supporting_pages": ["1", "2", "3", "4"],
     "rule_details": {
@@ -286,11 +297,11 @@ facts of every section.
                     "recommendation": "Pass",
                     "verdict": "pass",
                     "supporting_pages": ["1", "3"],
-                    "reasoning": "Detailed reasoning with page citations",
+                    "reasoning": "Detailed reasoning with page citations"
                 }
-            ],
+            ]
         }
-    },
+    }
 }
 ```
 
@@ -485,11 +496,14 @@ from idp_common.models import Document
 from idp_common.rule_validation import RuleValidationService
 
 # Load configuration from YAML
-with open("config.yaml", "r") as f:
+with open('config.yaml', 'r') as f:
     config = yaml.safe_load(f)
 
 # Initialize service with region and config
-service = RuleValidationService(region="us-east-1", config=config)
+service = RuleValidationService(
+    region="us-east-1",
+    config=config
+)
 
 # Process document (processes all sections)
 document = Document(...)  # Document with classified sections
@@ -522,9 +536,7 @@ updated_document = orchestrator.consolidate_and_save(
 
 # Access consolidated results
 print(f"Consolidated summary: {updated_document.rule_validation_result.output_uri}")
-print(
-    f"Sections processed: {updated_document.rule_validation_result.metadata['sections_processed']}"
-)
+print(f"Sections processed: {updated_document.rule_validation_result.metadata['sections_processed']}")
 
 # Results saved to s3://{output_bucket}/{document.id}/rule_validation/consolidated/:
 # - consolidated_summary.json (with dynamic recommendation_counts)
@@ -750,7 +762,7 @@ response_dict = {
     "rule": rule,
     "supporting_pages": [],
     "recommendation": "Error",
-    "reasoning": f"Failed to parse response: {response_text}",
+    "reasoning": f"Failed to parse response: {response_text}"
 }
 ```
 
@@ -967,7 +979,10 @@ chosen.
 
 ```python
 # Automatic token tracking
-self.token_metrics = utils.merge_metering_data(self.token_metrics, metering or {})
+self.token_metrics = utils.merge_metering_data(
+    self.token_metrics, 
+    metering or {}
+)
 
 # Includes:
 # - inputTokens, outputTokens, totalTokens
@@ -1072,14 +1087,17 @@ print(f"Model: {config['rule_validation']['model']}")
 
 ```python
 # Initialize service
-rule_validation_service = RuleValidationService(region=region, config=config)
+rule_validation_service = RuleValidationService(
+    region=region,
+    config=config
+)
 
 # Process each section individually
 section_results = []
 
 for section in document.sections:
     print(f"Processing section {section.section_id} ({section.classification})")
-
+    
     # Create document with only this section
     section_document = Document(
         id=document.id,
@@ -1089,16 +1107,16 @@ for section in document.sections:
         pages=document.pages,
         sections=[section],  # Only this section
         status=document.status,
-        metering=document.metering.copy() if document.metering else {},
+        metering=document.metering.copy() if document.metering else {}
     )
-
+    
     # Create fresh service instance (avoids asyncio semaphore issues in notebooks)
     section_service = RuleValidationService(region=region, config=config)
-
+    
     # Process the section
     section_result = section_service.validate_document(section_document)
     section_results.append(section_result)
-
+    
     print(f"Completed section {section.section_id}")
 ```
 
@@ -1108,11 +1126,11 @@ for section in document.sections:
 # Check section results
 for i, section_result in enumerate(section_results):
     section_id = document.sections[i].section_id
-    if hasattr(section_result, "rule_validation_result"):
+    if hasattr(section_result, 'rule_validation_result'):
         rv_result = section_result.rule_validation_result
-        section_uri = rv_result.metadata.get("section_output_uri")
+        section_uri = rv_result.metadata.get('section_output_uri')
         print(f"Section {section_id}: {section_uri}")
-
+        
         # Load and view section responses
         section_data = s3.get_json_content(section_uri)
         print(f"  Rules evaluated: {len(section_data.get('responses', {}))}")
@@ -1144,14 +1162,14 @@ summary_uri = updated_document.rule_validation_result.output_uri
 summary = s3.get_json_content(summary_uri)
 
 print("\nOverall Statistics:")
-print(json.dumps(summary["overall_statistics"], indent=2))
+print(json.dumps(summary['overall_statistics'], indent=2))
 
 print("\nRule Summary:")
-for policy_type, stats in summary["rule_summary"].items():
+for policy_type, stats in summary['rule_summary'].items():
     print(f"\n{policy_type}:")
     print(f"  Total rules: {stats['total_rules']}")
     for rec, count in stats.items():
-        if rec not in ["status", "total_rules"]:
+        if rec not in ['status', 'total_rules']:
             print(f"  {rec}: {count}")
 ```
 
@@ -1159,7 +1177,7 @@ for policy_type, stats in summary["rule_summary"].items():
 
 ```python
 # Modify config for custom recommendations
-config["rule_validation"]["recommendation_options"] = """
+config['rule_validation']['recommendation_options'] = """
 Compliant: Fully meets regulatory requirements.
 Non-Compliant: Does not meet requirements.
 Requires Review: Manual review needed.

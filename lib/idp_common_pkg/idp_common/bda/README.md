@@ -31,17 +31,19 @@ The BDA module enables seamless integration with Amazon Bedrock Data Automation 
 from idp_common.bda.bda_service import BdaService
 
 # Initialize the service with output location
-bda_service = BdaService(output_s3_uri="s3://your-bucket/output-path")
+bda_service = BdaService(
+    output_s3_uri="s3://your-bucket/output-path"
+)
 
 # Invoke BDA and wait for completion
 result = bda_service.invoke_data_automation(
     input_s3_uri="s3://your-bucket/input-path/document.pdf",
-    blueprintArn="arn:aws:bedrock:region:account:blueprint/blueprint-id",
+    blueprintArn="arn:aws:bedrock:region:account:blueprint/blueprint-id"
 )
 
 # Check the result
-if result["status"] == "success":
-    output_location = result["output_location"]
+if result['status'] == 'success':
+    output_location = result['output_location']
     print(f"Processing completed. Results at: {output_location}")
 else:
     print(f"Processing failed: {result['error_message']}")
@@ -55,11 +57,11 @@ For more control over the process, you can use the async methods:
 # Start the job asynchronously
 response = bda_service.invoke_data_automation_async(
     input_s3_uri="s3://your-bucket/input-path/document.pdf",
-    blueprintArn="arn:aws:bedrock:region:account:blueprint/blueprint-id",
+    blueprintArn="arn:aws:bedrock:region:account:blueprint/blueprint-id"
 )
 
 # Get the invocation ARN
-invocation_arn = response["invocationArn"]
+invocation_arn = response['invocationArn']
 
 # Later, check the status
 bda_service.wait_data_automation_invocation(invocationArn=invocation_arn)
@@ -100,7 +102,7 @@ The default profile's geo prefix is derived from the stack region, including `us
 ```python
 bda_service = BdaService(
     output_s3_uri="s3://your-bucket/output-path",
-    dataAutomationProjectArn="arn:aws:bedrock:region:account:data-automation-project/project-id",
+    dataAutomationProjectArn="arn:aws:bedrock:region:account:data-automation-project/project-id"
 )
 ```
 
@@ -410,7 +412,7 @@ optimizer = BlueprintOptimizer(
 )
 
 result = optimizer.optimize(
-    class_schema=class_schema,  # IDP JSON Schema dict
+    class_schema=class_schema,       # IDP JSON Schema dict
     document_key="path/to/doc.pdf",  # S3 key for sample document
     ground_truth_key="path/to/gt.json",  # S3 key for ground truth
     bucket="my-bucket",
@@ -419,9 +421,7 @@ result = optimizer.optimize(
 )
 
 if result.status == OptimizationStatus.IMPROVED:
-    print(
-        f"Accuracy improved: {result.before_metrics.exact_match:.2f} → {result.after_metrics.exact_match:.2f}"
-    )
+    print(f"Accuracy improved: {result.before_metrics.exact_match:.2f} → {result.after_metrics.exact_match:.2f}")
 elif result.status == OptimizationStatus.NO_IMPROVEMENT:
     print("No improvement detected, original schema kept")
 elif result.status == OptimizationStatus.FAILED:

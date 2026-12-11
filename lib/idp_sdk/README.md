@@ -38,10 +38,16 @@ status = client.batch.get_status(batch_id=result.batch_id)
 print(f"Completed: {status.completed}/{status.total}")
 
 # Download results
-client.batch.download_results(batch_id=result.batch_id, output_dir="./results")
+client.batch.download_results(
+    batch_id=result.batch_id,
+    output_dir="./results"
+)
 
 # Reprocess documents from a specific step
-reprocess_result = client.batch.reprocess(step="extraction", batch_id=result.batch_id)
+reprocess_result = client.batch.reprocess(
+    step="extraction",
+    batch_id=result.batch_id
+)
 print(f"Requeued: {reprocess_result.documents_queued} documents")
 ```
 
@@ -64,11 +70,14 @@ client = IDPClient(stack_name="my-idp-stack")
 client.config.upload(
     config_file="config.yaml",
     config_profile="production-v2",
-    description="Updated model settings for new document types",
+    description="Updated model settings for new document types"
 )
 
 # Download a specific configuration profile
-client.config.download(config_profile="production-v2", output="downloaded-config.yaml")
+client.config.download(
+    config_profile="production-v2",
+    output="downloaded-config.yaml"
+)
 
 # Validate configuration
 validation = client.config.validate(config_file="config.yaml")
@@ -76,7 +85,10 @@ if validation.valid:
     print("Configuration is valid")
 
 # Process documents using a specific profile
-result = client.batch.process(directory="./documents/", config_profile="production-v2")
+result = client.batch.process(
+    directory="./documents/",
+    config_profile="production-v2"
+)
 ```
 
 ## Stack-Independent Operations
@@ -90,12 +102,15 @@ client = IDPClient()  # No stack required
 
 # Generate manifest from directory
 manifest_result = client.manifest.generate(
-    directory="./documents/", output="manifest.csv"
+    directory="./documents/",
+    output="manifest.csv"
 )
 
 # Create configuration template
 config_result = client.config.create(
-    features="min", pattern="pattern-2", output="config.yaml"
+    features="min",
+    pattern="pattern-2",
+    output="config.yaml"
 )
 
 # Validate configuration
@@ -230,7 +245,6 @@ print(f"Started batch: {result.batch_id}")
 
 # Poll for status
 import time
-
 while True:
     status = client.batch.get_status(batch_id=result.batch_id)
     print(f"Progress: {status.completed}/{status.total}")
@@ -249,12 +263,16 @@ if status.awaiting_review:
 
 ```python
 # Reprocess from classification step
-reprocess = client.batch.reprocess(step="classification", batch_id="my-batch-id")
+reprocess = client.batch.reprocess(
+    step="classification",
+    batch_id="my-batch-id"
+)
 print(f"Requeued {reprocess.documents_queued} documents")
 
 # Or reprocess specific documents
 reprocess = client.batch.reprocess(
-    step="extraction", document_ids=["doc1.pdf", "doc2.pdf"]
+    step="extraction",
+    document_ids=["doc1.pdf", "doc2.pdf"]
 )
 ```
 
@@ -265,12 +283,14 @@ reprocess = client.batch.reprocess(
 upload = client.config.upload(
     config_file="config.yaml",
     config_profile="lending",
-    revision_notes="Updated extraction rules",
+    revision_notes="Updated extraction rules"
 )
 
 # Process with a specific profile, pinned to the revision just uploaded
 result = client.batch.process(
-    directory="./docs/", config_profile="lending", config_revision=upload.revision
+    directory="./docs/",
+    config_profile="lending",
+    config_revision=upload.revision
 )
 ```
 

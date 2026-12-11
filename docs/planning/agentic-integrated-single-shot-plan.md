@@ -84,10 +84,10 @@ args:
 ```python
 @tool
 def extract_with_confidence(
-    extraction: model_class,  # unchanged: the validated data model
-    field_assessment: dict[str, Any],  # NEW: mirrors extraction structure, per-field
-    # {"confidence": 0-1, "confidence_reason": "..."}
-    # lists -> one entry per row, in row order
+    extraction: model_class,          # unchanged: the validated data model
+    field_assessment: dict[str, Any], # NEW: mirrors extraction structure, per-field
+                                      # {"confidence": 0-1, "confidence_reason": "..."}
+                                      # lists -> one entry per row, in row order
     agent: Agent,
 ) -> str:
     # 1. validate + record extraction EXACTLY as extraction_tool does today

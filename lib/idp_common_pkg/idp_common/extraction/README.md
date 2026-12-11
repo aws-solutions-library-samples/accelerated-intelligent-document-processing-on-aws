@@ -32,7 +32,8 @@ document = Document(...)  # Document with sections already classified
 
 # Process a specific section in the document
 updated_document = extraction_service.process_document_section(
-    document=document, section_id="section-123"
+    document=document,
+    section_id="section-123"
 )
 
 # Access the extraction results URI from the section
@@ -73,7 +74,8 @@ section_document.pages = needed_pages
 # Process the focused document
 extraction_service = ExtractionService(config=CONFIG)
 processed_document = extraction_service.process_document_section(
-    document=section_document, section_id=section_id
+    document=section_document,
+    section_id=section_id
 )
 ```
 
@@ -413,7 +415,7 @@ The extraction service automatically filters examples by document class:
 # This ensures extraction examples are relevant and targeted
 document = extraction_service.process_document_section(
     document=letter_document,
-    section_id="section-1",  # Classified as "letter"
+    section_id="section-1"  # Classified as "letter"
 )
 # Only letter examples will be included in the prompt
 ```
@@ -431,7 +433,10 @@ from idp_common.models import Document
 config = get_config()
 
 # Initialize service - few-shot examples are automatically used
-service = ExtractionService(region="us-east-1", config=config)
+service = ExtractionService(
+    region="us-east-1",
+    config=config
+)
 
 # Examples are automatically included in prompts during extraction
 # Only examples matching the section's class are used
@@ -513,29 +518,28 @@ Use the provided test notebook to validate the few-shot functionality:
 ```python
 # Test few-shot extraction examples
 import sys
-
-sys.path.append("../lib/idp_common_pkg")
+sys.path.append('../lib/idp_common_pkg')
 
 from idp_common.extraction.service import ExtractionService
 import yaml
 
 # Load configuration with examples
-with open("config_library/unified/few_shot_example/config.yaml", "r") as f:
+with open('config_library/unified/few_shot_example/config.yaml', 'r') as f:
     config = yaml.safe_load(f)
 
 # Initialize service
 service = ExtractionService(config=config)
 
 # Test building examples for specific class
-examples = service._build_few_shot_examples_content("letter")
+examples = service._build_few_shot_examples_content('letter')
 print(f"Found {len(examples)} example items for 'letter' class")
 
 # Test complete content building
 content = service._build_content_with_few_shot_examples(
-    task_prompt_template=config["extraction"]["task_prompt"],
+    task_prompt_template=config['extraction']['task_prompt'],
     document_text="Sample letter text...",
     class_label="letter",
-    attribute_descriptions="sender_name\t[The person who wrote the letter]",
+    attribute_descriptions="sender_name\t[The person who wrote the letter]"
 )
 print(f"Built content with {len(content)} items")
 ```
@@ -2077,13 +2081,8 @@ retry of a timed-out section resumes only the incomplete shards.
 
 ```python
 from idp_common.extraction import ExtractionService
-
-service = ExtractionService(
-    config=config
-)  # config.extraction.agentic.max_concurrent_batches > 1
-doc = service.process_document_section(
-    document, section_id
-)  # shards + merges in-process
+service = ExtractionService(config=config)            # config.extraction.agentic.max_concurrent_batches > 1
+doc = service.process_document_section(document, section_id)   # shards + merges in-process
 ```
 
 See `notebooks/misc/standalone_sharded_extraction_demo.py` for a runnable

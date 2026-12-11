@@ -329,7 +329,7 @@ The file is uploaded under its own generated prefix, so `document_id` is `single
 ```python
 result = client.document.process(
     file_path="/path/to/invoice.pdf",
-    document_id="custom-id",  # Optional
+    document_id="custom-id"  # Optional
 )
 
 print(f"Document ID: {result.document_id}")
@@ -368,11 +368,7 @@ if status.review and status.review.reason:
 
 # How its reviews ended
 if status.review and status.review.review_result:
-    print(
-        status.review.review_result.value,
-        status.review.review_target,
-        status.review.review_note,
-    )
+    print(status.review.review_result.value, status.review.review_target, status.review.review_note)
     for earlier in status.review.review_results:
         print(f"  {earlier.reviewed_at} {earlier.review_result} {earlier.review_note}")
 ```
@@ -393,7 +389,7 @@ Download processing results (processed outputs) from OutputBucket for a single d
 result = client.document.download_results(
     document_id="batch-123/invoice.pdf",
     output_dir="./results",
-    file_types=["pages", "sections", "summary"],  # Optional
+    file_types=["pages", "sections", "summary"]  # Optional
 )
 
 print(f"Downloaded {result.files_downloaded} files")
@@ -412,7 +408,8 @@ Download original document source file from InputBucket.
 
 ```python
 file_path = client.document.download_source(
-    document_id="batch-123/invoice.pdf", output_path="./downloads/invoice.pdf"
+    document_id="batch-123/invoice.pdf",
+    output_path="./downloads/invoice.pdf"
 )
 
 print(f"Downloaded to: {file_path}")
@@ -508,7 +505,10 @@ Permanently delete a single document and all associated data from InputBucket, O
 **Returns:** `DocumentDeletionResult` with `success`, `object_key`, `deleted` (dict of deleted items), and `errors`
 
 ```python
-result = client.document.delete(document_id="batch-123/invoice.pdf", dry_run=False)
+result = client.document.delete(
+    document_id="batch-123/invoice.pdf",
+    dry_run=False
+)
 
 print(f"Success: {result.success}")
 print(f"Deleted: {result.deleted}")
@@ -619,25 +619,15 @@ number or a `next_token` that is not one this method returned;
 `IDPProcessingError` when the read fails.
 
 ```python
-page = client.document.get_history(
-    document_id="batch-123/invoice.pdf", kind="review_results"
-)
+page = client.document.get_history(document_id="batch-123/invoice.pdf", kind="review_results")
 while True:
     for entry in page.entries:
         review = entry.details.get("review", {})
-        print(
-            entry.at,
-            entry.label,
-            entry.actor,
-            review.get("review_reason_label"),
-            review.get("review_note"),
-        )
+        print(entry.at, entry.label, entry.actor, review.get("review_reason_label"), review.get("review_note"))
     if not page.next_token:
         break
     page = client.document.get_history(
-        document_id="batch-123/invoice.pdf",
-        kind="review_results",
-        next_token=page.next_token,
+        document_id="batch-123/invoice.pdf", kind="review_results", next_token=page.next_token
     )
 ```
 
@@ -688,7 +678,7 @@ result = client.batch.process(
     recursive=True,
     number_of_files=10,
     config_path="./config.yaml",
-    config_profile="v2",
+    config_profile="v2"
 )
 
 print(f"Batch ID: {result.batch_id}")
@@ -790,7 +780,9 @@ for doc in result["documents"]:
 # Pagination
 if result.get("next_token"):
     next_page = client.batch.get_results(
-        batch_id="batch-20250123-123456", limit=20, next_token=result["next_token"]
+        batch_id="batch-20250123-123456",
+        limit=20,
+        next_token=result["next_token"]
     )
 ```
 
@@ -813,7 +805,8 @@ Each entry in `documents` carries `document_id`, `attributes` and `status`. `sta
 result = client.batch.get_confidence(batch_id="batch-20250123-123456", limit=20)
 
 for doc in result["documents"]:
-    low_conf = [f for f, a in doc["attributes"].items() if not a.get("meets_threshold")]
+    low_conf = [f for f, a in doc["attributes"].items()
+                if not a.get("meets_threshold")]
     if low_conf:
         print(f"{doc['document_id']} needs review: {', '.join(low_conf)}")
 ```
@@ -857,7 +850,7 @@ Download processing results (processed outputs) from OutputBucket for all docume
 result = client.batch.download_results(
     batch_id="batch-20250123-123456",
     output_dir="./results",
-    file_types=["summary", "sections"],
+    file_types=["summary", "sections"]
 )
 
 print(f"Downloaded {result.files_downloaded} files")
@@ -907,7 +900,8 @@ Download original source files from InputBucket for all documents in a batch.
 
 ```python
 result = client.batch.download_sources(
-    batch_id="batch-20250123-123456", output_dir="./source_files"
+    batch_id="batch-20250123-123456",
+    output_dir="./source_files"
 )
 
 print(f"Downloaded {result.files_downloaded} source files")
@@ -950,16 +944,27 @@ processing runs appears once in `results` and is counted once in `total_count`.
 result = client.batch.delete_documents(batch_id="batch-123")
 
 # Delete with status filter
-result = client.batch.delete_documents(batch_id="batch-123", status_filter="FAILED")
+result = client.batch.delete_documents(
+    batch_id="batch-123",
+    status_filter="FAILED"
+)
 
 # Delete by wildcard pattern
-result = client.batch.delete_documents(pattern="batch-123/*.pdf")
+result = client.batch.delete_documents(
+    pattern="batch-123/*.pdf"
+)
 
 # Delete all failed invoices across batches
-result = client.batch.delete_documents(pattern="*invoice*", status_filter="FAILED")
+result = client.batch.delete_documents(
+    pattern="*invoice*",
+    status_filter="FAILED"
+)
 
 # Dry run
-result = client.batch.delete_documents(batch_id="batch-123", dry_run=True)
+result = client.batch.delete_documents(
+    batch_id="batch-123",
+    dry_run=True
+)
 
 print(f"Deleted: {result.deleted_count}/{result.total_count}")
 ```
@@ -992,12 +997,14 @@ from idp_sdk import RerunStep
 
 # Reprocess batch
 result = client.batch.reprocess(
-    step=RerunStep.EXTRACTION, batch_id="batch-20250123-123456"
+    step=RerunStep.EXTRACTION,
+    batch_id="batch-20250123-123456"
 )
 
 # Reprocess specific documents
 result = client.batch.reprocess(
-    step="classification", document_ids=["batch/doc1.pdf", "batch/doc2.pdf"]
+    step="classification",
+    document_ids=["batch/doc1.pdf", "batch/doc2.pdf"]
 )
 
 print(f"Queued: {result.documents_queued}")
@@ -1055,8 +1062,8 @@ baseline = {
             "fields": {
                 "invoice_number": "INV-12345",
                 "total_amount": "1250.00",
-                "invoice_date": "2024-01-15",
-            },
+                "invoice_date": "2024-01-15"
+            }
         }
     ]
 }
@@ -1064,7 +1071,7 @@ baseline = {
 result = client.evaluation.create_baseline(
     document_id="test-invoice-001.pdf",
     baseline_data=baseline,
-    metadata={"created_by": "qa_team"},
+    metadata={"created_by": "qa_team"}
 )
 ```
 
@@ -1091,7 +1098,9 @@ output as the baseline.
 **Raises:** `IDPResourceNotFoundError` if the document has no output (e.g. not finished processing); `IDPProcessingError` if the copy fails.
 
 ```python
-result = client.evaluation.use_as_baseline(document_id="loan-12345/package.pdf")
+result = client.evaluation.use_as_baseline(
+    document_id="loan-12345/package.pdf"
+)
 print(f"Copied {result.files_copied} files; status={result.evaluation_status}")
 ```
 
@@ -1189,7 +1198,10 @@ def pct(value):
     return f"{value:.1%}" if value is not None else "n/a"
 
 
-metrics = client.evaluation.get_metrics(start_date="2024-01-01", end_date="2024-01-31")
+metrics = client.evaluation.get_metrics(
+    start_date="2024-01-01",
+    end_date="2024-01-31"
+)
 
 print(f"Documents evaluated: {metrics.total_documents}")
 print(f"Average accuracy: {pct(metrics.avg_accuracy)}")
@@ -1316,7 +1328,8 @@ confidence = client.assessment.get_confidence(document_id="batch-001/invoice.pdf
 
 # Check if any fields need review
 low_conf_fields = [
-    field for field, attr in confidence.attributes.items() if not attr.meets_threshold
+    field for field, attr in confidence.attributes.items()
+    if not attr.meets_threshold
 ]
 
 if low_conf_fields:
@@ -1357,7 +1370,7 @@ for field_name, geo in geometry.attributes.items():
         left=geo.bbox[0],
         top=geo.bbox[1],
         width=geo.bbox[2],
-        height=geo.bbox[3],
+        height=geo.bbox[3]
     )
 ```
 
@@ -1375,7 +1388,10 @@ Get aggregated quality metrics across multiple documents.
 **Returns:** `dict` with aggregated metrics
 
 ```python
-metrics = client.assessment.get_metrics(start_date="2024-01-15", end_date="2024-01-15")
+metrics = client.assessment.get_metrics(
+    start_date="2024-01-15",
+    end_date="2024-01-15"
+)
 
 print(f"Processed: {metrics['total_documents']} documents")
 print(f"Avg confidence: {metrics['average_confidence']:.2%}")
@@ -1458,7 +1474,9 @@ leaves them unset.
 
 ```python
 # Ask a question
-result = client.search.query(question="What is the total amount on invoice INV-12345?")
+result = client.search.query(
+    question="What is the total amount on invoice INV-12345?"
+)
 
 if not result.answer:
     print("No answer found")
@@ -1474,7 +1492,7 @@ for citation in result.citations:
 # Search within specific documents
 result = client.search.query(
     question="What is the vendor name?",
-    document_ids=["batch-001/invoice1.pdf", "batch-001/invoice2.pdf"],
+    document_ids=["batch-001/invoice1.pdf", "batch-001/invoice2.pdf"]
 )
 ```
 
@@ -1512,7 +1530,7 @@ result = client.stack.deploy(
     stack_name="my-new-stack",
     admin_email="admin@example.com",
     max_concurrent=100,
-    wait=True,
+    wait=True
 )
 
 if result.success:
@@ -1535,7 +1553,11 @@ Delete an IDP CloudFormation stack.
 With `force_delete_all`, `cleanup_result` lists what the cleanup deleted (`dynamodb_deleted`, `logs_deleted`, `buckets_deleted`), its `errors`, and `kms_keys_retained`: the ids of the retained KMS keys, which it does not delete (see [The retained KMS key](./idp-cli.md#the-retained-kms-key)).
 
 ```python
-result = client.stack.delete(empty_buckets=True, force_delete_all=False, wait=True)
+result = client.stack.delete(
+    empty_buckets=True,
+    force_delete_all=False,
+    wait=True
+)
 
 print(f"Status: {result.status}")
 ```
@@ -1717,9 +1739,7 @@ Get information about S3 buckets associated with a CloudFormation stack.
 ```python
 buckets = client.stack.get_bucket_info()
 for bucket in buckets:
-    print(
-        f"{bucket.logical_id}: {bucket.bucket_name} ({bucket.size_display}, {bucket.object_count} objects)"
-    )
+    print(f"{bucket.logical_id}: {bucket.bucket_name} ({bucket.size_display}, {bucket.object_count} objects)")
 ```
 
 ---
@@ -1921,7 +1941,7 @@ if not publish_result.success:
 
 # Deploy the headless variant (local path) or the headless URL
 deploy_result = client.stack.deploy(
-    template_path=publish_result.headless_template_path,  # or template_url=publish_result.headless_template_url
+    template_path=publish_result.headless_template_path,   # or template_url=publish_result.headless_template_url
     wait=True,
 )
 print("Deployed:", deploy_result.stack_name, deploy_result.status)
@@ -1963,11 +1983,11 @@ Generate an IDP configuration template.
 
 ```python
 result = client.config.create(
-    features="min",  # min, core, all, or comma-separated
+    features="min",           # min, core, all, or comma-separated
     pattern="pattern-2",
     output="config.yaml",
     include_prompts=False,
-    include_comments=True,
+    include_comments=True
 )
 
 print(result.yaml_content)
@@ -2001,7 +2021,10 @@ in that case too, so code that gates only on `valid` keeps refusing. Branch on
 found wrong from an installation that cannot check one.
 
 ```python
-result = client.config.validate(config_file="./config.yaml", pattern="pattern-2")
+result = client.config.validate(
+    config_file="./config.yaml",
+    pattern="pattern-2"
+)
 
 if result.valid:
     print("Configuration is valid")
@@ -2080,7 +2103,9 @@ nothing was checked. A warning never makes `success` false.
 ```python
 # Upload to the default profile
 result = client.config.upload(
-    config_file="./my-config.yaml", config_profile="default", validate=True
+    config_file="./my-config.yaml",
+    config_profile="default",
+    validate=True
 )
 
 if result.success:
@@ -2145,7 +2170,7 @@ than substituting whichever profile happens to be there.
 ```python
 result = client.config.download(
     output="downloaded-config.yaml",
-    format="minimal",  # "full" or "minimal"
+    format="minimal"  # "full" or "minimal"
 )
 
 print(result.yaml_content)
@@ -2378,7 +2403,9 @@ groups, IAM policies and S3 buckets left behind by deleted stacks, and never tou
 blueprint.
 
 ```python
-result = client.config.sync_bda(direction="cleanup_orphaned", config_profile="v2")
+result = client.config.sync_bda(
+    direction="cleanup_orphaned", config_profile="v2"
+)
 print(result.cleanup_deleted_count, result.cleanup_failed_count)
 # Anything still in result.orphaned_blueprint_arns is still orphaned.
 ```
@@ -2388,10 +2415,16 @@ print(result.cleanup_deleted_count, result.cleanup_failed_count)
 result = client.config.sync_bda()
 
 # Import BDA blueprints to IDP (merge mode)
-result = client.config.sync_bda(direction="bda_to_idp", mode="merge")
+result = client.config.sync_bda(
+    direction="bda_to_idp",
+    mode="merge"
+)
 
 # Push IDP classes to BDA
-result = client.config.sync_bda(direction="idp_to_bda", config_profile="v2")
+result = client.config.sync_bda(
+    direction="idp_to_bda",
+    config_profile="v2"
+)
 
 if result.success:
     print(f"Synced {result.classes_synced} classes")
@@ -2470,26 +2503,37 @@ result = client.discovery.run("./w2-form.pdf")
 
 # With ground truth for better accuracy
 result = client.discovery.run(
-    "./invoice.pdf", ground_truth_path="./invoice-expected.json"
+    "./invoice.pdf",
+    ground_truth_path="./invoice-expected.json"
 )
 
 # With class name hint
-result = client.discovery.run("./form.pdf", class_name_hint="W2 Tax Form")
+result = client.discovery.run(
+    "./form.pdf",
+    class_name_hint="W2 Tax Form"
+)
 
 # Discover specific page range from a PDF
 result = client.discovery.run(
-    "./lending_package.pdf", page_range="3-5", class_name_hint="W2 Form"
+    "./lending_package.pdf",
+    page_range="3-5",
+    class_name_hint="W2 Form"
 )
 
 # Auto-detect sections and discover each
 batch_result = client.discovery.run(
-    "./lending_package.pdf", auto_detect=True, config_profile="v2"
+    "./lending_package.pdf",
+    auto_detect=True,
+    config_profile="v2"
 )
 for r in batch_result.results:
     print(f"{r.document_class} (pages {r.page_range}): {r.status}")
 
 # Save to a specific configuration profile
-result = client.discovery.run("./form.pdf", config_profile="v2")
+result = client.discovery.run(
+    "./form.pdf",
+    config_profile="v2"
+)
 
 # Override the Bedrock model (e.g. use Claude Opus instead of the default)
 result = client.discovery.run(
@@ -2547,7 +2591,7 @@ result = client.discovery.run_multi_section(
         {"start": 3, "end": 5, "label": "W2 Form"},
         {"start": 6, "end": 8, "label": "Bank Statement"},
     ],
-    config_profile="v2",
+    config_profile="v2"
 )
 
 print(f"Discovered {result.succeeded}/{result.total} sections")
@@ -2590,19 +2634,20 @@ print(f"Documents: {result.total_documents} → Clusters: {result.total_clusters
 
 for dc in result.discovered_classes:
     if not dc.error:
-        print(
-            f"  Cluster {dc.cluster_id}: {dc.classification} ({dc.document_count} docs)"
-        )
+        print(f"  Cluster {dc.cluster_id}: {dc.classification} ({dc.document_count} docs)")
 
 # Save schemas to output directory
 result = client.discovery.run_multi_doc(
-    document_dir="./samples/", output_dir="./schemas/"
+    document_dir="./samples/",
+    output_dir="./schemas/"
 )
 
 # Save to stack configuration
 client = IDPClient(stack_name="my-stack")
 result = client.discovery.run_multi_doc(
-    document_dir="./samples/", save_to_config=True, config_profile="v2"
+    document_dir="./samples/",
+    save_to_config=True,
+    config_profile="v2"
 )
 
 # With explicit document paths
@@ -2610,14 +2655,13 @@ result = client.discovery.run_multi_doc(
     document_paths=["./doc1.pdf", "./doc2.png", "./doc3.jpg"]
 )
 
-
 # With progress callback
 def on_progress(step, data=None):
     print(f"  [{step}] {data}")
 
-
 result = client.discovery.run_multi_doc(
-    document_dir="./samples/", progress_callback=on_progress
+    document_dir="./samples/",
+    progress_callback=on_progress
 )
 
 # Print reflection report
@@ -2642,13 +2686,11 @@ Run discovery on multiple documents sequentially. Ground truth paths are auto-ma
 
 ```python
 # Batch without ground truth
-result = client.discovery.run_batch(
-    [
-        "./invoice.pdf",
-        "./w2-form.pdf",
-        "./paystub.png",
-    ]
-)
+result = client.discovery.run_batch([
+    "./invoice.pdf",
+    "./w2-form.pdf",
+    "./paystub.png",
+])
 print(f"Succeeded: {result.succeeded}/{result.total}")
 
 # Batch with selective ground truth (matched by position)
@@ -2740,11 +2782,7 @@ client.review_queues.update(
         "extracted_data": "view_only",
         "questionnaire": {
             "questions": [
-                {
-                    "label": "Approve this name change?",
-                    "type": "yes_no",
-                    "required": True,
-                }
+                {"label": "Approve this name change?", "type": "yes_no", "required": True}
             ]
         },
     }
@@ -2753,9 +2791,7 @@ client.review_queues.update(
 # Read what reviewers submitted for a document, and the questions they were given
 for result in client.review_queues.list_document_results("claims/acme-0042.pdf"):
     version = result["questionnaire"]
-    questions = client.review_queues.get_questionnaire(
-        version["id"], version["version"]
-    )
+    questions = client.review_queues.get_questionnaire(version["id"], version["version"])
     print(result["outcome"], result["answers"])
 ```
 
@@ -2770,11 +2806,7 @@ client.review_queues.update(
     {
         "id": "approvals",
         "rerouted_reasons": [
-            {
-                "key": "fraud_team",
-                "label": "Reroute to Fraud team",
-                "target": "Fraud team",
-            }
+            {"key": "fraud_team", "label": "Reroute to Fraud team", "target": "Fraud team"}
         ],
     }
 )
@@ -2890,14 +2922,12 @@ import asyncio
 
 session = client.chat.start_session(enable_code_intelligence=True)
 
-
 async def ask(prompt):
     async for event in client.chat.stream_message(
         prompt, session_id=session.session_id, enable_code_intelligence=True
     ):
         if "data" in event:
             print(event["data"], end="")
-
 
 asyncio.run(ask("How is the extraction prompt assembled?"))
 ```
@@ -2916,7 +2946,7 @@ result = client.manifest.generate(
     baseline_dir="./baselines/",
     output="manifest.csv",
     file_pattern="*.pdf",
-    recursive=True,
+    recursive=True
 )
 
 print(f"Documents: {result.document_count}")
@@ -2960,9 +2990,9 @@ Run load testing by copying files to the input bucket.
 ```python
 result = client.testing.load_test(
     source_file="./sample.pdf",
-    rate=100,  # Files per minute
-    duration=5,  # Duration in minutes
-    dest_prefix="load-test",
+    rate=100,              # Files per minute
+    duration=5,            # Duration in minutes
+    dest_prefix="load-test"
 )
 
 print(f"Total files: {result.total_files}")
@@ -2984,11 +3014,15 @@ Get Test Studio evaluation results for a specific test run.
 
 ```python
 # Get result immediately (may be evaluating)
-result = client.testing.get_test_result(test_run_id="Fake-W2-Tax-Forms-20260410-173735")
+result = client.testing.get_test_result(
+    test_run_id="Fake-W2-Tax-Forms-20260410-173735"
+)
 
 # Wait for evaluation to complete
 result = client.testing.get_test_result(
-    test_run_id="Fake-W2-Tax-Forms-20260410-173735", wait=True, timeout=900
+    test_run_id="Fake-W2-Tax-Forms-20260410-173735",
+    wait=True,
+    timeout=900
 )
 
 print(f"Status: {result.status}")
@@ -3029,7 +3063,7 @@ save timestamps, and the class definitions, are excluded from the comparison.
 result = client.testing.compare_test_runs(
     test_run_ids=[
         "Fake-W2-Tax-Forms-20260410-173735",
-        "Fake-W2-Tax-Forms-20260409-191545",
+        "Fake-W2-Tax-Forms-20260409-191545"
     ]
 )
 
@@ -3088,6 +3122,7 @@ from idp_sdk import (
     DocumentListResult,
     ReviewInfo,
     ReviewPolicyFailure,
+
     # Batch models
     BatchResult,
     BatchProcessResult,
@@ -3098,6 +3133,7 @@ from idp_sdk import (
     BatchRerunResult,
     BatchDownloadResult,
     BatchDeletionResult,
+
     # Evaluation models
     EvaluationReport,
     EvaluationMetrics,
@@ -3106,16 +3142,19 @@ from idp_sdk import (
     BaselineInfo,
     FieldComparison,
     DeleteResult,
+
     # Assessment models
     AssessmentConfidenceResult,
     AssessmentFieldConfidence,
     AssessmentGeometryResult,
     AssessmentFieldGeometry,
     AssessmentMetrics,
+
     # Search models
     SearchResult,
     SearchCitation,
     SearchDocumentReference,
+
     # Stack models
     StackDeploymentResult,
     StackDeletionResult,
@@ -3128,6 +3167,7 @@ from idp_sdk import (
     BucketInfo,
     CancelUpdateResult,
     OrphanedResourceCleanupResult,
+
     # Config models
     ConfigCreateResult,
     ConfigMigrateResult,
@@ -3138,13 +3178,16 @@ from idp_sdk import (
     ConfigVersionInfo,
     ConfigListResult,
     ConfigDeleteResult,
+
     # Discovery models
     DiscoveryResult,
     DiscoveryBatchResult,
+
     # Manifest models
     ManifestDocument,
     ManifestResult,
     ManifestValidationResult,
+
     # Testing models
     StopWorkflowsResult,
     ExecutionsStoppedResult,
@@ -3152,14 +3195,17 @@ from idp_sdk import (
     LoadTestResult,
     TestRunResult,
     TestComparisonResult,
+
     # Enums
     DocumentBucket,
     DocumentState,
     Pattern,
     RerunStep,
     StackState,
+
     # State classification
     classify_document_state,
+
     # Exceptions
     IDPError,
     IDPConfigurationError,
@@ -3223,7 +3269,10 @@ while True:
 
 # Download results if successful
 if status.status.value == "COMPLETED":
-    client.document.download_results(document_id=doc_id, output_dir="./results")
+    client.document.download_results(
+        document_id=doc_id,
+        output_dir="./results"
+    )
     print("Results downloaded successfully")
 
 # Process a batch
@@ -3241,7 +3290,10 @@ while True:
     time.sleep(10)
 
 # Download batch results
-client.batch.download_results(batch_id=batch_id, output_dir="./batch_results")
+client.batch.download_results(
+    batch_id=batch_id,
+    output_dir="./batch_results"
+)
 
 print(f"Batch complete! Success rate: {batch_status.success_rate:.1%}")
 ```

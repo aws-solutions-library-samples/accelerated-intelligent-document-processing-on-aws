@@ -28,10 +28,7 @@ only the `decision_tables` extra, which has no dependency of its own.
 ```python
 from idp_common.decision_tables import evaluate
 from idp_common.decision_tables.models import (
-    DecisionTable,
-    TableInput,
-    TableOutput,
-    TableRule,
+    DecisionTable, TableInput, TableOutput, TableRule,
 )
 
 table = DecisionTable(
@@ -44,9 +41,9 @@ table = DecisionTable(
     ],
 )
 result = evaluate(table, {"invoice_total": 2500})
-result.matched_rule_id  # "high"
-result.outputs  # {"queue": "approvals"}
-result.inputs_used  # {"invoice_total": 2500}
+result.matched_rule_id   # "high"
+result.outputs           # {"queue": "approvals"}
+result.inputs_used       # {"invoice_total": 2500}
 ```
 
 - `context` maps each input's `expression` text to its value. An expression the
@@ -168,8 +165,8 @@ test that has `!=` among several tests, which DMN 1.3 cannot express.
 ```python
 from idp_common.decision_tables.dmn import read_decision_table, write_decision_table
 
-xml = write_decision_table(table)  # DMN 1.5
-xml = write_decision_table(table, dmn_version="1.3")  # for Camunda Modeler and dmn-js
+xml = write_decision_table(table)                      # DMN 1.5
+xml = write_decision_table(table, dmn_version="1.3")   # for Camunda Modeler and dmn-js
 table = read_decision_table(xml)
 ```
 

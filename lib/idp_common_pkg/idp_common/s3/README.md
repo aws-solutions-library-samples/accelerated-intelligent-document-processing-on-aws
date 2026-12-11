@@ -45,7 +45,7 @@ write_content(
     content={"status": "completed", "results": [...]},
     bucket="output-bucket",
     key="documents/doc-123/result.json",
-    content_type="application/json",
+    content_type="application/json"
 )
 
 # Write text
@@ -53,7 +53,7 @@ write_content(
     content="Processing complete",
     bucket="output-bucket",
     key="documents/doc-123/status.txt",
-    content_type="text/plain",
+    content_type="text/plain"
 )
 
 # Write bytes
@@ -61,7 +61,7 @@ write_content(
     content=image_bytes,
     bucket="output-bucket",
     key="documents/doc-123/pages/1/image.jpg",
-    content_type="image/jpeg",
+    content_type="image/jpeg"
 )
 ```
 
@@ -84,7 +84,8 @@ from idp_common.s3 import find_matching_files
 
 # Find all JSON files matching a pattern
 files = find_matching_files(
-    bucket="output-bucket", pattern="documents/*/sections/*/result.json"
+    bucket="output-bucket",
+    pattern="documents/*/sections/*/result.json"
 )
 
 # `**` matches any depth; only the literal folder prefix (documents/) is listed

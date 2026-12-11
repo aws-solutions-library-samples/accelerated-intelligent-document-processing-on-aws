@@ -131,7 +131,6 @@ Example:
 # tests/unit/test_example.py
 import pytest
 
-
 @pytest.mark.unit
 def test_my_function():
     # Test implementation here
@@ -150,7 +149,6 @@ Example:
 ```python
 # tests/integration/test_example.py
 import pytest
-
 
 @pytest.mark.integration
 def test_my_integration():
@@ -175,7 +173,6 @@ To add a new fixture:
 ```python
 # conftest.py
 import pytest
-
 
 @pytest.fixture
 def my_fixture():

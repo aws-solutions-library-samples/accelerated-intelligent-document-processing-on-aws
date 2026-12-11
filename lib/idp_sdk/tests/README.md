@@ -133,23 +133,22 @@ from unittest.mock import Mock, patch
 from idp_sdk import IDPClient
 from idp_sdk.models import BatchListResult
 
-
 @pytest.mark.unit
 @pytest.mark.batch
 class TestBatchOperationsMocked:
-    @patch("idp_sdk.core.batch_processor.BatchProcessor")
+    @patch('idp_sdk.core.batch_processor.BatchProcessor')
     def test_list_batches(self, mock_processor):
         """Test listing batches with mocked AWS."""
         mock_instance = Mock()
         mock_instance.list_batches.return_value = {
             "batches": [{"batch_id": "batch-1", "document_ids": ["doc1"]}],
-            "count": 1,
+            "count": 1
         }
         mock_processor.return_value = mock_instance
-
+        
         client = IDPClient(stack_name="test-stack")
         result = client.batch.list(limit=5)
-
+        
         assert isinstance(result, BatchListResult)
         assert result.count == 1
 ```
@@ -158,14 +157,13 @@ class TestBatchOperationsMocked:
 ```python
 import pytest
 
-
 @pytest.mark.integration
 @pytest.mark.stack
 class TestStackResources:
     def test_get_resources(self, client):
         """Test getting stack resources from real AWS."""
         resources = client.stack.get_resources()
-
+        
         assert "InputBucket" in resources
         assert "OutputBucket" in resources
         assert "DocumentsTable" in resources

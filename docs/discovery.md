@@ -363,12 +363,13 @@ from idp_common.discovery.classes_discovery import ClassesDiscovery
 discovery = ClassesDiscovery(
     input_bucket="my-bucket",
     input_prefix="lending_package.pdf",
-    version="my-config-profile",
+    version="my-config-profile"
 )
 
 # Auto-detect section boundaries
 sections = discovery.auto_detect_sections(
-    input_bucket="my-bucket", input_prefix="lending_package.pdf"
+    input_bucket="my-bucket",
+    input_prefix="lending_package.pdf"
 )
 # Returns: [{"start": 1, "end": 2, "type": "Letter"}, {"start": 3, "end": 5, "type": "W2-Form"}, ...]
 
@@ -377,7 +378,7 @@ result = discovery.discovery_classes_with_document(
     input_bucket="my-bucket",
     input_prefix="lending_package.pdf",
     page_range="3-5",
-    class_name_hint="W2-Form",
+    class_name_hint="W2-Form"
 )
 
 # Override the Bedrock model for a single call
@@ -963,19 +964,20 @@ discovery = ClassesDiscovery(
     input_bucket="my-documents",
     input_prefix="sample-form.pdf",
     config=my_discovery_config,
-    region="us-west-2",
+    region="us-west-2"
 )
 
 # Run discovery without ground truth
 result = discovery.discovery_classes_with_document(
-    input_bucket="my-documents", input_prefix="sample-form.pdf"
+    input_bucket="my-documents",
+    input_prefix="sample-form.pdf"
 )
 
 # Run discovery with ground truth
 result = discovery.discovery_classes_with_document_and_ground_truth(
     input_bucket="my-documents",
     input_prefix="sample-form.pdf",
-    ground_truth_key="ground-truth.json",
+    ground_truth_key="ground-truth.json"
 )
 ```
 
@@ -1207,11 +1209,12 @@ if blueprint_exists:
         self.blueprint_creator.update_blueprint(
             blueprint_arn=blueprint_arn,
             stage="LIVE",
-            schema=json.dumps(blueprint_schema),
+            schema=json.dumps(blueprint_schema)
         )
         # Create new version
         self.blueprint_creator.create_blueprint_version(
-            blueprint_arn=blueprint_arn, project_arn=self.dataAutomationProjectArn
+            blueprint_arn=blueprint_arn,
+            project_arn=self.dataAutomationProjectArn
         )
     else:
         logger.info("No updates needed - blueprint unchanged")
@@ -1613,49 +1616,49 @@ The sync feature includes automatic conversion of AWS Standard blueprints to cus
 ```python
 # Before normalization (AWS blueprint)
 {
-    "definitions": {
-        "Address": {
-            "properties": {
-                "street": {
-                    "$ref": "#/definitions/Street"
-                    # Missing instruction field
-                },
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "inferenceType": "explicit",  # Should not be in items
-                        "instruction": "Item description",
-                    },
-                },
-            }
+  "definitions": {
+    "Address": {
+      "properties": {
+        "street": {
+          "$ref": "#/definitions/Street"
+          # Missing instruction field
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "inferenceType": "explicit",  # Should not be in items
+            "instruction": "Item description"
+          }
         }
+      }
     }
+  }
 }
 
 # After normalization
 {
-    "$schema": "http://json-schema.org/draft-07/schema#",  # Added
-    "type": "object",  # Added
-    "definitions": {
-        "Address": {
-            "type": "object",  # Added
-            "properties": {
-                "street": {
-                    "$ref": "#/definitions/Street",
-                    "instruction": "-",  # Added
-                },
-                "items": {
-                    "type": "array",
-                    "instruction": "-",  # Added
-                    "inferenceType": "explicit",  # Moved to array level
-                    "items": {
-                        "type": "string"  # Cleaned up
-                    },
-                },
-            },
+  "$schema": "http://json-schema.org/draft-07/schema#",  # Added
+  "type": "object",  # Added
+  "definitions": {
+    "Address": {
+      "type": "object",  # Added
+      "properties": {
+        "street": {
+          "$ref": "#/definitions/Street",
+          "instruction": "-"  # Added
+        },
+        "items": {
+          "type": "array",
+          "instruction": "-",  # Added
+          "inferenceType": "explicit",  # Moved to array level
+          "items": {
+            "type": "string"  # Cleaned up
+          }
         }
-    },
+      }
+    }
+  }
 }
 ```
 
@@ -2099,22 +2102,22 @@ Solutions:
 ```python
 def validate_discovery_config(config):
     """Validate discovery configuration before processing."""
-    required_fields = ["model_id", "system_prompt", "user_prompt"]
-
-    for scenario in ["without_ground_truth", "with_ground_truth"]:
-        scenario_config = config.get("discovery", {}).get(scenario, {})
+    required_fields = ['model_id', 'system_prompt', 'user_prompt']
+    
+    for scenario in ['without_ground_truth', 'with_ground_truth']:
+        scenario_config = config.get('discovery', {}).get(scenario, {})
         for field in required_fields:
             if not scenario_config.get(field):
                 raise ValueError(f"Missing required field: {field} in {scenario}")
-
+    
     # Validate model ID
     supported_models = [
-        "us.amazon.nova-lite-v1:0",
-        "us.amazon.nova-pro-v1:0",
+        'us.amazon.nova-lite-v1:0',
+        'us.amazon.nova-pro-v1:0',
         # ... other supported models
     ]
-
-    model_id = scenario_config.get("model_id")
+    
+    model_id = scenario_config.get('model_id')
     if model_id not in supported_models:
         raise ValueError(f"Unsupported model: {model_id}")
 ```
@@ -2135,13 +2138,15 @@ def discovery_with_fallback(discovery_service, document_key, ground_truth_key=No
             )
     except Exception as e:
         logger.warning(f"Discovery failed with error: {e}")
-
+        
         # Fallback to simpler model or configuration
         fallback_config = get_fallback_config()
         fallback_service = ClassesDiscovery(
-            input_bucket=input_bucket, input_prefix=document_key, config=fallback_config
+            input_bucket=input_bucket,
+            input_prefix=document_key,
+            config=fallback_config
         )
-
+        
         return fallback_service.discovery_classes_with_document(
             input_bucket, document_key
         )

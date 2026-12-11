@@ -105,7 +105,9 @@ cfg = get_config()
 
 # Create a document object
 document = Document(
-    input_bucket="my-bucket", input_key="my-document.pdf", output_bucket="output-bucket"
+    input_bucket="my-bucket",
+    input_key="my-document.pdf",
+    output_bucket="output-bucket"
 )
 
 # OCR Processing
@@ -121,9 +123,7 @@ extraction_service = extraction.ExtractionService(config=cfg)
 document = extraction_service.process_document_section(document, section_id="section-1")
 
 # Evaluate extraction results
-expected_document = Document.from_s3(
-    bucket="baseline-bucket", input_key=document.input_key
-)
+expected_document = Document.from_s3(bucket="baseline-bucket", input_key=document.input_key)
 evaluation_service = evaluation.EvaluationService(config=cfg)
 document = evaluation_service.evaluate_document(document, expected_document)
 
@@ -143,7 +143,9 @@ The Document model includes automatic compression support for documents exceedin
 ```python
 # Handle input - automatically detects and decompresses if needed
 document = Document.load_document(
-    event_data=event["document"], working_bucket=working_bucket, logger=logger
+    event_data=event["document"], 
+    working_bucket=working_bucket, 
+    logger=logger
 )
 
 # Process document...
@@ -152,7 +154,9 @@ document = Document.load_document(
 # Prepare output - automatically compresses if document is large
 response = {
     "document": document.serialize_document(
-        working_bucket=working_bucket, step_name="classification", logger=logger
+        working_bucket=working_bucket, 
+        step_name="classification", 
+        logger=logger
     )
 }
 ```
