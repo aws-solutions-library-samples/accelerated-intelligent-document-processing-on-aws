@@ -28,9 +28,14 @@ import type { NonChargeableUnits } from '../../graphql/awsjson-types';
 
 export type { NonChargeableUnits };
 
+/**
+ * Prices by pricing key and unit. A `null` price is a unit the entry lists with
+ * a price that cannot be read (see `toPricingLookup`), which is unpriced in every
+ * case; a unit the entry does not list is simply absent.
+ */
 export interface PricingLookup {
   [serviceName: string]: {
-    [unitName: string]: number;
+    [unitName: string]: number | null;
   };
 }
 
@@ -59,6 +64,18 @@ export interface UnitPriceContext {
 }
 
 /**
+ * `record[key]` when `record` holds `key` itself, else `undefined`.
+ *
+ * Every key read in this module (a pricing key, a unit name, a declarations key)
+ * comes from parsed JSON or from text a user typed on the Pricing page, so an
+ * index without this check reads `Object.prototype` for a name such as
+ * `constructor`, `toString` or `__proto__`: a unit of that name priced at
+ * `Number(Function)`, NaN, and an unmatched key read as a matched entry.
+ */
+const ownValue = <T>(record: { [key: string]: T }, key: string): T | undefined =>
+  Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+
+/**
  * Resolve the unit price for a `serviceApi`/`unit` pair.
  *
  * Resolution is by EXACT pricing key: `serviceApi` is tried first, then
@@ -67,6 +84,9 @@ export interface UnitPriceContext {
  *
  * Returns:
  * - the price, when the matched entry lists the unit;
+ * - `null`, when the matched entry lists the unit with a price that cannot be
+ *   read, whatever the count and whatever the backend declares about the unit —
+ *   the same answer `unit_cost` gives;
  * - `0`, when an entry matches, does not list the unit, and either the backend
  *   declares that unit non-chargeable for that entry or the metered count is 0;
  * - `null` — unpriced, rendered 'None'/'N/A' and left out of every total — when
@@ -100,16 +120,18 @@ export const lookupUnitPrice = (
   const parts = serviceApi.split('/');
   for (let start = 0; start < parts.length; start += 1) {
     const candidate = parts.slice(start).join('/');
-    const serviceCosts = pricingData[candidate];
+    const serviceCosts = ownValue(pricingData, candidate);
     if (serviceCosts !== undefined && serviceCosts !== null) {
-      const price = serviceCosts[unit];
+      const price = ownValue(serviceCosts, unit);
+      // Listed with a price nobody can value: unpriced, never 0 (`Number(null)`).
+      if (price === null) return null;
       if (price !== undefined) return Number(price);
 
       // The entry matched but lists no rate for this unit. Whose question that is
       // matters more than the answer: the backend has one rule for it, sourced to
       // AWS's published price list per service and per model, and this panel is a
       // reader of that rule's output. Anything it cannot read there is unpriced.
-      const declaredFree = nonChargeableUnits[candidate];
+      const declaredFree = ownValue(nonChargeableUnits, candidate);
       if (Array.isArray(declaredFree) && declaredFree.includes(unit)) return 0;
 
       // Arithmetic, not a judgement: nothing metered costs nothing at any rate.

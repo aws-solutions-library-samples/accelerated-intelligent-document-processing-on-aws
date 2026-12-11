@@ -1,0 +1,174 @@
+{
+  "ablation": "EX-01",
+  "verdict": "Single-pass is a good place to start for most documents. For documents with exceptionally long or complex extractions, such as invoices or receipts with many line items, agentic extraction may do better: on [RealKIE](../idp-fundamentals/benchmark-datasets.md#realkie-fcc-verified) invoices with more than about 100 line items, single-pass got almost no line items right and agentic with Claude Haiku 5.5 got 0.44 to 0.79. Below that, single-pass scored as well or better, at about the same cost or less (agentic calls over 100,000 tokens, which Claude Haiku 5.5 bills at a higher rate, aren't priced here). Test it on your own documents.",
+  "runs": {
+    "realkie": {
+      "Single-pass (Simple, default)": [
+        "RealKIE-FCC-Verified-20261113-173220",
+        "RealKIE-FCC-Verified-20261113-173644",
+        "RealKIE-FCC-Verified-20261113-173641"
+      ],
+      "Agentic (Advanced)": [
+        "RealKIE-FCC-Verified-20261113-173219",
+        "RealKIE-FCC-Verified-20261113-173642",
+        "RealKIE-FCC-Verified-20261113-173643"
+      ],
+      "Single-pass \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261116-145655",
+        "RealKIE-FCC-Verified-20261116-145659",
+        "RealKIE-FCC-Verified-20261116-145657"
+      ],
+      "Agentic \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261116-145656",
+        "RealKIE-FCC-Verified-20261116-145658",
+        "RealKIE-FCC-Verified-20261116-145707"
+      ]
+    },
+    "fake_w2": {
+      "Single-pass (Simple, default)": [
+        "Fake-W2-Tax-Forms-20261113-181721",
+        "Fake-W2-Tax-Forms-20261113-181722",
+        "Fake-W2-Tax-Forms-20261113-181723"
+      ],
+      "Agentic (Advanced)": [
+        "Fake-W2-Tax-Forms-20261113-181901",
+        "Fake-W2-Tax-Forms-20261113-182002",
+        "Fake-W2-Tax-Forms-20261113-182011"
+      ]
+    },
+    "realkie_short": {
+      "Single-pass (Simple, default)": [
+        "realkie-fcc-short-20261113-201254",
+        "realkie-fcc-short-20261113-201252",
+        "realkie-fcc-short-20261113-201253"
+      ],
+      "Agentic (Advanced)": [
+        "realkie-fcc-short-20261113-201713",
+        "realkie-fcc-short-20261113-201703",
+        "realkie-fcc-short-20261113-201714"
+      ]
+    },
+    "realkie_long": {
+      "Single-pass (Simple, default)": [
+        "realkie-fcc-long-20261113-201929",
+        "realkie-fcc-long-20261113-201928",
+        "realkie-fcc-long-20261113-202020"
+      ],
+      "Agentic (Advanced)": [
+        "realkie-fcc-long-20261113-202336",
+        "realkie-fcc-long-20261113-202804",
+        "realkie-fcc-long-20261113-202644"
+      ],
+      "Single-pass \u00b7 Claude Sonnet 5.5": [
+        "realkie-fcc-long-20261116-145655",
+        "realkie-fcc-long-20261116-145656",
+        "realkie-fcc-long-20261116-145654"
+      ],
+      "Agentic \u00b7 Claude Sonnet 5.5": [
+        "realkie-fcc-long-20261116-145707",
+        "realkie-fcc-long-20261116-145708",
+        "realkie-fcc-long-20261116-145709"
+      ]
+    },
+    "synth_400": {
+      "Agentic (Advanced)": [
+        "synth-statements-400-20261113-231559",
+        "synth-statements-400-20261113-231602",
+        "synth-statements-400-20261113-231603"
+      ],
+      "Single-pass (Simple, default)": [
+        "synth-statements-400-20261113-231600",
+        "synth-statements-400-20261113-231601",
+        "synth-statements-400-20261113-231604"
+      ]
+    },
+    "synth_800": {
+      "Single-pass (Simple, default)": [
+        "synth-statements-800-20261113-231613",
+        "synth-statements-800-20261113-231615",
+        "synth-statements-800-20261113-231617"
+      ],
+      "Agentic (Advanced)": [
+        "synth-statements-800-20261113-231614",
+        "synth-statements-800-20261113-231616"
+      ]
+    },
+    "synth_1600": {
+      "Single-pass (Simple, default)": [
+        "synth-statements-1600-20261113-231626",
+        "synth-statements-1600-20261113-231629",
+        "synth-statements-1600-20261113-231631"
+      ]
+    },
+    "realkie_all": {
+      "Single-pass \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261116-152541",
+        "RealKIE-FCC-Verified-20261116-152542",
+        "RealKIE-FCC-Verified-20261116-152544"
+      ],
+      "Single-pass \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261116-152951",
+        "RealKIE-FCC-Verified-20261116-152953",
+        "RealKIE-FCC-Verified-20261116-152954"
+      ],
+      "Agentic \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261116-152540",
+        "RealKIE-FCC-Verified-20261116-152543",
+        "RealKIE-FCC-Verified-20261116-152545"
+      ],
+      "Agentic \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261116-152955",
+        "RealKIE-FCC-Verified-20261116-152950",
+        "RealKIE-FCC-Verified-20261116-152952"
+      ]
+    }
+  },
+  "stack": "sr-testing",
+  "region": "us-east-1",
+  "release": "0.6.15.dev1",
+  "measured": "November 2026",
+  "max_failed": {
+    "realkie_long": 1,
+    "realkie_all": 3
+  },
+  "cache_isolated": [
+    "synth-statements-400-20261113-231559",
+    "synth-statements-400-20261113-231600",
+    "synth-statements-400-20261113-231601",
+    "synth-statements-400-20261113-231602",
+    "synth-statements-400-20261113-231603",
+    "synth-statements-400-20261113-231604",
+    "synth-statements-800-20261113-231613",
+    "synth-statements-800-20261113-231614",
+    "synth-statements-800-20261113-231615",
+    "synth-statements-800-20261113-231616",
+    "synth-statements-800-20261113-231617",
+    "synth-statements-1600-20261113-231626",
+    "synth-statements-1600-20261113-231629",
+    "synth-statements-1600-20261113-231631",
+    "realkie-fcc-long-20261116-145655",
+    "RealKIE-FCC-Verified-20261116-145655",
+    "RealKIE-FCC-Verified-20261116-145656",
+    "RealKIE-FCC-Verified-20261116-145658",
+    "RealKIE-FCC-Verified-20261116-145659",
+    "realkie-fcc-long-20261116-145656",
+    "RealKIE-FCC-Verified-20261116-145657",
+    "RealKIE-FCC-Verified-20261116-145707",
+    "realkie-fcc-long-20261116-145654",
+    "realkie-fcc-long-20261116-145707",
+    "realkie-fcc-long-20261116-145708",
+    "realkie-fcc-long-20261116-145709",
+    "RealKIE-FCC-Verified-20261116-152541",
+    "RealKIE-FCC-Verified-20261116-152542",
+    "RealKIE-FCC-Verified-20261116-152544",
+    "RealKIE-FCC-Verified-20261116-152951",
+    "RealKIE-FCC-Verified-20261116-152953",
+    "RealKIE-FCC-Verified-20261116-152954",
+    "RealKIE-FCC-Verified-20261116-152540",
+    "RealKIE-FCC-Verified-20261116-152543",
+    "RealKIE-FCC-Verified-20261116-152955",
+    "RealKIE-FCC-Verified-20261116-152545",
+    "RealKIE-FCC-Verified-20261116-152950",
+    "RealKIE-FCC-Verified-20261116-152952"
+  ]
+}

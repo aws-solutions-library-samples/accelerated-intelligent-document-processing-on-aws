@@ -9,7 +9,7 @@
 // edit screen without changing its assignment (read-only unless it is yours). An Admin
 // also sees the routing rules, in every configuration profile, that send documents here.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import {
@@ -30,9 +30,10 @@ import useAppContext from '../../contexts/app';
 import usePolling from '../../hooks/use-polling';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import useUserRole from '../../hooks/use-user-role';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, isRefusedPageToken } from '../../hooks/utils/graphql-error';
 import { useFormatters } from '../../i18n/format';
 import { formatDateTime, formatRelativeTime, relativeTimeMessages } from '../../utils/date-time';
+import ListRestartAlert from '../common/ListRestartAlert';
 import QueueAnnotatorsTable, { queueAnnotatorRows } from './QueueAnnotatorsTable';
 import QueueProgress from './QueueProgress';
 import { QueueReferencesContainer } from './QueueReferences';
@@ -42,10 +43,10 @@ import WorkItemsTable from './WorkItemsTable';
 import useSupervisorActions, { isAssignable, isRemovable, isSupervisorAction, isUnassignable } from './use-supervisor-actions';
 import useWorkItemActions from './use-work-item-actions';
 import { QueueItemState } from '../common/review-status';
-import { claimItem, claimNextItem, documentName, fetchMyReviewQueues, fetchQueueItems, fetchQueuesOverview } from './review-api';
+import { claimItem, claimNextItem, fetchMyReviewQueues, fetchQueueItems, fetchQueuesOverview, itemName } from './review-api';
 import QueueDefinitionModal from './QueueDefinitionModal';
 import { listAnnotatorEmails, listReviewQueues } from './reviewer-assignment';
-import { fromReviewItem, workItemView } from './work-items';
+import { fromReviewItem, workItemKinds, workItemView } from './work-items';
 import BulkSkipModal from '../review-bulk/BulkSkipModal';
 import type { BulkSkipMode } from '../review-bulk/BulkSkipModal';
 import BulkResultsModal from '../review-bulk/BulkResultsModal';
@@ -72,7 +73,7 @@ const claimNextReasons = defineMessages<Record<'EMPTY' | 'CONTENDED' | 'CAP_REAC
   },
   CAP_REACHED: {
     id: 'reviewQueues.queuePage.claimNext.capReached',
-    defaultMessage: 'You hold as many items from this queue as you may. Finish or skip one first.',
+    defaultMessage: 'You hold as many items from this queue as you may. Finish or release one first.',
     description:
       "Error after an Annotator chose Next item on a review queue's page while already holding as many of the queue's items as it allows one person.",
   },
@@ -124,6 +125,8 @@ const messages = defineMessages<{
   notDefined: NoMessageValues;
   loading: NoMessageValues;
   documentsTitle: NoMessageValues;
+  casesTitle: NoMessageValues;
+  documentsAndCasesTitle: NoMessageValues;
   selectWaiting: NoMessageValues;
   assignTo: NoMessageValues;
   selectAssigned: NoMessageValues;
@@ -162,14 +165,14 @@ const messages = defineMessages<{
   },
   removeFromQueue: {
     id: 'reviewQueues.queuePage.removeFromQueue',
-    defaultMessage: 'Remove from queue…',
+    defaultMessage: 'Skip review…',
     description:
-      'More actions item that takes the selected items out of the review queues (opens a dialog). The count of removable items is appended in parentheses.',
+      'More actions item that skips the review of the selected items (Skip review, opens a dialog): they complete with their machine results, not reviewed. The count of items whose review can be skipped is appended in parentheses.',
   },
   selectToRemove: {
     id: 'reviewQueues.queuePage.selectToRemove',
     defaultMessage: 'Select items waiting for review or assigned',
-    description: 'Why the Remove from queue… item is disabled: no selected item is waiting for review or assigned.',
+    description: 'Why the Skip review… item is disabled: no selected item is waiting for review or assigned.',
   },
   skipGroup: {
     id: 'reviewQueues.queuePage.skipGroup',
@@ -189,7 +192,7 @@ const messages = defineMessages<{
   adminDescription: {
     id: 'reviewQueues.queuePage.adminDescription',
     defaultMessage:
-      'Select items to assign them to an Annotator or unassign them. More actions moves them to another queue, removes them from the queues or skips their reviews. Edit opens an item without changing its assignment.',
+      'Select items to assign them to an Annotator or unassign them. More actions moves them to another queue or skips their reviews. Edit opens an item without changing its assignment.',
     description:
       'Description under the Items table header of a review queue, for an Admin. "More actions" and "Edit" name the table\'s menu and row action.',
   },
@@ -364,7 +367,18 @@ const messages = defineMessages<{
   documentsTitle: {
     id: 'reviewQueues.queuePage.documentsTitle',
     defaultMessage: 'Documents',
-    description: "Title of a review queue's table of documents, on the queue's page.",
+    description: "Title of a review queue's table of documents, on the queue's page, while it lists documents only (or nothing).",
+  },
+  casesTitle: {
+    id: 'reviewQueues.queuePage.casesTitle',
+    defaultMessage: 'Cases',
+    description:
+      "Title of a review queue's table of items, on the queue's page, when every item is about a workflow case: one business process a workflow runs, such as a loan application.",
+  },
+  documentsAndCasesTitle: {
+    id: 'reviewQueues.queuePage.documentsAndCasesTitle',
+    defaultMessage: 'Documents and cases',
+    description: "Title of a review queue's table of items, on the queue's page, when it lists documents and workflow cases.",
   },
   selectWaiting: {
     id: 'reviewQueues.queuePage.selectWaiting',
@@ -427,6 +441,12 @@ const ITEM_COLUMNS = ['document', 'source', 'queue', 'priority', 'age', 'reason'
 const DEFAULT_VISIBLE_ITEM_COLUMNS = ['document', 'queue', 'reason', 'state', 'owner'] as const;
 /** The browser storage key of the Documents table's settings. */
 const ITEM_PREFERENCES_KEY = 'review-queue-items-preferences';
+/** The table's title, for what it lists. */
+const ITEMS_TITLES = {
+  documents: messages.documentsTitle,
+  cases: messages.casesTitle,
+  both: messages.documentsAndCasesTitle,
+} as const;
 
 interface ReviewQueuePageProps {
   /** Told the queue's name whenever it loads or is saved (for the breadcrumbs). */
@@ -460,6 +480,10 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
   const [nextToken, setNextToken] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // The server refused the token for the next page (BAD_CURSOR): the items already
+  // shown stay, and the list can be loaded again from the start.
+  const [tokenRefused, setTokenRefused] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const savedDefinitions = useSavedQueueDefinitions();
@@ -495,6 +519,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       setItems(loaded);
       setSelected((prev) => prev.filter((s) => loaded.some((i) => i.id === s.id)));
       setNextToken(page.nextToken ?? null);
+      setTokenRefused(false);
       setError(null);
     } catch (err) {
       logger.error('queue load failed', err);
@@ -547,13 +572,13 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
         await claimItem(item);
         ok += 1;
       } catch (err) {
-        failed.push(`${documentName(item.objectKey)} (${describeApiError(err, messages.claimItemAction, intl)})`);
+        failed.push(`${itemName(item)} (${describeApiError(err, messages.claimItemAction, intl)})`);
       }
     }
     if (ok > 0)
       setSuccessMessage(
         targets.length === 1
-          ? intl.formatMessage(messages.claimed, { name: documentName(targets[0].objectKey) })
+          ? intl.formatMessage(messages.claimed, { name: itemName(targets[0]) })
           : intl.formatMessage(messages.claimedCount, { count: ok }),
       );
     if (failed.length > 0) setErrorMessage(intl.formatMessage(messages.claimFailed, { count: failed.length, failures: failed.join('; ') }));
@@ -571,7 +596,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
     try {
       const result = await claimNextItem(queueId);
       if (result.item) {
-        setSuccessMessage(intl.formatMessage(messages.claimed, { name: documentName(result.item.objectKey) }));
+        setSuccessMessage(intl.formatMessage(messages.claimed, { name: itemName(result.item) }));
       } else {
         const code = result.reason ?? '';
         setErrorMessage(intl.formatMessage(isClaimNextReason(code) ? claimNextReasons[code] : messages.claimNextNone));
@@ -681,9 +706,23 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
       setItems((prev) => [...(prev ?? []), ...page.items.map(fromReviewItem(isAdmin ? 'review' : 'queues'))]);
       setNextToken(page.nextToken ?? null);
     } catch (err) {
-      setErrorMessage(describeApiError(err, messages.loadMoreItemsAction, intl));
+      if (isRefusedPageToken(err)) {
+        setTokenRefused(true);
+        setNextToken(null);
+      } else {
+        setErrorMessage(describeApiError(err, messages.loadMoreItemsAction, intl));
+      }
     } finally {
       setLoadingMore(false);
+    }
+  };
+
+  const restartList = async () => {
+    setRestarting(true);
+    try {
+      await load();
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -824,7 +863,7 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
           defaultVisible={DEFAULT_VISIBLE_ITEM_COLUMNS}
           preferencesKey={ITEM_PREFERENCES_KEY}
           loading={(items == null && error == null) || (refreshing && (items ?? []).length === 0)}
-          title={intl.formatMessage(messages.documentsTitle)}
+          title={intl.formatMessage(ITEMS_TITLES[workItemKinds(items ?? [])])}
           onRowAction={handleRowAction}
           extraRowActions={(item) => (isAdmin ? supervisor.menuItems(item.reviewItem) : claimMenuItems(item))}
           busyRowId={claiming}
@@ -878,6 +917,9 @@ const ReviewQueuePage = ({ onName }: ReviewQueuePageProps): React.JSX.Element =>
                   <FormattedMessage {...messages.loadMore} />
                 </Button>
               </Box>
+            ) : tokenRefused ? (
+              // Where Load more was, so the explanation appears where the user clicked.
+              <ListRestartAlert onRestart={() => void restartList()} restarting={restarting} />
             ) : undefined
           }
         />

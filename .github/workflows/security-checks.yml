@@ -1,22 +1,23 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-# The two security gates that previously ran ONLY in GitLab CI.
+# The SRT security gate, on every pull request.
 #
-# Why this exists: `.gitlab-ci.yml` gates every push and MR on `srt_security_review`
-# and `dep_audit`, but PRs merged on GitHub only ever ran "Lint, Type Check, and
-# Test". So a change merged through GitHub skipped both gates entirely — which is
-# how twelve HIGH SRT findings reached `develop` with every visible check green.
+# Why this exists: `.gitlab-ci.yml` gates every push and MR on `srt_security_review`,
+# but PRs merged on GitHub only ever ran "Lint, Type Check, and Test". So a change
+# merged through GitHub skipped the gate entirely — which is how twelve HIGH SRT
+# findings reached `develop` with every visible check green.
 #
-# Both jobs mirror their GitLab counterparts deliberately: same commands, same
-# `needs: []`-style independence (separate jobs run in parallel here), so a
-# finding surfaces the same way on either platform and there is one behaviour to
-# reason about rather than two.
+# The job mirrors its GitLab counterpart deliberately: same commands, so a finding
+# surfaces the same way on either platform and there is one behaviour to reason
+# about rather than two. The dependency audit used to be the second job here; it
+# is its own path-filtered and scheduled workflow now, dep-audit.yml, because a
+# job-level path filter does not exist on GitHub.
 #
-# ⚠️  A workflow makes these checks VISIBLE, not BLOCKING. To actually gate a
-#     merge, both check names must be added to the branch-protection rule for
-#     `develop` as required status checks. Without that, a PR can still be merged
-#     while these are red or pending.
+# ⚠️  A workflow makes this check VISIBLE, not BLOCKING. To actually gate a merge,
+#     the check name must be added to the branch-protection rule for `develop` as
+#     a required status check. Without that, a PR can still be merged while it is
+#     red or pending.
 name: Security Checks
 
 on:
@@ -24,8 +25,8 @@ on:
     branches:
       - "**" # Any PR, matching developer-tests.yml
   # A manual re-run path, for the dropped-`pull_request`-event case written up in
-  # developer-tests.yml. Both gate workflows need it or a re-run covers half the
-  # gate set, which is worse than knowing you have none.
+  # developer-tests.yml. Every gate workflow needs it or a re-run covers part of
+  # the gate set, which is worse than knowing you have none.
   workflow_dispatch:
 
 # Least-privilege default for the GITHUB_TOKEN — see the note in
@@ -118,63 +119,5 @@ jobs:
             .srt/dashboard.html
             .srt/bandit-summary.json
             .srt/syft-summary.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  dep_audit:
-    name: Dependency Audit (SCA)
-    runs-on: ubuntu-latest
-    # GitLab budgets 20m: manifest generation resolves a few loose pins with uv,
-    # then ~1800 packages are queried against OSV in batches.
-    timeout-minutes: 20
-
-    permissions:
-      contents: read
-
-    # Deliberately NOT containerised, unlike the SRT job above. This runs on the
-    # host runner because generate-dep-manifest.sh needs `jq` to read the
-    # committed package-lock.json files, and jq is preinstalled on GitHub's
-    # runners but absent from python:3.13-bookworm. (The GitLab job apt-installs
-    # jq for exactly this reason — see the note on its before_script.) Node/npm
-    # are not needed: the Node manifest is read from the lockfiles, not from an
-    # install.
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      # uv provides the Python runtime and the `packaging` library that
-      # scripts/generate-dep-manifest.sh runs its inline manifest script with.
-      - name: Install uv
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.3.1
-
-      - name: Verify jq is available
-        # Fail loudly rather than let the Node half of the manifest come out
-        # silently empty, which would make the audit look clean.
-        run: jq --version
-
-      # Regenerates the manifests then audits ~1800 pinned packages against OSV.
-      # Fails on HIGH/CRITICAL. Exit 2 means the audit could not run (OSV
-      # unreachable) and is NOT a pass — dep_audit.py distinguishes the two.
-      #
-      # --no-unmapped, on purpose. The unmapped-advisory report reads
-      # about 330 pages of GitHub's advisory API per run, and the Actions token's
-      # limit is 1,000 requests an hour shared by every job in this repository,
-      # so a few pull-request runs in an hour would starve the others. This job
-      # exposes no token today, so the pass would skip itself anyway; the flag
-      # keeps it skipped if a later change puts a token in the environment, since
-      # the script also reads GH_TOKEN and `gh auth token`. GitLab's dep_audit
-      # job runs the report with its own token. It never changes the exit code.
-      - name: Run dependency audit
-        run: python3 scripts/security/dep_audit.py --no-unmapped --json dep-audit-report.json
-
-      - name: Upload dependency audit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: dep-audit-report
-          path: |
-            dep-audit-report.json
-            dist/manifests/python-packages.txt
-            dist/manifests/node-packages.txt
           if-no-files-found: ignore
           retention-days: 7

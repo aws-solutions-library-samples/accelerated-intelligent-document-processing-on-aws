@@ -26,6 +26,7 @@ import { documentEditStatusMessages, isEditableStatus } from '../edit-screen/doc
 import { actionReasonMessages } from './action-reasons';
 
 export type DocumentActionId =
+  | 'history'
   | 'summary'
   | 'evaluation'
   | 'rule-validation'
@@ -54,6 +55,7 @@ type GatedAction = Exclude<DocumentActionId, 'edit'>;
 
 /** The API operations each action calls; its users must be admitted by every one. */
 export const ACTION_OPERATIONS: Record<GatedAction, { operations: string[] }> = {
+  history: { operations: ['listDocumentHistory'] },
   summary: { operations: ['getFileContents'] },
   evaluation: { operations: ['getFileContents'] },
   'rule-validation': { operations: ['getFileContents'] },
@@ -85,6 +87,7 @@ const ADMIN_AUTHOR: readonly AppGroup[] = ['Admin', 'Author'];
  * (`object_scoped_roles`, an Annotator's test sets) is not offered it here.
  */
 export const ACTION_GROUPS: Record<GatedAction, readonly AppGroup[]> = {
+  history: ALL_GROUPS,
   summary: ALL_GROUPS,
   evaluation: ALL_GROUPS,
   'rule-validation': ALL_GROUPS,
@@ -133,6 +136,11 @@ export interface GatedDocument {
   /** The document's metering has entries, so it has a cost to estimate. */
   hasCost?: boolean;
   executionArn?: string | null;
+  /**
+   * A Test Studio run submitted the document (getDocument's IsTestRunDocument).
+   * copyToBaseline refuses such a document, so Use As Evaluation Baseline is not offered.
+   */
+  isTestRunDocument?: boolean | null;
   sectionCount: number;
   pageCount: number;
   pagesWithText: number;
@@ -224,7 +232,9 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
   const editInQueue = inQueue && roles.canWorkReviewQueues;
 
   return {
-    // Reports. Summary is about the document as shown: a past version's summary is
+    // Reports. History is the document's, whichever version is shown.
+    history: gate('history'),
+    // Summary is about the document as shown: a past version's summary is
     // available whatever the live document is doing.
     summary: gate(
       'summary',
@@ -257,14 +267,18 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
     reextract: gate('reextract', H, Q, P, C, B, ...O, [doc.sectionCount === 0, reason(documentEditStatusMessages.noSections)]),
     'page-text': gate('page-text', H, Q, P, C, B, ...O, [doc.pagesWithText === 0, reason(actionReasonMessages.noPageText)]),
     'reset-class': gate('reset-class', H, Q, P, C, B, ...O, [doc.pageCount === 0, reason(actionReasonMessages.noPages)]),
-    baseline: gate(
-      'baseline',
-      H,
-      Q,
-      P,
-      [baselineRequestInFlight, reason(actionReasonMessages.baselineCopying)],
-      [!!baselineCopyBlockedReason(doc.evaluationStatus), baselineCopyBlockedReason(doc.evaluationStatus, intl)],
-    ),
+    // Not offered on a Test Studio run's document, which copyToBaseline refuses: its
+    // ground truth is the test set's, edited in Test Studio.
+    baseline: doc.isTestRunDocument
+      ? { shown: false }
+      : gate(
+          'baseline',
+          H,
+          Q,
+          P,
+          [baselineRequestInFlight, reason(actionReasonMessages.baselineCopying)],
+          [!!baselineCopyBlockedReason(doc.evaluationStatus), baselineCopyBlockedReason(doc.evaluationStatus, intl)],
+        ),
     'skip-all': gate(
       'skip-all',
       H,

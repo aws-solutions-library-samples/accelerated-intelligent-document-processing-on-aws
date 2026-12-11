@@ -6,12 +6,26 @@
 import type { StatusIndicatorProps } from '@cloudscape-design/components';
 import { defineMessages, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
+/** NOT_REVIEWED: the review was skipped (Skip review, Skip All Reviews); written to the status object only. */
 export const ReviewStatus = {
   IN_REVIEW: 'in_review',
   COMPLETE: 'complete',
   REJECTED: 'rejected',
+  NOT_REVIEWED: 'not_reviewed',
 } as const;
 export type ReviewStatusValue = (typeof ReviewStatus)[keyof typeof ReviewStatus];
+
+/** How a review ended (`review_result`), mirroring `ReviewResult` in statuses.py. */
+export const ReviewResult = {
+  ACCEPTED: 'accepted',
+  REJECTED: 'rejected',
+  REROUTED: 'rerouted',
+  RELEASED: 'released',
+  SKIPPED: 'skipped',
+  SENT_BACK: 'sent_back',
+  MOVED: 'moved',
+} as const;
+export type ReviewResultValue = (typeof ReviewResult)[keyof typeof ReviewResult];
 
 export const QueueItemState = {
   HOLDING: 'HOLDING',
@@ -81,6 +95,7 @@ const REVIEW_KINDS: Record<string, HitlKind> = {
   [ReviewStatus.IN_REVIEW]: 'in_review',
   [ReviewStatus.COMPLETE]: 'complete',
   [ReviewStatus.REJECTED]: 'rejected',
+  [ReviewStatus.NOT_REVIEWED]: 'skipped',
 };
 
 /** Normalise a stored HITLStatus value (exact match after trim, like the Python reader). */
@@ -320,6 +335,51 @@ export const reviewItemStateView = (state: string | null | undefined, intl?: Int
   state != null && isQueueItemState(state)
     ? { label: labelOf(stateMessages[state], intl), type: STATE_TYPES[state] }
     : { label: state ?? labelOf(messages.unknownState, intl), type: 'info' };
+
+const reviewResultMessages = defineMessages<Record<ReviewResultValue, NoMessageValues>>({
+  accepted: {
+    id: 'common.reviewStatus.result.accepted',
+    defaultMessage: 'Accepted',
+    description: 'A review result: the reviewer completed the review (Complete).',
+  },
+  rejected: {
+    id: 'common.reviewStatus.result.rejected',
+    defaultMessage: 'Rejected',
+    description: 'A review result: the reviewer rejected the document (Reject).',
+  },
+  rerouted: {
+    id: 'common.reviewStatus.result.rerouted',
+    defaultMessage: 'Rerouted',
+    description: 'A review result: the reviewer completed the review with a reroute reason, so routing rules send the document on.',
+  },
+  released: {
+    id: 'common.reviewStatus.result.released',
+    defaultMessage: 'Released',
+    description: 'A review result: the reviewer handed the item back to its queue unfinished (Release).',
+  },
+  skipped: {
+    id: 'common.reviewStatus.result.skipped',
+    defaultMessage: 'Skipped',
+    description: 'A review result: the review was skipped (Skip review or Skip All Reviews); nobody checked the document.',
+  },
+  sent_back: {
+    id: 'common.reviewStatus.result.sentBack',
+    defaultMessage: 'Sent back',
+    description: 'A review result: the reviewer sent the document back to be processed again (Send back).',
+  },
+  moved: {
+    id: 'common.reviewStatus.result.moved',
+    defaultMessage: 'Moved',
+    description: 'A review result: an Admin moved the item to another queue.',
+  },
+});
+
+/** A review result in the UI's language (English without `intl`); an unknown value as stored. */
+export const reviewResultLabel = (value: string | null | undefined, intl?: IntlShape): string => {
+  if (!value) return '';
+  const message = Object.hasOwn(reviewResultMessages, value) ? reviewResultMessages[value as ReviewResultValue] : undefined;
+  return message ? labelOf(message, intl) : value;
+};
 
 /** Each fixed reason's message, by the English source text the server accepts and stores. */
 const fixedReasonByText: ReadonlyMap<string, TypedMessageDescriptor<NoMessageValues>> = new Map(

@@ -31,6 +31,7 @@ from ._core.terraform_deploy import (
 )
 from .client import IDPClient
 from .exceptions import (
+    ChatSessionRefusedError,
     IDPConfigurationError,
     IDPError,
     IDPProcessingError,
@@ -47,6 +48,9 @@ from .models import (
     AssessmentFieldGeometry,
     AssessmentGeometryResult,
     AssessmentMetrics,
+    AttributeIndexBackfillResult,
+    AttributeLookupDocument,
+    AttributeLookupResult,
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
@@ -66,6 +70,7 @@ from .models import (
     CancelUpdateResult,
     # Chat models
     ChatResponse,
+    ChatSession,
     # Config models
     ConfigActivateResult,
     ConfigBootstrapResult,
@@ -88,6 +93,8 @@ from .models import (
     # Document models
     DocumentDeletionResult,
     DocumentDownloadResult,
+    DocumentHistoryItem,
+    DocumentHistoryResult,
     DocumentInfo,
     DocumentListResult,
     DocumentMetadata,
@@ -128,6 +135,8 @@ from .models import (
     ReviewPolicyFailure,
     ReviewQueueDefinition,
     ReviewQueuePage,
+    ReviewReasonEntry,
+    ReviewResultEntry,
     # Search models
     SearchCitation,
     SearchDocumentReference,
@@ -165,9 +174,9 @@ from .models import (
     classify_document_state,
 )
 
-__version__ = "0.6.16"
+__version__ = "0.6.17"
 
-from idp_common.review_queues.statuses import ReviewStatus  # noqa: E402
+from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
 __all__ = [
     # Client
@@ -183,6 +192,7 @@ __all__ = [
     "IDPResourceNotFoundError",
     "IDPTimeoutError",
     "ReprocessRefusedError",
+    "ChatSessionRefusedError",
     # Terraform: the latest-module pointer beside a template URL
     "default_terraform_pointer_url",
     # Enums
@@ -220,15 +230,21 @@ __all__ = [
     "BatchDeletionResult",
     # Chat models
     "ChatResponse",
+    "ChatSession",
     # Document models
     "DocumentStatus",
     "ReviewInfo",
     "ReviewPolicyFailure",
+    "ReviewReasonEntry",
+    "ReviewResult",
+    "ReviewResultEntry",
     "ReviewStatus",
     "ReviewQueueDefinition",
     "ReviewQueuePage",
     "DocumentUploadResult",
     "DocumentDownloadResult",
+    "DocumentHistoryItem",
+    "DocumentHistoryResult",
     "DocumentRerunResult",
     "DocumentReprocessResult",
     "ReprocessOption",
@@ -253,6 +269,9 @@ __all__ = [
     "AssessmentGeometryResult",
     "AssessmentFieldGeometry",
     "AssessmentMetrics",
+    "AttributeIndexBackfillResult",
+    "AttributeLookupDocument",
+    "AttributeLookupResult",
     # Search models
     "SearchResult",
     "SearchCitation",

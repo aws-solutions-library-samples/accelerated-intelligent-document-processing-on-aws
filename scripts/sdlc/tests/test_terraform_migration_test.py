@@ -712,6 +712,20 @@ class _Pages:
         return [{self.key: self.items}]
 
 
+def _stack_missing(name):
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {
+            "Error": {
+                "Code": "ValidationError",
+                "Message": f"Stack with id {name} does not exist",
+            }
+        },
+        "DescribeStacks",
+    )
+
+
 class _FakeClients:
     """Just enough of each AWS client for a sweep that finds one owned bucket."""
 
@@ -741,7 +755,7 @@ class _FakeClients:
         self.deleted.append(Bucket)
 
     def describe_stacks(self, StackName):
-        raise RuntimeError("no such stack")
+        raise _stack_missing(StackName)
 
 
 def test_a_sweep_runs_and_deletes_only_what_the_run_owns(tmp_path, monkeypatch):
@@ -2815,7 +2829,7 @@ class _FeatureClients:
         return {}
 
     def describe_stacks(self, StackName):
-        raise RuntimeError("Stack does not exist")
+        raise _stack_missing(StackName)
 
     def get_gateway(self, gatewayIdentifier):
         if not self.gateway_left:
@@ -3011,3 +3025,857 @@ def test_a_dataset_changed_by_the_destroy_is_a_finding(tmp_path, monkeypatch):
     run, _ = _feature_run(tmp_path / "b", monkeypatch, plan, variant="mcp-datasets")
     monkeypatch.setattr(run, "dataset_snapshot", lambda b, t: _snapshot())
     assert "datasets unchanged" in run.phase_pre_plan_features()
+
+
+# ---------------------------------------------------------------------------
+# A throttled listing is retried, not read as a leftover or a failed sweep
+# ---------------------------------------------------------------------------
+
+
+def _throttle(code="ThrottlingException"):
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": "Rate exceeded"}}, "Op")
+
+
+def test_retry_throttled_backs_off_then_returns():
+    sleeps, calls = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 4:
+            raise _throttle()
+        return "ok"
+
+    assert tmt.retry_throttled(flaky, sleep=sleeps.append) == "ok"
+    assert sleeps == [2.0, 4.0, 8.0]
+
+
+def test_retry_throttled_raises_other_errors_at_once_and_a_lasting_throttle():
+    from botocore.exceptions import ClientError
+
+    sleeps = []
+
+    def denied():
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "Op")
+
+    with pytest.raises(ClientError):
+        tmt.retry_throttled(denied, sleep=sleeps.append)
+    assert sleeps == []
+    with pytest.raises(ClientError):
+        tmt.retry_throttled(
+            lambda: (_ for _ in ()).throw(_throttle()), attempts=3, sleep=sleeps.append
+        )
+    assert len(sleeps) == 2
+
+
+def test_the_inventory_rides_out_a_throttled_log_group_listing(tmp_path, monkeypatch):
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    for name in (
+        "_stacks",
+        "_buckets",
+        "_tables",
+        "_pools",
+        "_roles",
+        "_keys",
+        "_bda",
+        "_gateways",
+    ):
+        monkeypatch.setattr(tmt.Sweeper, name, lambda self: [])
+    attempts = []
+
+    def log_groups(self):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise _throttle()
+        return ["/aws/lambda/left"]
+
+    monkeypatch.setattr(tmt.Sweeper, "_log_groups", log_groups)
+    sweeper = tmt.Sweeper(tmt.Run(_settings(tmp_path)), {})
+    assert sweeper.inventory() == ["log group /aws/lambda/left"]
+    assert len(attempts) == 3
+
+
+class _ThrottledLogs(_FakeClients):
+    """A sweep whose log-group listing is throttled, as in the weekly run."""
+
+    def get_paginator(self, name):
+        if name == "describe_log_groups":
+            raise _throttle()
+        return super().get_paginator(name)
+
+
+def test_a_failed_listing_does_not_end_the_sweep(tmp_path, monkeypatch):
+    """Measured in a weekly run: a throttled log-group listing raised out of the
+    sweep, so the retained buckets after it were never deleted. The throttle here
+    outlasts every retry, which is the case the retries cannot absorb."""
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    fake = _ThrottledLogs()
+    monkeypatch.setattr(run, "boto", fake)
+    deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert fake.deleted == ["gitf2-input-x"]
+    assert deleted == ["bucket gitf2-input-x"]
+    assert len(errors) == 1 and errors[0].startswith("cannot list log groups:")
+
+
+def test_an_unlistable_kind_is_a_leftover_not_a_crash(tmp_path, monkeypatch):
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    monkeypatch.setattr(run, "boto", _ThrottledLogs())
+    left = tmt.Sweeper(run, {}).inventory()
+    assert "bucket gitf2-input-x" in left
+    assert any(x.startswith("log groups (cannot list:") for x in left)
+
+
+class _CountingLogs(_FakeClients):
+    def __init__(self):
+        super().__init__()
+        self.described = []
+
+    def describe_log_groups(self, logGroupNamePrefix):
+        self.described.append(logGroupNamePrefix)
+        return {"logGroups": [{"logGroupName": logGroupNamePrefix}]}
+
+
+def test_only_recorded_log_groups_outside_the_prefixes_are_described(
+    tmp_path, monkeypatch
+):
+    run = tmt.Run(_settings(tmp_path))
+    fake = _CountingLogs()
+    monkeypatch.setattr(run, "boto", fake)
+    old, new = run.s.old_name, run.s.new_name
+    recorded = [f"/aws/lambda/{old}-a", f"/{new}/lambda/B", "/upstream/odd-name"]
+    found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
+    assert fake.described == ["/upstream/odd-name"]
+    assert found == ["/upstream/odd-name"]
+
+
+class _ScanningLogs(_CountingLogs):
+    """The prefix scan returns every name the run's prefixes cover."""
+
+    def __init__(self, existing):
+        super().__init__()
+        self.existing = existing
+
+    def get_paginator(self, name):
+        if name != "describe_log_groups":
+            return super().get_paginator(name)
+        existing = self.existing
+
+        class _ByPrefix:
+            def paginate(self, logGroupNamePrefix):
+                return [
+                    {
+                        "logGroups": [
+                            {"logGroupName": n}
+                            for n in existing
+                            if n.startswith(logGroupNamePrefix)
+                        ]
+                    }
+                ]
+
+        return _ByPrefix()
+
+
+def test_a_recorded_log_group_under_a_prefix_is_still_found_without_a_describe(
+    tmp_path, monkeypatch
+):
+    """The skip is safe only because the prefix scan finds the same name: a
+    recorded group under a prefix must still be returned, from the scan."""
+    run = tmt.Run(_settings(tmp_path))
+    old = run.s.old_name
+    recorded = [f"/aws/lambda/{old}-a"]
+    fake = _ScanningLogs(existing=recorded)
+    monkeypatch.setattr(run, "boto", fake)
+    found = tmt.Sweeper(run, {"log_groups": recorded})._log_groups()
+    assert fake.described == []
+    assert found == recorded
+
+
+@pytest.mark.parametrize(
+    "error, absent",
+    [
+        (lambda: _stack_missing("x"), True),
+        (lambda: _throttle(), False),
+        (lambda: _throttle("AccessDenied"), False),
+    ],
+)
+def test_a_stack_probe_reads_only_not_found_as_absent(
+    tmp_path, monkeypatch, error, absent
+):
+    """A throttled or denied describe once read as "no stack", so preflight
+    passed with a stack carrying the run's name still standing."""
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    fake = _FakeClients()
+
+    def describe_stacks(StackName):
+        raise error()
+
+    fake.describe_stacks = describe_stacks
+    monkeypatch.setattr(run, "boto", fake)
+    left = tmt.Sweeper(run, {}).inventory()
+    unlisted = [x for x in left if x.startswith("stacks (cannot list:")]
+    assert (unlisted == []) is absent
+
+
+def test_a_kms_probe_reads_only_not_found_as_absent(tmp_path, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    fake = _FakeClients()
+    calls = {"code": "NotFoundException"}
+
+    def describe_key(KeyId):
+        raise ClientError({"Error": {"Code": calls["code"]}}, "DescribeKey")
+
+    fake.describe_key = describe_key
+    monkeypatch.setattr(run, "boto", fake)
+    sweeper = tmt.Sweeper(run, {"kms_keys": ["k1"]})
+    assert sweeper._keys() == []
+    calls["code"] = "AccessDeniedException"
+    with pytest.raises(ClientError):
+        sweeper._keys()
+
+
+# -- what the run's resources leave behind -------------------------------------
+
+#: The live run's names (2026-12-09): the leftover check reported nothing while
+#: five resources the upstream deployment created stood, none of them in a state
+#: by that name and none under either name prefix.
+LIVE_OLD, LIVE_NEW = "tfm1209o", "tfm1209n"
+CRAWLER_ROLE = "tfm1209o-99fhfovn-reporting-crawler-role-c2n56oy8"
+CRAWLER_SECURITY = (
+    "tfm1209o-99fhfovn-reporting-document-sections-crawler-security-c2n56oy8"
+)
+NEW_CRAWLER_ROLE = "tfm1209n-DocumentSectionsCrawlerRole-9f5ab699"
+NEW_CRAWLER_SECURITY = "tfm1209n-document-sections-crawler-security-config-v2"
+
+
+def _tf_resource(tf_type, name, attrs, module="", mode="managed", provider="aws"):
+    """One resource as ``terraform state pull`` writes it (format version 4)."""
+    out = {
+        "mode": mode,
+        "type": tf_type,
+        "name": name,
+        "provider": f'provider["registry.terraform.io/hashicorp/{provider}"]',
+        "instances": [
+            {
+                "schema_version": 0,
+                "attributes": attrs,
+                "sensitive_attributes": [],
+                "dependencies": [],
+            }
+        ],
+    }
+    if module:
+        out["module"] = module
+    return out
+
+
+def _tf_state(resources):
+    return {
+        "version": 4,
+        "terraform_version": "1.17.1",
+        "serial": 1,
+        "lineage": "00000000-0000-0000-0000-000000000000",
+        "outputs": {},
+        "resources": resources,
+        "check_results": None,
+    }
+
+
+def _upstream_state():
+    """The resource shapes of the live run's old (upstream) state, read from that
+    run's recorded ``old-before.tfstate``: the attribute names and values each
+    derivation reads, plus decoys a derivation must not follow."""
+    api = "module.genai_idp_accelerator.module.processing_environment_api[0]"
+    reporting = "module.genai_idp_accelerator.module.reporting[0]"
+    return _tf_state(
+        [
+            # Upstream names some Lambdas <Name>-<suffix>, outside both prefixes.
+            _tf_resource(
+                "aws_lambda_function",
+                "configuration_resolver",
+                {
+                    "function_name": "ConfigurationResolver-bc6zs6hm",
+                    "id": "ConfigurationResolver-bc6zs6hm",
+                    "logging_config": [
+                        {"log_group": "/aws/lambda/ConfigurationResolver-bc6zs6hm"}
+                    ],
+                },
+                module=api,
+            ),
+            _tf_resource(
+                "aws_lambda_function",
+                "copy_to_baseline_resolver",
+                {
+                    "function_name": "CopyToBaselineResolver-bc6zs6hm",
+                    "id": "CopyToBaselineResolver-bc6zs6hm",
+                },
+                module=api,
+            ),
+            # Under the old prefix: the prefix scan already finds its group.
+            _tf_resource(
+                "aws_lambda_function",
+                "abort_workflow",
+                {"function_name": "tfm1209o-99fhfovn-api-abort-workflow"},
+                module=api,
+            ),
+            # A data source names something the state did not create.
+            _tf_resource(
+                "aws_lambda_function",
+                "shared",
+                {"function_name": "SharedFunction"},
+                mode="data",
+            ),
+            # A function configured to log into a shared group: only its own
+            # default group is derived, never the configured one.
+            _tf_resource(
+                "aws_lambda_function",
+                "logs_elsewhere",
+                {
+                    "function_name": "LogsElsewhere-bc6zs6hm",
+                    "logging_config": [{"log_group": "/shared/application"}],
+                },
+                module=api,
+            ),
+            _tf_resource(
+                "aws_api_gateway_rest_api",
+                "http_api",
+                {"id": "mnahv65yji", "name": "tfm1209o-99fhfovn-api-api"},
+                module=api,
+            ),
+            _tf_resource(
+                "aws_api_gateway_stage",
+                "api",
+                {
+                    "id": "ags-mnahv65yji-api",
+                    "rest_api_id": "mnahv65yji",
+                    "stage_name": "api",
+                },
+                module=api,
+            ),
+            # A stage of a REST API this state does not manage.
+            _tf_resource(
+                "aws_api_gateway_stage",
+                "foreign",
+                {"rest_api_id": "zzzzzzzzzz", "stage_name": "prod"},
+                module=api,
+            ),
+            _tf_resource(
+                "aws_api_gateway_deployment",
+                "http_api",
+                {"rest_api_id": "mnahv65yji", "stage_name": None},
+                module=api,
+            ),
+            _tf_resource(
+                "aws_iam_role",
+                "document_sections_crawler_role",
+                {"name": CRAWLER_ROLE, "path": "/"},
+                module=reporting,
+            ),
+            _tf_resource(
+                "aws_glue_security_configuration",
+                "document_sections_crawler_security",
+                {"name": CRAWLER_SECURITY},
+                module=reporting,
+            ),
+            _tf_resource(
+                "aws_glue_crawler",
+                "document_sections_crawler",
+                {
+                    "name": "tfm1209o-99fhfovn-reporting-document-sections-crawler",
+                    "role": CRAWLER_ROLE,
+                    "security_configuration": CRAWLER_SECURITY,
+                },
+                module=reporting,
+            ),
+            # No security configuration: Glue writes to the Region's shared
+            # /aws-glue/crawlers, which must never be derived.
+            _tf_resource(
+                "aws_glue_crawler",
+                "plain",
+                {"name": "plain-crawler", "role": CRAWLER_ROLE},
+                module=reporting,
+            ),
+            # A role this state does not manage.
+            _tf_resource(
+                "aws_glue_crawler",
+                "foreign_role",
+                {
+                    "name": "foreign-role-crawler",
+                    "role": "arn:aws:iam::000000000000:role/SharedGlueRole",
+                    "security_configuration": CRAWLER_SECURITY,
+                },
+                module=reporting,
+            ),
+            _tf_resource(
+                "aws_kms_alias",
+                "encryption_key",
+                {
+                    "id": "alias/idp-unified-mgrl2kr0",
+                    "name": "alias/idp-unified-mgrl2kr0",
+                    "target_key_id": "5c22615f-3f61-4aeb-84bf-4c41b41549cc",
+                },
+            ),
+            _tf_resource(
+                "aws_kms_alias",
+                "shared",
+                {"name": "alias/shared-team-key"},
+                mode="data",
+            ),
+        ]
+    )
+
+
+def _module_state():
+    """The live run's new state (this repository's module, ``awscc`` types)."""
+    return _tf_state(
+        [
+            _tf_resource(
+                "aws_lambda_function",
+                "multi_doc_prepare",
+                {"function_name": "GENAIIDP-tfm1209n-MultiDocPrepare"},
+            ),
+            _tf_resource(
+                "awscc_apigateway_rest_api",
+                "http_api",
+                {"id": "41tvjkdr64", "rest_api_id": "41tvjkdr64"},
+                provider="awscc",
+            ),
+            _tf_resource(
+                "awscc_apigateway_stage",
+                "http_api_stage",
+                {
+                    "id": "41tvjkdr64|api",
+                    "rest_api_id": "41tvjkdr64",
+                    "stage_name": "api",
+                },
+                provider="awscc",
+            ),
+            _tf_resource("aws_iam_role", "crawler_role", {"name": NEW_CRAWLER_ROLE}),
+            _tf_resource(
+                "awscc_glue_security_configuration",
+                "document_sections_crawler_security_configuration_v2",
+                {"id": NEW_CRAWLER_SECURITY, "name": NEW_CRAWLER_SECURITY},
+                provider="awscc",
+            ),
+            _tf_resource(
+                "awscc_glue_crawler",
+                "document_sections_crawler",
+                {
+                    "name": "tfm1209n-document-sections-crawler",
+                    "role": NEW_CRAWLER_ROLE,
+                    "crawler_security_configuration": NEW_CRAWLER_SECURITY,
+                },
+                provider="awscc",
+            ),
+            _tf_resource(
+                "awscc_kms_alias",
+                "customer_managed_encryption_key_alias",
+                {
+                    "id": "alias/tfm1209n-customer-encryption-key",
+                    "alias_name": "alias/tfm1209n-customer-encryption-key",
+                },
+                provider="awscc",
+            ),
+        ]
+    )
+
+
+#: What each state's resources leave behind, written out from the live run's
+#: listing rather than computed.
+UPSTREAM_IMPLIED = [
+    f"/aws-glue/crawlers-role/{CRAWLER_ROLE}-{CRAWLER_SECURITY}",
+    "/aws/lambda/ConfigurationResolver-bc6zs6hm",
+    "/aws/lambda/CopyToBaselineResolver-bc6zs6hm",
+    "/aws/lambda/LogsElsewhere-bc6zs6hm",
+    "/aws/lambda/tfm1209o-99fhfovn-api-abort-workflow",
+    "API-Gateway-Execution-Logs_mnahv65yji/api",
+]
+MODULE_IMPLIED = [
+    f"/aws-glue/crawlers-role/{NEW_CRAWLER_ROLE}-{NEW_CRAWLER_SECURITY}",
+    "/aws/lambda/GENAIIDP-tfm1209n-MultiDocPrepare",
+    "API-Gateway-Execution-Logs_41tvjkdr64/api",
+]
+RUN_ALIASES = ["alias/idp-unified-mgrl2kr0", "alias/tfm1209n-customer-encryption-key"]
+
+#: Standing in the account beside the run's leftovers, and not the run's: each is
+#: what one of the derivations above would reach if it followed a decoy.
+NOT_THE_RUNS_LOG_GROUPS = [
+    "/aws-glue/crawlers",
+    "/aws-glue/crawlers-role/SharedGlueRole-" + CRAWLER_SECURITY,
+    "/aws/lambda/SharedFunction",
+    "/aws/lambda/ConfigurationResolver-otherrun",
+    "/shared/application",
+    "API-Gateway-Execution-Logs_zzzzzzzzzz/prod",
+    "API-Gateway-Execution-Logs_mnahv65yji/prod",
+]
+NOT_THE_RUNS_ALIASES = ["alias/shared-team-key", "alias/idp-unified-otherrun"]
+
+
+def test_the_upstream_state_implies_exactly_its_runtime_log_groups():
+    assert tmt.implied_log_groups(_upstream_state()) == UPSTREAM_IMPLIED
+
+
+def test_the_module_state_implies_exactly_its_runtime_log_groups():
+    assert tmt.implied_log_groups(_module_state()) == MODULE_IMPLIED
+
+
+def test_a_resource_missing_its_name_has_no_implied_log_group():
+    """A REST API without an id, a stage without one, a role without a name and a
+    crawler without a role must not pair up through the empty string."""
+    state = _tf_state(
+        [
+            _tf_resource("aws_api_gateway_rest_api", "a", {"id": ""}),
+            _tf_resource(
+                "aws_api_gateway_stage", "s", {"rest_api_id": "", "stage_name": "api"}
+            ),
+            _tf_resource("aws_iam_role", "r", {"name": ""}),
+            _tf_resource("aws_glue_security_configuration", "c", {"name": "conf"}),
+            _tf_resource(
+                "aws_glue_crawler", "g", {"role": "", "security_configuration": "conf"}
+            ),
+            _tf_resource("aws_lambda_function", "f", {"function_name": ""}),
+        ]
+    )
+    assert tmt.implied_log_groups(state) == []
+
+
+def test_physical_names_record_the_implied_log_groups_and_the_aliases():
+    names = tmt.merge_names(
+        tmt.physical_names(_upstream_state()), tmt.physical_names(_module_state())
+    )
+    assert names["log_groups"] == sorted(UPSTREAM_IMPLIED + MODULE_IMPLIED)
+    assert names["kms_aliases"] == RUN_ALIASES
+
+
+class _LeftAccount:
+    """An account holding the live run's five leftovers, the module's own, and
+    resources of the same kinds that are not the run's. Records every delete."""
+
+    def __init__(self, log_groups, aliases):
+        self.log_groups = set(log_groups)
+        self.aliases = set(aliases)
+        self.deleted = []
+
+    def __call__(self, service):
+        return self
+
+    def list_buckets(self):
+        return {"Buckets": []}
+
+    def get_paginator(self, name):
+        if name == "describe_log_groups":
+            groups = self.log_groups
+
+            class _ByPrefix:
+                def paginate(self, logGroupNamePrefix):
+                    return [
+                        {
+                            "logGroups": [
+                                {"logGroupName": n}
+                                for n in sorted(groups)
+                                if n.startswith(logGroupNamePrefix)
+                            ]
+                        }
+                    ]
+
+            return _ByPrefix()
+        return {
+            "list_tables": _Pages("TableNames", []),
+            "list_user_pools": _Pages("UserPools", []),
+            "list_roles": _Pages("Roles", []),
+        }[name]
+
+    def describe_log_groups(self, logGroupNamePrefix):
+        return {
+            "logGroups": [
+                {"logGroupName": n}
+                for n in sorted(self.log_groups)
+                if n.startswith(logGroupNamePrefix)
+            ]
+        }
+
+    def describe_key(self, KeyId):
+        from botocore.exceptions import ClientError
+
+        if KeyId in self.aliases:
+            return {"KeyMetadata": {"KeyId": "k", "KeyState": "PendingDeletion"}}
+        raise ClientError({"Error": {"Code": "NotFoundException"}}, "DescribeKey")
+
+    def describe_stacks(self, StackName):
+        raise _stack_missing(StackName)
+
+    def delete_log_group(self, logGroupName):
+        self.deleted.append(("log group", logGroupName))
+        self.log_groups.discard(logGroupName)
+
+    def delete_alias(self, AliasName):
+        self.deleted.append(("kms alias", AliasName))
+        self.aliases.discard(AliasName)
+
+
+def _left_run(tmp_path, monkeypatch):
+    run = tmt.Run(_settings(tmp_path, old_name=LIVE_OLD, new_name=LIVE_NEW))
+    account = _LeftAccount(
+        UPSTREAM_IMPLIED + MODULE_IMPLIED + NOT_THE_RUNS_LOG_GROUPS,
+        RUN_ALIASES + NOT_THE_RUNS_ALIASES,
+    )
+    monkeypatch.setattr(run, "boto", account)
+    run.ctx["oldNames"] = tmt.physical_names(_upstream_state())
+    run.ctx["newNames"] = tmt.physical_names(_module_state())
+    return run, account
+
+
+def _recorded(run):
+    return tmt.merge_names(run.ctx["oldNames"], run.ctx["newNames"])
+
+
+def test_the_leftover_listing_is_exactly_the_runs_leftovers(tmp_path, monkeypatch):
+    run, _ = _left_run(tmp_path, monkeypatch)
+    left = tmt.Sweeper(run, _recorded(run)).inventory()
+    assert sorted(left) == sorted(
+        [f"log group {n}" for n in UPSTREAM_IMPLIED + MODULE_IMPLIED]
+        + [f"kms alias {a}" for a in RUN_ALIASES]
+    )
+
+
+def test_the_sweep_deletes_exactly_the_runs_leftovers(tmp_path, monkeypatch):
+    run, account = _left_run(tmp_path, monkeypatch)
+    deleted, errors = tmt.Sweeper(run, _recorded(run)).sweep()
+    assert errors == []
+    assert sorted(account.deleted) == sorted(
+        [("log group", n) for n in UPSTREAM_IMPLIED + MODULE_IMPLIED]
+        + [("kms alias", a) for a in RUN_ALIASES]
+    )
+    # What is left is exactly what was never the run's.
+    assert account.log_groups == set(NOT_THE_RUNS_LOG_GROUPS)
+    assert account.aliases == set(NOT_THE_RUNS_ALIASES)
+
+
+def test_every_sweep_target_is_recorded_or_under_a_prefix(tmp_path, monkeypatch):
+    """The safety rule itself, over every delete the sweep made: each name is in
+    one of the run's recorded states or starts with one of its exact prefixes."""
+    run, account = _left_run(tmp_path, monkeypatch)
+    recorded = _recorded(run)
+    tmt.Sweeper(run, recorded).sweep()
+    kinds = {"log group": "log_groups", "kms alias": "kms_aliases"}
+    assert account.deleted
+    for kind, name in account.deleted:
+        assert tmt.owned_name(name, LIVE_OLD, LIVE_NEW, recorded[kinds[kind]]), name
+
+
+def test_with_nothing_recorded_no_runtime_name_is_selected(tmp_path, monkeypatch):
+    """Preflight inventories with nothing recorded: the derived kinds must then
+    reach only what the prefixes cover, so a prior run's leftovers carrying
+    neither name do not block this one, and are not this run's to delete."""
+    run, account = _left_run(tmp_path, monkeypatch)
+    left = tmt.Sweeper(run, {}).inventory()
+    assert sorted(left) == [
+        "log group /aws/lambda/tfm1209o-99fhfovn-api-abort-workflow"
+    ]
+
+
+def test_the_leftover_check_fails_while_the_runs_leftovers_stand(tmp_path, monkeypatch):
+    run, _ = _left_run(tmp_path, monkeypatch)
+    with pytest.raises(tmt.PhaseFailed) as failed:
+        run.phase_leftover_check()
+    for name in (
+        "/aws/lambda/ConfigurationResolver-bc6zs6hm",
+        "/aws/lambda/CopyToBaselineResolver-bc6zs6hm",
+        "API-Gateway-Execution-Logs_mnahv65yji/api",
+        f"/aws-glue/crawlers-role/{CRAWLER_ROLE}-{CRAWLER_SECURITY}",
+    ):
+        assert f"log group {name}" in run.ctx["leftovers"]
+    assert "kms alias alias/idp-unified-mgrl2kr0" in run.ctx["leftovers"]
+    assert "11 resources still stand" in str(failed.value)
+
+
+def test_the_leftover_check_is_clean_after_the_sweep(tmp_path, monkeypatch):
+    run, _ = _left_run(tmp_path, monkeypatch)
+    tmt.Sweeper(run, _recorded(run)).sweep()
+    assert run.phase_leftover_check() == "nothing left"
+
+
+def _crawler_state(role, configuration, managed_role, managed_configuration):
+    resources = [
+        _tf_resource(
+            "aws_glue_crawler",
+            "c",
+            {"name": "c", "role": role, "security_configuration": configuration},
+        )
+    ]
+    if managed_role:
+        resources.append(_tf_resource("aws_iam_role", "r", {"name": managed_role}))
+    if managed_configuration:
+        resources.append(
+            _tf_resource(
+                "aws_glue_security_configuration", "s", {"name": managed_configuration}
+            )
+        )
+    return _tf_state(resources)
+
+
+@pytest.mark.parametrize(
+    ("role", "configuration", "managed_role", "managed_configuration", "implied"),
+    [
+        # Both managed: the crawler's own group.
+        ("tfm-r", "tfm-c", "tfm-r", "tfm-c", ["/aws-glue/crawlers-role/tfm-r-tfm-c"]),
+        # A role ARN with a path: its last segment is the role's name.
+        (
+            "arn:aws:iam::000000000000:role/service/tfm-r",
+            "tfm-c",
+            "tfm-r",
+            "tfm-c",
+            ["/aws-glue/crawlers-role/tfm-r-tfm-c"],
+        ),
+        # The ARN's path is not the role's name.
+        ("arn:aws:iam::000000000000:role/tfm-r/other", "tfm-c", "tfm-r", "tfm-c", []),
+        # A security configuration this state does not manage.
+        ("tfm-r", "shared-c", "tfm-r", "tfm-c", []),
+        ("tfm-r", "shared-c", "tfm-r", None, []),
+        # A configuration name an empty managed one would pair with.
+        ("tfm-r", "", "tfm-r", "", []),
+        # Names that would make the derived name ambiguous.
+        ("tfm/r", "tfm-c", "tfm/r", "tfm-c", []),
+        ("tfm-r", "tfm:c", "tfm-r", "tfm:c", []),
+        ("tfm r", "tfm-c", "tfm r", "tfm-c", []),
+    ],
+)
+def test_a_crawler_implies_its_group_only_under_managed_names(
+    role, configuration, managed_role, managed_configuration, implied
+):
+    state = _crawler_state(role, configuration, managed_role, managed_configuration)
+    assert tmt.implied_log_groups(state) == implied
+
+
+@pytest.mark.parametrize(
+    ("function", "implied"),
+    [
+        ("Fn-x", ["/aws/lambda/Fn-x"]),
+        (" ", []),
+        ("Fn x", []),
+        ("arn:aws:lambda:us-west-2:000000000000:function:Fn-x", []),
+        (None, []),
+        (["Fn-x"], []),
+    ],
+)
+def test_only_a_plain_function_name_implies_a_group(function, implied):
+    state = _tf_state(
+        [_tf_resource("aws_lambda_function", "f", {"function_name": function})]
+    )
+    assert tmt.implied_log_groups(state) == implied
+
+
+def test_a_legacy_deployment_stage_of_a_managed_api_implies_its_group():
+    state = _tf_state(
+        [
+            _tf_resource("aws_api_gateway_rest_api", "a", {"id": "abc123"}),
+            _tf_resource(
+                "aws_api_gateway_deployment",
+                "d",
+                {"rest_api_id": "abc123", "stage_name": "prod"},
+            ),
+        ]
+    )
+    assert tmt.implied_log_groups(state) == ["API-Gateway-Execution-Logs_abc123/prod"]
+
+
+@pytest.mark.parametrize(
+    ("alias", "kept"),
+    [
+        ("alias/idp-unified-x", True),
+        ("alias/team/idp-unified-x", True),
+        ("alias/aws/s3", False),
+        ("alias/", False),
+        ("alias/ ", False),
+        ("idp-unified-x", False),
+    ],
+)
+def test_only_a_whole_customer_alias_is_recorded_and_probed(
+    tmp_path, monkeypatch, alias, kept
+):
+    state = _tf_state([_tf_resource("aws_kms_alias", "a", {"name": alias})])
+    assert tmt.physical_names(state)["kms_aliases"] == ([alias] if kept else [])
+    # The probe refuses the same names even when a context records one.
+    run = tmt.Run(_settings(tmp_path))
+    account = _LeftAccount([], [alias])
+    monkeypatch.setattr(run, "boto", account)
+    assert tmt.Sweeper(run, {"kms_aliases": [alias]})._aliases() == (
+        [alias] if kept else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "absent"),
+    [
+        ("NotFoundException", True),
+        ("AccessDeniedException", False),
+        ("ThrottlingException", False),
+    ],
+)
+def test_an_alias_probe_reads_only_not_found_as_absent(
+    tmp_path, monkeypatch, code, absent
+):
+    """A denied or throttled probe read as "no alias" would let the leftover check
+    report clean with the alias standing."""
+    from botocore.exceptions import ClientError
+
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    run = tmt.Run(_settings(tmp_path))
+    account = _LeftAccount([], [])
+
+    def describe_key(KeyId):
+        raise ClientError({"Error": {"Code": code}}, "DescribeKey")
+
+    account.describe_key = describe_key
+    monkeypatch.setattr(run, "boto", account)
+    left = tmt.Sweeper(run, {"kms_aliases": ["alias/idp-unified-x"]}).inventory()
+    unlisted = [x for x in left if x.startswith("kms aliases (cannot list:")]
+    assert (unlisted == []) is absent
+
+
+def _resumed_run(tmp_path, monkeypatch, targets):
+    """A context written before aliases were recorded, whose old state saved
+    before detach still names the upstream alias."""
+    run, account = _left_run(tmp_path, monkeypatch)
+    run.ctx["oldNames"].pop("kms_aliases")
+    run.ctx["newNames"].pop("kms_aliases")
+    state = _upstream_state()
+    state["resources"].append(
+        _tf_resource("aws_s3_bucket", "input_bucket", {"bucket": "tfm1209o-in"})
+    )
+    (tmp_path / "old-before.tfstate").write_text(json.dumps(state))
+    if targets is not None:
+        run.ctx["snapshotTargets"] = targets
+    return run, account
+
+
+def test_a_resumed_run_recovers_the_alias_from_the_saved_old_state(
+    tmp_path, monkeypatch
+):
+    run, _ = _resumed_run(
+        tmp_path, monkeypatch, {"buckets": ["tfm1209o-in"], "tables": []}
+    )
+    assert "alias/idp-unified-mgrl2kr0" in run.recorded_names()["kms_aliases"]
+    with pytest.raises(tmt.PhaseFailed):
+        run.phase_leftover_check()
+    assert "kms alias alias/idp-unified-mgrl2kr0" in run.ctx["leftovers"]
+
+
+@pytest.mark.parametrize(
+    "targets",
+    [
+        None,  # this context never took a snapshot
+        {"buckets": ["another-runs-bucket"], "tables": []},  # another run's file
+    ],
+)
+def test_a_saved_old_state_that_is_not_this_runs_is_not_read(
+    tmp_path, monkeypatch, targets
+):
+    run, _ = _resumed_run(tmp_path, monkeypatch, targets)
+    assert run.recorded_names().get("kms_aliases", []) == []

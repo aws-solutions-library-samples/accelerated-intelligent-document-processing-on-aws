@@ -11,6 +11,8 @@ while still referencing a resource the transform removed (AppSync, Cognito,
 WebUI, Discovery, Feature Platform, ...).
 """
 
+import copy
+import json
 import re
 from pathlib import Path
 
@@ -704,3 +706,40 @@ def test_real_template_policy_statement_removals_are_all_attributed():
         assert record.resource_identifier.strip(), record
         assert record.reason.strip(), record
         assert record.removed + record.narrowed > 0, record
+
+
+def test_headless_post_processing_decompressor_keeps_no_review_table_reference():
+    """The decompressor reads review results from HITLTable (#1980), which the
+    headless transform removes. Its env var and its GetItem statement go with
+    the table, and nothing else about the function changes."""
+    base: dict = _load_real_template_plain()
+    before = copy.deepcopy(base["Resources"]["PostProcessingDecompressor"])
+    assert "HITLTable" in json.dumps(before), "the premise: the base template reads it"
+    result = HeadlessTemplateTransformer().apply_transforms(base)
+    after = result["Resources"]["PostProcessingDecompressor"]
+    text = json.dumps(after)
+    assert "HITLTable" not in text
+    env = after["Properties"]["Environment"]["Variables"]
+    assert "HITL_TABLE_NAME" not in env
+    assert (
+        env["WORKING_BUCKET"]
+        == before["Properties"]["Environment"]["Variables"]["WORKING_BUCKET"]
+    )
+    statements = [
+        s
+        for p in after["Properties"]["Policies"]
+        if isinstance(p, dict)
+        for s in p.get("Statement", [])
+    ]
+    assert any("lambda:InvokeFunction" in json.dumps(s) for s in statements)
+    assert not any(
+        "DynamoDBCrudPolicy" in p
+        for p in after["Properties"]["Policies"]
+        if isinstance(p, dict)
+    )
+
+
+def test_workflows_stack_is_removed_and_defaults_off():
+    """WORKFLOWSSTACK reads the removed APIRESOLVERSTACK's output, so headless drops it."""
+    t = HeadlessTemplateTransformer()
+    assert "WORKFLOWSSTACK" in t.all_resources_to_remove

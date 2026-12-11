@@ -657,6 +657,16 @@ Resources:
                       type: string
                       description: "Feature - select one of the supported OCR feature types"
                       enum: ["TABLES", "FORMS", "SIGNATURES", "LAYOUT"]
+              mark_handwriting:
+                type: boolean
+                default: false
+                title: Mark handwriting in page text
+                description: >-
+                  Adds "(HANDWRITING)" after text Textract read as handwriting,
+                  so prompts can prefer printed values without page images.
+                  Only used if backend is 'textract'.
+                order: 7
+                dependsOn: { field: "backend", values: ["textract"] }
               system_prompt:
                 type: string
                 title: System prompt
@@ -2387,8 +2397,8 @@ Resources:
                         dependsOn: { field: "enabled", value: true }
               forced_tool:
                 type: object
-                sectionLabel: Schema Enforcement (experimental)
-                description: "Send the document schema to the model as a required tool rather than describing it in the prompt, so the response structure is enforced by the API. EXPERIMENTAL and off by default: this constrains the SHAPE of the reply, not the accuracy of the values in it, and whether it helps is still being measured. Models reached through a custom Lambda hook or the GPT-5.x route cannot use it and fall back to the prompt automatically. Applies to Simple extraction only (Advanced already sends a tool schema), so this is shown only when Extraction mode is 'simple'."
+                sectionLabel: "Schema Enforcement: Forced Tool (experimental)"
+                description: "Best-effort schema enforcement: send the document schema to the model as a tool it must call, rather than describing it in the prompt. The model can still answer in prose, which is then read as usual. For a reply that is guaranteed to match the schema on Claude models, use Schema Enforcement: Structured Outputs instead; where it applies, it replaces the forced tool for that request. EXPERIMENTAL and off by default: this constrains the SHAPE of the reply, not the accuracy of the values in it. Models reached through a custom Lambda hook or the GPT-5.x route, and Claude Sonnet 5.5 and Opus 5.5, cannot use it and fall back to the prompt automatically. Applies to Simple extraction only (Advanced already sends a tool schema), so this is shown only when Extraction mode is 'simple'. [Learn more](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/schema-enforcement/)"
                 order: 4.05
                 dependsOn: { field: "extraction.mode", value: "simple" }
                 properties:
@@ -2403,6 +2413,18 @@ Resources:
                     default: true
                     order: 1
                     dependsOn: { field: "enabled", value: true }
+              structured_output:
+                type: object
+                sectionLabel: "Schema Enforcement: Structured Outputs (experimental)"
+                description: "Guaranteed schema enforcement: send the document schema to a Claude model as a Bedrock structured-outputs JSON Schema (constrained decoding), so the reply is always valid JSON that matches it. Unlike Schema Enforcement: Forced Tool, the model cannot answer in prose. EXPERIMENTAL and off by default: on long invoices it lost line items unless the list's description asked for every row. Where it applies it replaces the forced tool for that request; other models, a custom Lambda hook, or a schema beyond its limits run as if it were off. Simple extraction only. [Learn more](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/schema-enforcement/)"
+                order: 4.06
+                dependsOn: { field: "extraction.mode", value: "simple" }
+                properties:
+                  enabled:
+                    type: boolean
+                    description: "Constrain the reply to your document schema with Bedrock structured outputs. Claude models only. Off by default — measure on your own documents before enabling it."
+                    default: false
+                    order: 0
               multi_instance_detection:
                 type: object
                 sectionLabel: Multi-instance Section Detection
@@ -5472,6 +5494,9 @@ Resources:
           # test run is pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries for the review queue writes this function
+          # makes are written to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref BDAProcessResultsFunctionLogGroup
       Policies:
@@ -6769,6 +6794,9 @@ Resources:
           # test run is pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries for the review queue writes this function
+          # makes are written to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref ProcessResultsFunctionLogGroup
       Policies:
@@ -6909,6 +6937,9 @@ Resources:
           # pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries (routed, rerouted, ...) are written to the
+          # tracking table in the queue's own transaction.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref RoutingFunctionLogGroup
       Policies:
@@ -6932,11 +6963,14 @@ Resources:
           - !Ref AWS::NoValue
         - !Ref LambdaECRAccessPolicy
         # The document's tracking row: its review attributes are written, never
-        # the row created or deleted.
+        # the row created or deleted. PutItem writes only the document history
+        # entries (SK hist#...); a DynamoDB policy cannot restrict a sort-key
+        # prefix, so it is table-wide.
         - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTable}"
         # The configuration is read at the revision the document is pinned to.
@@ -7063,6 +7097,9 @@ Resources:
           # pinned to one (config_revisions/ prefix).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           HITL_TABLE_NAME: !Ref HITLTableName
+          # Document history entries (completed review, field edits recorded at
+          # finalize) are written to the tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref ApplyReviewChangesFunctionLogGroup
       Policies:
@@ -7083,11 +7120,14 @@ Resources:
           - !Ref AWS::NoValue
         - !Ref LambdaECRAccessPolicy
         # The document's tracking row: its review attributes are written, never
-        # the row created or deleted.
+        # the row created or deleted. PutItem writes only the document history
+        # entries (SK hist#...); a DynamoDB policy cannot restrict a sort-key
+        # prefix, so it is table-wide.
         - Statement:
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTable}"
         # The configuration is read at the revision the document is pinned to.
@@ -7391,6 +7431,20 @@ Resources:
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::${WorkingBucket}/compressed_documents/*'
+              # Review results (#1980): a run after a questionnaire review carries
+              # references to its results, which the dispatcher reads from the
+              # review table for each hook event and, when together they are
+              # large, writes to the working bucket under review_results/.
+              # GetItem only: the dispatcher never writes the review table.
+              - !If
+                - HasHITLTable
+                - Effect: Allow
+                  Action: dynamodb:GetItem
+                  Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}'
+                - !Ref AWS::NoValue
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${WorkingBucket}/review_results/*'
               # Two parallel allow paths for hook Lambdas:
               #
               # 1. Tag-based ABAC for vertical-product packs. Pack-shipped
@@ -7451,6 +7505,9 @@ Resources:
           # S3 as a compressed reference for the next step. Unused when hooks
           # are read-only or return their own compressed reference.
           WORKING_BUCKET: !Ref WorkingBucket
+          # Where the review results a run references are read (#1980). Empty on
+          # a stack with no review queues, where no run carries any.
+          HITL_TABLE_NAME: !Ref HITLTableName
       LoggingConfig:
         LogGroup: !Ref PipelineHooksDispatcherFunctionLogGroup
 

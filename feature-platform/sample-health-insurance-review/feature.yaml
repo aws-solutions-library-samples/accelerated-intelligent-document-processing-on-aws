@@ -3,11 +3,11 @@
 # exercises every part of the Feature Platform contract that the minimal
 # docs-by-status sample does not: a bundled config preset (applied at install
 # as a non-active configuration profile), a postRuleValidation pipeline hook, host
-# GraphQL calls from the feature UI (Rules Discovery), and a multi-route
+# API calls from the feature UI (Rules Discovery), and a multi-route
 # feature API backed by the feature's own DynamoDB table.
 featureId: sample-health-insurance-review
 displayName: "Sample: Health Insurance Review"
-version: 0.2.4
+version: 0.2.7
 description: |
   Illustrative lightweight health insurance claims review vertical built on the IDP 
   Accelerator rule validation pipeline. Ships a prior-authorization config preset,

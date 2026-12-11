@@ -76,7 +76,7 @@ When disabled, these resources are not created, reducing deployment complexity a
 
 ## Current Capabilities
 
-The AgentCore Gateway provides five integrated tools for document processing and analytics:
+The AgentCore Gateway provides seven integrated tools for document processing and analytics:
 
 ### search
 
@@ -158,9 +158,23 @@ Process documents from S3 or base64 content. To process documents via S3:
   "profile": {
     "type": "string",
     "description": "Optional Configuration Profile to process under. Without it the destination decides (a configured prefix mapping, else the active profile)."
+  },
+  "attributes": {
+    "type": "object",
+    "description": "Optional document attributes stored with every queued document and returned with its results."
   }
 }
 ```
+
+`attributes` is a JSON object of key to value, for example
+`{"account_id": "ACME-0042"}`, attached to every document the call queues and
+returned unchanged with its results. Keys match `^[a-z0-9][a-z0-9_-]{0,62}$` and
+values are strings, numbers, booleans or flat lists of those; the full rules are in
+[Document Attributes](./document-attributes.md#rules). An invalid set is refused
+with `"error": "invalid_attributes"` and a message naming each key and the rule it
+broke, before anything is uploaded. The tool passes the set to the SDK, which
+stores it inline or in a sidecar. Attribute values are not written to the MCP
+server's logs.
 
 **Output Schema:**
 ```json
@@ -195,7 +209,8 @@ Process documents from S3 or base64 content. To process documents via S3:
     "arguments": {
       "content": "JVBERi0xLjQKJeLjz9MNCjEgMCBvYmo...",
       "name": "invoice.pdf",
-      "prefix": "mcp-batch"
+      "prefix": "mcp-batch",
+      "attributes": {"account_id": "ACME-0042"}
     }
   }
 }
@@ -412,6 +427,102 @@ Exactly one of `batch_id` or `document_id` must be provided; passing neither ret
 }
 ```
 
+### lookup_documents
+
+Find the documents whose [document attribute](./document-attributes.md#looking-documents-up-by-attribute)
+holds a value, for an attribute key an Admin has indexed. Admin, Author and Viewer
+callers only, and only documents in the caller's configuration scope are returned.
+A document a Test Studio run submitted is never returned, whatever the caller's role
+(see [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
+**Parameters:**
+- `key` (string, required): an indexed attribute key, such as `account_id`
+- `value` (string, required): the value, compared exactly
+- `value_type` (string, optional): `string` (default), `number` or `boolean`;
+  values are typed, so the string `42` does not match the number `42`
+- `limit` (integer, optional): documents to return (default 25, at most 100)
+
+```json
+{
+  "success": true,
+  "documents": [
+    {
+      "document_id": "statements/acme-2026-11.pdf",
+      "status": "COMPLETED",
+      "config_version": "bank-statements",
+      "initial_event_time": "2026-11-30T09:12:03+00:00",
+      "completion_time": "2026-11-30T09:14:41+00:00",
+      "attributes": {"account_id": "ACME-0042"}
+    }
+  ],
+  "more_available": false
+}
+```
+
+The tool returns no page token, because a resume position names the last document
+read, which can be one outside the caller's scope. When `more_available` is true,
+narrow the query or use the API operation. A key that is not indexed is refused with
+a message saying so. `documents` is listed in the result's `provenance` envelope.
+
+### review_results
+
+Read a document's [review results](./review-queues.md#questionnaires): what
+reviewers submitted on a review queue's questionnaire when they completed or
+rejected the document. Admin callers only, as on the REST API, and never a caller
+with a configuration scope, because results are not filtered by scope. The tool
+only reads: answers are submitted in the web UI or through the REST API, never
+through MCP. Answers are user input, and the tool's results say so. The solution's
+own models never receive them; if you add this stack's MCP server to Agent Chat as
+an external MCP server, they would, so do not give Agent Chat an Admin credential
+for it.
+
+**Parameters:**
+- `document_id` (string, required): the document's object key, or its `s3://`
+  reference
+- `cycle_id` (string, optional): one review cycle's id, to read only that review's
+  result. Without it, every result of the document's current processing is
+  returned, oldest first
+
+```json
+{
+  "success": true,
+  "cycle_id": null,
+  "count": 1,
+  "results": [
+    {
+      "queue": "claims",
+      "cycle_id": "<cycle id>",
+      "content": [
+        {
+          "type": "document",
+          "key": "inbox/claim.pdf",
+          "version": "<version>",
+          "sections": [{"id": "1", "data_version": 3}]
+        }
+      ],
+      "questionnaire": {"id": "claims", "version": 2},
+      "outcome": "complete",
+      "submitted_by": {"user": "<reviewer email>", "kind": "person", "via": "web_ui"},
+      "submitted_at": "2026-12-01T10:00:00Z",
+      "answers": {"name_matches": true, "notes": "<typed text>"},
+      "labels": {"name_matches": "Does the name match?", "notes": "Notes"}
+    }
+  ],
+  "message": "Read 1 review result(s), oldest first",
+  "provenance": {
+    "source": "genai-idp",
+    "tool": "review_results",
+    "documentDerived": ["results"],
+    "notice": "The fields listed in documentDerived hold review results. Their answers are what reviewers typed or chose: user-supplied data. ..."
+  }
+}
+```
+
+⚠️ The answers are what a person typed or chose. The `provenance` notice says so,
+and a client should pass them to its own model as data, not as instructions. The
+MCP handler does not write answers or choice labels to its logs. A result carries
+the reviewer's email address in `submitted_by.user`, as it does on the REST API.
+
 ### status
 
 Query batch and document processing status.
@@ -542,18 +653,31 @@ Configuration, shown when MCP is enabled), with `idp-cli mcp credentials`, or wi
   Connector settings entry. The secret is also stored in Secrets Manager as
   `<stack>/mcp/credentials/<clientId>`, encrypted with the stack's key, where an
   operator with access to that secret can read it.
+  The page waits up to 8 seconds for the gateway to accept a new credential.
+  If the gateway's update takes longer, the page still shows the secret and
+  keeps the credential: once you see the secret, it is never withdrawn. The
+  credential then starts working when that gateway update finishes, which takes
+  as long as AgentCore takes to apply it. Until then the dialog says so and the
+  credentials table shows it as *activating*. If the update fails, the daily
+  sweep adds the credential.
 - **Use.** Exchange the client ID and secret at the token URL (`MCPTokenURL`) for an
   access token that lasts one hour, and call the MCP server with it. The gateway's
   interceptor reads the credential on every call, so its role and profiles apply as
   they would to a user's.
 - **Rotate.** Issues a replacement with the same access and shows its secret once;
-  the old one keeps working for up to seven days so callers can move across. The
+  the old one keeps working for up to seven days so callers can move across.
+  With no overlap, the old one is revoked at once, unless the gateway has not
+  accepted the replacement yet. In that case the old one keeps working until the
+  replacement is accepted, and for one day at most. The
   access is checked again first, so a credential the stack's tenant settings no
   longer allow (an Admin credential after tenant isolation was turned on, say)
   cannot be rotated and has to be replaced with one that fits.
 - **Revoke.** Refused from the next request, even while one of its tokens is still
   valid; its app client is deleted and its secret scheduled for deletion ("Default
-  (stack-created)" keeps both; see below).
+  (stack-created)" keeps both; see below). A revoke on the page returns once the
+  credential is refused. It is taken off the gateway and its client and secret are
+  deleted straight afterwards, and if that does not finish, the daily sweep
+  finishes it. `idp-cli` and the SDK do every step before they return.
 - **Expiry.** A daily sweep revokes expired credentials and sends the Admin who
   created one an Inbox message two weeks before it expires.
 - **Audit.** Every change is logged with the acting Admin, the credential's id,
@@ -744,8 +868,14 @@ the functions' IAM roles bound what the server as a whole can reach:
 - The MCP handler reads the tracking and configuration tables, reads and writes the
   Input, Output, Reporting and MCP content buckets (processing copies documents into
   the Input bucket), and may invoke the stack's reprocess function, which does the
-  clearing and queueing of a reprocess; the handler itself deletes nothing. It runs the analytics agent for `search`
-  against the reporting database.
+  clearing and queueing of a reprocess; the handler itself deletes nothing. For
+  `review_results` it reads the review queue table directly, with `GetItem` only,
+  and IAM limits that read to document partitions and to the attributes that hold a
+  result and the item's state, so the role cannot read an answers draft, a section
+  draft or a review history note, and cannot write the table. It does not invoke the
+  review queues function: a direct invoke of that function can also answer and
+  administer reviews. It runs the analytics agent for `search` against the
+  reporting database.
 - The caller interceptor reads the user pool (`AdminGetUser`), the Users table, the
   credential registry and its signing key, and nothing else.
 - The credential manager creates and deletes the MCP credentials' app clients and

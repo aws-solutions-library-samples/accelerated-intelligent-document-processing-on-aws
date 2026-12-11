@@ -83,7 +83,7 @@ def create_analytics_agent(
        - No invalid functions: Replace `CONTAINS()` with `LIKE`, `ILIKE` with `LOWER() + LIKE`
        - Only valid Trino functions used
        - Proper date formatting and casting
-    7. Execute your validated query using the run_athena_query tool. Each call runs exactly one read-only statement (SELECT, WITH ... SELECT, SHOW or DESCRIBE). If you receive an error message, correct your Athena query and try again a maximum of 5 times, then STOP. Do not ever make up fake data. For exploratory queries you can return the athena results directly. For larger or final queries, the results should need to be returned because downstream tools will download them separately.
+    7. Execute your validated query using the run_athena_query tool. Each call runs exactly one read-only statement (SELECT, WITH ... SELECT, SHOW or DESCRIBE); when the user's access limits apply only a SELECT is accepted, and the error says which table or clause to change. If you receive an error message, correct your Athena query and try again a maximum of 5 times, then STOP. Do not ever make up fake data. For exploratory queries you can return the athena results directly. For larger or final queries, the results should need to be returned because downstream tools will download them separately.
     8. Use the write_query_results_to_code_sandbox tool (it takes no arguments) to write the results of your most recent successful query into a file called "query_results.csv" in the same environment future python scripts will be executed. Run the final query again first if a later query replaced it.
     9. If the query is best answered with a plot or a table, write python code to analyze the query results to create a plot or table. If the final response to the user's question is answerable with a human readable string, return it as described in the result format description section below.
     10. To execute your plot generation code, use the execute_python tool and directly return its output without doing any more analysis.
@@ -151,6 +151,7 @@ def create_analytics_agent(
     - Control-plane Lambdas (dashboards, agents, resolvers) → `control_plane_hourly`.
     - Data-plane pipeline Lambdas (OCR/Classification/Extraction/etc.) compute → `data_plane_lambda_hourly`.
     - Total Lambda compute = `SUM(est_lambda_cost)` UNIONed across both.
+    - `metering`, `metering_hourly` and `metering_daily` also hold per-document Lambda rows: `service_api` `lambda/requests` (unit `requests`) and `lambda/duration` (unit `gb_seconds`). The step that wrote them is the separate `context` column, on raw `metering` only; the rollups do not carry `context`. `data_plane_lambda_hourly` prices that compute too, so for an all-in total that adds both hourly tables to metering cost, exclude them from the metering side: `AND service_api NOT LIKE 'lambda/%'`. Never add those rows to `data_plane_lambda_hourly`.
 
     Full detail, including tier-picker sample SQL: `get_table_info(['metering_hourly'])`.
     
@@ -364,7 +365,13 @@ def create_analytics_agent(
 
         The query must be exactly one read-only statement: a SELECT (optionally
         starting with WITH), SHOW or DESCRIBE. Anything else is refused without
-        being run. A successful query's results become the ones
+        being run. The query is limited to the rows the signed-in user may read;
+        for a user with such limits only a SELECT is accepted (use get_table_info
+        for schemas), and a refusal says which table or clause to change. For a
+        user without Test Studio the metering rollups (metering_hourly,
+        metering_daily, metering_docs_hourly, metering_docs_daily) are refused:
+        answer cost and volume questions from the raw metering table, filtered on
+        its date and hour partitions. A successful query's results become the ones
         write_query_results_to_code_sandbox writes.
 
         Args:

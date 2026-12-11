@@ -55,11 +55,12 @@ tier of the Terraform documentation; the user guide is
 5. **Write.** `cli.write_module` writes the tree: the root module, `modules/<nested>/`
    per nested stack, `versions.tf`, `bridge.tf` when the template has custom
    resources, `label.tf` when `--label-template` and `--version` are given,
-   deterministic zips under `zips/`, a `translation-report.json`, `moved.tf` when
-   the previous release's manifest was given and an address changed (see
-   [Upgrade safety](#upgrade-safety)), and at the root `idp-terraform.json`. That
-   last file is the contract with `idp-cli` and with the next release's
-   translation. Format version 2 has these keys:
+   deterministic zips under `zips/`, a `translation-report.json`, `moved.tf` files
+   when the previous release's manifest was given and an address changed (in the
+   module that holds both ends of a move; see
+   [`moved` blocks and the rename table](#moved-blocks-and-the-rename-table)), and
+   at the root `idp-terraform.json`. That last file is the contract with `idp-cli`
+   and with the next release's translation. Format version 3 has these keys:
 
    | Key | Read by | What it is |
    |---|---|---|
@@ -68,10 +69,11 @@ tier of the Terraform documentation; the user guide is
    | `retainedAddresses` | `idp-cli delete --terraform`, and the deploy's plan guard | addresses of resources with a `DeletionPolicy` other than `Delete`, removed from state before destroying |
    | `statefulAddresses` | the deploy's plan guard | addresses of every resource of a stateful type |
    | `customOutputEdges` | reviewers | every create-only property fed by a custom resource's output, and whether it is handled |
-   | `resources` | the next release's translation | each resource's nested-stack path, logical id, type and every address it became |
+   | `resources` | the next release's translation | each resource's nested-stack path, logical id, type and every address it became; for an IAM role, also `inlinePolicies`, each inline policy's address and name |
    | `moves` | the next release's translation | every `moved` block written so far |
 
-   Version 1 had only the first two; `idp-cli` reads either.
+   Version 1 had only the first two, and version 2 had no `inlinePolicies`;
+   `idp-cli` reads any of them.
 6. **Check.** `cli.tree_checks` runs the whole-tree checks described under
    [Upgrade safety](#upgrade-safety) and [Completeness](#completeness), and any
    failure fails the run.
@@ -280,7 +282,8 @@ release's `idp-terraform.json`, and pairs each of its `resources` with the curre
 tree (`idp_tf/moved.py`): by identity (nested-stack path and logical id), through
 `renames.yaml` for a logical-id or nested-stack rename, or by inference when a
 logical id and type left one nested stack and appear in exactly one other. Each
-pair whose addresses differ becomes a `moved` block in `moved.tf`, for the main
+pair whose addresses differ becomes a `moved` block (written where the last
+paragraph of this section says), for the main
 resource and every companion it became (a bucket's configuration resources, a
 role's policies). A renamed nested stack moves as one `module` block. Moves are
 kept in `moves` and written again by every later release, so a deployment that
@@ -288,6 +291,73 @@ skips releases still follows them. A resource whose Terraform type changed canno
 be moved and is reported. The publish path (`idp-cli publish --terraform`, and
 `publish.py`) reads the previous manifest from the module the bucket's
 `idp-terraform-latest.json` pointer names before uploading the new one.
+
+A role's inline policies are labelled by policy name, not by position
+(`aws_iam_role_policy.<role>_<name>`), because IAM identifies an inline policy by
+its role and its name. Labelled by position, a policy inserted ahead of others
+renamed every later address's policy, which replaces it, and the replacement of
+one address was created before the deposed object of another address holding the
+same name was destroyed: the destroy deleted the policy just written. Keyed by
+name, a reordered or renumbered list (SAM names policies `<Role>Policy<n>` by
+position) updates the same-named policies in place, as CloudFormation does. The
+manifest (format 3) records each role's `inlinePolicies` names, and the moves pair
+policies by name. Modules before format 3 used `<role>_<n>` labels and record no
+names, so the translator reads them from the previous module itself
+(`--previous-module <zip or directory>`, which the publish path passes); without
+it, a positional address in the previous manifest fails the translation. A
+`--previous-module` or `--previous-manifest` that cannot be read (missing, not a
+zip or a module directory, not JSON) fails the translation with a `translation
+failed:` message naming the option.
+
+A `moved` block is written in the module that holds both of its ends, as
+`modules/<name>/moved.tf` with module-relative addresses, and only a move
+between modules goes in the root `moved.tf`. A root block naming a resource
+inside a module called with `count` (the knowledge-base and feature-platform
+stacks) must spell the instance key, `module.<name>[0].…`; without it the block
+names an instance that does not exist and Terraform ignores it with no error,
+so the plan destroys and creates instead. A block inside the module applies to
+every instance, and the root ones that remain carry `[0]` for each
+`count`-called module. The source end of a root block is an address in the
+previous release's state, so its `[0]` follows the module calls of the previous
+module (`--previous-module`) rather than the current ones: a resource moving out
+of a stack that release called with `count` is named at the instance a
+deployment on that release holds, even when the current release removes or
+renames the stack or stops calling it with `count`. Without `--previous-module`,
+both ends follow the current calls.
+
+A stack that gains or loses its CloudFormation `Condition` is called with `count`
+in one release and without it in the other, so its call moves between
+`module.<name>` and `module.<name>[0]`. Terraform infers that move for a resource
+but not for a module call: without a block it plans every resource in the stack
+as a delete and a create. So, given `--previous-module`, the translator compares
+each module call with the previous release's call (found through any rename of it
+or of a stack above it) and writes a block for each one whose `count` changed, in
+the module that makes the call. A renamed stack is one move of the whole call when
+both releases call it alike; when the rename also changes `count`, that move would
+keep an instance key the new call does not have, so its two ends are keyed
+instead (`module.old[0]` to `module.new`). A stack inside a renamed stack moves
+with it and gets no block of its own by its previous address, because Terraform
+refuses two overlapping blocks as a cycle; if it was renamed too, its block is
+written in the renamed parent from where the parent's move puts it. The tests
+plan each of these shapes with Terraform, from the manifests through the blocks
+written. Without `--previous-module` a
+change of `count` cannot be seen, and no block is written for it.
+
+One limit remains: a move carried from an earlier release, and a change of
+`count`, are keyed by the previous release's calls, not by those of the release
+whose state it describes, so a deployment that skips releases across a change of
+`count` is not covered.
+
+The previous manifest is checked before any move is planned: a `resources` or
+`moves` value that is not a list, an entry missing a string `stack`, `logicalId`
+or `cfnType`, or an address that is not a Terraform address fails the translation
+with a `translation failed:` message naming each value, rather than a traceback.
+An address is checked because a `moved` block is written from it.
+`tests/test_upgrade_safety.py` checks this against the
+published 0.6.16 module's inline policies
+(`tests/fixtures/0.6.16-inline-policies.json`, written by
+`scripts/inline_policy_fixture.py` from the published zip), and plans a
+`count`-called module's moves with Terraform.
 
 To rename a logical id or a nested stack of a resource that exists in released
 templates, add an entry to `renames.yaml` in the same pull request:
@@ -506,8 +576,19 @@ the validation below is:
    the same parameters: `make terraform-parity CFN_STACK=<name> TF_STACK=<name>
    [REGION=<region>]` (`tools/parity.py`). It reads every resource of both, main and
    nested stacks, the Terraform side through the label stack's resource directory,
-   through Cloud Control (functions also through the Lambda API), and diffs them
-   after replacing the names that necessarily differ. A difference fails it unless
+   through Cloud Control (functions also through the Lambda API, queues' policies
+   through SQS), and diffs them after replacing the names that necessarily differ:
+   stack names, every paired physical id and the name inside a paired ARN or queue
+   URL, each only where it is a whole token of a value. A KMS key ARN is read as its
+   key id, an empty `VpcConfig` as none, and the tags each tool adds itself are
+   dropped. A type whose Cloud Control identifier is compound (`UserPoolId|GroupName`)
+   is read with one built from its schema's primary identifier and the template;
+   one the template does not give enough to build is listed with the types Cloud
+   Control cannot read, and one Cloud Control refuses is listed and fails the
+   comparison. An `AWS::SQS::QueuePolicy` or
+   `AWS::IAM::Policy`, which Terraform writes once per target, is compared through
+   its queues' and roles' policies, and counts as compared only when every target
+   its template names was. A difference fails it unless
    `tools/parity_baseline.json` explains it, one entry per type and property path
    with its reason; so does a resource on one side only and an entry that explained
    nothing. It is a release-validation tier
@@ -593,8 +674,13 @@ between the two runs.
 `govcloud` variants (the translator's `TEMPLATE_VARIANTS`) and runs `init` and
 `validate` on each under every Terraform and OpenTofu release it pins
 (`TERRAFORM_CHECK_BINARIES` in the `Makefile`: the oldest release `versions.tf` admits
-and a recent one, of each). It plans and applies nothing. It then runs
-`make terraform-scan-diff`, below.
+and a recent one, of each). Nothing it runs reaches AWS: the generated module is
+never planned or applied. It then runs, in
+order, `make terraform-binary-tests` (the tests that need a real Terraform binary,
+which fail rather than skip when the cache lacks a pinned binary or provider; they
+run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS),
+`make terraform-scan-diff` (below) and `make terraform-replay-releases` (which replays
+the translator over each listed release's templates).
 
 ### Three ways the translation is checked
 

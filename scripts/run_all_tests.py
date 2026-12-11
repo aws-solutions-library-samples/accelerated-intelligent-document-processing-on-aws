@@ -153,6 +153,11 @@ RUN_ROOTS = [
     # a region and placeholder credentials, which is what makes the handler
     # importable outside Lambda.
     "nested/bedrockkb/src/s3_vectors_manager",
+    "nested/workflows/src/engine_build/tests",
+    "nested/workflows/src/workflows_api/tests",
+    "nested/workflows/src/workflow_steps/tests",
+    "nested/workflows/src/document_signal/tests",
+    "nested/workflows/src/workflow_triggers/tests",
     # Configuration Profile revision operations: group gate + profile-level scope.
     "nested/api-resolvers/src/lambda/configuration_resolver",
     "nested/api-resolvers/src/lambda/get_file_contents_resolver",
@@ -215,6 +220,10 @@ RUN_ROOTS = [
     # invokes each root in its own subprocess, so it runs clean here, and six
     # green tests that were excluded from every gate are now gated.
     "samples/lambda-hook-inference/GENAIIDP-w2-copy-consistency",
+    # The solution profile's starter configuration repository: its offline tests
+    # (the configuration validates, every class is a JSON Schema) must stay green
+    # on every release, or the starter ships broken.
+    "solution-profile/skills/idp-build/starter/tests",
     "src/lambda/agentcore_gateway_manager",
     "src/lambda/api_handler",
     "src/lambda/batch_pre_processor",

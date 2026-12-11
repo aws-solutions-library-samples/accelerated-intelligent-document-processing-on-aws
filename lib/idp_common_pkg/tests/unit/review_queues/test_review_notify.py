@@ -6,15 +6,23 @@ failed notice never fails the claim, disposition or sweep that sent it."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from idp_common.notifications.links import document_edit_link
+from idp_common.notifications.links import (
+    case_item_link,
+    document_edit_link,
+    validate_link,
+)
 from idp_common.notifications.models import MAX_GROUPS, MAX_USERS
 from idp_common.review_queues import notify as review_notify
 from idp_common.review_queues.models import QueueRef, ReviewItemRecord
+
+from ._case_item import KEY as CASE_KEY
+from ._case_item import case_subject
 
 NOTIFY = "idp_common.review_queues.notify.notify"
 
@@ -36,6 +44,36 @@ def _item(**overrides):
     )
     fields.update(overrides)
     return ReviewItemRecord(**fields)
+
+
+#: The notices about one item: (send, type id, idempotency key).
+NOTICES = [
+    (
+        lambda i: review_notify.item_reassigned(i, "bob@example.com"),
+        "review.item_reassigned",
+        "review-reassign:c1#3",
+    ),
+    (
+        lambda i: review_notify.claim_released(i, "bob@example.com", "move"),
+        "review.claim_released",
+        "review-release:c1#3",
+    ),
+    (
+        review_notify.claim_expiring,
+        "review.claim_expiring",
+        "review-lease-warn:c1:500",
+    ),
+    (
+        review_notify.claim_expired,
+        "review.claim_expired",
+        "review-lease-expired:c1:500",
+    ),
+    (
+        review_notify.task_reminder,
+        "review.task_reminder",
+        "review-task-reminder:c1:400",
+    ),
+]
 
 
 @pytest.mark.unit
@@ -120,36 +158,7 @@ class TestNotices:
         # Nobody to tell: nothing is even attempted.
         assert review_notify.queue_items_waiting(store, ref, ([], []), 0) is False
 
-    @pytest.mark.parametrize(
-        ("send", "type_id", "key"),
-        [
-            (
-                lambda i: review_notify.item_reassigned(i, "bob@example.com"),
-                "review.item_reassigned",
-                "review-reassign:c1#3",
-            ),
-            (
-                lambda i: review_notify.claim_released(i, "bob@example.com", "move"),
-                "review.claim_released",
-                "review-release:c1#3",
-            ),
-            (
-                review_notify.claim_expiring,
-                "review.claim_expiring",
-                "review-lease-warn:c1:500",
-            ),
-            (
-                review_notify.claim_expired,
-                "review.claim_expired",
-                "review-lease-expired:c1:500",
-            ),
-            (
-                review_notify.task_reminder,
-                "review.task_reminder",
-                "review-task-reminder:c1:400",
-            ),
-        ],
-    )
+    @pytest.mark.parametrize(("send", "type_id", "key"), NOTICES)
     def test_each_notice_names_the_document_and_is_idempotent(self, send, type_id, key):
         with patch(NOTIFY) as sent:
             send(_item())
@@ -158,6 +167,34 @@ class TestNotices:
         assert kwargs["idempotency_key"] == key
         assert kwargs["title"].startswith("invoice 7.pdf")
         assert kwargs["link"] == document_edit_link("batch/2026/invoice 7.pdf")
+
+    @pytest.mark.parametrize(("send", "type_id", "key"), NOTICES)
+    def test_a_case_item_notice_names_its_case_and_links_its_page(
+        self, send, type_id, key
+    ):
+        title = case_subject().title
+        with patch(NOTIFY) as sent:
+            send(_item(doc_key=CASE_KEY, case=case_subject()))
+        kwargs = sent.call_args.kwargs
+        assert (kwargs["type_id"], kwargs["idempotency_key"]) == (type_id, key)
+        assert kwargs["title"].startswith(title)
+        assert CASE_KEY not in kwargs["title"] + kwargs["body"]
+        if type_id in ("review.item_reassigned", "review.task_reminder"):
+            assert f"**{title}**" in kwargs["body"]
+        assert kwargs["link"] == case_item_link(CASE_KEY)
+
+    def test_a_reminder_asks_for_answers_on_a_case_item(self):
+        with patch(NOTIFY) as sent:
+            review_notify.task_reminder(_item())
+            review_notify.task_reminder(_item(doc_key=CASE_KEY, case=case_subject()))
+        document, case = (c.kwargs["body"] for c in sent.call_args_list)
+        assert document.endswith("Annotate and complete it from My Work › Tasks.")
+        assert case.endswith("still open. Answer it from My Work › Tasks.")
+
+    def test_a_case_item_link_is_an_internal_route_to_its_page(self):
+        link = case_item_link(CASE_KEY)
+        assert link == "/review-queues/cases/" + CASE_KEY.replace("#", "%23")
+        assert validate_link(link) == link
 
     def test_owner_notices_need_an_owner(self):
         with patch(NOTIFY) as sent:
@@ -169,13 +206,19 @@ class TestNotices:
                 send(_item(owner_email=None))
         sent.assert_not_called()
 
-    def test_a_removal_says_the_document_completes_without_the_draft(self):
+    def test_a_skipped_review_says_the_document_completes_without_the_draft(self):
         with patch(NOTIFY) as sent:
-            review_notify.claim_released(_item(), "bob@example.com", "removed")
+            review_notify.claim_released(_item(), "bob@example.com", "skipped")
         body = sent.call_args.kwargs["body"]
-        assert "removed the document from review" in body
-        assert "machine results" in body and "draft is kept" not in body
+        assert body == (
+            "The review was skipped; the document completes with its machine results."
+        )
         assert sent.call_args.kwargs["users"] == ["bob@example.com"]
+
+    def test_there_is_no_removed_notice(self):
+        # Remove from queue is gone (Skip review replaced it): no branch names it.
+        source = Path(review_notify.__file__).read_text()
+        assert '"removed"' not in source and "removed the document" not in source
 
     def test_a_take_over_says_an_admin_carries_on_from_the_draft(self):
         with patch(NOTIFY) as sent:

@@ -235,6 +235,86 @@ def request_id_of(context: Any, event: Optional[Dict[str, Any]] = None) -> str:
     return str(uuid.uuid4())
 
 
+def caller_safe_error_summary(exc: BaseException) -> str:
+    """A short description of an unexpected exception that names nothing internal.
+
+    For a result that reports one failure among several — a document a batch
+    operation could not process — where a request id per item would be noise. An
+    AWS SDK error is described by its error code (``AccessDeniedException``,
+    ``ConditionalCheckFailedException``), which says what kind of failure it was;
+    its message is what names the role and the resource, so it is left out. Any
+    other exception is described by its class. Log the exception where it is caught.
+
+    Read without importing botocore: a ``ClientError`` carries the code in
+    ``response["Error"]["Code"]``, and ``idp_common``'s own wrapped errors carry it
+    as ``error_code``.
+    """
+    response = getattr(exc, "response", None)
+    code = None
+    if isinstance(response, dict):
+        code = (response.get("Error") or {}).get("Code")
+    code = code or getattr(exc, "error_code", None)
+    if isinstance(code, str) and code:
+        return f"an AWS call returned {code}"
+    return f"an unexpected {type(exc).__name__}"
+
+
+def caller_safe_error_message(
+    exc: BaseException,
+    *,
+    operation: str,
+    context: Any = None,
+    event: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Log an unexpected exception in full and return the message a caller may see.
+
+    For a resolver that reports a failure **in its result** rather than by raising
+    — ``{"success": False, "error": ...}`` with HTTP 200 — so the dispatcher's
+    exception mapping, which already keeps unexpected exception text out of a 500
+    body, never sees it. The text of an AWS SDK exception names the assumed role,
+    the account and the resource it was refused on, and a traceback names source
+    paths; neither is written for the person who made the call. The full detail,
+    with the traceback, goes to the log under a request id, and the caller gets the
+    same generic message and id a 500 carries, so an operator can find the line.
+
+    Use this only in the arm that catches an *unexpected* exception. A refusal of
+    the caller's input is reported with its own message, by raising ``ValueError``
+    (400) or returning a message written for the caller, as before.
+    """
+    request_id = request_id_of(context, event)
+    logger.error(
+        "%s failed (request %s): %s: %s",
+        operation,
+        request_id,
+        type(exc).__name__,
+        exc,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return INTERNAL_ERROR_MESSAGE.format(request_id=request_id)
+
+
+def caller_error_text(
+    exc: BaseException,
+    *,
+    operation: str,
+    context: Any = None,
+    event: Optional[Dict[str, Any]] = None,
+) -> str:
+    """The text a result may carry for ``exc``, chosen by its type.
+
+    A ``ValueError`` is this codebase's refusal of the caller's input — the
+    dispatcher maps a resolver's ``ValueError`` to 400 with its message intact — so
+    its message is returned as written. Anything else is unexpected and gets
+    :func:`caller_safe_error_message`: logged in full, reported as a request id.
+    """
+    if isinstance(exc, ValueError):
+        logger.warning("%s refused: %s", operation, exc)
+        return str(exc)
+    return caller_safe_error_message(
+        exc, operation=operation, context=context, event=event
+    )
+
+
 def internal_error_payload(request_id: str) -> Dict[str, Any]:
     """The 500 body for an unexpected server error: no exception text, an id."""
     return {
@@ -343,6 +423,33 @@ def _verified_claims(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if isinstance(claims, dict) and claims:
         return claims
     return None
+
+
+def _presented_id_token(event: Dict[str, Any]) -> str:
+    """The raw ID token the request presented in its ``Authorization`` header.
+
+    The REST API's Cognito authorizer reads this header
+    (``IdentitySource: method.request.header.Authorization``) and validates the token
+    before the dispatcher runs; the web UI and the SDK send the token bare, and a
+    ``Bearer`` prefix is accepted as well. Header names are matched without regard
+    to case, because a REST API passes them as the client spelled them and an HTTP
+    API lower-cases them. ``""`` when there is no such header.
+
+    The value is a credential: it is put in the resolver event as
+    ``identity.idToken`` (see :func:`normalize_event`) and must never be logged.
+    """
+    headers = event.get("headers") if isinstance(event, dict) else None
+    if not isinstance(headers, dict):
+        return ""
+    for name, value in headers.items():
+        if isinstance(name, str) and name.lower() == "authorization":
+            if not isinstance(value, str):
+                return ""
+            value = value.strip()
+            if value[:7].lower() == "bearer ":
+                value = value[7:].strip()
+            return value
+    return ""
 
 
 def _principal_names(claims: Dict[str, Any]) -> List[str]:
@@ -468,6 +575,14 @@ def normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
     "identity", "info"}`` with ``identity`` built from the **verified** claims and
     ``identity.claims['cognito:groups']`` restored to a list.
 
+    ``identity.idToken`` is the raw ID token from the request's ``Authorization``
+    header, which the gateway's authorizer validated (``""`` when the event carries
+    no verified claims). Most resolvers ignore it; one that must not trust
+    ``identity.claims`` from its invoker — because ``lambda:InvokeFunction`` on it is
+    enough to write them — verifies this token itself with
+    :func:`idp_common.cognito_id_token.verify_id_token` and reads the caller from the
+    verified claims. It is a credential and must never be logged.
+
     An event that carries its own ``identity`` is handled by the rule in this
     module's docstring, and only these three things can happen to it:
 
@@ -538,6 +653,14 @@ def normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
             "username": email,  # AppSync uses email as identity.username
             "sub": jwt_claims.get("sub", ""),
             "sourceIp": (rc.get("http") or {}).get("sourceIp"),
+            # The raw ID token the authorizer validated, for a resolver that
+            # verifies the caller itself rather than trusting ``claims`` (the
+            # Workflow API does: a direct invoke can write any ``claims``, but not
+            # a token the user pool signed). Only when the gateway verified the
+            # request; ``""`` otherwise. A credential: never log it. Resolvers
+            # that log their event use ``sanitize_event_for_logging``, which
+            # redacts the whole ``identity`` subtree.
+            "idToken": _presented_id_token(event) if verified is not None else "",
         },
         "info": {"fieldName": field},
         # Preserve the original event for handlers that need raw HTTP context.

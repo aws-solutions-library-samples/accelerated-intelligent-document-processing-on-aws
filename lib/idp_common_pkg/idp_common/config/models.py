@@ -648,10 +648,8 @@ class ForcedToolConfig(BaseModel):
     is entirely possible the answer is no — in which case this stays off.
 
     What it buys regardless of accuracy is that a malformed-JSON parse failure
-    becomes structurally impossible for the declared fields. Note Anthropic
-    ``strict`` tool use and structured outputs are rejected by Bedrock on Converse,
-    InvokeModel and Mantle Messages alike, so a forced ``toolChoice`` is the
-    strongest enforcement available on Claude and Nova.
+    becomes structurally impossible for the declared fields. On Claude, Bedrock
+    structured outputs (``StructuredOutputConfig``) is the stronger guarantee.
     """
 
     enabled: bool = Field(
@@ -677,6 +675,38 @@ class ForcedToolConfig(BaseModel):
             "OFF only to make such a response a hard parse failure — useful for "
             "measuring how often forcing is actually honored, and a bad idea in "
             "production."
+        ),
+    )
+
+
+class StructuredOutputConfig(BaseModel):
+    """Constrain Simple extraction's reply with Bedrock structured outputs (#1785).
+
+    The class schema goes on the request as a Converse ``outputConfig.textFormat``
+    JSON Schema, and constrained decoding guarantees the reply is JSON matching it.
+    Claude models only, and class schemas within its limits (see
+    ``idp_common.bedrock.structured_output``). It needs no ``toolChoice``, so it
+    also works on Claude Opus 5.5 and Sonnet 5.5, which reject a forced tool.
+
+    **Off by default.** It constrains the shape of the reply, not the values in
+    it. Measured on long invoices, it lost line items unless the list's
+    description asked for every row (``docs/schema-enforcement.md``).
+
+    Where it applies, it replaces the forced tool for that request. Where it
+    cannot apply (another model, a custom Lambda hook, a schema beyond the limits,
+    or Bedrock rejecting the schema), the section runs exactly as it would with
+    this off, and the reason is recorded in ``metadata.structured_output``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Send the document schema as a Bedrock structured-outputs JSON Schema, "
+            "so the reply is guaranteed to be valid JSON that matches it. Claude "
+            "models only. OFF by default: it constrains the response SHAPE, not "
+            "the values in it. Where it cannot apply, the section runs as it "
+            "would with this off, and the reason is recorded in the section "
+            "metadata."
         ),
     )
 
@@ -1652,6 +1682,28 @@ class HITLConfig(BaseModel):
         return _parse_required_float(v, info, cls)
 
 
+def _prompt_attribute_keys(value: Any) -> List[str]:
+    """``prompt_attributes`` as a list of attribute keys, refusing an invalid one.
+
+    A key that could never match an attribute (#1851) is refused rather than kept:
+    a typo here would otherwise silently send nothing.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValueError("prompt_attributes must be a list of attribute keys")
+    from idp_common.document_attributes import key_problem
+
+    keys: List[str] = []
+    for key in value:
+        problem = key_problem(key)
+        if problem:
+            raise ValueError(f"prompt_attributes: {str(key)[:64]!r}: {problem}")
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
 class ExtractionConfig(RegionalModelDefaults):
     """Document extraction configuration"""
 
@@ -1686,6 +1738,22 @@ class ExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-5",
         description="Bedrock model ID for extraction. Use 'LambdaHook' to invoke a custom Lambda function instead of Bedrock.",
     )
+    prompt_attributes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Document attribute keys (#1851) whose values are added to every "
+            "extraction prompt, inside <document-attributes> data tags placed after "
+            "the prompt's cache point, with each value escaped so it cannot close "
+            "the tag. Empty (the default) adds nothing. Only the listed keys are "
+            "sent, and only for a document that carries them."
+        ),
+    )
+
+    @field_validator("prompt_attributes", mode="before")
+    @classmethod
+    def _check_prompt_attributes(cls, v: Any) -> List[str]:
+        return _prompt_attribute_keys(v)
+
     prompt_cache: Literal["auto", "off"] = Field(
         default="auto",
         description=(
@@ -1864,6 +1932,13 @@ class ExtractionConfig(RegionalModelDefaults):
             "Send the class schema as a forced Converse tool rather than "
             "describing it in the prompt. Off by default and gated on a measured "
             "win — see ForcedToolConfig."
+        ),
+    )
+    structured_output: StructuredOutputConfig = Field(
+        default_factory=StructuredOutputConfig,
+        description=(
+            "Constrain the reply with Bedrock structured outputs (Claude models). "
+            "Off by default — see StructuredOutputConfig."
         ),
     )
     multi_instance_detection: MultiInstanceDetectionConfig = Field(
@@ -3360,6 +3435,22 @@ class ClassificationConfig(BaseModel):
             "configured classes, or the built-in 'unclassified'."
         ),
     )
+    prompt_attributes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Document attribute keys (#1851) whose values are added to the "
+            "classification prompts (the combined calls and split-then-classify's "
+            "section classification, not its splitting call, which sees no class "
+            "information), inside <document-attributes> data tags placed after the "
+            "prompt's cache point. Empty (the default) adds nothing."
+        ),
+    )
+
+    @field_validator("prompt_attributes", mode="before")
+    @classmethod
+    def _check_prompt_attributes(cls, v: Any) -> List[str]:
+        return _prompt_attribute_keys(v)
+
     combined: CombinedConfig = Field(default_factory=CombinedConfig)
     split_then_classify: SplitThenClassifyConfig = Field(
         default_factory=SplitThenClassifyConfig
@@ -3571,8 +3662,7 @@ class ChatConfig(RegionalModelDefaults):
         default=(
             "You are an assistant that answers questions about the attached "
             "document text. If you don't know the answer, say so. Do not "
-            "invent information. Use the prior chat history provided as "
-            "context. Respond in plain text, not JSON."
+            "invent information. Respond in plain text, not JSON."
         ),
         description="System prompt for the Chat-with-Document assistant",
     )
@@ -3683,6 +3773,18 @@ class OCRConfig(BaseModel):
     )
     features: List[OCRFeature] = Field(
         default_factory=list, description="Textract features to enable"
+    )
+    mark_handwriting: bool = Field(
+        default=False,
+        description=(
+            "Textract only. When true, text that Textract classified as "
+            "handwriting is followed by '(HANDWRITING)' in the page text "
+            "(pages/N/result.json), which is what classification, extraction "
+            "and summarization read, and a short note explaining the marker is "
+            "added to the page. Lets a prompt or field description tell "
+            "handwriting, which Textract misreads more often, from printed text "
+            "without sending page images to the model. Off by default."
+        ),
     )
     max_workers: int = Field(default=20, gt=0, description="Max concurrent workers")
     image: ImageConfig = Field(default_factory=ImageConfig)
@@ -3884,7 +3986,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 
@@ -4115,7 +4217,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 
@@ -6134,7 +6236,7 @@ class IDPConfig(BaseModel):
         unset it is inferred from the prompt, and the prompt the inference reads
         depends on the granularity, so the residual case is caught at the point
         the request is built instead (see
-        ``ClassificationService._packet_text_unavailable_error``). That split is
+        ``ClassificationService._packet_text_verdict``). That split is
         deliberate: a config-load failure must be a thing the operator can act
         on from the message alone.
         """

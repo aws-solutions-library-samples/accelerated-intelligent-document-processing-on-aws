@@ -801,8 +801,11 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # Terraform offline gate: translate template.yaml with terraform/translator, then
 # `init -backend=false` and `validate` the generated module under each binary in
 # TERRAFORM_CHECK_BINARIES. It proves the generated HCL loads and type-checks
-# against the provider schemas; it plans and deploys nothing, so AWS-side
-# rejections are out of its reach. See scripts/terraform_check.py.
+# against the provider schemas. Nothing it runs reaches AWS, so AWS-side
+# rejections are out of its reach: the generated module is never planned or
+# applied, and the one step that plans and applies, terraform-binary-tests, does
+# so offline on fixtures with local state holding only terraform_data resources
+# and the module's own variables and rules. See scripts/terraform_check.py.
 #
 # Pinned for the reason CFN_LINT_VERSION is. The floor is the oldest release the
 # generated versions.tf admits (`required_version = ">= 1.7.0"`), the other is the
@@ -826,8 +829,31 @@ terraform-check: ## Translate template.yaml to Terraform offline, then init + va
 	@$(PYTHON) scripts/terraform_check.py \
 		--binaries "$(TERRAFORM_CHECK_BINARIES)" \
 		--cache-dir "$(TERRAFORM_CHECK_CACHE)"
+	@$(MAKE) --no-print-directory terraform-binary-tests
 	@$(MAKE) --no-print-directory terraform-scan-diff
 	@$(MAKE) --no-print-directory terraform-replay-releases
+
+# The tests that run a real Terraform binary (offline: `init -plugin-dir` over the
+# cache above, then `validate` or `plan`). Everywhere else they skip without the
+# cache, which is what they did in every CI job, because only this job has one. So
+# terraform-check runs them here, after filling the cache, with
+# IDP_REQUIRE_TERRAFORM_CACHE=1, which turns each of those skips into a failure: a
+# cache that stops providing a binary or a provider reds this gate instead of
+# quietly emptying the suite. Whole files rather than selected tests, so a new
+# binary test added to one of them is covered without being listed. The cache path
+# is passed absolute because the translator suite runs from its own directory.
+TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
+	tests/test_offline_templates.py tests/test_upgrade_safety.py
+TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py
+TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
+	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \
+	IDP_TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))"
+
+terraform-binary-tests: ## Run the tests that need a real Terraform binary over the cache terraform-check fills; a missing binary or provider fails instead of skipping
+	cd terraform/translator && $(TERRAFORM_BINARY_TESTS_ENV) $(PYTEST_HERMETIC) \
+		-q -p no:cacheprovider -rs $(PYTEST_XDIST) $(TERRAFORM_BINARY_TESTS_TRANSLATOR)
+	$(TERRAFORM_BINARY_TESTS_ENV) $(PYTEST_HERMETIC) -q -p no:cacheprovider -rs \
+		$(TERRAFORM_BINARY_TESTS_SCRIPTS)
 
 # The current translator over the template tree of every release listed in
 # terraform/tools/replay_releases.json, each at the commit recorded there, offline:
@@ -1013,6 +1039,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@echo "Running Terraform translator and bridge tests..."
 	cd terraform/translator && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
 	cd terraform/bridge && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
+	@echo "Running the solution profile's build-starter tests..."
+	cd solution-profile/skills/idp-build/starter && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
 	cd feature-platform/feature-template/feature-api && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@echo "Running pii-anonymizer UI deployer tests..."
 	@# These three ran in NO CI gate until #974. The feature API and hook suites are
@@ -1175,6 +1203,11 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/idp-data-generator/docker_build_lambda && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/decision-model-decider/image-build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/workflows/src/workflow_triggers && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/decision-model-decider/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/feature-template/ui-deployer && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/sample-feature/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
@@ -1398,7 +1431,7 @@ verify-idp-federation: ## Federated sign-in checks vs a deployed stack (STACK_NA
 ifndef STACK_NAME
 	$(error STACK_NAME is not set. See .claude/skills/live-auth-checks/SKILL.md)
 endif
-	$(PYTHON) scripts/security/live_checks/verify_federated_signin.py \
+	$(RUN_FIRST_PARTY) scripts/security/live_checks/verify_federated_signin.py \
 	    --stack-name $(STACK_NAME) \
 	    --region $(if $(REGION),$(REGION),us-west-2) \
 	    --idp-function $(IDP_FUNCTION) \
@@ -1496,7 +1529,9 @@ _TRANSFORM_ARGS = $(if $(REGION),--region $(REGION),) \
 	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
 	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
 	$(if $(KEEP),--keep,) $(if $(SKIP_DOC_TEST),--skip-doc-test,) \
-	$(if $(JSON_OUT),--json-out $(JSON_OUT),)
+	$(if $(JSON_OUT),--json-out $(JSON_OUT),) \
+	$(if $(PHASE),--phase $(PHASE),) \
+	$(if $(STATE_FILE),--state-file $(STATE_FILE),)
 
 transform-deploy-test-list: ## List the transform deploy-tests
 	$(RUN_FIRST_PARTY) scripts/sdlc/transform_deploy_test.py --list
@@ -1536,6 +1571,45 @@ stacktest-seller: ## Seller Entitlement Service e2e: deploy throwaway stack, pro
 # Manual only: no CI job runs it (see .claude/skills/run-stack-tests/SKILL.md).
 stacktest-sandbox-network: ## Analytics interpreter network reach: DNS, HTTPS, S3 presigned PUT, raw TCP, credential presence (no stack; [REGION=us-west-2])
 	$(RUN_FIRST_PARTY) scripts/sdlc/sandbox_network_probe.py --region $(if $(REGION),$(REGION),us-west-2) $(if $(JSON_OUT),--json-out $(JSON_OUT),)
+
+# AWS Continuum (`aws securityagent`) penetration test of a throwaway stack. A
+# per-release validation tier, MANUAL ONLY: no CI schedule runs it, because one run
+# bills up to about 50 USD per task-hour (MAX_TASK_HOURS, at least 20, is the cap).
+# It deploys a CloudFront proxy (scripts/sdlc/cfn/continuum-proxy.yml, the host whose
+# ownership the service verifies) and an IDP stack behind it, or reuses STACK_NAME,
+# creates test users, a service role and a context bucket, and creates the pentest.
+# Nothing is started without CONFIRM=1. DRY_RUN=1 prints the plan and touches nothing.
+#   make stacktest-continuum DRY_RUN=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<you>
+#   make stacktest-continuum CONFIRM=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<you> [REGION=us-west-2]
+#   make stacktest-continuum ACTION=teardown RUN_ID=<id from the run>
+# Optional: STACK_NAME (reuse; its CustomDomainUrl is updated), RUN_ID, REPORT_DIR
+# (default ./scratch/continuum/<run id>), KEEP_AGENT_SPACE=0 (also delete the agent
+# space and its findings), NO_TEARDOWN=1. Exit 0 = job completed and exported,
+# 1 = teardown left something behind, 2 = could not run or the job did not complete.
+# Findings are not a pass/fail verdict; triage them (see run-stack-tests).
+stacktest-continuum: ## AWS Continuum pentest of a throwaway stack (MAX_TASK_HOURS>=20 + TEMPLATE_URL/ADMIN_EMAIL or STACK_NAME; CONFIRM=1 starts the job, DRY_RUN=1 touches nothing; costs up to ~$50/task-hour)
+ifneq ($(ACTION),teardown)
+ifndef MAX_TASK_HOURS
+	$(error MAX_TASK_HOURS is not set (at least 20). Usage: make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main.yaml> ADMIN_EMAIL=<email> [CONFIRM=1] [DRY_RUN=1])
+endif
+else
+ifndef RUN_ID
+	$(error RUN_ID is not set. Usage: make stacktest-continuum ACTION=teardown RUN_ID=<id>)
+endif
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/continuum_pentest.py \
+	    $(if $(ACTION),--action $(ACTION),) \
+	    $(if $(REGION),--region $(REGION),) \
+	    $(if $(RUN_ID),--run-id $(RUN_ID),) \
+	    $(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
+	    $(if $(TEMPLATE_URL),--template-url $(TEMPLATE_URL),) \
+	    $(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	    $(if $(MAX_TASK_HOURS),--max-task-hours $(MAX_TASK_HOURS),) \
+	    $(if $(REPORT_DIR),--output-dir $(REPORT_DIR),) \
+	    $(if $(filter 1,$(CONFIRM)),--confirm,) \
+	    $(if $(filter 1,$(DRY_RUN)),--dry-run,) \
+	    $(if $(filter 1,$(NO_TEARDOWN)),--no-teardown,) \
+	    $(if $(filter 0,$(KEEP_AGENT_SPACE)),--no-keep-agent-space,)
 
 # Release-vs-release benchmark audit (alias to benchmark-release).
 stacktest-benchmark: benchmark-release ## Release benchmark audit (alias: benchmark-release)
@@ -1992,12 +2066,12 @@ fastcommit: fastlint ## Fast lint only, auto-generate commit message, commit, an
 	git push
 
 ##@ Release
-# Usage: make release [PHASE=git|publish|post] [CONFIRM=x.y.z] [DRY_RUN=1] [SKIP_DOCS=1] [SKIP_BUMP=1]
+# Usage: make release [CONFIRM=x.y.z] [PHASE=all|git|publish|post] [DRY_RUN=1] [SKIP_DOCS=1] [SKIP_BUMP=1]
 # See scripts/release.py and .claude/skills/release/SKILL.md. PHASE=publish needs
 # the publishing account's credentials in the environment (RELEASE_ACCOUNT_ID optional).
 .PHONY: release
-release: ## Merge develop to main, tag, publish, create the GitHub Release (PHASE=git|publish|post)
-	@$(PYTHON) scripts/release.py --phase $(or $(PHASE),git) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
+release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z)
+	@$(PYTHON) scripts/release.py --phase $(or $(PHASE),all) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
 
 ##@ Version Management
 # Usage: make version V=0.6.0
@@ -2085,7 +2159,7 @@ docs-build: docs-setup ## Build documentation site (no serve)
 docs-deploy: docs-build ## Deploy docs to GitHub Pages (from local build)
 	@echo "Deploying documentation site to GitHub Pages..."
 	touch docs-site/dist/.nojekyll
-	cd docs-site && npx gh-pages -d dist --dotfiles --repo https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git
+	cd docs-site && npx --yes gh-pages -d dist --dotfiles --repo https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git
 	@echo -e "$(GREEN)✅ Docs deployed to GitHub Pages!$(NC)"
 
 ##@ Security (SRT)
@@ -2124,7 +2198,7 @@ srt-fix: ## Run SRT interactive fix
 	@echo "Running SRT interactive fix..."
 	$(PYTHON) scripts/srt/fix.py
 
-security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; omit for offline-only)
+security-results: ## Run security tests + curate a public-safe snapshot into security/test-results/<version>/ (STACK_NAME=... for the live ZAP+RBAC tests; CONTINUUM_DIR=<export dir with dispositions.json> for the Continuum record; omit for offline-only)
 	PYTHON="$(PYTHON)" bash scripts/security/run_security_tests.sh
 
 ##@ Dependencies
@@ -2144,7 +2218,7 @@ dep-audit: ## Audit all pinned Python + Node dependencies against OSV (fails on 
 dep-audit-fast: ## Same as dep-audit but reuses existing dist/manifests (no regeneration)
 	@$(PYTHON) scripts/security/dep_audit.py --no-generate $(DEP_AUDIT_ARGS)
 
-##@ Automated review (advisory — reviews an MR, gates nothing)
+##@ Automated review (advisory — reviews an MR or the edge map, gates nothing)
 # Runs Claude Code over open GitLab MRs or GitHub PRs with
 # .claude/skills/pr-review/SKILL.md and posts the review as a comment. Deliberately
 # NOT a gate and deliberately NOT check-shaped in name or section: a model's
@@ -2200,6 +2274,19 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" $(PYTHON) scripts/sdlc/ai_mr_review.py \
 		--forge github --repo $(GH_REVIEW_REPO) --remote $(GH_REVIEW_REMOTE) \
 		$(if $(PR),--mr $(PR),--all-open) --dry-run $(EXTRA_ARGS)
+
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py), locally: the
+# edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
+# one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
+# every edge. The -plan form runs no model and needs no credential; the other
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+.PHONY: ai-edge-sweep ai-edge-sweep-plan
+
+ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
+	@$(PYTHON) scripts/sdlc/edge_sweep.py $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
+
+ai-edge-sweep-plan: ## Print which edges the edge sweep would review, without running a model
+	@$(PYTHON) scripts/sdlc/edge_sweep.py --plan-only $(if $(SCOPE),--scope $(SCOPE)) $(EXTRA_ARGS)
 
 # The MR UX test locally (scripts/ux_runner/run_in_docker.py), in the Docker image
 # built from scripts/ux_runner/install.sh, the same toolchain definition CI runs:

@@ -1,0 +1,741 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# Cross-feature integration map. Checked by scripts/tests/test_feature_edges.py,
+# whose docstring explains every field and every check. In short:
+#
+#   participants  host features an edge can name; an extension is named by the
+#                 featureId its feature.yaml or the marketplace catalog declares
+#   contracts     the kinds of coupling an edge can declare
+#   edges         one entry per integration between two or more participants:
+#     between     the participants
+#     summary     what the integration is, in a sentence or two
+#     contract    what couples them: [{kind, detail}]
+#     sides       per participant, the paths that hold its half of the contract;
+#                 every participant whose source is in this repository has one
+#     sites       coupling sites the test derives from source; each derived site
+#                 belongs to exactly one edge
+#     docs        published sections that describe the integration
+#     tests       test files that exercise it
+#     stories     first-time-user stories (scripts/ux_stories.toml) that cover it
+#     flows       MR UX flows (scripts/ux_flows.yaml) that cover it
+#     ux_gap      why no story or flow exercises an edge a user can see
+#                 (test_feature_edge_ux_coverage.py; only on an uncovered UI edge)
+#
+# An edge with no `sites` is one the derivation cannot see; its `sides` are what
+# keeps it honest, since each path has to keep resolving. Sites are derived only for
+# featureId mentions, host-library imports, feature-tag grants, pipeline hooks and
+# host API operations; every other contract kind here is declared by hand, so an
+# edge of that kind exists only because someone wrote it. The map holds the places
+# two features meet. The host stack exports every extension imports are the
+# platform's contract rather than one feature's, and test_cfn_export_ownership.py
+# pins them per extension.
+#
+# Reviewing a change that touches a path under an edge's `sides`: read the other
+# participants' sides and check that the contract still holds on both.
+#
+# The nightly edge sweep, scripts/sdlc/edge_sweep.py, does that unattended: it
+# selects the edges the day's merges to develop touched, by these `sides` and
+# `grant` sites, and runs one advisory review of each following
+# .claude/skills/edge-sweep/SKILL.md (edge_sweep in .gitlab-ci.yml).
+
+participants:
+  quick-start:
+    name: Quick Start
+    docs: docs/quick-start.md
+  synthesis-library:
+    name: Synthesis library (idp_common.synthesis)
+    docs: docs/quick-start.md
+  test-studio:
+    name: Test Studio
+    docs: docs/test-studio.md
+  configuration:
+    name: Configuration profiles
+    docs: docs/configuration.md
+  discovery:
+    name: Discovery
+    docs: docs/discovery.md
+  processing-pipeline:
+    name: Processing pipeline
+    docs: docs/architecture.md
+  review-queues:
+    name: Review queues
+    docs: docs/review-queues.md
+  guided-tour:
+    name: Welcome page and guided tour
+    docs: docs/web-ui.md
+  navigation:
+    name: Side navigation
+    docs: docs/web-ui.md
+  feature-sdk:
+    name: Feature SDK and CLI
+    docs: docs/feature-platform-developer-guide.md
+  release-checks:
+    name: Release and CI checks
+    docs: scripts/sdlc/docs/CI_TEST_COVERAGE.md
+  profile-scoping:
+    name: Configuration-profile scoping
+    docs: docs/rbac.md
+  reporting:
+    name: Reporting SQL layer (data mart)
+    docs: docs/reporting-sql-layer.md
+  user-management:
+    name: User Management
+    docs: docs/rbac.md
+  agent-analysis:
+    name: Agent Analysis (Analytics agent)
+    docs: docs/agent-analysis.md
+
+contracts:
+  registry-lookup: >-
+    Finds an installed feature in the installed-features registry by its featureId,
+    and reads a field that feature registered.
+  queue-message: Sends a message whose body another feature's consumer parses.
+  http-api: Calls another feature's HTTP API.
+  host-api: An extension's UI calls a host API operation through the host client.
+  library-import: An extension's code imports a host library module.
+  pipeline-hook: The host invokes a Lambda a feature registers for a hook point.
+  iam-grant: A host role is granted access to resources by feature tag or name.
+  prompt: An agent's prompt or tool description names another feature.
+  metadata-value: One side stamps a value that the other side matches on.
+  naming-convention: One side finds the other by a resource name.
+  shared-ui: One feature's pages render another feature's components.
+  shared-record: One side writes records that the other side reads.
+  shared-rule: Each side implements the same rule, and they must agree.
+  api-permission: >-
+    One feature's page calls another feature's API operation, so the operation's
+    groups must admit every role that can reach the page.
+  host-parameter: The host publishes a parameter that an extension reads at run time.
+  example: Help text names another feature as an example.
+  tooling: A release or CI script installs or drives the feature.
+
+edges:
+  quick-start-requests-test-sets:
+    between: [quick-start, idp-data-generator]
+    summary: >-
+      Quick Start finds the Test Set Generator in the installed-features registry by
+      its featureId and sends a generation job to the queue the generator registers
+      as generationQueueArn. The bootstrap processor parses the job body.
+    contract:
+      - kind: registry-lookup
+        detail: featureId idp-data-generator, field generationQueueArn
+      - kind: queue-message
+        detail: the generation job body the bootstrap processor reads
+      - kind: iam-grant
+        detail: sqs:SendMessage on any queue tagged idp:feature-id
+      - kind: prompt
+        detail: the agent's prompt names the generator's featureId
+    sides:
+      quick-start:
+        - lib/idp_common_pkg/idp_common/agents/quick_start/**
+      idp-data-generator:
+        - feature-platform/idp-data-generator/bootstrap-processor/**
+        - feature-platform/idp-data-generator/ui-deployer/handler.py
+    sites:
+      - mention:lib/idp_common_pkg/idp_common/agents/quick_start/agent.py:idp-data-generator
+      - mention:lib/idp_common_pkg/idp_common/agents/quick_start/tools/bootstrap_tools.py:idp-data-generator
+      - grant:template.yaml:AgentChatProcessorFunction:sqs:SendMessage
+      - grant:template.yaml:ChatStreamProcessorFunction:sqs:SendMessage
+    docs:
+      - docs/quick-start.md#synthetic-document-generation-optional
+      - docs/extensions/idp-data-generator.md#how-it-works
+    tests:
+      - lib/idp_common_pkg/tests/unit/synthesis/test_quick_start_tools.py
+
+  quick-start-recommends-auto-optimizer:
+    between: [quick-start, idp-auto-optimizer]
+    summary: >-
+      Quick Start's prompt and its list_available_extensions tool description name
+      the Auto Optimizer's featureId and tell the agent to recommend it when it is
+      installed. The Auto Optimizer is closed source, so its side here is its
+      catalog entry.
+    contract:
+      - kind: prompt
+        detail: featureId idp-auto-optimizer in the system prompt and a tool description
+    sides:
+      quick-start:
+        - lib/idp_common_pkg/idp_common/agents/quick_start/agent.py
+        - lib/idp_common_pkg/idp_common/agents/quick_start/tools/bootstrap_tools.py
+      idp-auto-optimizer:
+        - config_library/extensions-marketplace.yaml
+    sites:
+      - mention:lib/idp_common_pkg/idp_common/agents/quick_start/agent.py:idp-auto-optimizer
+      - mention:lib/idp_common_pkg/idp_common/agents/quick_start/tools/bootstrap_tools.py:idp-auto-optimizer
+    docs:
+      - docs/extensions/auto-optimizer.md#how-it-works
+
+  generator-runs-synthesis-library:
+    between: [idp-data-generator, synthesis-library]
+    summary: >-
+      The generator's bootstrap processor and agent runtime import the host's
+      synthesis library, the same schema resolution and generation code Quick Start
+      runs, so a change there changes the generator too.
+    contract:
+      - kind: library-import
+        detail: idp_common.synthesis (bootstrap, engine, schema_bridge, packet_io)
+    sides:
+      synthesis-library:
+        - lib/idp_common_pkg/idp_common/synthesis/**
+      idp-data-generator:
+        - feature-platform/idp-data-generator/bootstrap-processor/**
+        - feature-platform/idp-data-generator/agent-source/**
+    sites:
+      - import:idp-data-generator:idp_common.synthesis
+    docs:
+      - docs/extensions/idp-data-generator.md#how-it-works
+    tests:
+      - lib/idp_common_pkg/tests/unit/synthesis/test_bootstrap.py
+      - lib/idp_common_pkg/tests/unit/synthesis/test_engine.py
+
+  generator-writes-profiles:
+    between: [idp-data-generator, configuration]
+    summary: >-
+      The bootstrap processor writes the generated document class into a
+      configuration profile through the host's ConfigurationManager.
+    contract:
+      - kind: library-import
+        detail: idp_common.config.configuration_manager
+    sides:
+      configuration:
+        - lib/idp_common_pkg/idp_common/config/configuration_manager.py
+      idp-data-generator:
+        - feature-platform/idp-data-generator/bootstrap-processor/**
+    sites:
+      - import:idp-data-generator:idp_common.config
+
+  host-ui-calls-generator-api:
+    between: [test-studio, configuration, idp-data-generator]
+    summary: >-
+      Test Studio's synthetic-data flow finds the generator by its featureId and
+      calls its HTTP API at the featureApiEndpoint it registered. The configuration
+      builder uses the same lookup to offer generation when the generator is
+      installed, and links to Test Studio to start it. The generator reserves the
+      destination test set as a tracking-table record, which Test Studio lists while
+      it generates.
+    contract:
+      - kind: registry-lookup
+        detail: featureId idp-data-generator, field featureApiEndpoint
+      - kind: http-api
+        detail: /generate, /generate-from-config, /jobs, /suggest-scenario, /estimate-cost
+      - kind: shared-record
+        detail: a GENERATING test-set record in the tracking table
+      - kind: api-permission
+        detail: >-
+          The generator API admits Admin and Author to /generate,
+          /generate-from-config, /suggest-scenario and /estimate-cost, and Admin,
+          Author and Annotator to /jobs and /config; the host offers every way into
+          the generate form (the wizard tile, a test set's Add documents item, the
+          Document Schema tab's button and the deep link it opens) only when
+          canWrite holds.
+    sides:
+      test-studio:
+        - src/ui/src/hooks/use-synthetic-data-generator.ts
+        - src/ui/src/components/test-studio/useGenerateSyntheticForm.tsx
+        - src/ui/src/components/test-studio/CreateTestSetWizard.tsx
+        - src/ui/src/components/test-studio/GenerateSyntheticDataModal.tsx
+        - src/ui/src/components/test-studio/TestSets.tsx
+        - src/ui/src/components/test-studio/TestSetDetail.tsx
+        - nested/api-resolvers/src/lambda/test_set_resolver/index.py
+      configuration:
+        - src/ui/src/components/configuration-layout/ConfigBuilder.tsx
+      idp-data-generator:
+        - feature-platform/idp-data-generator/feature-api/**
+    sites:
+      - mention:src/ui/src/hooks/use-synthetic-data-generator.ts:idp-data-generator
+    docs:
+      - docs/test-studio.md#generating-synthetic-test-sets
+      - docs/extensions/idp-data-generator.md#where-to-use-it
+    tests:
+      - feature-platform/idp-data-generator/feature-api/tests/test_test_set_reservation.py
+      - feature-platform/idp-data-generator/feature-api/tests/test_handler.py
+      - src/ui/src/components/test-studio/__tests__/useGenerateSyntheticForm.destination.test.tsx
+      - src/ui/src/components/test-studio/__tests__/CreateTestSetWizard.generateRole.test.tsx
+      - src/ui/src/components/test-studio/__tests__/TestSetDetail.generateRole.test.ts
+      - src/ui/src/components/test-studio/__tests__/TestSets.generateDeepLink.test.tsx
+      - src/ui/src/components/configuration-layout/__tests__/ConfigBuilder.generateRole.test.tsx
+    ux_gap: >-
+      No story or flow generates a test set. Flow RR.1 lists ConfigBuilder.tsx, which
+      offers Generate test set to Admins and Authors when the generator is installed,
+      but it walks the routing rules and never opens Test Studio's generate dialog.
+
+  auto-optimizer-runs-test-sets:
+    between: [idp-auto-optimizer, test-studio, configuration]
+    summary: >-
+      The Auto Optimizer takes a labeled test set, runs it against configuration
+      profiles it writes, and reads the results, through the host's tracking and
+      configuration tables. It is closed source: the host exports it imports are
+      recorded in test_cfn_export_ownership.py, and its side here is that record
+      and its catalog entry.
+    contract:
+      - kind: shared-record
+        detail: test-set and run records in the tracking table, and configuration profiles
+    sides:
+      idp-auto-optimizer:
+        - config_library/extensions-marketplace.yaml
+        - scripts/tests/test_cfn_export_ownership.py
+      test-studio:
+        - nested/api-resolvers/src/lambda/test_set_resolver/index.py
+      configuration:
+        - lib/idp_common_pkg/idp_common/config/configuration_manager.py
+    docs:
+      - docs/extensions/auto-optimizer.md#starting-an-optimization-run
+
+  anonymizer-copies-skip-prefix-mappings:
+    between: [pii-anonymizer, configuration]
+    summary: >-
+      The PII anonymizer stamps each redacted copy with submission-source
+      pii-anonymizer, and the host's prefix mappings leave an object with an
+      internal submission source alone.
+    contract:
+      - kind: metadata-value
+        detail: the submission-source object metadata value
+    sides:
+      configuration:
+        - lib/idp_common_pkg/idp_common/config/prefix_mappings.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/hook/handler.py
+    sites:
+      - mention:lib/idp_common_pkg/idp_common/config/prefix_mappings.py:pii-anonymizer
+    tests:
+      - scripts/tests/test_internal_submission_sources.py
+
+  anonymizer-pairs-profiles:
+    between: [pii-anonymizer, configuration]
+    summary: >-
+      The anonymizer's Config Pairing wizard lists, reads, saves and activates
+      configuration profiles through the host API.
+    contract:
+      - kind: host-api
+        detail: getConfigVersions, getConfigVersion, updateConfiguration, setActiveVersion
+    sides:
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/feature-ui/src/**
+      configuration:
+        - nested/api-resolvers/src/lambda/configuration_resolver/**
+    sites:
+      - hostop:pii-anonymizer:getConfigVersion
+      - hostop:pii-anonymizer:getConfigVersions
+      - hostop:pii-anonymizer:setActiveVersion
+      - hostop:pii-anonymizer:updateConfiguration
+    docs:
+      - docs/extensions/pii-anonymizer.md#enabling-it--the-config-pairing-wizard
+    ux_gap: >-
+      No story or flow opens the anonymizer's Config Pairing wizard; the extension's
+      pages are not part of the story catalogue or the MR UX flows.
+
+  health-review-uses-discovery:
+    between: [sample-health-insurance-review, discovery, configuration]
+    summary: >-
+      The health insurance review sample uploads documents to Discovery, lists the
+      discovery jobs, and reads the profile they write, through the host API.
+    contract:
+      - kind: host-api
+        detail: uploadDiscoveryDocument, listDiscoveryJobs, getConfigVersion
+    sides:
+      sample-health-insurance-review:
+        - feature-platform/sample-health-insurance-review/feature-ui/src/**
+      discovery:
+        - nested/api-resolvers/src/lambda/discovery_upload_resolver/**
+      configuration:
+        - nested/api-resolvers/src/lambda/configuration_resolver/**
+    sites:
+      - hostop:sample-health-insurance-review:getConfigVersion
+      - hostop:sample-health-insurance-review:listDiscoveryJobs
+      - hostop:sample-health-insurance-review:uploadDiscoveryDocument
+    docs:
+      - docs/extensions/sample-health-insurance-review.md#how-it-works
+    ux_gap: >-
+      No story or flow opens the health insurance review sample's pages, which upload
+      to Discovery and read the profile it writes.
+
+  anonymizer-reads-profile-scope:
+    between: [pii-anonymizer, profile-scoping]
+    summary: >-
+      The anonymizer's feature API gates the PII mapping on the caller's
+      allowedConfigVersions, read from the host's users table with the host's rule:
+      the Cognito sub first, through its pointer item, then the email, normalised the
+      same way, and failing closed. It is one of the readers of that row that must
+      agree, or a pointer can widen a scope rather than only tighten it. It reads
+      the host's tenant isolation mode and grant source at run time from the
+      parameters the host publishes, so that a change to either applies without
+      redeploying the extension.
+    contract:
+      - kind: shared-record
+        detail: the users-table scope row and its SUB# pointer item
+      - kind: shared-rule
+        detail: how a reader resolves and normalises allowedConfigVersions
+      - kind: host-parameter
+        detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
+    sides:
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/feature-api/handler.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+        - feature-platform/main-stack-extensions/template.yaml
+        - src/lambda/user_management/index.py
+        - src/lambda/chat_with_document_processor/index.py
+        - src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py
+    docs:
+      - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
+      - docs/extensions/pii-anonymizer.md#rbac--how-access-works
+    tests:
+      - scripts/tests/test_scope_lookup_fail_closed.py
+
+  bulk-skip-lists-profiles:
+    between: [review-queues, configuration]
+    summary: >-
+      Skip All Reviews by profile offers the profiles the caller may choose from by
+      calling the configuration API's getConfigVersions. Reviewers open the dialog,
+      so that operation admits Reviewer (and Annotator) as well as Admin, Author and
+      Viewer, filtered to the caller's configuration scope; narrowing its groups
+      again would show a Reviewer "No configuration profiles in your scope".
+    contract:
+      - kind: api-permission
+        detail: getConfigVersions, called from the bulk skip dialog that Reviewers open
+    sides:
+      review-queues:
+        - src/ui/src/components/review-bulk/BulkSkipModal.tsx
+        - nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
+      configuration:
+        - src/ui/src/hooks/use-configuration-versions.ts
+        - nested/api-resolvers/src/lambda/configuration_resolver/index.py
+        - scripts/api_rbac_expectations.yaml
+    docs:
+      - docs/human-review.md#skip-all-reviews-for-many-documents
+    flows:
+      - "4.2"
+
+  user-management-provisions-annotators:
+    between: [user-management, review-queues]
+    summary: >-
+      User Management creates Annotators and sets their profile scope and test sets.
+      Review queues let an Annotator work a production queue that lists them, with no
+      test set, so the rules User Management applies to an Annotator have to match
+      what the queues need.
+    contract:
+      - kind: shared-rule
+        detail: what an Annotator needs to work (queue eligibility, test sets, profile scope)
+    sides:
+      user-management:
+        - src/ui/src/components/user-management/UserManagementLayout.tsx
+        - src/lambda/user_management/index.py
+      review-queues:
+        - lib/idp_common_pkg/idp_common/review_queues/queue_defs.py
+        - lib/idp_common_pkg/idp_common/review_queues/directory.py
+    docs:
+      - docs/review-queues.md#turning-review-queues-on
+      - docs/rbac.md#user-management
+
+  review-queues-apply-profile-scope:
+    between: [review-queues, profile-scoping]
+    summary: >-
+      Every review queue operation checks each item's profile against the caller's
+      allowedConfigVersions, resolved with the host's scope rule. Listings, counts,
+      page tokens, claims and assignments all have to agree with it, including for
+      the person an item is assigned to.
+    contract:
+      - kind: shared-rule
+        detail: how the caller's scope is resolved and applied to each item
+      - kind: shared-record
+        detail: the users-table scope row the resolvers read
+    sides:
+      review-queues:
+        - lib/idp_common_pkg/idp_common/review_queues/service.py
+        - nested/api-resolvers/src/lambda/review_queues_resolver/index.py
+        - nested/api-resolvers/src/lambda/bulk_review_resolver/index.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+    docs:
+      - docs/rbac.md#configuration-profile-scoping-use-case-isolation
+    tests:
+      - scripts/tests/test_scope_lookup_fail_closed.py
+
+  pipeline-hooks:
+    between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
+    summary: >-
+      The pipeline-hooks dispatcher invokes the Lambda each feature registers for a
+      hook point, through a grant on functions tagged idp:feature-id. Every hook
+      feature implements the same event and response.
+    contract:
+      - kind: pipeline-hook
+        detail: the hook event and the response the dispatcher applies
+      - kind: iam-grant
+        detail: lambda:InvokeFunction on functions tagged idp:feature-id
+    sides:
+      processing-pipeline:
+        - patterns/unified/src/pipeline_hooks_function/**
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/feature.yaml
+        - feature-platform/pii-anonymizer/hook/**
+      sample-health-insurance-review:
+        - feature-platform/sample-health-insurance-review/feature.yaml
+    sites:
+      - grant:patterns/unified/template.yaml:PipelineHooksDispatcherFunctionRole:lambda:InvokeFunction
+      - hook:pii-anonymizer:preprocessing
+      - hook:sample-health-insurance-review:postRuleValidation
+    docs:
+      - docs/feature-platform-developer-guide.md#optional-pipeline-hooks
+    tests:
+      - lib/idp_common_pkg/tests/unit/lambdas/test_pipeline_hooks_dispatcher.py
+      - patterns/unified/tests/test_hook_point_reachability.py
+
+  decider-invoked-by-name:
+    between: [processing-pipeline, decision-model-decider]
+    summary: >-
+      The host invokes the decision model by function name. The decider deploys a
+      function whose name starts with GENAIIDP-, the prefix the host's grant and
+      invoker accept.
+    contract:
+      - kind: naming-convention
+        detail: the GENAIIDP- function name prefix
+      - kind: iam-grant
+        detail: lambda:InvokeFunction on GENAIIDP-* functions
+    sides:
+      processing-pipeline:
+        - lib/idp_common_pkg/idp_common/decision_model/**
+      decision-model-decider:
+        - feature-platform/decision-model-decider/template.yaml
+    docs:
+      - docs/extensions/decision-model-decider.md#use-it
+    tests:
+      - scripts/tests/test_decision_model_invoke_grants.py
+
+  release-check-installs-decider:
+    between: [release-checks, decision-model-decider]
+    summary: >-
+      The decision-model window check installs the decider from its extension
+      directory and reads the stack it creates by name.
+    contract:
+      - kind: tooling
+        detail: the extension directory and the <stack>-feature-decision-model-decider stack name
+    sides:
+      release-checks:
+        - scripts/sdlc/decision_model_window_check.py
+      decision-model-decider:
+        - feature-platform/decision-model-decider/**
+    sites:
+      - mention:scripts/sdlc/decision_model_window_check.py:decision-model-decider
+
+  scaffold-renames-template-id:
+    between: [feature-sdk, my-feature]
+    summary: >-
+      The SDK's scaffold copies the feature template and replaces its placeholder
+      featureId, so the placeholder in the template's files and the string the
+      scaffold replaces have to agree.
+    contract:
+      - kind: naming-convention
+        detail: the my-feature placeholder featureId
+    sides:
+      feature-sdk:
+        - lib/idp_feature_sdk/idp_feature_sdk/scaffold.py
+      my-feature:
+        - feature-platform/feature-template/**
+    sites:
+      - mention:lib/idp_feature_sdk/idp_feature_sdk/scaffold.py:my-feature
+    tests:
+      - lib/idp_feature_sdk/tests/test_scaffold.py
+
+  sdk-help-names-sample-feature:
+    between: [feature-sdk, docs-by-status]
+    summary: >-
+      The SDK CLI's help text gives the sample feature's featureId as the example
+      of a valid one.
+    contract:
+      - kind: example
+        detail: the --feature-id help text
+    sides:
+      feature-sdk:
+        - lib/idp_feature_sdk/idp_feature_sdk/cli.py
+      docs-by-status:
+        - feature-platform/sample-feature/feature.yaml
+    sites:
+      - mention:lib/idp_feature_sdk/idp_feature_sdk/cli.py:docs-by-status
+
+  quick-start-attaches-through-discovery:
+    between: [quick-start, discovery]
+    summary: >-
+      Attaching files in Quick Start runs Discovery on them: one file through the
+      single-document upload, several files or a .zip through the multi-document
+      upload, which the Discovery page uses too.
+    contract:
+      - kind: host-api
+        detail: uploadDiscoveryDocument, uploadMultiDocDiscoveryZip and their presigned uploads
+    sides:
+      quick-start:
+        - src/ui/src/components/agent-chat/useQuickStartUpload.ts
+        - src/ui/src/components/agent-chat/quickStartDiscoveryTarget.ts
+      discovery:
+        - src/ui/src/api/discovery-zip-upload.ts
+        - src/ui/src/components/discovery/MultiDocDiscoveryPanel.tsx
+        - nested/api-resolvers/src/lambda/discovery_upload_resolver/**
+    docs:
+      - docs/quick-start.md#a-typical-conversation
+    tests:
+      - src/ui/src/components/agent-chat/__tests__/useQuickStartUpload.test.ts
+      - src/ui/src/components/agent-chat/__tests__/quickStartDiscoveryTarget.test.ts
+    stories:
+      - draft-setup-from-a-description
+    flows:
+      - QS.1
+
+  reporting-prices-installed-extensions:
+    between: [feature-sdk, reporting]
+    summary: >-
+      The hourly rollup prices an installed extension's Lambdas. It finds them by
+      the stack name the feature CLI computes by default, and labels their cost
+      by TWO paths that can disagree: Lambda compute from the idp:feature-id tag
+      the extension's own template stamps, giving feature:<id>, and Athena and
+      Bedrock spend from the Component dimension the extension's own code emits,
+      which is whatever label that code chose. So an extension's total is not
+      WHERE component LIKE 'feature:%' alone - that captures its compute only.
+      On a Terraform deployment the feature stacks are queried under the
+      CloudFormation key while the host's own functions are queried under
+      idp:stack-name, so both halves hold there. An extension installed under a
+      stack name that does not start with <host>-feature- is not found.
+    contract:
+      - kind: naming-convention
+        detail: the <host>-feature-<id> stack name idp-feature-cli defaults to
+      - kind: metadata-value
+        detail: the idp:feature-id tag a feature template applies to its resources
+      - kind: metadata-value
+        detail: the Component dimension an extension emits on its own cost metrics,
+          which outranks the tag for the Athena and Bedrock columns
+    sides:
+      feature-sdk:
+        - lib/idp_feature_sdk/idp_feature_sdk/cli.py
+      reporting:
+        - src/lambda/data_mart_rollup/index.py
+    docs:
+      - docs/reporting-sql-layer.md#103-tagging-convention--controls
+    tests:
+      - scripts/tests/test_rollup_feature_stack_discovery.py
+
+  test-studio-annotation-uses-review-queues:
+    between: [test-studio, review-queues]
+    summary: >-
+      Test Studio's annotation workspace is a review queue: it renders the review
+      queues' assignment, progress and queue-definition components, and Annotators
+      work it under the same rules.
+    contract:
+      - kind: shared-ui
+        detail: AssignModal, QueueAnnotatorsTable, QueueProgress, QueueDefinitionModal, reviewer-assignment
+    sides:
+      test-studio:
+        - src/ui/src/components/test-studio/AnnotationWorkspace.tsx
+      review-queues:
+        - src/ui/src/components/review-queues/**
+    docs:
+      - docs/test-studio.md#team-annotation-the-scoped-queue
+      - docs/review-queues.md#annotator-guide
+    stories:
+      - find-my-review-work
+      - reviewer-cannot-label-test-sets
+    flows:
+      - "4.1"
+      - "5.1"
+
+  tour-follows-navigation:
+    between: [guided-tour, navigation, quick-start]
+    summary: >-
+      The guided tour has a step for each page the user's side navigation shows,
+      and for an Admin it ends on the Quick Start button, which Finish opens.
+    contract:
+      - kind: shared-ui
+        detail: the navigation hotspots the tour steps point at, and the Quick Start widget
+    sides:
+      guided-tour:
+        - src/ui/src/contexts/guidedTour.tsx
+        - src/ui/src/contexts/tourHotspots.tsx
+      navigation:
+        - src/ui/src/components/genaiidp-layout/navigation.tsx
+      quick-start:
+        - src/ui/src/components/agent-chat/QuickStartWidget.tsx
+    docs:
+      - docs/web-ui.md#welcome-page-and-guided-tour
+    tests:
+      - src/ui/src/contexts/__tests__/guidedTour.navigation.test.tsx
+      - src/ui/src/contexts/__tests__/guidedTour.hotspots.test.tsx
+      - src/ui/src/contexts/__tests__/guidedTour.quickStart.test.tsx
+    stories:
+      - take-the-guided-tour
+    flows:
+      - QS.1
+
+  analytics-queries-apply-profile-scope:
+    between: [agent-analysis, profile-scoping]
+    summary: >-
+      The Analytics agent's Athena tool limits every query to the reporting rows of
+      the profiles in the caller's allowedConfigVersions, resolved with the host's
+      scope rule and matched as the document APIs match it: exact names and */?
+      patterns, never a row with no profile, and a refusal when the scope cannot be
+      read.
+    contract:
+      - kind: shared-rule
+        detail: how the caller's scope is resolved and how a profile is matched against it
+      - kind: shared-record
+        detail: the users-table scope row the caller's limits are read from
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+        - lib/idp_common_pkg/idp_common/agents/common/caller_context.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+    docs:
+      - docs/rbac.md#analytics-queries-return-only-the-callers-rows
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+
+  analytics-queries-read-reporting-tables:
+    between: [agent-analysis, reporting]
+    summary: >-
+      The Analytics agent's query limiter names every reporting table and, per
+      table, the column holding the document's profile (config_version, or profile
+      on document_reviews) and the column holding its key (document_id). A table
+      the reporting layer adds or a column it renames must be reflected there, or
+      the table is refused to every limited caller. The rollups total many
+      documents per row, so they are refused to a caller without Test Studio.
+    contract:
+      - kind: shared-record
+        detail: the reporting tables' names and their profile and document-key columns
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+      reporting:
+        - lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py
+        - src/lambda/data_mart_rollup/index.py
+    docs:
+      - docs/rbac.md#analytics-queries-return-only-the-callers-rows
+      - docs/reporting-sql-layer.md#consumer-contract
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+
+  analytics-queries-hide-test-studio-runs:
+    between: [agent-analysis, test-studio]
+    summary: >-
+      For a caller without Test Studio the Analytics agent leaves out the rows of
+      every document a Test Studio run submitted. It reads the runs and the
+      test-run documents from the tracking table's TypeDateIndex (ItemType testrun
+      and test-document), so every row the shared test-run rule hides by its
+      markers (TestSetId, SubmissionSource) has to be written to the test-document
+      partition, and a document under a run's folder is recognised by the run's
+      testrun# record.
+    contract:
+      - kind: shared-rule
+        detail: which documents a Test Studio run submitted (testrun_documents)
+      - kind: shared-record
+        detail: the testrun# records and the ItemType of each tracking-table document row
+    sides:
+      agent-analysis:
+        - lib/idp_common_pkg/idp_common/agents/analytics/query_scope.py
+        - lib/idp_common_pkg/idp_common/agents/common/caller_context.py
+      test-studio:
+        - lib/idp_common_pkg/idp_common/testrun_documents.py
+        - lib/idp_common_pkg/idp_common/dynamodb/service.py
+        - nested/api-resolvers/src/lambda/test_runner/index.py
+        - src/lambda/test_file_copier/index.py
+    docs:
+      - docs/rbac.md#analytics-queries-return-only-the-callers-rows
+      - docs/rbac.md#test-studio-run-documents
+    tests:
+      - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
+      - lib/idp_common_pkg/tests/unit/test_submission_provenance.py

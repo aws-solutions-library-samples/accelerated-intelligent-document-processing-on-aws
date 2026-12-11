@@ -10,7 +10,7 @@
 
 import React from 'react';
 import { render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +20,7 @@ vi.mock('../../../contexts/settings', () => ({
   default: () => ({ settings: {} }),
 }));
 vi.mock('../../../hooks/use-user-role', () => ({
-  default: () => ({ isAnnotatorOnly: false }),
+  default: () => ({ isAnnotatorOnly: false, groups: ['Admin'] }),
 }));
 
 const FR = {

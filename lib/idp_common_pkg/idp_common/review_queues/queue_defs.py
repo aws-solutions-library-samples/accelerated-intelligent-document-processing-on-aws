@@ -23,20 +23,27 @@ import re
 import threading
 import time
 from decimal import Decimal
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Sequence
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
 
 from . import keys
 from .exceptions import ReviewConflict, ReviewValidationError
+from .questionnaire import (
+    DOCUMENT_PAGES_MODES,
+    EXTRACTED_DATA_MODES,
+    DocumentPagesMode,
+    ExtractedDataMode,
+    Questionnaire,
+    has_questions,
+)
+from .statuses import ReviewResult
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_QUEUE_ID = "default"
-#: The key of a ``list_page`` cursor: the last queue id of the page before.
-_CURSOR_AFTER = "after"
 DEFAULT_TIME_LIMIT_MINUTES = 60
 #: An assignment holds the item until it is completed or an Admin unassigns it;
 #: the claim machinery's lease is set this far out so nothing expires.
@@ -52,9 +59,10 @@ DEFAULT_REJECT_REASONS = (
     "Other (see note)",
 )
 
-#: Why an Annotator gives an item back to its queue unfinished (Skip). Recorded in
-#: the item's history, so the next reviewer and the Admin can see why it came back.
-DEFAULT_SKIP_REASONS = (
+#: Why an Annotator gives an item back to its queue unfinished (Release). Recorded
+#: in the item's history, so the next reviewer and the Admin can see why it came
+#: back.
+DEFAULT_RELEASE_REASONS = (
     "Needs expert review",
     "Document unclear or incomplete",
     "Conflict of interest",
@@ -67,12 +75,72 @@ QUEUE_ID_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
 #: the id is normalised before it is looked up.
 QUEUE_REF_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$"
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+#: A reason's stable key: what routing rules test as ``review_reason``.
+REASON_KEY_PATTERN = r"^[a-z0-9][a-z0-9_]{0,63}$"
+MAX_REASONS = 20
 
 
 def display_name(queue_id: str) -> str:
     """A readable name for a queue id: ``"loan_review"`` -> ``"Loan Review"``."""
     words = re.split(r"[\s_.-]+", queue_id.strip())
     return " ".join(w[:1].upper() + w[1:] for w in words if w) or queue_id
+
+
+class ReasonEntry(BaseModel):
+    """One entry of a queue's reason list for a review result.
+
+    Accepted and rerouted reasons are stored as entries; reject and release
+    reasons are plain strings, read as entries whose key is the label.
+    """
+
+    key: str = Field(pattern=REASON_KEY_PATTERN)
+    label: str = Field(min_length=1, max_length=200)
+    #: A reroute's target: another queue or a named external team or system.
+    target: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("label", "target", mode="before")
+    @classmethod
+    def strip_text(cls, v: Any) -> Any:
+        return None if v is None else (str(v).strip() or None)
+
+    @classmethod
+    def plain(cls, text: str) -> "ReasonEntry":
+        """A reject or release reason as an entry (key = label, unchecked)."""
+        return cls.model_construct(key=text, label=text, target=None)
+
+
+def _keyed(values: Any, *, needs_target: bool) -> List[ReasonEntry]:
+    entries = [
+        v if isinstance(v, ReasonEntry) else ReasonEntry.model_validate(v)
+        for v in (values or [])
+    ]
+    keys_seen: set[str] = set()
+    for entry in entries:
+        if entry.key in keys_seen:
+            raise ValueError(f"reason key {entry.key!r} is listed twice")
+        keys_seen.add(entry.key)
+        if needs_target and not entry.target:
+            raise ValueError("every reroute reason needs a target")
+    return entries
+
+
+def _stored_entries(raw: Any, queue_id: Any, list_name: str) -> List[dict]:
+    """Stored ``[{Key, Label, Target}]`` as entry dicts; an invalid one is skipped."""
+    out: List[dict] = []
+    for item in raw or []:
+        try:
+            out.append(
+                ReasonEntry(
+                    key=item.get("Key"),
+                    label=item.get("Label"),
+                    target=item.get("Target"),
+                ).model_dump()
+            )
+        except (AttributeError, ValidationError):
+            logger.warning(
+                "event=queue_reason_invalid queue=%s list=%s", queue_id, list_name
+            )
+    return out
 
 
 class QueueDefinition(BaseModel):
@@ -88,11 +156,16 @@ class QueueDefinition(BaseModel):
         min_length=1,
         max_length=20,
     )
-    skip_reasons: List[str] = Field(
-        default_factory=lambda: list(DEFAULT_SKIP_REASONS),
+    release_reasons: List[str] = Field(
+        default_factory=lambda: list(DEFAULT_RELEASE_REASONS),
         min_length=1,
         max_length=20,
     )
+    #: Reasons a reviewer may give on Complete; empty = none asked.
+    accepted_reasons: List[ReasonEntry] = Field(default_factory=list, max_length=20)
+    #: Reasons a reviewer may give to reroute on Complete, each with a target;
+    #: empty = the queue offers no reroute.
+    rerouted_reasons: List[ReasonEntry] = Field(default_factory=list, max_length=20)
     #: When an assigned item is still open after this long, its Annotator is reminded.
     time_limit_minutes: int = Field(default=DEFAULT_TIME_LIMIT_MINUTES, ge=1, le=10080)
     #: Annotators (by email) who work this queue; empty = none (Admins only).
@@ -104,6 +177,16 @@ class QueueDefinition(BaseModel):
     #: editing one queue cannot silently overwrite each other. A definition stored
     #: before versions existed reads as 0.
     version: int = Field(default=0, ge=0)
+    #: The current version of the queue's questionnaire, or ``None`` when it has
+    #: never been edited (its ``checklist`` then works as it always did). Every
+    #: version is also kept in a row of its own (``QueueDefStore``).
+    questionnaire: Optional[Questionnaire] = None
+    #: What the queue's items show of the extracted data: ``edit`` (corrections
+    #: and regrouping allowed), ``view_only`` or ``hidden``. In the last two the
+    #: service refuses corrections and regrouping.
+    extracted_data: ExtractedDataMode = "edit"
+    #: Whether the queue's items show the document's pages.
+    document_pages: DocumentPagesMode = "shown"
 
     @field_validator("id", mode="before")
     @classmethod
@@ -115,11 +198,37 @@ class QueueDefinition(BaseModel):
     def strip_text(cls, v: Any) -> Any:
         return "" if v is None else str(v).strip()
 
-    @field_validator("checklist", "reject_reasons", "skip_reasons", mode="before")
+    @field_validator("checklist", "reject_reasons", "release_reasons", mode="before")
     @classmethod
     def clean_list(cls, v: Any) -> List[str]:
         items = [str(x).strip() for x in (v or []) if str(x).strip()]
         return list(dict.fromkeys(items))
+
+    @field_validator("accepted_reasons", mode="before")
+    @classmethod
+    def clean_accepted(cls, v: Any) -> List[ReasonEntry]:
+        return _keyed(v, needs_target=False)
+
+    @field_validator("rerouted_reasons", mode="before")
+    @classmethod
+    def clean_rerouted(cls, v: Any) -> List[ReasonEntry]:
+        return _keyed(v, needs_target=True)
+
+    def reasons_for(self, result: ReviewResult) -> List[ReasonEntry]:
+        """The queue's reason list for a review result, as entries.
+
+        Reject and release lists are plain strings (key = label). Results that
+        take no reason (sent back, moved, skipped) have an empty list here.
+        """
+        if result is ReviewResult.ACCEPTED:
+            return list(self.accepted_reasons)
+        if result is ReviewResult.REROUTED:
+            return list(self.rerouted_reasons)
+        if result is ReviewResult.REJECTED:
+            return [ReasonEntry.plain(r) for r in self.reject_reasons]
+        if result is ReviewResult.RELEASED:
+            return [ReasonEntry.plain(r) for r in self.release_reasons]
+        return []
 
     @field_validator("eligible_annotators", mode="before")
     @classmethod
@@ -147,6 +256,11 @@ class QueueDefinition(BaseModel):
     def member_emails(self) -> List[str]:
         return list(self.eligible_annotators)
 
+    @property
+    def has_questionnaire(self) -> bool:
+        """Whether the queue's items are asked questions (a version with any)."""
+        return has_questions(self.questionnaire)
+
     def allows(self, email: str) -> bool:
         # Only the listed Annotators work a queue; an empty list means none. Admins
         # and Reviewers work every queue regardless, see QueueDirectory.is_member: a
@@ -162,11 +276,29 @@ class QueueDefinition(BaseModel):
             "Priority": self.priority,
             "Checklist": list(self.checklist),
             "RejectReasons": list(self.reject_reasons),
-            "SkipReasons": list(self.skip_reasons),
+            # Stored under its earlier name (Skip was renamed Release): renaming
+            # the attribute would need a data migration.
+            "SkipReasons": list(self.release_reasons),
+            "AcceptedReasons": [
+                {"Key": r.key, "Label": r.label} for r in self.accepted_reasons
+            ],
+            "ReroutedReasons": [
+                {"Key": r.key, "Label": r.label, "Target": r.target}
+                for r in self.rerouted_reasons
+            ],
             "TimeLimitMinutes": self.time_limit_minutes,
             "EligibleAnnotators": list(self.eligible_annotators),
             "Enabled": self.enabled,
             "Version": self.version,
+            "ExtractedData": self.extracted_data,
+            "DocumentPages": self.document_pages,
+            # JSON text, not a map: number bounds stay exact, and a release that
+            # predates questionnaires reads past one attribute it does not know.
+            **(
+                {"QuestionnaireJson": self.questionnaire.to_json()}
+                if self.questionnaire is not None
+                else {}
+            ),
         }
 
     @classmethod
@@ -180,7 +312,19 @@ class QueueDefinition(BaseModel):
             priority=int(item.get("Priority", 50)),
             checklist=list(item.get("Checklist") or []),
             reject_reasons=list(item.get("RejectReasons") or DEFAULT_REJECT_REASONS),
-            skip_reasons=list(item.get("SkipReasons") or DEFAULT_SKIP_REASONS),
+            release_reasons=list(item.get("SkipReasons") or DEFAULT_RELEASE_REASONS),
+            # Absent on a queue stored before these lists existed: empty, with no
+            # default, so nothing is asked until an Admin adds reasons.
+            accepted_reasons=_stored_entries(
+                item.get("AcceptedReasons"), queue_id, "accepted"
+            ),
+            rerouted_reasons=[
+                e
+                for e in _stored_entries(
+                    item.get("ReroutedReasons"), queue_id, "rerouted"
+                )
+                if e.get("target")
+            ],
             time_limit_minutes=int(
                 item.get("TimeLimitMinutes", DEFAULT_TIME_LIMIT_MINUTES)
             ),
@@ -189,7 +333,30 @@ class QueueDefinition(BaseModel):
             # definition stored before the switch existed reads as on.
             enabled=True if enabled is None else bool(enabled),
             version=_stored_version(item.get("Version"), queue_id),
+            # A definition stored before these settings existed reads as today's
+            # behaviour: extracted data editable, pages shown, no questionnaire.
+            # A stored questionnaire that does not parse raises, and the queue is
+            # skipped as invalid rather than read as one that asks nothing.
+            questionnaire=(
+                Questionnaire.from_json(item["QuestionnaireJson"])
+                if item.get("QuestionnaireJson")
+                else None
+            ),
+            # A mode this release does not know (written by a later one, read
+            # after a rollback) reads as the most restrictive it does.
+            extracted_data=_known(
+                item.get("ExtractedData"), EXTRACTED_DATA_MODES, "edit", "view_only"
+            ),
+            document_pages=_known(
+                item.get("DocumentPages"), DOCUMENT_PAGES_MODES, "shown", "not_shown"
+            ),
         )
+
+
+def _known(raw: Any, allowed: tuple[str, ...], absent: str, unknown: str) -> Any:
+    if not raw:
+        return absent
+    return raw if raw in allowed else unknown
 
 
 def _stored_version(raw: Any, queue_id: Any) -> int:
@@ -286,9 +453,20 @@ class QueuesView:
         return list(default.reject_reasons if default else DEFAULT_REJECT_REASONS)
 
     @property
-    def skip_reasons(self) -> list[str]:
+    def release_reasons(self) -> list[str]:
         default = self.queue(DEFAULT_QUEUE_ID)
-        return list(default.skip_reasons if default else DEFAULT_SKIP_REASONS)
+        return list(default.release_reasons if default else DEFAULT_RELEASE_REASONS)
+
+    def reasons_for(self, result: ReviewResult) -> list[ReasonEntry]:
+        """The Default queue's list for ``result``, else the built-in defaults."""
+        default = self.queue(DEFAULT_QUEUE_ID)
+        if default is not None:
+            return default.reasons_for(result)
+        if result is ReviewResult.REJECTED:
+            return [ReasonEntry.plain(r) for r in DEFAULT_REJECT_REASONS]
+        if result is ReviewResult.RELEASED:
+            return [ReasonEntry.plain(r) for r in DEFAULT_RELEASE_REASONS]
+        return []
 
 
 #: How often an update that names no version re-reads and retries when another write
@@ -374,6 +552,7 @@ class QueueDefStore:
         self._lock = threading.Lock()
         self._cached: Optional[list[QueueDefinition]] = None
         self._loaded_at = 0.0
+        self._versions: dict[tuple[str, int], Questionnaire] = {}
 
     @property
     def client(self):
@@ -423,31 +602,21 @@ class QueueDefStore:
         return QueuesView(self.list()).queue(queue_id)
 
     def list_page(
-        self, limit: int, cursor: Optional[str], *, fresh: bool = False
+        self, limit: int, after: Optional[str], *, fresh: bool = False
     ) -> tuple[list[QueueDefinition], Optional[str]]:
-        """One page of the definitions, ordered by id, and the next page's cursor.
+        """One page of the definitions, ordered by id, and the last id when more follow.
 
         Pages are cut from the full list (``list``), which is small and cached;
-        ``fresh`` reads past the cache, as ``list`` does. The cursor names the
-        last id of the page before, so a queue created or deleted between two
-        pages moves nothing that was already returned.
-
-        Raises ``ReviewValidationError`` (``BAD_CURSOR``) for a cursor this did
-        not issue.
+        ``fresh`` reads past the cache, as ``list`` does. ``after`` is the last id
+        of the page before (the service seals it into the caller's token), so a
+        queue created or deleted between two pages moves nothing that was already
+        returned.
         """
-        after = ""
-        if cursor:
-            after = keys.decode_cursor(cursor, multi=False).get(_CURSOR_AFTER, "")
-            if not after:
-                raise ReviewValidationError("BAD_CURSOR", "nextToken is not valid")
         ordered = sorted(self.list(fresh=fresh), key=lambda d: d.id)
-        remaining = [d for d in ordered if d.id > after]
+        remaining = [d for d in ordered if d.id > (after or "")]
         page = remaining[: max(1, limit)]
         more = len(remaining) > len(page)
-        token = (
-            keys.encode_single_cursor({_CURSOR_AFTER: page[-1].id}) if more else None
-        )
-        return page, token
+        return page, (page[-1].id if more else None)
 
     def seed_defaults(self) -> list[QueueDefinition]:
         """Write the Default queue if absent; return the definitions as stored.
@@ -490,8 +659,14 @@ class QueueDefStore:
         *,
         create: bool,
         expected_version: Optional[int] = None,
+        new_questionnaire: bool = False,
     ) -> QueueDefinition:
         """Write a definition and return it as stored, with its new ``version``.
+
+        With ``new_questionnaire`` the definition's ``questionnaire`` is a version
+        not yet saved: its row (``QNR#<queueId>`` / ``V#<n>``) is written in the
+        same transaction, on condition that no row holds that version, so two saves
+        can never both take one version number (the second is ``QUEUE_CHANGED``).
 
         A create writes version 1 — or, for an id whose queue was deleted, one more
         than that queue's last version — and is refused if the queue exists
@@ -503,10 +678,11 @@ class QueueDefStore:
         caller's read, and writing anyway would silently undo it. Without
         ``expected_version`` an update replaces whatever is stored, as it always did.
         """
+        version_row = [self._questionnaire_put(definition)] if new_questionnaire else []
         if create:
-            return self._create(definition)
+            return self._create(definition, version_row)
         if expected_version is not None:
-            return self._replace(definition, expected_version)
+            return self._replace(definition, expected_version, version_row)
         # No version named: replace what is stored now. Retried, so a write that lands
         # between this read and the put moves the version on instead of reusing it.
         for _ in range(_UNVERSIONED_ATTEMPTS):
@@ -514,12 +690,14 @@ class QueueDefStore:
             if current is None:
                 raise _unknown_queue(definition.id)
             try:
-                return self._replace(definition, current.version)
+                return self._replace(definition, current.version, version_row)
             except ReviewConflict:
                 continue
         raise _queue_changed(definition.id)
 
-    def _create(self, definition: QueueDefinition) -> QueueDefinition:
+    def _create(
+        self, definition: QueueDefinition, version_row: list[dict[str, Any]]
+    ) -> QueueDefinition:
         """Write a new queue, continuing from the version of one deleted under its id.
 
         One transaction writes the definition and checks that the retired version it
@@ -539,6 +717,7 @@ class QueueDefStore:
                             }
                         },
                         _retired_check(definition.id, retired),
+                        *version_row,
                     ]
                 )
             except DynamoDBTransactionCanceledError as exc:
@@ -546,6 +725,8 @@ class QueueDefStore:
                     raise ReviewValidationError(
                         "QUEUE_EXISTS", f"queue {definition.id!r} already exists"
                     ) from None
+                if version_row and exc.reason_code(2) == _TXN_CONDITION_FAILED:
+                    raise _queue_changed(definition.id) from None
                 if _TXN_CONTENDED & {exc.reason_code(0), exc.reason_code(1)}:
                     continue  # deleted again meanwhile: read the new retired version
                 raise
@@ -560,16 +741,45 @@ class QueueDefStore:
         )
         return int(item.get("Version") or 0) if item else None
 
-    def _replace(self, definition: QueueDefinition, expected: int) -> QueueDefinition:
-        """Write ``definition`` over stored version ``expected``, as ``expected + 1``."""
+    def _replace(
+        self,
+        definition: QueueDefinition,
+        expected: int,
+        version_row: Sequence[dict[str, Any]] = (),
+    ) -> QueueDefinition:
+        """Write ``definition`` over stored version ``expected``, as ``expected + 1``.
+
+        With a questionnaire ``version_row``, both are one transaction.
+        """
         stored = definition.model_copy(update={"version": expected + 1})
         condition, values = _version_condition(expected)
         try:
-            self.client.put_item(
-                stored.to_item(),
-                condition_expression=condition,
-                expression_attribute_values=values,
-            )
+            if version_row:
+                self.client.transact_write_items(
+                    [
+                        {
+                            "Put": {
+                                "Item": stored.to_item(),
+                                "ConditionExpression": condition,
+                                "ExpressionAttributeValues": values,
+                            }
+                        },
+                        *version_row,
+                    ]
+                )
+            else:
+                self.client.put_item(
+                    stored.to_item(),
+                    condition_expression=condition,
+                    expression_attribute_values=values,
+                )
+        except DynamoDBTransactionCanceledError as exc:
+            if not _TXN_CONTENDED & {exc.reason_code(0), exc.reason_code(1)}:
+                raise
+            self.invalidate()
+            if self.read_current(definition.id) is None:
+                raise _unknown_queue(definition.id) from None
+            raise _queue_changed(definition.id) from None
         except Exception as exc:  # noqa: BLE001
             if not (_is_condition_failure(exc) or _is_transaction_conflict(exc)):
                 raise
@@ -579,6 +789,82 @@ class QueueDefStore:
             raise _queue_changed(definition.id) from None
         self.invalidate()
         return stored
+
+    # ------------------------------------------------------ questionnaire versions
+
+    @staticmethod
+    def _questionnaire_put(definition: QueueDefinition) -> dict[str, Any]:
+        questionnaire = definition.questionnaire
+        if questionnaire is None:
+            raise ValueError("new_questionnaire needs a questionnaire")
+        return {
+            "Put": {
+                "Item": {
+                    **keys.questionnaire_key(definition.id, questionnaire.version),
+                    "QueueId": definition.id,
+                    "Version": questionnaire.version,
+                    "QuestionnaireJson": questionnaire.to_json(),
+                    "SavedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                },
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        }
+
+    def latest_questionnaire_version(self, queue_id: str) -> int:
+        """The highest questionnaire version saved under this queue id; 0 if none.
+
+        Rows outlive the queue, so a queue re-created under a deleted one's id
+        continues the numbering and a result never names a version twice.
+        """
+        response = self.client.query(
+            "PK = :pk AND begins_with(SK, :v)",
+            expression_attribute_values={
+                ":pk": keys.questionnaire_pk(queue_id),
+                ":v": keys.QUESTIONNAIRE_SK_PREFIX,
+            },
+            limit=1,
+            scan_index_forward=False,
+            consistent_read=True,
+            projection_expression="Version",
+        )
+        items = response.get("Items") or []
+        return int(items[0].get("Version") or 0) if items else 0
+
+    def get_questionnaire(self, queue_id: str, version: int) -> Optional[Questionnaire]:
+        """A saved questionnaire version, or ``None`` when there is no such row.
+
+        Versions never change once written, so each is cached for the process.
+        """
+        cache_key = (queue_id, int(version))
+        with self._lock:
+            cached = self._versions.get(cache_key)
+        if cached is not None:
+            return cached
+        item = self.client.get_item(
+            keys.questionnaire_key(queue_id, version), consistent_read=True
+        )
+        if not item or not item.get("QuestionnaireJson"):
+            return None
+        questionnaire = Questionnaire.from_json(item["QuestionnaireJson"])
+        with self._lock:
+            self._versions[cache_key] = questionnaire
+        return questionnaire
+
+    def list_questionnaires(self, queue_id: str) -> list[Questionnaire]:
+        """Every saved version of the queue's questionnaire, oldest first."""
+        out: list[Questionnaire] = []
+        for page in self.client.query_pages(
+            "PK = :pk AND begins_with(SK, :v)",
+            expression_attribute_values={
+                ":pk": keys.questionnaire_pk(queue_id),
+                ":v": keys.QUESTIONNAIRE_SK_PREFIX,
+            },
+            consistent_read=True,
+        ):
+            for item in page.get("Items", []):
+                if item.get("QuestionnaireJson"):
+                    out.append(Questionnaire.from_json(item["QuestionnaireJson"]))
+        return sorted(out, key=lambda q: q.version)
 
     def read_current(self, queue_id: str) -> Optional[QueueDefinition]:
         """The definition as stored now: a strongly consistent read, past the cache.

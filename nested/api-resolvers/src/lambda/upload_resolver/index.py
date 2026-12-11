@@ -11,7 +11,9 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from idp_common import s3_targets
+from idp_common import s3_targets, testrun_documents
+from idp_common.api_adapter import caller_error_text
+from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
     PrefixMappingStore,
@@ -29,7 +31,16 @@ from idp_common.config_scope import (
     caller_email_from_claims,
     caller_sub_from_claims,
     resolve_allowed_config_versions,
+    scope_allows,
 )
+from idp_common.document_attributes import (
+    SIDECAR_URI_METADATA_KEY,
+    encode_for_upload,
+    sidecar_key_for,
+    validate_attributes,
+)
+from idp_common.document_scope import ABSENT, is_absent, tracked_config_version
+from idp_common.document_versions import output_namespace_in_use
 from idp_common.review_queues.section_writes import (
     assert_section_result_writable,
     section_result_document,
@@ -39,7 +50,7 @@ from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
@@ -97,6 +108,31 @@ s3_client = boto3.client("s3", config=s3_config)
 # fails if a copy diverges.
 ALLOWED_BUCKETS = s3_targets.resolve_allowed_buckets()
 
+# The buckets `uploadDocument` writes, by the environment variable naming each. The
+# allow-list above is every bucket this deployment owns; this is the subset the
+# operation is for, which is narrower because the browser uses it for three things
+# only: a new document in the Input bucket, and an edited page text or section result
+# of an existing document in the Output bucket or the Evaluation Baseline bucket. The
+# Configuration bucket (its `config_library/` and `samples/` key spaces ship with a
+# deployment) and the Test Set bucket (written by the test-set operations) are not
+# destinations of this operation, and neither is any other bucket.
+UPLOAD_DOCUMENT_DESTINATIONS = (
+    "INPUT_BUCKET",
+    "OUTPUT_BUCKET",
+    "EVALUATION_BASELINE_BUCKET",
+)
+
+# Of those, the buckets whose objects belong to an existing document: a write there
+# must land under a tracked document's own key, and that document must be inside the
+# caller's configuration scope.
+DOCUMENT_ARTIFACT_DESTINATIONS = ("OUTPUT_BUCKET", "EVALUATION_BASELINE_BUCKET")
+
+# The deepest owner walk one upload may make. A document key plus its artifact path
+# is far shallower than this; a key deeper than it is refused rather than walked.
+_MAX_OWNER_CANDIDATES = 32
+
+_ARTIFACT_REFUSAL = "Unauthorized: you are not permitted to write that object."
+
 
 def _caller_in_groups(event, allowed):
     """Defense-in-depth RBAC check against the caller's Cognito groups.
@@ -152,6 +188,123 @@ def _assert_section_result_writable(bucket_name, object_key):
             exc_info=True,
         )
         raise
+
+
+def _assert_document_artifact_target(event, bucket_name, object_key):
+    """Refuse an Output- or Evaluation-Baseline-bucket write outside a document.
+
+    Objects in those buckets live under the key of the document they belong to
+    (``<ObjectKey>/pages/<n>/...``, ``<ObjectKey>/sections/<id>/...``), and
+    ``ObjectKey`` may itself contain ``/``. The owner is therefore the longest
+    **proper** ancestor of the key that the tracking table has a document row for;
+    the key itself is never its own owner, because an object at a document's own key
+    in these buckets is not an artifact of it. No owner refuses, for every caller: a
+    write that belongs to no document has no purpose this operation serves. An
+    owner outside the caller's configuration scope refuses too, with the same
+    message, so the refusal does not say which documents exist.
+
+    Fails closed on an unwired tracking table. A read failure propagates as a 5xx,
+    which mints nothing.
+    """
+    destinations = s3_targets.resolve_allowed_buckets(
+        names=DOCUMENT_ARTIFACT_DESTINATIONS
+    )
+    if bucket_name not in destinations:
+        return
+    if _tracking_table is None:
+        logger.warning(
+            "Rejecting a document-artifact upload: TRACKING_TABLE is not configured"
+        )
+        raise PermissionError(_ARTIFACT_REFUSAL)
+
+    segments = object_key.split("/")
+    candidates = ["/".join(segments[:n]) for n in range(len(segments) - 1, 0, -1)]
+    if not candidates:
+        logger.warning(
+            "Rejecting a document-artifact upload: the key names no document"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+    if len(candidates) > _MAX_OWNER_CANDIDATES:
+        logger.warning(
+            "Rejecting a document-artifact upload: the key has more than %d segments",
+            _MAX_OWNER_CANDIDATES,
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+
+    owner_profile = ABSENT
+    for candidate in candidates:
+        owner_profile = tracked_config_version(_tracking_table, candidate)
+        if not is_absent(owner_profile):
+            break
+    if is_absent(owner_profile):
+        logger.warning(
+            "Rejecting a document-artifact upload: no tracked document owns the key"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+
+    scope = _allowed_config_versions(event)
+    if scope is not None and not scope_allows(scope, owner_profile):
+        logger.warning(
+            "Rejecting a document-artifact upload: the owning document's "
+            "configuration profile is outside the caller's scope"
+        )
+        raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+
+
+_PLACEMENT_REFUSAL = "Unauthorized: that location is reserved and cannot be written to."
+
+
+def _assert_new_document_placement(object_key):
+    """Refuse an Input-bucket upload whose key belongs to something else already.
+
+    Two cases, each a key whose meaning another record already fixes:
+
+    * **Under a test run's folder.** A Test Studio run's documents are
+      ``<test_run_id>/<file>``, copied there by the run itself. A document an upload
+      put there would be read as one of the run's, and replacing one of the run's
+      own inputs would reprocess it under the finished run. So no upload may target
+      a key whose first folder names a run with a ``testrun#<id>`` record, existing
+      document or not.
+    * **Inside another document's outputs.** A new document's outputs go to
+      ``<key>/...`` in the Output bucket; when that path already holds objects (for
+      example ``<parent>/sections`` while the parent's section results are there),
+      the two documents would share one namespace and nothing downstream can tell
+      their objects apart (see ``output_namespace_in_use``). A re-upload of an
+      existing document is unaffected: its key has a tracking row, and the objects
+      there are its own.
+
+    Fails closed: with no tracking table, a key with a folder is refused, because
+    whether it is under a run cannot be answered.
+    """
+    if testrun_documents.candidate_run_id(object_key) is not None:
+        if _tracking_table is None:
+            logger.warning(
+                "Rejecting an upload into a folder: TRACKING_TABLE is not configured, "
+                "so whether the folder is a test run's cannot be checked"
+            )
+            raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
+        if testrun_documents.is_test_run_document(
+            object_key, None, testrun_documents.RunRecordLookup(_tracking_table)
+        ):
+            logger.warning("Rejecting an upload into a test run's folder")
+            raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
+
+    if _tracking_table is not None and not is_absent(
+        tracked_config_version(_tracking_table, object_key)
+    ):
+        return
+    output_bucket = os.environ.get("OUTPUT_BUCKET")
+    if not output_bucket:
+        logger.warning(
+            "Rejecting an upload: OUTPUT_BUCKET is not configured, so whether the "
+            "key is inside another document's outputs cannot be checked"
+        )
+        raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
+    if output_namespace_in_use(s3_client, output_bucket, object_key):
+        logger.warning(
+            "Rejecting an upload whose key already holds another document's outputs"
+        )
+        raise s3_targets.ResourceAccessDenied(_PLACEMENT_REFUSAL)
 
 
 def _emit(metric_name):
@@ -230,6 +383,27 @@ def _prefix_mappings():
             e,
         )
         _emit("PrefixMappingLookupFailed")
+        return []
+
+
+def _attribute_mappings():
+    """The configuration attribute mappings (#1851), or ``[]``.
+
+    Fails open for the reason ``_prefix_mappings`` gives, with its own metric.
+    """
+    table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+    if not table_name:
+        _emit("AttributeMappingLookupFailed")
+        return []
+    try:
+        return AttributeMappingStore(_dynamodb.Table(table_name)).list()
+    except Exception as e:  # noqa: BLE001
+        logger.error(
+            "Could not read the configuration attribute mappings (%s); treating "
+            "this upload's attributes as unmapped",
+            type(e).__name__,
+        )
+        _emit("AttributeMappingLookupFailed")
         return []
 
 
@@ -371,6 +545,7 @@ def resolve_destination(
     mappings=None,
     exists_cache=None,
     revision_cache=None,
+    attributes=None,
 ):
     """What configuration an upload to ``object_key`` would process under.
 
@@ -429,6 +604,11 @@ def resolve_destination(
         # `allowed` is empty for an unscoped caller, which `scope_allows` reads as
         # unrestricted — so this adds no restriction to the common case.
         allowed_profiles=list(allowed) if allowed else None,
+        # The caller's attributes and the attribute mappings (#1851): a profile an
+        # attribute mapping would claim is scope-checked like a named one. Read
+        # only when the upload carries attributes.
+        attributes=attributes,
+        attribute_mappings=_attribute_mappings() if attributes else [],
     )
     if assignment.scope_denied:
         logger.warning(
@@ -462,6 +642,63 @@ def resolve_destination(
     return assignment
 
 
+def _requested_attributes(raw):
+    """The caller's document attributes, validated, or ``{}`` when none were sent.
+
+    ``attributes`` is ``AWSJSON``: the UI sends a JSON-encoded string and the REST
+    dispatcher also passes an already-parsed object through, so both are read. The
+    rules are ``idp_common.document_attributes``'s, applied strictly: this route has
+    a caller to answer, so an invalid set is refused (``ValueError`` -> HTTP 400)
+    rather than trimmed. The message names keys and reasons, never values.
+
+    ⚠️ The refusal is re-raised as a plain ``ValueError`` on purpose. The dispatcher
+    sees only the ``errorType`` the Lambda runtime reports, which is the exception's
+    class *name*, and maps exactly ``ValueError`` and ``KeyError`` to a 400; the
+    subclass ``AttributeValidationError`` would reach the caller as an opaque 500.
+    """
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise ValueError(
+                "attributes must be a JSON object of key to value"
+            ) from None
+    try:
+        return validate_attributes(raw)
+    except ValueError as e:
+        raise ValueError(str(e)) from None
+
+
+def _attribute_metadata(bucket_name, object_key, attributes, base_metadata):
+    """The user metadata to sign into the POST, carrying ``attributes``.
+
+    The transport is chosen by ``encode_for_upload``, the rule the SDK uses: inline
+    ``idp-attr-*`` names when the set reproduces exactly and the whole block, the
+    configuration keys included, fits S3's 2 KB user-metadata limit; otherwise a
+    sidecar. The sidecar is written here, with this function's role, at the one key
+    intake accepts for this document (``sidecar_key_for``), *before* the URL is
+    returned, so it exists by the time the browser's upload is processed. Only its
+    URI goes into the POST, and the URI is signed like every other field.
+    """
+    metadata, sidecar_body = encode_for_upload(attributes, base_metadata)
+    if sidecar_body is not None:
+        sidecar_key = sidecar_key_for(object_key)
+        s3_targets.assert_write_target_allowed(
+            bucket_name, sidecar_key, ALLOWED_BUCKETS, logger=logger
+        )
+        s3_client.put_object(
+            Bucket=bucket_name,
+            Key=sidecar_key,
+            Body=sidecar_body,
+            ContentType="application/json",
+        )
+        metadata[SIDECAR_URI_METADATA_KEY] = f"s3://{bucket_name}/{sidecar_key}"
+        logger.info("Wrote the document attributes sidecar for %s", object_key)
+    return metadata
+
+
 def handler(event, context=None):
     """Dispatch upload-related resolver operations by GraphQL field name.
 
@@ -471,7 +708,12 @@ def handler(event, context=None):
     InputBucket). ``uploadDocument`` remains the default when no field name is
     present so existing callers are unaffected.
     """
-    logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
+    # `attributes` is caller data (an account or claim number can be personal
+    # data), so its values are never logged; the key itself stays visible.
+    logger.info(
+        "Received event: %s",
+        json.dumps(sanitize_event_for_logging(event, extra_deny_keys=["attributes"])),
+    )
 
     field_name = (event.get("info") or {}).get("fieldName") or "uploadDocument"
 
@@ -499,8 +741,28 @@ def _handle_upload_document(event):
         version = arguments.get("version")  # Optional version parameter
         revision = arguments.get("revision")  # Optional revision of that version
 
-        if not file_name:
-            raise ValueError("fileName is required")
+        # The name is one key segment and the prefix a canonical relative path: the
+        # key is built from both, and every check below is evaluated against it, so
+        # a `/` in the name or a `..` in the prefix would choose a destination none
+        # of them looked at. Same rule the read path and the test-set uploads use.
+        s3_targets.assert_object_name(file_name)
+        # A stored Content-Type is served back to browsers, so it must be one media
+        # type. A near-miss such as `text/html,` is refused here rather than stored.
+        if not content_type:
+            content_type = "application/octet-stream"
+        if s3_targets.media_type(content_type) is None:
+            raise ValueError("contentType is not a valid media type")
+        # What is stored is not necessarily what was asked for: a type a browser
+        # renders as an active document (HTML, XML, SVG, script) is stored as
+        # `application/octet-stream`, so the object cannot be served as one by any
+        # path, including one that does not go through the read resolver's own
+        # header overrides. The pipeline decides a document's type from its name
+        # and content, never from this header.
+        content_type = s3_targets.safe_content_type(content_type)
+
+        # Optional caller-supplied document attributes (#1851). Validated before
+        # anything else is decided, so an invalid set costs no lookups.
+        attributes = _requested_attributes(arguments.get("attributes"))
 
         # Get bucket from arguments or fallback to INPUT_BUCKET if needed by patterns
         bucket_name = arguments.get("bucket")
@@ -534,6 +796,9 @@ def _handle_upload_document(event):
             object_key = f"{prefix}/{sanitized_file_name}"
         else:
             object_key = sanitized_file_name
+        # After canonicalisation, which collapses empty and `.` segments but keeps
+        # `..` (S3 keys have no parent directory). A `..` is refused instead of stored.
+        s3_targets.assert_relative_key(object_key, what="prefix")
 
         # Constrain the target. `bucket` and `prefix` both come from the request, and
         # this function's role holds write on every bucket the deployment uses, so the
@@ -544,15 +809,13 @@ def _handle_upload_document(event):
             bucket_name, object_key, ALLOWED_BUCKETS, logger=logger
         )
 
-        # A document in a review queue is edited only through its queue item, whose
-        # finalize run writes over its section results. Raises ValueError -> 400.
-        _assert_section_result_writable(bucket_name, object_key)
-
         # Which CONFIGURATION this destination implies, and whether this caller may
         # put a document into it. Covers the `version` argument and the destination
         # prefix with one check -- see resolve_destination. Only for the Input
-        # bucket: the other four write targets (ground-truth baselines, page images,
-        # exports) are not documents and no mapping governs them.
+        # bucket, because only a NEW document chooses a configuration profile. The
+        # Output and Evaluation Baseline destinations hold objects of an existing
+        # document, and are bounded instead by the owner check below
+        # (`_assert_document_artifact_target`).
         #
         # ⚠️ The gate below is an equality against an environment variable, so an
         # UNSET `INPUT_BUCKET` makes it false and would SKIP the scope check rather
@@ -583,8 +846,39 @@ def _handle_upload_document(event):
             raise PermissionError(
                 "Unauthorized: this deployment is not configured to accept uploads."
             )
+
+        # Attributes describe a document, and only Input-bucket objects are
+        # documents; the other write targets are results and baselines. An argument
+        # check, so it is answered before the destination and owner checks below,
+        # whose answers depend on the bucket and the tracking table.
+        if attributes and bucket_name != input_bucket:
+            raise ValueError(
+                "attributes can only be attached to a document uploaded to the "
+                "input bucket"
+            )
+
+        # Which of the deployment's buckets this operation writes, and, in the two
+        # whose objects belong to a document, that the key is under a tracked
+        # document inside the caller's scope.
+        s3_targets.assert_destination_bucket(
+            bucket_name, UPLOAD_DOCUMENT_DESTINATIONS, logger=logger
+        )
+        _assert_document_artifact_target(event, bucket_name, object_key)
+
+        # A document in a review queue is edited only through its queue item, whose
+        # finalize run writes over its section results. Raises ValueError -> 400.
+        # After the owner check, so this answers only for a document the caller may
+        # write: its distinct 400 would otherwise say whether an out-of-scope
+        # document is in a review queue.
+        _assert_section_result_writable(bucket_name, object_key)
+
         if bucket_name == input_bucket:
-            resolve_destination(event, object_key, version, revision)
+            # A new document may not land in a test run's folder or inside
+            # another document's outputs (see _assert_new_document_placement).
+            _assert_new_document_placement(object_key)
+            resolve_destination(
+                event, object_key, version, revision, attributes=attributes
+            )
             # Note what this deliberately does NOT do: it does not rewrite `version`
             # to the resolved profile. The metadata keeps recording what was
             # REQUESTED, and queue_sender records what happened and why
@@ -608,15 +902,23 @@ def _handle_upload_document(event):
         ]
 
         # Add version as metadata
+        base_metadata = {}
         if version:
-            fields["x-amz-meta-config-version"] = version
-            conditions.append({"x-amz-meta-config-version": version})
+            base_metadata["config-version"] = version
             # A revision only means something in the context of a profile, so it
             # is only stamped when one was chosen. The queue processor pins the
             # profile's current revision when this is absent.
             if revision is not None:
-                fields["x-amz-meta-config-revision"] = str(revision)
-                conditions.append({"x-amz-meta-config-revision": str(revision)})
+                base_metadata["config-revision"] = str(revision)
+        # With no attributes this is `base_metadata` unchanged. Every name becomes
+        # a field AND an exact-match condition, so S3 refuses a POST that alters
+        # or adds any of them after signing.
+        metadata = _attribute_metadata(
+            bucket_name, object_key, attributes, base_metadata
+        )
+        for name, value in metadata.items():
+            fields[f"x-amz-meta-{name}"] = value
+            conditions.append({f"x-amz-meta-{name}": value})
 
         # Presign client: this URL goes to the browser, so it must carry the
         # VPC-endpoint host in private deployments.
@@ -682,8 +984,11 @@ def _handle_list_sample_documents(event):
     except PermissionError:
         raise
     except Exception as e:
-        logger.error(f"Error listing sample documents: {str(e)}")
-        return {"success": False, "samples": None, "error": str(e)}
+        return {
+            "success": False,
+            "samples": None,
+            "error": caller_error_text(e, operation="listSampleDocuments", event=event),
+        }
 
 
 def _handle_upload_sample_document(event):
@@ -771,9 +1076,13 @@ def _handle_upload_sample_document(event):
             # configuration-scope check on whatever profile the destination resolves
             # to. This path always writes to the Input bucket, so there is no
             # bucket condition to apply as there is on uploadDocument.
+            s3_targets.assert_relative_key(target_key, what="prefix")
             s3_targets.assert_write_target_allowed(
                 input_bucket, target_key, ALLOWED_BUCKETS, logger=logger
             )
+            # The same placement rule as uploadDocument; this path performs the
+            # write itself, so it is the only check between the request and S3.
+            _assert_new_document_placement(target_key)
             resolve_destination(
                 event,
                 target_key,
@@ -799,5 +1108,10 @@ def _handle_upload_sample_document(event):
     except PermissionError:
         raise
     except Exception as e:
-        logger.error(f"Error uploading sample document: {str(e)}")
-        return {"success": False, "objectKeys": None, "error": str(e)}
+        return {
+            "success": False,
+            "objectKeys": None,
+            "error": caller_error_text(
+                e, operation="uploadSampleDocument", event=event
+            ),
+        }

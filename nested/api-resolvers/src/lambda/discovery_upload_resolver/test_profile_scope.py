@@ -61,6 +61,9 @@ def index(monkeypatch):
     import index as module
 
     importlib.reload(module)
+    # A profile an Author may write; which profiles are Admin-only is covered by
+    # test_profile_write_rules.py.
+    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
     monkeypatch.setattr(module, "_active_version", lambda: "production")
     sfn = mock.MagicMock()
     sfn.start_execution.return_value = {"executionArn": "arn:x"}
@@ -380,7 +383,9 @@ class TestReplaceIsRefusedOnTheActiveProfile:
             },
             groups=("Admin",),
         )
-        clear.assert_called_once_with("staging", discovery_type="classes")
+        clear.assert_called_once_with(
+            "staging", discovery_type="classes", created_by="author@example.com"
+        )
 
     def test_augment_on_the_active_profile_is_unaffected(self, index, monkeypatch):
         clear = mock.MagicMock()
@@ -416,6 +421,7 @@ class TestMultiDocumentSourceScope:
         import idp_common.config.prefix_mappings as pm
 
         monkeypatch.setenv("SCOPED_SOURCE_INPUT_BUCKET", INPUT_BUCKET)
+        monkeypatch.setenv("MULTI_DOC_SOURCE_TEST_SET_BUCKET", "test-set-bucket")
         monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "config-table")
         current = {"entries": []}
 
@@ -556,3 +562,30 @@ class TestZipKey:
                 groups=("Admin",),
             )
         index.sfn_client.start_execution.assert_not_called()
+
+
+class TestMultiDocDiscoveryNamesOnlyADeploymentBucket:
+    """startMultiDocDiscovery applies the bucket allow-list autoDetectSections does.
+
+    The check is on every caller, Admin included: it is about which buckets this
+    deployment owns, not about the caller's scope.
+    """
+
+    def test_a_bucket_this_deployment_does_not_own_is_refused(self, index):
+        with pytest.raises(index.s3_targets.ResourceAccessDenied):
+            _call(
+                index,
+                "startMultiDocDiscovery",
+                {"configVersion": "lending-v2", "s3Bucket": "someone-elses-bucket"},
+                groups=("Admin",),
+            )
+        index.sfn_client.start_execution.assert_not_called()
+
+    def test_the_discovery_bucket_is_accepted(self, index):
+        _call(
+            index,
+            "startMultiDocDiscovery",
+            {"configVersion": "lending-v2", "s3Bucket": DISCOVERY_BUCKET},
+            groups=("Admin",),
+        )
+        index.sfn_client.start_execution.assert_called_once()

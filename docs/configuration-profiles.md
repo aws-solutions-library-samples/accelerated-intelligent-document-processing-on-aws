@@ -168,7 +168,8 @@ From the panel you can:
   word-level inline diff that makes prompt edits easy to read. (The profiles table's
   *Compare profiles* button is the other axis: across profiles rather than within
   one.)
-- **Restore an earlier revision** — Admin or Author. Restoring is **forward-only**:
+- **Restore an earlier revision** — Admin, or an Author on a profile an Author may
+  save (not `default` or a stack-managed profile). Restoring is **forward-only**:
   the restored configuration is saved as a *new* revision, so the configuration it
   replaced remains in the history and can itself be restored. History is never
   rewritten.
@@ -177,7 +178,11 @@ From the panel you can:
   but the label does not stop its body expiring `DataRetentionInDays` after it was
   cut (see [Retention](#retention)).
 - **Delete a revision** (Admin only) — permanently removes that revision's stored
-  configuration. The current revision cannot be deleted.
+  configuration. The current revision cannot be deleted, and neither can a revision
+  a [prefix mapping](#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
+  pins, whether the mapping is enabled or disabled: repoint or delete the mapping
+  first, so documents arriving under its prefix are never routed to a configuration
+  that no longer exists, including after the mapping is enabled again.
 
 ### What a revision records
 
@@ -532,20 +537,22 @@ revisions.
 
 ### Configuration Profiles Table
 
-The **View/Edit Configuration** page includes a Configuration Profiles table that lists all profiles with:
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page
+(`#/documents/config`), whose table, **Configuration Profiles (n)**, lists every
+profile you can see. Profiles are listed, compared, activated, imported, created and
+deleted here, and a profile's revision history opens from here; a profile is edited on
+its own page (see [Editing a Profile](#editing-a-profile)). The table lists:
 
 | Column | Description |
 |--------|-------------|
-| **Profile Name** | Unique identifier (e.g., `default`, `Production`, `lending`) — click to open in editor |
+| **Profile Name** | Unique identifier (e.g., `default`, `Production`, `lending`) — click to open the profile's page |
 | **Type** | Badges showing **Managed** (blue) or **Custom** (grey), plus **Active** (green) if applicable. Sortable. |
 | **Description** | Optional description (max 200 characters) |
 | **Updated** | Timestamp of the last modification |
 | **History** | Number of retained revisions — click to open the revision history |
 
 **Created** is available in the preferences gear but hidden by default: two
-timestamps cost a column for something **Updated** already answers, and the table
-sits above the configuration editor, so every column it does not need is vertical
-space taken from the thing you came to edit.
+timestamps cost a column for something **Updated** already answers.
 
 The table includes a **type filter** (All / Managed / Custom) and a **preferences gear** to configure page size and visible columns.
 
@@ -553,10 +560,10 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 
 #### Available Actions
 
-- **Open/Edit**: Click a profile name to open it in the configuration editor
-- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row, or the profile currently open in the editor), give the copy a name and optional description, and the new profile is created and opened in the editor. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
-- **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile
-- **Activate**: Set a selected profile as the active profile for processing
+- **Open/Edit**: Click a profile name to open its page
+- **Create profile**: Create a new profile as a copy of an existing one. Pick the source profile (prefilled with the checked row), give the copy a name and optional description, and the new profile is created and its page opens. The source profile is not modified. This is the normal way to get an editable copy of the stack-managed `default`.
+- **Import**: Import a configuration file (JSON/YAML) or from the Configuration Library as a new profile, whose page then opens
+- **Activate**: Set a selected profile as the active profile for processing. Activation is offered on this page only; a profile's page shows an **Active** badge in its header
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
@@ -564,7 +571,19 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 
 ### Editing a Profile
 
-When you open a profile in the configuration editor:
+A profile's page is `#/documents/config/<profile>`, with the breadcrumbs
+**Configuration Profiles › Configuration: <profile>**. Its header holds the **View**
+drop-down (**Form View**, the default, **JSON View** or **YAML View**), **Refresh**,
+**Preview prompts**, the **Actions** menu and **Save changes**, with the profile's
+**Managed**, **Custom** and **Active** badges. A profile that does not exist, or that
+you can't open, shows **Configuration profile not found** with a link back to
+Configuration Profiles.
+
+A link from before profiles had their own page, `#/documents/config?version=<profile>`
+with `tab=` and `highlight=`, opens the profile's page on the same tab and highlight,
+and `?tab=` with no profile opens the active profile's page there.
+
+When you open a profile's page:
 
 1. The full configuration is loaded and displayed in the form editor
 2. Fields that differ from the current `default` are visually highlighted
@@ -582,14 +601,14 @@ When you open a profile in the configuration editor:
 
 The editor protects against accidental data loss:
 - **Browser close/refresh**: The browser's native `beforeunload` dialog warns you before leaving
-- **SPA navigation**: Navigating to another page within the app triggers a confirmation dialog when unsaved changes exist
+- **SPA navigation**: Following a link to another page within the app, or using the browser's Back or Forward button, triggers a confirmation dialog when unsaved changes exist. Choosing to stay keeps you on the page with your edits, and every later attempt to leave asks again until the changes are saved or discarded
 
 ### Special Operations
 
 | Operation | What It Does |
 |-----------|-------------|
 | **Save changes** | Saves the current form as the full configuration for this profile, recorded as a new revision |
-| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** in the profiles table. |
+| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
 | **Save as Default** | Copies this profile's configuration to become the new `default`, then resets the profile to match |
 | **Reset to Default** | Copies the current `default` configuration into this profile, replacing all customizations |
 | **Restore field** | (Per-field) Resets an individual field to its value in the `default` profile |
@@ -606,11 +625,11 @@ Select two or more profiles using the checkboxes, then click **Compare Selected*
 ### Export and Import
 
 #### Export
-- Click **Export** to download the currently open profile as a JSON or YAML file
+- On a profile's page, choose **Actions › Export…** to download the profile as a JSON or YAML file
 - The export contains the complete configuration — it can be imported into another stack or profile
 
 #### Import as New Profile
-- From the Configuration Profiles table, click **Import** to create a new profile from a file
+- On the Configuration Profiles page, click **Import** to create a new profile from a file
 - Provide a unique profile name and optional description
 - The imported configuration becomes a new independent profile
 
@@ -860,8 +879,10 @@ prefix and the missing profile, and it is not processed under the profile its up
 named or under the active profile. The routing policy for that prefix is known and
 says the documents belong to a profile that cannot run, so processing them under any
 other profile is exactly the re-routing a mapping exists to prevent. The same holds
-on reprocess, which refuses the request, and in the **Test a key** dry run, which
-reports the refusal.
+on a reprocess that reads the mappings (one that names a profile, or one of a
+document with no recorded profile), which refuses the request, and in the **Test a
+key** dry run, which reports the refusal. A reprocess that keeps a document's
+recorded profile reads no mapping, so no mapping refuses it.
 
 It cannot normally happen: creating a mapping refuses a profile that does not exist,
 and deleting a profile is refused while any mapping names it. Reaching it means the
@@ -878,8 +899,12 @@ applied, and `PrefixMappingLookupFailed` is published. Each such document (other
 the Test Studio and PII-anonymizer documents mappings never apply to) also carries
 a **warning processing issue** (`config_prefix_mapping_lookup_failed`), shown beside its
 configuration in the Document Details panel and counted in the document list's issue
-badge, so the documents affected by the window can be found and reprocessed once the
-mappings are readable. The issue records the error's type, never its message, because
+badge, so the documents affected by the window can be found once the mappings are
+readable. Each one normally has a recorded profile, which a reprocess that names no
+profile keeps (one with none is assigned a profile through the mappings), so to apply
+the mapping it missed, reprocess it **naming the mapping's
+profile** (in the Reprocess dialog, or with `--config-profile`), which the mapping
+reads as agreement rather than a conflict. The issue records the error's type, never its message, because
 an AWS error message can carry a role ARN.
 
 ### Change history
@@ -921,8 +946,19 @@ destination is not theirs.
 
 ### Reprocessing
 
-Reprocessing a document re-resolves the mappings, so moving a mapping and reprocessing
-is how you re-run a backlog under a new profile.
+A reprocess request that names no profile (the SDK, `idp-cli reprocess` without
+`--config-profile`, the MCP `reprocess` tool) keeps each document on the profile it was
+last processed under, so it does not re-resolve prefix or attribute mappings or pick
+up a newly active profile. To re-run a backlog under a new profile, name that profile:
+in the Reprocess dialog, which always names one, or with `--config-profile`. A
+document with no recorded profile is assigned one the way a new upload is, mappings
+included. On such a reprocess from the beginning, a document whose recorded profile
+has since been deleted is refused, with a result naming the profile
+(`PROFILE_NOT_FOUND`), while the other documents in the request still run; name a
+profile to reprocess it. A reprocess from a later step, a send-back and a restart of
+a failed run also keep the document's profile, but they are not checked this way:
+on a deleted profile they are queued and fail when the run loads its configuration. The MCP `reprocess` tool takes no
+profile, so it cannot move a document to another profile.
 
 ⚠️ **A reprocess is not a way around a mapping.** A profile chosen explicitly in the
 Reprocess dialog is adjudicated by the same conflict mode that governs a profile named
@@ -934,9 +970,9 @@ rather than skipping the offending documents, so a partly-applied routing policy
 cannot be the outcome.
 
 One thing does still take precedence over a mapping, and it is a restriction rather
-than a bypass: for a user restricted by `allowedConfigVersions`, the profile the
-document already carries, which keeps a reprocess from moving their own document out
-of their scope.
+than a bypass: when no profile is named, the profile the document already carries. For
+a user restricted by `allowedConfigVersions` that is also what keeps a reprocess from
+moving their own document out of their scope.
 
 A mapping that applies on reprocess supplies its **pinned revision** along with its
 profile — both, or neither. A `revision` argument is honoured only where the *profile*
@@ -947,15 +983,17 @@ onto a different profile reads a configuration nobody asked for.
 ### Monitoring
 
 Five CloudWatch metrics in the stack's namespace. They do **not** all come from one
-place: three have more than one emitter, so an alarm on them can fire for a datum the
-queue sender never published. [Monitoring](monitoring.md) has the per-metric list; the
-short form is the queue sender at ingest, the reprocess resolver on a re-run, and the
+place: every one has more than one emitter, so an alarm on them can fire for a datum
+the queue sender never published. [Monitoring](monitoring.md) has the per-metric list;
+the short form is the queue sender at ingest, the reprocess resolver on a re-run that
+names a profile or is of a document with no recorded profile (one that keeps the
+document's own profile reads no mapping), and, for `PrefixMappingLookupFailed`, the
 upload resolver when it mints a presigned POST.
 
 | Metric | Meaning |
 |---|---|
 | `PrefixMappingApplied` | A mapping **matched** this key. Read it as "a mapping was consulted", not "the mapping decided": it is also published when the conflict mode handed the decision to the upload's own metadata |
-| `PrefixMappingConflict` | A mapping and upload metadata disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
+| `PrefixMappingConflict` | A mapping and upload metadata, or the profile a re-run names, disagreed and one of them won; the dimension names which. A **refusal** is not counted here — it publishes `PrefixMappingRejected` and nothing else |
 | `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document |
 | `PrefixMappingLookupFailed` | The mapping set could not be read, so documents fell back to previous behaviour. Each such document carries a warning processing issue |
 | `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused. It is not also counted as `PrefixMappingRejected`. A missing **revision** is not detected — see below |
@@ -980,6 +1018,44 @@ two ways a pinned revision goes missing, and why pinning does not prevent them, 
 under [Revisions](#revisions) above. Do not read a quiet
 `PrefixMappingUnresolvable` as "every mapping still resolves".
 
+## Attribute Mappings: assigning a profile by a document attribute
+
+A profile can also be chosen by a [document attribute](./document-attributes.md), the
+key-value pairs a producer attaches at upload: `document_type = bordereau` → profile
+`bordereaux`. Manage them in the **Attribute mappings** section of **Configuration →
+Prefix Mappings**; like prefix mappings, they are **Admin-only**, for the same reason.
+
+An attribute mapping does not outrank anything. Attributes are set by whoever writes
+the document, exactly as the `config-version` upload metadata is, so a matching
+attribute mapping makes the same kind of claim that metadata naming a profile would
+make, and the existing rules then decide:
+
+| Order | Rule |
+|---|---|
+| 1 | A document this deployment submits itself is exempt from attribute mappings, as it is from prefix mappings |
+| 2 | Upload metadata that names a profile wins over attribute mappings. Naming a profile outright is more specific than a rule that derives one |
+| 3 | Otherwise the enabled attribute mappings the document's attributes match make the claim. A list-valued attribute matches when any of its elements is the value; values are typed, so the text `1` and the number `1` are different mappings. Matches that name different profiles refuse the document rather than guess, and a match naming a profile that does not exist refuses it |
+| 4 | A prefix mapping that governs the document weighs the claim exactly as it weighs upload metadata, by its conflict mode: **mapping** (the default) keeps the prefix mapping's profile, **metadata** uses the claimed one, **reject** refuses a document whose claim disagrees. With no prefix mapping, the claim is used |
+
+So an attribute cannot move a document out from under a prefix mapping that does not
+defer to its producer, and **every scope check that applies to a named profile applies
+to an attribute-claimed one**: an upload, a reprocess of a document with no recorded
+profile, an MCP submission and the
+**Test a key** preview are refused for a scoped caller when an attribute mapping would
+claim a profile outside the caller's scope. The tenant boundary at ingest applies to the
+resolved profile whatever chose it, so an attribute mapping cannot carry a document
+across a tenant boundary either; such a document is refused.
+
+An attribute mapping follows its profile's published revision; it does not pin one, and
+an entry has no revision field. A
+profile an attribute mapping names cannot be deleted until the mapping is deleted or
+repointed. Each change is recorded in the mappings' own change log. A document's
+**Config source** reads `attribute-mapping` when an attribute mapping chose its
+profile. The upload page's preview takes the attributes you enter into account.
+Attribute mappings publish `AttributeMappingApplied` when one chose a document's
+profile and `AttributeMappingLookupFailed` when they could not be read; see
+[Monitoring](monitoring.md#configuration-prefix-mappings).
+
 ## Profile Tracking in Document Processing
 
 ### How the Profile Is Tracked
@@ -989,12 +1065,13 @@ When a document is processed, the configuration profile used is recorded:
 1. **S3 Metadata**: The profile name is stored as object metadata on the document in S3
 2. **DynamoDB**: The `ConfigVersion` attribute is saved with the document tracking record
 3. **Provenance**: `ConfigSource` records *where* that profile came from, because the
-   profile name alone does not answer "why this one?" It takes one of seven values:
+   profile name alone does not answer "why this one?" It takes one of these values:
 
    | `ConfigSource` | Shown as | Meaning |
    |---|---|---|
    | `metadata` | Specified at upload | The object's own `x-amz-meta-config-version` named it |
    | `prefix-mapping` | Assigned by prefix mapping | A mapping decided it; `ConfigMappingPrefix` names which one |
+   | `attribute-mapping` | Assigned by attribute mapping | An attribute mapping matched one of the document's attributes and decided it; `ConfigMappingPrefix` names the prefix mapping that deferred to it, when one governed the document |
    | `active-profile` | Active profile | Nothing named a profile, so the globally active one applied |
    | `document-pin` | Kept from the previous run | A reprocess with no explicit profile reused what the document already carried |
    | `explicit-request` | Chosen when reprocessing | A profile named in the Reprocess dialog |

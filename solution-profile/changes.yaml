@@ -10,7 +10,84 @@
 # kept, with the exception as the text. Releases 0.6.9 and earlier use no Action
 # markers; for those, the upgrade items the CHANGELOG states imperatively (or
 # marks upgrade-visible) are listed instead.
+#
+# Most upgrades need nothing from a standard stack that is simply updated, so each
+# note says what it is and when it applies. `kind` is action (something to do),
+# expect (a change with nothing to do) or recovery (a repair for a deployment an
+# earlier release left in a bad state). `applies_if` is always, or the condition
+# under which the note matters: a feature, setting, extension or integration.
 releases:
+  - version: 0.6.17
+    date: 2026-12-11
+    summary: >-
+      Workflows in preview (off by default), which run policy-derived cases over
+      documents, DMN decisions and people; review results with reroute, queue
+      questionnaires and a durable document History; document attributes from the
+      web UI and upload API, attribute lookup, attribute-to-profile mappings and
+      attributes in prompts; experimental Bedrock structured outputs for simple
+      extraction; extensions as the web UI's home page. Tightens role and scope checks
+      across the API and agents, and fixes lost review history, oversized tracking
+      records, Terraform inline policies on upgrade and several cost-reporting gaps.
+    action_required:
+      - text: Update the stack before using an updated UI, SDK or script, and update scripts and integrations that use the renamed review operations, fields and options (removeReviewItem, skipReasons, the note argument, ReviewItem's disposition fields, the SDK's skip_reasons and the CLI's --skip-reason); the old names have no aliases.
+        kind: action
+        applies_if: "a script, integration, SDK or CLI caller uses the review queue operations or fields"
+        affects: [capability:hitl-review-queues, capability:idp-sdk, capability:idp-cli]
+      - text: To re-run documents under a new profile after moving a mapping or activating a profile, name that profile when you reprocess; a reprocess naming no profile now keeps each document's recorded profile, and the MCP reprocess tool takes no profile.
+        kind: action
+        applies_if: "documents are reprocessed after a prefix or attribute mapping moves or another profile is activated"
+        affects: [capability:configuration-profiles, capability:idp-sdk, capability:idp-cli, capability:mcp-server]
+      - text: Re-baseline Test Studio comparisons for configurations that use SEMANTIC, a method-config threshold, or x-aws-idp-evaluation-clip-under-threshold on a list of objects; ECARB@30 can also differ when confidences tie at the 30% cutoff.
+        kind: action
+        applies_if: "Test Studio comparisons use SEMANTIC, a method-config threshold or clip-under-threshold on a list of objects"
+        affects: [capability:evaluation, capability:test-studio]
+      - text: Enable both GovCloud inference profiles for Claude Sonnet 5.5 and Claude Haiku 5.5 before processing documents with the GovCloud lending preset.
+        kind: action
+        applies_if: "the lending-package-sample-govcloud preset is used"
+        affects: [deployment:govcloud, capability:configuration-presets, capability:bedrock-model-choice]
+      - text: Grant dynamodb:DeleteItem on the configuration table to CLI and SDK callers of class discovery.
+        kind: action
+        applies_if: "the CLI or SDK runs class discovery"
+        affects: [capability:discovery, capability:idp-cli, capability:idp-sdk]
+      - text: Add {DOCUMENT_TEXT} or {DOCUMENT_IMAGE} to any class's x-aws-idp-extraction-task-prompt that lacks both; config-upload now refuses such a configuration, although a stored one still loads.
+        kind: action
+        applies_if: "a class sets x-aws-idp-extraction-task-prompt without a document placeholder"
+        affects: [extension:prompt-customisation, capability:simple-extraction, capability:advanced-extraction]
+      - text: When updating the IDP Data Generator extension with idp-feature-cli deploy, pass a GeneratorModelId you set again; previous parameter values are not kept and the default is now empty.
+        kind: action
+        applies_if: "the IDP Data Generator extension is installed with a GeneratorModelId set"
+        affects: [extension:feature-platform-extension]
+      - text: In an EU stack, edit the model_id hook argument of a PII Anonymizer configuration pair created before this release, which names a us. model, or create the pair again.
+        kind: recovery
+        applies_if: "a PII Anonymizer configuration pair was created in an EU stack before this release"
+        affects: [extension:feature-platform-extension, capability:bedrock-model-choice]
+      - text: Run the PII Anonymizer's Config Pairing wizard again on the same base profile to fix a pair made with an earlier version; it rewrites both profiles of the pair.
+        kind: recovery
+        applies_if: "a PII Anonymizer configuration pair was made with an earlier version of the extension"
+        affects: [extension:feature-platform-extension]
+      - text: Replace NOT LIKE '%/lambda/%' with NOT LIKE 'lambda/%' in a dashboard, saved query or notebook that copied it from the documentation; the old predicate counts pipeline Lambda compute twice.
+        kind: action
+        applies_if: "a dashboard, saved query or notebook copied the documentation's lambda exclusion predicate"
+        affects: [capability:cost-reporting, capability:reporting-database]
+      - text: If a producer sends attribute values with leading, trailing or repeated whitespace and both older and newer documents must be found by one attribute lookup, re-upload the documents ingested before the upgrade; they are indexed under the trimmed value and idp-cli attributes backfill-index does not reconcile them.
+        kind: action
+        applies_if: "attribute values with surrounding or repeated whitespace are indexed for lookup"
+        affects: [capability:document-attributes]
+      - text: Apply this release's Terraform module; a deployment still on 0.6.15 may need a second apply to restore every inline IAM policy.
+        kind: recovery
+        applies_if: "a Terraform deployment upgrades from 0.6.15"
+        affects: [deployment:terraform]
+      - text: Grant s3:ListBucket on the account's artifacts bucket to the identity that runs idp-cli deploy --headless or --govcloud without --from-code, and on the first such deploy in an account, permission to create the bucket and set its versioning and policy.
+        kind: action
+        applies_if: "idp-cli deploy --headless or --govcloud runs without --from-code under a restricted identity"
+        affects: [deployment:headless, deployment:govcloud, capability:idp-cli]
+      - text: Submit again any bulk Skip All Reviews job a non-Admin requested that was queued or running at the upgrade; such jobs stop with resubmit_required.
+        kind: action
+        applies_if: "a non-Admin's bulk Skip All Reviews job was queued or running during the upgrade"
+        affects: [capability:hitl-review-queues]
+    affects: [capability:workflows, capability:hitl-review-queues, capability:document-attributes, capability:simple-extraction, capability:ocr-backends, capability:web-ui, capability:configuration-profiles, capability:cost-reporting, extension:feature-platform-extension, deployment:terraform]
+    evidence: [CHANGELOG.md]
+
   - version: 0.6.16
     date: 2026-11-25
     summary: >-
@@ -24,22 +101,40 @@ releases:
       and idp-cli reprocess and status filters.
     action_required:
       - text: Read the v0.6.15 to v0.6.16 migration guide before upgrading; review/status.json moves to schema 1.1, reprocessDocument and listReviewQueues return new shapes, pipeline step names change, and SDK and CLI reprocessing needs lambda:InvokeFunction.
+        kind: action
+        applies_if: "a custom integration reads review/status.json, the reprocessDocument or listReviewQueues API or pipeline step names, or the SDK or CLI reprocesses documents"
         affects: [capability:hitl-review-queues, capability:document-versions, capability:idp-sdk, capability:idp-cli]
       - text: On a newly created stack used for unattended processing, turn Review Routing off in the profile or deploy with hitl.enabled false; new stacks now hold documents with a confidence alert or a missing required field for review.
+        kind: action
+        applies_if: "a new stack is created for unattended processing"
         affects: [capability:hitl-review-queues]
       - text: Remove extra {DOCUMENT_IMAGE} placeholders from classification and extraction prompts; a prompt holding it more than once is now refused and its documents fail.
+        kind: action
+        applies_if: "a prompt holds {DOCUMENT_IMAGE} more than once"
         affects: [extension:prompt-customisation, capability:classification]
       - text: Expect a deleted document's upload to be unrecoverable from the input bucket's noncurrent versions, and grant s3:ListBucketVersions and s3:DeleteObjectVersion on the input bucket to CLI or SDK callers that delete documents.
+        kind: action
+        applies_if: "the CLI or SDK deletes documents"
         affects: [capability:document-versions, capability:idp-cli, capability:idp-sdk]
       - text: If you publish from source or develop locally, install Node.js 26 or later.
+        kind: action
+        applies_if: "you publish from source or develop locally"
         affects: [deployment:cli-deploy]
       - text: In a configuration profile you created in an EU stack, choose the model again for any step that fails with an invalid model identifier.
+        kind: recovery
+        applies_if: "a configuration profile created in an EU stack fails with an invalid model identifier"
         affects: [capability:bedrock-model-choice]
       - text: Do not upload documents whose key ends in .idp-attributes.json; such objects are now read as attribute sidecars and not processed.
+        kind: action
+        applies_if: "document keys end in .idp-attributes.json"
         affects: [capability:document-attributes]
       - text: Code that read the SDK's MultiDocDiscoveryResult.noise_documents to detect embedding failures should read failed_embeddings.
+        kind: action
+        applies_if: "code reads the SDK's MultiDocDiscoveryResult.noise_documents"
         affects: [capability:discovery, capability:idp-sdk]
       - text: Apply this release's Terraform module to a deployment whose upgrade stopped part way on the CloudFront security-headers policy or the Lambda asynchronous-invocation settings.
+        kind: recovery
+        applies_if: "a Terraform deployment's upgrade stopped part way"
         affects: [deployment:terraform]
     affects: [capability:hitl-review-queues, capability:classification, capability:assessment-confidence, capability:web-ui, capability:document-attributes, capability:multi-tenancy, deployment:cloudformation, deployment:terraform]
     evidence: [CHANGELOG.md]
@@ -55,26 +150,48 @@ releases:
       Claude Sonnet 5 cost pricing, and upgrades stuck on slow image builds.
     action_required:
       - text: Before upgrading, search stored prompts for "{#"; text between "{#" and a later "#}" is now treated as a comment and no longer sent.
+        kind: action
+        applies_if: "stored prompts contain {#"
         affects: [extension:prompt-customisation]
       - text: Expect the stack update to replay the reporting rollup window (30 days by default), which takes tens of minutes of Athena on a busy stack; cost rollups, dashboard cost widgets and the analytics agent read low until it finishes.
+        kind: expect
+        applies_if: always
         affects: [capability:reporting-database, capability:cost-reporting]
       - text: If you update with the AWS CLI, idp-cli deploy --terraform, the Terraform module or any tool that sends only named parameters, pass EnableMCP=true to keep the MCP server; turning it off revokes every MCP service credential and they are not restored.
+        kind: action
+        applies_if: "the MCP server is on and updates send only named parameters (AWS CLI, Terraform, idp-cli deploy --terraform)"
         affects: [capability:mcp-server]
       - text: Add each MCP user to the Cognito group their tools need; a user in no group, or whose role lacks a tool, is now refused.
+        kind: action
+        applies_if: "the MCP server is on"
         affects: [capability:mcp-server]
       - text: Read MCP client secrets from Secrets Manager (aws secretsmanager get-secret-value with the new secret ARN outputs) instead of the removed stack outputs; existing client IDs and secrets stay valid.
+        kind: action
+        applies_if: "MCP clients read their secrets from stack outputs"
         affects: [capability:mcp-server, capability:mcp-connector]
       - text: Turn External MCP agents on in each chat conversation that needs them; they are now off by default.
+        kind: action
+        applies_if: "chat uses External MCP agents"
         affects: [capability:agent-companion-chat]
       - text: Reload the web UI after upgrading; existing conversations keep their history on screen but continue without their earlier turns as agent context.
+        kind: action
+        applies_if: always
         affects: [capability:agent-companion-chat, capability:web-ui]
       - text: Update the PII Anonymization extension to 0.2.5 if it is installed; for an email address two accounts already share under Api or Strict Manual tenant grants, follow the multi-tenancy guide.
+        kind: action
+        applies_if: "the PII Anonymization extension is installed"
         affects: [capability:multi-tenancy, extension:feature-platform-extension]
       - text: If the Pricing editor was saved while it held the Sonnet 5 rows, choose Restore default (All) on the Pricing page and then re-apply your own changes, or the old rates stay.
+        kind: recovery
+        applies_if: "the Pricing editor was saved while it held the Sonnet 5 rows"
         affects: [capability:cost-reporting]
       - text: Recover a stack already stuck in UPDATE_ROLLBACK_FAILED after a slow container-image build as described in the troubleshooting guide.
+        kind: recovery
+        applies_if: "a stack is stuck in UPDATE_ROLLBACK_FAILED after a slow container-image build"
         affects: [deployment:cloudformation]
       - text: Upload again any re-uploaded file that stayed in MALWARE_SCANNING.
+        kind: recovery
+        applies_if: "a re-uploaded file stayed in MALWARE_SCANNING"
         affects: [capability:malware-scanning]
     affects: [deployment:terraform, capability:mcp-server, capability:hitl-review-queues, capability:agent-companion-chat, capability:multi-tenancy, capability:cost-reporting]
     evidence: [CHANGELOG.md]
@@ -91,20 +208,36 @@ releases:
       least-privilege roles.
     action_required:
       - text: Expect creating or updating a scoped user to read the tenant record and be refused if that read fails; to adopt tenant isolation, declare tenants, run idp-cli tenancy audit, then update with TenantIsolationMode=Strict.
+        kind: expect
+        applies_if: "scoped users or tenant isolation are in use"
         affects: [capability:multi-tenancy]
       - text: Under TenantGrantSource=IdpClaim, expect a failure to write the grant to fail the sign-in, and delete the user record of a federated user stored as Admin whose claim now maps to an ordinary role, or they stay denied. Existing stacks default to Manual.
+        kind: action
+        applies_if: "TenantGrantSource is IdpClaim"
         affects: [capability:multi-tenancy]
       - text: Missing required fields now route documents to review by default; set hitl.route_missing_required_fields to false in a profile to keep them informational.
+        kind: action
+        applies_if: "review routing is on and missing required fields should stay informational"
         affects: [capability:hitl-review-queues]
       - text: Give a Reviewer who labels test sets the Annotator role and list them under the set queue's Eligible Annotators; Reviewers now work production queues only.
+        kind: action
+        applies_if: "Reviewers label test sets"
         affects: [capability:hitl-review-queues, capability:test-studio]
       - text: Remove enabledProfiles from any getMyReviewQueues query you send yourself; a query selecting it no longer matches the schema.
+        kind: action
+        applies_if: "you send getMyReviewQueues queries that select enabledProfiles"
         affects: [capability:hitl-review-queues]
       - text: Install uv on PATH before running make setup or make setup-venv.
+        kind: action
+        applies_if: "you run make setup or make setup-venv"
         affects: [capability:idp-cli]
       - text: Widen the scope of a scoped user who has lost access to single-document operations their scope does not cover; unscoped users are unaffected.
+        kind: action
+        applies_if: "scoped users have lost access to single-document operations"
         affects: [capability:configuration-profiles]
       - text: Update the stack; if UserSyncFunction's Users-table trigger shows Disabled in the Lambda console, enable it and re-apply any persona change written directly to the Users table while it was disabled.
+        kind: recovery
+        applies_if: "UserSyncFunction's Users-table trigger shows Disabled"
         affects: [capability:web-ui]
     affects: [capability:multi-tenancy, capability:hitl-review-queues, capability:test-studio]
     evidence: [CHANGELOG.md]
@@ -120,48 +253,92 @@ releases:
       and processing under the configuration revision a document is pinned to.
     action_required:
       - text: API callers of releaseReviewItem, skipTestSetDocument and skipAllSectionsReview must now pass a reason.
+        kind: action
+        applies_if: "API callers use releaseReviewItem, skipTestSetDocument or skipAllSectionsReview"
         affects: [capability:hitl-review-queues]
       - text: If you ran holistic (packet) classification on packets over 20 pages, set classification.combined.packet.window_pages to 0 to keep one call per packet.
+        kind: action
+        applies_if: "holistic packet classification runs on packets over 20 pages"
         affects: [capability:classification]
       - text: Consumers that branch on document status must handle REJECTED (terminal, not success), should read review/status.json or its EventBridge event rather than poll for COMPLETED, and must keep pre-review hooks idempotent because they run in both executions.
+        kind: action
+        applies_if: "a consumer branches on document status"
         affects: [capability:hitl-review-queues, extension:downstream-integration]
       - text: A profile missing a newer setting now inherits it from the default profile, so Save as Default changes what such profiles get; set the field on the profile to pin it.
+        kind: action
+        applies_if: "profiles rely on settings they do not set while Save as Default is used"
         affects: [capability:configuration-profiles]
       - text: Out-of-tree callers of idp_common must use merge_config_with_defaults and service.granularity instead of the removed ConfigurationReader.simple_merge and ClassificationService.classification_method.
+        kind: action
+        applies_if: "out-of-tree code calls idp_common configuration or classification internals"
         affects: [capability:classification]
       - text: Reviewers claim an item in Home > Queues before editing it; Start Review remains only for documents waiting as Review Pending while the Default queue is off.
+        kind: expect
+        applies_if: "human review is in use"
         affects: [capability:hitl-review-queues]
       - text: Expect that section IDs can no longer be renamed from the document page.
+        kind: expect
+        applies_if: always
         affects: [capability:web-ui]
       - text: On a document not in a review queue, a reviewer who is not an Admin clicks Start Review before Process Changes.
+        kind: expect
+        applies_if: "human review is in use"
         affects: [capability:hitl-review-queues]
       - text: Re-check any configuration copied from documentation examples that described retired architecture.
+        kind: action
+        applies_if: "configuration was copied from documentation examples"
         affects: [capability:configuration-presets]
       - text: Update an EU stack to pick up the embedding model mapping for multi-document discovery, and change by hand any configuration version saved later that sets embedding_model_id to us.cohere.embed-v4:0.
+        kind: action
+        applies_if: "an EU stack uses multi-document discovery"
         affects: [capability:discovery, extension:model-region-availability]
       - text: Update an installed PII Anonymization extension (0.2.1) when it shows Update available; it is a separate stack and keeps its old Pillow until then.
+        kind: action
+        applies_if: "the PII Anonymization extension is installed"
         affects: [extension:feature-platform-extension]
       - text: Review the Cognito groups of users whose persona was changed through User Management and remove any Reviewer membership they should not have.
+        kind: recovery
+        applies_if: "a user's persona was changed through User Management"
         affects: [capability:web-ui]
       - text: With EnableMLflow=true every finished Test Studio run is now logged to MLflow; invoke TestRunSweeperFunction with windowDays for stalled runs older than 7 days.
+        kind: action
+        applies_if: "EnableMLflow is true"
         affects: [capability:test-studio]
       - text: Check a hand-written CustomConfigPath file for an unrecognised sectionSplitting value before upgrading; it now fails the stack create or update.
+        kind: action
+        applies_if: "the stack uses a hand-written CustomConfigPath file"
         affects: [capability:classification, deployment:cloudformation]
       - text: If unrecoverable_fields stays non-zero, use a stronger assessment.model.
+        kind: action
+        applies_if: "unrecoverable_fields stays non-zero"
         affects: [capability:assessment-confidence]
       - text: Update any consumer that enumerates geometry_source values.
+        kind: action
+        applies_if: "a consumer enumerates geometry_source values"
         affects: [extension:downstream-integration]
       - text: Take a document out of the review queue with Skip All Reviews if a legacy review state needs clearing.
+        kind: recovery
+        applies_if: "a document carries a legacy review state"
         affects: [capability:hitl-review-queues]
       - text: Re-run any idp-cli run-inference batch from a directory or S3 URI whose results were compared as a pinned revision or a non-active profile.
+        kind: recovery
+        applies_if: "run-inference batches were compared as a pinned revision or a non-active profile"
         affects: [capability:idp-cli, capability:configuration-versions]
       - text: Delete the indexes and then the vector buckets left behind by earlier S3 Vectors knowledge base deletes; they are not removed automatically.
+        kind: recovery
+        applies_if: "earlier S3 Vectors knowledge-base deletes left indexes or vector buckets"
         affects: [capability:knowledge-base]
       - text: If you supplied ReportingBucketName, add expiration rules for the athena-results/ and athena_query_results/ prefixes yourself.
+        kind: action
+        applies_if: "you supplied ReportingBucketName"
         affects: [capability:reporting-database]
       - text: If you set the error analyzer's max_log_events to 5 deliberately, set it again after upgrading; a profile created earlier keeps the old prompt until you restore that field's default.
+        kind: action
+        applies_if: "the error analyzer's max_log_events was set to 5 deliberately"
         affects: [capability:configuration-profiles]
       - text: If you relied on an empty classification model or top_p being substituted with a different setting, set the value explicitly; an empty value now means the shipped default.
+        kind: action
+        applies_if: "you relied on an empty classification model or top_p being substituted"
         affects: [capability:classification]
     affects: [capability:hitl-review-queues, capability:classification, capability:configuration-profiles]
     evidence: [CHANGELOG.md]
@@ -177,26 +354,48 @@ releases:
       reporting, document deletion and the workflow-concurrency counter.
     action_required:
       - text: Redeploy, then reload any browser tab opened before the update; until the new UI bundle loads, page images and the file viewer answer 403. Do not re-add an S3 grant to the Identity Pool role.
+        kind: action
+        applies_if: always
         affects: [capability:web-ui]
       - text: Expect sections whose list row count nothing could check to show an info issue and move from OK to Auto-recovered in the UI, although their processing status is unchanged.
+        kind: expect
+        applies_if: always
         affects: [capability:simple-extraction, capability:advanced-extraction]
       - text: Expect a small number of documents to begin carrying an assessment_coverage_incomplete warning stated in rows; nothing that completes today starts failing.
+        kind: expect
+        applies_if: always
         affects: [capability:assessment-confidence]
       - text: Retry deleting any document left half-deleted by an earlier release; the delete is idempotent and completes the cleanup.
+        kind: recovery
+        applies_if: "documents were left half-deleted by an earlier release"
         affects: [capability:web-ui]
       - text: On a stack that ran an affected release, compare workflow_counter.active_count in the concurrency table with the running Step Functions executions; an inflated counter corrects itself, and one pinned at the ceiling recovers once the stack is updated.
+        kind: recovery
+        applies_if: "the stack ran a release with the inflated workflow counter"
         affects: [deployment:cloudformation]
       - text: If the new confidence-pass wall-clock issue appears, raise the Assessment function's timeout or extraction.agentic.max_concurrent_batches; lowering extraction.confidence.list_batch_size makes it more likely.
+        kind: action
+        applies_if: "the confidence-pass wall-clock issue appears"
         affects: [capability:assessment-confidence]
       - text: Expect documents with primitive-list fields to show confidence alert rows they did not show before.
+        kind: expect
+        applies_if: "schemas have primitive-list fields"
         affects: [capability:assessment-confidence]
       - text: Set the status of a Test Studio test set row carrying an unrecognised status to COMPLETED to restore Add documents; it becomes selectable as soon as the new UI loads.
+        kind: recovery
+        applies_if: "a Test Studio test set row carries an unrecognised status"
         affects: [capability:test-studio]
       - text: Branch scripts on idp-cli status exit_code; a script that treated 2 as not finished will now stop on a document that cannot finish.
+        kind: action
+        applies_if: "scripts branch on idp-cli status exit_code"
         affects: [capability:idp-cli]
       - text: Expect an Annotator's updateDocumentSections calls to be refused outside the test sets assigned to them; Admin and Reviewer are unchanged.
+        kind: expect
+        applies_if: "Annotators edit sections"
         affects: [capability:test-studio, capability:hitl-review-queues]
       - text: Before enabling MalwareScanning, decide AllowUnscannableDocuments; the fail-closed default refuses password-protected PDFs.
+        kind: action
+        applies_if: "you are about to enable MalwareScanning"
         affects: [capability:malware-scanning]
     affects: [capability:malware-scanning, capability:configuration-profiles, deployment:cloudformation, capability:cost-reporting, capability:bedrock-model-choice]
     evidence: [CHANGELOG.md]
@@ -211,24 +410,44 @@ releases:
       and Test Studio metrics.
     action_required:
       - text: If KnowledgeBaseModelId is set to Claude Sonnet 4, pass a current model for it in the same update (us.anthropic.claude-sonnet-5 or the Sonnet 4.5 id in a US Region, the eu. Sonnet 4.5 id in an EU one), or the update fails parameter validation.
+        kind: action
+        applies_if: "KnowledgeBaseModelId is Claude Sonnet 4"
         affects: [capability:knowledge-base, capability:bedrock-model-choice]
       - text: Repoint by hand a US stack or configuration profile that names Claude Sonnet 4 before 2026-10-14; only EU stacks are rewritten automatically.
+        kind: action
+        applies_if: "a US stack or profile names Claude Sonnet 4"
         affects: [capability:bedrock-model-choice]
       - text: In a profile copied from realkie-fcc-verified, set Section splitting to disabled by hand; accuracy from runs before and after the upgrade of the managed profile is not directly comparable.
+        kind: action
+        applies_if: "a profile was copied from realkie-fcc-verified"
         affects: [capability:configuration-presets, capability:test-studio]
       - text: For a default or stack-managed profile that still reports its current revision as unavailable, follow the recovery steps in Configuration Profiles; other profiles recover on their next save.
+        kind: recovery
+        applies_if: "a default or stack-managed profile reports its current revision as unavailable"
         affects: [capability:configuration-profiles]
       - text: On 0.6.10 in Advanced mode with table parsing enabled, re-check the row counts of large tables whose document logged a transient extraction error; rows could have been emitted twice.
+        kind: recovery
+        applies_if: "0.6.10 ran Advanced mode with table parsing and logged transient extraction errors"
         affects: [capability:advanced-extraction]
       - text: Expect an EU stack that selected Opus 4.5 and is redeployed into a US Region to get Opus 4.5 rather than Sonnet 4.5, at about 1.5 times the per-token rate.
+        kind: expect
+        applies_if: "an EU stack that selected Opus 4.5 is redeployed into a US Region"
         affects: [capability:bedrock-model-choice, extension:model-region-availability]
       - text: Remove orphaned CloudFront response-headers policies already in the account once, by hand or with the now-working cleanup.
+        kind: recovery
+        applies_if: "orphaned CloudFront response-headers policies are in the account"
         affects: [capability:idp-cli]
       - text: Run a test set again to see predicted sections in the Classification errors panel for runs aggregated by an earlier release.
+        kind: recovery
+        applies_if: "test runs were aggregated by an earlier release"
         affects: [capability:test-studio]
       - text: Re-run a classification-only test run finished before the upgrade to see its graded packet metrics; runs last written before 0.6.7 are recomputed when opened.
+        kind: recovery
+        applies_if: "classification-only test runs finished before the upgrade"
         affects: [capability:test-studio]
       - text: Update clients of your own that branch on HTTP status; operations given a non-existent id now answer 404 or 400 instead of 500.
+        kind: action
+        applies_if: "your own clients branch on HTTP status"
         affects: [extension:downstream-integration]
     affects: [capability:bedrock-model-choice, capability:advanced-extraction, capability:test-studio]
     evidence: [CHANGELOG.md]
@@ -245,22 +464,40 @@ releases:
       Word pagination.
     action_required:
       - text: If you installed one of the fine-tuned benchmark configuration files (not selectable presets) explicitly, re-point its model at your own deployment ARN; it now runs on the base model.
+        kind: action
+        applies_if: "a fine-tuned benchmark configuration file was installed"
         affects: [capability:fine-tuning]
       - text: If you followed a documented pip install command for a first-party package, run python scripts/check_first_party_deps.py, follow the remediation if it fails, and rotate deployment credentials if you cannot rule out that a third-party package executed.
+        kind: action
+        applies_if: "a first-party package was installed with a documented pip install command"
         affects: [capability:idp-cli, capability:idp-sdk]
       - text: Pass --pattern to document-deletion commands instead of relying on a batch id selecting by substring.
+        kind: action
+        applies_if: "document-deletion commands select by batch id"
         affects: [capability:idp-cli]
       - text: Expect a direct caller of the library deletion functions to see an exception for a selector that names nothing, where it previously got an empty list.
+        kind: expect
+        applies_if: "code calls the library deletion functions directly"
         affects: [capability:idp-sdk]
       - text: Expect a profile that was active when a feature was uninstalled or rolled back to have lost its revision counters and history; this release does not reconstruct them.
+        kind: expect
+        applies_if: "a profile was active when a feature was uninstalled or rolled back"
         affects: [capability:configuration-versions, extension:feature-platform-extension]
       - text: Declare genuinely fractional Z3 rule parameters Real, and re-run any compliance report you relied on that has an Int threshold.
+        kind: action
+        applies_if: "Z3 rule validation uses Int thresholds"
         affects: [capability:rule-validation-z3]
       - text: If overlap_percentage is set above 50 for rule validation, expect the character fallback to repeat 50% and log a warning.
+        kind: expect
+        applies_if: "rule validation's overlap_percentage is above 50"
         affects: [capability:rule-validation]
       - text: Expect agent chat transcripts already stored to stay incomplete; they are not repaired.
+        kind: expect
+        applies_if: "agent chat transcripts are stored"
         affects: [capability:agent-companion-chat]
       - text: Expect different page counts for Word, CSV, Excel and rendered markdown documents; re-run rather than compare stored totals, per-page costs or baselines keyed by page index across the change.
+        kind: expect
+        applies_if: "Word, CSV, Excel or Markdown documents are processed"
         affects: [capability:input-file-formats, capability:evaluation]
     affects: [capability:test-studio, capability:rule-validation-z3, capability:capacity-planning, capability:idp-cli]
     evidence: [CHANGELOG.md]
@@ -275,16 +512,28 @@ releases:
       reachable hook point; confidence-scoring and cost-reporting fixes.
     action_required:
       - text: Expect accuracy numbers on schemas with no explicit evaluation configuration to drift across this upgrade; comparisons are not like-for-like.
+        kind: expect
+        applies_if: "schemas have no explicit evaluation configuration"
         affects: [capability:evaluation]
       - text: If you deploy headless, subscribe your own recipient to the SNSAlertsTopicARN output; a headless stack creates no alert subscription.
+        kind: action
+        applies_if: "the stack is headless"
         affects: [deployment:headless]
       - text: Confirm the AWS Notification subscription email sent to AdminEmail; alarms deliver nothing until it is confirmed.
+        kind: action
+        applies_if: always
         affects: [deployment:cloudformation]
       - text: If you deploy through the optional CloudFormation service role, set PermissionsBoundaryArn on the IDP stack to the same ARN as CreatedRolePermissionsBoundaryArn; an empty value rolls the stack back.
+        kind: action
+        applies_if: "you deploy through the optional CloudFormation service role"
         affects: [prerequisite:iam-permissions-boundary]
       - text: Fix any CustomConfigPath file carrying an onError value of Fail or fail-fast before upgrading; it now fails the stack create or update.
+        kind: action
+        applies_if: "a CustomConfigPath file carries onError Fail or fail-fast"
         affects: [extension:lambda-hook-model, deployment:cloudformation]
       - text: Expect reported costs for :1m long-context models to drop; cost comparisons across this upgrade are not like-for-like.
+        kind: expect
+        applies_if: ":1m long-context models are used"
         affects: [capability:cost-reporting]
     affects: [capability:evaluation, deployment:headless, capability:cost-reporting, prerequisite:iam-permissions-boundary]
     evidence: [CHANGELOG.md]
@@ -300,10 +549,16 @@ releases:
       and .xls handling are fixed.
     action_required:
       - text: In a private-network deployment, allow browser egress to jsDelivr, or the Configuration, Pricing and schema editors render blank.
+        kind: action
+        applies_if: "the deployment is private-network"
         affects: [deployment:private-network]
       - text: With an external identity provider and ExternalIdPGroupAttributeName configured, configure the provider to send the group attribute for every federated user, including users in no group.
+        kind: action
+        applies_if: "an external identity provider sends ExternalIdPGroupAttributeName"
         affects: [capability:web-ui]
       - text: Set ExternalIdPEmailMutable to true when creating any stack that uses an external identity provider, and never change it on an existing stack; existing federated deployments need a new stack to get the fix.
+        kind: action
+        applies_if: "an external identity provider is used"
         affects: [deployment:cloudformation]
     affects: [capability:bedrock-model-choice, capability:advanced-extraction, capability:test-studio, deployment:private-network]
     evidence: [CHANGELOG.md]
@@ -319,18 +574,32 @@ releases:
       alarms that never fired are fixed.
     action_required:
       - text: When turning on x-aws-idp-multi-instance for a class, migrate that class's evaluation baselines in the same change (scripts/migrate_multi_instance_baselines.py), and add the extra records the baselines never held.
+        kind: action
+        applies_if: "x-aws-idp-multi-instance is turned on for a class"
         affects: [capability:evaluation, capability:simple-extraction]
       - text: In a profile that turned validation on without naming fail_action, set fail_action explicitly if you relied on escalation; it no longer inherits escalate.
+        kind: action
+        applies_if: "validation is on without fail_action and escalation was relied on"
         affects: [capability:simple-extraction, capability:advanced-extraction]
       - text: Adjust reporting queries that assumed metering was partitioned by queue time; it is now partitioned by write time.
+        kind: action
+        applies_if: "reporting queries assume metering is partitioned by queue time"
         affects: [capability:reporting-database]
       - text: Delete old per-release feature profiles with idp-cli config-delete if you do not want them; an upgrade leaves them in place.
+        kind: action
+        applies_if: "old per-release feature profiles should be removed"
         affects: [capability:configuration-profiles]
       - text: Name a Bedrock model newer than the release's model list directly, or upgrade; an unknown model-like ARN is now rejected.
+        kind: action
+        applies_if: "you name a Bedrock model newer than the release's model list"
         affects: [capability:bedrock-model-choice]
       - text: Expect re-running OCR on an existing document to yield more text, so some extracted values can change from null to a real value.
+        kind: expect
+        applies_if: "OCR is re-run on existing documents"
         affects: [capability:ocr-backends]
       - text: Reprocess under a profile in a scoped user's scope any documents that disappear from that user's list; they were never stamped with a profile.
+        kind: recovery
+        applies_if: "documents disappeared from a scoped user's list"
         affects: [capability:configuration-profiles]
     affects: [capability:simple-extraction, capability:configuration-versions, capability:reporting-database, capability:bedrock-model-choice]
     evidence: [CHANGELOG.md]
@@ -345,10 +614,16 @@ releases:
       and several GovCloud and headless deployment failures.
     action_required:
       - text: If you deploy with a restricted CloudFormation service role, add states:ListExecutions on the stack's state machine and scoped cloudwatch:PutMetricData; the stack update grants them.
+        kind: action
+        applies_if: "you deploy with a restricted CloudFormation service role"
         affects: [prerequisite:iam-permissions-boundary, deployment:cloudformation]
       - text: Expect LLM-method evaluation scores from earlier releases not to be directly comparable with current ones.
+        kind: expect
+        applies_if: "LLM-method evaluation is used"
         affects: [capability:evaluation]
       - text: Re-run any multi-document discovery job that was in flight across the upgrade.
+        kind: recovery
+        applies_if: "a multi-document discovery job was in flight across the upgrade"
         affects: [capability:discovery]
     affects: [capability:evaluation, deployment:govcloud, deployment:headless, deployment:vpc-secured]
     evidence: [CHANGELOG.md]

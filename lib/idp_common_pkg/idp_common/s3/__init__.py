@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Mapping, Optional, Union
 
 import boto3
 
+from idp_common.aws_retry import S3_RETRY_CONFIG
+
 from ..utils import parse_s3_uri
 
 logger = logging.getLogger(__name__)
@@ -26,7 +28,7 @@ def get_s3_client():
     """
     global _s3_client
     if _s3_client is None:
-        _s3_client = boto3.client("s3")
+        _s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
     return _s3_client
 
 
@@ -165,6 +167,16 @@ def copy_object(src_bucket: str, src_key: str, dst_bucket: str, dst_key: str) ->
 def delete_content(bucket: str, key: str) -> None:
     """Delete one object. A missing object is not an error (S3 semantics)."""
     get_s3_client().delete_object(Bucket=bucket, Key=key)
+
+
+def object_version(bucket: str, key: str) -> Optional[str]:
+    """The version id of an object's current version, or ``None``.
+
+    ``None`` when the bucket is not versioned (S3 answers ``"null"``) or the object
+    has no version id. A missing object or a refused read raises.
+    """
+    version = get_s3_client().head_object(Bucket=bucket, Key=key).get("VersionId")
+    return version if isinstance(version, str) and version != "null" else None
 
 
 def list_images_from_path(image_path: str) -> List[str]:

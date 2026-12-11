@@ -28,7 +28,7 @@ the table is not the TrackingTable: the constructor falls back to the
 | `delete_item(key, *, condition_expression=None, expression_attribute_names=None, expression_attribute_values=None, return_values=None)` | Delete an item, optionally conditionally |
 | `batch_get_items(keys, *, consistent_read=False, projection_expression=None, expression_attribute_names=None, max_attempts=6)` | Get many items: de-duplicated, chunked at 100, `UnprocessedKeys` retried |
 | `batch_write_items(*, put_items=(), delete_keys=(), max_attempts=6)` | Put and/or delete many items: deletes de-duplicated, chunked at 25, `UnprocessedItems` retried |
-| `transact_write_items(transact_items)` | Execute a transaction (`Put`, `Update`, `Delete`, `ConditionCheck`) |
+| `transact_write_items(transact_items)` | Execute a transaction (`Put`, `Update`, `Delete`, `ConditionCheck`). An item without `TableName` gets the client's table; an item that names its own table keeps it, so one transaction can write a second table (a review queue's history item and its document history twin) |
 | `scan(...)` | One page of a scan, with optional filter |
 | `scan_all(...)` | Scan every page, following `LastEvaluatedKey` |
 | `query(key_condition_expression, expression_attribute_names=None, expression_attribute_values=None, limit=None, exclusive_start_key=None, *, index_name=None, scan_index_forward=None, filter_expression=None, projection_expression=None, select=None, consistent_read=None)` | One page of a query |
@@ -95,7 +95,22 @@ profile head record, which is where it went wrong.
 ### DocumentDynamoDBService
 
 High-level service for document operations:
-- `create_document()` - Create new documents with list partitioning
+- `create_document(document, expires_after=None, *, review_history=None)` - Create
+  new documents with list partitioning. The row is written whole, so a caller that
+  recreates the row of a document with a review history (a reprocess from the
+  beginning) passes it as `review_history`, or it is gone
+- `read_review_record(object_key)` - A consistent read of the row's review
+  attributes, none of which is on the `Document` model: `HITLReviewHistory`,
+  `HITLStatus`, who finished the last review and its queue cycle and queue
+  (`REVIEW_RECORD_ATTRIBUTES`). Empty when there is no row. A folded history
+  (**HITLReviewHistoryCompressed**, below) is expanded, so `HITLReviewHistory` is
+  the whole of it
+- `append_review_history(object_key, entries)` - Append entries to
+  `HITLReviewHistory` with `list_append`, as every writer of it does, so a
+  concurrent append is not lost, then fold the history if it no longer fits
+  (`idp_common.stored_pages.append_review_history_entries`). Requires the row to
+  exist. A reprocess that supersedes a finished review records it this way
+  (`idp_common.run_plan.reprocess`)
 - `update_document(document, expected_status=None, unless_status=None)` - Update
   existing documents. With `expected_status`, the write lands only if the stored
   `ObjectStatus` is still that value; with `unless_status`, it lands unless the
@@ -121,7 +136,18 @@ High-level service for document operations:
 - `claim_for_execution(object_key)` - A conditional write that changes nothing
   and returns False if the document is ABORTED or has no tracking record. The
   queue processor calls it immediately before starting an execution, so a
-  QUEUED document aborted after the processor read it is not started
+  QUEUED document aborted after the processor read it is not started. A
+  document aborted while held at the malware gate never reaches the queue: its
+  abort is written with `mark_aborted(expected_status=MALWARE_SCANNING)`, and the
+  queue sender does not admit an ABORTED row when its verdict arrives
+- `mark_aborted(object_key, *, malware_scan_version_id, expected_status=None,
+  completion_time=None)` - The abort write: a targeted `UpdateItem` of the
+  status, workflow status and completion time, conditional on
+  `MalwareScanVersionId` still being the version the caller read (absent when
+  it read none) and, with `expected_status`, on that status. Never a write-back
+  of the document read, so a same-key re-upload in between is not stamped
+  ABORTED with the old upload's version. From `MALWARE_SCANNING` it also sets
+  `MalwareAbortedBeforeVerdict`, which Reprocess refuses on
 - `update_document_section(document_id, section_index, section)` - Write one
   section as `SET Sections[i]`, for the per-section steps inside the
   `ProcessSections` map. `section_index` is the section's position in the full
@@ -138,6 +164,15 @@ High-level service for document operations:
 - `list_documents_date_hour()` - List by specific date/hour
 - `list_documents_date_shard()` - List by date/shard
 - `calculate_ttl()` - Generate TTL timestamps (delegates to the module-level `calculate_ttl`)
+- `record_failed_attempt_usage(object_key, execution_arn, attempt_id, metering)`,
+  `get_failed_attempt_usage(object_key, execution_arn)` and
+  `remove_failed_attempt_usage(object_key, keys, ...)` - Keep the usage of step
+  attempts that failed transiently and were retried, apart from `Metering`, which
+  every attempt's first write replaces. The step Lambdas record through the
+  module-level `record_failed_attempt`, which logs rather than raises; the workflow
+  tracker reads an execution's entries and adds them to its usage, on failure folding
+  them into `Metering` in the same write that removes them, so a redelivered event
+  does not add them twice
 
 #### Document run (version) records
 
@@ -158,12 +193,24 @@ S3 object versions into a manifest):
   `VersionCount` (S3 artifact cleanup is the caller's responsibility via
   `document_versions.delete_run_artifacts`).
 
+#### The document's partition
+
+`PK = doc#<key>` holds the document row (`SK = none`), its run records (`SK =
+run#…`) and its history entries (`SK = hist#…`, written by
+[`idp_common.document_history`](../document_history/README.md)). Only the
+`SK = none` item is the document: the row's Put replaces that item alone, so run
+records and history entries survive it, and the GSI attribute backfill
+(`src/lambda/backfill_gsi_attributes`) touches a `doc#` item only when its `SK` is
+`none`. `delete_documents.delete_single_document` deletes the run records and the
+history entries with the row, by `begins_with(SK, …)` queries of the partition.
+
 **Purging output before a re-run:**
 
 ```python
 delete_current_output_objects(
     s3_client, output_bucket: str, input_key: str,
     subprefixes: Sequence[str] | None = None,
+    *, input_bucket: str | None = None,
 ) -> int   # number of objects deleted
 ```
 
@@ -173,10 +220,20 @@ inherit the previous document's results: OCR's retry-safe recovery reads
 `pages/`, and without the purge it would reinstate stale output (issue #719).
 
 ⚠️ **`subprefixes` is a safety scope, and it defaults to `None` — meaning
-unscoped.** Both shipped callers pass `("pages/",)` deliberately: scoping to the
-one subprefix OCR recovery actually reads makes it impossible for an upload of
-`foo` to remove a nested document at `foo/bar.pdf/*`. A new caller that omits it
-gets the broad delete, so pass it explicitly.
+unscoped.** The queue sender passes `("pages/",)`: scoping to the one subprefix
+OCR recovery actually reads makes it impossible for an upload of `foo` to remove
+a nested document at `foo/bar.pdf/*`. The reprocess path uses the broad delete
+and passes `input_bucket`, which lists the documents stored beneath the key
+(`document_versions.nested_document_keys`) and skips their outputs.
+`run_plan.clearing` passes `("rule_validation/",)` to clear a policy rule
+validation result, which a nested document cannot sit under either. A caller that
+passes neither gets a delete of everything under `<key>/` except `runs/`.
+
+The same ownership rule (`document_versions.is_own_output`) bounds the other
+operations that act on a document's output prefix: `list_current_output_versions`
+and `snapshot_output_versions` (with `input_bucket`), `delete_run_artifacts`
+(always to `<key>/`, and with `input_bucket` excluding nested documents),
+`delete_documents.delete_single_document`, and the copy-to-baseline resolver.
 
 Failures are swallowed so ingest still proceeds, and emit the
 `StaleOutputPurgeFailed` metric — alarmed, because the alternative is silent stale
@@ -298,9 +355,86 @@ shows up as a missing field in the UI, not as a schema error.
 - **SK**: `none` - Sort key (always "none" for documents)
 - **ObjectKey**: Document identifier
 - **ObjectStatus**: Document processing status
-- **Pages**: List of page objects with Id, Class, ImageUri, TextUri
+- **Pages**: List of page objects with Id, Class, ImageUri, TextUri (the parsed
+  text) and OcrPageDataUri, plus two OCR locations: TextConfidenceUri (the
+  per-line OCR confidence) and RawTextUri (the raw OCR response). `get_document`
+  restores both, so a document rebuilt from the row for Reprocess or Send back
+  keeps the OCR confidence the confidence assessment reads. When TextUri is the
+  OCR step's `<prefix>/pages/<page id>/result.json`, the reader derives them as
+  the sibling `textConfidence.json` and `rawText.json`, and the writer omits a
+  location equal to the derived one, so the uncapped inline list does not grow
+  for those pages and rows written before the attributes existed read the same
+  way. They are stored only when they cannot be derived: BDA mode's raw
+  `result.json` beside `parsedResult.json`, or a confidence location replaced
+  after OCR. RawTextUri is also omitted when it equals TextUri. RawTextUri is
+  read by the Python services only and is not on the API `Page` type; the web UI
+  reads TextConfidenceUri from the row, so for standard OCR pages, where it is
+  derived rather than stored, the UI does not receive it
+- **PagesCompressed**: the same page list, written instead of **Pages** when the
+  inline list does not fit its budget: what the rest of the write leaves under
+  DynamoDB's 409,600-byte item limit, less a reserve for attributes the update
+  does not rewrite, and never more than 200,000 bytes
+  (`page_list_budget` in `idp_common/stored_pages.py`). The rest matters because
+  **Sections** also grows with the document. It holds the list's JSON,
+  gzip-compressed and base64-encoded into a string. If even that does not fit,
+  each page's `ClassReason` is shortened from the middle to the largest cap in
+  `_CLASS_REASON_STORAGE_CAPS` that fits, and keeps the `… [N bytes elided] …`
+  marker in its text; nothing else on a page changes. A **Sections** list that
+  alone approaches the limit still fails the write. `update_document` removes the
+  form it did not write. An item carries both only if a writer from before this
+  form existed rewrote **Pages**, and then readers take **Pages**, the newer copy.
+  Run items (`create_document_run`) are stored the same way. `get_document`,
+  `get_document_run` and `list_document_runs` read either form, and any code that
+  reads the item itself must pass it through
+  `idp_common.stored_pages.expand_stored_pages`, which returns it with the list
+  in **Pages** (and the item unchanged when it was stored inline), or through
+  `expand_stored_item`, which also expands the review history (below). The
+  `listDocumentsByDateRange` resolver, which has no `idp_common` layer, carries a
+  verbatim copy of the module, checked by
+  `tests/unit/test_stored_pages_vendored.py`
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
+- **HITLReviewHistory**: The review history: one entry per finished section
+  review, Skip All Reviews and superseded review, oldest first, appended with
+  `list_append` so concurrent reviewers cannot lose an entry. Every writer
+  (`append_review_history`, `complete_section_review`, `skip_legacy_review`) goes
+  through `idp_common.stored_pages.append_review_history_entries`, which asks for
+  the updated item and folds the history when it outgrows its budget, and, if
+  DynamoDB refuses an append because the item would exceed its limit, folds the
+  history and writes the append once more
+- **HITLReviewHistoryCompressed**: The folded part of the review history, as
+  gzip-compressed, base64-encoded JSON in a string. A fold moves the whole
+  history here and removes **HITLReviewHistory**, so later appends start a new
+  inline list and the full history is this attribute's entries followed by the
+  inline ones (`stored_review_history`). The history, both attributes together,
+  is held to `REVIEW_HISTORY_MAX_BYTES` (32,000 bytes), which is inside the page
+  list's `UNWRITTEN_ATTRIBUTES_RESERVE`, and less when the rest of the item leaves
+  less room. A fold is conditional on neither attribute having changed since the
+  item was read, and is retried from a fresh read when a concurrent append wins.
+  When the compressed history exceeds 24,000 bytes, its oldest entries are
+  removed until it is within 16,000, entries with a `historyId` first (the
+  document history keeps its own copy of those), and replaced by one marker entry
+  at the head of the list: `action: review_history_elided`, with `elidedEntries`,
+  `elidedUnmirrored` (removed entries that had no `historyId`), `elidedFrom` and
+  `elidedThrough`. A warning is logged. The document history's own entry for a
+  `historyId` record is written best effort, so a record whose entry failed to
+  write is still removed as one that has a copy. Measured at 37 to 57 bytes per
+  compressed entry (uniform to varied entries), elision starts after roughly 420 to
+  600 entries. A forced fold (after a refusal) is skipped when the rest of the item
+  and the refused write fill it without the history, so no fold that cannot make
+  room elides anything. A fold is also conditioned on the last inline entry the
+  read saw, so a history cleared and appended to again since is not overwritten.
+  A recreated row
+  (`create_document(review_history=...)`) is written in the same form
+  (`pack_review_history`). Code that reads the item itself passes it through
+  `expand_stored_item` (both lists) or `expand_stored_review_history`; the
+  test-set reset clears both attributes
 - **Metering**: JSON string of the document's cumulative metering: `Document.metering_baseline` (the usage of earlier runs) plus `Document.metering` (this run's own), written as `idp_common.utils.cumulative_metering(document)`. Reading the row back puts that total in `Document.metering`
+- **FailedAttemptMetering**: Map from `<execution ARN>|<attempt id>` to the JSON
+  usage of one step attempt that failed transiently and was retried, with the time
+  it was recorded. Never written by `update_document`. The workflow tracker reads an
+  execution's entries when it ends; it removes them when it folds them into
+  `Metering` on failure, keeps them on success, and removes another execution's
+  entries once they are older than `STALE_FAILED_ATTEMPT_SECONDS` (#2155)
 - **TTL**: ExpiresAfter timestamp
 
 ### List Partition Structure
@@ -331,6 +465,22 @@ except DynamoDBError as e:
     logger.error(f"DynamoDB operation failed: {e}")
     logger.error(f"Error code: {e.error_code}")
 ```
+
+A `DynamoDBError` raised from a failed call chains the botocore error it wraps
+(`raise ... from`), so `idp_common.utils.transient_errors.is_transient_error` sees a
+throttle or a 5xx underneath it and a Lambda handler can let the state machine retry
+the step.
+
+## Retries
+
+`DynamoDBClient` builds its resource with `idp_common.aws_retry.DYNAMODB_RETRY_CONFIG`:
+botocore's `standard` mode with 6 attempts per call. The mode is set rather than
+inherited because botocore 1.44.0 changed the default from `legacy` (10 attempts,
+25.5 s of backoff) to `standard` (4 attempts), and 4 attempts ride out a 5-second
+throttle burst only 14% of the time. `aws_retry`'s docstring has the measurements, and
+`tests/unit/test_aws_retry.py` drives this client through a real botocore client to
+check them. The configuration table's resource in `ConfigurationManager` uses the same
+setting.
 
 ## Environment Variables
 

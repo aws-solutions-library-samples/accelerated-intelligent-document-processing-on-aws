@@ -43,6 +43,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 from idp_common.config import configuration_manager as cm
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
@@ -219,7 +220,9 @@ class TestInit:
         with patch("idp_common.config.configuration_manager.boto3") as mock_boto3:
             manager = ConfigurationManager(region="us-west-2")
         assert manager.region == "us-west-2"
-        mock_boto3.resource.assert_called_once_with("dynamodb", region_name="us-west-2")
+        mock_boto3.resource.assert_called_once_with(
+            "dynamodb", region_name="us-west-2", config=DYNAMODB_RETRY_CONFIG
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2471,9 +2474,10 @@ class TestRevisionHelpers:
 @pytest.mark.unit
 @mock_aws
 class TestWriteRecordAndCompression:
-    def test_the_save_proceeds_when_reading_head_metadata_fails(self, monkeypatch):
-        """A failed preservation read loses the BDA link but must not lose the
-        configuration edit."""
+    def test_the_save_is_refused_when_reading_head_metadata_fails(self, monkeypatch):
+        """A head write is conditional on the head it replaces, so a head that
+        cannot be read is not written blind: the save fails, and the stored
+        configuration and its BDA link are both kept."""
         _make_table()
         manager = _manager(monkeypatch)
         manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="p")
@@ -2482,23 +2486,25 @@ class TestWriteRecordAndCompression:
         real_get_item = manager.table.get_item
 
         def flaky(**kwargs):
-            if "ProjectionExpression" in kwargs and "BdaProjectArn" in kwargs.get(
-                "ProjectionExpression", ""
+            if (
+                "BdaProjectArn"
+                in (kwargs.get("ExpressionAttributeNames") or {}).values()
             ):
                 raise _client_error("ProvisionedThroughputExceeded")
             return real_get_item(**kwargs)
 
-        with patch.object(manager.table, "get_item", side_effect=flaky):
+        with (
+            patch.object(manager.table, "get_item", side_effect=flaky),
+            pytest.raises(ClientError),
+        ):
             manager.save_configuration(
                 CONFIG_TYPE_CONFIG, IDPConfig(notes="edited"), version="p"
             )
 
         loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "p")
         assert isinstance(loaded, IDPConfig)
-        assert loaded.notes == "edited"
-        assert manager.get_bda_project_arn("p") is None, (
-            "the head field could not be read back, so it is genuinely lost"
-        )
+        assert loaded.notes is None
+        assert manager.get_bda_project_arn("p") == ARN
 
     def test_an_explicit_log_identifier_is_accepted(self, monkeypatch, caplog):
         _make_table()

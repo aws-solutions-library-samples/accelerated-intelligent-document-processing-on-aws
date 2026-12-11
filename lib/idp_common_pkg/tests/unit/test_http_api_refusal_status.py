@@ -208,3 +208,31 @@ class TestAGenuineFaultIsStillA500:
 
         assert "Access Denied" not in error["message"]
         assert "NoSuchBucket" not in error["message"]
+
+
+class TestNamedClientErrorsKeepTheirType:
+    """The Workflow API's Conflict, ModelRefused and UnknownOperation reach the client
+    with their own errorType and status, so a client can tell "not switched on yet"
+    and "changed under you" from a fault (docs/workflows-api.md)."""
+
+    @pytest.mark.parametrize(
+        ("error_type", "status"),
+        [("Conflict", 409), ("ModelRefused", 400), ("UnknownOperation", 404)],
+    )
+    def test_a_named_client_error_keeps_its_type(
+        self, idx, monkeypatch, error_type, status
+    ):
+        got_status, error = _respond(
+            idx, monkeypatch, "getFileContents", error_type, "detail"
+        )
+        assert (got_status, error["errorType"], error["message"]) == (
+            status,
+            error_type,
+            "detail",
+        )
+
+    def test_an_unlisted_class_name_is_still_a_500(self, idx, monkeypatch):
+        got_status, error = _respond(
+            idx, monkeypatch, "getFileContents", "Conflicted", "x"
+        )
+        assert (got_status, error["errorType"]) == (500, "InternalError")

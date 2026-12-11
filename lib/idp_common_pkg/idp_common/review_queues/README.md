@@ -28,12 +28,14 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 
 | Module | What it owns |
 |---|---|
-| `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`removed`, `skipped`). Standard library only, so the layer-free list resolvers, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
-| `models.py` | Pydantic records for the table (`ReviewItemRecord`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject`, `ReviewDecision`, `CallerContext` |
-| `keys.py` | Table key layout and the opaque list cursors |
+| `statuses.py` | The one declaration of `ReviewStatus` (`in_review`, `complete`, `rejected`, `not_reviewed`), `ReviewResult` (how a review ended), `QueueItemState` and the legacy `HITLStatus` spellings, plus `normalize_hitl_status`, and the one definition of "review finished" (`is_review_finished`, `FINISHED_HITL_STATUSES`), "review raised" and "legacy review pending" (`is_review_raised`, `is_legacy_review_pending`, and their DynamoDB form `pending_filter_expression`), the Skip All and Send to review reasons, and `MACHINE_RESULT_DISPOSITIONS` (`skipped`, and `removed`, what Remove from queue stored before Skip review replaced it). Standard library only, so the layer-free list resolvers, `lookup_function` and `backfill_gsi_attributes` vendor it byte for byte as `review_statuses.py` |
+| `models.py` | Pydantic records for the table (`ReviewItemRecord`, its `CaseSubject` for a [case item](#case-items), `ReviewResultEntry`, `DraftRecord`, `HistoryEntry`, and `RoutedBy`, the routing rule that placed an item, with the reason its reviewer reads and its `PolicyFailure`s), `StatusObject` with `StatusReviewResult`, `ReviewDecision`, `CallerContext` |
+| `review_results.py` | Review results, pure functions: `record_result` (appends one `ReviewResultEntry` to an item's `recorded_results`, capped at `MAX_REVIEW_RESULTS`), `results_of` and `latest_and_earlier`, `legacy_result` (an item finished before review results existed), `resolve_reason` (checks a reason against a queue's list for the result) and the carry rules `carried_results` and `carried_for_manual_send`. See [Review results](#review-results) |
+| `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
+| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers |
 | `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
-| `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch, cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
+| `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch and a reason list for each review result (`reasons_for`, with `ReasonEntry`), cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
 | `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in BDA mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
 | `regrouping.py` | `regroup_refusal`: who may change the page grouping of a document in review (only the holder of its `CLAIMED` item). `discard_drafts`: deletes the drafts of the sections a regroup removed. Both used by `updateDocumentSections` |
@@ -47,13 +49,16 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `service.py` | `ReviewQueueService`: listing, claims, leases, drafts, dispositions, the supervisor actions, queue administration (`create_queue`, `update_queue`, `list_queues`, `delete_queue`) and who may send a document back (`authorize_send_back`). `complete` decides where the run after the review starts, and `completion_plan` answers what completing or sending back would run |
 | `finalize.py` | The finalize token, `DocumentResubmitter` (puts a tracked document back on the DocumentQueue, optionally with a `ResubmitIdempotencyToken`, and raises on failure), `FinalizeSender` (the finalize message, a `DocumentResubmitter` that resets metering; `plan_for` reads the run plan off the item) and `apply_corrections` |
 | `review_routing_setting.py` | `review_routing_enabled_provider`: `hitl.enabled` of the active profile, cached, for `MyReviewQueues.review_routing_enabled`. `None` when the profile could not be read |
-| `status_object.py` | Writing and deleting `<document>/review/status.json` |
+| `status_object.py` | Building, writing (`write`, which `publish` calls after it takes the sequence) and deleting `<document>/review/status.json` |
 | `notify.py` | Inbox messages (`review.*` notification types); never raises |
 | `testset_labels.py` | `TestSetLabels`: the one writer of a reviewed Test Studio label (`write_reviewed`: `labelSource = reviewed-human`, the `_editHistory` entry with field diffs, capped at `MAX_EDIT_HISTORY_ENTRIES`, the confidence-curve observations, the section's draft deleted), and section drafts (save, list, delete, move). Used by `test_set_resolver` and `complete_section_review` |
 | `section_writes.py` | `assert_section_result_writable`: refuses (`QUEUE_MANAGED`) a direct write of `<document>/sections/<id>/result.json` to the Output bucket while the document is in review, reading its tracking row. Used by `uploadDocument` (`upload_resolver`) |
 | `sweeper.py` | `ReviewSweeper`: assignment reminders and self-healing, run every 5 minutes |
 | `api_models.py` | The camelCase API views and argument models |
-| `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId` and `resubmitted`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
+| `questionnaire.py` | Queue questionnaires: `Question`, `Questionnaire` (one saved version), the definition rules (`spec_from_input`, which also generates missing keys from labels), the checklist migration (`with_checklist`) and the answer checks (`check_answers`, `ANSWERS_INVALID`). See [Questionnaires](#questionnaires) |
+| `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
+| `parts.py` | The content parts a case item shows (CR-3): their types and the other names accepted for three of them, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
+| `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
 | `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
 | `bulk_models.py` | The bulk contracts: `BulkOutcome` (the per-document outcomes the UI mirrors), `BulkSkipRequest`, `SendToReviewRequest`, the result and job views, and the limits |
@@ -65,9 +70,9 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 
 ## Queue item lifecycle
 
-One item per document (`DOC#<docKey>` / `ITEM`), carrying the current review
-**cycle**. A reprocess or a fresh run that needs review starts a new cycle and
-supersedes the old one.
+One item per document (`DOC#<docKey>` / `ITEM`), or per step of a workflow case
+([case items](#case-items)), carrying the current review **cycle**. A reprocess or a
+fresh run that needs review starts a new cycle and supersedes the old one.
 
 ```text
 HOLDING ──phase 1 succeeds──▶ OPEN ──assign──▶ CLAIMED ──complete / reject──▶ FINALIZING ──finalize run──▶ COMPLETE / REJECTED
@@ -86,6 +91,166 @@ FINALIZING (complete) ──a routing rule places the reviewed document again─
 | `COMPLETE` / `REJECTED` | Finished | `COMPLETED` / `REJECTED` |
 | `FINALIZE_FAILED` | The finalize run failed 3 times; an Admin must reprocess | `HITL_IN_PROGRESS` |
 | `WITHDRAWN` | The review no longer applies; the status object is deleted | whatever the new run sets |
+
+### Case items
+
+An item's subject is a document, or a step of a workflow case. A case item's key,
+`CASE#<caseId>#<stepId>` (`keys.case_item_key`), is its partition and its
+`objectKey`, so the operations that take an item's key address it, and its answers,
+result and history items sit in its partition. `ReviewItemRecord.subject` is read
+from the key. A case item carries `case` (`CaseSubject`): the case, the workflow and
+its revision, the step and the seq of its `task_created` event, a correlation id, a
+title, a reason, due and timeout times, the documents it names, which may be none
+or several, and `test`, set when a test case created it. The API returns them as
+`ReviewItem.subject` and `ReviewItem.case`.
+A case item has no profile, so a caller scoped by `allowedConfigVersions` doesn't
+see one.
+
+The title is the case's: a workflow's step makes it from the case's identifiers
+(`workflows.cases.case_title`, "Order number 1042 · Region west"), and the listings,
+the item's page and its notices name the item by it. `workflow_name` and `step_title`
+are the workflow's name and the step's title, which the item's page shows. Both are
+optional: an item created without them shows the workflow's and the step's ids on its
+page instead.
+
+A document a workflow's `run_profile` step submits carries the case's id, the step's
+id and the case's identifiers as attributes. When routing or Send to review places
+it, its item keeps the case's title made from them (`case_title`,
+`routing.case_title_of`), which the API returns as `ReviewItem.caseTitle` and the
+listings show under the document's name.
+
+`ReviewQueueService.create_case_item(case, queue=, questionnaire_version=None,
+content=())` creates one, for the workflows stack, from
+`create_case_item_service()`, which wires no document dependency. That stack's
+step function may write only `CASE#*` partitions and read `QDEF` and `QNR#*`
+(`nested/workflows/template.yaml`, `WorkflowStepsReviewItemsPolicy`). The queue
+must exist, be on and ask questions; the item answers the version given, which must
+exist, or the queue's current one. It is written OPEN, kept for the stack's data
+retention, with its content parts (`CONTENT#<cycleId>`) and a `created` history
+entry in the same transaction. While the step's item is live, a create is refused
+(`LIVE_ITEM`), and `live_case_item(case_id, step_id)` finds that item for a
+retried call; once it has ended, a create starts a new cycle.
+
+A case item has no document, tracking row, status object or finalize run:
+
+- Opening it reads no document, so a missing one never withdraws it, and it shows
+  no sections or earlier results. Its detail returns its content parts
+  (`content`) and the drafts saved with its answers (`drafts`).
+- Submit and Reject save its result (`RESULT#<cycleId>`, with its content parts and
+  `drafts`) in the write that makes it FINALIZING, then publish the result for its workflow
+  (`finish_case_item`; the object is shown below) and end it COMPLETE or
+  REJECTED; no document is processed. A put that fails leaves it FINALIZING, and the sweeper publishes it
+  again. Neither is taken once the step's `timeout_at` has passed
+  (`CASE_TIMED_OUT`).
+- Move, a reroute (Submit with a reroute reason, which moves it to the reason's
+  target queue) and deleting its queue put it OPEN in another queue with the
+  questions it was asked (`questionnaire_queue`) and its saved answers.
+- `expire_case_item(key, cycle_id)`, for the workflows stack, withdraws an open or
+  claimed item as `expired` when its step times out, freeing its holder's claim.
+  The workflow is the one told, so nothing is published; an item being finished is
+  left to finish.
+- Skip review, Skip All Reviews, Send back, the completion plan, section drafts
+  and `listDocumentReviewResults` refuse it (`DOCUMENT_ONLY`).
+- Claim, Claim next, Release, assignment, take over, saved answers and
+  `getReviewResult` work as for a document's item, and write no status object or
+  tracking row. The listings, counts and overview show it beside documents.
+- The sweeper sends its reminders, publishes a finalizing one's result again,
+  and skips the tracking-row and phase-1 checks. Its history has no document
+  history twin, and its notices are titled with the case's title.
+- A key is a case item's only when it has the whole shape, `CASE#` + a case id
+  (`c-` and 32 hex digits, `workflows.ids.CASE_ID_PATTERN`) + `#` + a step id
+  (`keys.is_case_key`). A document whose key merely starts with `CASE#`, such as
+  `CASE#1234.pdf`, is reviewed like any other, under `DOC#CASE#1234.pdf`. Neither
+  document writer writes a key of the whole shape (`CASE_KEY`), and `withdraw`
+  and `purge_document` change nothing for one.
+
+A case item's result is published to the Output bucket as
+`cases/<caseId>/<stepId>/review/result-<cycleId>.json`
+(`results.publish_case_result`). The bucket sends its S3 events to EventBridge,
+where the workflows stack resumes the step. The object is the saved result with
+the case and the item, and the reason the reviewer chose, never the review note
+or the content, which the workflow gave the item:
+
+```json
+{
+  "correlation_id": "tk-...",
+  "case": {"case_id": "c-...", "workflow_id": "claim-review",
+           "workflow_revision": 3, "step_id": "adjust", "seq": 7},
+  "item": {"key": "CASE#c-...#adjust", "cycle_id": "..."},
+  "outcome": "complete",
+  "reason": null,
+  "queue": "adjusters",
+  "questionnaire": {"id": "adjusters", "version": 1},
+  "submitted_by": {"user": "...", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-12-08T10:42:08.000Z",
+  "answers": {"covered": true},
+  "labels": {},
+  "drafts": {"letter": "Dear clinic, …"}
+}
+```
+
+`outcome` is `complete` or `rejected`, and `reason` is the chosen reason's `key`
+and `label`, or `null`. A put retried after a failure writes the object again.
+
+#### Content parts
+
+A case item shows content parts beside its questionnaire, in their order (CR-3,
+`parts.py`): what its workflow knew when it created the item, kept with the cycle
+as `CONTENT#<cycleId>`, at most 200 KB as compact UTF-8 JSON (`CONTENT_TOO_LARGE`).
+A part is `{"type", "data"}`, and an item with a type outside this list is refused
+(`BAD_ARGUMENT`). Review Studio shows these fields of `data`, and nothing for a part
+without them:
+
+| Type | `data` | Shown as |
+|---|---|---|
+| `reason` | `{text}`, or the text | Why the item is in review, as a notice |
+| `facts` | `{title?, items: [{label, value}]}` | A table of labelled values |
+| `line_items` | `{title?, items: [{description, amount?, status?, note?, highlight?}]}` | A table of rows; a `highlight` row is bold |
+| `citation` | `{title?, text, source?, section?, page?}` | A quote, with where it is from |
+| `checks` | `{title?, items: [{label, passed, reason?}]}` | A table of checks, passed or not |
+| `prior_results` | `{title?, items: [{title, outcome?, note?}]}` | A table of earlier results |
+| `totals` | `{title?, items: [{label, used, limit}]}` | A table of amounts used and their limits |
+| `draft` | `{name, label, text, editable?}` | The text; the holder may edit it when `editable` is true |
+| `document` | `{key, label?}` | The document's pages, by its key in the Input bucket, read as the person may read that document |
+
+`policy_clause`, `prior_cases` and `accumulators` are accepted for `citation`,
+`prior_results` and `totals`, and `content_parts` turns them into those names.
+
+The holder's edits of the `draft` parts whose `editable` is true are the item's
+`drafts`, the text by the part's `name`, at most 64 KB together
+(`DRAFTS_TOO_LARGE`); a draft naming any other part is refused (`BAD_ARGUMENT`).
+`saveReviewAnswers` saves them with the answers, on the `ANSWERS#<cycleId>` item
+(left out, the saved ones are kept), and `completeReviewItem` and
+`rejectReviewItem` take them, or the saved ones when they are left out, and record
+them in the result and the published object.
+
+### History items and the document's history
+
+Each event of a cycle is a history item, `DOC#<docKey>` / `H#<cycle>#<ms>#<hex4>`,
+written by `ReviewStore.history_txn_item(s)` inside the action's transaction (or by
+`put_history`), with `event`, `actor`, `details` and a TTL.
+
+- **TTL.** `keys.history_ttl(record)` is the TTL of every history item of a cycle:
+  the item's `history_expires_after` (attribute `HistoryExpiresAfter`), which is the
+  tracking row's `ExpiresAfter` captured when the cycle is placed
+  (`routing.row_history_ttl`, or the row read Send to review already does), so the
+  history is kept for the document's retention; the item's own `expires_after` only
+  for an item that has none. A `HOLDING` item's own TTL is a provisional 2 days, so
+  using it would expire the cycle's history with the holding item. Activation fills
+  `HistoryExpiresAfter` when it is missing.
+- **The twin.** With `DOCUMENT_HISTORY_TABLE` set (`create_review_store` reads it;
+  opt-in, so a function without it writes the queue history only), a document's
+  history item gets its twin (`document_history.keys.queue_twin_put`) in
+  the same `TransactWriteItems`, appended after the items whose indices the action
+  reads, and the queue item is marked `Mirrored` so the history read does not list it
+  twice. The twin names its own table, which `transact_write_items` keeps (see the
+  [DynamoDB client](../dynamodb/README.md)). The action's `Version` condition makes
+  both idempotent together. A function with the variable needs `dynamodb:PutItem` on
+  the tracking table, or every review action it serves fails.
+- **Result events** (`completed`, `rejected`, `removed`, `skipped`, `released`,
+  `moved`, `sent_back`) carry `details.review`: the `ReviewResultEntry` just
+  recorded (`model_dump(exclude_none=True)`), which the History's Review Results tab
+  reads.
 
 ## Routing (both processing modes)
 
@@ -555,7 +720,8 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `deleteReviewQueue`, which are `ReviewQueueService.list_queues`, `create_queue`,
   `update_queue` and `delete_queue`. Each checks that the caller is an Admin, so
   every caller of the service gets the same rule. `list_queues` returns one page
-  of definitions ordered by id and the next page's token, read past the cache. A
+  of definitions ordered by id and the next page's sealed token (the last id of the
+  page, bound to the caller), read past the cache. A
   routing rule names a queue by its id. Only Default can't be deleted (`PROTECTED_QUEUE`); an
   Escalation queue an earlier release seeded is an ordinary queue.
   `ReviewQueueService.delete_queue` refuses with `QUEUE_FINALIZING` while one of
@@ -625,12 +791,12 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   never expires, and the per-reviewer cap is lifted to `ASSIGNMENT_CAP`.
 - The queue's `time_limit_minutes` schedules one `review.task_reminder` to the
   holder if the item is still open after that long. The item stays assigned.
-- **Skip** is `releaseReviewItem` by the holder: the item goes back to the queue
+- **Release** is `releaseReviewItem` by the holder: the item goes back to the queue
   `OPEN`, unassigned, with its draft kept. It takes a `reason` from the queue's
-  `skip_reasons` (`DEFAULT_SKIP_REASONS` unless the queue sets its own;
-  `REASON_REQUIRED` or `BAD_ARGUMENT` otherwise) and an optional `note`, both
-  written to the `released` history event. `getReviewItem` returns the list as
-  `skipReasons`.
+  `release_reasons` (`DEFAULT_RELEASE_REASONS` unless the queue sets its own;
+  `REASON_REQUIRED` or `BAD_ARGUMENT` otherwise) and an optional `reviewNote`, both
+  recorded as a `released` result and in the `released` history event.
+  `getReviewItem` returns the list as `releaseReasons`.
 - An Annotator listed on a queue may open its items read-only (`getReviewItem`);
   saving, completing and rejecting need the claim. `getReviewItem` also returns
   `queueName`, the queue's display name, for the web UI's breadcrumbs. The holder keeps access to their
@@ -652,6 +818,36 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   callers see the whole queue through the cheap counts. The claim cap
   (`max_claims_per_reviewer`) still counts all of the caller's claims, in scope or
   not.
+- **Page tokens are sealed.** Every `nextToken` these listings return
+  (`list_queue_items` for one queue or all queues, `list_my_work`, `list_queues`,
+  and the bulk job list and job results) is sealed by `idp_common.page_tokens`: KMS
+  encryption under the stack's key, bound to the caller (`reviewer_key`; a direct
+  invoke pages as `iam:direct-invoke`), the operation and the arguments that select
+  the listing (the queue, or all queues, and `claimable`), and valid for one hour.
+  A token for another caller, listing or operation, an altered or expired one, or
+  one issued before the upgrade is refused with `BAD_CURSOR`, never used to restart
+  the listing. The position inside is a sort key (`QueueSK`, `OwnerSK`, a job list
+  `SK`), never a document key, so even read last on a page an item the caller's
+  scope left out is named by nothing the caller receives. `get_my_queues` returns no
+  token for its items.
+- **The all-queues listing is a merge with one frontier.** Items are ordered by
+  `(-priority, enqueued ms, queue partition, h16(document key))`. The cursor holds
+  the frontier, the key of the last item settled, so it has one size whatever the
+  number of queues; each queue resumes just after it (or from its start, or is
+  skipped). Only items up to the smallest last-read key of a queue that stopped at
+  its read limit are settled, so every item is listed once and every page advances.
+  A queue whose priority changes during a paging session may skip or repeat its
+  items within that session; loading the list again from the start fixes it.
+- **The scope lookup receives the claim as issued.** `caller_scope.review_identity_from_claims`
+  passes the email and sub to `resolve_allowed_config_versions` exactly as
+  `caller_email_from_claims` and `caller_sub_from_claims` return them: `EmailIndex`
+  matches the stored address exactly, so a lowercased address would miss a
+  mixed-case row with no `SUB#` pointer, and a miss reads as unrestricted. The
+  lowercased address (`CallerContext.email`, `ReviewCaller.email`) is a separate
+  value, kept for what compares addresses case-insensitively or shows them: owner
+  fields, history, drafts, queue membership and display. A bulk job records both
+  (`RequesterEmail` lowercased, `RequesterIssuedEmail` as issued), and the worker's
+  per-step re-check uses `RequesterIssuedEmail`.
 - Admins also have `renewReviewLease`, which the web UI doesn't use.
 - **Test Studio** queues are the test sets. `testset_docs.TestSetDocStore` holds
   each document's summary and assignment (`assignTestSetDocuments`,
@@ -663,11 +859,12 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   it carries `OwnerPK=RT#<annotator>`, so My Work › Tasks is one `OwnerIndex`
   Query, and `SweepPK=TS` at the set's time limit for the reminder. When every
   section is reviewed, `complete_section_review` ends the assignment.
-  `skipTestSetDocument` (`unassign`) hands the document back: the assignment ends,
-  the document is unassigned again and still counts as remaining, and its labels
-  are left alone. It takes a `reason` from the set's `skipReasons` (its queue
-  settings, or `DEFAULT_SKIP_REASONS` until one is saved; `getAnnotationQueue`
-  returns the list) and an optional `note`; `unassign(skip=...)` appends who, when,
+  `releaseTestSetDocument` (`unassign`) hands the document back (Release): the
+  assignment ends, the document is unassigned again and still counts as remaining,
+  and its labels are left alone. It takes a `reason` from the set's
+  `releaseReasons` (its queue settings, stored as `QueueSkipReasons`, or
+  `DEFAULT_RELEASE_REASONS` until one is saved; `getAnnotationQueue` returns the
+  list) and an optional `reviewNote`; `unassign(skip=...)` appends who, when,
   the reason and the note to the document's `SkipHistory` in the same write. Documents skipped before this behaviour carry `Skipped`,
   `SkippedBy` and `SkippedAtMs` (`mark_skipped`); summary rebuilds keep those,
   `assign` clears them, and `assignment_counts` and `getAnnotationQueue`'s
@@ -703,7 +900,175 @@ over, under `<docKey>/review/base/<cycle>/` (see
 [Completing a review](#completing-a-review)). The `review/` segment is
 not part of any run manifest and is deleted by Reprocess. A top-level `review`
 key in the posted result is dropped: the review record of a section result is
-written when a completed review is applied, never by a draft.
+written when a completed review is applied, never by a draft. So is `_editHistory`:
+a section's edit list is built on the server, and a queue review's edits are
+recorded once, at finalize (see
+[Dispositions and durable finalize](#dispositions-and-durable-finalize)).
+
+## Questionnaires
+
+A production queue can have a **questionnaire**: questions the person working an
+item answers. Their answers and the item's outcome become the item's **result**,
+which downstream steps read. Nothing in this package gives an answer a meaning:
+approve, decline and reject are choices an Admin writes into a questionnaire.
+
+**Definition.** `QueueDefinition.questionnaire` is the current version, or `None`
+until the questionnaire is first edited. Question types and the value each answer
+takes: `yes_no` (`true`/`false`), `choice` (a choice key), `multi_choice` (a list
+of choice keys, in the questionnaire's order), `text` (a string, `max_length` up
+to 2,000 characters, one line or `multiline`), `number` (optional `minimum` and
+`maximum`) and `date` (`"YYYY-MM-DD"`). At most 20 questions and 20 choices per
+question; question and choice keys match `^[a-z][a-z0-9_]{0,39}$`, are unique, and
+are generated from the label when left out. `show_when` makes a question depend on
+one **earlier** `yes_no` or `choice` question (`is`, `is_not`, `is_one_of`); an
+unanswered or hidden source shows nothing that depends on it. The JSON uses
+snake_case keys, as `review/status.json` does, and is stored as UTF-8, at most
+64 KB. A key, once saved, keeps its meaning: a later version may remove a
+question, but a removed key never comes back as a question of another type (or a
+choice question sharing none of its choices). Only Admins edit questionnaires,
+through `createReviewQueue`/`updateReviewQueue` (`questionnaire`, AWSJSON) and the
+SDK and CLI, with the same checks; a refusal is `BAD_QUESTIONNAIRE`.
+
+**Versions.** Every saved change makes a new version, one more than any version
+ever saved under the queue's id, and each version is written once to its own row,
+`QNR#<queueId>` / `V#<version:06d>`, in the same transaction as the definition.
+Saving the same questions makes no version. Rows are kept when the queue is
+deleted, so every result stays readable (`getReviewQuestionnaire`) and a queue
+re-created under the id continues the numbering. The rows are deliberately not
+under `PK=QDEF`, because every row there is read as a queue definition.
+
+**What an item shows.** `extracted_data` is `edit` (the default), `view_only` or
+`hidden`; `document_pages` is `shown` (the default) or `not_shown`. In `view_only`
+and `hidden` the service refuses corrections (`saveReviewDraft`) and regrouping
+(`regroup_refusal`) with `CORRECTIONS_NOT_ALLOWED`; completing such an item applies
+no correction. These change what the item displays and are not access control.
+
+**When the questionnaire is fixed.** An item records, when it is placed (routing,
+Send to review) or moved, the queue's current questionnaire version and both
+settings (`models.presentation`), read from the definition as stored (a
+consistent read, not the 30-second cache), so a change applies to every item
+queued after it. Its drafts and its result use that version; a
+saved change applies to items queued after it. A move discards the answers saved
+for the old queue.
+
+**Checklist migration.** A queue with a `checklist` keeps it, and it works through
+the API exactly as before, until its questionnaire is first saved. That first
+version starts with the checklist items as optional `yes_no` questions `check_1`,
+`check_2`, … (unless the submission already has those keys), and the queue's
+`checklist` is then empty; sending a non-empty checklist with a queue that has a
+questionnaire is refused.
+
+**Answering.** `saveReviewAnswers` saves the holder's answers as a draft,
+`DOC#<docKey>` / `ANSWERS#<cycleId>` (not under `DRAFT#`, which lists section
+drafts), under the same rules as a section draft: it extends the lease, uses
+`baseRevision` (`STALE_ANSWERS`), and is kept when the item is skipped, reassigned
+or released. Saving checks types, choice keys, ranges and lengths, and clears the
+answer of a question its condition hides; required answers wait for Submit. The
+history records `answers_saved` once per claim, without the values.
+
+**Submitting.** `completeReviewItem` (Submit) and `rejectReviewItem` take
+`answers`, or use the saved draft when it is left out, and `channel` (`web_ui` or
+`api`, the default). Before saving a result the service checks the answers against
+the item's version: required questions answered (Submit only; a Reject records what
+was answered), each value of its question's type, choice keys that exist, numbers
+in range, text within its length, hidden questions `null`, and no unknown keys. A
+refusal is `ANSWERS_INVALID` and names the questions, never the values. Only the
+item's holder can answer (an Admin takes the item over first; on a questionnaire
+queue an Admin can no longer complete or reject someone else's claim), and only a
+signed-in person: a caller with no email, including a direct invoke and a user
+federated without an email claim, is refused with `PERSON_REQUIRED`, so the SDK
+and the CLI read results but cannot submit one. Skip All Reviews of a
+questionnaire item is refused (`QUESTIONNAIRE_REQUIRED`, reported as
+`NOT_PERMITTED` in a bulk job) unless the caller is an Admin, for whom it records
+no questionnaire result (only the `skipped` review result). Submitting the saved draft is conditional on the draft
+read: an autosave that lands in between cancels the submit rather than being left
+out. A move that changes the item's queue or settings between the service's two
+reads refuses the disposition. An
+item with no questionnaire refuses `answers` and saves no result; everything else
+about it is unchanged. Send back discards the answers with the corrections, and
+Skip review records no questionnaire result.
+
+**The result.** Written once, in the same transaction that moves the item to
+`FINALIZING`, as `DOC#<docKey>` / `RESULT#<cycleId>` with the item's TTL, and the
+item records `result_outcome`. Its shape (`results.py`):
+
+```json
+{
+  "queue": "customer-changes",
+  "cycle_id": "1762944128000a3f9c2e1",
+  "content": [{"type": "document", "key": "claims/acme-0042.pdf",
+               "version": "3HL4kqtJlcpXroDT",
+               "sections": [{"id": "1", "data_version": "Lz8vQ2mNcY7aPq0R"}]}],
+  "questionnaire": {"id": "customer-changes", "version": 3},
+  "outcome": "complete",
+  "submitted_by": {"user": "reviewer@example.com", "kind": "person", "via": "web_ui"},
+  "submitted_at": "2026-11-12T10:42:08.000Z",
+  "answers": {"approve_change": false, "decline_reason": "name_mismatch"},
+  "labels": {"decline_reason": "Name doesn't match the account"}
+}
+```
+
+`content` lists what the item showed as typed parts: in this release one
+`document` part, with the S3 version of the input document and of each section
+result the item showed (none when the extracted data is `hidden`). A version that
+cannot be read is `null` and does not block the result. `submitted_by.via` is the
+channel the client declared and is self-reported; `user` and `kind` (`person`) are
+verified. `sdk` and `cli` are reserved values. The answers are at most 16 KB as
+compact JSON (`ANSWERS_TOO_LARGE`, checked as drafts are saved and again on
+Submit); the labels and the content a result also holds are bounded by the
+questionnaire and the document, and a document part lists at most 200 sections,
+with `sections_truncated: true` when it lists fewer than the item showed. In a
+View-only or Hidden queue no correction is applied by Complete or by the run after
+it, whatever drafts exist. Admins read a result with `getReviewResult`,
+and the item's own detail carries it once it exists. Answers are user input: they
+are rendered as plain text, never put in a model prompt, and never logged.
+
+**Delivery downstream.** `Document.review_results` lists references to the
+results of the document's current processing (`{queue, cycle_id}`, oldest first,
+at most 50), and the tracking row keeps them as `ReviewResults`. The finalize
+message of an item with a result appends its reference (once: a re-sent message
+adds nothing), and the reference rides in the run's document and in its compressed
+wrapper, so the run never carries answers, whatever they hold. A reprocess (a Send
+back included), saving edits on a reviewed document, and a legacy review's
+restart each start a new processing and clear the list. A document step that
+decompresses a wrapper takes the references from the wrapper, never from the
+body, so a hook that rewrites the body cannot change them. The pipeline-hooks dispatcher (which reads the
+review table directly, with the same key layout) and the post-processing
+decompressor read each result from its row every time they build an event, and
+pass `reviewResults`, or `reviewResultsUri` in the working bucket when the list is
+over 64 KB. A hook cannot change the references a run carries. When the dispatcher
+cannot read the results after three attempts, each hook at that point counts as
+failed and its `onError` decides: a `fail` hook fails the run rather than being
+skipped. A reference whose row is gone (its TTL passed) is skipped with a
+warning. A list longer than 50 keeps the newest 50.
+
+⚠️ **After a rollback and a re-upgrade a list can outlive its processing.** The
+release before questionnaires neither reads nor clears `ReviewResults`, so a
+reprocess made while rolled back leaves it, and the next finalize after the
+re-upgrade appends to it. Reprocess such documents once after re-upgrading if
+their hooks act on results. The status object
+gets the same list (1.2), and an item's detail shows the earlier results of its
+document with the notes left on them (`earlier_results`). Admins and integrators
+list a document's results with `listDocumentReviewResults`.
+
+**Upgrade and rollback.** The release before questionnaires reads the new
+attributes without error (a `QueueDefinition` reads only the keys it names, and
+`ReviewItemRecord` ignores unknown ones), and never touches `QNR#`, `ANSWERS#` or
+`RESULT#` rows; a reprocess there withdraws the item in place, and only deleting
+the document deletes the `DOC#` partition (`purge_document`). Because that release
+writes definitions and items whole, a queue it saves loses its questionnaire
+pointer and settings (the version rows remain), and an item it rewrites reads
+afterwards as one with no questionnaire, in Edit mode; a result row it leaves is
+still read. A setting or mode a later release adds is read leniently by this one:
+an unknown question setting is ignored and an unknown content mode reads as View
+only, so a queue never becomes unreadable after a rollback.
+
+**A residual of the direct-invoke trust model.** The resolver treats an event with
+no `identity` as a direct invoke, and one with `identity.claims` as verified
+claims from the REST dispatcher. A principal allowed to invoke the resolver
+function directly can therefore present claims of its own choosing. That was true
+before questionnaires and is unchanged: permission to invoke the function is the
+authorisation, as for every other operation, so grant it as you would Admin.
 
 ## Test Studio labels and drafts
 
@@ -712,7 +1077,8 @@ written when a completed review is applied, never by a draft.
 document with a review copy) call `write_reviewed`, so a reviewed label always carries
 the same provenance: `labelSource = reviewed-human`, an `_editHistory` entry naming the
 editor, the source and the changed fields (`field_diffs`, the flattening the curve
-uses; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`), and the curve
+uses; the trail keeps the newest `MAX_EDIT_HISTORY_ENTRIES`, and is seeded from the
+stored label only, so an `_editHistory` in the incoming data is discarded), and the curve
 observations (`record_curve_observations`, only when the replaced label carries
 confidences). The handlers keep the summary, count and HITL bookkeeping;
 `saveTestSetDocumentSection` also ends the assignment once every section is reviewed.
@@ -750,13 +1116,14 @@ A **section draft** is a section's saved edits that are not reviewed and start n
 
 | Operation | Who | Effect |
 |---|---|---|
-| `completeReviewItem` | the assignee | → `FINALIZING`, disposition `complete`; the queue checklist answers are recorded, and where the run after it starts (`restart_step`, `restart_sections`; see [Completing a review](#completing-a-review)) |
-| `rejectReviewItem` | the assignee | → `FINALIZING`, disposition `rejected`, a reason from the queue's `reject_reasons` and an optional note, both kept on the item and in the `rejected` history event. The edit screen's **Reject** asks for the reason; for an Admin on an unassigned item it assigns the item first, since only a held item can be rejected |
+| `completeReviewItem` | the assignee | → `FINALIZING`, disposition `complete`; the queue checklist answers are recorded, or with a questionnaire the answers are checked and saved as the item's result (see [Questionnaires](#questionnaires)), and where the run after it starts (`restart_step`, `restart_sections`; see [Completing a review](#completing-a-review)). Records an `accepted` result, or `rerouted` with `reviewResult: rerouted` and a reason from the queue's `rerouted_reasons`; a reason from `accepted_reasons` is required when that list has entries; an optional `reviewNote` |
+| `rejectReviewItem` | the assignee | → `FINALIZING`, disposition `rejected`, a reason from the queue's `reject_reasons` and an optional review note, recorded as a `rejected` result and in the `rejected` history event; with a questionnaire, the answers given are saved as the item's result with `outcome: "rejected"`. The edit screen's **Reject** asks for the reason; for an Admin on an unassigned item it assigns the item first, since only a held item can be rejected |
 | `reassignReviewItem`, `forceReleaseReviewItem` | Admin | assign to an eligible Annotator, or unassign (→ `OPEN`, draft kept) |
 | `takeOverReviewItem` | Admin | an item `CLAIMED` by someone else → `CLAIMED` by the calling Admin, draft kept; a `taken_over` history event, both claim counters moved, and the former holder told (`review.claim_released`). Refused with `NOT_ASSIGNED` for an `OPEN` item (claim it instead), `ALREADY_YOURS` for the Admin's own, and `INVALID_STATE` once the item has left review |
-| `moveReviewItem` | Admin | move to another queue (ends any assignment) |
-| `removeReviewItem` | Admin | an `OPEN` or `CLAIMED` item → `FINALIZING`, disposition `removed`, with an optional note in a `removed` history event; an assignee is released and told. No draft is applied: the document ends `COMPLETED` with its machine results, the item ends `COMPLETE`, the status object is **deleted** rather than written, and `document_reviews` records disposition `removed` |
-| `bulkSkipAllReviews` (`ReviewQueueService.skip_all_reviews`) | Admin, or a Reviewer in scope | an `OPEN` item, the caller's own claim, or (Admin) any claim → `FINALIZING`, disposition `skipped`, finished like `removed` (machine results, status object deleted), with a `skipped` history event carrying the reason (`SKIP_ALL_REASONS`), note, source and job id, and `skip_job_id` on the item. A claimant other than the caller is told. Another reviewer's claim is refused for a Reviewer (`HELD_BY_OTHER`). A finalize message that could not be sent adds a `finalize_send_failed` history event; the sweeper resends it |
+| `releaseReviewItem` | the assignee | back to `OPEN`, draft kept, with a reason from the queue's `release_reasons` (stored as `SkipReasons`) and an optional review note; records a `released` result and republishes the status object |
+| `moveReviewItem` | Admin | move to another queue (ends any assignment), with an optional review note; records a `moved` result (`review_queue` is the queue it left) and republishes the status object |
+| `skipReviewItem` | Admin (resolver group map) | Skip review: `skip_all_reviews(..., source="review_queue")` with a reason from `SKIP_ALL_REASONS` and an optional review note, on an `OPEN` or `CLAIMED` item; finished as below |
+| `bulkSkipAllReviews` (`ReviewQueueService.skip_all_reviews`) | Admin, or a Reviewer in scope | an `OPEN` item, the caller's own claim, or (Admin) any claim → `FINALIZING`, disposition `skipped`: no draft is applied, the document ends `COMPLETED` with its machine results, the item ends `COMPLETE`, and the status object is published as `not_reviewed` (`ReviewStatusUri` is kept). Records a `skipped` result (reason key and label are the reason text) and a `skipped` history event carrying the reason (`SKIP_ALL_REASONS`), note, source and job id, and `skip_job_id` on the item. A claimant other than the caller is told. Another reviewer's claim is refused for a Reviewer (`HELD_BY_OTHER`). A finalize message that could not be sent adds a `finalize_send_failed` history event; the sweeper resends it |
 
 A disposition writes `FINALIZING` with a finalize token `rvw-<32 hex>` derived from
 the document, cycle and attempt, then sends one message to the DocumentQueue. The
@@ -769,10 +1136,10 @@ carries the same plan:
 |---|---|---|
 | `complete`, the item's `restart_step` is `extraction` | `review_completed` | Extraction, for the item's `restart_sections` (every processed section when the list is empty); then applying the review and the steps below. `reviewed` is false |
 | `complete`, otherwise | `review_completed` | Applying the review (`apply_review_changes`), then policy rule validation, routing, summarization and evaluation. `reviewed` is true. An item completed before the start was recorded has no `restart_step` and takes this row |
-| `removed`, `skipped` | `review_skipped` | Policy rule validation; the routing step does not hold the document again |
+| `skipped` (and `removed`, for an item finalizing at upgrade) | `review_skipped` | Policy rule validation; the routing step does not hold the document again |
 | `rejected`, or anything else | `review_rejected` | The rejected end |
 
-For `complete`, `removed` and `skipped` the queued document's policy rule
+For `complete`, `skipped` and `removed` the queued document's policy rule
 validation result, summary and evaluation are cleared, because the run produces
 them again. A run that starts at extraction also has the fields of the sections it
 extracts again cleared (`clear_for_start(..., keep_objects=True)`). Only fields are
@@ -790,6 +1157,77 @@ The tracking row then holds phase 1 plus the finalize run, while reporting, the
 finalize run's own usage only. If the message is lost or the run fails, the sweeper resends the
 same token, then retries with a new token up to 3 attempts before
 `FINALIZE_FAILED`.
+
+`finalize.apply_corrections`, on both finalize paths (the Pipeline assembly step and
+the apply-review step), writes each drafted section as a read-modify-write: it reads
+the stored result, diffs the draft against it, and writes the draft with the stored
+result's server-built `_editHistory` plus one entry for the review's changes, stamped
+with the review's `cycleId` (`document_history.field_edits`). It then records one
+`field_edited` document history entry per changed section. A retried finalize finds
+that cycle's entry at the end of the list and reuses it instead of appending another,
+so the edits are recorded once per cycle; the history entry's key is the entry's
+`historyId`, so the record is written once too. A discarded draft records nothing.
+
+## Review results
+
+Every action that ends a review, and an Admin's Move, calls
+`review_results.record_result` inside the record copy the action already writes,
+so it adds no DynamoDB round trip. The `ReviewResultEntry` (stored as a PascalCase
+map in `RecordedResults`) has `review_result`, `review_reason` (the reason's key),
+`review_reason_label`, `review_target` (rerouted only), `review_note` (at most
+`MAX_NOTE`), `reviewed_by`, `reviewed_at` and `review_queue`.
+
+| `review_result` | Action | History event |
+|---|---|---|
+| `accepted` | `completeReviewItem` | `completed` |
+| `rerouted` | `completeReviewItem` with `reviewResult: rerouted` | `completed` |
+| `rejected` | `rejectReviewItem` | `rejected` |
+| `released` | `releaseReviewItem` | `released` |
+| `skipped` | `skipReviewItem`, Skip All Reviews | `skipped` |
+| `sent_back` | `sendBackReviewItem` (the send-back withdraw) | `sent_back` |
+| `moved` | `moveReviewItem` | `moved` |
+
+History event codes and their `reason` and `note` details keys keep their names;
+every action's details also carry `result`. Notes never reach `notify`, metrics,
+logs, EventBridge payloads or S3 metadata.
+
+**Reason lists.** `QueueDefinition` holds `reject_reasons` and `release_reasons`
+(plain strings, 1-20, with defaults; `release_reasons` is stored as `SkipReasons`)
+and `accepted_reasons` and `rerouted_reasons` (`ReasonEntry` `{key, label,
+target}`, 0-20, unique keys matching `REASON_KEY_PATTERN`; a rerouted entry needs a
+target; stored as `AcceptedReasons` and `ReroutedReasons`, read as empty when
+absent). `reasons_for(result)` gives a result's list as entries (a plain reason is
+its own key). `resolve_reason` requires a reason when the list has entries, refuses
+one that is not in it (`BAD_ARGUMENT`), refuses a reroute on a queue with no
+rerouted reasons, and refuses a reason given against an empty list. An update
+(`_definition`) uses each list it is given, else the stored one, else the default:
+it never resets a list, and an explicit `[]` clears an accepted or rerouted list.
+
+**Carry-forward.** An item keeps the document's results in `recorded_results`,
+oldest first, at most `MAX_REVIEW_RESULTS` (20). `routing_step.decide` carries them
+into the next cycle's record only on the same document's finalize run, on a retry
+(`HOLDING` with the same ARN), or after a send-back withdraw whose run is the
+send-back run (`carried_results`); otherwise it starts from none, because a
+Reprocess or re-upload of a finished document does not withdraw its item. Send to
+review carries them only when the old item finished and nothing was queued after it
+(`carried_for_manual_send`, comparing times as datetimes). The carried
+`status_sequence` keeps `sequence` increasing across cycles. An item written before
+review results reads its one result through `legacy_result` (from `disposition`,
+`complete_note`, `reject_reason`, `reject_note`, which nothing writes any more).
+
+**Routing.** On the finalize run of a review whose latest result is `accepted` or
+`rerouted`, `InputReader` gets that result, so a routing table reads
+`review_result` and `review_reason`; on every other run they are empty.
+`place_for_review` keeps the old status object on a reroute until the next
+activation publishes a higher sequence.
+
+**Downstream.** The tracking row carries `ReviewResult`, `ReviewReason`,
+`ReviewReasonLabel` and `ReviewTarget` (the latest result, no note), set at hold
+activation, at finalize and by Send to review, and removed when there is none. The
+section results' `review` record (`apply_review`, `REVIEW_RECORD_VERSION = 2`) adds
+the latest result's fields and `review_results`. The detail view
+(`getReviewItem`) returns the latest result with its note and the earlier ones;
+listings return the latest four listing fields only.
 
 ## Bulk Skip All Reviews jobs
 
@@ -813,8 +1251,11 @@ which `queue_processor` uses only to name the execution, so a retried step start
 second run. A dead-lettered job message, or a step that fails on its last receive,
 marks the job `FAILED`; a job with no heartbeat for 30 minutes reads as `stalled`.
 The requester's scope is snapshotted at submission and intersected with their current
-scope once per step; a by-profile job whose profile leaves the scope fails
-(`scope_revoked`).
+scope once per step, looked up with the address as issued (`RequesterIssuedEmail`) and
+the recorded sub; a by-profile job whose profile leaves the scope fails
+(`scope_revoked`). A non-Admin job recorded before `RequesterIssuedEmail` existed fails
+at its next step (`resubmit_required`), because its scope cannot be re-checked
+reliably; submitting it again records a job that can.
 
 `cancel_job` (the requester or an Admin; another user's job reads as not found) sets a
 `QUEUED` or `RUNNING` job to `CANCELLED` with a conditional write, records
@@ -845,8 +1286,8 @@ send reason is shown to reviewers as the item's `sentToReview`.
 `SweepIndex` shards and, per due item: sends an assignment's time-limit reminder
 (`review.task_reminder`); replays a lost
 tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
-phase 1 failed; resends, retries or fails a stuck finalize; withdraws an item whose
-tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
+phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
+item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
 refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
 metrics. Every write is conditional on the item `Version`, so a concurrent writer
 always wins.
@@ -867,7 +1308,8 @@ Review Management, whose counts (pending, assigned, in progress, annotators) com
 (`store_assigned_count`) for Test Studio queues. Links point at the document's edit
 page, `/documents/<encoded key>/edit` (`idp_common.notifications.links.document_edit_link`),
 which opens the item while the document is in review. The UI redirects an older
-`/review-queues/items/<encoded key>` link there, keeping its query.
+`/review-queues/items/<encoded key>` link there, keeping its query. A case item's
+links point at `/review-queues/cases/<encoded key>` (`case_item_link`).
 
 ## Review status contract
 
@@ -876,16 +1318,35 @@ This is the interface for consumers that act on a reviewed document.
 - **Key:** `s3://<OutputBucket>/<documentKey>/review/status.json`. Only documents
   routed to a review queue have one.
 - **Schema:** [`status_object.schema.json`](status_object.schema.json)
-  (`schema_version` `"1.1"`). The file ships with the package:
+  (`schema_version` `"1.2"`). The file ships with the package:
   `importlib.resources.files("idp_common.review_queues") / "status_object.schema.json"`.
   Version 1.1 adds to 1.0 and removes nothing: the reason kinds
   `missing_required` and `extraction_failed`, and the optional `routed_by`
   (`$defs.routedBy`, with
-  `$defs.policyFailure` for the entries of its `policy_failures`).
-- **Values:** `status` is `in_review`, then `complete` or `rejected`. `sequence`
-  increases by one with every write; `cycle_id` names the review cycle;
-  `machine_output` points at the phase-1 run manifest, and `final_output` at the
-  finalize run's manifest once finished.
+  `$defs.policyFailure` for the entries of its `policy_failures`). Version 1.2 adds
+  to 1.1 and removes nothing: the status `not_reviewed`, the flat review-result
+  fields and `review_results` (`$defs.reviewResult`), and `results`
+  (`$defs.questionnaireResult`): the questionnaire results of the document's
+  current processing, oldest first, in the shape described under
+  [Questionnaires](#questionnaires). A document with none has no `results` key;
+  the object's `review-schema-version` metadata names the version written.
+- **Values:** `status` is `in_review`, then `complete`, `rejected` or
+  `not_reviewed` (Skip review or Skip All Reviews: the document completed with its
+  machine results). `sequence` increases with every write, across cycles too;
+  `cycle_id` names the review cycle; `machine_output` points at the phase-1 run
+  manifest, and `final_output` at the finalize run's manifest once finished
+  (`complete` and `not_reviewed`). The object is republished whenever a review
+  result is recorded, a release or a move included; that publish is best-effort, so
+  an S3 failure is logged and never fails the action.
+- **Review result fields:** the latest [review result](#review-results), flat:
+  `review_result`, `review_reason`, `review_reason_label`, `review_target`,
+  `review_note`, `reviewed_by`, `reviewed_at`, `review_queue`, all `null` before a
+  review ended. `review_results` holds the earlier results, oldest first (at most
+  20). Review notes may hold personal data.
+- **Kept for earlier readers:** `disposition` (`complete` or `rejected`; `null`
+  while in review and for `not_reviewed`), `reviewer` (who finished the review),
+  and `reject_reason` and `reject_note`, set when the latest result is `rejected`.
+  The S3 object metadata carries `review-result` (the value only).
 - **`routed_by`** names the routing rule that placed the document, and says what
   its reviewer is told. Every field is present when the object is:
 
@@ -901,11 +1362,15 @@ This is the interface for consumers that act on a reviewed document.
 
   `routed_by` is `null` for an item no routing rule placed: one sent to review by
   hand, and one placed before routing rules existed.
-- **Ordering:** `in_review` is written before the item is claimable. `complete` and
-  `rejected` are written **last**, after the tracking status, the reporting rows and
+- **Ordering:** `in_review` is written before the item is claimable. `complete`,
+  `rejected` and `not_reviewed` are written **last**, after the tracking status, the reporting rows and
   the final manifest, so a consumer that sees them can read everything else.
 - **Deletion** means the review was withdrawn (reprocess, abort, delete, a new
-  run that needs no review, or an Admin removing the document from review).
+  run that needs no review, or a send-back). A `sent_back` result is carried into the
+  next `in_review` object when the send-back run holds the document again; when it
+  does not, no object records the send-back. A skipped review is never deleted: it
+  is published as `not_reviewed`. A reroute keeps the old object until the next
+  cycle publishes one.
 - **Events:** the OutputBucket sends S3 events to EventBridge. Events are
   at-least-once and unordered, so read the object and use `sequence` rather than
   trusting event order. Example rule pattern:
@@ -921,9 +1386,13 @@ This is the interface for consumers that act on a reviewed document.
 }
 ```
 
-The tracking row mirrors the status in `HITLStatus` (the same three values), with
-`ReviewQueue`, `ReviewQueueName`, `ReviewCycleId`, `ReviewStatusUri`,
-`HITLReviewedBy`, `ReviewDisposedAt` and `ReviewRejectReason`. The SDK and CLI
+The tracking row mirrors the status in `HITLStatus` (`in_review`, `complete` or
+`rejected`; a skipped review stays `complete` there, and only the status object
+says `not_reviewed`), with `ReviewQueue`, `ReviewQueueName`, `ReviewCycleId`,
+`ReviewStatusUri`, `HITLReviewedBy`, `ReviewDisposedAt`, and the latest result's
+`ReviewResult`, `ReviewReason`, `ReviewReasonLabel` and `ReviewTarget`.
+`ReviewRejectReason` is no longer written, and is removed with the other review
+attributes. The SDK and CLI
 report it as `review_status`. `ReviewRoutedBy` is the routed-by record's copy on the
 row (see [The routed-by record](#the-routed-by-record)): the routing rule, the
 reason and the failed policy rules, which is where the SDK and the CLI status read
@@ -936,8 +1405,8 @@ flow:
 
 - `HITLReviewOwnerEmail` is the item's assignee. `ReviewQueueService._write` mirrors it
   after every write that changes who holds an item: a claim, an assignment, a
-  reassignment or a take over writes the new holder; a skip or an unassignment (back to
-  `OPEN`) clears it; a finish (`FINALIZING`, then `COMPLETE`, `REJECTED` or removed)
+  reassignment or a take over writes the new holder; a release or an unassignment (back to
+  `OPEN`) clears it; a finish (`FINALIZING`, then `COMPLETE` or `REJECTED`)
   keeps the last holder. A withdrawal clears it with the other review attributes. The
   mirror is best-effort: the queue item is the source of truth, and a tracking row that
   cannot be written is logged (`event=review_owner_mirror_failed`) and never undoes the

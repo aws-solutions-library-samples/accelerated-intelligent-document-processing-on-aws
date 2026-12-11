@@ -13,7 +13,7 @@ the only thing that undoes it is the `finally` at the end of the function. If th
 restore is ever skipped, a caller that imported this module keeps a silent logging
 subsystem for the rest of the process -- a failure that shows up much later as
 missing logs rather than as an error here -- so the restore is asserted both on the
-success path and when the processor raises. The REPL's exits are also asserted one
+success path and when starting the session raises. The REPL's exits are also asserted one
 by one, because a loop that fails to break on `/quit` or on Ctrl+C cannot be left
 by the user at all.
 
@@ -35,11 +35,12 @@ named tests around it pin the two shapes that used to fail: a split inside the
 opening tag and a split inside the closing tag.
 
 Nothing here touches AWS or the network. `idp_sdk.IDPClient` is replaced on the
-source module, since `run_chat` imports it inside the function body, and
-`idp_common.agents.factory` is replaced in `sys.modules` for the same reason and
-one more: importing the real module registers every agent and reaches Secrets
-Manager for the external-MCP credentials, which is both slow and exactly the kind
-of call the `no_outbound_http` fixture exists to refuse.
+source module, since `run_chat` imports it inside the function body.
+`idp_common.agents.factory` is replaced in `sys.modules` by a registry that
+refuses to be read: `run_chat` prints the agents the session it started was
+built with, and importing the real module would register every agent and reach
+Secrets Manager for the external-MCP credentials, which is both slow and exactly
+the kind of call the `no_outbound_http` fixture exists to refuse.
 """
 
 import asyncio
@@ -132,33 +133,87 @@ class ExplodingOrchestrator:
         return _generate()
 
 
-class FakeProcessor:
-    """The chat processor `IDPClient.chat._get_processor()` returns."""
+class FakeChat:
+    """The `client.chat` operations `run_chat` drives: start a session, stream it.
+
+    `stream_message` checks what a real client checks before it streams: that the
+    session named is the one `start_session` handed out, with the opt-ins it was
+    started with. A CLI that streamed into another session, or dropped an opt-in
+    on a later prompt, would be refused by the SDK, and is refused here.
+    """
 
     def __init__(self, orchestrator=None, setup_error=None):
         self.calls: list[str] = []
-        self.session_ids: list[str] = []
-        self.code_intelligence_flags: list[bool] = []
+        self.started: list[dict] = []
+        self.streamed: list[dict] = []
+        self.agent_names = ["Analytics Agent", "Error Analyzer Agent"]
         self.disable_level_during_setup: int | None = None
-        self._orchestrator = (
+        self.orchestrator = (
             orchestrator if orchestrator is not None else (FakeOrchestrator([]))
         )
         self._setup_error = setup_error
+        self._sessions: dict[str, tuple[bool, bool]] = {}
 
-    def _setup_env(self) -> None:
-        self.calls.append("setup_env")
+    def start_session(
+        self,
+        *,
+        enable_code_intelligence=False,
+        enable_external_mcp_agents=False,
+        session_prefix="sdk",
+        stack_name=None,
+    ):
+        from idp_sdk import ChatSession
+
+        self.calls.append("start_session")
         # Recorded so a test can prove logging really was off *during* the
         # session, not merely restored after it.
         self.disable_level_during_setup = logging.root.manager.disable
         if self._setup_error is not None:
             raise self._setup_error
+        session_id = f"{session_prefix}-{len(self.started):012x}"
+        self.started.append(
+            {
+                "session_id": session_id,
+                "session_prefix": session_prefix,
+                "enable_code_intelligence": enable_code_intelligence,
+                "enable_external_mcp_agents": enable_external_mcp_agents,
+                "stack_name": stack_name,
+            }
+        )
+        self._sessions[session_id] = (
+            enable_code_intelligence,
+            enable_external_mcp_agents,
+        )
+        return ChatSession(session_id=session_id, agent_names=list(self.agent_names))
 
-    def _ensure_orchestrator(
-        self, session_id: str, enable_code_intelligence: bool = False
-    ) -> None:
-        self.calls.append("ensure_orchestrator")
-        self.session_ids.append(session_id)
-        self.code_intelligence_flags.append(enable_code_intelligence)
+    def stream_message(
+        self,
+        prompt,
+        session_id=None,
+        stack_name=None,
+        *,
+        enable_code_intelligence=False,
+        enable_external_mcp_agents=False,
+    ):
+        self.calls.append("stream_message")
+        self.streamed.append(
+            {
+                "prompt": prompt,
+                "session_id": session_id,
+                "enable_code_intelligence": enable_code_intelligence,
+                "enable_external_mcp_agents": enable_external_mcp_agents,
+            }
+        )
+        if self._sessions.get(session_id) != (
+            enable_code_intelligence,
+            enable_external_mcp_agents,
+        ):
+            raise AssertionError(
+                f"streamed into {session_id!r} with opt-ins "
+                f"{(enable_code_intelligence, enable_external_mcp_agents)}; "
+                f"sessions started: {self._sessions}"
+            )
+        return self.orchestrator.stream_async(prompt)
 
 
 @pytest.fixture(autouse=True)
@@ -187,22 +242,28 @@ def recording_console(monkeypatch):
     return _install
 
 
+def _registry_must_not_be_read():
+    raise AssertionError(
+        "run_chat read the agent registry; it lists the agents the session it "
+        "started was built with (ChatSession.agent_names)"
+    )
+
+
 @pytest.fixture
 def stub_agent_factory(monkeypatch):
     """
-    Put a stub `idp_common.agents.factory` in `sys.modules`.
+    Put a stub `idp_common.agents.factory` in `sys.modules` that refuses to list.
 
-    `run_chat` does `from idp_common.agents.factory import agent_factory` inside
-    its body, and an entry already in `sys.modules` short-circuits the import
-    machinery, so the real module is never loaded and never registers an agent or
-    fetches a secret.
+    `run_chat` takes the names it prints from the session the SDK started, which
+    selected the session's agents, so it has no reason to read the registry; a registry read
+    would list agents the session does not have, such as Quick Start. An entry
+    already in `sys.modules` short-circuits the import machinery, so a change that
+    imports the module again gets this stub rather than the real module (which
+    registers every agent and fetches a secret), and fails on the read.
     """
     module = types.ModuleType("idp_common.agents.factory")
     module.agent_factory = SimpleNamespace(
-        list_available_agents=lambda: [
-            {"agent_name": "Analytics Agent"},
-            {"agent_name": "Error Analyzer Agent"},
-        ]
+        list_available_agents=_registry_must_not_be_read
     )
     monkeypatch.setitem(sys.modules, "idp_common.agents.factory", module)
     return module.agent_factory
@@ -213,17 +274,17 @@ def fake_idp_client(monkeypatch):
     """Replace `idp_sdk.IDPClient` and hand back what the command did with it."""
     import idp_sdk
 
-    def _install(processor=None):
-        processor = processor if processor is not None else FakeProcessor()
+    def _install(fake_chat=None):
+        fake_chat = fake_chat if fake_chat is not None else FakeChat()
         built: list[dict] = []
 
         class _Client:
             def __init__(self, stack_name=None, region=None):
                 built.append({"stack_name": stack_name, "region": region})
-                self.chat = SimpleNamespace(_get_processor=lambda: processor)
+                self.chat = fake_chat
 
         monkeypatch.setattr(idp_sdk, "IDPClient", _Client)
-        return SimpleNamespace(processor=processor, built=built)
+        return SimpleNamespace(chat=fake_chat, built=built)
 
     return _install
 
@@ -867,14 +928,14 @@ def test_single_shot_runs_the_prompt_once_and_never_reads_from_the_terminal(
     """
     console = recording_console()
     orchestrator = FakeOrchestrator([{"data": "42 documents"}])
-    client = fake_idp_client(FakeProcessor(orchestrator=orchestrator))
+    client = fake_idp_client(FakeChat(orchestrator=orchestrator))
 
     chat.run_chat(stack_name="my-stack", region="us-west-2", prompt="how many?")
 
     assert orchestrator.prompts == ["how many?"]
     assert console.prompts == []
     assert "42 documents" in console.text
-    assert client.processor.calls == ["setup_env", "ensure_orchestrator"]
+    assert client.chat.calls == ["start_session", "stream_message"]
     # Only the loop _handle_prompt made for the single prompt; no REPL loop.
     assert len(created_loops) == 1
 
@@ -893,32 +954,26 @@ def test_the_client_is_built_from_the_stack_name_and_region_it_was_given(
 
 
 @pytest.mark.unit
-def test_the_session_id_is_prefixed_and_distinct_per_run(
+def test_each_run_starts_a_new_session_with_the_cli_prefix(
     recording_console, fake_idp_client, stub_agent_factory
 ):
     """
-    The session id keys the orchestrator's conversation state, so two runs must
-    not share one; the `cli-` prefix is what distinguishes a terminal session from
-    a web one in the same store.
+    The session id keys the orchestrator's conversation state, so every run starts
+    a new session rather than naming one; the `cli-` prefix is what distinguishes a
+    terminal session from a web one in the same store. The SDK generates the id
+    (`test_a_generated_session_id_is_prefixed_and_short` covers its shape).
     """
     recording_console()
-    first = fake_idp_client()
-    chat.run_chat(stack_name="s", prompt="hi")
-    recording_console()
-    second = fake_idp_client()
+    client = fake_idp_client()
+
     chat.run_chat(stack_name="s", prompt="hi")
 
-    (id_one,) = first.processor.session_ids
-    (id_two,) = second.processor.session_ids
-    assert id_one.startswith("cli-")
-    assert len(id_one) == len("cli-") + 12
-    assert int(id_one.removeprefix("cli-"), 16) >= 0  # hex, as uuid4().hex promises
-    assert id_one != id_two
+    assert [start["session_prefix"] for start in client.chat.started] == ["cli"]
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("enabled", [False, True])
-def test_the_code_intelligence_flag_reaches_the_orchestrator(
+def test_the_code_intelligence_flag_reaches_the_session(
     enabled, recording_console, fake_idp_client, stub_agent_factory
 ):
     """
@@ -930,20 +985,46 @@ def test_the_code_intelligence_flag_reaches_the_orchestrator(
 
     chat.run_chat(stack_name="s", prompt="hi", enable_code_intelligence=enabled)
 
-    assert client.processor.code_intelligence_flags == [enabled]
+    assert [s["enable_code_intelligence"] for s in client.chat.started] == [enabled]
+    assert [s["enable_external_mcp_agents"] for s in client.chat.started] == [False]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("enabled", [False, True])
+def test_the_external_mcp_flag_reaches_the_session(
+    enabled, recording_console, fake_idp_client, stub_agent_factory
+):
+    """External MCP agents send their query outside the deployment: opt-in only."""
+    recording_console()
+    client = fake_idp_client()
+
+    chat.run_chat(stack_name="s", prompt="hi", enable_external_mcp_agents=enabled)
+
+    assert [s["enable_external_mcp_agents"] for s in client.chat.started] == [enabled]
+    assert [s["enable_code_intelligence"] for s in client.chat.started] == [False]
 
 
 @pytest.mark.unit
 def test_the_available_agents_are_listed_before_the_first_prompt(
     recording_console, fake_idp_client, stub_agent_factory
 ):
+    """The `Agents:` line is the started session's agent names, in its order."""
     console = recording_console()
-    fake_idp_client()
+    fake_chat = FakeChat()
+    # Not in alphabetical order, so a sorted or reordered list is visible.
+    fake_chat.agent_names = [
+        "Error Analyzer Agent",
+        "Analytics Agent",
+        "Code Intelligence Agent",
+    ]
+    fake_idp_client(fake_chat)
 
     chat.run_chat(stack_name="s", prompt="hi")
 
-    assert "Analytics Agent" in console.text
-    assert "Error Analyzer Agent" in console.text
+    assert (
+        "[green]✓ Ready[/green]  [dim]Agents: Error Analyzer Agent · Analytics Agent"
+        " · Code Intelligence Agent[/dim]"
+    ) in console.printed
     assert "Type /quit to exit" in console.text
 
 
@@ -1053,21 +1134,43 @@ def test_the_repl_forwards_each_prompt_stripped_and_reuses_one_loop(
 
 
 @pytest.mark.unit
-def test_the_repl_passes_the_orchestrator_the_processor_built(
-    recording_console, fake_idp_client, stub_agent_factory, monkeypatch
+@pytest.mark.parametrize(
+    ("code_intelligence", "external_mcp"),
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+def test_every_prompt_streams_in_the_started_session_with_its_opt_ins(
+    code_intelligence,
+    external_mcp,
+    recording_console,
+    fake_idp_client,
+    stub_agent_factory,
 ):
-    recording_console(["question", "/quit"])
-    orchestrator = FakeOrchestrator([])
-    client = fake_idp_client(FakeProcessor(orchestrator=orchestrator))
-    seen: list[object] = []
-    monkeypatch.setattr(
-        chat, "_handle_prompt", lambda orch, prompt, loop=None: seen.append(orch)
+    """
+    Each prompt continues the session `start_session` returned, with the opt-ins
+    it was started with. The SDK refuses any other combination, so a CLI that
+    dropped a flag after the first prompt would end every later turn in an error.
+    """
+    recording_console(["first", "second", "/quit"])
+    orchestrator = FakeOrchestrator([{"data": "ok"}])
+    client = fake_idp_client(FakeChat(orchestrator=orchestrator))
+
+    chat.run_chat(
+        stack_name="s",
+        enable_code_intelligence=code_intelligence,
+        enable_external_mcp_agents=external_mcp,
     )
 
-    chat.run_chat(stack_name="s")
-
-    assert seen == [client.processor._orchestrator]
-    assert seen == [orchestrator]
+    (started,) = client.chat.started
+    assert client.chat.streamed == [
+        {
+            "prompt": prompt,
+            "session_id": started["session_id"],
+            "enable_code_intelligence": code_intelligence,
+            "enable_external_mcp_agents": external_mcp,
+        }
+        for prompt in ("first", "second")
+    ]
+    assert orchestrator.prompts == ["first", "second"]
 
 
 # ---------------------------------------------------------------------------
@@ -1089,7 +1192,7 @@ def test_logging_is_silenced_during_the_session(
 
     chat.run_chat(stack_name="s", prompt="hi")
 
-    assert client.processor.disable_level_during_setup == logging.CRITICAL
+    assert client.chat.disable_level_during_setup == logging.CRITICAL
 
 
 @pytest.mark.unit
@@ -1106,7 +1209,7 @@ def test_logging_is_restored_after_a_successful_session(
 
 
 @pytest.mark.unit
-def test_logging_is_restored_when_the_processor_raises(
+def test_logging_is_restored_when_starting_the_session_raises(
     recording_console, fake_idp_client, stub_agent_factory
 ):
     """
@@ -1118,7 +1221,7 @@ def test_logging_is_restored_when_the_processor_raises(
     entirely, which is why this is asserted rather than assumed.
     """
     recording_console()
-    fake_idp_client(FakeProcessor(setup_error=RuntimeError("stack not found")))
+    fake_idp_client(FakeChat(setup_error=RuntimeError("stack not found")))
 
     with pytest.raises(RuntimeError, match="stack not found"):
         chat.run_chat(stack_name="s", prompt="hi")

@@ -194,9 +194,10 @@ JSON Schema is extended with custom AWS IDP fields:
     to a comparator inferred from its type and name, with nothing logged and
     nothing reported by `idp-cli config-validate`. See
     [evaluation.md](evaluation.md#attribute-specific-evaluation-methods).
-- `x-aws-idp-evaluation-method-config` - Optional comparator config passed through to the underlying comparator (used by `DATE`: `dayfirst`, `tolerance`, `range_mode`)
+- `x-aws-idp-evaluation-method-config` - Optional comparator config passed through to the underlying comparator (used by `DATE`: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except `LLM` and `HUNGARIAN`, and must be a number from 0.0 to 1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on `NUMERIC_EXACT`, where it is the numeric tolerance
 - `x-aws-idp-evaluation-threshold` - Per-field match threshold, conventionally 0.0 to 1.0
 - `x-aws-idp-evaluation-match-threshold` - Item-pairing threshold for `HUNGARIAN` on a structured array, conventionally 0.0 to 1.0
+- `x-aws-idp-evaluation-clip-under-threshold` - When `true`, a field that scores below its threshold scores 0, and on a list of objects an item below its match threshold scores 0. On a list of objects it applies only when set to `true`
 - `x-aws-idp-confidence-threshold` - Confidence threshold, conventionally 0.0 to 1.0
 - `x-aws-idp-prompt-override` - Custom prompt for attribute extraction
 
@@ -225,7 +226,7 @@ JSON Schema is extended with custom AWS IDP fields:
 The web UI provides two ways to create/edit document schemas:
 
 1. **Schema Builder** - Visual editor with drag-and-drop interface
-   - Navigate to Configuration → Document Schema tab
+   - Open the profile's page from **Configuration › View/Edit Configuration** → Document Schema tab
    - Click "Schema Builder" view
    - Click "Add Class" to choose between:
      - **Custom Class** — define your own class with custom fields
@@ -235,7 +236,7 @@ The web UI provides two ways to create/edit document schemas:
    - **Export** offers **Export all** (every document type) or **Export "&lt;class&gt;"** (the selected document type plus only the shared classes it references) as downloaded JSON. See the [Schema Builder Guide](web-ui.md#document-schema-builder).
 
 2. **JSON View** - Direct JSON editing with validation
-   - Navigate to Configuration → JSON View
+   - Open the profile's page from **Configuration › View/Edit Configuration** and choose **View › JSON View**
    - Edit the `classes` array directly
    - Validation happens in real-time
 

@@ -10,8 +10,10 @@ operation accepts a user argument. Errors leave as exactly ``PermissionError``
 maps them by class name.
 
 A call with no identity at all is a direct Lambda invoke, gated by IAM on this
-function's ARN (the SDK and the CLI). It may run the four queue-definition
-operations, as a system Admin; every other operation refuses it.
+function's ARN (the SDK and the CLI). It may run the queue-definition
+operations and read results and questionnaire versions, as a system Admin;
+every other operation refuses it, so a direct invoke never answers a
+questionnaire.
 """
 
 import json
@@ -29,12 +31,6 @@ from idp_common.config.configuration_manager import (
 )
 from idp_common.config.routing_models import RoutingConfig
 from idp_common.config.routing_validation import refuse_single_outcome_shape
-from idp_common.config_scope import (
-    caller_email_from_claims,
-    caller_sub_from_claims,
-    resolve_allowed_config_versions,
-)
-from idp_common.notifications import recipient_key_from_claims
 from idp_common.review_queues import (
     ReviewAccessDenied,
     ReviewConflict,
@@ -55,17 +51,20 @@ from idp_common.review_queues.api_models import (
     MoveArgs,
     MyQueuesArgs,
     NoArgs,
+    QuestionnaireVersionArgs,
     ReassignArgs,
     RejectArgs,
     ReleaseArgs,
-    RemoveArgs,
+    SaveAnswersArgs,
     SaveDraftArgs,
     SendBackArgs,
+    SkipReviewArgs,
     TestRoutingArgs,
     UpdateQueueArgs,
     clamp_limit,
     summarize_validation_error,
 )
+from idp_common.review_queues.caller_scope import review_identity_from_claims
 from idp_common.review_queues.models import CallerContext, QueueRef
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.service import create_review_queue_service
@@ -103,11 +102,14 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     "listMyReviewWork": _WORKERS,
     "getReviewItem": _WORKERS,
     "saveReviewDraft": _WORKERS,
+    # The item's holder saves questionnaire answers as a draft; the service checks
+    # that the caller holds the item and is a signed-in person.
+    "saveReviewAnswers": _WORKERS,
     "completeReviewItem": _WORKERS,
     "rejectReviewItem": _WORKERS,
     # Home › Queues: an Annotator lists the queues that list them, a Reviewer every
     # Production queue; either opens their items, claims one (assigning it to
-    # themselves) and releases it (Skip). The service limits each to the queues the
+    # themselves) and releases it (Release). The service limits each to the queues the
     # caller works (`QueueDirectory.is_member`).
     "getMyReviewQueues": _WORKERS,
     "listReviewQueueItems": _WORKERS,
@@ -121,7 +123,7 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     # and for an Admin while the item is open or assigned: the service checks it.
     "getReviewCompletionPlan": _WORKERS,
     "renewReviewLease": _ADMIN,
-    "removeReviewItem": _ADMIN,
+    "skipReviewItem": _ADMIN,
     "getReviewQueuesOverview": _ADMIN,
     "forceReleaseReviewItem": _ADMIN,
     "reassignReviewItem": _ADMIN,
@@ -133,6 +135,11 @@ _FIELD_GROUPS: dict[str, frozenset] = {
     "updateReviewQueue": _ADMIN,
     "deleteReviewQueue": _ADMIN,
     "testRoutingTable": _ADMIN,
+    # Results and questionnaire versions are read by integrators (the SDK and the
+    # CLI, by direct invoke) and by Admins.
+    "getReviewResult": _ADMIN,
+    "getReviewQuestionnaire": _ADMIN,
+    "listDocumentReviewResults": _ADMIN,
 }
 
 #: The operations a direct Lambda invoke (no identity) may run. The SDK and the
@@ -143,6 +150,11 @@ _DIRECT_INVOKE_FIELDS = frozenset(
         "createReviewQueue",
         "updateReviewQueue",
         "deleteReviewQueue",
+        # Reading results and questionnaire versions. Nothing that answers a
+        # questionnaire is here: a result is accepted only from a signed-in user.
+        "getReviewResult",
+        "getReviewQuestionnaire",
+        "listDocumentReviewResults",
     }
 )
 
@@ -160,37 +172,19 @@ def _caller_context(event: dict) -> CallerContext:
     """The caller, from verified claims only, with their config-version scope.
 
     The scope (``allowed_config_versions``) fails closed: a lookup that can't be
-    evaluated refuses the request.
+    evaluated refuses the request. The lookup receives the email claim as issued
+    (``review_identity_from_claims``); ``email`` on the context is lowercased.
     """
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = frozenset(_groups(event))
-    try:
-        reviewer_key = recipient_key_from_claims(claims)
-    except Exception:
-        logger.warning("Rejecting review-queue request code=ROLE: no caller identity")
-        raise PermissionError("ROLE: no caller identity") from None
-    email = caller_email_from_claims(claims).lower()
-    is_admin = "Admin" in groups
-    allowed_config_versions = None
-    if not is_admin:
-        try:
-            allowed_config_versions = resolve_allowed_config_versions(
-                email,
-                users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
-                dynamodb=_DYNAMODB,
-                caller_sub=caller_sub_from_claims(claims),
-                cache=_SCOPE_CACHE,
-            )
-        except Exception:
-            logger.warning(
-                "Rejecting review-queue request code=OUT_OF_SCOPE: scope lookup failed"
-            )
-            raise PermissionError("OUT_OF_SCOPE: scope lookup failed") from None
+    identity = review_identity_from_claims(
+        claims, surface="review-queue", dynamodb=_DYNAMODB, cache=_SCOPE_CACHE
+    )
+    allowed_config_versions = identity.allowed_versions
     return CallerContext(
-        reviewer_key=reviewer_key,
-        email=email,
-        groups=groups,
-        is_admin=is_admin,
+        reviewer_key=identity.reviewer_key,
+        email=identity.email,
+        groups=identity.groups,
+        is_admin=identity.is_admin,
         allowed_versions=allowed_config_versions,
     )
 
@@ -264,7 +258,7 @@ def _renew(c, args):
 
 def _release(c, args):
     a = ReleaseArgs.model_validate(args)
-    return _dump(_SERVICE.release(c, a.object_key, a.cycle_id, a.reason, a.note))
+    return _dump(_SERVICE.release(c, a.object_key, a.cycle_id, a.reason, a.review_note))
 
 
 def _save_draft(c, args):
@@ -276,9 +270,47 @@ def _save_draft(c, args):
     )
 
 
+def _save_answers(c, args):
+    a = SaveAnswersArgs.model_validate(args)
+    return _dump(
+        _SERVICE.save_answers(
+            c, a.object_key, a.cycle_id, a.answers, a.base_revision, a.drafts
+        )
+    )
+
+
 def _complete(c, args):
     a = CompleteArgs.model_validate(args)
-    return _dump(_SERVICE.complete(c, a.object_key, a.cycle_id, a.checklist, a.note))
+    return _dump(
+        _SERVICE.complete(
+            c,
+            a.object_key,
+            a.cycle_id,
+            a.checklist,
+            review_result=a.review_result,
+            reason=a.reason,
+            review_note=a.review_note,
+            answers=a.answers,
+            drafts=a.drafts,
+            channel=a.channel,
+        )
+    )
+
+
+def _get_result(c, args):
+    a = ItemCycleArgs.model_validate(args)
+    result = _SERVICE.get_result(c, a.object_key, a.cycle_id)
+    return None if result is None else json.dumps(result, separators=(",", ":"))
+
+
+def _document_results(c, args):
+    a = ItemKeyArgs.model_validate(args)
+    return json.dumps(_SERVICE.document_results(c, a.object_key), separators=(",", ":"))
+
+
+def _get_questionnaire(c, args):
+    a = QuestionnaireVersionArgs.model_validate(args)
+    return _SERVICE.get_questionnaire_version(c, a.queue_id, a.version).to_json()
 
 
 def _completion_plan(c, args):
@@ -290,12 +322,32 @@ def _completion_plan(c, args):
 
 def _reject(c, args):
     a = RejectArgs.model_validate(args)
-    return _dump(_SERVICE.reject(c, a.object_key, a.cycle_id, a.reason, a.note))
+    return _dump(
+        _SERVICE.reject(
+            c,
+            a.object_key,
+            a.cycle_id,
+            a.reason,
+            a.review_note,
+            answers=a.answers,
+            drafts=a.drafts,
+            channel=a.channel,
+        )
+    )
 
 
-def _remove(c, args):
-    a = RemoveArgs.model_validate(args)
-    return _dump(_SERVICE.remove(c, a.object_key, a.cycle_id, a.note))
+def _skip_review(c, args):
+    """An Admin's Skip review: Skip All Reviews on one queue item."""
+    a = SkipReviewArgs.model_validate(args)
+    view, _sent = _SERVICE.skip_all_reviews(
+        c,
+        a.object_key,
+        a.cycle_id,
+        reason=a.reason,
+        review_note=a.review_note,
+        source="review_queue",
+    )
+    return _dump(view)
 
 
 def _overview(c, args):
@@ -320,7 +372,9 @@ def _take_over(c, args):
 
 def _move(c, args):
     a = MoveArgs.model_validate(args)
-    return _dump(_SERVICE.move(c, a.object_key, a.cycle_id, a.target_queue))
+    return _dump(
+        _SERVICE.move(c, a.object_key, a.cycle_id, a.target_queue, a.review_note)
+    )
 
 
 # ------------------------------------------------- system-wide queue definitions
@@ -334,12 +388,19 @@ def _queue_view(d: QueueDefinition) -> dict:
         "priority": d.priority,
         "checklist": list(d.checklist),
         "rejectReasons": list(d.reject_reasons),
-        "skipReasons": list(d.skip_reasons),
+        "releaseReasons": list(d.release_reasons),
+        "acceptedReasons": [r.model_dump() for r in d.accepted_reasons],
+        "reroutedReasons": [r.model_dump() for r in d.rerouted_reasons],
         "timeLimitMinutes": d.time_limit_minutes,
         "eligibleAnnotators": list(d.eligible_annotators),
         "isDefaultQueue": d.id == DEFAULT_QUEUE_ID,
         "enabled": d.enabled,
         "version": d.version,
+        # null until the questionnaire is first edited; the checklist works as it
+        # always did until then.
+        "questionnaire": d.questionnaire.to_json() if d.questionnaire else None,
+        "extractedData": d.extracted_data,
+        "documentPages": d.document_pages,
     }
 
 
@@ -406,7 +467,9 @@ def _send_back(c, args):
                 "kind": "sent_back",
                 "actor": c.email,
                 "cycleId": item.cycle_id,
-                "note": a.note or "",
+                # The reprocess payload's key keeps its name (the run's origin
+                # note); the API argument is reviewNote.
+                "note": a.review_note or "",
             },
         },
     }
@@ -506,10 +569,11 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "releaseReviewItem": _release,
     "sendBackReviewItem": _send_back,
     "saveReviewDraft": _save_draft,
+    "saveReviewAnswers": _save_answers,
     "completeReviewItem": _complete,
     "getReviewCompletionPlan": _completion_plan,
     "rejectReviewItem": _reject,
-    "removeReviewItem": _remove,
+    "skipReviewItem": _skip_review,
     "getReviewQueuesOverview": _overview,
     "forceReleaseReviewItem": _force_release,
     "reassignReviewItem": _reassign,
@@ -521,6 +585,9 @@ _FIELDS: dict[str, Callable[[CallerContext, dict], Any]] = {
     "updateReviewQueue": _update_queue,
     "deleteReviewQueue": _delete_queue,
     "testRoutingTable": _test_routing,
+    "getReviewResult": _get_result,
+    "getReviewQuestionnaire": _get_questionnaire,
+    "listDocumentReviewResults": _document_results,
 }
 
 

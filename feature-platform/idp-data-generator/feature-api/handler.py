@@ -4,23 +4,32 @@
 """Test Set Generator feature API.
 
 Fronted by the host's Cognito JWT authorizer (template.yaml FeatureApi), so this
-handler only does application logic. It is the endpoint the host's Quick Start
-tools discover (via listInstalledFeatures.featureApiEndpoint) and POST jobs to,
-and the surface the feature UI page calls.
+handler only does application logic. The host web UI's Test Studio calls it, at
+the featureApiEndpoint this feature registers. Host Quick Start does not: it sends
+jobs straight to the BootstrapQueue, in the shape
+contracts/generation-job.schema.json specifies.
 
 Routes
 ------
+Every route requires a group before it reads its body: /generate,
+/generate-from-config, /estimate-cost and /suggest-scenario admit Admin and Author;
+/jobs, /jobs/{jobId} and /config admit Admin, Author and Annotator, the groups that
+can open Test Studio. Any other caller gets 403.
+
 POST /generate
     Body (one of):
-      - { prompt: str, className?: str, docCount?: int, threshold?: int,
-          augment?: bool } — the processor authors a schema from the prompt.
-      - { schema: <json-schema obj>, configVersion: str, docCount?: int,
-          threshold?: int, augment?: bool } — preauthored schema.
+      - { prompt: str, className?: str, scenario?: str, docCount?: int,
+          threshold?: int, augment?: bool } — the processor authors a schema
+          from the prompt.
+      - { schema: <json-schema obj>, configVersion: str, scenario?: str,
+          docCount?: int, threshold?: int, augment?: bool } — preauthored schema.
+    Either shape also names its destination: testSetName: str (a new set) or
+    testSetId: str (append to an existing one).
     Enqueues a generation job. Returns { jobId }.
 
 POST /generate-from-config
-    Body: { versionName: str, className: str, docCount?: int, threshold?: int,
-            augment?: bool }
+    Body: { versionName: str, className: str, scenario?: str, docCount?: int,
+            threshold?: int, augment?: bool } plus testSetName or testSetId
     Reads the class schema from an existing config version and enqueues. Returns
     { jobId }. (The processor resolves the class -> generator schema; see
     bootstrap-processor.)
@@ -52,7 +61,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -66,17 +75,17 @@ _TRACKING_TABLE = os.environ.get("BOOTSTRAP_TRACKING_TABLE", "")
 _HOST_TRACKING_TABLE = os.environ.get("HOST_TRACKING_TABLE", "")
 _CONFIG_TABLE = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 _FEATURE_VERSION = os.environ.get("FEATURE_VERSION", "")
-#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Haiku
-#: 4.5. ``template.yaml`` always sets it from the ``GeneratorModelId`` parameter, so
-#: in a deployed stack this runs only when that parameter is left empty; the
-#: parameter's own default is a ``us.`` model and is not translated here. A ``us.``
-#: profile cannot be invoked from an EU Region, so the Region family's own profile
-#: is used there. This function cannot import ``idp_common``, so the row is
-#: a copy of ``idp_common.regional_models``' for the same id, held equal to it by
+#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Sonnet
+#: 4.6, the model the generator itself falls back to. ``template.yaml`` sets it from
+#: the ``GeneratorModelId`` parameter, whose default is empty, so a deployed stack
+#: reaches this unless an operator names a model. A ``us.`` profile cannot be
+#: invoked from an EU Region, so the Region family's own profile is used there.
+#: This function cannot import ``idp_common``, so the row is a copy of
+#: ``idp_common.regional_models``' for the same id, held equal to it by
 #: ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py``. Canada keeps the
 #: ``us.`` profile, which is callable there.
-_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-sonnet-4-6"
+_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-sonnet-4-6"}
 
 
 def _regional_suggest_model_id() -> str:
@@ -122,6 +131,7 @@ class _Forbidden(Exception):
 
 
 _WRITE_GROUPS = ("Admin", "Author")
+_TEST_STUDIO_GROUPS = ("Admin", "Author", "Annotator")
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
@@ -138,8 +148,21 @@ def _caller_groups(event: Dict[str, Any]) -> list:
 
 
 def _require_write_group(event: Dict[str, Any]) -> None:
+    """Generation and the generate form's helpers: the groups that can create a set."""
     if not any(g in _WRITE_GROUPS for g in _caller_groups(event)):
         raise _Forbidden("generating test sets requires the Admin or Author group")
+
+
+def _require_test_studio_group(event: Dict[str, Any]) -> None:
+    """Job progress and the feature's own details: the groups Test Studio serves.
+
+    The same groups as the host's ``TEST_STUDIO_GROUPS``, since Test Studio's lists are
+    what poll these routes.
+    """
+    if not any(g in _TEST_STUDIO_GROUPS for g in _caller_groups(event)):
+        raise _Forbidden(
+            "reading generation jobs requires the Admin, Author or Annotator group"
+        )
 
 
 def _int_field(body: Dict[str, Any], name: str, default: int, lo: int, hi: int) -> int:
@@ -262,9 +285,42 @@ def _enqueue_job(message: Dict[str, Any]) -> str:
         raise
 
 
+_TEST_SET_FIELDS = ("testSetId", "testSetName")
+_GENERATE_TEXT_FIELDS = ("prompt", "className", "configVersion", "scenario")
+_FROM_CONFIG_TEXT_FIELDS = ("versionName", "className", "scenario")
+_SUGGEST_TEXT_FIELDS = ("className", "versionName", "prompt")
+
+
+def _require_body_shape(
+    body: Dict[str, Any],
+    text_fields: Tuple[str, ...],
+    object_fields: Tuple[str, ...] = (),
+) -> None:
+    """Refuse a body whose named fields are present with the wrong JSON type.
+
+    The generate routes call this before the destination test set is reserved, so
+    a refused body leaves nothing behind. The fields it guards become the job
+    fields that ``contracts/generation-job.schema.json`` declares: an object for
+    ``preauthoredSchema``, strings for the rest.
+    """
+    if not isinstance(body, dict):
+        raise _BadRequest("the request body must be a JSON object")
+    for name in object_fields:
+        value = body.get(name)
+        if value is not None and not isinstance(value, dict):
+            raise _BadRequest(f"{name} must be a JSON object")
+    for name in text_fields:
+        value = body.get(name)
+        if value is not None and not isinstance(value, str):
+            raise _BadRequest(f"{name} must be a string")
+
+
 def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
     # Two shapes: a natural-language prompt (the processor authors a schema), or
     # a preauthored schema + target version. Require one or the other.
+    _require_body_shape(
+        body, _GENERATE_TEXT_FIELDS + _TEST_SET_FIELDS, object_fields=("schema",)
+    )
     prompt = (body.get("prompt") or "").strip()
     schema = body.get("schema")
     if not prompt and not schema:
@@ -290,6 +346,7 @@ def _handle_generate(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _handle_generate_from_config(body: Dict[str, Any]) -> Dict[str, Any]:
+    _require_body_shape(body, _FROM_CONFIG_TEXT_FIELDS + _TEST_SET_FIELDS)
     version_name = body.get("versionName")
     class_name = body.get("className")
     if not version_name or not class_name:
@@ -333,6 +390,7 @@ def _handle_estimate_cost(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _handle_suggest_scenario(body: Dict[str, Any]) -> Dict[str, Any]:
+    _require_body_shape(body, _SUGGEST_TEXT_FIELDS)
     class_name = (body.get("className") or "").strip()
     version_name = (body.get("versionName") or "").strip()
     prompt = (body.get("prompt") or "").strip()
@@ -541,14 +599,19 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             _require_write_group(event)
             return _handle_generate_from_config(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/estimate-cost"):
+            _require_write_group(event)
             return _handle_estimate_cost(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/suggest-scenario"):
+            _require_write_group(event)
             return _handle_suggest_scenario(json.loads(event.get("body") or "{}"))
         if method == "GET" and "/jobs/" in path:
+            _require_test_studio_group(event)
             return _handle_get_job(path.rsplit("/jobs/", 1)[-1])
         if method == "GET" and path.endswith("/jobs"):
+            _require_test_studio_group(event)
             return _handle_list_active_jobs()
         if method == "GET" and path.endswith("/config"):
+            _require_test_studio_group(event)
             return _resp(
                 200, {"featureId": "idp-data-generator", "version": _FEATURE_VERSION}
             )

@@ -10,14 +10,12 @@ import { defineMessages, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { generateClient } from '../../api/client-shim';
-import useAppContext from '../../contexts/app';
-import useSettingsContext from '../../contexts/settings';
 import { getDocument as getDocumentQuery } from '../../graphql/generated';
 import useUserRole from '../../hooks/use-user-role';
 import mapDocumentsAttributes from '../common/map-document-attributes';
 import { submitProcessChanges } from '../common/process-changes';
 import { isInReviewQueue } from '../common/review-status';
-import { saveDirectSectionEdits } from './document-edit-save';
+import { saveDirectSectionEdits, sha256Hex } from './document-edit-save';
 import { EditPageError } from './edit-messages';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -47,13 +45,13 @@ export interface DirectEditDocument {
   objectKey: string;
   objectStatus?: string;
   evaluationStatus?: string | null;
+  /** A Test Studio run submitted the document (getDocument's IsTestRunDocument). */
+  isTestRunDocument?: boolean;
   /** The document's summary report (`s3://…`), once summarization has run. */
   summaryReportUri?: string | null;
   /** The document's policy rule validation report (`s3://…`), when policy rule validation has run. */
   ruleValidationResultUri?: string | null;
   hitlStatus?: string;
-  /** The document's HITL review events (parsed HITLReviewHistory). */
-  hitlReviewHistory?: { action?: string; timestamp?: string; user?: string; sectionId?: string; [key: string]: unknown }[];
   hitlReviewOwner?: string;
   hitlReviewOwnerEmail?: string;
   configVersion?: string | null;
@@ -89,8 +87,6 @@ const mapDocument = (raw: RawDocument): DirectEditDocument =>
  * first read is not repeated.
  */
 export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocument }): DocumentEditModel => {
-  const { user } = useAppContext();
-  const { settings } = useSettingsContext();
   const { isReviewerOnly, canReview, canWrite } = useUserRole();
   const [document, setDocument] = useState<DirectEditDocument | null>(() => (seed ? mapDocument(seed.document) : null));
   const [loading, setLoading] = useState(!seed);
@@ -98,6 +94,10 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
   const [loadError, setLoadError] = useState<string | null>(null);
   // Each section's result as loaded or last saved: what an edit is compared with.
   const originals = useRef<Record<string, Record<string, unknown>>>({});
+  // The sha256 of each section result's text as loaded or last saved, and of its baseline
+  // as last saved here: the text a save says it was made from.
+  const baseHashes = useRef<Record<string, string>>({});
+  const baselineHashes = useRef<Record<string, string | null>>({});
 
   const read = useCallback(
     async (rethrow: boolean) => {
@@ -128,6 +128,8 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
 
   useEffect(() => {
     originals.current = {};
+    baseHashes.current = {};
+    baselineHashes.current = {};
     // A seeded document is already read.
     if (seeded.current) {
       seeded.current = false;
@@ -161,6 +163,8 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
       if (!section?.resultUri) throw new EditPageError({ descriptor: messages.noResultToEdit });
       const loaded = await fetchSectionResult(section.resultUri);
       originals.current[sectionId] = JSON.parse(loaded.raw) as Record<string, unknown>;
+      // The exact text loaded, so the server can tell whether it changed since.
+      baseHashes.current[sectionId] = await sha256Hex(loaded.raw);
       return loaded;
     },
     [sections],
@@ -175,20 +179,22 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
       const saved = await saveDirectSectionEdits({
         objectKey,
         sectionId,
-        outputUri: section.resultUri,
-        username: user?.username || 'unknown',
         reviewerOnly,
         prediction: data,
         originalPrediction: originals.current[sectionId] ?? {},
+        baseHash: baseHashes.current[sectionId],
         baseline: evaluation?.available ? evaluation.baseline : null,
         originalBaseline: evaluation?.available ? evaluation.originalBaseline : null,
-        baselineBucket: (settings as Record<string, unknown>)?.EvaluationBaselineBucket as string | undefined,
+        baselineBaseHash: baselineHashes.current[sectionId] ?? null,
       });
       originals.current[sectionId] = JSON.parse(JSON.stringify(saved.prediction)) as Record<string, unknown>;
+      // The server's text is the base of the next save.
+      if (saved.baseHash) baseHashes.current[sectionId] = saved.baseHash;
+      if (saved.baselineBaseHash) baselineHashes.current[sectionId] = saved.baselineBaseHash;
       if (evaluation?.available && !saved.baselineSkipped) evaluation.markBaselineSaved(saved.baseline);
       return saved.prediction;
     },
-    [objectKey, reviewerOnly, sections, settings, user?.username],
+    [objectKey, reviewerOnly, sections],
   );
 
   const processChanges = useCallback(() => submitProcessChanges(objectKey, []), [objectKey]);

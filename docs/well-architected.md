@@ -52,12 +52,13 @@ therefore leaves unmade.
 The clearest way to read this document is to know the split up front.
 
 **Provided by the accelerator, active on a default deployment.** Infrastructure as code
-for the whole stack; fourteen CloudWatch alarms (a fifteenth is declared but only
-created when you enable the Bedrock circuit breaker); two CloudWatch dashboards; AWS
+for the whole stack; the CloudWatch alarms listed under
+[Operational Excellence](#1-operational-excellence), most of them active on a default
+deployment; two CloudWatch dashboards; AWS
 X-Ray tracing on the document-processing Lambda functions and both state machines, which
 `EnableXRayTracing` turns off in one place if you do not want it; Step Functions retry and catch
 blocks with dead-letter queues behind every SQS consumer; a customer-managed KMS key
-encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 35 TLS-only
+encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 36 TLS-only
 resource policies on buckets and queues; S3 versioning and DynamoDB point-in-time recovery;
 Cognito authentication with a REST API authorizer; concurrency admission control; and
 per-invocation token and cost metering written to a queryable ledger.
@@ -73,8 +74,8 @@ parameter to set, so a default deployment does not do them at all:
 
 | Responsibility | Why it is yours |
 |---|---|
-| Confirming the alerts SNS subscription, and adding any further subscribers | Fourteen of the fifteen alarms publish to `AlertsTopic`, and the stack now subscribes the `AdminEmail` address to it — but an SNS email subscription is created in `PendingConfirmation` and delivers nothing at all until the recipient clicks the link in the confirmation email, so confirming it is yours. Read the topic's subscription list in the console or with `aws sns list-subscriptions-by-topic` rather than assuming, because a `PendingConfirmation` subscription looks like coverage and is not. The `--headless` variant has no `AdminEmail` parameter, so it creates no subscription at all and the whole topic is yours to wire up. Any additional operator address, chat webhook or existing operational topic is yours to attach either way |
-| Setting an AWS Budget and spend or token-volume alarms | There is no `AWS::Budgets` resource in any template and none of the fifteen alarms is a cost alarm. The metering ledger measures spend after the fact; it does not cap it |
+| Confirming the alerts SNS subscription, and adding any further subscribers | Every alarm except `BedrockServiceOutageAlarm` publishes to `AlertsTopic`, and the stack now subscribes the `AdminEmail` address to it — but an SNS email subscription is created in `PendingConfirmation` and delivers nothing at all until the recipient clicks the link in the confirmation email, so confirming it is yours. Read the topic's subscription list in the console or with `aws sns list-subscriptions-by-topic` rather than assuming, because a `PendingConfirmation` subscription looks like coverage and is not. The `--headless` variant has no `AdminEmail` parameter, so it creates no subscription at all and the whole topic is yours to wire up. Any additional operator address, chat webhook or existing operational topic is yours to attach either way |
+| Setting an AWS Budget and spend or token-volume alarms | There is no `AWS::Budgets` resource in any template and none of the alarms is a cost alarm. The metering ledger measures spend after the fact; it does not cap it |
 | Enabling MFA on the Cognito user pool | The pool sets a password policy but no `MfaConfiguration`, so MFA is at the Cognito default of off |
 | Choosing and configuring WAF rules beyond IP allow-listing | The optional WebACL contains a single IP-allow rule; AWS Managed Rules, rate-based rules and bot control are not configured |
 | Choosing log group retention and reviewing what is logged | `LogRetentionDays` sets a default, but custom-resource Lambdas keep CloudWatch's auto-created groups with indefinite retention |
@@ -94,16 +95,16 @@ the optional knowledge base (`nested/bedrockkb/`), and multi-document discovery
 (`nested/multi-doc-discovery/`). Deployment is reproducible from source through
 `publish.py` or the `idp-cli deploy` command.
 
-Monitoring is concrete rather than aspirational. 32 `AWS::CloudWatch::Alarm`
+Monitoring is concrete rather than aspirational. 35 `AWS::CloudWatch::Alarm`
 resources are declared in `template.yaml`, and all alerting for the whole solution runs
-through them — the nested stacks declare none. 31 of the thirty-two alarms publish to the
+through them — the nested stacks declare none. 34 of the thirty-five alarms publish to the
 `AlertsTopic` SNS topic; the remaining one, `BedrockServiceOutageAlarm`, publishes to
 `CircuitBreakerTopic`.
-Nine are conditional, so a default deployment has twenty-three:
+Nine are conditional, so a default deployment has twenty-six:
 `BedrockServiceOutageAlarm` exists only when you enable the circuit breaker, the seven
 malware-scanning alarms only when `MalwareScanning` is not `DISABLED`, and
 `TenantIsolationLookupFailedAlarm` only when `TenantIsolationMode` is `Strict`. The other
-twenty-three are unconditional. They fall into nine groups:
+twenty-six are unconditional. The table groups them by what they detect:
 
 | Alarm | What it detects |
 |---|---|
@@ -112,7 +113,8 @@ twenty-three are unconditional. They fall into nine groups:
 | `DocumentQueueStalledAlarm` | A metric-math expression that fires only when the oldest message exceeds `QueueStalledAgeThresholdSeconds` (default 1800) *and* zero messages left the queue over six consecutive five-minute periods — a queue that is not draining, as distinct from one that is merely deep |
 | `QueueProcessorErrorsAlarm`, `ConcurrencyCounterDriftAlarm`, `ConcurrencyCounterUnderflowAlarm`, `ConcurrencyDecrementFailedAlarm`, `ConcurrencyCounterNegativeAlarm`, `StaleOutputPurgeFailedAlarm` | Lambda errors on the queue processor; a concurrency counter that has drifted from the true running-execution count across three periods; the counter being asked to release a slot it did not hold, which means either the same terminal execution or the same queued message was processed twice; a hand-back whose counter write *raised* rather than being refused, which both callers log and continue past by design and which therefore leaks a slot with nothing else moving; the counter actually going negative, which raises the effective concurrency ceiling by that much and costs money silently; and a failed stale-output purge, after which a document can carry text from a previous document of the same name |
 | `AssessmentConfidenceUnavailableAlarm` | `ConfidenceUnavailableThreshold` (default ten) or more document sections degraded to "no confidence scores" in fifteen minutes. This is the first of several alarms here that watch a *successful* outcome — the row below and the agent-transcript row are the others — and the reason it has to exist: a deterministic confidence-model failure keeps the extraction and degrades the section rather than failing the document, so a systemic confidence failure produces no failed executions and nothing else on this list moves. It alarms on volume rather than on the first occurrence because one degraded section is an expected, self-limiting outcome |
-| `PrefixMappingLookupFailedAlarm`, `PrefixMappingUnresolvableAlarm`, `PrefixMappingRejectedAlarm` | A config prefix mapping — which assigns a Configuration Profile to everything arriving under an S3 prefix — either could not be read, names a Configuration Profile that does not exist, or is persistently refusing documents. The first watches a successful outcome, like the row above: the documents succeed, so nothing else on this list moves, while no mapping was applied to them (each carries a warning processing issue saying so). The second fires on the first document refused because its mapping's profile is missing. Resolution deliberately fails open rather than halting ingest for the whole deployment, which is precisely why the metric needs an alarm. ⚠️ A mapping's *pinned revision* going missing is **not** among the conditions detected: the ingest-time existence check is on the profile only, and such a document fails downstream when the configuration is loaded instead. The third alarm is the feature working unless it is sustained, so it alarms on volume rather than on the first occurrence |
+| `PrefixMappingLookupFailedAlarm`, `PrefixMappingUnresolvableAlarm`, `PrefixMappingRejectedAlarm`, `AttributeMappingLookupFailedAlarm` | A config prefix mapping — which assigns a Configuration Profile to everything arriving under an S3 prefix — either could not be read, names a Configuration Profile that does not exist, or is persistently refusing documents. The first watches a successful outcome, like the row above: the documents succeed, so nothing else on this list moves, while no mapping was applied to them (each carries a warning processing issue saying so). The second fires on the first document refused because its mapping's profile is missing. Resolution deliberately fails open rather than halting ingest for the whole deployment, which is precisely why the metric needs an alarm. ⚠️ A mapping's *pinned revision* going missing is **not** among the conditions detected: the ingest-time existence check is on the profile only, and such a document fails downstream when the configuration is loaded instead. The third alarm is the feature working unless it is sustained, so it alarms on volume rather than on the first occurrence. `AttributeMappingLookupFailedAlarm` is the first alarm's counterpart for [attribute mappings](configuration-profiles.md): the attribute mappings could not be read for a document that has attributes, and it was routed as if none existed |
+| `AttributeIndexSettingsLookupFailedAlarm`, `AttributeLookupSyncFailedAlarm` | A document was processed without its [attribute lookup](document-attributes.md#looking-documents-up-by-attribute) entries: the stack's indexed attribute keys could not be read, or the document's lookup items could not be written. Both watch a successful outcome, like the rows above — the document is processed, and it is simply missing from attribute lookups until a reprocess from the beginning or a backfill re-syncs it — so each fires on the first occurrence |
 | `AgentTranscriptMessageDroppedAlarm`, `AgentTranscriptDrainIncompleteAlarm` | Ten or more agent conversation messages, in fifteen minutes, either dropped from the stored transcript or left behind by the bounded drain at an agent's close. Like the row above, both watch an outcome the agent itself reports as success — the user gets their answer and the workflow completes; what is at risk is an entry in the transcript the analytics UI replays. They are two alarms because they license different conclusions: a dropped message is gone (contention beyond what the bounded retry absorbs, or reads that keep failing), whereas an unfinished drain leaves a write that was never cancelled and often commits when the execution environment is next thawed |
 | the seven `<stack>-malware-*` alarms | Amazon GuardDuty found malware; a run of documents could not be scanned; a verdict was undeliverable; verdicts arrived and were not applied; a refused `/Jobs` file could not be recorded as terminal, which leaves its batch reporting `IN_PROGRESS` with that metric as the only signal; or — the one the others are blind to — documents are held with **no** verdict applied at all, meaning ingest has stopped. All conditional on `MalwareScanning`, so absent from a default deployment. The detection and job-finalize alarms fire on a single event, because one infected upload is an incident rather than a rate and one unrecorded refusal is one permanently stalled batch; the rest have thresholds or long windows, because a password-protected file and a re-uploaded filename are ordinary occurrences and only a sustained pattern is a signal. See [malware-scanning.md](./malware-scanning.md) |
 | `TestRunSweepUnclassifiedStatusAlarm` | A Test Studio document carries an `EvaluationStatus` that the run-status derivation in `idp_common.testrun_status` does not classify. An unclassified value counts as still-evaluating, so every run holding such a document is held short of a terminal status indefinitely — the failure that reached users twice in one release cycle, each time found by a report rather than by the stack. `Sum` of `TestRunsUnrecognisedEvalStatus` over an hour, above zero. `TreatMissingData: notBreaching`, the opposite choice from `DataMartRollupAbsenceAlarm` below: there the absence of data points *is* the outage, whereas the sweep publishes a sample every five minutes and a stack with no test runs legitimately reports zero |
@@ -223,16 +225,17 @@ Protection verdict, before any execution starts; it is `DISABLED` by default, an
 its detection is signature, YARA and ML based with no behavioural analysis. See
 [malware-scanning.md](./malware-scanning.md).
 
-**Data protection in transit.** 35 resource policies deny requests where
+**Data protection in transit.** 36 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
-thirteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
+fourteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
 further queue policy in `patterns/unified/template.yaml` and two in the optional
 `feature-platform/idp-data-generator/` extension. Those are *declared* policies; three of
 the seventeen are conditional, so the number a given stack actually has is lower — a
 default deployment without the data-generator extension has 28, gaining the malware
-verdict DLQ's policy when `MalwareScanning` is enabled, and the job-tracker and
-post-processing DLQ policies with their own features. All thirteen buckets also set
-`PublicAccessBlockConfiguration`, and twelve send server access logs to the logging
+verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
+when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
+their own features. All fourteen buckets also set
+`PublicAccessBlockConfiguration`, and thirteen send server access logs to the logging
 bucket.
 
 **Who can get an account.** One parameter decides this, and it is easy to miss.
@@ -265,16 +268,18 @@ token until the app has loaded. Those routes serve static files only; see
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-189 operations. 179 of them require Cognito group membership and 2
+243 operations. 233 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
 principals, rejecting every Cognito caller. 28 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
 the full list of groups `template.yaml` creates, so what they refuse is a caller an
 administrator has not placed in any group. That set is every document read
 (`getDocument`, `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
-`listDocumentsDateHour`, `listDocumentsDateShard`, `listDocumentVersions`,
-`getDocumentVersion`, `compareDocumentVersions`, `getStepFunctionExecution`,
-`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`, `queryKnowledgeBase`), the chat transcript read
+`listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
+`listDocumentHistory`, `getStepFunctionExecution`, `getFileContents`, `getFilePresignedUrl`,
+`getFilePresignedUrls`, `queryKnowledgeBase`) except `listDocumentsDateHour` and
+`listDocumentsDateShard`, which are for Admin, Author and Annotator because their raw
+index rows include Test Studio run documents, the chat transcript read
 `getChatMessages`, the processing-breaker badge `getCircuitBreakerStatus` (whose
 `lastError` carries the pausing administrator's email address after a manual pause), and
 three mutations (`deleteAgentJob`, `deleteChatSession`, `sendChatDocumentMessage`), and
@@ -353,14 +358,14 @@ can supply one at deploy time. `scripts/tests/test_iam_privilege_escalation.py` 
 runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
-here. Counting across the twelve templates that make up the solution and its optional
-extensions, 134 IAM policy statements are written against `Resource: "*"` — 54 in
+here. Counting across the thirteen templates that make up the solution and its optional
+extensions, 136 IAM policy statements are written against `Resource: "*"` — 54 in
 `template.yaml`, 41 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
 API being called accepts no resource ARN: `cloudwatch:PutMetricData` alone accounts for 44
-of them, and the X-Ray read actions, `textract:DetectDocumentText` and
-`textract:AnalyzeDocument` are account-scoped in the same way. The rest have not been
+of them, and the X-Ray read actions, `textract:DetectDocumentText`,
+`textract:AnalyzeDocument`, `states:SendTaskSuccess` and `lambda:CreateEventSourceMapping` (which the workflows stack conditions on the function it maps to) are account-scoped in the same way. The rest have not been
 audited statement by statement, so treat the number as a surface to review rather than as a
 count of findings. A permissions boundary is the practical lever for narrowing whatever you
 find without editing every policy, which is why the two belong in the same review.
@@ -378,9 +383,13 @@ in a VPC you supply, which is a prerequisite for `ApiGatewayVisibility=PRIVATE`.
 reference interface-endpoint stack is provided in `scripts/vpc-endpoints.yaml`. See
 [Private Network Deployment](./deployment-private-network.md).
 
-**Security in the build.** Two independent gates run on every GitHub pull request via
-`.github/workflows/security-checks.yml` and on every GitLab push and merge request in
-`fast_checks`. `make srt-scan` runs the Sample Security Review Tool for code and
+**Security in the build.** Two independent gates run in both CIs. `make srt-scan` runs
+on every GitHub pull request (`.github/workflows/security-checks.yml`) and every GitLab
+push and merge request (`fast_checks`). `make dep-audit` runs nightly on `develop` and
+on a pull request, merge request or push that touches a dependency file, the
+allowlist or the audit itself (`.github/workflows/dep-audit.yml`, and `fast_checks` on
+GitLab), so a newly published advisory is reported within a day without turning
+unrelated changes red. `make srt-scan` runs the Sample Security Review Tool for code and
 infrastructure findings and fails on high-priority findings. `make dep-audit` matches
 every pinned Python and Node dependency against the OSV database and fails on HIGH or
 above — SRT's SBOM stage inventories dependencies but does no vulnerability matching, so
@@ -450,7 +459,7 @@ other queues named `...DLQ` work the same way: `QueueSenderDLQ`, `JobTrackerDLQ`
 is an asynchronous-invocation `OnFailure` destination capped at
 `MaximumRetryAttempts: 2`. So when you plan a redrive procedure, check which of the two
 mechanisms parked the message: only the four queues above are governed by
-`maxReceiveCount`. Four of the fifteen alarms watch DLQs for any visible message.
+`maxReceiveCount`. Four of the alarms watch DLQs for any visible message.
 
 **Circuit breaker.** An opt-in circuit breaker for Bedrock outages is available via
 `CircuitBreakerEnabled` (default `"false"`). When enabled, `BedrockServiceOutageAlarm`
@@ -464,13 +473,16 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 378 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 384 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
 resources in the parent.
 
-**Durable state.** All thirteen S3 buckets have versioning enabled. Fourteen of the sixteen
+**Durable state.** Thirteen of the fourteen S3 buckets have versioning enabled. The
+fourteenth, the workflows engine bucket (created only when `EnableWorkflows` is on), holds
+only engine jars keyed by a hash of their source, which a deployment rebuilds when one is
+missing. Fourteen of the sixteen
 DynamoDB tables a default deployment creates have point-in-time recovery enabled. Those
 sixteen are fourteen in `template.yaml`, one in `patterns/unified/template.yaml` and one in
 `nested/api-resolvers/template.yaml`. Both exceptions are deliberate and both hold
@@ -478,8 +490,9 @@ ephemeral state: `ConcurrencyTable` holds a single admission counter that is rec
 from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
-optional `feature-platform/` extensions raises the total to twenty-three tables; all seven
-extension tables have point-in-time recovery enabled.
+optional stacks, the `feature-platform/` extensions and the workflows stack
+(`EnableWorkflows`), raises the total to twenty-six tables; all ten optional tables have
+point-in-time recovery enabled.
 
 ### Review checklist
 
@@ -511,7 +524,7 @@ constitute one, because nothing in the stack replicates data across regions.
   region from source.
 - **Stateless compute**: Lambda and Step Functions hold no durable state, so recovery is
   restoring S3 and DynamoDB plus redeploying the templates.
-- **Lifecycle rules**: eleven of thirteen buckets carry lifecycle rules, most keyed to
+- **Lifecycle rules**: thirteen of fourteen buckets carry lifecycle rules, most keyed to
   `DataRetentionInDays` (default 365), with the MCP temp bucket at 7 days and the logging
   bucket at 180. Objects deleted by a lifecycle rule are gone from the DR picture too, so
   align retention with your RPO.
@@ -599,13 +612,13 @@ editable, including from the UI, so a private pricing agreement can be reflected
 can tag model invocations for attribution in Cost Explorer; see
 [Cost Attribution](./cost-calculator.md#cost-attribution-with-bedrock-application-inference-profiles).
 
-**Storage lifecycle.** Eleven of thirteen buckets carry lifecycle rules keyed to
+**Storage lifecycle.** Thirteen of fourteen buckets carry lifecycle rules, most keyed to
 `DataRetentionInDays` (default 365), and `LogRetentionDays` (default 30) bounds log
 storage.
 
 **Be clear about the limit of all this.** The instrumentation is a ledger, not a control.
 It tells you what a document cost after it was processed. There is no `AWS::Budgets`
-resource in any template, no Cost Explorer anomaly monitor, and none of the fifteen alarms
+resource in any template, no Cost Explorer anomaly monitor, and none of the alarms
 is a spend or token-volume alarm. The only ex-ante levers are `MaxConcurrentWorkflows`,
 which limits rate rather than spend, and the circuit breaker, which trips on Bedrock
 availability rather than on cost. Combined with the composed retry ladders described under
@@ -634,7 +647,7 @@ most important in this document.
 Serverless compute consumes resources only while documents are being processed, so
 utilization tracks demand without idle capacity. The concurrency cap and queue buffering
 mean work is smoothed rather than run against over-provisioned headroom. Lifecycle rules
-on eleven of thirteen buckets and the `LogRetentionDays` default keep stored data from
+on thirteen of fourteen buckets and the `LogRetentionDays` default keep stored data from
 growing without bound.
 
 Some Lambda functions already run on arm64 — four in `patterns/unified/template.yaml` and

@@ -54,6 +54,9 @@ def resolver():
                 raise ImportError("Could not load process_changes_resolver/index.py")
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
+            # These suites count the tracking-table reads of the checks; the
+            # history entry a regroup records is test_process_changes_history.py's.
+            mod._HISTORY_STORE_CACHE["store"] = None
             return mod
 
 

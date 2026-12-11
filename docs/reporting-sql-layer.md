@@ -37,7 +37,7 @@ Related module docs (developer tier):
 | 3 | `metering_docs_hourly` | hour × config_version | Same rollup Lambda, `INSERT INTO` from raw `metering` via a MAX-per-doc subquery |
 | 4 | `metering_docs_daily` | date × config_version | Same rollup Lambda, `INSERT INTO` from `metering_docs_hourly` |
 | 5 | `control_plane_hourly` | hour × function_name × component × bedrock_model | Same rollup Lambda, writes Parquet directly from CloudWatch data |
-| 6 | `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, writes Parquet from CloudWatch `AWS/Lambda` Duration/Invocations for `idp:plane=data` Lambdas (Lambda compute cost only — Bedrock/Textract API costs are already in `metering_hourly` per-doc, so they are omitted here to avoid double-count) |
+| 6 | `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, writes Parquet from CloudWatch `AWS/Lambda` Duration/Invocations for `idp:plane=data` Lambdas (Lambda compute cost only — Bedrock/Textract API costs are in `metering_hourly` per doc and are not repeated here; the same Lambdas' compute is *also* metered per doc, see below) |
 
 **Column split — cost vs docs (Phase 1 change).** Cost columns
 (`sum_value`, `sum_cost`) live on `metering_hourly` / `metering_daily`
@@ -50,6 +50,46 @@ of (service_api, unit) combinations a doc touched (e.g. a 10-page doc
 touching 6 service rows would report 60 pages). The `metering_docs_*`
 tables aggregate via a `MAX(number_of_pages) GROUP BY document_id`
 subquery to collapse the fan-out.
+
+**`metering` holds Lambda compute rows as well as API cost.** Besides the
+Bedrock, Textract and BDA rows, the pipeline's processing Lambdas record their own
+invocation on the document they processed, under the metering keys
+`<context>/lambda/requests` (unit `requests`) and `<context>/lambda/duration`
+(unit `gb_seconds`) — `OCR/lambda/duration`, `Extraction/lambda/requests` and
+so on. A key is split at its first `/` when it is written, so in the tables
+`service_api` is `lambda/requests` or `lambda/duration`, the step is the separate
+`context` column of raw `metering`, and `metering_hourly` and `metering_daily` do
+not carry `context` at all. Those rows are priced from the `lambda/requests` and
+`lambda/duration` entries in `config_library/pricing.yaml`. The functions that
+do are the ones calling `idp_common.utils.lambda_metering.calculate_lambda_metering`
+(`git grep -l calculate_lambda_metering -- patterns/` lists them). Other
+`idp:plane=data` Lambdas do not: in the pattern stack the BDA-branch Lambdas, the
+results-processing Lambda and the pipeline-hooks dispatcher, and every data-plane
+Lambda in the main stack (the queue sender and processor, the workflow and job
+trackers, the batch pre-processor, the decompressor, the reporting-data saver and
+the section-review completer).
+So `metering`, `metering_hourly` and `metering_daily` carry *part* of the
+data-plane Lambda cost per document, and `data_plane_lambda_hourly` carries all
+of it, measured from CloudWatch. Do not add the two together. For an all-in
+total that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
+metering cost, leave the Lambda rows out of the metering side:
+
+```sql
+SELECT SUM(COALESCE(sum_cost, 0)) AS api_cost,
+       COUNT_IF(sum_cost IS NULL) AS unpriced_groups
+FROM metering_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND service_api NOT LIKE 'lambda/%'
+```
+
+`sum_cost` is NULL for a group with no pricing entry, so a bare `SUM(sum_cost)`
+understates the total without saying so; `unpriced_groups` says how many groups the
+figure leaves out.
+
+The same predicate applies to raw `metering` and to `metering_daily`. It does not
+exclude LambdaHook OCR rows (`service_api` `lambda_hook/<function>`, whose seventh
+character is `_` rather than `/`), which are the cost of an external OCR provider
+rather than of the pipeline's own compute.
 
 **Columns on `metering_hourly` / `metering_daily`** (cost per service/unit):
 `hour_ts` (or `day`), `config_version`, `service_api`, `unit`,
@@ -281,17 +321,100 @@ CREATE EXTERNAL TABLE control_plane_hourly (
                                   -- 'test-runner', 'test-results',
                                   -- 'analytics-agent', 'rollup-lambda', etc.
   bedrock_model       string,     -- nullable; only for Bedrock invocations
-  invocations         bigint,
-  duration_ms_sum     bigint,
-  athena_bytes_sum    bigint,
+  invocations         bigint,    -- per (function, hour); see scopes below
+  duration_ms_sum     bigint,    -- per (function, hour)
+  athena_bytes_sum    bigint,    -- per (function, component); bytes SCANNED
   bedrock_tokens_in   bigint,
   bedrock_tokens_out  bigint,
-  est_lambda_cost     double,
-  est_athena_cost     double,
-  est_bedrock_cost    double
+  est_lambda_cost     double,    -- per (function, hour)
+  est_athena_cost     double,    -- per (function, component); includes the floor
+  est_bedrock_cost    double,
+  athena_queries      bigint     -- per (function, component); the floor's divisor
 )
 PARTITIONED BY (date string, hour string)
 ```
+
+⚠️ **Three column scopes share one row shape.** A row is one
+`(function, component, bedrock_model)`, but not every column varies at
+that grain:
+
+| Columns | Scope | Carried on |
+|---|---|---|
+| `invocations`, `duration_ms_sum`, `est_lambda_cost` | per (function, hour) | ONE row — the function's own component |
+| `athena_bytes_sum`, `athena_queries`, `est_athena_cost` | per (function, component) | one row per component |
+| `bedrock_tokens_in/out`, `est_bedrock_cost` | per (function, component, model) | every row |
+
+No column double-counts, so `SUM()` never over-reports. Reading a
+*single* row's `invocations` is still wrong: a zero means "counted on a
+sibling row", not "idle".
+
+`est_bedrock_cost` is `NULL` when the row used Bedrock tokens the pricing
+cannot price: the model has no pricing entry, or its entry has no usable
+input or output token price (the unit is not listed, or its price is not
+valid). That is the same unpriced-versus-free distinction the `metering`
+table draws, and the rollup logs an ERROR naming the entry. `SUM()` skips the
+`NULL`, so a total is the priced part only (and `NULL` when no row in it
+is priced, which `COALESCE(SUM(...), 0)` turns back into 0); find the gap with
+`WHERE est_bedrock_cost IS NULL AND bedrock_tokens_in + bedrock_tokens_out > 0`.
+Hours written before this behaviour shipped store `0.0` for such a row, and
+partitions are not rewritten.
+
+⚠️ **One grouping under-reports, and it is the obvious one to reach for.**
+Because `Duration` and `Invocations` are AWS/Lambda metrics with no
+custom dimensions (§10.5), a function's whole compute cost sits on its
+own component's row. So `GROUP BY component` over `est_lambda_cost` or
+`invocations` gives the host component the full amount and every
+co-hosted component **zero** — not a small error but the entire figure,
+misplaced. Group those two by `function_name`; `component` is a safe
+grouping key only for the Athena and Bedrock columns.
+
+⚠️ **`est_athena_cost` is not `athena_bytes_sum` × $5/TB.** Athena bills a
+**10 MB minimum per query**, so the cost is
+`max(athena_bytes_sum, 10 MiB × athena_queries)` priced at $5/TB.
+Pricing on bytes alone understates by the ratio of the floor to the real
+scan, and that ratio is largest exactly where this solution operates:
+many small queries. Measured on a live stack over 24 h — 264 queries
+scanning 4.79 MiB — bytes-only pricing gave $0.0000251 against a true
+$0.0138, **551× under**, and over 1000× for the analytics agent alone.
+That is why `athena_queries` is in the table: without the divisor the
+figure cannot be checked from the row, and a near-zero Athena cost on the
+dashboard is indistinguishable from a bug. `athena_bytes_sum` stays the
+bytes actually scanned, because it is a usage fact.
+
+⚠️ **Hours written before this shipped are priced on bytes alone.**
+Rollup partitions are immutable and nothing backfills them, so those rows
+keep the older, far lower `est_athena_cost`, and their `athena_queries`
+reads `NULL` (Athena resolves Parquet columns by name, and the older
+files have no such column). A query spanning the deploy silently mixes
+the two bases, and because the older half is the cheaper-looking one, a
+cost-over-time chart shows what looks like a runaway query appearing on
+deploy day. The same boundary is also the Bedrock-attribution cut-over:
+in older rows a shared Lambda's whole Bedrock spend sits under the host's
+own component, so a `GROUP BY component` over token or Bedrock-cost
+columns mixes two attribution schemes across it as well. Filter with
+`WHERE athena_queries IS NOT NULL` for either kind of query, or chart the
+two periods as separate series:
+
+```sql
+-- Athena cost per day, floor-priced rows only.
+SELECT "date", SUM("est_athena_cost") AS athena_cost
+FROM control_plane_hourly
+WHERE "athena_queries" IS NOT NULL
+GROUP BY "date"
+ORDER BY "date"
+```
+
+Three deliberate imprecisions in that direction, all pricing at one
+floor where AWS charges nothing: a query scanning 0 bytes (DDL), a
+fully-pruned partition, and — the largest — a **failed or cancelled**
+execution, because the emitter publishes the metric before it inspects
+the terminal state, so a failed query still counts toward the query
+count. Under bytes-only pricing a failure cost nothing, since it scans
+almost nothing; against the floor it adds a full 10 MiB. At this
+solution's query rate all three together are cents a day, and they err
+high — the right direction for a number whose credibility problem was
+understatement. A stack retrying a malformed agent-generated query is
+where this is worth remembering.
 
 Cardinality: ~20 control-plane Lambdas × few components × few models
 = ~50-100 rows/hour, ~40K rows/month. No `control_plane_daily` — the
@@ -301,16 +424,22 @@ pure overhead.
 **Population — same rollup Lambda that writes the metering rollups.**
 Every hour, for the sealed hour N-1:
 
-1. Discover control-plane Lambda ARNs via a two-stage walk:
+1. Discover control-plane Lambda ARNs via a three-stage walk:
    first `cloudformation:ListStackResources` on the root stack and
    its nested-stack children (`_enumerate_stack_tree` — needed
    because nested-stack Lambdas carry the nested stack's
    `aws:cloudformation:stack-name` tag, not the root's, and a
-   pure-tag query on the root name would miss most of the fleet),
-   then `resourcegroupstaggingapi:GetResources` filtered on the
-   discovered stack names (`_get_resources_by_tag`). Every Lambda
-   in the stack tree that does *not* carry `idp:plane=data` (see
-   §10.3) is treated as control-plane.
+   pure-tag query on the root name would miss most of the fleet);
+   then `resourcegroupstaggingapi:GetResources` on the
+   `aws:cloudformation:stack-name` key alone, keeping values that
+   start with `<root>-feature-`, to add the feature stacks
+   (`_feature_stack_names` — an installed feature is its own *root*
+   stack, so the walk above cannot reach it); then
+   `GetResources` again, filtered on all the discovered stack names
+   (`_get_resources_by_tag`, which batches the names because the
+   filter caps at 25 values). Every Lambda in that set that does
+   *not* carry `idp:plane=data` (see §10.3) is treated as
+   control-plane.
 2. For each ARN, call CloudWatch `GetMetricData`:
    - `AWS/Lambda/Duration` and `Invocations` (native, all Lambdas)
    - `IDPControlPlane/AthenaBytesScanned` (custom, emitted by
@@ -326,8 +455,8 @@ Every hour, for the sealed hour N-1:
 
 | Category | What runs here | Typical trigger |
 |---|---|---|
-| `monitor-dashboard` | Dashboard resolver + Athena reads it issues | Page open in IDP Monitor UI |
-| `monitor-agent` | Scheduled AI-summary agent | EventBridge hourly cron |
+| `monitor-dashboard` | Dashboard resolver (compute only — see below) | Page open in IDP Monitor UI |
+| `monitor-agent` | Monitor's AI agents: the scheduled agents, and the AI Summary path inside the dashboard resolver, which emits this label for its Bedrock spend (see §10.5) | EventBridge cron, or opening a dashboard with an AI Summary |
 | `analytics-agent` | Natural-language → SQL agent, agent-chat processor | User question / chat |
 | `chat-orchestrator` | Chat companion's top-level orchestrator agent (routes user prompts to specialised sub-agents) | User chat |
 | `error-analyzer` | Chat companion's error-analysis agent | User question about a failed doc |
@@ -337,19 +466,20 @@ Every hour, for the sealed hour N-1:
 | `doc-chat` | Chat-with-document + streaming chat | User chat about a specific doc |
 | `test-set-mgmt` | Test set CRUD + S3 polling | Test Studio UI + on-open scan |
 | `test-runner` | Kick off test runs + copy files | User clicks "Run test" |
-| `test-results` | Aggregate test runs + serve dashboard reads | Scheduled end-of-run sweep + results page open |
+| `test-results` | Aggregate test runs + serve dashboard reads, including the Athena scans those reads issue | Scheduled end-of-run sweep + results page open |
 | `config-mgmt` | Config CRUD, apply-preset custom resource | Config UI + feature installs |
 | `capacity-planner` | Capacity calculation tool | User action |
 | `policy-discovery` | Policy Discovery API + async processor | Admin action |
 | `finetuning` | Fine-tuning job management | Admin action |
 | `user-mgmt` | Cognito user CRUD + directory sync | Admin action |
-| `api-dispatch` | Main HTTP API dispatcher + document status lookup | Every UI page load |
+| `api-dispatch` | Main REST API dispatcher + document status lookup | Every UI page load |
 | `agent-core` | AgentCore MCP handler + gateway manager | Agent runtime invocation |
 | `blueprint-optimization` | LLM-driven blueprint (schema) optimizer | Admin action |
 | `circuit-breaker` | Bedrock throttle backpressure manager | Throttle event |
 | `version-check` | Version-check resolver | Every UI page load |
 | `multi-doc-discovery` | Multi-doc discovery orchestration | Admin batch tool |
 | `rollup-lambda` | The rollup Lambda itself | EventBridge cron |
+| `feature:<id>` | Each Lambda of a Feature Platform extension that carries the `idp:feature-id` tag its template applies | Whatever that extension does |
 | `other-control` | Fallback for Lambdas that don't match a category | — |
 
 **Data-plane component labels** — round-24 UI polish. Data-plane rows
@@ -381,9 +511,70 @@ the CFN-generated Lambda ID):
 | `post-processing` | Dispatcher for the user-supplied custom post-processor |
 | `hitl-review` | HITL section-review completion callback |
 
-The mapping is heuristic (substring match on function name) in
-`_component_for_function()`. Anything unmatched lands under
-`other-control`.
+`_component_for_lambda()` resolves the label, and both rollups call it.
+A resource that declares `idp:feature-id` is attributed to
+`feature:<id>`; otherwise the label comes from a substring match on the
+function name in `_component_for_function()`, and anything unmatched
+lands under `other-control`. The declared tag outranks the name match
+because the name is the feature's to choose — see §10.3.
+
+⚠️ **That resolution gives the Lambda's *own* component, and for Athena
+and Bedrock the own component is only the fallback.** Those two read the
+`Component` dimension baked into the metric at emit time, using the own
+component only for a signature that carries none. So a tagged extension
+Lambda that emits its own label has its **compute** attributed by the tag
+and its **Athena and Bedrock** attributed by the emitted label, and the
+two can differ. Live example: the Monitor extension's dashboard
+resolver is tagged `idp:feature-id=idp-monitor`, so its compute lands on
+`feature:idp-monitor`, while the AI-summary path running inside that same
+function emits `Component=monitor-agent` and its **Bedrock** spend reports
+there.
+
+⚠️ **Athena spend reaches only the components that emit it, and that set
+is not closed.** `AthenaBytesScanned` is published by three call sites
+today — the analytics agent's query tool (`analytics-agent`), the rollup's
+own INSERTs (`rollup-lambda`), and the test-results resolver's scans
+(`test-results`) — and any component added later that calls
+`emit_control_plane_cost_metric` with `athena_bytes` joins them. Every
+other component's `athena_bytes_sum`, `athena_queries` and
+`est_athena_cost` are zero by construction, including `monitor-dashboard`,
+whose reads go through the feature's own API and emit no metric.
+
+So do **not** write a fixed `component IN (...)` list: it is correct only
+until the next emitter is added, and it fails silently by dropping that
+component's spend. Discover the set from the data, and read a zero as
+"this component does not report Athena" rather than "it ran no queries":
+
+```sql
+-- Which components actually report Athena spend, and how much.
+SELECT "component",
+       SUM("athena_queries")   AS queries,
+       SUM("est_athena_cost")  AS athena_cost
+FROM control_plane_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND "athena_queries" > 0
+GROUP BY "component"
+ORDER BY athena_cost DESC
+```
+
+This is deliberate — the emitted label records *which part* of the
+feature spent the money, which a resource tag cannot — but it means
+`WHERE component LIKE 'feature:%'` does **not** capture an extension's
+full spend. Group an extension's emitted labels together with its
+`feature:` label when totalling it, which is what the Monitor's own cost
+grouping does.
+
+⚠️ The `feature:` prefix is load-bearing. A feature id may be any
+string, including a label in the table above, so an unprefixed value
+would merge a feature into that component's row.
+
+⚠️ The data-plane labels above are the pipeline stages, and a
+feature-supplied Lambda carrying **both** `idp:plane=data` and
+`idp:feature-id` would be labelled `feature:<id>` there too — so
+"`other-control` on a data-plane row is always a bug" holds, but
+`feature:<id>` on one is not a pipeline stage and is not covered by
+that table. No bundled extension contributes a data-plane Lambda
+today.
 
 For a **data-plane** row, `other-control` is always a bug — the Lambda carries
 `idp:plane=data`, so a label saying "control" contradicts the table it sits in.
@@ -425,6 +616,36 @@ don't touch either.
 `aws:cloudformation:stack-name` tag (present on every stack-created
 resource — no custom tagging work required). No custom `idp:stack`
 tag is defined or maintained.
+
+**Component attribution for a Feature Platform extension** uses the
+`idp:feature-id` tag the feature's own template applies, read from the
+same `GetResources` response that discovers the Lambda. A tagged
+resource is attributed to `feature:<id>`; an untagged one falls through
+to `_COMPONENT_RULES` and then to `other-control`, so attribution
+degrades rather than failing.
+
+⚠️ The tag is applied per resource and the bundled extensions apply it
+sparsely — to the Lambdas the host must reach by tag, such as a pipeline
+hook or a bootstrap processor, since that is what its IAM condition
+needs. None sets it in `Globals.Function`, and the two templates a new
+extension starts from set it on no Lambda. So installing a bundled
+extension prices all of its compute, but reports only its tagged
+Lambdas under `feature:<id>`. Attributing a whole extension is a
+one-line `Globals.Function` tag in that extension's template. This is the same declared-tag model as
+`idp:plane=data` and for the same reason: `_COMPONENT_RULES` matches
+the function *name*, which a feature chooses, so a feature that names
+its Lambdas its own way is silently misattributed — the IDP Monitor's
+`<stack>-idp-monitor-dashboard-resolver` matches no rule even though
+its logical id would have. What this attributes is **Lambda compute**,
+which dominates control-plane cost for most of the fleet but not for
+the agent Lambdas, where Bedrock tokens do; compute
+can only be attributed at the resource, because `Duration` and
+`Invocations` are AWS-native metrics with no custom dimensions. The
+emitted `Component` remains the finer signal for Athena and Bedrock,
+and §10.5 is where that split and its one hard limit are written out.
+Measure the ratio on your own stack rather than taking one from here:
+any figure computed before Athena's per-query floor was applied
+(§10.2) understated Athena by orders of magnitude.
 
 **Untagged Lambda default at runtime:** treated as control plane —
 the safe default, since we track control plane cost. If a data-plane
@@ -510,14 +731,51 @@ control-plane Lambda:
 | `IDPControlPlane/AthenaBytesScanned` (dims: `Component`, `FunctionName`) | Any control-plane Lambda that runs an Athena query | Emit at end of `athena.get_query_execution`, one `PutMetricData` call with `bytes_scanned` value. |
 | `IDPControlPlane/BedrockInputTokens` / `BedrockOutputTokens` (dims: `Component`, `FunctionName`, `Model`) | Any control-plane Lambda that calls Bedrock | Emit at end of every `converse` / `invoke_model` response with the token counts from the response envelope. |
 
-`FunctionName` is load-bearing — the rollup Lambda scopes its
-`GetMetricData` calls on `FunctionName` alone (not `Component`) so a
-Lambda whose emitter-side hardcoded component label differs from the
+`FunctionName` is load-bearing — the rollup Lambda **discovers** metrics
+with a `ListMetrics` filter on `FunctionName` alone (not `Component`), so
+a Lambda whose emitter-side hardcoded component label differs from the
 rollup-side derived label (e.g. a Lambda that vendors the analytics
 agent — emitted as `analytics-agent` but mapped to a different
-component by `_COMPONENT_RULES`) still has its metrics found. The
-`Component` and `Model` dims are informational — useful for direct
-CloudWatch queries by an operator but not required by the rollup.
+component by `_COMPONENT_RULES`) still has its metrics found. Discovery
+returns each metric's full dim set, which is then read back verbatim,
+because CloudWatch matches on the *complete* dimension set and a subset
+query returns zero datapoints silently.
+
+**`Component` decides which row the Athena and Bedrock usage lands on.**
+It is not merely informational: one Lambda can host more than one
+component, and then the emitted label is the only thing that can tell
+them apart. The live case is the agent-chat processor. The orchestrator
+builds each specialised agent as a *tool* in its own process, so one
+invocation can emit six components — `chat-orchestrator` plus
+`analytics-agent`, `code-intelligence`, `error-analyzer`,
+`external-mcp` and `quick-start` — and `_component_for_function` maps
+that function's name to `analytics-agent` for all of them. Reading the
+metrics back under that single per-function label filed every
+sub-agent's Bedrock spend under `analytics-agent`, which is the
+dominant cost on that function.
+
+⚠️ **Lambda compute does not split, and this is a hard limit rather than
+a gap to close.** `Duration` and `Invocations` are AWS/Lambda metrics
+with no custom dimensions, and a function cannot report its own billed
+duration, so there is no measurement that attributes a shared
+function's compute between the components inside it. The rollup stamps
+it on the row for the Lambda's **own** component
+(`_component_for_lambda`) and zeroes it elsewhere. Two alternatives were
+rejected: stamping whichever component sorts first hands the agent
+Lambda's whole compute to `analytics-agent` while looking like a
+measurement, and splitting pro-rata means inventing a weighting. So the
+residual is: for a multi-component Lambda, `est_lambda_cost` grouped by
+`component` attributes all of it to the resource's own component. Group
+by `function_name` for compute, and by `component` for Athena and
+Bedrock. Compute is the dominant term for most control-plane Lambdas but
+not for the agent function, where Bedrock tokens are — which is why the
+split is worth having even with compute unsplittable.
+
+**`SampleCount` on `AthenaBytesScanned` is the query count.** The emitter
+publishes it exactly once per query, so the rollup reads both `Sum` and
+`SampleCount` off every discovered signature. That count is what Athena's
+10 MB-per-query billing minimum is applied against (see §10.2); nothing
+extra is emitted for it.
 
 Both custom metrics are one-line calls to a shared helper —
 `idp_common.metrics.emit_control_plane_cost_metric(...)` — that
@@ -763,10 +1021,7 @@ dependency-sensitive; tracks are independent.
   materially, deliver the swap via a custom resource that
   delete-then-recreates the function rather than an in-place
   configuration update.
-- **`GetResources` tag-filter chunking.** `TagFilters[].Values` caps at
-  25; the stack tree today is 6, but a deep future topology would
-  throw `ValidationException` rather than degrade. Trivial fix, low
-  urgency.
+
 - **Doc updates going forward.** Any Phase 2 table added must include
   a doc-drift lint check that fails if the doc's grain description
   doesn't match the actual `PartitionKeys` and `GROUP BY` in the SQL —
@@ -796,8 +1051,10 @@ up; they aren't a commitment to ship in any particular window.
   their deploy contain data from that point forward only. Backfilling
   a lifecycle table for months of pre-Phase-2 tracking-DDB history is
   out of scope.
-- **Bring feature-platform extensions into the stack-tree walk.**
-  Extensions deployed as separate top-level stacks stay invisible to
-  `_discover_control_plane_lambdas` by design — an extension author who
-  wants cost visibility must register with the reporting pipeline
-  explicitly.
+- **Discover a feature installed under a non-default stack name.** A
+  feature stack named by the `idp-feature-cli` default,
+  `<host>-feature-<id>`, is found through the tag query described in
+  §10.2 and its Lambdas are priced like any other control-plane
+  Lambda; an extension author need not register with the reporting
+  pipeline. One installed with `--stack-name` is not found, because the
+  stack name is the only signal the rollup's grants can reach.

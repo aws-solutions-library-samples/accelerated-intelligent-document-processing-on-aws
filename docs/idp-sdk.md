@@ -112,6 +112,7 @@ client.batch.stop_workflows()
 client.document.process(...)
 client.document.get_status(...)
 client.document.get_metadata(...)
+client.document.get_history(...)
 client.document.list(...)
 client.document.download_results(...)
 client.document.download_source(...)
@@ -119,11 +120,14 @@ client.document.reprocess(...)
 client.document.reprocess_options(...)
 client.document.delete(...)
 
-# Review queue operations (queue administration)
+# Review queue operations (queue administration and reading results)
 client.review_queues.list(...)
 client.review_queues.create(...)
 client.review_queues.update(...)
 client.review_queues.delete(...)
+client.review_queues.get_result(...)
+client.review_queues.list_document_results(...)
+client.review_queues.get_questionnaire(...)
 
 # Discovery operations (schema generation)
 client.discovery.run(...)
@@ -188,10 +192,13 @@ client.mcp.revoke_credential(...)
 client.publish.build(...)
 client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
+client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
+client.chat.start_session(...)
+client.chat.stream_message(...)
 
 # Testing operations
 client.testing.load_test(...)
@@ -338,11 +345,13 @@ Get processing status for a single document.
 - `document_id` (str, required): Document identifier (S3 key format: batch-id/filename)
 - `stack_name` (str, optional): Stack name override
 
-**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete` or `rejected`), the queue (`queue`, `queue_name`), the reviewer, and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
+**Returns:** `DocumentStatus` with processing information including status, duration, pages, sections, errors, and `bucket` — the progress bucket the document is reported under: `completed`, `failed`, `awaiting_review` (held for human review), `running` or `queued`. For a document in a review queue, or one whose review has ended, `review` holds the review status (`in_review`, `complete`, `rejected` or `not_reviewed`), the queue (`queue`, `queue_name`), the reviewer, the latest [review result](review-queues.md#review-results) (`review_result`, a `ReviewResult`; `review_reason`, `review_reason_label`, `review_target` and `reviewed_at`), and `routed_by`: the routing rule that placed the document (`ruleId`, `ruleLabel`, `tableId`). For a document a routing rule placed, `review` also holds what its reviewer is told:
 
 - `reason` (str or `None`): the routing rule's [reason](review-routing.md#the-reason) with the document's values filled in, or the generated reason when the routing rule has none. It can hold extracted values, so treat it as document content.
 - `policy_failures` (list of `ReviewPolicyFailure`): the first policy rules the document failed, whichever routing rule placed it. Each has `rule_id` (`<policy type>.<rule key>`), `policy`, `name`, `reason` (the explanation policy rule validation gave) and `pages`.
 - `policy_failure_count` (int): how many policy rules the document failed in all; `policy_failures` may list fewer. See [Failed policy rules](review-routing.md#failed-policy-rules).
+
+`document.get_status` also reads the document's review status object (`review/status.json`) with your credentials, and fills `review_note`, `review_queue` and `review_results` (a list of `ReviewResultEntry`, the earlier results, oldest first) from it. Those appear on single-document status only: `batch.get_status` and other listings carry the result, the reason and the target without the note. A review note is free text and may hold personal data. When the object can't be read, the fields from the tracking record are kept.
 
 ```python
 status = client.document.get_status(document_id="batch-123/invoice.pdf")
@@ -356,6 +365,12 @@ if status.review and status.review.reason:
     print(f"Reason: {status.review.reason}")
     for failure in status.review.policy_failures:
         print(f"  {failure.rule_id}: {failure.reason} (pages {failure.pages})")
+
+# How its reviews ended
+if status.review and status.review.review_result:
+    print(status.review.review_result.value, status.review.review_target, status.review.review_note)
+    for earlier in status.review.review_results:
+        print(f"  {earlier.reviewed_at} {earlier.review_result} {earlier.review_note}")
 ```
 
 ### document.download_results()
@@ -450,6 +465,14 @@ stack's reprocess resolver function, and `cloudformation:DescribeStackResources`
 `cloudformation:DescribeStacks` on the stack, which is how the SDK finds the function
 (an output of the nested API resolver stack). A stack deployed from a release that
 has no such function is reported as such, naming the release.
+
+**Who asked.** The SDK reads the ARN of the AWS principal it runs as
+(`sts:GetCallerIdentity`, which needs no permission) and sends it with the request.
+When a reprocess replaces a document's finished review, the document's review
+history records it as the requester (see
+[Review History](./human-review.md#review-history)). When STS cannot be reached the
+request is sent without it, and the history says only that the reprocess came
+through the SDK or the CLI.
 
 ### document.reprocess_options()
 
@@ -547,6 +570,65 @@ for field_name, field_value in metadata.fields.items():
 # Access specific fields
 invoice_number = metadata.fields.get("invoice_number")
 total_amount = metadata.fields.get("total_amount")
+```
+
+### document.get_history()
+
+Read one page of a document's [History](human-review.md#review-history), newest
+first: the same entries, event codes and English labels as **Reports › History** in
+the web UI. That is every upload, processing run, review event and review result
+(with its review note) and saved field edit the server recorded, then the history the
+document recorded before durable history existed, marked `legacy`.
+
+It reads the stack's tables and buckets with **your AWS credentials**, so it is not
+limited by a Cognito user's configuration-profile scope, as the web UI's read is.
+Entries can hold review notes and field values; treat the output as you treat the
+document's results.
+
+**Parameters:**
+- `document_id` (str, required): Document identifier (its S3 input key)
+- `kind` (str, optional): `all` (default), `field_edits`, `review` (every review
+  event, queue and outside the queues) or `review_results` (the events that ended a
+  review)
+- `limit` (int, optional): Entries read per page, 1 to 200 (default 50)
+- `next_token` (str, optional): The previous page's `next_token`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `DocumentHistoryResult` with `document_id`, `entries` (a list of
+`DocumentHistoryItem`) and `next_token` (`None` when there is nothing more). A page
+can hold fewer entries than `limit`, and even none, while `next_token` says there
+are more, because `limit` bounds the entries read before `kind` is applied; keep
+reading until `next_token` is `None`.
+
+Each `DocumentHistoryItem` carries `id` (stable), `at` (ISO-8601 UTC), `event` (the
+code, for example `completed` or `field_edited`), `label` (its English label, as the
+UI shows it), `actor`, `source` (`queue`, `doc`, `edit`, `run` or `legacy`),
+`cycle_id`, `run_id`, `legacy` and `details`. For an event that ended a review,
+`details["review"]` holds the review result (`review_result`, `review_reason`,
+`review_reason_label`, `review_target`, `review_note`, `reviewed_by`,
+`reviewed_at`, `review_queue`). For `field_edited`, `details` holds `section_id`,
+`changes` (each `{"field", "from", "to"}`), `change_count` and `baseline` (whether
+the evaluation baseline was edited too).
+
+On a stack with no review queues table (`StackResources.hitl_table` is empty, as on
+a headless stack) the queues' pre-upgrade history is not read; everything else is.
+
+**Raises:** `IDPValidationError` for an unknown `kind`, a `limit` that is not a
+number or a `next_token` that is not one this method returned;
+`IDPResourceNotFoundError` when the stack has no tracking table;
+`IDPProcessingError` when the read fails.
+
+```python
+page = client.document.get_history(document_id="batch-123/invoice.pdf", kind="review_results")
+while True:
+    for entry in page.entries:
+        review = entry.details.get("review", {})
+        print(entry.at, entry.label, entry.actor, review.get("review_reason_label"), review.get("review_note"))
+    if not page.next_token:
+        break
+    page = client.document.get_history(
+        document_id="batch-123/invoice.pdf", kind="review_results", next_token=page.next_token
+    )
 ```
 
 ---
@@ -930,7 +1012,7 @@ print(f"Queued: {result.documents_queued}")
 
 ### batch.stop_workflows()
 
-Stop all running Step Functions workflows and purge the SQS queue.
+Stop all running Step Functions workflows and purge the SQS queue. Unless `skip_purge` is set, it also aborts the documents that have not started: `QUEUED` ones, and `MALWARE_SCANNING` ones held at the malware-scanning gate.
 
 **Parameters:**
 - `stack_name` (str, optional): Stack name override
@@ -946,7 +1028,11 @@ print(f"Queue purged: {result.queue_purged}")
 if result.executions_stopped:
     print(f"Executions stopped: {result.executions_stopped.total_stopped}")
 if result.documents_aborted:
-    print(f"Documents aborted: {result.documents_aborted.documents_aborted}")
+    aborted = result.documents_aborted
+    print(f"Documents aborted: {aborted.documents_aborted}")
+    # Admitted, started or re-uploaded before the abort's write; left as they were
+    print(f"Already moved on: {aborted.documents_moved_on}")
+    print(f"Could not be updated: {aborted.documents_failed}")
 ```
 
 ---
@@ -993,8 +1079,11 @@ result = client.evaluation.create_baseline(
 
 Promote a processed document's output to the evaluation baseline — the
 programmatic equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies the document's output into the evaluation baseline bucket and sets its
-`EvaluationStatus` to `BASELINE_AVAILABLE`. Runs synchronously.
+Copies the document's own output (not that of a document stored beneath its key)
+into the evaluation baseline bucket and sets the existing tracking record's
+`EvaluationStatus` to `BASELINE_AVAILABLE`; it never creates a record. Runs
+synchronously. Unlike the web UI action, it does not refuse a document that is
+still processing or one belonging to a Test Studio run.
 
 Unlike `create_baseline()` (which writes a baseline you construct yourself from
 a `baseline_data` dict), this captures an already-processed document's own
@@ -1311,6 +1400,51 @@ print(f"SLA compliance: {metrics['threshold_compliance']:.2%}")
 
 ---
 
+## Attribute Operations
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute),
+and manage which attribute keys the stack indexes. These calls use your AWS
+credentials directly, so they are not filtered by a web UI user's configuration
+scope.
+
+### attributes.indexed_keys() and attributes.set_indexed_keys()
+
+`indexed_keys()` returns the indexed keys (empty by default).
+`set_indexed_keys(keys)` replaces them and returns what was stored; invalid keys,
+or more than 20, raise `IDPValidationError`.
+
+### attributes.lookup()
+
+**Parameters:**
+- `key` (str, required): an indexed attribute key
+- `value` (str, int, float or bool, required): the value, with the type it was
+  stored with (`1` and `"1"` are different values); a list-valued attribute matches
+  any one of its elements
+- `limit` (int, optional): documents per page (default 50, at most 100)
+- `next_token` (str, optional): the token a previous page returned
+
+**Returns:** `AttributeLookupResult` with `documents` (each an
+`AttributeLookupDocument`: `document_id`, `status`, `config_version`,
+`initial_event_time`, `completion_time`, `attributes`) and `next_token`. A page can
+hold fewer documents than `limit`, even none, while `next_token` is set. A key that
+is not indexed raises `IDPValidationError`.
+
+```python
+client.attributes.set_indexed_keys(["account_id"])
+client.attributes.backfill_index()
+page = client.attributes.lookup("account_id", "ACME-0042")
+for doc in page.documents:
+    print(doc.document_id, doc.status)
+```
+
+### attributes.backfill_index()
+
+Re-syncs every document's index entries with the current indexed keys: for
+documents ingested before a key was added, and to remove entries for keys no longer
+indexed. Scans the whole tracking table. `dry_run=True` counts what would change.
+Returns `AttributeIndexBackfillResult` (`indexed_keys`, `documents`, `written`,
+`deleted`, `skipped_values`, `dry_run`).
+
 ## Search Operations
 
 Operations for knowledge base queries and semantic search.
@@ -1432,7 +1566,7 @@ print(f"Status: {result.status}")
 
 Deploy or destroy the accelerator with Terraform or OpenTofu, from a module published by `publish.build(terraform=True)`. These are what `idp-cli deploy --terraform` and `idp-cli delete --terraform` call; see [Terraform deployments](./idp-cli.md#terraform-deployments-1) for the behaviour.
 
-- `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state="local", module_version=None)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs). With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger.
+- `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state="local", module_version=None)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs). With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan would create an `aws_iam_role_policy`, logs a `WARNING` on the `idp_sdk._core.terraform_deploy` logger naming each one and saying to deploy again; it never applies that plan, and a follow-up plan that fails is logged as a warning rather than raised. An update whose previous module version cannot be read from the directory's `.terraform/` or `.idp-module/` logs a warning that the check did not run. `init` runs with `-upgrade` only when the sha256 of the module zip differs from the one the directory was last initialised with.
 - `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, which the module merges into each `awscc` resource, and to the `aws` provider's `default_tags`. It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags: the `aws` resources lose them, but an `awscc` resource whose template sets no tags is then given `null`, which the provider may treat as keeping the tags it has, so do not rely on `{}` to remove them there. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
 - `terraform_state` (`deploy_terraform`) is `"local"` (the default; the state is `terraform.tfstate` in `terraform_dir`, as before the option existed) or `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`. Neither is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory that already holds a local state (moving it is not supported yet), for `"local"` on a directory whose `backend.tf` the SDK wrote, and for `"s3"` on a directory with a `backend.tf` the SDK did not write. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
 - `assume_role_arn` (both) is an IAM role the `aws` and `awscc` providers assume: `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
@@ -1624,7 +1758,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 
 **Parameters:**
 - `source_dir` (str, required): Path to the IDP project root directory
-- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically.
+- `bucket` (str, optional): S3 bucket basename for artifacts. If omitted, auto-generated as `idp-accelerator-artifacts-{account_id}`. The region is appended automatically. That default bucket is used only if your account owns it; if a bucket of that name belongs to another account, the result has `success=False` and an `error` naming the bucket, and nothing is uploaded. A bucket whose name is not this account's default artifacts bucket is used as given.
 - `prefix` (str, optional): S3 key prefix for artifacts (default: `"idp-cli"`)
 - `region` (str, optional): AWS region. Falls back to the client's region, then `AWS_DEFAULT_REGION`.
 - `headless` (bool, optional): If `True`, also generate a **headless (no-UI) template variant**. For GovCloud regions (`us-gov-*`), GovCloud configuration defaults are applied automatically (ARN partition, GovCloud-compatible Bedrock models, `lending-package-sample-govcloud` preset). Default: `False`.
@@ -1744,6 +1878,26 @@ result = client.publish.transform_template_govcloud(
     source_template="./.aws-sam/idp-main.yaml",
     output_path="./.aws-sam/idp-govcloud.yaml",
 )
+```
+
+### publish.upload_variant_template()
+
+Upload a transformed `headless` or `govcloud` template to the per-account artifacts bucket, `idp-accelerator-artifacts-<account>-<region>`, under `idp-cli/idp-<variant>.yaml`, and return its HTTPS S3 URL for use as a CloudFormation `TemplateURL`. This is the upload `idp-cli deploy --headless` or `--govcloud` makes without `--from-code`. If the bucket does not exist it is created the way `publish` creates it: versioning enabled and the `EnforceSSLOnly` bucket policy applied. An existing bucket of that name is used only if your account owns it; otherwise the call raises `IDPStackError` and nothing is uploaded.
+
+**Parameters:**
+- `template_path` (str, required): Local path of the transformed template
+- `variant` (str, required): `"headless"` or `"govcloud"`
+- `region` (str, optional, keyword-only): AWS region. Defaults to the client region.
+
+**Returns:** `str`, the template's HTTPS S3 URL.
+
+```python
+result = client.publish.transform_template_headless(
+    source_template="./idp-main.yaml",
+    output_path="./idp-headless.yaml",
+)
+if result.success:
+    url = client.publish.upload_variant_template(result.output_path, "headless")
 ```
 
 ### publish.print_deployment_urls()
@@ -2327,6 +2481,16 @@ Analyze a document to generate a JSON Schema definition for a document class.
 
 **Returns:** `DiscoveryResult` with `status`, `document_class`, `json_schema`, `config_version`, `document_path`, `page_range`, and `error`. When `auto_detect=True`, returns `DiscoveryBatchResult`.
 
+**Permissions when saving to a profile.** Saving the discovered class
+(`config_profile` in stack mode) holds the profile's discovery save lease while it
+writes, so concurrent discovery jobs into one profile save one at a time. The lease
+is an item in the stack's configuration table, so besides reading and writing the
+profile the caller's credentials need `dynamodb:PutItem` and `dynamodb:DeleteItem`
+on that table. Without `DeleteItem` the save still succeeds, but the lease is left
+to expire on its own after five minutes, and other discovery saves into that
+profile wait for it in the meantime and may fail after a minute. A save with no
+profile named is refused. Policy discovery takes the same lease.
+
 ```python
 # Local mode — no stack needed
 client = IDPClient()
@@ -2558,19 +2722,47 @@ exactly as one made on the page.
 
 ## Review Queue Operations
 
-Administration of the production [review queues](review-queues.md): the operations
+Administration of the production [review queues](review-queues.md) and reading
+their [questionnaire](review-queues.md#questionnaires) results: the operations
 behind `idp-cli review-queues`. The SDK invokes the stack's review queues resolver
 function with the caller's AWS credentials, so they need `lambda:InvokeFunction` on
 that function, and `cloudformation:DescribeStackResources` and
-`cloudformation:DescribeStacks` to find it. Working a queue (claiming and completing
-reviews) is done in the web UI.
+`cloudformation:DescribeStacks` to find it. Working a queue (claiming, answering a
+questionnaire, completing and rejecting reviews) is done in the web UI or through
+the REST API; the SDK has no operation for it, and the resolver refuses those
+operations from a direct invoke.
 
 | Method | Returns | Purpose |
 |---|---|---|
 | `review_queues.list(limit=25, next_token=None)` | `ReviewQueuePage` | One page of queue definitions: `queues`, `count`, and `next_token` (`None` on the last page). |
 | `review_queues.create(definition)` | `ReviewQueueDefinition` | Create a queue. `definition` is a `ReviewQueueDefinition` or a dict; only `id` is required. |
-| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A field left out is reset to its default, except `enabled` and `skip_reasons`. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
+| `review_queues.update(definition, expected_version=None)` | `ReviewQueueDefinition` | Replace a queue's definition. A reason list left out keeps its stored value, as do `enabled`, `questionnaire`, `extracted_data` and `document_pages`; other fields reset to their defaults. With `expected_version`, the update is refused when the queue was changed since it was read (`QUEUE_CHANGED`). |
 | `review_queues.delete(queue_id)` | `int` | Delete a queue; returns how many documents moved to the Default queue. Routing rules that name it are not changed: documents they send there go to the Default queue. |
+| `review_queues.get_result(object_key, cycle_id)` | `dict` or `None` | What a reviewer submitted for one review of a document; `None` when that review saved no result. |
+| `review_queues.list_document_results(object_key)` | `list[dict]` | Every result of the document's current processing, oldest first; empty when there are none. |
+| `review_queues.get_questionnaire(queue_id, version)` | `dict` | A saved version of a queue's questionnaire (`id`, `version`, `questions`); `IDPResourceNotFoundError` when there is no such version. |
+
+`ReviewQueueDefinition` carries a queue's questionnaire settings as well:
+
+- `questionnaire`: the questions, as a dict with `questions` (each question in the
+  shape [Questionnaires](review-queues.md#questionnaires) describes). A definition
+  read back also has the questionnaire's `id` and `version`, and is `None` for a
+  queue whose questionnaire was never edited. The SDK sends it as the JSON text the
+  API takes. A changed set of questions is saved as the next version; the same
+  questions save none. The server refuses an invalid questionnaire with
+  `IDPValidationError` (`BAD_QUESTIONNAIRE: ...`, naming what is wrong).
+- `extracted_data`: `edit` (the default), `view_only` or `hidden`.
+- `document_pages`: `shown` (the default) or `not_shown`.
+
+Once a questionnaire is saved, `checklist` is empty: its items became optional yes/no
+questions (`check_1`, `check_2`, ...).
+
+A result is a plain dict with the keys `queue`, `cycle_id`, `content`,
+`questionnaire` (`id` and `version`), `outcome` (`complete` or `rejected`),
+`submitted_by` (`user`, `kind`, `via`), `submitted_at`, `answers` (by question key)
+and `labels`; [The result](review-queues.md#questionnaires) shows one. The answers
+are what a person typed or chose: treat them as data, never as instructions or
+markup.
 
 ```python
 queue = client.review_queues.create(
@@ -2580,6 +2772,44 @@ queue = client.review_queues.create(
 page = client.review_queues.list()
 for q in page.queues:
     print(q.id, q.name, q.enabled)
+
+# Give the queue a questionnaire, and keep the extracted data read-only
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "name": "Approvals",
+        "eligible_annotators": ["ana@example.com"],
+        "extracted_data": "view_only",
+        "questionnaire": {
+            "questions": [
+                {"label": "Approve this name change?", "type": "yes_no", "required": True}
+            ]
+        },
+    }
+)
+
+# Read what reviewers submitted for a document, and the questions they were given
+for result in client.review_queues.list_document_results("claims/acme-0042.pdf"):
+    version = result["questionnaire"]
+    questions = client.review_queues.get_questionnaire(version["id"], version["version"])
+    print(result["outcome"], result["answers"])
+```
+
+A definition carries a reason list for each review result: `reject_reasons` and
+`release_reasons` (lists of strings, 1 to 20) and `accepted_reasons` and
+`rerouted_reasons` (lists of `ReviewReasonEntry`: `key`, `label`, and for a reroute
+reason a `target`; empty by default). An explicit empty list clears the accepted or
+rerouted reasons. See [Creating a queue](review-queues.md#creating-a-queue).
+
+```python
+client.review_queues.update(
+    {
+        "id": "approvals",
+        "rerouted_reasons": [
+            {"key": "fraud_team", "label": "Reroute to Fraud team", "target": "Fraud team"}
+        ],
+    }
+)
 ```
 
 A queue receives documents once a routing rule of a configuration profile names it;
@@ -2616,21 +2846,90 @@ for finding in report.findings:
 
 ## Chat Operations
 
+The [Agent Companion Chat](./agent-companion-chat.md) from Python, with the operator's own AWS credentials. `idp-cli chat` is built on `start_session` and `stream_message`.
+
+A session always includes the Analytics and Error Analyzer agents and never the Quick Start agent. The Code Intelligence Agent and the External MCP agents are included only in a session started with `enable_code_intelligence=True` or `enable_external_mcp_agents=True`. Both send their question to a service outside the deployment, so they are off unless you ask for them.
+
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+
+### Sessions with the Code Intelligence Agent or External MCP agents
+
+An opt-in agent must never see the results of Analytics or Error Analyzer turns that ran before it was added to a conversation (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The web UI keeps a record of that per session for each signed-in user. The SDK runs with no signed-in user and keeps no such record, so it enforces the rule by refusing any request it cannot prove safe.
+
+What the opt-ins allow:
+
+- **A new session with the opt-in agents.** Call `start_session`, or call `send_message` or `stream_message` without a `session_id`. The session ID is generated, so the session starts with no memory.
+- **Continuing that session in the same process, through the same client, with the same opt-ins.** Every turn reaches the same orchestrator, and the session is never rebuilt from memory. Switching to another session and back is allowed.
+- **Within that session, the same rule as the web UI.** Once the Analytics or Error Analyzer agent has returned a result, the opt-in agents answer that they are not available for the rest of the session. Start a new session to use them again.
+
+What they do not allow, each raising `ChatSessionRefusedError` before anything is sent to any agent:
+
+- **Continuing a session this client did not start, with either opt-in.** That covers a session started by another process, by an earlier run of your program, by `idp-cli chat`, by the web UI, or by another `IDPClient` in the same process. The SDK cannot tell whether such a session's earlier turns hold Analytics or Error Analyzer results.
+- **Continuing a session with opt-ins other than the ones it was started with.** That covers adding an opt-in, removing one and switching between them. A session keeps the agents it was started with.
+
+A request with neither opt-in still continues any session by its ID, including one started elsewhere, as before. An opt-in session can never be resumed after the process that started it exits.
+
 ### chat.send_message()
 
-Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — the operation behind `idp-cli chat`.
+Send one message and return the whole reply.
 
 **Parameters:**
 - `prompt` (str, required): Natural-language message
-- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
+- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response. When omitted, the message continues this client's current session if that session was started with the same opt-ins, and starts a new session otherwise
 - `stack_name` (str, optional): Stack name override
+- `enable_code_intelligence` (bool, keyword-only, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, keyword-only, default `False`): Include the External MCP agents configured for the stack
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names`. Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with).
+
+**Raises:** `ChatSessionRefusedError` when the request may not continue `session_id` (see above); `IDPProcessingError` if the request fails.
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")
 follow_up = client.chat.send_message("Which classes?", session_id=reply.session_id)
 print(follow_up.response)
+
+# A session with the External MCP agents, continued with the same opt-in
+first = client.chat.send_message(
+    "What does the ticketing tool know about this error?",
+    enable_external_mcp_agents=True,
+)
+more = client.chat.send_message(
+    "And the one before it?",
+    session_id=first.session_id,
+    enable_external_mcp_agents=True,
+)
+```
+
+### chat.start_session()
+
+Start a new session and make it the client's current one, building its agents before any message is sent.
+
+**Parameters (all keyword-only):**
+- `enable_code_intelligence` (bool, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, default `False`): Include the External MCP agents
+- `session_prefix` (str, default `"sdk"`): The session ID is generated as `<session_prefix>-<12 hex characters>`; `idp-cli chat` uses `cli`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `ChatSession` with `session_id` and `agent_names`. Raises `IDPProcessingError` if the agents cannot be built.
+
+### chat.stream_message()
+
+Send one message and stream the orchestrator's events as they arrive. It chooses the session and refuses exactly as `send_message` does, and takes the same parameters. It returns an async iterator: an event with `"data"` carries reply text (which can include the agents' `<thinking>` blocks), one with `"current_tool_use"` names the agent being called, and `"result"` ends the turn. A refusal is raised when you call it, before iteration begins. An error raised while iterating comes from the orchestrator and is not wrapped. Start the session with `start_session` first if you need its ID.
+
+```python
+import asyncio
+
+session = client.chat.start_session(enable_code_intelligence=True)
+
+async def ask(prompt):
+    async for event in client.chat.stream_message(
+        prompt, session_id=session.session_id, enable_code_intelligence=True
+    ):
+        if "data" in event:
+            print(event["data"], end="")
+
+asyncio.run(ask("How is the extraction prompt assembled?"))
 ```
 
 ## Manifest Operations
@@ -2915,6 +3214,7 @@ from idp_sdk import (
     IDPResourceNotFoundError,
     IDPValidationError,
     IDPTimeoutError,
+    ChatSessionRefusedError,
 )
 ```
 

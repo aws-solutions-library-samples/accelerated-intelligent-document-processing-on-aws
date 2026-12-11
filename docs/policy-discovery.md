@@ -16,6 +16,7 @@ Policy Discovery is the **rules counterpart** of the classes-based [Discovery Mo
 
 - [Overview](#overview)
   - [What is Policy Discovery](#what-is-policy-discovery)
+  - [Policy or sample input](#policy-or-sample-input)
   - [Key Features](#key-features)
   - [Use Cases](#use-cases)
 - [Architecture](#architecture)
@@ -32,7 +33,9 @@ Policy Discovery is the **rules counterpart** of the classes-based [Discovery Mo
   - [Default Prompts](#default-prompts)
 - [Using the Module](#using-the-module)
   - [Web UI Interface](#web-ui-interface)
+  - [Document-specific rules](#document-specific-rules)
   - [Policy Groups](#policy-groups)
+  - [Superseding rules in a group](#superseding-rules-in-a-group)
   - [API Integration](#api-integration)
   - [Output Format](#output-format)
 - [Rule Validation Integration](#rule-validation-integration)
@@ -56,6 +59,26 @@ Policy Discovery analyzes a policy document (e.g., a bank statement review polic
 The examples on this page are drawn from the sample policy document of this repository, `samples/rule-validation/bank-statement-review-policy.pdf`: the "Bank Statement Review Policy" of the fictitious AnyCompany Financial Services.
 
 All rules for a policy document are grouped into a single **policy class** — a JSON-Schema-shaped object — and appended to `Config#<version>.policy_classes` in the Configuration DynamoDB table. From there, the [Rule Validation](rule-validation.md) stage of the pipeline uses them to evaluate incoming documents.
+
+### Policy or sample input
+
+Policy Discovery reads the uploaded document as one of two kinds:
+
+- **A policy** states rules, regulations or requirements: a review policy, an
+  underwriting guideline, a compliance manual. Discovery extracts the rules it
+  states, and keeps the limits, thresholds and codes it states (for example
+  "withdrawals of 10,000.00 or more", a CPT code range). It does not invent rules
+  the policy does not state.
+- **A sample** is one example of the documents to check: a statement, an invoice, a
+  claim or a form. Discovery still proposes rules, inferred for that document type,
+  and the job says that the upload looks like a sample, so the rules were inferred
+  rather than read from a policy.
+
+Either way, each rule states a general requirement that any document of the type
+can be checked against. A rule does not carry the values that describe one document:
+its amounts, balances, dates, names, or account, card, invoice or reference numbers.
+A rule that still looks specific to one document is saved and flagged (see
+[Document-specific rules](#document-specific-rules)); nothing is refused or rewritten.
 
 ### Key Features
 
@@ -124,11 +147,11 @@ graph TD
     B --> C[Upload Resolver Lambda<br/>jobType=rules]
     C --> D[Discovery Job Record<br/>DynamoDB]
     C --> E[S3 Discovery Bucket]
-    E --> F[EventBridge]
+    E --> F[SQS discovery queue]
     F --> G[Discovery Processor Lambda]
     G --> H[RulesDiscovery<br/>._extract_rules*]
     H --> I[Bedrock LLM<br/>rule extraction]
-    I --> J[Validate rule_properties shape]
+    I --> J[Validate rule_properties shape<br/>clean text, document-specific check]
     J --> K[_save_rules_to_config<br/>append to policy_classes]
     K --> L[Config#version in DynamoDB]
     L --> M[Job Completion]
@@ -270,25 +293,24 @@ Both `system_prompt` and `task_prompt` are fully editable. The task prompt suppo
 
 ### Default Prompts
 
-The system defaults live in `lib/idp_common_pkg/idp_common/config/system_defaults/base-rule-discovery.yaml`:
+The system defaults live in
+[`base-rule-discovery.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/base-rule-discovery.yaml)
+(`discovery.rules.system_prompt` and `discovery.rules.task_prompt`); read the
+prompts there rather than a copy. The task prompt asks the model to:
 
-```yaml
-discovery:
-  rules:
-    system_prompt: >-
-      You are an expert in analyzing policy documents and extracting
-      business rules, regulations, and compliance requirements.
-      Extract rules as structured, actionable validation statements.
-    task_prompt: >-
-      Analyze the policy document thoroughly, page by page. For each rule found:
-      1. Give the rule a short, descriptive snake_case name
-      2. Write a clear, actionable description — phrased as a yes/no validation question
-      3. Include specific codes, numbers, thresholds, or conditions mentioned
-      4. Note any exceptions or special cases within the description
-      5. Reference the page number or section where the rule was found
-```
+- read the attached document as a policy or a sample, and say which in `input_kind`;
+- state each rule as a general requirement that any document of the type can be
+  checked against, phrased as a yes/no question, with a short snake_case name and
+  its page or section;
+- keep the limits, thresholds and codes the policy itself states, and never copy
+  the values that describe one document;
+- for a policy, extract only the rules it states; for a sample, infer the general
+  rules its document type is expected to satisfy.
 
-The full default task prompt also defines the JSON output format the LLM must return — one object with a `rule_properties` dict keyed by snake_case rule names.
+It also defines the JSON output format: one object with a `rule_properties` dict
+keyed by snake_case rule names, and `input_kind`. The agentic method sends the same
+task prompt. When a profile has no rule-discovery prompts, a fallback in
+`rules_discovery.py` with the same wording is used.
 
 
 ## Using the Module
@@ -305,7 +327,8 @@ The full default task prompt also defines the JSON output format the LLM must re
 7. Monitor progress in the Discovery Jobs table below
 
 **Monitoring Progress:**
-- Status messages refreshed by 10-second polling (e.g., `Analyzing policy document...`, `Extracted N rules - appended to policy_classes...`); GraphQL subscriptions are not used
+- Status messages are refreshed by 10-second polling: `Extracting policy rules from document...` while the job runs, then, for example, `Extracted N rules — appended to policy_classes in version '<profile>'. View in Configuration → Policy Schema.` Save-time advisories (no document-matching regex, rule names duplicated across policy classes) follow it in the same message. GraphQL subscriptions are not used
+- A completed job also carries structured **warnings**, shown in a warning notice on the job and counted in the jobs table: `SAMPLE_INPUT` when the upload looks like a sample rather than a policy, and `DOCUMENT_SPECIFIC_RULE` for each saved rule that may hold values from one document (the rule and the text that triggered it). The status message keeps its text
 - Jobs with `jobType === 'rules'` display a **"Policy Discovery Job"** breadcrumb when opened
 
 **Reviewing Results:**
@@ -313,6 +336,29 @@ The full default task prompt also defines the JSON output format the LLM must re
 - The link navigates to Configuration → **Policy Schema** tab with `?tab=rule-schema&highlight=<className>`
 - The newly extracted class is auto-selected and scrolled into view
 - Inspect the rules, optionally edit descriptions, and save
+
+### Document-specific rules
+
+Before it saves, discovery runs a deterministic check over every rule's name and
+description, on both the traditional and the agentic method. The check is
+pattern-based, adds no model call, and looks for text that describes one document:
+
+| Kind | Examples it flags | Not flagged |
+|---|---|---|
+| An amount with cents | "a balance of $5,657.47"; two or more distinct amounts in one rule | A limit the policy states: "over $10,000.00", "2,499.99 or more", "at most $499.99"; a round amount such as "1,500.00" |
+| A date | "dated 10/31/2024", "on March 31, 2024" | A cut-off: "on or after January 1, 2025", "by 12/31/2025" |
+| An account, card or long number | "account 1234567890", "card ending in 4321", "XXXX4321" | Short codes: CPT ranges, modifiers, "90 days" |
+| A reference | "invoice INV-20481", "check #1043" | "the member ID is present" |
+| A person | "Mr. Smith" | |
+
+A flagged rule is saved as written and reported in the job's warnings, with the
+text that triggered it. Reword it in **Configuration → Policy Schema**, where the
+same check flags saved rules, including rules saved before the check existed.
+**Mark as reviewed** on a flagged rule keeps it as it is and silences the flag: the
+mark (`x-aws-idp-specificity-reviewed`, holding the rule's name and description) is
+saved with the rule, and the flag comes back when the name or description changes.
+Nothing is changed automatically. See
+[Policy rules that may hold document values](web-ui.md#policy-rules-that-may-hold-document-values).
 
 ### Policy Groups
 
@@ -464,6 +510,7 @@ A rule class appended to `policy_classes` has the following JSON-Schema shape:
 - `$id` / `x-aws-idp-policy-type`: the unique policy class name, derived from the source filename (first 20 sanitized chars) plus an 8-hex suffix so repeated uploads of the same document each land as a distinct class. A grouped upload's class is named from the group instead, and also carries `x-aws-idp-policy-group` (see [Policy Groups](#policy-groups))
 - `rule_properties`: a dict keyed by snake_case rule name. Each value carries a `description` (the validation question) and a `page` reference into the source policy
 - `description` at the class level: a free-text summary of the policy document's overall purpose
+- The model also returns `input_kind` (`policy` or `sample`) on the class. It is read for the job's warnings and is not saved
 
 
 ## Rule Validation Integration
@@ -508,6 +555,8 @@ If **multiple policy classes** are configured, `PolicyClassificationService` req
 - One upload per policy domain — don't concatenate multiple policies into a single PDF; the extractor will blur the boundaries
 
 **Reviewing Extracted Rules:**
+- Upload the policy itself when you have one. A sample document gives inferred rules, which the job calls out.
+- Reword every flagged rule as a general requirement, or mark it as reviewed when the value is one the policy states.
 - Treat rule extraction as a first pass, not a final answer. Walk the extracted rules against the source document once before putting them into production validation.
 - Watch for hallucinated rules — rules with no `page` reference or page references that don't actually contain the rule should be removed.
 - Normalize rule names if the LLM produced inconsistent style (e.g., some `camelCase`, some `snake_case`).
@@ -540,6 +589,9 @@ If **multiple policy classes** are configured, `PolicyClassificationService` req
 - Check `ProcessResultsFunction` CloudWatch logs for `Rule validation enabled: False`. If you see that, either `policy_classes` is empty or `rule_validation.enabled` is off in the configuration profile the document ran with.
 - Check the Step Functions execution history for whether `PolicyClassificationStep` and `ValidatePolicyRulesBySection` actually ran, or whether it short-circuited to `SetEmptyPolicyRuleValidationResult`.
 
+**Rules hold amounts, dates or account numbers from the uploaded document:**
+- The upload was probably a sample, not a policy: the job's warnings say so. Upload the policy, or reword the flagged rules in **Configuration → Policy Schema** so that any document of the type can be checked against them.
+
 **Two identical rule classes after re-uploading:**
 - Expected — uploads are append-only by design so accidental re-uploads don't clobber prior work. Delete the duplicate in the Policy Schema UI.
 
@@ -548,12 +600,13 @@ If **multiple policy classes** are configured, `PolicyClassificationService` req
 
 - **Single-document rule extraction only.** Policy Discovery does not currently support multi-document clustering (unlike [Multi-Document Collection Discovery](discovery.md#multi-document-collection-discovery)). Each upload is extracted independently; giving several uploads one [policy group](#policy-groups) is what puts their rules into one policy class.
 - **Superseding is declared, never inferred.** A later upload supersedes earlier rules only when it replaces its whole group or when you choose the rules it supersedes. An amendment uploaded with Add that rewords a rule produces a second rule beside the first, and both are evaluated. See [Superseding rules in a group](#superseding-rules-in-a-group).
+- **The document-specific check is a heuristic.** It flags and warns; it never refuses or rewrites a rule. It can miss a value written in an unusual form, and it can flag a value a policy states in a form it does not recognise as a limit; mark such a rule as reviewed.
 - **No automatic regex generation.** The LLM extracts rules but does not propose a `Document Name Regex` for the policy class. Regex authoring is a manual step today.
 
   Because rule validation requires a regex once a configuration holds **more than one** policy class, a *second* ungrouped Policy Discovery run (or one into a different [policy group](#policy-groups)) switches rule validation off for **every** policy class until you add one — the first policy's rules were evaluating, and now nothing is. The discovery job reports this in its status message when its save creates that state, but the remedy is manual: add a `Document Name Regex` (or `Page Content Regex`) to each policy class in **Configuration → Policy Schema**.
 - **No cross-policy deduplication.** If two policy documents contain the same underlying rule, it will appear in both policy classes. Duplicate detection across policies is not provided.
 
-  This is more than untidy output: Rule Validation answers **each copy** with its own LLM call for **every** document processed, so a rule duplicated across three policy manuals is a standing 3× cost multiplier on that rule, not a one-time extraction cost. The copies are also worded differently (each is extracted verbatim from its own source), so they can return **contradictory** Pass/Fail answers with nothing indicating they were ever the same rule. The discovery job now reports rule names that collide with other policy classes in its status message; removing the duplicates in **Configuration → Policy Schema** is still manual.
+  This is more than untidy output: Rule Validation answers **each copy** with its own LLM call for **every** document processed, so a rule duplicated across three policy manuals is a standing 3× cost multiplier on that rule, not a one-time extraction cost. The copies are also worded differently (each is extracted from its own source), so they can return **contradictory** Pass/Fail answers with nothing indicating they were ever the same rule. The discovery job now reports rule names that collide with other policy classes in its status message; removing the duplicates in **Configuration → Policy Schema** is still manual.
 - **Token limits on very large manuals.** Manuals with thousands of rules may exceed a single Bedrock call's output token limit even at the default `max_tokens`, which requests the model's maximum output. Split the document by chapter/section into multiple uploads for very large sources, giving every upload the same [policy group](#policy-groups) so the chapters stay one policy class.
 
   A truncated response does **not** silently persist a partial ruleset — a compliance validation set quietly missing rules would report documents as compliant against a fraction of the policy, so the job fails instead. The mechanism differs by extraction method, and both end in a failed job naming the remedy:

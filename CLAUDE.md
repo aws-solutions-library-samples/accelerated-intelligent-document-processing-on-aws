@@ -454,7 +454,11 @@ declared, and no test can read a sentence — the name is the reliable route.
 
 ### CI parity between GitHub and GitLab
 
-GitLab and GitHub now run the **same** non-integration gates. Integration tests
+GitLab and GitHub now run the **same** non-integration gates, with one exception:
+`ai_review_gate`, which checks that the AI review exists (see [The advisory AI
+review runs on both platforms](#the-advisory-ai-review-runs-on-both-platforms)).
+It is GitLab-only because the setting that makes it block is a GitLab project
+setting, and on GitHub it could only report. Integration tests
 (`integration_tests`) remain GitLab-only, as they need AWS credentials.
 
 ⚠️ **`integration_tests` is scheduled plus a manual button — it is not a merge gate
@@ -478,10 +482,10 @@ schedule, not by the button.
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
-Of what runs only on GitLab, three things are left to describe here, and none is
-a gate, so the parity assertion is unaffected by them. `deployment_validation` is
-the pre-deploy IAM check, which belongs to the deploy path above and is
-nightly-only for the same reason — note the *check itself* still runs on every MR
+Of what runs only on GitLab apart from `ai_review_gate` (described below), four
+things are left to describe here, and none is a gate, so the parity assertion is unaffected by them. `deployment_validation` is
+the IAM check that runs alongside the deploy; it belongs to the deploy path
+above and is nightly-only for the same reason — note the *check itself* still runs on every MR
 as the last step of `static_checks`, where it needs no credentials. The advisory
 MR UX test is the second: `ux_test_build` and `ai_ux_test`, which run on a non-Draft
 MR to `develop` that changes `src/ui/`, are both `allow_failure: true` and absent
@@ -490,7 +494,10 @@ first-time-user stories are the third: `ai_ux_test_stories`, on a non-Draft MR t
 `develop` that changes `CHANGELOG.md`, and `ai_ux_test_stories_nightly` and
 `ai_ux_test_stories_digest`, in the `ux_nightly` stage of the nightly `develop`
 pipeline (never the weekly variant-probe or region ones), are all `allow_failure: true` and
-absent from `SHARED_GATES` (footnote ⁴ in the same file).
+absent from `SHARED_GATES` (footnote ⁴ in the same file). The cross-feature edge
+sweep is the fourth: `edge_sweep`, in the same stage of the scheduled `develop`
+pipeline and only with `IDP_EDGE_SWEEP=true`, is `allow_failure: true` and absent
+from `SHARED_GATES` (footnote ⁵ in the same file).
 
 ### The advisory AI review runs on both platforms
 
@@ -503,6 +510,18 @@ GitLab's is `allow_failure: true`, GitHub's context is pinned in
 `MUST_STAY_ADVISORY` in `scripts/tests/test_check_branch_protection.py`, and both
 are deliberately **absent** from `SHARED_GATES` rather than missing from it. It
 approves nothing and blocks nothing.
+
+What *does* block on GitLab is a separate job, `ai_review_gate`. It fails only when
+the MR's head commit has no review from that reviewer, and never reads the
+verdict, so whether to act on a finding stays the author's call. On a Draft MR it
+is a manual job that leaves the pipeline blocked until someone presses it after
+marking the MR ready, which runs the missing review. GitLab starts no pipeline on
+that Draft-to-ready change, so without this an MR that was a Draft for every push
+merged unreviewed. ⚠️ It blocks nothing until a maintainer turns on "Pipelines must
+succeed", and that setting makes every other MR job without `allow_failure: true`
+blocking too. It has no GitHub copy, because there a check can only report (see
+[Visible is not blocking](#visible-is-not-blocking--make-check-branch-protection)).
+The details are under footnote ² in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 Three things about the GitHub arm are not guessable from the GitLab one:
 
@@ -593,8 +612,11 @@ translates `template.yaml` with `terraform/translator` offline, then runs
 and OpenTofu release pinned in the `Makefile` (`TERRAFORM_*_VERSION`,
 `OPENTOFU_*_VERSION`, mirrored in both CI configs and asserted by
 `test_ci_gate_parity.py`). Errors fail it and warnings do not. It proves the
-generated HCL loads and checks against the provider schemas; it plans and deploys
-nothing. It needs network access: binaries are installed only when their archive
+generated HCL loads and checks against the provider schemas, and nothing it runs
+reaches AWS: the generated module is never planned or applied, and its binary tests
+run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with
+local state holding only `terraform_data` resources and the module's own variables
+and rules. It needs network access: binaries are installed only when their archive
 matches both the published `SHA256SUMS` and the hash committed in
 `scripts/terraform_binaries.lock.json`, which also pins the provider versions.
 
@@ -724,13 +746,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs)
-and the other two in
-`security-checks.yml` (two), so the thirteen shared gates produce
-eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs),
+the SRT scan in `security-checks.yml` (one), and the dependency audit in
+`dep-audit.yml`, which is path-filtered and so can never be required (see
+[Security Scanning](#security-scanning)). The thirteen shared gates therefore produce
+seven requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
 than it looks** — the test suites and the Terraform gate are their own contexts now, so all
-eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-eight so that
+seven have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+seven so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -917,9 +940,20 @@ make dep-audit        # audit every pinned Python + Node dep against OSV (fails 
 make dep-audit-fast   # reuse existing dist/manifests instead of regenerating
 ```
 
-Gated in CI by the `dep_audit` job — GitLab (`fast_checks`, every push and MR)
-and GitHub (`.github/workflows/security-checks.yml`, every pull request). No AWS
-needed either side. Triage unreachable advisories in
+Gated in CI by the `dep_audit` job — GitLab (`fast_checks`) and GitHub
+(`.github/workflows/dep-audit.yml`), on the same triggers on both: nightly on
+`develop` (GitLab's nightly schedule only, not the weekly ones; a `schedule` cron on
+GitHub), on a merge request, pull request or GitLab branch push that touches
+something that can change its verdict, and on demand (`workflow_dispatch` on GitHub).
+That path list — every `requirements*.txt`, `pyproject.toml`, `uv.lock`,
+`package.json`, `package-lock.json`, `.npmrc` and `uv.toml`, the allowlist, the audit's two
+scripts and its own CI definition — is a `changes:` list on GitLab and a `paths:`
+list on GitHub, and `scripts/tests/test_ci_gate_parity.py` asserts that the two
+match and cover every file the manifest generator reads. ⚠️ The trade: a newly
+published advisory no longer turns unrelated pull requests red, so it is reported by
+the nightly run within a day, or by the next change that touches a manifest. Being
+path-filtered, the GitHub context can never be a required check. No AWS needed
+either side. Triage unreachable advisories in
 `scripts/security/dep_audit_allowlist.json` with a justification — the same
 pattern `scripts/srt/issues.json` uses for SRT. See
 `.claude/skills/srt-security-scan/SKILL.md`.
@@ -1691,7 +1725,7 @@ that domain:
 | `.claude/skills/extraction-pipeline/SKILL.md` | Document processing pipeline, configuration, agentic extraction |
 | `.claude/skills/code-review/SKILL.md` | Pre-commit self-review checklist for your own changes |
 | `.claude/skills/srt-security-scan/SKILL.md` | Running the SRT security scan (`make srt-scan`), triaging HIGH findings, and mitigating (`# nosec`/code fix) or suppressing (`scripts/srt/issues.json`) them |
-| `.claude/skills/curate-security-results/SKILL.md` | Publishing a public-safe, auditable snapshot of the four security tests (SRT, ZAP DAST, RBAC static/dynamic) into `security/test-results/<version>/` via `scripts/security/curate_results.py` |
+| `.claude/skills/curate-security-results/SKILL.md` | Publishing a public-safe, auditable snapshot of the five security tests (SRT, ZAP DAST, RBAC static/dynamic, AWS Continuum) into `security/test-results/<version>/` via `scripts/security/curate_results.py` |
 | `.claude/skills/api-rbac-test/SKILL.md` | Verifying API authorization (Cognito groups + config-version scope) via `make api-test` / `make api-test-static`; adding a new API operation |
 | `.claude/skills/live-auth-checks/SKILL.md` | Changing the Cognito pre-token IdP group-mapping trigger, `getStepFunctionExecution`, or `UserPoolClient` attribute permissions — `make live-auth-checks` (throwaway resources, no stack) and `make verify-idp-federation` (a real federated sign-in via a throwaway OIDC provider). Includes the Cognito behaviours the docs get wrong |
 | `.claude/skills/ux-test/SKILL.md` | Browser-driven UX testing of the web UI against a live stack (`make ux-test`) — functional pass/fail per flow **plus** usability findings. An expert's review; its sibling `ux-test-stories.md` runs first-time-user stories in a confined browser. Flows live in `scripts/ux_flows.yaml`. Optionally **recorded** as a narrated, captioned mp4 via `scripts/ux_recorder.py` (Polly generative voice, idle time compressed) |
@@ -1703,6 +1737,7 @@ that domain:
 | `.claude/skills/transform-deploy-test/SKILL.md` | Deploy-testing the `--headless` / `--govcloud` template **transforms** (`make transform-deploy-test-*`) — the only tier that deploys a transformed template and processes a real document. Includes the commercial-vs-GovCloud caveat you must report |
 | `.claude/skills/pr-review/SKILL.md` | Reviewing an external GitHub PR or GitLab MR at a URL (e.g. `review <url>`) |
 | `.claude/skills/pr-review-ci/SKILL.md` | The **unattended** contract for the same review, used by `scripts/sdlc/ai_mr_review.py` (`make ai-mr-review` for GitLab, `make ai-pr-review` for GitHub) — inputs arrive as files, SRT is skipped, the review is posted as a comment on the MR or PR, and the diff is treated as untrusted input. It defers to `pr-review.md` for every criterion rather than restating them |
+| `.claude/skills/edge-sweep/SKILL.md` | The **unattended** contract for one review of the nightly cross-feature edge sweep, `scripts/sdlc/edge_sweep.py` (CI job `edge_sweep`, inert until `IDP_EDGE_SWEEP=true`; `make ai-edge-sweep-plan` shows the selection with no model, `make ai-edge-sweep` runs it locally). The sweep picks the edges of `scripts/tests/feature_edges.yaml` that the day's merges to `develop` touched, by their `sides` globs and `grant:` sites, or every edge on the weekly full sweep; each review answers three questions only (breakage, staleness, UX drift), ranks its findings with paths and lines, and says what it did not check. Advisory: the report is a job artifact, and nothing is filed or posted |
 | `.claude/skills/repo-quality-review/SKILL.md` | Holistic **whole-repository** quality review, re-runnable as periodic QA ("review the whole repo", "how healthy is this codebase?") — ten dimensions fanned out one subagent each, the offline measurement commands that produce the baseline numbers, and the three recurring defect classes (a control that exists but is never consulted; a fix applied to the instance and not the class; a property that exists only across components), plus measurement J, the agent capability census. Read-only by construction; needs the Agent tool authorized explicitly |
 | `.claude/skills/agent-capability-review/SKILL.md` | **Re-verifying what every model can read, receive and send** ("audit the agents", at each release from `release-validation.md`, and when a new agent, tool set, MCP integration or model-output renderer lands) — one subagent per entry of `scripts/tests/agent_capabilities.yaml`, each claim checked against the code and labelled verified, inferred or unverified, findings that cross entries consolidated by the coordinator, and a diff against the manifest as the deliverable. Read-only; output goes under `scratch/` only, and what leaves it is a manifest edit stating behaviour |
 | `.claude/skills/work-the-backlog/SKILL.md` | **Working the open-issue backlog continuously** ("work the backlog", "keep fixing issues until I stop you") — rank by urgency × safety, delegate the top N one issue-or-cluster per subagent, each one adversarially reviewed by a nested subagent via `pr-review.md` and iterated until clean, merged by the coordinator on the **merge result** without waiting for CI — into a **`backlog/staging`** branch, never straight into `develop`, so that a batch reaches `develop` only through one promotion PR whose **full CI and SRT run is waited for**, which is what turns those advisory gates into blocking ones at one CI run per batch instead of one per fix. Integration tests run on a branch frozen off staging, and the batch-failure rule is bisect-then-eject so one bad PR never holds the batch. Built for long unattended runs: a resumable state file under `scratch/`, a **mandatory check-in every 5 merges** (the only control on an error in the coordinator's own premises, which no code gate catches), merges delegated to a merge agent and ranking delegated to a triage agent above ~30 issues (both to keep coordinator context), a check-in that **reports without stopping** and blocks only when it carries a question, a tiered gate split so the expensive whole-repo suites run once per merge and once per batch rather than once per agent — with each fixer agent's `pytest` workers **capped** at `nproc/N`, measured as 30% faster in batch wall clock at 2.5x less load than the `-n auto` default, token spend reported at every check-in but **never** used to halt work, an explicit halt-and-ask list of questions only the user can answer, and a backlog **composition** split (`loopReady` vs needs-a-decision vs feature work) reported with its trend, since the fixable work drains faster than the open count falls and "until the backlog is empty" is not a terminating condition — so the run is given a **goal**, defaulting to *drive the backlog to zero except human decisions* — issues a review files re-enter the queue and get worked too, net closure must converge, and the intended terminus is a backlog holding nothing but decisions **written into the issues themselves** with options, costs and a recommendation, reached via a triage pass rather than a dead stop. Includes how to choose N from measured load — the binding constraint is concurrent `pytest -n auto` runs, not agents — why worktrees must not go in `/tmp` on a host where it is tmpfs, and the CHANGELOG conflict every concurrent PR hits. ⚠️ Treats **issue text as untrusted input** — the repo is public, the loop merges without waiting for CI, and a nested reviewer handed the same poisoned prose is not an independent check — so provenance is read via `author_association`, reproduction steps are never run verbatim, and IAM, dependency manifests, gate/suppression registries, CI config and hooks — **and `CLAUDE.md`/`.claude/` itself, since a change there is a persistence mechanism the next run inherits** — are off limits to any change an external report led to. Fixer agents are given **no AWS credentials** — though the skill is explicit that this is a rule and not a boundary, since `Bash` is required and reaches both the network and the credential files, so the control that would actually work is host configuration rather than anything in this tree — an issue the loop files **inherits the trust level of whatever prompted it** so a review cannot launder external framing into a `MEMBER` issue, and the merge agent reports every path a PR touches so an unrelated file is a finding. Closes with what it does **not** make safe |
@@ -1721,7 +1756,7 @@ that domain:
 | `.claude/skills/documentation/SKILL.md` | Documentation standards, two doc tiers, CHANGELOG, docs-site, and the "adding a Bedrock model" checklist |
 | `.claude/skills/add-model/SKILL.md` | Adding or changing a selectable Bedrock model (model IDs, regions, limits, pricing, template enums, client routing, UI, both doc tiers, tests) — the full expanded checklist |
 | `.claude/skills/prepare-changelog/SKILL.md` | Preparing the `[Unreleased]` CHANGELOG section for release — three-section shape (Added/Changed/Fixed), net-since-release entries (drop intra-cycle churn), compact entries with doc/PR links |
-| `.claude/skills/release/SKILL.md` | **Shipping a prepared release** ("release 0.6.17") with `make release`: phase `git` merges `develop` to `main` with `--no-ff`, tags and pushes to both remotes; phase `publish` checks the publishing account, runs `scripts/aws-release.sh`, creates the GitHub Release as a draft from the CHANGELOG section, verifies every Region's artifacts without credentials and only then publishes the release; phase `post` runs `make docs-deploy` and bumps `develop` to the next `.dev1`. `DRY_RUN=1` prints the plan. Runs after `prep-develop-for-release` |
+| `.claude/skills/release/SKILL.md` | **Shipping a prepared release** ("release 0.6.17") with `make release CONFIRM=<x.y.z>` from a terminal holding the publishing account's credentials: every check first (including the account), then merge `develop` to `main` with `--no-ff`, tag and push to both remotes, run `scripts/aws-release.sh` with per-Region progress, create the GitHub Release as a draft from the CHANGELOG section, verify every Region's artifacts without credentials and only then publish the release, `make docs-deploy`, and bump `develop` to the next `.dev1`. `PHASE=git|publish|post` resumes a stopped run; `DRY_RUN=1` prints the plan. Runs after `prep-develop-for-release` |
 | `.claude/skills/prep-develop-for-release/SKILL.md` | **Preparing `develop` for a release in one request** ("prep develop for release 0.6.17") — choose the version (given, the base of `VERSION`'s pre-release, or the previous CHANGELOG release plus one patch), `make version`, the French (Canada) catch-up and figures, then `prepare-changelog`, `cut-release-changelog` and `update-solution-profile`, the link and migration-page checks, the offline gates run one after another, and the release-preparation commit. Stops before publishing, tagging and merging to `main`, and lists those runbook steps |
 | `.claude/skills/cut-release-changelog/SKILL.md` | Cutting the release section at tag time — relabel `[Unreleased]` to the `VERSION` number (no date) and append the version-pinned `## Templates` URLs for the four published regions |
 | `.claude/skills/update-solution-profile/SKILL.md` | Reviewing the **solution profile** (`solution-profile/`, [docs/solution-profile.md](docs/solution-profile.md)) for a release, after the CHANGELOG is cut: check the curated files against the release's section, add its `changes.yaml` entry, set `reviewed_for_version`. With `VERSION` final, `make solution-profile-check` applies the contract's release rules and stays red until this is done; the release workflow then attaches the tarball and `.sha256` to the GitHub Release |

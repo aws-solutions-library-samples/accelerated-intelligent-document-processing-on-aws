@@ -488,7 +488,8 @@ publishes beside its templates; the previous release's is the one its
 (`scripts/sdlc/terraform_upgrade_test.py`) deploys `FROM_MODULE_URL` with `idp-cli
 deploy --terraform`, seeds it the way tier J seeds upstream (two sample documents
 processed, an Admin and a scoped Author with random passwords and `@example.com`
-emails, one configuration edit through the API, a baseline and a test set), snapshots
+emails, one configuration edit through the API in a profile of the test's own,
+`tfup-edited`, a baseline and a test set), snapshots
 every bucket and table once the deployment has stopped writing, then runs `idp-cli
 deploy --terraform` again against `TO_MODULE_URL` — with neither `--parameters` nor
 `--admin-email`, so the remembered parameters are exercised, and **never** with
@@ -500,9 +501,14 @@ continues from `WORK_DIR`).
 **Pass:** exit 0 and `result.json` status `PASS`, which means the upgrade applied, every
 bucket, table, user pool and key still has the physical identity it had before (matched
 by name, so a resource a `moved` block relocated passes and a replaced one does not),
-the snapshot compare found no lost or changed object or item beyond the configuration
-rows every deploy rewrites and the attributes the index backfill adds, both users signed
-in with their old passwords and kept their scope, the configuration edit survived, the
+the snapshot compare found no lost or changed object or item beyond the rewrites an
+upgrade makes by design (each a named rule in the driver's `UPGRADE_REWRITES` and
+`upgrade_item_change`: the per-run custom-resource records, the label template, the
+configuration library and sample copies, the web UI entry page, and the configuration
+rows every deploy rewrites, `default` among them, which an upgrade re-saves from the
+preset as a new revision) and the attributes the index backfill adds, both users signed
+in with their old passwords and kept their scope, the configuration edit in `tfup-edited`
+survived, the
 label stack's description names `VERSION`, and a document uploaded after the upgrade
 reached `COMPLETED` on the deployment's own state machine. Record the per-phase table
 from `summary.txt`, the upgrade plan's add / change / destroy counts, and any finding.
@@ -513,6 +519,57 @@ customer upgrading would hit, so report the addresses and what the release did t
 rather than re-running with the override. One measured shape: turning a feature's
 parameter back off deletes the resources that feature created, which CloudFormation
 would also do — the finding is then the parameter, not the module.
+
+### L. AWS Continuum penetration test (a throwaway stack of `VERSION`, behind a proxy)
+
+The one tier in which an outside attacker, not this repository's own checks, probes the
+deployed web UI and REST API as a signed-in Admin, Author and Viewer. It is manual and
+**costs money**: a run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS`
+(at least 20), and no CI schedule runs it. State that cap to the user and get an explicit
+go-ahead before `CONFIRM=1`; check the plan first.
+
+```bash
+make stacktest-continuum DRY_RUN=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main_<VERSION>.yaml> ADMIN_EMAIL=<you>@example.com REGION=<region>
+make stacktest-continuum CONFIRM=1 MAX_TASK_HOURS=20 TEMPLATE_URL=<idp-main_<VERSION>.yaml> ADMIN_EMAIL=<you>@example.com REGION=<region>
+```
+
+The driver (`scripts/sdlc/continuum_pentest.py`) deploys its own proxy and stack, so it
+needs neither the tier B stack nor a VPC. Run it detached and poll, like the other long
+tiers; a job runs for hours. It exports `jobstate.json`, `findings-list.json` and
+`findings-detail.json` to `scratch/continuum/<run id>/` with credential-shaped strings
+masked, then tears down (stacks, secrets, role, buckets). `ACTION=teardown RUN_ID=<id>`
+cleans up after an interrupted run, and the agent space (with its findings) is kept
+unless `KEEP_AGENT_SPACE=0`.
+
+**Pass:** exit 0, which means the job completed and was exported; it does not mean the
+findings are empty. Triage every finding against `docs/rbac.md`: a confirmed one is a
+release finding. Maintainers fix confirmed findings directly, with neutral commit, PR and
+`CHANGELOG.md` text that says what the change does and not how the finding was exploited.
+The export is exploit detail, so it stays under `scratch/` and never goes into the
+validation record, an issue, a commit message or a PR description. `SECURITY.md` remains
+the route for a report from someone outside the maintainers, not for what this run finds.
+
+Record the job status, the finding counts by risk level and by validation status, and
+what each confirmed finding was triaged to. If `MAX_TASK_HOURS` ended the job
+(`errorInformation` says so), say that coverage was cut off by the cap rather than
+reporting a clean run.
+
+Once the fixes have merged, write `dispositions.json` next to the export in
+`scratch/continuum/<run id>/`: a JSON object mapping each finding id to
+`{"status": "fixed", "pr": <number>}` or `{"status": "accepted", "reason": "<one line,
+120 characters at most>"}`. Every finding that is not a false positive needs an entry,
+including the ones that were not reproduced. Then publish the record:
+
+```bash
+make security-results CONTINUUM_DIR=scratch/continuum/<run id> [CONTINUUM_TASK_HOURS_USED=<hours>]
+```
+
+The curator writes `security/test-results/<VERSION>/continuum.md` with the run date,
+the cap, counts by risk level and validation status, and one line per confirmed or
+not-validated finding giving a coarse category and its disposition. It refuses, and writes
+nothing, while a finding has no disposition. The export does not carry the task hours
+used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
+not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
 ## Operating a multi-hour run — what actually goes wrong
 
@@ -593,8 +650,8 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 
 | Deliverable | Path | Notes |
 |---|---|---|
-| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier A–I gets a row, including the ones that were NOT RUN, with the reason |
-| Security results | `security/test-results/<VERSION>/` | produced by `make security-results`; eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding |
+| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–L) gets a row, including the ones that were NOT RUN, with the reason |
+| Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
 | Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |
 

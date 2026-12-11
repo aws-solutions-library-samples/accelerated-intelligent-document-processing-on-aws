@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE definitions [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m5" name="m5" namespace="urn:test:m5">
+  <decision id="d" name="d"><variable id="d_v" name="d"/><literalExpression id="e"><text>"&xxe;"</text></literalExpression></decision>
+</definitions>

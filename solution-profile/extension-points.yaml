@@ -218,6 +218,9 @@ extension_points:
         (fail-fast).
       - >-
         Read only on the LLM extraction path, so it has no effect in BDA mode.
+      - >-
+        Not applied to sharded Advanced sections, whose shards are built from the
+        class or configured extraction prompt; each such section logs a warning.
       - Image bytes are never sent, only S3 URIs.
     effort: M
     upgrade_risk: medium
@@ -504,6 +507,8 @@ extension_points:
     evidence:
       - docs/feature-platform.md
       - docs/feature-platform-developer-guide.md
+      - docs/feature-platform-developer-guide.md#optional-side-navigation-entries
+      - docs/feature-platform.md#an-extension-as-the-home-page
       - lib/idp_feature_sdk/README.md
       - feature-platform/feature-template
     status: preview
@@ -518,8 +523,13 @@ extension_points:
         platform off deletes its resources, so extension stacks are uninstalled
         first.
       - >-
-        The UI bundle is a UMD module sharing the host's React and Cloudscape
-        globals, so host UI upgrades can affect it.
+        The UI bundle is a UMD module of at most 1 MiB sharing the host's React,
+        React Router and Cloudscape globals, so host UI upgrades can affect it.
+      - >-
+        An extension's page can be the web UI's home page (DefaultFeatureId), add
+        side-navigation entries, supply the help panel and be deep-linked below
+        #/features/<featureId>/; LandingFeatureGroups reduces the navigation for the
+        listed groups without changing what they may open.
     effort: L
     upgrade_risk: high
     modes: [bda, pipeline]

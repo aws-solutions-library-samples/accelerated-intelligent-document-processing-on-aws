@@ -76,6 +76,7 @@ For data analysis queries, the Analytics Agent follows this workflow:
 The Agent Analysis feature implements a security-first design:
 
 - **Sandboxed Execution**: All Python code runs in the AWS-managed Bedrock AgentCore Code Interpreter. A session holds no AWS credentials and cannot reach public internet hosts, but it can reach Amazon S3 in its own region; see [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)
+- **Caller's Rows Only**: Every query returns only the rows of the documents the signed-in user may read: their configuration-profile scope, and no Test Studio run documents for a role without Test Studio. The limit is applied in code by rewriting the query before Athena runs it, and a query that cannot be limited is refused; see [Analytics queries return only the caller's rows](./rbac.md#analytics-queries-return-only-the-callers-rows)
 - **Secure Data Transfer**: Query results are transferred via S3 and AgentCore APIs, never through direct file system access
 - **Session Management**: Code interpreter sessions are properly managed and cleaned up after use
 - **Minimal Permissions**: Each component requests only the necessary AWS permissions
@@ -206,6 +207,20 @@ The registered agents are in `lib/idp_common_pkg/idp_common/agents/factory/regis
 The **Quick Start** agent is registered there too, but it is left out of this list:
 it runs only from its own panel, which offers it to Admins (see
 [Quick Start](quick-start.md)), and `submitAgentQuery` refuses a query that names it.
+
+**Selecting Code Intelligence or an External MCP agent with a data agent.** Both
+send their query to a service outside your deployment, so a query uses them under
+the same rule as the Agent Companion Chat (see
+[Opt-in agents and conversations that hold your data](agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
+Selecting one is what opts in to it. Once the Analytics Agent or the Error Analyzer
+Agent has returned a result while answering the query, an opt-in agent that is also
+selected answers that it is not available instead of running. One that is used
+before any data agent has returned a result runs normally, and one selected on its
+own always runs, because no data-agent result can reach it. So "Select All Agents"
+still works; to get both a code answer and an answer about your data, ask them as
+two separate queries. While the selection holds a data agent together with another
+agent, which "Select All Agents" does whenever the deployment has both, a note under
+the agent list says so before you submit.
 
 **Agent Selection Tips:**
 

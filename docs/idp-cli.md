@@ -43,6 +43,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [download-results](#download-results)
   - [use-as-baseline](#use-as-baseline)
   - [list-versions](#list-versions)
+  - [document-history](#document-history)
   - [delete-documents](#delete-documents)
   - [generate-manifest](#generate-manifest)
   - [validate-manifest](#validate-manifest)
@@ -421,8 +422,8 @@ idp-cli deploy [OPTIONS]
 
 **Headless mode:**
 
-- `--headless` can be combined with `--from-code .` (builds both variants and deploys the headless one) or used standalone against a pre-published template (the CLI downloads, transforms to headless, uploads to a temporary S3 location in your account, and deploys).
-- When `--headless` is used without `--from-code`, the region **must** have a pre-published `idp-main.yaml`. For GovCloud (`us-gov-*`) or any unsupported region, add `--from-code .`.
+- `--headless` can be combined with `--from-code .` (builds both variants and deploys the headless one) or used standalone against a pre-published template (the CLI downloads, transforms to headless, uploads to `idp-accelerator-artifacts-<account>-<region>` in your account, and deploys). `--govcloud` without `--from-code` works the same way, in the regions that have a pre-published template. That bucket is the one `idp-cli publish` uses; if it does not exist yet, the deploy creates it the same way publish does (versioned, with the `EnforceSSLOnly` policy), and if a bucket of that name exists but belongs to another account, the deploy stops before uploading. This path always uses that default bucket name; `--bucket-basename` applies only with `--from-code`.
+- When `--headless` or `--govcloud` is used without `--from-code`, the region **must** have a pre-published `idp-main.yaml`. For GovCloud (`us-gov-*`) or any unsupported region, add `--from-code .`.
 - GovCloud regions are auto-detected and receive GovCloud-appropriate configuration defaults (ARN partition fixes, GovCloud Bedrock models, `lending-package-sample-govcloud` configuration preset).
 - See the [Headless Deployment Guide](./headless-deployment.md) and [GovCloud Deployment Guide](./govcloud-deployment.md) for details.
 
@@ -520,7 +521,7 @@ idp-cli deploy \
 
 # Deploy a HEADLESS stack in a commercial region (no UI — API-only)
 # The CLI downloads the published template, transforms it to headless,
-# uploads to a temporary S3 location, and deploys.
+# uploads it to your account's artifacts bucket (created if needed), and deploys.
 idp-cli deploy \
     --stack-name my-idp-headless \
     --region us-east-1 \
@@ -595,7 +596,7 @@ idp-cli publish [OPTIONS]
 **Options:**
 - `--source-dir` (default: `.`): Path to the IDP project root directory
 - `--region` (required): AWS region where artifacts will be uploaded and deployed
-- `--bucket-basename`: S3 bucket basename for artifacts (region is appended automatically; auto-generated if not provided)
+- `--bucket-basename`: S3 bucket basename for artifacts (region is appended automatically; auto-generated if not provided). Without it, publish uses `idp-accelerator-artifacts-<account>-<region>`, and an existing bucket of that name is used only if your account owns it: every request publish makes to it, and the `sam package` and `aws s3 sync` runs that upload to it, are preceded by a check that it does. If a bucket of that name belongs to another account, publish stops with an error naming the bucket and uploads nothing. A bucket whose name is not this account's default artifacts bucket is used as given
 - `--prefix`: S3 key prefix for artifacts (default: `idp-cli`)
 - `--headless`: Also generate a **headless (no-UI) template variant**. For commercial regions this produces `idp-main.yaml` **and** `idp-headless.yaml`; for GovCloud (`us-gov-*`) the headless template is additionally updated with GovCloud configuration defaults (ARN partition, GovCloud Bedrock models, `lending-package-sample-govcloud` preset).
 - `--govcloud`: Also generate the **GovCloud template variant** — the full Web UI with every `AWS::CloudFront::*` resource removed and API Gateway UI hosting forced. Writes `.aws-sam/idp-govcloud.yaml` beside `idp-main.yaml` and uploads it as `idp-govcloud.yaml`. The transform is linted against a GovCloud region, so an unsupported resource type that survived it fails the publish with the `cfn-lint` finding rather than at deploy time. Deploy the result with `idp-cli deploy --template-file .aws-sam/idp-govcloud.yaml`, or build and deploy in one step with `idp-cli deploy --from-code . --govcloud`.
@@ -968,11 +969,11 @@ With `--from-code`, `deploy --terraform` first builds and publishes the template
 
 `deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role both the `aws` and `awscc` providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
 
-When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. That is a consistency check of the copy idp-cli reads, against the manifest beside it: Terraform downloads the module again itself, and that download is not checked. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
+When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. Terraform runs the copy idp-cli checked: the zip is extracted into `.idp-module/` in the deployment directory and `main.tf` names that local path as the module `source`, so `terraform init` makes no module download (it can still download providers). Keep `.idp-module/` with the directory: `delete --terraform` needs it. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
 
-The command writes `main.tf` (the aws and awscc providers in the region and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module source changed since the last deploy from that directory, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. Output streams to stderr. State is local in that directory by default. With `--terraform-state s3` it is kept in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory that already holds a local state is refused. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is written as an `s3::` source so Terraform downloads it with your AWS credentials.
+The command writes `main.tf` (the aws and awscc providers in the region and `module "idp"`), `terraform.tfvars` and `idp-cli-parameters.json` (both created readable by their owner only, as they can hold `NoEcho` values) into the directory. It then runs `init` (with `-upgrade` only when the module changed since the last deploy from that directory, compared by the sha256 of its zip because `main.tf` always names `./.idp-module`, so providers do not float otherwise), `plan -out`, and `show -json` on the saved plan, and refuses the plan, applying nothing and listing the addresses, if it deletes or replaces a resource that holds data or that CloudFormation would retain (the `statefulAddresses` and `retainedAddresses` of the installed and the new module). `--terraform-allow-replace-stateful` applies such a plan anyway, losing those resources' data. Otherwise it applies exactly the saved plan. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan would create an `aws_iam_role_policy`, warns, naming each one: those roles are missing an inline policy until the next apply, so run the same command again, then `terraform plan` in the directory to confirm nothing is left to create (that second deploy does not repeat the check). When an update cannot read which module the directory was on (neither `.terraform/` nor `.idp-module/` there), it warns that the check did not run instead, which matters only if the deployment was ever on a module before 0.6.16. It never applies that second plan itself, and a follow-up plan that fails is a warning, not an error. Output streams to stderr. State is local in that directory by default. With `--terraform-state s3` it is kept in an encrypted, versioned S3 bucket `idp-tf-<stack-name>-<account>-<region>`, which the CLI creates if missing and never deletes, locked with the DynamoDB table `idp-tf-lock-<stack-name>`; a directory that already holds a local state is refused. You can instead add your own backend block in another `.tf` file there. `main.tf` carries an idp-cli marker comment, and a `main.tf` without it is never overwritten. On a later deploy, as on a CloudFormation update, every parameter not passed keeps the value the deployment has, whether it was set or defaulted, and the new `--parameters` are applied over them; a parameter new in the release takes its default. The values are read from the deployment's label stack, which records each parameter's value in effect, so a second operator deploying from another directory against the same state gets the same settings, and a deployment made by an earlier `idp-cli` keeps its defaulted values on its first upgrade. `NoEcho` values, which the label stack leaves out, come from the directory's `idp-cli-parameters.json`, which after each apply records every parameter's value in effect by CloudFormation parameter name. Before the plan the command lists the kept values that differ from the new module's defaults and the new parameters that took their defaults. Without a label stack (`enable_cfn_stack_label = false`), a directory an earlier `idp-cli` wrote holds only the passed values, so the parameters never passed take the new defaults, and the command warns, naming each whose default changed (see [Upgrading](./terraform.md#upgrading)). An S3 module URL is read with your AWS credentials first, so a private bucket works; if S3 refuses that read (`AccessDenied` or 403) the object is read again unsigned, so a public module deploys even when your identity policy grants no `s3:GetObject` on its bucket, and if both fail the error names both attempts.
 
-`delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve`, and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
+`delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) needs the deployment directory's `.idp-module/`, the module `main.tf` names, and refuses before running anything if it is missing or is not the module `main.tf` records. It uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve`, and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
 
 Plain `deploy` and `delete` (without `--terraform`) refuse a Terraform deployment's label stack.
 
@@ -1282,10 +1283,10 @@ and refuse the same requests. See
 - `--skip`: An optional step to leave out of the run (`assessment`,
   `policy_rule_validation`, `summarization`, `evaluation`); repeat for several. A
   skipped step keeps the output it has
-- `--profile`: Configuration profile to process the documents under (default: the
-  profile each document was processed with). Another profile starts at the beginning
-  only
-- `--revision`: Revision of `--profile` to process the documents under
+- `--config-profile`: Configuration profile to process the documents under (default:
+  the profile each document was processed with). Another profile starts at the
+  beginning only. (`--profile` is the AWS profile on every command.)
+- `--config-revision`: Revision of `--config-profile` to process the documents under
 - **Document Source** (choose ONE):
   - `--document-ids`: Comma-separated document IDs
   - `--batch-id`: Batch ID to get all documents from
@@ -1621,7 +1622,14 @@ FINAL STATUS: COMPLETED | Duration: 125.4s | Exit Code: 0
 
 `review_queue`, `routed_by`, `routing_reason`, `policy_failures` and
 `policy_failure_count` are present only for a document that was placed in a review
-queue and has that value. `policy_failures` lists the first failed policy rules and
+queue and has that value. Once a review has ended, the status also shows the latest
+[review result](./review-queues.md#review-results): the review result, the review
+reason (with a reroute's target), the review note, who reviewed it and when, and the
+earlier reviews. The note and the earlier reviews come from the document's review
+status object, so they appear for a single document only. In `--format json` these
+are `review_result`, `review_reason`, `review_reason_label`, `review_target`,
+`review_note`, `reviewed_by`, `reviewed_at` and `review_results` (each earlier
+result carries its own `review_queue`). `policy_failures` lists the first failed policy rules and
 `policy_failure_count` counts all of them.
 
 **Scripting Examples:**
@@ -1753,9 +1761,12 @@ idp-cli download-results \
 
 Promote a processed document's output to the evaluation baseline — the
 scriptable equivalent of the web UI's **More Actions › Use As Evaluation Baseline** (Admin, Author).
-Copies every output object for the document into the evaluation baseline bucket
-and sets the document's `EvaluationStatus` to `BASELINE_AVAILABLE`. Runs
-synchronously (returns once the copy is complete).
+Copies the document's own output objects into the evaluation baseline bucket,
+leaving out the outputs of any document stored beneath its key, and sets the
+existing tracking record's `EvaluationStatus` to `BASELINE_AVAILABLE` (it never
+creates a record). Runs synchronously (returns once the copy is complete). Unlike
+the web UI action, it does not refuse a document that is still processing or one
+belonging to a Test Studio run, so check those yourself.
 
 Use this to capture a manually validated result as the "ground truth" that
 future re-runs of the same document are evaluated against.
@@ -1810,6 +1821,52 @@ Output is a table of `Run ID`, `Completed`, `Config Profile`, `Pages`, and `File
 
 ---
 
+### `document-history`
+
+Print a document's [History](human-review.md#review-history), newest first, a page at
+a time: every upload, processing run, review event, review result and saved field
+edit the server recorded, then the history the document recorded before durable
+history existed, marked `(legacy)`. The entries, event codes and labels are the ones
+**Reports › History** shows in the web UI, read through the SDK's
+[`document.get_history()`](idp-sdk.md#documentget_history).
+
+It runs with your AWS credentials, which a Cognito user's configuration-profile scope
+does not limit. Entries can hold review notes and field values.
+
+**Usage:**
+```bash
+idp-cli document-history [OPTIONS]
+```
+
+**Options:**
+- `--stack-name` (required): CloudFormation stack name
+- `--document-id` (required): Document ID (its S3 input key)
+- `--kind`: `all` (default), `field_edits`, `review` (every review event) or
+  `review_results` (the events that ended a review)
+- `--limit`: Entries read per page (default 50, at most 200). A page can list fewer,
+  because the limit bounds the entries read before `--kind` is applied
+- `--next-token`: Continue from the token a previous page printed
+- `--all`: Read every page
+- `--json`: Print the result (`document_id`, `entries`, `next_token`) as JSON to
+  stdout
+- `--region`: AWS region (optional)
+
+Without `--json` the entries are printed as a table (**Time**, **Event**, **By**,
+**Details**, **Run or cycle**) on stderr, followed by `More entries: --next-token …`
+when there are more. With `--json`, stdout holds only the JSON, so it can be piped;
+everything else goes to stderr. An unknown kind, a bad token or a failed read prints
+the error and exits 1.
+
+**Examples:**
+```bash
+# The latest entries of a document
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf
+
+# Every review result, with its reason and review note, as JSON
+idp-cli document-history --stack-name my-stack --document-id batch/inv.pdf \
+    --kind review_results --all --json
+```
+
 ### `delete-documents`
 
 Delete documents and all associated data from the IDP system.
@@ -1840,8 +1897,11 @@ idp-cli delete-documents [OPTIONS]
   versioned, so the uploaded file is not kept as a recoverable noncurrent version; a
   deleted upload cannot be restored from the bucket afterwards.
 - Processed outputs from output bucket, including every version (document version history)
-- DynamoDB tracking records
+- DynamoDB tracking records, including the document's run records and its
+  [History](human-review.md#review-history) entries
 - List entries in tracking table
+- The document's review queue items (the item, its drafts and its history), on a
+  stack with review queues
 
 The input purge needs `s3:ListBucketVersions` on the input bucket and
 `s3:DeleteObjectVersion` on its objects, in addition to the unversioned permissions. With
@@ -1850,6 +1910,12 @@ longer the current object, but versions the purge could not delete (all of them,
 listing itself is refused) stay in the bucket, and the document is reported as failed with
 the input bucket named. Use `--dry-run` first: nothing a delete
 removes can be recovered.
+
+Before deleting anything, each document's delete also lists `<key>/` in the input bucket
+(`s3:ListBucket`), to find documents stored beneath the key, whose outputs share its
+output prefix and are left alone. If that listing is refused, nothing of the document is
+deleted and it is reported as failed, so the delete can be run again once the permission
+is in place.
 
 **Exit codes:** `No documents found for batch …` with exit 0 means the selector matched
 nothing, and that is all it means. A failure while finding the documents — a throttled or
@@ -2127,6 +2193,24 @@ idp-cli validate-manifest --manifest documents.json
 ```
 
 ---
+
+### `attributes`
+
+Look documents up by a [document attribute](./document-attributes.md#looking-documents-up-by-attribute).
+Every subcommand takes `--stack-name` and `--region`, and `--json` prints the
+result to stdout.
+
+| Command | What it does |
+|---|---|
+| `attributes indexed-keys [--set KEY ...] [--clear]` | Show the indexed keys, or replace them. Nothing is indexed by default |
+| `attributes lookup --key KEY --value VALUE [--type string\|number\|boolean] [--limit N] [--next-token T]` | One page of the documents whose attribute holds the value. The type defaults to `string`; `42` as a number and `"42"` as a string are different values |
+| `attributes backfill-index [--dry-run]` | Index documents ingested before a key was added, and drop entries for keys no longer indexed. Scans the whole tracking table |
+
+```bash
+idp-cli attributes indexed-keys --stack-name my-stack --set account_id
+idp-cli attributes backfill-index --stack-name my-stack
+idp-cli attributes lookup --stack-name my-stack --key account_id --value ACME-0042
+```
 
 ### `list-batches`
 
@@ -2656,6 +2740,8 @@ exit $?
 
 Stop all running workflows for a stack. Useful for halting processing during development or when issues are detected.
 
+Unless `--skip-purge` is given, it also aborts every document that has not started: those in `QUEUED`, and those in `MALWARE_SCANNING`, held at the malware-scanning gate, whose verdict would otherwise admit them after the purge. Each is set to `ABORTED` only if it is still in that status. See [Malware Scanning](malware-scanning.md#aborting-a-document-that-is-waiting-for-its-verdict).
+
 **Usage:**
 ```bash
 idp-cli stop-workflows [OPTIONS]
@@ -2885,7 +2971,7 @@ Validate a configuration file against system defaults and Pydantic models. Catch
 - **Placeholder Validation** - Ensures required placeholders are present in custom task_prompts:
   - `ocr.task_prompt` (bedrock only): Requires `{DOCUMENT_IMAGE}`
   - The task prompt of each classification call the strategy makes (for example `classification.combined.page.task_prompt`): Requires `{DOCUMENT_TEXT}` OR `{DOCUMENT_IMAGE}`. `{DOCUMENT_IMAGE}` may appear at most once (comments removed), because classification refuses the prompt otherwise. The prompt is checked as classification builds it: after the placeholder removal `modality.images: false` applies (every `{DOCUMENT_IMAGE}` is removed), and with the class-confidence block (`task_prompt_topk`, `task_prompt_verbalized` and their packet variants) added, so a `{DOCUMENT_IMAGE}` inside that block is counted as classification counts it. An empty prompt is checked as the shipped prompt classification sends in its place. The section-classification prompt is not checked under `method: decision_model` unless `low_confidence.on_low_confidence` is `llm`, because it is not sent otherwise
-  - `extraction.task_prompt`: Requires `{DOCUMENT_TEXT}` OR `{DOCUMENT_IMAGE}`. `{DOCUMENT_IMAGE}` may appear at most once, because extraction refuses the prompt otherwise. The same limit is checked on the integrated-confidence extraction prompt when `extraction.confidence.mode` is `integrated`, and on each class's `x-aws-idp-extraction-task-prompt`
+  - `extraction.task_prompt`: Requires `{DOCUMENT_TEXT}` OR `{DOCUMENT_IMAGE}`. `{DOCUMENT_IMAGE}` may appear at most once, because extraction refuses the prompt otherwise. The same limit is checked on the integrated-confidence extraction prompt when `extraction.confidence.mode` is `integrated`, and on each class's `x-aws-idp-extraction-task-prompt`. Each class's `x-aws-idp-extraction-task-prompt` must also contain `{DOCUMENT_TEXT}` OR `{DOCUMENT_IMAGE}` once comments are removed, because it replaces `extraction.task_prompt` for that class; the error names the class
   - `extraction.confidence.task_prompt` (unless `extraction.confidence.mode` is `off`): Requires `{EXTRACTION_RESULTS}`, and at least one of `{DOCUMENT_TEXT}`, `{OCR_TEXT_CONFIDENCE}` or `{DOCUMENT_IMAGE}`. `{DOCUMENT_IMAGE}` is not required on its own, because leaving it out is how the confidence pass is made text-only. A pre-0.6 `assessment.task_prompt` is checked at this path, where the migration moves it. `{DOCUMENT_IMAGE}` may appear at most once in the prompt the confidence pass sends — this prompt with comments removed, plus `extraction.geometry.task_prompt_bbox` when `extraction.geometry.mode` is `llm` or `llm_grounded` — because the pass refuses the document otherwise. An explicit empty prompt (`task_prompt: ""`, or one holding only a comment) is refused for the same reason. Both checks run in `integrated` mode too, where the separate pass still runs for some sections; leave the key out to use the system default
   - `summarization.task_prompt`: Requires `{DOCUMENT_TEXT}`, `{EXTRACTION_RESULTS}`
 - **JSON Schema Fields** - Warns about non-standard fields (e.g., `data_type`)
@@ -3283,8 +3369,9 @@ refused with the construct it stopped at; see
 
 ### `review-queues`
 
-Administer the production [review queues](./review-queues.md): `list`, `create`,
-`update` and `delete`. The commands invoke the stack's review queues resolver function
+Administer the production [review queues](./review-queues.md) (`list`, `create`,
+`update` and `delete`) and read their [questionnaire](./review-queues.md#questionnaires)
+results (`result`, `results` and `questionnaire`). The commands invoke the stack's review queues resolver function
 with the caller's credentials, which need `lambda:InvokeFunction` on it and
 `cloudformation:DescribeStackResources` and `cloudformation:DescribeStacks` on the
 stack.
@@ -3301,19 +3388,72 @@ idp-cli review-queues create --stack-name my-stack \
 # Replace a queue's definition from a file; options given with it override it
 idp-cli review-queues update --stack-name my-stack --file approvals.yaml --disabled
 
+# Give a queue a reroute reason, so a reviewer can hand a document to another team
+idp-cli review-queues update --stack-name my-stack --id approvals \
+    --rerouted-reason fraud_team "Reroute to Fraud team" "Fraud team"
+
 # Delete a queue; the documents in it move to the Default queue
 idp-cli review-queues delete --stack-name my-stack --id approvals --yes
+
+# Give a queue a questionnaire, keep the extracted data read-only, hide the pages
+idp-cli review-queues update --stack-name my-stack --file approvals.yaml \
+    --questionnaire-file approvals-questions.yaml \
+    --extracted-data view_only --document-pages not_shown
+
+# A document's review results (a JSON list, oldest first), one review's result,
+# and the questionnaire version a result answers
+idp-cli review-queues results --stack-name my-stack --object-key claims/acme-0042.pdf
+idp-cli review-queues result --stack-name my-stack \
+    --object-key claims/acme-0042.pdf --cycle-id 1762944128000a3f9c2e1
+idp-cli review-queues questionnaire --stack-name my-stack --queue approvals --version 3
 ```
 
 `create` and `update` take the definition from `--file` (YAML or JSON), from options
 (`--id`, `--name`, `--description`, `--priority`, `--time-limit-minutes`, `--annotator`,
-`--checklist-item`, `--reject-reason`, `--skip-reason`, `--enabled` / `--disabled`), or
-both. Only the id is required to create a queue. An update replaces the definition: a
-setting left out is reset to its default, except Enabled and the skip reasons.
+`--checklist-item`, `--reject-reason`, `--release-reason`, `--accepted-reason KEY LABEL`,
+`--rerouted-reason KEY LABEL TARGET`, `--no-accepted-reasons`, `--no-rerouted-reasons`,
+`--enabled` / `--disabled`), or both; the reason options repeat. Only the id is
+required to create a queue. An update replaces the definition: a setting left out is
+reset to its default, except Enabled, the reason lists, the questionnaire, and the
+extracted-data and document-pages settings, which keep their stored values.
+`--no-accepted-reasons` and `--no-rerouted-reasons` clear those lists. See
+[Creating a queue](./review-queues.md#creating-a-queue) for what each list does.
 `update --expected-version <n>` refuses the update if the queue has been written since
 it was at version `n` (the `version` that `review-queues list --json` shows), so two
 editors cannot overwrite each other unnoticed; without it the update replaces
 whatever is stored.
+
+Three options set a queue's questionnaire. `--questionnaire-file` takes a YAML or
+JSON file holding a mapping with a `questions` list, each question in the shape
+[Questionnaires](./review-queues.md#questionnaires) describes (a question with no
+`key` gets one from its label). A changed set of questions is saved as the next
+version, and the server refuses an invalid one with `BAD_QUESTIONNAIRE`, naming what
+is wrong. `--extracted-data` is `edit`, `view_only` or `hidden`, and
+`--document-pages` is `shown` or `not_shown`. A definition file may carry the same
+three settings (`questionnaire`, `extracted_data` or `extractedData`,
+`document_pages` or `documentPages`); an option overrides the file.
+
+```yaml
+# approvals-questions.yaml
+questions:
+  - label: Approve this name change?
+    type: yes_no
+    required: true
+  - label: Why not?
+    type: choice
+    choices:
+      - label: Name doesn't match the account
+      - label: Document unreadable
+    show_when: {question: approve_this_name_change, operator: is, values: [false]}
+```
+
+`result`, `results` and `questionnaire` print JSON to stdout and nothing else there:
+a result (or `null` when that review saved no result), a list of results, or a
+questionnaire version. A result is the JSON object
+[The result](./review-queues.md#questionnaires) shows. Its answers are what a person
+typed or chose, so treat them as data. The CLI reads results but cannot submit
+answers, complete or reject a review: people do that in the web UI or through the
+REST API.
 
 A profile's routing rules name a queue by its id, and a save is refused when a
 routing rule names a queue the stack does not have, so create the queue first.
@@ -3569,7 +3709,8 @@ and download its own tenant's document and is refused the other's. On a Strict
 stack it also uploads a document outside every tenant, which must be refused at
 ingest, and one under the first tenant's prefix whose metadata names the second
 tenant's profile, which must be refused or processed under the first tenant's own
-profile, never the second's. It temporarily enables
+profile, never the second's; a document held for review under the first tenant's
+profile counts as processed under it. It temporarily enables
 admin password authentication on the app client and restores the original setting,
 and it removes every user and object it created; a cleanup failure is reported as an
 error. Each tenant needs an enabled prefix mapping to one of its own profiles before
@@ -3688,6 +3829,17 @@ directory, not the file.
 
 The command prints the path it wrote to, and prints a note when a class id had to
 be rewritten to produce it.
+
+**Permissions when saving to a profile.** With `--config-profile` the discovered
+class is saved under the profile's discovery save lease, an item in the stack's
+configuration table that makes concurrent discovery jobs into one profile save one
+at a time. Besides reading and writing the profile, your credentials need
+`dynamodb:PutItem` and `dynamodb:DeleteItem` on that table. Without `DeleteItem`
+the save still succeeds, but the lease is left to expire on its own after five
+minutes, and other discovery saves into that profile wait for it in the meantime
+and may fail after a minute. The same applies to `discover-multidoc`, which saves
+each discovered class the same way. See [discovery.run()](./idp-sdk.md#discoveryrun)
+in the SDK reference.
 
 ---
 
@@ -3864,9 +4016,11 @@ UI has no control for it.
 
 ### `chat`
 
-Interactive Agent Companion Chat from the terminal. Provides access to the full multi-agent orchestrator including Analytics, Error Analyzer, Code Intelligence, and any configured External MCP Agents.
+Interactive Agent Companion Chat from the terminal. Provides access to the multi-agent orchestrator with the Analytics and Error Analyzer agents, and, when you enable them, the Code Intelligence Agent and any configured External MCP Agents. The Quick Start agent is not included.
 
 The chat command runs the same orchestrator as the Web UI's Agent Companion Chat, but locally in your terminal — with real-time streaming and multi-turn conversation support.
+
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
 
 Agents wrap their private reasoning in `<thinking>...</thinking>` and only the answer is printed. Because the response arrives as a stream of small pieces whose boundaries the service chooses, a reasoning block can be split across two of them; the terminal output is the same either way, and if a response ends mid-thought the incomplete reasoning is discarded rather than shown.
 
@@ -3880,6 +4034,9 @@ idp-cli chat [OPTIONS]
 - `--region`: AWS region (optional)
 - `--prompt`: Single-shot prompt — sends one message, prints the response, and exits. Useful for scripts and CI/CD.
 - `--enable-code-intelligence`: Enable the Code Intelligence Agent (disabled by default because it uses external third-party services)
+- `--enable-external-mcp-agents`: Enable the External MCP agents configured for the stack (disabled by default because they send queries to servers outside the deployment)
+
+The agents are chosen the way the Web UI's Agent Companion Chat chooses them: once the Analytics or Error Analyzer agent has returned a result in the session, the Code Intelligence Agent and External MCP agents answer that they are not available for the rest of it (see [Opt-in agents and conversations that hold your data](agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The `Agents:` line lists the agents the session was started with.
 
 **Examples:**
 
@@ -3902,7 +4059,7 @@ idp-cli chat --stack-name my-stack --prompt "How many documents failed today?" 2
 IDP Agent Chat
 Stack: my-stack
 
-✓ Ready  Agents: Analytics Agent · Error Analyzer Agent · Code Intelligence Agent
+✓ Ready  Agents: Analytics Agent · Error Analyzer Agent
 Type /quit to exit
 
 You: What is the avg accuracy for test run Fake-W2-Tax-Forms-20260320?

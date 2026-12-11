@@ -4,6 +4,7 @@
 """Operation classes for IDP SDK."""
 
 from .assessment import AssessmentOperation
+from .attributes import AttributeOperation
 from .batch import BatchOperation
 from .chat import ChatOperation
 from .config import ConfigOperation
@@ -23,6 +24,7 @@ from .testing import TestingOperation
 
 __all__ = [
     "AssessmentOperation",
+    "AttributeOperation",
     "BatchOperation",
     "ChatOperation",
     "ConfigOperation",

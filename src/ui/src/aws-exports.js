@@ -9,7 +9,7 @@ const {
   VITE_USER_POOL_ID,
   VITE_USER_POOL_CLIENT_ID,
   VITE_IDENTITY_POOL_ID,
-  // HTTP API base URL + Lambda streaming endpoint. The thin REST client
+  // REST API base URL + Lambda streaming endpoint. The thin REST client
   // (src/api/) posts queries/mutations to ${VITE_API_BASE_URL}/op/<field>;
   // chat streams come from VITE_STREAM_URL. (AppSync has been removed.)
   VITE_API_BASE_URL,

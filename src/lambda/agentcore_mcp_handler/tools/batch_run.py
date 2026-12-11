@@ -3,15 +3,16 @@
 
 """Batch run tool for processing documents"""
 
-import logging
 import base64
-import boto3
+import logging
 import os
 from typing import Any, Dict, Optional
 
+import boto3
+
 from idp_common import mcp_access
 
-from .base import NO_CALLER, IDPTool
+from .base import NO_CALLER, IDPTool, unexpected_error_text
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class BatchRunTool(IDPTool):
         name: Optional[str] = None,
         prefix: Optional[str] = None,
         profile: Optional[str] = None,
+        attributes: Any = None,
         caller: Any = None,
         **kwargs
     ) -> Dict[str, Any]:
@@ -58,8 +60,15 @@ class BatchRunTool(IDPTool):
         document the caller may not see into a profile they can. And the profile
         the uploaded document will process under is resolved before anything is
         written and refused if it is outside the scope.
+
+        ``attributes`` is an optional object of caller-supplied document attributes,
+        attached to every document the call queues (see
+        ``docs/document-attributes.md``). It is validated by the shared rules before
+        anything is written, and an invalid set is refused naming keys and reasons,
+        never values. The SDK carries it from there, choosing inline metadata or the
+        sidecar exactly as it does for any other caller.
         """
-        logger.info(f"=== Batch Run Tool ===")
+        logger.info("=== Batch Run Tool ===")
         logger.info(f"Version: {TOOL_VERSION}")
         logger.info(f"Parameters: location={location}, content={'<base64>' if content else None}, name={name}, prefix={prefix}")
 
@@ -69,6 +78,9 @@ class BatchRunTool(IDPTool):
         validation = self._validate_parameters(location, content, name)
         if not validation['valid']:
             return validation['error_response']
+        attributes, refusal = self._validate_attributes(attributes)
+        if refusal:
+            return refusal
 
         scoped = caller is not None and caller.scope is not None
         if scoped and location and not content:
@@ -84,9 +96,33 @@ class BatchRunTool(IDPTool):
 
         # Route to appropriate handler
         if content:
-            return self._process_base64_content(content, name, prefix, profile, caller)
+            return self._process_base64_content(
+                content, name, prefix, profile, caller, attributes
+            )
         else:
-            return self._process_s3_location(location, prefix, profile)
+            return self._process_s3_location(location, prefix, profile, attributes)
+
+    @staticmethod
+    def _validate_attributes(attributes: Any):
+        """``(validated attributes or None, None)``, or ``(None, error response)``.
+
+        The rules are ``idp_common.document_attributes``'s, the single home of them;
+        the SDK applies the same function again, which is harmless and keeps it the
+        authority. Checked here too only so that an invalid set is refused before the
+        content path writes anything to the MCP bucket.
+        """
+        if attributes is None or attributes == {}:
+            return None, None
+        from idp_common.document_attributes import validate_attributes
+
+        try:
+            return validate_attributes(attributes), None
+        except ValueError as e:
+            return None, {
+                'success': False,
+                'error': 'invalid_attributes',
+                'message': str(e),
+            }
 
     def _validate_parameters(self, location: Optional[str], content: Optional[str], name: Optional[str]) -> Dict[str, Any]:
         """Validate parameters and return validation result"""
@@ -126,7 +162,11 @@ class BatchRunTool(IDPTool):
         return {'valid': True}
 
     def _process_s3_location(
-        self, location: str, prefix: Optional[str], profile: Optional[str] = None
+        self,
+        location: str,
+        prefix: Optional[str],
+        profile: Optional[str] = None,
+        attributes: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Process S3 location using IDPClient public API"""
         try:
@@ -140,6 +180,7 @@ class BatchRunTool(IDPTool):
                 recursive=True,
                 batch_prefix=batch_prefix,
                 config_profile=profile,
+                attributes=attributes,
             )
 
             return {
@@ -153,11 +194,11 @@ class BatchRunTool(IDPTool):
                 'message': f"Successfully queued {result.documents_queued} documents for processing"
             }
         except Exception as e:
-            logger.error(f"S3 processing failed: {e}", exc_info=True)
+            text = unexpected_error_text(e, operation='MCP process (S3 location)')
             return {
                 'success': False,
                 'error': 'processing_failed',
-                'message': f'Failed to queue documents for processing: {str(e)}'
+                'message': f'Failed to queue documents for processing: {text}'
             }
 
     def _process_base64_content(
@@ -167,6 +208,7 @@ class BatchRunTool(IDPTool):
         prefix: Optional[str],
         profile: Optional[str] = None,
         caller: Any = None,
+        attributes: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Process base64 content by uploading to MCP temp S3 first, then processing via IDPClient"""
         try:
@@ -196,7 +238,10 @@ class BatchRunTool(IDPTool):
             # the SDK copies the document to in the Input bucket.
             if caller is not None and caller.scope is not None:
                 refusal = self._refuse_destination(
-                    f"{batch_id}/{os.path.basename(name)}", profile, caller
+                    f"{batch_id}/{os.path.basename(name)}",
+                    profile,
+                    caller,
+                    attributes,
                 )
                 if refusal:
                     return refusal
@@ -231,6 +276,7 @@ class BatchRunTool(IDPTool):
                 batch_prefix=batch_id,
                 batch_id=batch_id,
                 config_profile=profile,
+                attributes=attributes,
             )
             logger.info(f"Batch processing completed: batch_id={result.batch_id}, queued={result.documents_queued}")
 
@@ -244,15 +290,19 @@ class BatchRunTool(IDPTool):
             }
 
         except Exception as e:
-            logger.error(f"Base64 processing failed: {e}", exc_info=True)
+            text = unexpected_error_text(e, operation='MCP process (content)')
             return {
                 'success': False,
                 'error': 'processing_failed',
-                'message': f'Failed to queue document for processing: {str(e)}'
+                'message': f'Failed to queue document for processing: {text}'
             }
 
     def _refuse_destination(
-        self, object_key: str, profile: Optional[str], caller: Any
+        self,
+        object_key: str,
+        profile: Optional[str],
+        caller: Any,
+        attributes: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Why an upload to ``object_key`` is refused for ``caller``, or ``None``.
 
@@ -263,6 +313,7 @@ class BatchRunTool(IDPTool):
         for availability of the UI's primary action, and an MCP caller with a scope
         can retry.
         """
+        from idp_common.config.attribute_mappings import AttributeMappingStore
         from idp_common.config.configuration_manager import ConfigurationManager
         from idp_common.config.prefix_mappings import (
             PrefixMappingStore,
@@ -299,6 +350,12 @@ class BatchRunTool(IDPTool):
             published_revision=manager.resolve_published_revision,
             profile_exists=profile_exists,
             allowed_profiles=list(caller.scope),
+            # A profile an attribute mapping would claim (#1851) is scope-checked
+            # like a named one; read only when the caller sent attributes.
+            attributes=attributes,
+            attribute_mappings=(
+                AttributeMappingStore(table).list() if attributes else []
+            ),
         )
         refused = {
             'success': False,

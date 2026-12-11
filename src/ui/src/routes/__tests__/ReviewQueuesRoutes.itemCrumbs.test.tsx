@@ -13,7 +13,7 @@ import React from 'react';
 import { IntlProvider } from 'react-intl';
 import { render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const role = {
@@ -57,7 +57,7 @@ vi.mock('../../components/edit-screen/test-set-item-edit-adapter', () => ({
     const queue =
       testSetName.value === undefined
         ? null
-        : { testSetId, name: testSetName.value, skipReasons: [], documents: [{ objectKey, sections: [], claimedByMe: true }] };
+        : { testSetId, name: testSetName.value, releaseReasons: [], documents: [{ objectKey, sections: [], claimedByMe: true }] };
     return {
       queue,
       doc: queue?.documents[0] ?? null,
@@ -70,7 +70,7 @@ vi.mock('../../components/edit-screen/test-set-item-edit-adapter', () => ({
       loadSection: vi.fn(),
       reloadToken: 0,
       applyAndComplete: vi.fn(),
-      skip: vi.fn(),
+      release: vi.fn(),
     };
   },
 }));

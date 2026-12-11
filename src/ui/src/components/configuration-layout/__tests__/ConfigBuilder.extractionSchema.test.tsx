@@ -23,11 +23,12 @@ import path from 'node:path';
 import yaml from 'js-yaml';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
 
 import ConfigBuilder from '../ConfigBuilder';
+import { FORCED_TOOL_SETTING } from '../PromptPreview';
 
 // vitest runs from src/ui.
 const TEMPLATE = path.resolve(process.cwd(), '../../patterns/unified/template.yaml');
@@ -93,5 +94,31 @@ describe('the shipped extraction schema: Multi-instance Section Detection', () =
   it('is not shown in BDA mode, which runs no extraction step', () => {
     renderExtraction({ mode: 'simple', multi_instance_detection: { enabled: false } }, true);
     expect(visible(PANEL)).toBe(false);
+  });
+});
+
+/**
+ * Two settings make the reply match the schema, and they are different mechanisms:
+ * the forced tool is best effort, structured outputs is constrained decoding. Both
+ * sit side by side in the editor, so each label must name its own mechanism under
+ * the one umbrella the documentation page uses.
+ */
+describe('the shipped extraction schema: the two Schema Enforcement settings', () => {
+  const sectionLabel = (key: string): string =>
+    String((extractionSchema.properties as Record<string, Record<string, unknown>>)[key].sectionLabel);
+
+  it('labels each section with its own mechanism, under Schema Enforcement', () => {
+    expect(sectionLabel('forced_tool')).toBe('Schema Enforcement: Forced Tool (experimental)');
+    expect(sectionLabel('structured_output')).toBe('Schema Enforcement: Structured Outputs (experimental)');
+  });
+
+  it('is what the Prompt Preview names the forced tool', () => {
+    expect(sectionLabel('forced_tool')).toBe(`${FORCED_TOOL_SETTING} (experimental)`);
+  });
+
+  it('shows both, by those labels, in Simple mode', () => {
+    renderExtraction({ mode: 'simple', forced_tool: { enabled: false }, structured_output: { enabled: false } });
+    expect(visible('Schema Enforcement: Forced Tool (experimental)')).toBe(true);
+    expect(visible('Schema Enforcement: Structured Outputs (experimental)')).toBe(true);
   });
 });

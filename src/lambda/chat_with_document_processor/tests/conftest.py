@@ -51,6 +51,33 @@ _scope_mod = importlib.util.module_from_spec(_scope_spec)
 _scope_spec.loader.exec_module(_scope_mod)
 sys.modules["idp_common.config_scope"] = _scope_mod
 
+# stored_pages is loaded for REAL as well: the processor reads every page through
+# its expand_stored_pages (#2439), and a MagicMock in its place would hand the
+# chat a mock instead of the document record. Reading needs the standard library
+# only.
+_pages_spec = importlib.util.spec_from_file_location(
+    "idp_common.stored_pages",
+    Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common/stored_pages.py",
+)
+_pages_mod = importlib.util.module_from_spec(_pages_spec)
+_pages_spec.loader.exec_module(_pages_mod)
+sys.modules["idp_common.stored_pages"] = _pages_mod
+
+# chat_models is loaded for REAL too: it decides which model a turn may run on,
+# and a stub would pass the model-choice tests whatever the rule did. Its one
+# idp_common import, retired_models, is stdlib-only and loaded the same way. Only
+# the schema read (load_offered_chat_models) touches DynamoDB, and the tests that
+# reach it patch it on the processor module.
+_lib = Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common"
+for _name, _path in (
+    ("idp_common.config.retired_models", _lib / "config/retired_models.py"),
+    ("idp_common.chat_models", _lib / "chat_models.py"),
+):
+    _spec = importlib.util.spec_from_file_location(_name, _path)
+    _mod = importlib.util.module_from_spec(_spec)
+    sys.modules[_name] = _mod
+    _spec.loader.exec_module(_mod)
+
 # log_sanitizer is loaded for REAL for the same two reasons: it is stdlib-only, and
 # a MagicMock would not survive the handler's `json.dumps` of the redacted event.
 # The processor redacts what it logs because that event carries the user's prompt
@@ -63,6 +90,16 @@ _sanitizer_spec = importlib.util.spec_from_file_location(
 _sanitizer_mod = importlib.util.module_from_spec(_sanitizer_spec)
 _sanitizer_spec.loader.exec_module(_sanitizer_mod)
 sys.modules["idp_common.utils.log_sanitizer"] = _sanitizer_mod
+
+# api_adapter is loaded for REAL: it is stdlib-only, and it decides what text an
+# unexpected failure reaches the caller with, which a MagicMock would hide.
+_adapter_spec = importlib.util.spec_from_file_location(
+    "idp_common.api_adapter",
+    Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common/api_adapter.py",
+)
+_adapter_mod = importlib.util.module_from_spec(_adapter_spec)
+_adapter_spec.loader.exec_module(_adapter_mod)
+sys.modules["idp_common.api_adapter"] = _adapter_mod
 
 # Stub idp_common.bedrock.client — used by the processor for the sampling-param
 # and reasoning-effort capability gates, and default_client (passed to the OpenAI

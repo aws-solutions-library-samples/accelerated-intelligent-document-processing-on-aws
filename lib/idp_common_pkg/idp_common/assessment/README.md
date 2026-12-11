@@ -1136,7 +1136,17 @@ The assessment service automatically uses pre-generated text confidence data whe
 
 ### Automatic Data Source Selection
 1. **Primary**: Uses pre-generated `textConfidence.json` files from OCR processing
-2. **Fallback**: Generates text confidence data on-demand from raw OCR for backward compatibility
+2. **Fallback**: Generates text confidence data on-demand from a Textract-shaped raw
+   OCR response. This needs the OCR service's dependencies (`pypdfium2`), which the
+   deployed Assessment function's `[assessment]` extra does not install, so there it
+   logs the failed import and the page has no OCR confidence
+
+When neither yields anything for a page that has OCR output, and the confidence
+prompt contains `{OCR_TEXT_CONFIDENCE}`, the section records a warning-severity
+`assessment_ocr_confidence_unavailable` issue naming those pages: their values
+were scored with an empty OCR-confidence block, and the scores alone do not show
+it. The decision-model method and a prompt without the placeholder never read the
+block, so they record nothing.
 
 ### Token Usage Optimization
 ```python
@@ -1405,8 +1415,286 @@ Key behaviors:
   the same, and the tag now names the form that matched whole, `"ocr-normalized"`.
   Over the same sample documents (all but the 17-page fund factsheet, left out of
   that pass for time) none of 11,466 unchanged boxes changed tag.
+- **Word boundaries for every value but a number**
+  ([#2456](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2456)).
+  A string, date or phone value is found in a line as a whole word only when
+  neither edge meets a letter or digit on the line that would continue it
+  (`_word_starts`; a punctuation edge, or a neighbour of a script whose letters are
+  not read, is clear), so `PA` is
+  whole in `Philadelphia, PA 19104`, `PA.` and `PA-19104`, and not in `Patient`,
+  `SPA` or `PA19104`. A value spelled with internal punctuation (`P.A.`, `A-1`,
+  `12/05`) is a token whose parts that mark joins, so the same mark followed by a
+  letter or digit continues it (`_internal_marks`, `_edge_kind_at`): `p.a` is cut,
+  not whole, in `p.a.c.e`, exactly as `pa` is in `patient`, and the character after
+  the mark decides the edge kind. Only a mark the value itself contains is read this
+  way. For a value without one the punctuation joins two words rather than
+  continuing one (`Co` in `Co-op`, `Smith` in `Smith-Jones`, `Neil` in `O'Neil`), so
+  it stays a boundary; reading every `.` or `-` beside a letter as a continuation
+  would reject those. A possessive `'s` after a value's own apostrophe ends the
+  token (`_is_possessive`), so `O'Neil` is whole in `O'Neil's` and a short name such
+  as `D'Or` keeps its candidate in `D'Or's`. An edge where a letter meets a digit is **glued**
+  (`_edge_kind`): `kg` in `10kg`, `USD` in `USD1,250.00` and `CA` in `CA95112` are
+  usually the word, and `M` in `M1` or `B` in `4B` usually a letter of a code, so
+  a glued occurrence is kept at any length and ranked as `_TIER_SUBSTRING_EMBEDDED`,
+  below a line printing the value on its own. A unit column under a header such as
+  `Weight (kg)`, which is a whole-word line, is handled by row evidence (below). An
+  edge where two letters or two digits
+  meet **cuts** through a word. A letter is read only in Latin, Greek and Cyrillic,
+  plus combining marks (`_word_class`): Han, Kana and Thai have no spaces between
+  words, and Arabic, Hebrew and Hangul attach articles and particles to the word
+  they govern, so a value inside a longer run of those letters keeps plain
+  substring matching. A digit is read in every script, so `3a` is not whole in
+  `13a` or `１３a`. Numbers keep the digit-run rule above.
+
+  A line holding the value only inside a longer word (cut) ranks as
+  `_TIER_SUBSTRING_INSIDE_WORD`, one place below a glued line and two below a
+  whole-word line, so the two weaker shapes keep the order the short-value rule
+  gives them (`Smith` in `Ref 2Smith` beats `Smithson`). It is demoted rather than
+  rejected for the reason the number tier is: the line may still be the right one
+  (OCR that ran two words together), and with nothing better it keeps the box. It
+  sits above span, so the same passes are skipped as before. For a
+  value of at most `_SHORT_VALUE_MAX_LEN` characters after normalization such a line
+  is **not a candidate at all**, and neither is a line that is a piece of the value
+  cut mid-word (`A` for `PA`): the field takes the no-match path, so `ocr_only`
+  emits no box and `llm_grounded` keeps the model's box tagged `"llm"`. Four
+  characters is derived from `_LEVENSHTEIN_MATCH_THRESHOLD` rather than chosen: it is
+  the longest value for which one differing character already falls below the
+  character-similarity threshold, so the ladder accepts no approximate evidence for
+  it anywhere else either (`_short_value_max_len`). A short value with no whole-word line
+  runs the fuzzy and character-similarity passes that an embedded hit used to
+  short-circuit; those passes are bounded by per-page indexes (see *Indexed
+  value→line matching* below), not skipped, because they can still supply a box for
+  such a value (`pa` against a decomposed `pá`, `main` against `mains`). The tier of
+  a line is decided by `_substring_tier`, which reads every occurrence's edges in one
+  pass (`_best_occurrence`). Narrowing a match made on a whole occurrence to its
+  words counts whole occurrences only, by the same rule that ranked the line
+  (`_whole_starts_of`): whole words for a string, so `PA` on the line `Patient
+  lives in PA` is boxed to its own word, and whole numbers by the digit-run rule
+  for a number (`_whole_number_starts`, which `_only_inside_longer_number` also
+  reads), so `75` on `Total 75 and 750` is boxed to the word `75`.
+
+  A **decomposed string**'s sub-key (an assessment that split one string field into
+  sub-keyed fragments) is grounded as a fragment only when it is a piece of the
+  extracted string by the matcher's own rule (`_is_piece_of`, which asks
+  `_substring_tier` whether a line holding the string would be a candidate for the
+  key). A plain substring test took `PA` as a piece of `Patient Services Inc` and
+  grounded it on an unrelated `PA` elsewhere on the page; a short key inside a
+  longer word of the string is no longer a piece, while a longer key inside a word,
+  and a number inside a longer number, still are, because the matcher keeps those
+  as demoted candidates. The check reads the key as written: a fragment the matcher
+  would find only through a reformatted variant (a date written another way) is not
+  a piece, as it was not before.
+
+  **Measured on lines from the PDF text layer of `samples/`, not on Textract
+  output.** Grounding every distinct letter-bearing word of 51 sections (up to three
+  pages each) with no disambiguator put the box on a line holding the word only
+  inside a longer word for 62% of one-character values, 57% of two, 16% of three, 13%
+  of four and 1-4% from five on, though every value was printed as a whole word in
+  its section. With the rule, 824 of those 7,290 words and 51 of 9,173 two-word
+  phrases moved onto a whole-word line, 19 more kept their line and were narrowed to
+  the word, and no box was lost or moved off a whole-word line. Every value it
+  grounds is printed as a whole word somewhere in its section, so it cannot see the
+  glued shapes; those are pinned by tests instead. With a noisy model
+  box (the word's own box plus Gaussian noise of 0.03), 156 boxes moved onto the
+  value's own line and 2 moved off it to another whole occurrence of the same common
+  word, because narrowing moved the box centres the proximity tie-break compares.
+  The 800 date- and phone-shaped values of the same pages were unchanged. The
+  measurement judges a box by the same whole-word property the rule implements, so
+  it shows where boxes moved, not that they moved to the occurrence a model meant;
+  the harness was ad hoc and is not kept in the repository.
+
+  The rules added after it (internal punctuation, the inside-word tier, whole-number
+  narrowing, the sub-key check, the sweep indexes) were measured on the same corpus,
+  with two more value sets (every number-shaped word, every word holding internal
+  `.`, `-`, `/` or `'`) and the table-cell mode described under row evidence, each
+  judged by the definition of a whole token the code now uses. Whole-number
+  narrowing narrowed 5 of 2,954 number boxes to a word of the same line. The
+  internal-punctuation rule moved 2 of 9,173 phrases and 5 table cells onto a
+  whole-token line. The inside-word tier, the sub-key check and the sweep indexes
+  moved nothing; for the tier that is because every corpus value is printed whole
+  somewhere in its section, so its tie never decides, and the shape is pinned by
+  tests. No box moved off a whole occurrence onto a weaker one.
+
+- **Row evidence for a value repeated down a list** (`_row_needles`,
+  `_row_evidence`, `_prefer_row_evidence`). A column value such as a unit is often
+  printed once more on its own in the column header, `Weight (kg)` above `Flour
+  10kg`. The header is then the only whole-word line, so it outranks every row and
+  row order hands it to every row; tier and position cannot tell a header from a
+  row. What can is that a row's line also carries the row's other values and the
+  header carries none. `match_value_to_geometry` is not otherwise given them, so
+  `_ground_node` passes each list item's scalar values down as `row_values`. When
+  the pick's **visual row** (the lines on its page whose vertical centre falls in
+  its line, or which hold its centre, found through a per-page index sorted by top,
+  `_vertical_index`) lacks some of them, every candidate holding the value on a
+  single line as a whole word or number, or written against a number
+  (`_TIER_SUBSTRING_EMBEDDED` or better; substring tiers are collected even when the
+  exact-index fast path matched), is scored by how many of the row's values its
+  visual row carries, whole by `_substring_tier`'s rule. The pick is replaced only by
+  a line carrying more of the row's values than it does. That covers two header
+  shapes: one printing the unit alone carries none of the row's values, and one
+  holding it as the rows do (`Unit: kg` above `Flour 10 kg`, the same tier) makes
+  row order count the header as a row, so each pick is the previous row's line and
+  carries only the values the two rows share. The evidence is further bounded so
+  that it moves a pick only when it identifies a row:
+
+  - The winner must carry at least two of the row's values, or all of them when the
+    row has one. One shared value is not enough because it is usually on other rows
+    too, and because a correct pick can lack evidence of its own: a cell wrapped
+    onto a second visual line, or a value OCR misread. Measured on the same corpus,
+    accepting one shared value moved `5` of `Page 1 of 5` onto `06/05` through `1`
+    and `of`.
+  - A line holding the value only inside a longer word is never a winner, so a
+    whole-word `Smith` is not moved onto `Smithson` by a shared first name.
+  - Under `llm_grounded` the winner must also be nearer the model's box than the
+    pick: the box is that mode's own evidence of which row was meant.
+  - Equal winners (identical rows) are told apart by row order counted over the
+    eligible candidates that can be rows: not the pick, and not a line with no
+    evidence at a better tier than the winners, such as a header reprinted on a
+    later page. The winner nearest that position is taken, the later one on a tie,
+    because a line counted that is not a row sits above the rows more often than
+    below them.
+
+  ⚠️ Two residuals. When none of the row's values is printed as extracted (a
+  reformatted date, a normalized name), nothing on the page tells the header from
+  the rows and the header still wins. And a correct pick whose visual row shows fewer
+  of its values than another row's (a wrapped cell, a misread value) is moved to
+  that row when it carries two of them, or the only one in a one-value row, so
+  identical rows can take each other's boxes; a pick shifted onto an identical twin
+  carries all the row's values and is kept. The same holds when a row loses two
+  values on its own line (a wrapped description and a misread price) while it
+  shares the rest with another row: it carries only the shared value, the other
+  row carries that and more, and the row takes the other row's box. Requiring the
+  winner to carry every value the pick carries does not separate the two, because
+  the other row carries the shared value as well; the shape is indistinguishable
+  from a header shifting the pick onto the previous row, which is what the rule
+  exists to correct.
+
+  Measured on the same corpus, in a mode that grounds each word of a 2–10-word line
+  as a table cell (occurrence index = rank of its line among lines printing it
+  whole, the line's other words as `row_values`): against the code before these
+  follow-ups, 223 of 7,872 boxes moved onto the cell's own line, 6 onto a whole
+  occurrence from an embedded one, 25 between two other lines holding the word
+  (mostly identical form labels such as `Date of Birth (mm/dd/yyyy)`, and
+  neighbouring cells of one visual row), and none onto a weaker occurrence. That
+  mode cannot exercise the residuals, because a cell's row values come from its own
+  line by construction; they are pinned by tests. Over 1,500 random synthetic unit
+  columns (three header shapes or none, one to three pages, glued or spaced units,
+  rows drawn with repeats), every row under a header was wrong before and 6,333 of
+  6,686 are right after; the 353 still wrong are identical rows under a header at
+  the rows' tier, and no row that was right became wrong. On a 300-row, four-column
+  synthetic table, grounding took 1.02 s before and 1.26 s after with the rows on
+  one line and no header, and 1.01 s and 1.62 s with a `(kg)` header, where the
+  second figure includes the work that now gives each row its own box.
+- **Row order counts the rows that carry the value** (`_OccurrenceRanks`,
+  `_align_row_occurrence`). Under `ocr_only`, `_ground_node` passes each list leaf an
+  `occurrence_index` that `_choose_candidate` uses to index the candidates sorted
+  into reading order. That index is the leaf's **rank among the list's items that
+  carry the value**, not the item's position in the list: in a column reading `F`,
+  `M`, `M` the second row is the first `M`, and its position 1 pointed at the third
+  row's line while the third clamped onto the same one. An item carries a value when
+  any of its scalars, in any field and in the groups inside it, is that value by
+  `_occurrence_key`: numbers compare by value and dates by the date they name, as
+  the matcher's format variants do, and anything else by its normalized text. A list
+  inside an item is ranked on its own. A decomposed-string fragment is ranked among
+  the items whose strings hold it as a piece (`_is_piece_of`).
+
+  The rank alone is wrong for a row holding the value in two fields (a unit price
+  equal to the line total), because the row prints it once when OCR reads the row
+  as one line and twice when it reads each cell as a line of its own. So the walk
+  also passes a `_RowOccurrence`, which carries how many fields of each earlier
+  carrying item hold the value, and `_align_row_occurrence` walks the candidates:
+  each earlier item accounts for one line per field when its visual row offers that
+  many from where it starts, and for one line otherwise, and the leaf takes its
+  field's position among its own row's lines on the same test. Counting visual
+  rows instead (one per row, whatever it holds) fails for a form whose list items
+  sit side by side on one visual row, which it counts as one row; on the corpus
+  below that put 808 more boxes off their own line than the plain rank.
+
+  The walk counts a line towards an item only when the line looks like that item's
+  row. Each `_RowOccurrence` also carries every carrying item's other values, and an
+  item's share starts at the first line from the cursor whose visual row carries all
+  of them, by `_row_evidence`'s rule, or failing that the first carrying any of them.
+  A header, a note above the table or a summary line printing the value carries
+  none of the row's values and is passed over rather than taking the first rank,
+  and another row printing the value in a different column carries a different
+  item's values. When no later line carries any of the item's values (nothing it
+  holds besides this value is printed as extracted), nothing is passed over. Two
+  rules settle a line that carries the row and prints the value only in another
+  form, which the matcher ranks equal to one printing it as extracted: the first
+  such line gives way to the next line carrying the row that prints the value as
+  extracted (a quantity `10kg` reads as the `10` of `10.00` on the row above), and a
+  field that takes one line of its visual row takes the one printing the value as
+  extracted before a bridged one beside it (a bare `31` printed left of `$ 31.00`).
+  The evidence read for a value, and where the walk stands after each item, are
+  cached on the list's ranks and shared by every leaf holding the value; without
+  the second, a list whose rows' other values are not printed costs the cube of its
+  rows, because each leaf rescans the page for every earlier item.
+
+  The verbatim preference that `_choose_candidate` applies to scalars (#1520) stays
+  off across the whole pool under a row mapping. A version that applied it when the
+  lines printing the value as extracted were at least as many as the items carrying
+  it lost more than it fixed when the model extracts an amount in another format
+  than the page prints it (`100` against `100.00`) and another cell prints it as
+  extracted: it then kept the other cells and dropped the rows.
+
+  `match_value_to_geometry` called directly, with `occurrence_index` and no
+  `row_occurrence`, indexes candidates as before; only the walk passes the new
+  information.
+
+  ⚠️ Residuals:
+
+  - The row test needs the item to have other values printed on the page. An item
+    holding only the repeated value (a one-column list) has none, so a header or a
+    note above the table printing the value still takes the first rank and shifts
+    every row below it by one; the list position used before was right there by
+    coincidence. The same holds for an unextracted column printing the value on an
+    item's own visual row (a quantity `100` beside an amount extracted as `100` and
+    printed `100.00`): it is on the right row, so the test cannot pass it over, and
+    the field may take the quantity's box. For the same reason a field whose own
+    cell matches only in another form (`Due 10` for `10.00`) takes an unextracted
+    cell on its visual row that prints the value as extracted.
+  - Two identical items, one row printing the value in another form than the
+    other (`10` and `10.00`), both take the row printing it as extracted, because
+    the first item's line gives way to the next line carrying the same values.
+  - Items side by side on one visual row (cards, a two-up form) that each hold the
+    value in two fields take each other's lines, because the first item finds two
+    lines on its visual row and takes both.
+  - Fields holding the same value are matched to a row's lines in the record's key
+    order, which is the schema's order, not the order the page prints them in. When
+    the two differ, the two fields swap boxes.
+
+  Measured on the same corpus, in a mode that makes every 2–10-word line of a
+  section a row of one list (each word a field) and grounds it through
+  `ground_assessment_geometry`, so the index comes from the walk: of 16,464 leaves,
+  6,742 moved onto their own line, 115 moved off it to another line printing the
+  value whole, 88 moved between two other such lines, and none moved onto a line
+  printing the value only in another form or inside a longer token. Of the 115, 114
+  sit below a line printing the value that is no item's field (prose, a one-word
+  label, a longer cell) that also carries some of the row's other words, so the
+  row test cannot tell it from the row. With only half the lines sampled as rows, so that non-row
+  lines printing the same words sit between them, 2,343 moved onto their own line,
+  1,001 off it (every one below such a line) and none onto a worse match. Over 1,500
+  random synthetic tables (names, statuses and amounts drawn from small pools, rows
+  sometimes repeated, the four header shapes of the row-evidence measurement, one to
+  three pages, one line per row or one per cell, and a weight column printing each
+  row's quantity as `1kg`, `2 kg`, …), 5,202 cells moved onto their own row and none
+  moved off it; that includes the identical rows under a header that the row
+  evidence alone leaves wrong. With a total column equal to the price half the time
+  and, in 30% of the tables, a note line above the table quoting one row, 9,949
+  moved on and none moved off. The harnesses do not produce the side-by-side and
+  key-order residuals; hand-built cases put them where they were before the row test
+  (3 of 8 and 2 of 6 boxes right, against 8 and 4 before this change), and how often
+  real documents have them is not measured. `match_value_to_geometry` called
+  directly gives byte-identical results on the word and table-cell modes above. On
+  the 300-row, four-column table, grounding took 1.33 s before and 1.33 s after with
+  the rows on one line and no header, 2.09 s and 1.94 s with a line per cell and a
+  `(kg)` header, and 1.44 s and 1.60 s when the rows' other values are not printed
+  (best of three runs each). A single repeated column of 800 rows whose other
+  values are not printed took 3.14 s before and 4.64 s after, and 1,600 rows 12.7 s
+  and 21.2 s.
 - **Word-span narrowing** of a value found inside a longer line (the value-in-line
-  tiers, `_TIER_SUBSTRING` and `_TIER_SUBSTRING_EMBEDDED`): `_word_span_box` joins the
+  tiers, `_TIER_SUBSTRING`, `_TIER_SUBSTRING_EMBEDDED` and
+  `_TIER_SUBSTRING_INSIDE_WORD`): `_word_span_box` joins the
   line's `words[]` in the order the line lists them, normalizes the result the way
   `_normalize` normalizes a line while tracking which word each character came from,
   finds the value there, and returns the union of the words it covers. So
@@ -1490,7 +1778,22 @@ token-overlap / Levenshtein passes entirely; a tier-aware early-out likewise ski
 the fuzzy ladder whenever a hit that it cannot beat already exists. This took a
 1,440-row section from ~64s to ~2s with byte-identical output. When nothing matches
 exactly (reformatting, OCR noise) the full fuzzy ladder still runs, so match quality
-is unchanged. `_ground_shard_assessment` logs the row count + duration so a
+is unchanged.
+
+The token-overlap and character-similarity passes are bounded by two more per-page
+indexes (`_sweep_indexes`): token → lines holding it, and stripped length → lines
+of that length. The token pass visits only lines sharing a token with the value,
+since any other line has an overlap of 0; the character pass visits only lengths
+that pass the same exact ceiling `_levenshtein_can_reach` applies
+(`_length_can_reach`). Neither changes a result: over the sample corpus described
+under the word-boundary rule every box was unchanged, as was every call the test suite makes. They matter most for a
+short value found only inside longer words, which since #2456 has no candidate to
+stop at: on a synthetic 1,800-line page `M` took 10.8 ms per call before and 3.3 ms
+after (3.0 ms before #2456), `PA` 8.1 ms and 1.7 ms (1.6 ms), and a value matching
+nothing about 6.9 ms and 0.8 ms. A value that does match a whole word got slower,
+by the internal-punctuation check on every occurrence: `Card` 1.44 ms and 1.62 ms,
+`Deposit` 1.48 ms and 1.74 ms. Without the evaluation module the length index is
+not built and the character pass applies the ceiling per line, as before. `_ground_shard_assessment` logs the row count + duration so a
 regression can never again be a silent multi-minute hang.
 
 ### Images omitted in OCR-geometry modes

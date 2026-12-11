@@ -1194,6 +1194,16 @@ Parameters:
       straight to the Install prompt. Set to 'false' to remove the platform
       entirely (no platform resources are created).
 
+  EnableWorkflows:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to create the workflows stack (nested/workflows): case-level
+      workflows that run documents, DMN decisions and people as one case, and the
+      DMN decision engine they use. 'false' (default) creates none of it and leaves
+      the rest of the stack unchanged. See docs/workflows-design.md.
+
   FeaturePlatformSimulatorEndpoint:
     Type: String
     Default: ''
@@ -1250,6 +1260,19 @@ Parameters:
       /features/<id> instead of /documents on first navigation. Empty
       string preserves the standard /documents landing. Surfaced to the
       UI via the SSM Settings parameter — no UI rebuild required to change.
+
+  LandingFeatureGroups:
+    Type: String
+    Default: ''
+    Description: >-
+      (Optional) Comma-separated Cognito group names whose members use the
+      DefaultFeatureId feature as their home. A user all of whose groups are
+      listed here, and who is not an Admin, sees a reduced side navigation:
+      the default feature's own entries first, then a collapsed "Document
+      processing" group holding the usual items. Navigation only — it changes
+      no route or API permission. Has no effect while DefaultFeatureId is
+      empty. Surfaced to the UI via the SSM Settings parameter — no UI
+      rebuild required to change.
 
   ConsoleTitle:
     Type: String
@@ -1598,6 +1621,7 @@ Conditions:
 
   # Feature Platform
   IsFeaturePlatformEnabled: !Equals [ !Ref EnableFeaturePlatform, 'true' ]
+  IsWorkflowsEnabled: !Equals [ !Ref EnableWorkflows, 'true' ]
   # NB: there is deliberately no "IsAutoSubscribeMode" condition inferring the
   # subscription mode from whether FeaturePlatformSimulatorEndpoint is set.
   # Inferring it coupled two independent choices — WHICH API to call and WHERE
@@ -1766,7 +1790,12 @@ Metadata:
           - FeaturePlatformSubscriptionMode
           - FeaturePlatformDefaultCustomerIdentifier
           - DefaultFeatureId
+          - LandingFeatureGroups
           - ConsoleTitle
+      - Label:
+          default: "Workflows (optional)"
+        Parameters:
+          - EnableWorkflows
       - Label:
           default: "General Configuration"
         Parameters:
@@ -1783,6 +1812,8 @@ Metadata:
           - ManageApiGatewayAccountSettings
 
     ParameterLabels:
+      EnableWorkflows:
+        default: "Enable Workflows"
       # --- Feature Platform ---
       EnableFeaturePlatform:
         default: "Enable Feature Platform"
@@ -1794,6 +1825,8 @@ Metadata:
         default: "Marketplace Customer Identifier (optional)"
       DefaultFeatureId:
         default: "Default Feature Landing Page (optional)"
+      LandingFeatureGroups:
+        default: "Landing Feature Groups (optional)"
       ConsoleTitle:
         default: "Console Title (optional)"
       AdminEmail:
@@ -2626,10 +2659,16 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           # The reprocess tool asks this function to process documents again; it
           # holds no reprocess logic of its own.
           REPROCESS_FUNCTION_ARN: !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
+          # The review_results tool reads review results from the review queue
+          # table, read-only and limited by IAM to result data (see the role).
+          HITL_TABLE_NAME: !Ref HITLTable
           STRANDS_LOG_LEVEL: !Ref LogLevel
           AGENT_TABLE: !Ref AgentTable
           APPSYNC_API_URL: ""
@@ -2834,6 +2873,30 @@ Resources:
                 - !GetAtt TrackingTable.Arn
                 - !GetAtt ConfigurationTable.Arn
                 - !GetAtt AgentTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
+            # Whether that index is complete: the newest execution of the backfill
+            # that adds ItemType after an upgrade
+            # (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
+            # The lookup_documents tool (#1851): query the attribute lookup index
+            # and read the matching document items in batches.
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${TrackingTable.Arn}/index/AttributeLookupIndex"
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !GetAtt TrackingTable.Arn
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -2851,6 +2914,31 @@ Resources:
               Resource:
                 - !GetAtt LookupFunction.Arn
                 - !GetAtt APIRESOLVERSTACK.Outputs.ReprocessDocumentResolverFunctionArn
+            # The review_results tool (#1980) reads review results itself rather
+            # than invoking the review queues resolver, whose direct invoke could
+            # also answer and administer reviews. GetItem only, on document
+            # partitions only, and only the attributes that hold a result and the
+            # item's state: never an answers draft, a section draft or a history
+            # note, which carry other attributes. Select keeps a request without a
+            # projection (all attributes) out.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt HITLTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - "DOC#*"
+                ForAllValues:StringEquals:
+                  dynamodb:Attributes:
+                    - PK
+                    - SK
+                    - ResultJson
+                    - State
+                    - ResultOutcome
+                    - CycleId
+                    - Queue
+                StringEqualsIfExists:
+                  dynamodb:Select: SPECIFIC_ATTRIBUTES
             - Effect: Allow
               Action:
                 - states:DescribeExecution
@@ -3014,7 +3102,7 @@ Resources:
       # Custom resources only re-run when a property changes; this forces the
       # manager to run on stack update and re-sync the gateway target's tool
       # schema (update_gateway_target_if_needed) onto existing deployments.
-      ToolSchemaVersion: "2026-11-17-reprocess-steps"
+      ToolSchemaVersion: "2026-12-02-review-results"
       SourceCodeHash: <LAMBDA_HASH_TOKEN>
 
   # Attaches the caller interceptor to the gateway (and detaches it on Delete).
@@ -3316,7 +3404,9 @@ Resources:
 
   # The MCP Configuration page's operations (list, create, update, rotate, revoke,
   # setMcpCredentialTenant), reached through the UI REST API, and the daily sweep
-  # that revokes expired credentials and warns their creators beforehand.
+  # that revokes expired credentials and warns their creators beforehand. An API
+  # request leaves slow gateway work to an asynchronous invoke of this function,
+  # which the sweep backs up.
   McpCredentialManagerFunction:
     Type: AWS::Serverless::Function
     Condition: CreateAgentCoreLambda
@@ -3327,7 +3417,7 @@ Resources:
             reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "Invoked synchronously by the API dispatcher and by a daily schedule; a DLQ does not apply"
+    # checkov:skip=CKV_AWS_116: "Its asynchronous invokes are idempotent finishing tasks it schedules for itself, and the daily sweep re-runs any that fail; a DLQ would add nothing"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
@@ -3417,6 +3507,12 @@ Resources:
             - Effect: Allow
               Action: iam:PassRole
               Resource: !GetAtt AgentCoreGatewayExecutionRole.Arn
+            # An API request finishes a slow gateway update by invoking this
+            # function asynchronously. Built from the fixed FunctionName, since
+            # a reference to the function's own ARN would be circular.
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager"
             # The function is also a custom resource's service token, so its last
             # log lines on a stack delete could otherwise recreate its log group
             # with no retention and no key.
@@ -3833,6 +3929,15 @@ Resources:
         UnsubscribeFeatureFunctionArn: !If
           - IsFeaturePlatformEnabled
           - !GetAtt FeaturePlatformStack.Outputs.UnsubscribeFeatureFunctionArn
+          - ""
+        # Workflow API Lambda (EnableWorkflows). Empty when workflows are off,
+        # which leaves the workflow operations unroutable (404 NotFound). Built
+        # from the function's fixed name rather than WORKFLOWSSTACK's output, so
+        # this stack does not depend on WORKFLOWSSTACK: WORKFLOWSSTACK depends on
+        # this one, which sets the Region's API Gateway logging role first.
+        WorkflowsApiFunctionArn: !If
+          - IsWorkflowsEnabled
+          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflows-api"
           - ""
 
   ##########################################################################
@@ -5659,44 +5764,64 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: input_key
               Type: string
+              Comment: "Object key of the input document in the input bucket."
             - Name: evaluation_date
               Type: timestamp
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: accuracy
               Type: double
+              Comment: "Accuracy of the document's extracted attributes against the ground truth (0-1)."
             - Name: precision
               Type: double
+              Comment: "Precision of the document's extracted attributes against the ground truth (0-1)."
             - Name: recall
               Type: double
+              Comment: "Recall of the document's extracted attributes against the ground truth (0-1)."
             - Name: f1_score
               Type: double
+              Comment: "F1 score of the document's extracted attributes against the ground truth (0-1)."
             - Name: false_alarm_rate
               Type: double
+              Comment: "Share of attributes with no expected value that were extracted anyway (0-1)."
             - Name: false_discovery_rate
               Type: double
+              Comment: "Of the attributes extracted where a value was expected, the share whose value is wrong (0-1). Expected but missing attributes are not counted."
             - Name: weighted_overall_score
               Type: double
+              Comment: "Weighted mean of the scored sections' attribute scores (0-1). NULL when no section was scored."
             - Name: execution_time
               Type: double
+              Comment: "Time the evaluation took, in seconds."
             - Name: page_level_accuracy
               Type: double
+              Comment: "Share of pages classified as their ground-truth class (0-1). NULL when classification was not evaluated."
             - Name: split_accuracy_without_order
               Type: double
+              Comment: "Share of ground-truth sections matched on both page set and class, ignoring page order (0-1). NULL when classification was not evaluated."
             - Name: split_accuracy_with_order
               Type: double
+              Comment: "Share of ground-truth sections matched on page set, class and page order (0-1). NULL when classification was not evaluated."
             - Name: total_pages
               Type: int
+              Comment: "Pages compared for the classification and split metrics. NULL when classification was not evaluated."
             - Name: total_splits
               Type: int
+              Comment: "Sections compared for the split metrics. NULL when classification was not evaluated."
             - Name: correctly_classified_pages
               Type: int
+              Comment: "Pages classified as their ground-truth class. NULL when classification was not evaluated."
             - Name: correctly_split_without_order
               Type: int
+              Comment: "Ground-truth sections matched on page set and class, ignoring page order. NULL when classification was not evaluated."
             - Name: correctly_split_with_order
               Type: int
+              Comment: "Ground-truth sections matched on page set, class and page order. NULL when classification was not evaluated."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5743,39 +5868,56 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: cycle_id
               Type: string
+              Comment: "The review cycle the row describes. The end of a review replaces the row written when it began, so a document has one row per date partition, for its most recent cycle."
             - Name: review_status
               Type: string
+              Comment: "in_review, complete or rejected."
             - Name: disposition
               Type: string
+              Comment: "How the review ended: complete, rejected, removed or skipped. NULL while the document is in review."
             - Name: profile
               Type: string
+              Comment: "Configuration profile the document was processed with."
             - Name: queue
               Type: string
+              Comment: "Identifier of the review queue the document was in."
             - Name: reviewer
               Type: string
+              Comment: "Who ended the review. NULL while the document is in review."
             - Name: reviewed_at
               Type: timestamp
+              Comment: "When the review ended. NULL while the document is in review."
             - Name: enqueued_at
               Type: timestamp
+              Comment: "When the document was placed in the review queue."
             - Name: reason_count
               Type: int
+              Comment: "How many review reasons the document had (confidence alerts, missing required fields, failed extractions)."
             - Name: top_reason_kind
               Type: string
+              Comment: "Kind of the first review reason: low_confidence, blueprint_confidence, missing_required, extraction_failed, or routing_rule. NULL when the document had no review reason and no routing rule placed it."
             - Name: reject_reason
               Type: string
+              Comment: "Reason chosen for a rejected document."
             - Name: escalated
               Type: boolean
+              Comment: "Whether the review item was escalated."
             - Name: machine_run_id
               Type: string
+              Comment: "The processing run that produced the output under review."
             - Name: final_run_id
               Type: string
+              Comment: "The run that followed the review, when known."
             - Name: timestamp
               Type: timestamp
+              Comment: "When the row was written."
             # The routing rule's reason as written, placeholders unfilled.
             - Name: routing_reason
               Type: string
+              Comment: "Reason text of the routing rule that placed the document, with placeholders unfilled. NULL when no routing rule placed it."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5820,28 +5962,40 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: section_id
               Type: string
+              Comment: "Identifier of the section within the document."
             - Name: section_type
               Type: string
+              Comment: "Document class of the section."
             - Name: accuracy
               Type: double
+              Comment: "Accuracy of the section's extracted attributes against the ground truth (0-1)."
             - Name: precision
               Type: double
+              Comment: "Precision of the section's extracted attributes against the ground truth (0-1)."
             - Name: recall
               Type: double
+              Comment: "Recall of the section's extracted attributes against the ground truth (0-1)."
             - Name: f1_score
               Type: double
+              Comment: "F1 score of the section's extracted attributes against the ground truth (0-1)."
             - Name: false_alarm_rate
               Type: double
+              Comment: "Share of the section's attributes with no expected value that were extracted anyway (0-1)."
             - Name: false_discovery_rate
               Type: double
+              Comment: "Of the section's attributes extracted where a value was expected, the share whose value is wrong (0-1). Expected but missing attributes are not counted."
             - Name: weighted_overall_score
               Type: double
+              Comment: "Weighted mean of the section's attribute scores (0-1). NULL when the section was not scored."
             - Name: evaluation_date
               Type: timestamp
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5886,34 +6040,49 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: section_id
               Type: string
+              Comment: "Identifier of the section within the document."
             - Name: section_type
               Type: string
+              Comment: "Document class of the section."
             - Name: attribute_name
               Type: string
+              Comment: "Name of the evaluated attribute, as in the class schema."
             - Name: expected
               Type: string
+              Comment: "Ground-truth value of the attribute."
             - Name: actual
               Type: string
+              Comment: "Value IDP extracted for the attribute."
             - Name: matched
               Type: boolean
+              Comment: "Whether the extracted value matched the ground truth under the evaluation method."
             - Name: score
               Type: double
+              Comment: "Match score for the attribute (0-1)."
             - Name: reason
               Type: string
+              Comment: "Explanation of the match result."
             - Name: evaluation_method
               Type: string
+              Comment: "How the values were compared, as displayed: for example Exact, NumericExact, or Fuzzy (threshold: 0.80)."
             - Name: confidence
               Type: string
+              Comment: "Confidence the assessment step gave the extracted value, as a string. NULL when not assessed."
             - Name: confidence_threshold
               Type: string
+              Comment: "Confidence threshold configured for the attribute, as a string."
             - Name: weight
               Type: double
+              Comment: "Weight of the attribute in the section's weighted overall score."
             - Name: evaluation_date
               Type: timestamp
+              Comment: "When the document was first queued, which also sets the date partition. The time of reporting when that is unknown."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -5979,26 +6148,37 @@ Resources:
           Columns:
             - Name: document_id
               Type: string
+              Comment: "Identifier of the processed document. Joins to document_id in the other reporting tables."
             - Name: context
               Type: string
+              Comment: "Processing step that used the service: OCR, Classification, Extraction, Assessment, Summarization and so on."
             - Name: service_api
               Type: string
+              Comment: "Service and API or model used, such as textract/analyze_document or bedrock/<model id>."
             - Name: unit
               Type: string
+              Comment: "Unit of usage, such as pages, inputTokens or outputTokens."
             - Name: value
               Type: double
+              Comment: "Quantity of the unit used."
             - Name: number_of_pages
               Type: int
+              Comment: "Pages in the document. Repeated on every row of the document."
             - Name: unit_cost
               Type: double
+              Comment: "Price per unit in USD from the pricing configuration. NULL, not 0, when the pricing configuration has no price for the service and unit."
             - Name: estimated_cost
               Type: double
+              Comment: "Estimated cost in USD: value times unit_cost. NULL, not 0, when the unit has no price: SUM() skips it, so compare COUNT(estimated_cost) with COUNT(*)."
             - Name: timestamp
               Type: timestamp
+              Comment: "When the workflow ended and the row was written (UTC). Matches the date and hour partition."
             - Name: initial_event_time
               Type: timestamp
+              Comment: "When the document was first queued (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification derived by save_reporting_data
             # from the document's sections (0/1/N rule, excluded sections
             # filtered). Rows written before this column was added return
@@ -6007,6 +6187,7 @@ Resources:
             # docs/reporting-sql-layer.md §10.
             - Name: document_class
               Type: string
+              Comment: "Document class from its sections: the class, mixed for several, unknown for none. NULL on rows written before the column existed."
             # The workflow execution the row's usage was incurred in, and how it
             # ended (SUCCEEDED, FAILED, TIMED_OUT, ABORTED). An execution that did
             # not succeed reports its partial usage too, so totals are actual
@@ -6014,8 +6195,10 @@ Resources:
             # NULL on rows written before these columns existed.
             - Name: execution_arn
               Type: string
+              Comment: "Step Functions execution the usage was incurred in. NULL on rows written before the column existed."
             - Name: execution_status
               Type: string
+              Comment: "How that execution ended: SUCCEEDED, FAILED, TIMED_OUT or ABORTED. NULL on older rows."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6068,8 +6251,10 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension. Populated by the
             # rollup Lambda from raw metering.document_class (post-widening
             # writers) with a document_sections_* JOIN fallback for
@@ -6078,14 +6263,19 @@ Resources:
             # rows would now over-count. See docs/reporting-sql-layer.md §10.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: service_api
               Type: string
+              Comment: "Service and API or model used."
             - Name: unit
               Type: string
+              Comment: "Unit of usage, such as pages or inputTokens."
             - Name: sum_value
               Type: double
+              Comment: "Total quantity of the unit used in the hour."
             - Name: sum_cost
               Type: double
+              Comment: "Total estimated cost in USD in the hour."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6134,20 +6324,27 @@ Resources:
           Columns:
             - Name: day
               Type: date
+              Comment: "Day the usage was recorded in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: service_api
               Type: string
+              Comment: "Service and API or model used."
             - Name: unit
               Type: string
+              Comment: "Unit of usage, such as pages or inputTokens."
             - Name: sum_value
               Type: double
+              Comment: "Total quantity of the unit used in the day."
             - Name: sum_cost
               Type: double
+              Comment: "Total estimated cost in USD in the day."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6208,16 +6405,21 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour the documents completed in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: n_docs
               Type: bigint
+              Comment: "Distinct documents in this row's hour, profile and class. A document in several rows is counted in each, so a sum over rows is an upper bound on distinct documents."
             - Name: sum_pages
               Type: bigint
+              Comment: "Total pages of those documents, counting each document once."
             - Name: n_runs
               # Readable from the catalog itself (SHOW CREATE TABLE, GetTable,
               # the console) so the boundary travels with the column rather
@@ -6282,16 +6484,21 @@ Resources:
           Columns:
             - Name: day
               Type: date
+              Comment: "Day the documents completed in (UTC)."
             - Name: config_version
               Type: string
+              Comment: "Configuration profile the document was processed with (profiles were formerly called configuration versions)."
             # Document-level classification dimension — see metering_hourly
             # comment above. Same grain-widening contract.
             - Name: document_class
               Type: string
+              Comment: "Document class: the class, mixed for several, unknown for none or when the class could not be derived."
             - Name: n_docs
               Type: bigint
+              Comment: "Sum of the hourly n_docs: a document counts once per hour it appeared in, so this is not a distinct count for the day."
             - Name: sum_pages
               Type: bigint
+              Comment: "Total pages, summed from the hourly rows."
             - Name: n_runs
               # Readable from the catalog itself (SHOW CREATE TABLE, GetTable,
               # the console) so the boundary travels with the column rather
@@ -6355,28 +6562,52 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour (UTC)."
             - Name: function_name
               Type: string
+              Comment: "Lambda function name."
             - Name: component
               Type: string
+              Comment: "IDP component the function belongs to, such as monitor-dashboard, analytics-agent or rollup-lambda."
             - Name: bedrock_model
               Type: string
+              Comment: "Bedrock model the tokens were used with. NULL for rows without Bedrock usage."
             - Name: invocations
               Type: bigint
+              Comment: "Invocations of the function in the hour. Stamped on the function's own component row and 0 on its other component and bedrock_model rows: sum across rows, do not filter."
             - Name: duration_ms_sum
               Type: bigint
+              Comment: "Total invocation duration in milliseconds. Stamped on the function's own component row and 0 on its other component and bedrock_model rows: sum across rows, do not filter."
             - Name: athena_bytes_sum
               Type: bigint
+              Comment: "Bytes scanned by Athena queries the function ran. Stamped once per function, hour AND COMPONENT - not per function-hour - and 0 on that component's other bedrock_model rows: sum across rows, do not filter by model."
             - Name: bedrock_tokens_in
               Type: bigint
+              Comment: "Bedrock input tokens used."
             - Name: bedrock_tokens_out
               Type: bigint
+              Comment: "Bedrock output tokens used."
             - Name: est_lambda_cost
               Type: double
+              Comment: "Estimated Lambda compute cost in USD. Stamped on the function's own component row and 0 on its other component and bedrock_model rows: sum across rows, do not filter."
             - Name: est_athena_cost
               Type: double
+              Comment: "Estimated Athena scan cost in USD, priced on the greater of bytes scanned and 10 MB per query. Stamped once per function, hour AND COMPONENT, 0 on that component's other bedrock_model rows: sum, do not filter by model."
             - Name: est_bedrock_cost
               Type: double
+              Comment: "Estimated Bedrock cost in USD."
+            # Athena bills a 10 MB MINIMUM per query, so the query count is
+            # what est_athena_cost is actually driven by whenever our scans
+            # are smaller than that — which they usually are. Keeping it in
+            # the table is what makes the cost figure auditable from the row:
+            # est_athena_cost / athena_bytes_sum is NOT $5/TB when the floor
+            # binds, so a reader checking the number needs the divisor.
+            # Appended at the END: Athena resolves Parquet columns by name
+            # here, so partitions written before this column existed read it
+            # as NULL rather than shifting.
+            - Name: athena_queries
+              Type: bigint
+              Comment: "Athena queries the function ran in the hour, per component. The divisor behind est_athena_cost, which prices the greater of bytes scanned and Athena's 10 MB-per-query minimum. NULL on partitions written before this column existed."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6438,16 +6669,22 @@ Resources:
           Columns:
             - Name: hour_ts
               Type: timestamp
+              Comment: "Start of the hour (UTC)."
             - Name: function_name
               Type: string
+              Comment: "Lambda function name."
             - Name: component
               Type: string
+              Comment: "IDP pipeline component the function belongs to."
             - Name: invocations
               Type: bigint
+              Comment: "Invocations of the function in the hour."
             - Name: duration_ms_sum
               Type: bigint
+              Comment: "Total invocation duration in milliseconds."
             - Name: est_lambda_cost
               Type: double
+              Comment: "Estimated Lambda compute cost in USD. Bedrock and Textract costs are in metering, not here."
           Compressed: true
         PartitionKeys:
           - Name: date
@@ -6764,6 +7001,13 @@ Resources:
             - !Ref ReportingBucket
             - !Ref ReportingBucketName
           STACK_NAME: !Ref AWS::StackName
+          # Feature-stack discovery is a key-only tag query over every
+          # CloudFormation-created Lambda in the ACCOUNT, run once per rollup.
+          # With the feature platform off there can be no feature stack, so the
+          # answer is always empty — and in a shared account those pages are
+          # paid for every hour by every deployment, each page another chance of
+          # the throttle that now fails the hour. Skip the scan entirely.
+          FEATURE_PLATFORM_ENABLED: !If [IsFeaturePlatformEnabled, "true", "false"]
           # Rollup reads Bedrock per-token pricing from here — the same
           # source of truth as data-plane cost math — instead of a
           # hardcoded map that would drift as new models ship.
@@ -8076,6 +8320,8 @@ Resources:
           AttributeType: S
         - AttributeName: ItemType
           AttributeType: S
+        - AttributeName: AttributeLookup
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -8160,6 +8406,25 @@ Resources:
               - ConfigRevision
               - MissingRequiredFieldCount
               - ProcessingIssueCount
+        # AttributeLookupIndex: the one generic index behind document-attribute
+        # lookups (#1851, idp_common.attribute_lookup). Only lookup items carry
+        # AttributeLookup ("attr#<key>#<normalised value>"), so the index is sparse
+        # and holds nothing else; its range key is the base PK ("doc#<key>"), so an
+        # entry is (attr#<key>#<value>, doc#<document key>). One index for every
+        # indexed attribute key: adding a key needs a backfill, never an index.
+        # KEYS_ONLY on purpose: a projection cannot be changed once the index
+        # exists, and the document key is all a lookup needs from it.
+        # ⚠️ CloudFormation adds at most ONE GSI per table update. This one is the
+        # only GSI added since the previous release; a further one must ship in a
+        # later release.
+        - IndexName: AttributeLookupIndex
+          KeySchema:
+            - AttributeName: AttributeLookup
+              KeyType: HASH
+            - AttributeName: PK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
       TimeToLiveSpecification:
         AttributeName: ExpiresAfter
         Enabled: true
@@ -8774,6 +9039,10 @@ Resources:
         # Vertical-product packs: redirects post-login navigation to
         # /features/<id> instead of /documents when set. Read by AuthRoutes.
         DefaultFeatureId: !Ref DefaultFeatureId
+        # Cognito groups whose members get the reduced landing navigation
+        # (navigation only; routes and API authorization are unchanged).
+        # Read by the side navigation.
+        LandingFeatureGroups: !Ref LandingFeatureGroups
         # Vertical-product packs: customise the top-navigation banner.
         # Read by GenAIIDPTopNavigation; defaults to "IDP Accelerator Console".
         ConsoleTitle: !Ref ConsoleTitle
@@ -8968,18 +9237,33 @@ Resources:
           # Needed to tell a verdict for THIS stack's bucket from one for a
           # neighbouring plan in the same account.
           INPUT_BUCKET: !Ref InputBucket
+          # Workflow intake root: with workflows on, an upload under it starts a
+          # workflow case (WORKFLOWSSTACK's WorkflowIntakeRule) and is not
+          # processed here; the case's run_profile step submits it under
+          # workflows/. Empty with workflows off, so every key is processed.
+          WORKFLOW_INTAKE_PREFIX: !If [IsWorkflowsEnabled, "workflow-intake/", ""]
+          # Workflow records root: with workflows on, an object under it is a JSON
+          # record that a workflow lookup step reads, not a document, so it is not
+          # processed here. Empty with workflows off, so every key is processed.
+          WORKFLOW_RECORDS_PREFIX: !If [IsWorkflowsEnabled, "workflow-records/", ""]
           ALERTS_TOPIC_ARN: !Ref AlertsTopic
           # A refusal that is the LAST file in a /Jobs batch to go terminal has
           # to produce results.zip, and this function cannot: it is 128 MB with
-          # a 30 s timeout and no get/put on the output bucket, because it is
+          # a 30 s timeout and no put on the output bucket, because it is
           # invoked once per upload. JobTracker carries 3008 MB, 900 s, 5 GB of
           # ephemeral storage and S3CrudPolicy for exactly this, so the gate
           # hands the job to it asynchronously instead. Conditional because
           # JobTracker is: with no Jobs API there are no jobs/ documents.
           JOB_TRACKER_FUNCTION_NAME:
             !If [DeployApiGateway, !Ref JobTracker, ""]
+          # The uploaded and reuploaded document history entries, and the earlier
+          # history carried forward on a re-upload, are written to the tracking
+          # table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
-        # httpapi: the doc service writes the TrackingTable directly.
+        # httpapi: the doc service writes the TrackingTable directly, including
+        # the document history entries (SK hist#...); a DynamoDB policy cannot
+        # restrict a sort-key prefix, so PutItem is table-wide.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
         # A quarantined or unscannable document is announced on the same topic as
@@ -9011,6 +9295,15 @@ Resources:
               Action:
                 - s3:DeleteObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucket}/*"
+            # Before a re-upload purges the prior run's section results, their
+            # field edit history (_editHistory) is read and carried forward into
+            # the document history (idp_common.document_history.carry). Read
+            # only, and only the section result objects: no put, and nothing a
+            # job's results.zip would need, so zipping stays with JobTracker.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucket}/*/sections/*/result.json"
         # Emit this Lambda's metrics so operators can alarm on them rather
         # than scraping ERROR logs: ``StaleOutputPurgeFailed`` on
         # partial-purge failure (issue #719), and the five prefix-mapping
@@ -9830,7 +10123,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket
           # Needed to fully delete an original superseded by a redacted copy
-          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook).
+          # (REDACTED_SUPERSEDED terminal status from a preprocessing hook), and
+          # listed by the run snapshot to find documents stored beneath a key.
           INPUT_BUCKET: !Ref InputBucket
           REPORTING_BUCKET:
             !If [
@@ -9853,6 +10147,9 @@ Resources:
           NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTable
           USER_POOL_ID: !Ref UserPool
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
+          # Document history entries (run_finished, review finalize) are written
+          # to the tracking table (Crud grant below).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
@@ -9894,7 +10191,9 @@ Resources:
               Action:
                 - cognito-idp:ListUsersInGroup
               Resource: !GetAtt UserPool.Arn
-        # httpapi: the doc service writes the TrackingTable directly.
+        # httpapi: the doc service writes the TrackingTable directly, including
+        # the document history entries (SK hist#...); a DynamoDB policy cannot
+        # restrict a sort-key prefix, so PutItem is table-wide.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
         - DynamoDBCrudPolicy:
@@ -9926,7 +10225,9 @@ Resources:
         # redacted copy replaces it). The input bucket is versioned, so the
         # un-redacted upload is purged by VersionId — every version and delete
         # marker of the exact key (#2166): ListBucketVersions to enumerate them,
-        # DeleteObjectVersion to delete them.
+        # DeleteObjectVersion to delete them. ListBucket also serves the run
+        # snapshot, which lists the documents stored beneath a key so its
+        # manifest pins only that document's outputs.
         - Statement:
             - Effect: Allow
               Action:
@@ -10194,6 +10495,9 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CUSTOM_POST_PROCESSOR_ARN: !Ref PostProcessingLambdaHookFunctionArn
           WORKING_BUCKET: !Ref WorkingBucket
+          # The review results the run references, read for the post-processor's
+          # event (#1980). Removed with the table on a headless stack.
+          HITL_TABLE_NAME: !Ref HITLTable
       Policies:
         - S3CrudPolicy:
             BucketName: !Ref WorkingBucket
@@ -10202,6 +10506,11 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !Ref PostProcessingLambdaHookFunctionArn
+            # Read one review result per reference; never writes the table.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt HITLTable.Arn
             - Effect: Allow
               Action:
                 - kms:Encrypt
@@ -10888,10 +11197,67 @@ Resources:
       AlarmActions:
         - !Ref AlertsTopic
 
+  # Attribute mappings (#1851) are read only for a document with attributes, and
+  # fail open the same way: the document is routed as if no attribute mapping
+  # existed. Its own metric, because the prefix-mapping window and this one are
+  # different reads with different blast radii.
+  AttributeMappingLookupFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not read its configuration attribute mappings at ingest. Resolution FAILS OPEN by design: a document with attributes is routed as if no attribute mapping existed, so it may run under the profile its upload named, a prefix mapping's, or the active one instead of the one an attribute mapping assigns. The queue sender logs 'Could not read the configuration attribute mappings'. Usual cause is a KMS or table-policy change denying dynamodb:GetItem on the ConfigurationTable. See docs/monitoring.md."
+      MetricName: AttributeMappingLookupFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every lookup succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
+  # Attribute lookup (#1851) fails open at both intake paths: a document whose
+  # indexed keys could not be read, or whose lookup items could not be written, is
+  # still processed and is missing from attribute lookups until a reprocess or a
+  # backfill re-syncs it. Nothing on the document says so, so each read is alarmed
+  # on the first occurrence, as AttributeMappingLookupFailedAlarm is.
+  AttributeIndexSettingsLookupFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not read its indexed attribute keys while ingesting or reprocessing a document. The read FAILS OPEN by design: the document is processed with no attribute lookup items, so lookupDocumentsByAttribute, idp-cli attributes lookup and the MCP lookup_documents tool do not find it until a reprocess from the beginning or idp-cli attributes backfill-index re-syncs it. The queue sender and the reprocess resolver log 'Could not read the indexed attribute keys'. Usual cause is a KMS or table-policy change denying dynamodb:GetItem on the ConfigurationTable. See docs/monitoring.md."
+      MetricName: AttributeIndexSettingsLookupFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every read succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
+  AttributeLookupSyncFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "Alert when ${AWS::StackName} could not write a document's attribute lookup items while ingesting or reprocessing it. The document row is written and the document is processed, but it is missing from attribute lookups (lookupDocumentsByAttribute, idp-cli attributes lookup, the MCP lookup_documents tool) until a reprocess from the beginning or idp-cli attributes backfill-index re-syncs it. Both paths log 'Could not sync the attribute lookup items of' with the document key. Usual cause is throttling or a KMS or table-policy change denying writes on the TrackingTable. See docs/monitoring.md."
+      MetricName: AttributeLookupSyncFailed
+      Namespace: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # Published only on failure, so "no data" means every write succeeded.
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopic
+
   PrefixMappingUnresolvableAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: !Sub "Alert when a ${AWS::StackName} configuration prefix mapping names a Configuration Profile that is not resolvable at routing time. Every document arriving at that prefix is refused and recorded as Failed, with a reason naming the mapping and the missing profile, rather than processed under some other profile. A PRUNED pinned revision is a different condition and is not seen here; such a document fails later, when the configuration is loaded. Creating a mapping refuses an absent profile and deleting a profile refuses while a mapping names it, so reaching this means the profile went by another route. Fix or delete the mapping at Configuration > Prefix Mappings. Emitters log 'Stale prefix mapping for'; see docs/monitoring.md."
+      AlarmDescription: !Sub "Alert when a ${AWS::StackName} configuration prefix mapping names a Configuration Profile that is not resolvable at routing time. Every document arriving at that prefix is refused and recorded as Failed, with a reason naming the mapping and the missing profile, rather than processed under some other profile. A PRUNED pinned revision is a different condition and is not seen here; such a document fails later, when the configuration is loaded. Creating a mapping refuses an absent profile and deleting a profile refuses while a mapping names it, so reaching this means the profile went by another route. The mapping may be a prefix mapping or an attribute mapping; the logged reason names which, and both are on the Prefix Mappings page. Fix or delete the mapping there. Emitters log 'Stale prefix mapping for' in both cases; see docs/monitoring.md."
       MetricName: PrefixMappingUnresolvable
       Namespace: !Ref AWS::StackName
       Statistic: Sum
@@ -11279,6 +11645,9 @@ Resources:
           OUTPUT_BUCKET: !Ref OutputBucket
           NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTable
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
+          # Document history entries (lease expiry, finalize) are written to the
+          # tracking table.
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
         - Statement:
             - Effect: Allow
@@ -11293,9 +11662,13 @@ Resources:
                 - !GetAtt HITLTable.Arn
                 - !Sub "${HITLTable.Arn}/index/*"
             # Tracking row: existence check, finalize message body, withdraw.
+            # PutItem writes the document history entries (SK hist#...) in the
+            # queue's own transaction; a DynamoDB policy cannot restrict a
+            # sort-key prefix, so it is table-wide.
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
+                - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt TrackingTable.Arn
             - Effect: Allow
@@ -11328,6 +11701,11 @@ Resources:
               Action:
                 - s3:DeleteObject
               Resource: !Sub "${OutputBucket.Arn}/*/review/status.json"
+            # A case item's result, published again when its first put failed.
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "${OutputBucket.Arn}/cases/*/review/result-*.json"
             # Inbox producer grants (lease notices go to one user; no Cognito).
             - Effect: Allow
               Action:
@@ -12198,10 +12576,45 @@ Resources:
                         "label": "Mapping set unreadable — fell open",
                         "color": "#d13212"
                       }
+                    ],
+                    [
+                      ".",
+                      "AttributeMappingLookupFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Attribute mappings unreadable — fell open",
+                        "color": "#8c564b"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeMappingApplied",
+                      {
+                        "stat": "Sum",
+                        "label": "An attribute mapping chose the profile"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeIndexSettingsLookupFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Indexed attribute keys unreadable — not indexed",
+                        "color": "#9467bd"
+                      }
+                    ],
+                    [
+                      ".",
+                      "AttributeLookupSyncFailed",
+                      {
+                        "stat": "Sum",
+                        "label": "Attribute lookup items not written",
+                        "color": "#e377c2"
+                      }
                     ]
                   ],
                   "region": "${AWS::Region}",
-                  "title": "Configuration Prefix Mappings ('unreadable' and 'stale' are faults: documents ran under something other than what was configured and nothing else says so. 'Refused' is the feature working unless it is sustained)",
+                  "title": "Configuration Prefix and Attribute Mappings, and Attribute Lookup (faults: 'unreadable' and 'stale' mean documents ran under something other than what was configured, 'not indexed' and 'not written' that documents are missing from attribute lookups, and nothing else says so. 'Refused' is the feature working unless it is sustained)",
                   "view": "timeSeries",
                   "period": 300,
                   "stat": "Sum"
@@ -12733,6 +13146,12 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
+          # The agents' document, log and trace tools resolve the caller's
+          # allowedConfigVersions from it (idp_common.agents.common.caller_context).
+          USERS_TABLE_NAME: !Ref UsersTable
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           STRANDS_LOG_LEVEL: !Ref LogLevel
           # The namespace the transcript logger's AgentTranscriptMessageDropped
@@ -12781,6 +13200,18 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentChatProcessorLogGroup
       Policies:
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/EmailIndex"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -12987,6 +13418,22 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
+            # Whether that index is complete: the newest execution of the backfill
+            # that adds ItemType after an upgrade
+            # (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -13099,6 +13546,9 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
           USERS_TABLE_NAME: !Ref UsersTable
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
@@ -13195,6 +13645,14 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:Scan, dynamodb:GetItem]
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-FeaturePlatformStack-*"
+        - Statement:
+            # The Analytics agent's Athena tool reads the newest execution of the
+            # tracking index backfill to know whether the Test Studio run list is
+            # complete (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
         - Statement:
             - Effect: Allow
               Action: s3:GetObject
@@ -13986,6 +14444,14 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           TRACKING_TABLE_NAME: !Ref TrackingTable
+          # The Analytics agent's Athena tool reads this state machine's newest
+          # execution to know whether the tracking index is complete.
+          TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN: !Ref BackfillStateMachine
+          # The agents' document, log and trace tools resolve the caller's
+          # allowedConfigVersions from it (idp_common.agents.common.caller_context).
+          USERS_TABLE_NAME: !Ref UsersTable
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOOKUP_FUNCTION_NAME: !Ref LookupFunction
           STRANDS_LOG_LEVEL: !Ref LogLevel
           # The namespace the transcript logger's AgentTranscriptMessageDropped
@@ -14021,6 +14487,18 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentProcessorLogGroup
       Policies:
+        # The agents' document, log and trace tools apply the caller's
+        # configuration-profile scope (idp_common.agents.common.caller_context),
+        # read from the caller's UsersTable row on either key space: the SUB#<sub>
+        # pointer via GetItem, or EmailIndex via Query. A failed read refuses.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt UsersTable.Arn
+                - !Sub "${UsersTable.Arn}/index/EmailIndex"
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -14192,6 +14670,22 @@ Resources:
                 - dynamodb:Query
               Resource:
                 - !GetAtt TrackingTable.Arn
+            # The Analytics agent's Athena tool lists the Test Studio runs and
+            # their documents (ItemType testrun / test-document) on this index to
+            # leave their rows out of a query for a role without Test Studio
+            # (idp_common.agents.common.caller_context.studio_run_submissions).
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub "${TrackingTable.Arn}/index/TypeDateIndex"
+            # Whether that index is complete: the newest execution of the backfill
+            # that adds ItemType after an upgrade
+            # (caller_context._assert_index_backfill_settled).
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource: !Ref BackfillStateMachine
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStackResources
@@ -14423,12 +14917,11 @@ Resources:
     DependsOn: ExternalIdentityProviderReady
     # MAINTENANCE NOTE: In APIGateway hosting mode the WebUIClientOAuthUrls custom
     # resource does a read-modify-write of this client (to add the execute-api
-    # CallbackURLs/LogoutURLs post-deploy — see that resource). Its Lambda
-    # preserves a fixed list of this client's writable properties when calling
-    # UpdateUserPoolClient. If you add a new writable property here (e.g.
-    # AuthSessionValidity, AnalyticsConfiguration), also add it to that Lambda's
-    # preserve list (WebUIClientOAuthUrlsFunction InlineCode), or the custom
-    # resource will silently reset it on update.
+    # CallbackURLs/LogoutURLs post-deploy — see that resource). Its Lambda sends
+    # back every field DescribeUserPoolClient returns that the SDK's
+    # UpdateUserPoolClient model accepts, so a writable property added here is
+    # preserved without a code change, as long as the Lambda runtime's botocore
+    # models it.
     Properties:
       ClientName: !Sub "${AWS::StackName}-Client"
       AllowedOAuthFlows:
@@ -14639,23 +15132,22 @@ Resources:
             else:
                 cb |= urls
                 lo |= urls
-            # Preserve every writable field cognito requires on update.
+            # The update is a full replace, so send back every described field
+            # the update accepts, per the same SDK model that parsed the describe:
+            # no read-only field (ClientType) is sent and no writable one cleared.
+            # (A field this runtime's botocore does not model stays invisible.)
+            accepted = cognito.meta.service_model.operation_model(
+                "UpdateUserPoolClient"
+            ).input_shape.members
             update = {
-                "UserPoolId": pool_id,
-                "ClientId": client_id,
-                "CallbackURLs": sorted(cb),
-                "LogoutURLs": sorted(lo),
+                k: v for k, v in client.items() if k in accepted and v is not None
             }
-            for k in (
-                "ClientName", "RefreshTokenValidity", "AccessTokenValidity",
-                "IdTokenValidity", "TokenValidityUnits", "ReadAttributes",
-                "WriteAttributes", "ExplicitAuthFlows", "SupportedIdentityProviders",
-                "AllowedOAuthFlows", "AllowedOAuthScopes",
-                "AllowedOAuthFlowsUserPoolClient", "PreventUserExistenceErrors",
-                "EnableTokenRevocation",
-            ):
-                if k in client:
-                    update[k] = client[k]
+            update.update(
+                UserPoolId=pool_id,
+                ClientId=client_id,
+                CallbackURLs=sorted(cb),
+                LogoutURLs=sorted(lo),
+            )
             cognito.update_user_pool_client(**update)
 
         def handler(event, context):
@@ -15649,6 +16141,10 @@ Resources:
       Runtime: python3.12
       Timeout: 300
       MemorySize: 1024
+      # For idp_common.s3_targets: the archive key and every entry path are checked
+      # with the same key rule the upload operations apply to their arguments.
+      Layers:
+        - !Ref IDPCommonBaseLayer
       VpcConfig:
         !If
           - DeployInVPC
@@ -16261,6 +16757,121 @@ Resources:
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
+  # Where the workflows stack's engine build keeps its jars, one per source hash.
+  # Declared here rather than in the nested stack so that, like every bucket of
+  # this stack, CloudFormation names it after this stack. The nested stack's build
+  # custom resource removes a jar when the version that used it is replaced, and
+  # deletes the rest before the bucket goes (the nested stack is deleted first,
+  # since it reads this bucket's name).
+  EngineArtifactBucket:
+    Type: AWS::S3::Bucket
+    Condition: IsWorkflowsEnabled
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LoggingConfiguration:
+        DestinationBucketName: !Ref LoggingBucket
+        LogFilePrefix: workflows-engine-artifact-bucket-logs/
+      # Jars are written once and removed by the build custom resource; this
+      # only clears failed uploads.
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  EngineArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: IsWorkflowsEnabled
+    Properties:
+      Bucket: !Ref EngineArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceTLS
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt EngineArtifactBucket.Arn
+              - !Sub "${EngineArtifactBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # --- Nested stack for workflows (EnableWorkflows=true only) ---
+  # The DMN decision engine, built from source by the nested stack's own
+  # CodeBuild project. See docs/workflows-design.md.
+  WORKFLOWSSTACK:
+    Type: AWS::CloudFormation::Stack
+    Condition: IsWorkflowsEnabled
+    # It also deploys after APIRESOLVERSTACK, which sets the Region's API Gateway
+    # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
+    DependsOn:
+      - IsStacknameLengthOK
+    Properties:
+      TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
+      Parameters:
+        StackName: !Ref AWS::StackName
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
+        # The engine's jar bucket (declared above), and where the stack's alarms
+        # notify, as this stack's own alarms do.
+        EngineArtifactBucketName: !Ref EngineArtifactBucket
+        EngineArtifactBucketArn: !GetAtt EngineArtifactBucket.Arn
+        AlertsTopicArn: !Ref AlertsTopic
+        ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
+        ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
+        DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
+        DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
+        LambdaArchitecture: !Ref LambdaArchitecture
+        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
+        EnableXRayTracing: !Ref EnableXRayTracing
+        # Where extensions' service-role registrations live. Empty with the
+        # feature platform off, leaving only Admin-registered principals.
+        InstalledFeaturesTableName: !If
+          - IsFeaturePlatformEnabled
+          - !GetAtt FeaturePlatformStack.Outputs.InstalledFeaturesTableName
+          - ""
+        # What run_profile steps submit documents to and read their results from.
+        InputBucketName: !Ref InputBucket
+        OutputBucketName: !Ref OutputBucket
+        # Where calibration cases' source documents may be read from.
+        TestSetBucketName: !Ref TestSetBucket
+        TrackingTableName: !Ref TrackingTable
+        ConfigurationTableName: !Ref ConfigurationTable
+        # Where human_task steps put their review items, kept as long as the
+        # stack keeps its data.
+        HITLTableName: !Ref HITLTable
+        HITLTableArn: !GetAtt HITLTable.Arn
+        DataRetentionInDays: !Ref DataRetentionInDays
+        # The host REST API, exported by the workflows stack as WorkflowsApiUrl.
+        HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
+        # The Workflow API verifies the ID token the dispatcher forwards against
+        # this pool and client, as the chat stream processor does.
+        CognitoIssuer: !Sub "https://${UserPool.ProviderName}"
+        UserPoolClientId: !Ref UserPoolClient
+        # Applied to agent steps' model calls, as to the pipeline's.
+        BedrockGuardrailId: !Ref BedrockGuardrailId
+        BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
+
   # --- Step Functions State Machine ---
 
   MultiDocDiscoveryStateMachineRole:
@@ -16526,9 +17137,20 @@ Resources:
             #     frames presigned S3 URLs (PDFs and other binaries) and data:
             #     URLs (sanitized HTML/text). Without it frame-src would fall
             #     back to default-src 'self' and blank those viewers.
-            #   - script-src/style-src: 'unsafe-inline' and 'unsafe-eval'
-            #     retained pending Monaco editor compatibility work
-            #     (tracked as Talos finding #12 phase 2).
+            #   - script-src carries neither 'unsafe-inline' nor 'unsafe-eval'.
+            #     The built index.html has no inline script (Vite emits one
+            #     external module entry), and nothing the app runs needs string
+            #     evaluation: Monaco's loader and editor arrive as <script src>
+            #     from the jsDelivr path above, and its worker loader probes for
+            #     eval and falls back to importScripts; pdf.js would fall back to
+            #     its interpreter too, and every getDocument call passes
+            #     isEvalSupported: false so it does not probe; the class schema
+            #     check in useSchemaValidation is plain code rather than an
+            #     Ajv-compiled validator, because Ajv compiles with new Function
+            #     (its test runs the hook with Function and eval refused).
+            #   - style-src keeps 'unsafe-inline': Monaco adds <style> elements
+            #     for its themes and decorations at runtime, and the markdown
+            #     print view writes an inline <style>; neither takes a nonce.
             #   - KEEP IN SYNC with the APIGateway-hosting copy of this policy in
             #     nested/api-resolvers/template.yaml (Mappings -> WebUiSecurity ->
             #     ContentSecurityPolicy), which serves the SPA when there is no
@@ -16571,7 +17193,7 @@ Resources:
             #     any subdomain depth, which is why the app worked throughout.
             #     Removed rather than corrected, so the policy says what it does.
             #     Do not re-add a host with a wildcard anywhere but the front.
-            ContentSecurityPolicy: "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
+            ContentSecurityPolicy: "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
 
           StrictTransportSecurity:
             Override: true
@@ -17372,6 +17994,11 @@ Resources:
           # A Test Studio save is accepted only from the document's assignee
           # (TSDOC# item), and completing the document ends the assignment.
           HITL_TABLE_NAME: !Ref HITLTable
+          # The section_reviewed, field_edited and skip_all document history
+          # entries are written to the tracking table (Crud grant below; a
+          # DynamoDB policy cannot restrict a sort-key prefix, so PutItem is
+          # table-wide).
+          DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       LoggingConfig:
         LogGroup: !Ref CompleteSectionReviewFunctionLogGroup
       Policies:
@@ -18017,6 +18644,8 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           FINETUNING_STATE_MACHINE_ARN: !Ref FinetuningStateMachine
           FINETUNING_DATA_BUCKET: !Ref FinetuningDataBucket
+          # Seals and opens listFinetuningJobs page tokens (idp_common.page_tokens).
+          PAGE_TOKEN_KMS_KEY_ARN: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       LoggingConfig:
         LogGroup: !Ref FinetuningJobsResolverLogGroup
       Policies:
@@ -18047,6 +18676,15 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # Seals listFinetuningJobs page tokens; the context condition limits
+            # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Condition:
+                StringEquals:
+                  "kms:EncryptionContext:purpose": idp-page-token
 
 
 
@@ -18059,6 +18697,12 @@ Resources:
 
 
 Outputs:
+  DmnEngineFunctionArn:
+    Condition: IsWorkflowsEnabled
+    Description: >-
+      The workflows DMN engine's live alias (EnableWorkflows=true only). Set it as
+      IDP_DMN_ENGINE_FUNCTION for a caller of idp_common.decision_tables' kie engine.
+    Value: !GetAtt WORKFLOWSSTACK.Outputs.DmnEngineFunctionArn
   CustomerManagedEncryptionKeyArn:
     Description: ARN of the customer-managed KMS encryption key used for S3 buckets. Needed when deploying Lambda Hook functions that read from the working bucket.
     Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]

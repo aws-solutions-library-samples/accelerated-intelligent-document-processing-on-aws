@@ -58,6 +58,7 @@ from failure_agent import (  # noqa: E402
     _update_configuration_module,
     build_evidence_brief,
     fetch_full_build_log,
+    redact_report,
     regional_model_id,
     run_failure_agent,
 )
@@ -141,17 +142,33 @@ KEEP_FAILED_STACK = os.environ.get(
     "off",
 )
 
-# Set when the test suite fails fast: newly started commands abort
-# immediately, and _kill_running_commands() terminates in-flight ones so
-# abandoned test threads cannot keep mutating the stack during cleanup.
+#: How long the parallel steps may run before the suite gives up on the ones
+#: still running. A passing pool takes about half an hour, and a failing step
+#: runs to its own verdict rather than stopping the others, so this bounds only a
+#: wedged step: one whose commands are each inside DEFAULT_COMMAND_TIMEOUT but
+#: which never returns. A Terraform run may cut it (suite_pool_deadline_seconds).
+SUITE_POOL_DEADLINE_SECONDS = 75 * 60
+#: The least a Terraform run's cut deadline may be: comfortably above a passing
+#: pool, so a slow but healthy pool is not failed at it.
+TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS = 45 * 60
+#: What the sequential steps after the pool are given when a Terraform run's
+#: pool deadline is sized: Step 12's RBAC matrix plus Step 17's wait of up to 15
+#: minutes for a GuardDuty verdict. An estimate, not a measurement.
+SEQUENTIAL_STEPS_ALLOWANCE_SECONDS = 25 * 60
+
+# Set when the parallel pool passes SUITE_POOL_DEADLINE_SECONDS: newly started
+# commands abort immediately, and _kill_running_commands() terminates in-flight
+# ones so abandoned test threads cannot keep mutating the stack during cleanup.
+# A failing step does not set it; every step runs to its own verdict.
 ABORT_TESTS = threading.Event()
 _RUNNING_PROCS = set()
 _RUNNING_PROCS_LOCK = threading.Lock()
 
-# Per-thread opt-out of the fail-fast abort machinery. The APIGW hosting test
-# runs on its OWN thread concurrently with the primary suite (to overlap the
+# Per-thread opt-out of the suite's abort machinery (ABORT_TESTS). The APIGW
+# hosting test runs on its OWN thread concurrently with the primary suite (to
+# overlap the
 # two ~30m stack deploys), but it operates on an independent stack — a primary-
-# suite fail-fast must NOT kill its in-flight deploy. Threads that set
+# suite abort must NOT kill its in-flight deploy. Threads that set
 # _thread_local.never_abort mark their run_command subprocesses non-abortable:
 # they are neither registered in _RUNNING_PROCS nor refused when ABORT_TESTS is
 # set, so the kill sweep can't touch them.
@@ -266,19 +283,19 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
             raising, so cleanup paths always continue.
 
     Commands run from test-pool threads (anything off the main thread) are
-    abortable: when the suite fails fast, in-flight ones are killed and new
-    ones refuse to start, so abandoned test threads cannot keep mutating the
-    stack while cleanup deletes it.
+    abortable: when the parallel pool passes its deadline, in-flight ones are
+    killed and new ones refuse to start, so abandoned test threads cannot keep
+    mutating the stack while cleanup deletes it.
     """
     # Abortable = runs on a test-pool thread AND has not opted out. The APIGW
-    # hosting thread opts out (never_abort) so a primary-suite fail-fast kill
+    # hosting thread opts out (never_abort) so the primary suite's deadline kill
     # sweep leaves its independent-stack deploy untouched.
     abortable = (
         threading.current_thread() is not threading.main_thread()
         and not getattr(_thread_local, "never_abort", False)
     )
     if abortable and ABORT_TESTS.is_set():
-        raise Exception(f"Command aborted (test suite failed fast): {cmd}")
+        raise Exception(f"Command aborted (test suite passed its deadline): {cmd}")
     print(f"Running: {cmd}")
     # start_new_session puts the shell and everything it spawns (idp-cli,
     # docker, sam) in its own process group so timeout/abort can kill the
@@ -294,7 +311,7 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
     if abortable:
         with _RUNNING_PROCS_LOCK:
             _RUNNING_PROCS.add(proc)
-        # Close the race with the fail-fast kill sweep: if ABORT_TESTS was set
+        # Close the race with the deadline kill sweep: if ABORT_TESTS was set
         # between the check above and registration, the sweep may have already
         # run and missed this proc — kill it ourselves.
         if ABORT_TESTS.is_set():
@@ -927,8 +944,47 @@ def ci_account_id(environ: dict | None = None) -> str:
     return env.get("IDP_ACCOUNT_ID", "020432867916")
 
 
-def publish_artifacts(iac=None):
-    """Run `idp-cli publish` and return what it uploaded (parse_publish_output)."""
+def seed_previous_terraform_pointer(bucket, prefix, region, source):
+    """Name ``source`` as the latest Terraform module under ``prefix``, before
+    the publish that writes this build's module there.
+
+    `idp-cli publish --terraform` translates against the module the prefix's
+    latest pointer names, and writes ``moved`` blocks for every address that
+    changed since it (``previous_release_module`` in the SDK). A release
+    publish finds the previous release there. A CI prefix is new on every
+    build, so without this its publish finds no pointer and translates with no
+    previous module, and an upgrade from ``source`` plans to destroy and create
+    every resource whose address changed instead of moving it. Inline role
+    policies are where that does damage: 0.6.16 labelled them by position and
+    later modules by name, and destroying an old address deletes the policy the
+    new address has just written, because an inline policy is identified by its
+    role and its name.
+
+    ``source`` is :func:`resolve_terraform_upgrade_from`'s result. The publish
+    overwrites the pointer with this build's module afterwards.
+    """
+    from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
+
+    key = tf.pointer_key(prefix)
+    body = tf.build_pointer(source["version"], source["module_url"], source["sha256"])
+    boto3.client("s3", region_name=region).put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=(json.dumps(body, indent=2) + "\n").encode(),
+        ContentType="application/json",
+    )
+    print(
+        f"🧱 Terraform module translated against release {source['version']} "
+        f"(s3://{bucket}/{key} names it until this build's module replaces it)"
+    )
+
+
+def publish_artifacts(iac=None, previous_terraform=None):
+    """Run `idp-cli publish` and return what it uploaded (parse_publish_output).
+
+    ``previous_terraform`` (a :func:`resolve_terraform_upgrade_from` result) is
+    the release the Terraform module is translated against; see
+    :func:`seed_previous_terraform_pointer`."""
     print("📦 Publishing templates to S3...")
 
     # Get AWS account ID and region
@@ -938,6 +994,10 @@ def publish_artifacts(iac=None):
     # Generate bucket name and prefix
     bucket_basename = f"genaiic-sdlc-sourcecode-{account_id}"
     prefix = f"codebuild-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    if previous_terraform:
+        seed_previous_terraform_pointer(
+            f"{bucket_basename}-{region}", prefix, region, previous_terraform
+        )
 
     # Run idp-cli publish — cold-cache Docker/UI builds can run long
     cmd = build_publish_command(bucket_basename, prefix, region, iac)
@@ -1248,7 +1308,20 @@ PROBE_RUN_MIN_TIMEOUT_MINUTES = PROBE_JOIN_DEADLINE_SECONDS // 60 + 30
 UX_NIGHTLY_DISABLE_ENV = "IDP_UX_NIGHTLY_UPDATE"
 
 
-def _ensure_boundary_policy(iam_client, account_id, policy_name):
+def _arn_partition(identity: dict) -> str:
+    """The partition (``aws``, ``aws-us-gov``, ...) of a get_caller_identity reply.
+
+    IAM ARNs built by hand must carry it, or every GovCloud call that names a
+    policy by ARN is rejected before it reaches the policy. Read from the
+    caller's own ARN rather than the region, so it needs no extra call and no
+    config lookup; a reply without one (test fakes) means the commercial one.
+    """
+    arn = identity.get("Arn") or ""
+    parts = arn.split(":")
+    return parts[1] if len(parts) > 1 and parts[0] == "arn" and parts[1] else "aws"
+
+
+def _ensure_boundary_policy(iam_client, account_id, policy_name, partition="aws"):
     """Idempotently ensure a permissions-boundary policy exists; return its ARN.
 
     Reads before writing on purpose: iam:CreatePolicy counts against the low,
@@ -1257,7 +1330,7 @@ def _ensure_boundary_policy(iam_client, account_id, policy_name):
     the shared probe boundary that makes the steady state after the first run
     cost zero mutating calls, which is what concurrently launched probes need.
     """
-    boundary_arn = f"arn:aws:iam::{account_id}:policy/{policy_name}"
+    boundary_arn = f"arn:{partition}:iam::{account_id}:policy/{policy_name}"
 
     try:
         iam_client.get_policy(PolicyArn=boundary_arn)
@@ -1334,13 +1407,16 @@ def create_iam_resources(
     try:
         # Step 0a: the boundary policy, which the service role stack requires.
         iam_client = boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
-        account_id = boto3.client("sts").get_caller_identity()["Account"]
+        identity = boto3.client("sts").get_caller_identity()
+        account_id = identity["Account"]
         boundary_name = (
             SHARED_BOUNDARY_POLICY_NAME
             if shared_boundary
             else f"{stack_name}-PermissionsBoundary"
         )
-        boundary_arn = _ensure_boundary_policy(iam_client, account_id, boundary_name)
+        boundary_arn = _ensure_boundary_policy(
+            iam_client, account_id, boundary_name, _arn_partition(identity)
+        )
 
         # Step 0b: the service role itself.
         cf_client = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
@@ -1732,10 +1808,12 @@ def cleanup_iam_resources(stack_name):
     boundary_name = f"{stack_name}-PermissionsBoundary"
     try:
         iam_client = boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
-        account_id = boto3.client(
+        identity = boto3.client(
             "sts", config=_THROTTLE_RETRY_CONFIG
-        ).get_caller_identity()["Account"]
-        boundary_arn = f"arn:aws:iam::{account_id}:policy/{boundary_name}"
+        ).get_caller_identity()
+        account_id = identity["Account"]
+        partition = _arn_partition(identity)
+        boundary_arn = f"arn:{partition}:iam::{account_id}:policy/{boundary_name}"
         # ⚠️ The boundary cannot be deleted while any role still NAMES it as a
         # boundary, and this deploy leaves two that do, on purpose.
         # `nested/bedrockkb/template.yaml` declares StartIngestionJobFunctionRole
@@ -2513,10 +2591,10 @@ def quick_start_profile_problem(config_data):
 def run_quick_start_bootstrap(stack_name):
     """Run `idp-cli bootstrap`, once more if it fails; return the last problem.
 
-    Authoring is one model call that must return a valid schema, and a failure in
-    the parallel pool fails the whole suite, so one retry keeps a single bad
-    response from costing the run. A suite that has already failed fast is not
-    retried. Returns None once a run reports saving the profile.
+    Authoring is one model call that must return a valid schema, and a failed
+    step fails the run, so one retry keeps a single bad response from costing it.
+    A suite that has passed its deadline (ABORT_TESTS) is not retried. Returns
+    None once a run reports saving the profile.
     """
     saved = f"Config profile: {QUICK_START_PROFILE}"
     problem = None
@@ -2888,6 +2966,168 @@ def test_step13_permission_boundaries(stack_name):
         return {"success": False, "error": f"Permission-boundary check failed: {e}"}
 
 
+# Tracking statuses at which step 15 stops waiting for a document. They are the
+# ones `terminal_document_status` can produce for a finished execution (including
+# HITL_IN_PROGRESS, where a document whose abort did not take waits for a
+# reviewer indefinitely), FAILED written at ingest by a reject mapping, ABORTED
+# written by `abortWorkflow`, and the malware gate's QUARANTINED and
+# MALWARE_SCAN_FAILED.
+_CPM_SETTLED_STATUSES = frozenset(
+    {
+        "COMPLETED",
+        "FAILED",
+        "ABORTED",
+        "REJECTED",
+        "REDACTED_SUPERSEDED",
+        "HITL_IN_PROGRESS",
+        "QUARANTINED",
+        "MALWARE_SCAN_FAILED",
+    }
+)
+# The abort is one synchronous resolver call (Timeout: 60). Read for longer than
+# the function can run, and do not retry: a retried abort holds the `finally`
+# for minutes before the mappings are dropped. A missed abort leaves a document
+# unsettled, and the cleanup then leaves what it reads in place rather than
+# failing it.
+_CPM_ABORT_CLIENT_CONFIG = _BotoConfig(
+    read_timeout=120, connect_timeout=10, retries={"total_max_attempts": 1}
+)
+# Bound on waiting for step 15's aborted documents to settle before cleanup.
+_CPM_SETTLE_TIMEOUT_SECONDS = 300
+_CPM_SETTLE_POLL_SECONDS = 10
+
+
+#: The nested API resolver stack's logical id in template.yaml, and the abort
+#: resolver's logical id inside it. Held against both templates by
+#: scripts/tests/test_resolver_direct_invoke_wiring.py, since a rename would
+#: otherwise leave this step unable to abort anything while still passing.
+_CPM_API_STACK = "APIRESOLVERSTACK"
+_CPM_API_STACK_BEFORE_APPSYNC_REMOVAL = "APPSYNCSTACK"
+_CPM_ABORT_FUNCTION = "AbortWorkflowResolverFunction"
+
+
+def _cpm_abort_function(cf, stack_name):
+    """Physical name of the stack's `abortWorkflow` resolver Lambda, or None.
+
+    The function is a resource of the nested API resolver stack (`APIRESOLVERSTACK`;
+    `APPSYNCSTACK` on stacks deployed before the AppSync removal). It has no stack
+    output, so it is read from the nested stack's resources.
+    """
+    for page in cf.get_paginator("list_stack_resources").paginate(StackName=stack_name):
+        for r in page.get("StackResourceSummaries", []):
+            if r.get("ResourceType") == "AWS::CloudFormation::Stack" and r.get(
+                "LogicalResourceId"
+            ) in (_CPM_API_STACK, _CPM_API_STACK_BEFORE_APPSYNC_REMOVAL):
+                detail = cf.describe_stack_resource(
+                    StackName=r["PhysicalResourceId"],
+                    LogicalResourceId=_CPM_ABORT_FUNCTION,
+                )
+                return detail["StackResourceDetail"]["PhysicalResourceId"]
+    return None
+
+
+def _cpm_invoke_abort(lam, function_name, keys):
+    """Abort `keys` through the product's own `abortWorkflow` resolver.
+
+    A direct invoke carries no `identity`, which the resolver admits on IAM (the
+    same route `abortTestRuns` and the SDK use), so this needs no Cognito token.
+    The resolver does what the UI's abort does: a QUEUED document is written
+    ABORTED, conditionally, so the queue processor refuses to start it; a running
+    one has its execution stopped and is written ABORTED. Reimplementing that here
+    would be a second copy of a race the resolver already handles (#1612).
+
+    Never raises: an abort that could not be made leaves the settle wait to report
+    the document as still in flight.
+    """
+    try:
+        response = lam.invoke(
+            FunctionName=function_name,
+            InvocationType="RequestResponse",
+            Payload=json.dumps(
+                {
+                    "info": {"fieldName": "abortWorkflow"},
+                    "arguments": {"objectKeys": keys},
+                }
+            ),
+        )
+        body = response["Payload"].read()
+        result = json.loads(body) if body else {}
+        if response.get("FunctionError"):
+            print(f"  ⚠️  abortWorkflow raised: {result}")
+            return
+        print(f"  {result.get('message', 'abortWorkflow returned no message')}")
+        # A document that already finished is reported as not abortable, which
+        # is expected here and needs no action.
+        for err in result.get("errors") or []:
+            print(f"    {err}")
+    except Exception as e:  # noqa: BLE001
+        print(f"  ⚠️  could not invoke abortWorkflow: {e}")
+
+
+def _cpm_settle(
+    keys,
+    *,
+    observe,
+    timeout,
+    interval,
+    clock=time.monotonic,
+    sleep=time.sleep,
+    stop=lambda: False,
+):
+    """Wait, bounded, until every key's document has stopped moving.
+
+    `observe(key)` returns `(status, execution_arn, execution_status)`: the
+    tracking row's ObjectStatus (None with no row), its WorkflowExecutionArn and
+    that execution's Step Functions status (both None when it never started). A
+    document is settled when its status is terminal and its execution, if any, is
+    no longer RUNNING -- an ABORTED row alone is not enough, because the resolver
+    writes ABORTED even when its StopExecution call failed.
+
+    Returns `(unsettled, keep_rows)`. `unsettled` describes every document still
+    in flight when the bound was hit, or when `stop()` (the run's ABORT_TESTS)
+    turned true; it is reported, never failed on, since the step asserts routing
+    only. `keep_rows` holds the documents aborted before any execution started
+    (ABORTED with no execution), which happens in two ways, and in both the row
+    is what refuses them later:
+
+    * held at the malware gate (MALWARE_SCANNING, the integration deploy's
+      default): no message is on the queue yet, and the ABORTED row is what
+      stops the scan verdict from admitting the document;
+    * QUEUED, with scanning off: the message may still be on the queue, and the
+      queue processor refuses to start a document only while its row reads
+      ABORTED.
+
+    With no row at all either path starts the document, and it then fails at OCR
+    on the deleted object. Those rows must be left in place.
+    """
+    deadline = clock() + timeout
+    pending = list(keys)
+    keep_rows = set()
+    last = {}
+    while True:
+        still = []
+        for key in pending:
+            try:
+                status, arn, execution_status = observe(key)
+            except Exception as e:  # noqa: BLE001
+                last[key] = f"unreadable ({e})"
+                still.append(key)
+                continue
+            last[key] = f"status={status!r} execution={execution_status!r}"
+            if status is None:
+                continue  # no row: nothing was ingested, nothing to wait for
+            if status in _CPM_SETTLED_STATUSES and execution_status != "RUNNING":
+                if status == "ABORTED" and not arn:
+                    keep_rows.add(key)
+                continue
+            still.append(key)
+        pending = still
+        if not pending or clock() >= deadline or stop():
+            break
+        sleep(interval)
+    return [f"{key}: {last[key]}" for key in pending], keep_rows
+
+
 def test_step15_config_prefix_mappings(stack_name):
     """Verify a config prefix mapping actually routes a document at ingest.
 
@@ -2915,7 +3155,9 @@ def test_step15_config_prefix_mappings(stack_name):
     Mappings are written through `PrefixMappingStore` -- the same code path
     `putConfigPrefixMapping` uses -- so this needs no Cognito token. Cleans up its
     mappings, objects and tracking rows on the way out, including on failure, so a
-    reject mapping cannot be left behind to fail an unrelated step.
+    reject mapping cannot be left behind to fail an unrelated step. Before deleting
+    anything its documents read, it aborts them through `abortWorkflow` and waits
+    (bounded) for them to settle, so they end ABORTED rather than FAILED.
     """
     print("Step 15: Testing config prefix mappings end to end...")
 
@@ -2967,6 +3209,9 @@ def test_step15_config_prefix_mappings(stack_name):
     tagged_profile = "default"
     prefixes = {}
     uploaded = []
+    # The reject-mode tagged upload is FAILED at ingest by design; it has no
+    # workflow to stop.
+    rejected_by_design = set()
     created_profile = False
 
     def _row(key, attempts=30):
@@ -3022,6 +3267,8 @@ def test_step15_config_prefix_mappings(stack_name):
                     kwargs["Metadata"] = metadata
                 s3.put_object(**kwargs)
                 uploaded.append(key)
+                if mode == "reject" and metadata:
+                    rejected_by_design.add(key)
         print(f"  uploaded {len(uploaded)} documents")
 
         failures = []
@@ -3084,26 +3331,107 @@ def test_step15_config_prefix_mappings(stack_name):
     except Exception as e:
         return {"success": False, "error": f"Config prefix mapping check failed: {e}"}
     finally:
-        # Order matters: drop the mappings FIRST so a reject rule cannot catch an
-        # unrelated upload while the rest of the cleanup runs.
+        # Stop this step's own documents BEFORE deleting anything they read. The
+        # routing assertion is done seconds after upload, while five of the six
+        # are still queued or running; deleting their object, row and profile
+        # under them used to fail each one at OCRStep, and every nightly then
+        # reported those failures as noise for the failure analyst to explain.
+        # Aborted executions end ABORTED, which the failure report does not list
+        # (it reads FAILED executions only).
+        to_stop = [k for k in uploaded if k not in rejected_by_design]
+        if to_stop:
+            try:
+                abort_fn = _cpm_abort_function(cf, stack_name)
+                if not abort_fn:
+                    print("  ⚠️  no abortWorkflow resolver found; not aborting")
+            except Exception as e:  # noqa: BLE001
+                abort_fn = None
+                print(f"  ⚠️  could not locate the abortWorkflow resolver: {e}")
+            if abort_fn:
+                print(f"  aborting {len(to_stop)} documents through abortWorkflow")
+                try:
+                    lam = boto3.client("lambda", config=_CPM_ABORT_CLIENT_CONFIG)
+                except Exception as e:  # noqa: BLE001 - never replace the result
+                    lam = None
+                    print(f"  ⚠️  could not create a Lambda client: {e}")
+                if lam is not None:
+                    _cpm_invoke_abort(lam, abort_fn, to_stop)
+        # Drop the mappings next, straight after the abort and before the wait.
+        # Their prefixes are run-scoped, so no other step's upload can match
+        # them meanwhile, and resolution happened at ingest, so in-flight
+        # documents no longer read them.
         for prefix in prefixes:
             try:
                 store.delete(prefix)
             except Exception as e:  # noqa: BLE001
                 print(f"  ⚠️  could not delete mapping {prefix}: {e}")
+        keep_rows = set()
+        in_flight = set()
+        sfn = None
+        if to_stop:
+            try:
+                sfn = boto3.client("stepfunctions", config=_THROTTLE_RETRY_CONFIG)
+            except Exception as e:  # noqa: BLE001 - never replace the result
+                print(f"  ⚠️  could not create a Step Functions client: {e}")
+        if to_stop and sfn is not None:
+
+            def _observe(key):
+                item = (
+                    ddb.get_item(
+                        TableName=tracking_table,
+                        Key={"PK": {"S": f"doc#{key}"}, "SK": {"S": "none"}},
+                        ConsistentRead=True,
+                    ).get("Item")
+                    or {}
+                )
+                status = (item.get("ObjectStatus") or {}).get("S")
+                arn = (item.get("WorkflowExecutionArn") or {}).get("S")
+                execution_status = (
+                    sfn.describe_execution(executionArn=arn).get("status")
+                    if arn
+                    else None
+                )
+                return status, arn, execution_status
+
+            unsettled, keep_rows = _cpm_settle(
+                to_stop,
+                observe=_observe,
+                timeout=_CPM_SETTLE_TIMEOUT_SECONDS,
+                interval=_CPM_SETTLE_POLL_SECONDS,
+                stop=ABORT_TESTS.is_set,
+            )
+            if unsettled:
+                # An unsettled document was not stopped -- its abort did not take,
+                # or the wait was cut short -- so it may still start or be running.
+                # Deleting what it reads would fail it at OCR, the failure this
+                # cleanup exists to prevent, so its object, its row and the
+                # profile are left for the stack teardown instead.
+                in_flight = {entry.split(": ", 1)[0] for entry in unsettled}
+                print(
+                    f"  ⚠️  {len(unsettled)} documents were still in flight; leaving "
+                    f"their objects, rows and profile {mapped_profile} for the stack "
+                    f"teardown (routing was already asserted): " + "; ".join(unsettled)
+                )
         for key in uploaded:
+            if key in in_flight:
+                continue
             try:
                 s3.delete_object(Bucket=input_bucket, Key=key)
-                ddb.delete_item(
-                    TableName=tracking_table,
-                    Key={"PK": {"S": f"doc#{key}"}, "SK": {"S": "none"}},
-                )
+                # A document aborted before any execution started keeps its
+                # ABORTED row: it is what refuses the scan verdict's admission
+                # (held at the malware gate) or the queued message (scanning
+                # off); see _cpm_settle. The row goes with the stack.
+                if key not in keep_rows:
+                    ddb.delete_item(
+                        TableName=tracking_table,
+                        Key={"PK": {"S": f"doc#{key}"}, "SK": {"S": "none"}},
+                    )
             except Exception as e:  # noqa: BLE001
                 print(f"  ⚠️  could not clean up {key}: {e}")
         # Last, and only after the mappings are gone: `deleteConfigVersion` refuses
         # while a mapping still names the profile, which is a guard this feature
         # adds and which this cleanup order respects rather than fights.
-        if created_profile:
+        if created_profile and not in_flight:
             try:
                 ddb.delete_item(
                     TableName=config_table,
@@ -4300,8 +4628,8 @@ _EICAR_TAIL = "ANTIVIRUS-TEST-FILE!$H+H*"
 _EICAR = _EICAR_HEAD + _EICAR_TAIL
 
 
-def test_step15_malware_gate(stack_name):
-    """Step 15: the malware-scanning ingest gate refuses a known-bad upload.
+def test_step17_malware_gate(stack_name):
+    """Step 17: the malware-scanning ingest gate refuses a known-bad upload.
 
     Uses EICAR — the industry-standard harmless probe every scanner recognises,
     and the one GuardDuty's own documentation uses in its THREATS_FOUND example.
@@ -4329,7 +4657,7 @@ def test_step15_malware_gate(stack_name):
     """
     import time
 
-    print("Step 15: Testing the malware-scanning ingest gate (EICAR)...")
+    print("Step 17: Testing the malware-scanning ingest gate (EICAR)...")
 
     # The deploy's mode is overridable (IDP_INTEGRATION_MALWARE_MODE), so this
     # step has to agree with it rather than assume CREATE_PLAN. Reported as a
@@ -4568,9 +4896,10 @@ PARALLEL_TEST_STEPS = [
     # Step 15: the composition no offline suite can see -- a mapping as the API
     # stores it, against the key an upload creates, resolved by the real ingest
     # Lambda. Reads tracking-row provenance rather than waiting for extraction, so
-    # it is cheap enough for the parallel pool; creates and deletes its own
-    # profile, mappings and documents, so it does not mutate shared stack state
-    # other steps depend on.
+    # it is cheap enough for the parallel pool; creates its own profile, mappings
+    # and documents and always deletes the mappings (anything else it leaves is
+    # run-scoped and goes with the stack), so it does not mutate shared stack
+    # state other steps depend on.
     (
         test_step15_config_prefix_mappings,
         "Step 15",
@@ -4605,14 +4934,14 @@ SEQUENTIAL_TEST_STEPS = [
         "API RBAC",
         "API RBAC authorization tests (static scan + dynamic matrix)",
     ),
-    # Step 15 is sequential for a different reason from Step 12: it is not a
+    # Step 17 is sequential for a different reason from Step 12: it is not a
     # stack-wide mutation, it is just slow and bursty. It waits on an external
     # scan for up to 15 minutes, and running it alongside the parallel pool would
-    # add its wait to the pool's wall clock for no benefit — the pool is
-    # fail-fast, and a document held at the gate is not a failure.
+    # add its wait to the pool's wall clock for no benefit, since a document
+    # held at the gate is not a failure.
     (
-        test_step15_malware_gate,
-        "Step 15",
+        test_step17_malware_gate,
+        "Step 17",
         "Malware gate",
         "Malware-scanning ingest gate refuses a known-bad (EICAR) upload",
     ),
@@ -4633,7 +4962,7 @@ def _integration_malware_mode():
 
     Defaults to ``CREATE_PLAN`` so the nightly suite exercises the gate. The
     override exists because the two ways `CREATE_PLAN` fails are both outside
-    this template and both fail the WHOLE suite rather than step 15: the
+    this template and both fail the WHOLE suite rather than step 17: the
     deployment role needs `guardduty:*` applied out of band, and the account
     needs a free slot against the 25-plan-per-Region quota. Either missing gives
     a stack ``CREATE_FAILED`` before any test runs, and with the mode hardcoded
@@ -4736,12 +5065,15 @@ TERRAFORM_DEPLOY_ROLE_OUTPUT = "TerraformDeployRoleArn"
 
 #: What the build keeps back for the suite and the teardown, out of the
 #: CodeBuild project's timeout, before it starts the steps. Both are estimates,
-#: not measurements of this run: the primary suite has taken about an hour, and a
-#: Terraform destroy of the whole stack plus the retained-resource sweep is
-#: budgeted at 40 minutes. A Terraform run that does not have both left after
-#: publish and deploy is refused, and torn down, rather than killed mid-destroy by
-#: the project timeout with its resources standing.
-TERRAFORM_SUITE_ALLOWANCE_SECONDS = 60 * 60
+#: not measurements of this run. The suite's share is the least pool deadline a
+#: Terraform run may have plus the sequential steps' allowance, derived so the two
+#: cannot drift apart; a Terraform destroy of the whole stack plus the
+#: retained-resource sweep is budgeted at 40 minutes. A Terraform run that does
+#: not have both left after publish and deploy is refused, and torn down, rather
+#: than killed mid-destroy by the project timeout with its resources standing.
+TERRAFORM_SUITE_ALLOWANCE_SECONDS = (
+    TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS + SEQUENTIAL_STEPS_ALLOWANCE_SECONDS
+)
 TERRAFORM_TEARDOWN_RESERVE_SECONDS = 40 * 60
 
 #: Files in the run's Terraform directory holding each `idp-cli` command's
@@ -5366,9 +5698,10 @@ def stage_terraform_root(stack_name, admin_email, terraform, param_pairs, s3=Non
     `idp-cli deploy --terraform` would write main.tf and terraform.tfvars itself,
     but only once it starts; a build killed during the apply would then leave
     state in S3 with nothing to destroy it from. Writing them first with the
-    SDK's own writer (the deploy rewrites the same content, and keeps the
-    tfvars) and copying them up means the reaper always has the configuration
-    the state belongs to. `run.json` records what it needs beside them.
+    SDK's own writer (the deploy then rewrites main.tf to point at the module it
+    extracts locally, and keeps the tfvars) and copying them up means the reaper
+    always has the configuration the state belongs to. `run.json` records what it
+    needs beside them.
     """
     # Private SDK module on purpose: the writer `deploy --terraform` itself uses.
     from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
@@ -5748,8 +6081,9 @@ def terraform_convergence_rows(convergence):
 # teardown before the run's verdict is written.
 #
 # What fails the run is the tool's own judgement (Report.ok): an unexplained
-# difference, a resource on one side only, or a stale baseline entry. A type
-# Cloud Control cannot read is listed and does not fail it. A twin that did not
+# difference, a resource on one side only, a resource whose Cloud Control
+# identifier was refused, or a stale baseline entry. A type Cloud Control cannot
+# read is listed and does not fail it. A twin that did not
 # deploy, or a comparison that could not run, fails the row as an error, which
 # the row's wording keeps apart from a difference.
 # ---------------------------------------------------------------------------
@@ -5829,7 +6163,9 @@ def judge_terraform_parity(report):
     secret is one), so values stay out of the build log, the way the re-plan's
     planned values do.
     """
-    findings = [f"{who} {prop}" for who, prop, _ in report.differences]
+    # Refusals first: one is a defect in the tool, and the list is truncated.
+    findings = [f"{who} (identifier refused)" for who in report.refused]
+    findings += [f"{who} {prop}" for who, prop, _ in report.differences]
     findings += [f"{who} (only in CloudFormation)" for who in report.only_cfn]
     findings += [f"{who} (only in Terraform)" for who in report.only_tf]
     findings += [f"stale baseline entry {kind} {path}" for kind, path in report.stale]
@@ -5837,13 +6173,17 @@ def judge_terraform_parity(report):
         f"{len(report.differences)} unexplained difference(s), "
         f"{len(report.only_cfn)} resource(s) only in CloudFormation, "
         f"{len(report.only_tf)} only in Terraform, "
+        f"{len(report.refused)} whose Cloud Control identifier was refused, "
         f"{len(report.stale)} stale baseline entr(y/ies)"
     )
     context = (
         f"{report.compared} resources compared, "
         f"{len(report.explained)} difference(s) explained by "
         "terraform/tools/parity_baseline.json, "
-        f"{len(report.unreadable)} resource(s) Cloud Control cannot read"
+        f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
+        f"{len(report.policy_unread)} queue(s) compared without their policy, "
+        f"{len(report.through_target)} per-target polic(y/ies) compared through "
+        "their targets"
     )
     if report.ok:
         return {"status": "same", "detail": f"{tally}; {context}", "findings": []}
@@ -5872,7 +6212,7 @@ def check_terraform_parity(twin_name, stack_name, role_arn, *, session=None, too
     try:
         tool = tool or _terraform_parity_tool()
         session = session or _role_session(role_arn)
-        cfn = session.client("cloudformation")
+        cfn = session.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
         baseline = json.loads(tool.BASELINE.read_text(encoding="utf-8"))["entries"]
         report = tool.compare(
             tool.cfn_tree(cfn, twin_name),
@@ -5885,6 +6225,10 @@ def check_terraform_parity(twin_name, stack_name, role_arn, *, session=None, too
             # The tool's per-resource lines carry property values; see
             # judge_terraform_parity for why those are not printed.
             log=lambda _line: None,
+            # Builds compound Cloud Control identifiers, and reads each queue's
+            # policy, which is how a queue policy is compared.
+            cfn=cfn,
+            sqs=session.client("sqs", config=_THROTTLE_RETRY_CONFIG),
         )
     except (Exception, SystemExit) as e:  # noqa: BLE001 - reported as the row
         verdict = {
@@ -5922,7 +6266,7 @@ class TerraformParityTwin:
     and returns its findings. The teardown sits in the thread's `finally`, so a
     failed deploy, a failed comparison and a run that never calls compare() all
     reach it, and main() calls release() and join() on every path out of the
-    primary suite. The thread opts out of the suite's fail-fast abort, as a
+    primary suite. The thread opts out of the suite's deadline abort, as a
     probe's does: the twin is an independent stack.
     """
 
@@ -6052,6 +6396,31 @@ def terraform_parity_join_seconds(started, codebuild=None, now=None):
         return None
     elapsed = (time.monotonic() if now is None else now) - started
     return max(0.0, minutes * 60 - elapsed - TERRAFORM_TEARDOWN_RESERVE_SECONDS)
+
+
+def suite_pool_deadline_seconds(terraform, started, codebuild=None, now=None):
+    """The parallel pool's deadline for this run.
+
+    SUITE_POOL_DEADLINE_SECONDS, except on a Terraform run, where it is also cut
+    to what the build has left once the destroy's reserve and the sequential
+    steps' allowance are kept back. Without that cut a pool running to its full
+    deadline would spend the reserve, and a Terraform deployment killed
+    mid-destroy by the project timeout leaves its resources standing.
+    terraform_suite_time_shortfall refuses a run with less than the suite
+    allowance left, and that allowance is the floor plus the sequential steps',
+    so an admitted run's cut pool never drops below
+    TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS. An unreadable build timeout keeps the
+    full deadline.
+    """
+    if terraform is None:
+        return SUITE_POOL_DEADLINE_SECONDS
+    left = terraform_parity_join_seconds(started, codebuild=codebuild, now=now)
+    if left is None:
+        return SUITE_POOL_DEADLINE_SECONDS
+    return max(
+        TERRAFORM_POOL_DEADLINE_FLOOR_SECONDS,
+        min(SUITE_POOL_DEADLINE_SECONDS, left - SEQUENTIAL_STEPS_ALLOWANCE_SECONDS),
+    )
 
 
 def start_terraform_parity_twin(parity, terraform, stack_name, admin_email, url):
@@ -6399,12 +6768,45 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
                 f"{other.get('type')} {other.get('physical_id') or other.get('logical_id')}"
             )
 
+    state_removed = destroyed
     if destroyed and terraform.state_bucket:
         gone = remove_terraform_state(stack_name, terraform)
         if gone:
             findings.append(gone)
+            state_removed = False
 
-    return findings + (cleanup_iam_resources(stack_name) if iam else [])
+    if not iam:
+        return findings
+    if not state_removed:
+        # The `-iam` pre-stack holds the deploy role and the boundary, which a
+        # later reap of the state still in the CI bucket assumes. Deleting it now
+        # would leave a state nothing can destroy.
+        findings.append(
+            f"{stack_name}-iam and its boundary were kept: the Terraform state is "
+            "not confirmed empty, and a later reap of it runs as that stack's "
+            "deploy role"
+        )
+        print(
+            f"[{stack_name}] ⏸️  IAM cleanup skipped — the Terraform state is not "
+            "confirmed empty, so the deploy role stays for the reaper"
+        )
+        return findings
+    return findings + cleanup_iam_resources(stack_name)
+
+
+def _deploy_role_is_gone(role_arn, iam=None):
+    """True only when IAM says the role does not exist. Any other answer
+    (reachable role, no permission to read it, an error) is False, so the caller
+    keeps the old behaviour of assuming it."""
+    if not role_arn:
+        return False
+    try:
+        client = iam or boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
+        client.get_role(RoleName=str(role_arn).rsplit("/", 1)[-1])
+    except Exception as e:  # noqa: BLE001
+        code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+        return code == "NoSuchEntity"
+    return False
 
 
 def _terraform_state_listing(bucket, s3=None, prefix=None):
@@ -6469,12 +6871,23 @@ def _reap_terraform_run(stack_name, bucket, keys, s3=None):
                 ],
                 "timed_out": False,
             }
+        role_arn = record.get("role_arn")
+        if _deploy_role_is_gone(role_arn):
+            # The run's `-iam` pre-stack was deleted while its state still stood;
+            # assuming the role can only fail. Destroy with this build's own
+            # credentials instead; a destroy they cannot do is reported as a
+            # finding and counted toward abandoning the run.
+            print(
+                f"[{stack_name}] ⚠️ the deploy role {role_arn} no longer exists; "
+                "destroying with this build's own credentials"
+            )
+            role_arn = None
         terraform = TerraformRun(
             module_url=record.get("module_url", ""),
             directory=tmp,
             binary=ensure_terraform_binary(),
             state_bucket=bucket,
-            role_arn=record.get("role_arn"),
+            role_arn=role_arn,
         )
         init = run_command(
             f"{shlex.quote(terraform.binary)} -chdir={shlex.quote(tmp)} init -input=false",
@@ -6767,12 +7180,13 @@ def deploy_and_test_stack(
     stopping the steps. A deployment that never became healthy makes no
     comparison and reports no row; the twin is torn down by main() either way.
 
-    progress_cb, if given, is called with the current step_results dict at each
-    milestone (after the parallel pool drains, and after each sequential step).
-    It lets main() publish a running summary to S3 BEFORE the whole primary
-    suite finishes — so the GitLab monitor's ~45-min handoff always finds a
-    current snapshot even when the suite (e.g. a slow Step 12) runs long. Best
-    effort: a callback error must never fail the suite.
+    progress_cb, if given, is called with the current step_results dict after
+    each parallel step's verdict, once the pool has drained, and after each
+    sequential step. It lets main() publish a running summary to S3 BEFORE the
+    whole primary suite finishes, so the GitLab monitor's handoff (110 min after
+    the CI job starts, MONITOR_HANDOFF_SECONDS) finds a current snapshot even
+    when the suite runs long. Best effort: a callback error must never fail the
+    suite.
     """
     print(f"Starting deployment: {stack_name}")
 
@@ -6909,17 +7323,29 @@ def deploy_and_test_stack(
                 refused["iac"] = IAC_TERRAFORM
             return refused
 
-        # Run tests 3-10 in parallel (Step 4 BDA now uses config-sync-bda + --config-version, no activation race)
+        # Every step runs to its own verdict, and a failure in one does not stop
+        # the others. A nightly exists to report what is broken, and stopping at
+        # the first failure hid every later answer: the rest of the pool was
+        # SIGKILLed and reported as not run, and the sequential steps never
+        # started. What makes it safe to let them finish is that every step is
+        # joined before this function returns, so none is still mutating the
+        # stack when the caller cleans up. The one exception is the pool's
+        # deadline (suite_pool_deadline_seconds): a step still running then is
+        # reported as failed and the suite aborts (ABORT_TESTS), which kills its
+        # commands and refuses new ones, but a thread blocked inside an SDK call
+        # is abandoned rather than joined. That is the price of a wedged step
+        # costing its own verdict instead of holding the build to its timeout
+        # with no summary and the stack standing.
         print(f"\n{'=' * 80}")
-        print("Running tests 3-10 in parallel (fail-fast enabled)...")
+        print("Running the parallel steps (every step runs to its own verdict)...")
         print(f"{'=' * 80}\n")
 
         parallel_tests = [
             (func, f"{step}: {name}") for func, step, name, _ in PARALLEL_TEST_STEPS
         ]
 
-        # Per-step status for the consolidated end-of-run summary table. Steps
-        # not reached (fail-fast cancels the rest) stay "cancelled".
+        # Per-step status for the consolidated end-of-run summary table. A step
+        # stays "cancelled" only if the suite never reached it.
         step_results = dict(convergence_rows)
         step_results.update(
             {
@@ -6928,85 +7354,122 @@ def deploy_and_test_stack(
             }
         )
 
-        failed_test = None
-        # No `with` block: its shutdown(wait=True) would join still-running
-        # test threads on failure, burning the CodeBuild job timeout before
-        # cleanup_stack can run (which is how stacks/IAM roles get leaked).
+        # (step name, error), in the order the failures were seen.
+        failures = []
+        pool_deadline = suite_pool_deadline_seconds(
+            terraform, time.monotonic() if run_started is None else run_started
+        )
+
+        def _record(test_name, result=None, exc=None):
+            if exc is None and result.get("success"):
+                print(f"✅ {test_name} passed")
+                step_results[test_name] = {"status": "passed", "error": ""}
+                return
+            if exc is not None:
+                err = str(exc)
+                print(f"❌ {test_name} exception: {err}")
+            else:
+                err = result.get("error", "Unknown error")
+                print(f"❌ {test_name} failed: {err}")
+            step_results[test_name] = {"status": "failed", "error": err}
+            failures.append((test_name, err))
+
+        # No `with` block: its shutdown(wait=True) would join a wedged step on
+        # the deadline path below, which is the wait the deadline exists to end.
         executor = ThreadPoolExecutor(max_workers=8)
         futures = {
             executor.submit(func, stack_name): name for func, name in parallel_tests
         }
-
-        # Process results as they complete (fail-fast)
-        for future in as_completed(futures):
-            test_name = futures[future]
-            try:
-                result = future.result()
-                if result["success"]:
-                    print(f"✅ {test_name} passed")
-                    step_results[test_name] = {"status": "passed", "error": ""}
-                else:
-                    err = result.get("error", "Unknown error")
-                    print(f"❌ {test_name} failed: {err}")
-                    step_results[test_name] = {"status": "failed", "error": err}
-                    failed_test = (test_name, result)
-                    break
-            except Exception as e:
-                print(f"❌ {test_name} exception: {e}")
-                step_results[test_name] = {"status": "failed", "error": str(e)}
-                failed_test = (test_name, {"success": False, "error": str(e)})
-                break
-
-        if failed_test:
-            # Fail fast: stop the other tests from mutating the stack while
-            # cleanup deletes it. New run_command calls in test threads abort
-            # immediately; in-flight subprocess trees are killed. The threads
-            # themselves then error out quickly against dead subprocesses.
+        timed_out = False
+        try:
+            for future in as_completed(futures, timeout=pool_deadline):
+                test_name = futures[future]
+                try:
+                    _record(test_name, future.result())
+                except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
+                    _record(test_name, exc=e)
+                # A snapshot per verdict, not only once the pool drains: a pool
+                # running toward its deadline can outlast the monitor's handoff,
+                # and the summary must already hold what has finished by then.
+                _emit(step_results)
+        except FuturesTimeoutError:
+            timed_out = True
+            minutes = int(pool_deadline // 60)
+            why = (
+                ""
+                if pool_deadline >= SUITE_POOL_DEADLINE_SECONDS
+                else ", cut from "
+                f"{SUITE_POOL_DEADLINE_SECONDS // 60} so the Terraform destroy keeps "
+                "its reserve of the build's remaining time"
+            )
+            recorded = {name for name, _ in failures} | {
+                name for name, row in step_results.items() if row["status"] == "passed"
+            }
+            for future, test_name in futures.items():
+                if test_name in recorded:
+                    continue
+                if future.done():
+                    # Finished in the instant the deadline expired, so
+                    # as_completed never yielded it: its verdict still counts.
+                    try:
+                        _record(test_name, future.result())
+                    except Exception as e:  # noqa: BLE001 - its crash is its verdict
+                        _record(test_name, exc=e)
+                    continue
+                _record(
+                    test_name,
+                    {
+                        "success": False,
+                        "error": f"still running at the suite's {minutes}-minute "
+                        f"deadline{why}; aborted",
+                    },
+                )
+            # Stop the abandoned threads mutating the stack while it is cleaned
+            # up: new commands refuse to start and in-flight ones are killed.
             ABORT_TESTS.set()
             _kill_running_commands()
-        executor.shutdown(wait=failed_test is None, cancel_futures=True)
+        executor.shutdown(wait=not timed_out, cancel_futures=True)
 
-        # Publish a snapshot now that the parallel pool has drained — this is
-        # well before the ~45-min handoff even when the sequential steps below
-        # (Step 12 API RBAC can be slow) push the suite past it.
+        # And once the pool has drained, which also records the deadline's
+        # verdicts. The monitor hands off 110 minutes after the CI job starts
+        # (MONITOR_HANDOFF_SECONDS in integration_test_deployment.py); the
+        # per-verdict snapshots above are what keep a long pool inside it.
         _emit(step_results)
 
-        # Check if any parallel test failed
-        if failed_test:
-            test_name, result = failed_test
-            print(f"\n❌ Test suite failed at {test_name}")
-            return {
-                "stack_name": stack_name,
-                "success": False,
-                "failure_type": "test",
-                "error": f"{test_name} failed: {result.get('error', 'Unknown error')}",
-                "step_results": step_results,
-            }
-
-        # Run the sequential steps (test-compare, API RBAC) after parallel tests
-        for func, step, name, _ in SEQUENTIAL_TEST_STEPS:
+        # The sequential steps run whatever the pool's verdict was. They are
+        # sequential because of what they do to the stack while they run, not
+        # because they depend on the pool passing. After a deadline abort they
+        # do not run: the pool's abandoned threads may still be on the stack.
+        sequential_steps = [] if timed_out else SEQUENTIAL_TEST_STEPS
+        for func, step, name, _ in sequential_steps:
             print(f"\n{'=' * 80}")
             print(f"Running {step} ({name}) sequentially...")
             print(f"{'=' * 80}\n")
 
             key = f"{step}: {name}"
-            result = func(stack_name)
-            if result["success"]:
-                print(f"✅ {step}: {name} passed")
-                step_results[key] = {"status": "passed", "error": ""}
-            else:
-                err = result.get("error", "Unknown error")
-                print(f"❌ {step}: {name} failed: {err}")
-                step_results[key] = {"status": "failed", "error": err}
-                _emit(step_results)
-                return {
-                    "stack_name": stack_name,
-                    "success": False,
-                    "failure_type": "test",
-                    "error": f"{step}: {name} failed: {err}",
-                    "step_results": step_results,
-                }
+            try:
+                _record(key, func(stack_name))
+            except Exception as e:  # noqa: BLE001 - one step's crash is its verdict
+                _record(key, exc=e)
             _emit(step_results)
+
+        if timed_out and not failures:
+            # The deadline fired after the last step finished but before it was
+            # collected: nothing is marked failed, yet the sequential steps were
+            # skipped, so this run did not pass.
+            failures.append(
+                ("Sequential steps", "not run: the parallel pool passed its deadline")
+            )
+        if failures:
+            names = ", ".join(name for name, _ in failures)
+            print(f"\n❌ {len(failures)} step(s) failed: {names}")
+            return {
+                "stack_name": stack_name,
+                "success": False,
+                "failure_type": "test",
+                "error": "; ".join(f"{name} failed: {err}" for name, err in failures),
+                "step_results": step_results,
+            }
 
         if convergence_failed:
             # Every step passed and the run still fails: the module did not
@@ -7993,7 +8456,14 @@ def _filter_root_cause_events(failed_events):
 
 
 def _invoke_bedrock(prompt):
-    """Invoke Bedrock with a prompt and return the response text"""
+    """Invoke Bedrock with a prompt and return the response text, redacted.
+
+    Every model-written summary reaches S3, the failure email, a GitLab artifact
+    and the team's chat channel, so the text goes through the same redactor as
+    the failure agent's report (`failure_agent.redact_report`) before it is
+    returned. That applies to every caller, the success narrative included, so
+    account ids and addresses in any of them read `[account]` and `[email]`.
+    """
     region = ci_region()
     bedrock = boto3.client("bedrock-runtime", region_name=region)
     # Opus 4.8 rejects sampling params (temperature/top_p/top_k) with a 400 —
@@ -8013,7 +8483,7 @@ def _invoke_bedrock(prompt):
     # first text block rather than assuming content[0] is text.
     for block in response_body["content"]:
         if block.get("type") == "text":
-            return block["text"]
+            return redact_report(block["text"])
     # No text block (e.g. truncated response) — raise so callers fall back to
     # their manual summary instead of silently printing nothing.
     raise ValueError(
@@ -8344,9 +8814,13 @@ def generate_deployment_summary(result, stack_name, template_url):
 
         Evidence brief — failure excerpts grepped from the FULL build log with
         surrounding context, noise classes (pip output, teardown inventory, table
-        borders) removed. Note that "exit code -9" / SIGKILL lines are fail-fast
-        collateral from OTHER parallel tests being killed after the first
-        failure, NOT independent failures; do not report them. Steps 3-10/13-14
+        borders) removed. Every step runs to its own verdict, so several failed
+        steps are several reported failures, but they share one stack: look for
+        one cause behind them before reporting each separately. One exception:
+        "exit code -9" lines are SIGKILLs from the suite's deadline sweep, so
+        steps that failed with one at the deadline are collateral of that single
+        event; report the deadline, not each step. A command's own timeout
+        shows as "Command timed out" and exit code -1. Steps 3-10/13-14
         run concurrently against one shared stack and share one log stream, so
         their output interleaves — correlate by timestamp, not adjacency:
         {log_tail}
@@ -10558,6 +11032,16 @@ def cleanup_stale_idp_kms_keys():
     return []
 
 
+#: The body WebUIProxyMethod's 4xx integration response returns, from the
+#: ResponseTemplates in nested/api-resolvers/template.yaml.
+WEB_UI_PROXY_NOT_FOUND_BODY = "Not Found"
+
+#: Accept headers the missing-asset probe sends: curl's default, a browser's
+#: image request, a type no response template is keyed under, and none at all
+#: (an empty value makes curl omit the header).
+WEB_UI_PROXY_PROBE_ACCEPTS = ("*/*", "image/webp,*/*;q=0.8", "text/css", "")
+
+
 def validate_apigw_global_hosting(stack_name):
     """Assert the deployed stack serves the Web UI on a GLOBAL (REGIONAL) REST API.
 
@@ -10655,7 +11139,7 @@ def validate_apigw_global_hosting(stack_name):
         # The other half of the same mis-parse: API Gateway left the *outer*
         # quotes on, so the first directive reads `'script-src` and browsers
         # discard it. script-src then falls back to `default-src 'self'`, which
-        # blocks the Monaco loader and inline script, while the header still
+        # blocks the Monaco loader on jsDelivr, while the header still
         # looks present.
         # Only the LEADING quote is checked: a policy legitimately ends with one
         # whenever its last source is a keyword (`frame-ancestors 'none'`).
@@ -10698,8 +11182,34 @@ def validate_apigw_global_hosting(stack_name):
             ),
         }
 
+    # 5. An asset that does not exist answers with the fixed error body, not
+    # S3's error document. The offline test (test_web_ui_proxy_error_bodies.py)
+    # asserts the template's shape; only a deployed API shows which response
+    # template the service actually selects, and the request's Accept header may
+    # take part in that choice, so the request is made with several, including
+    # one matching no template key and one with no Accept header.
+    missing_asset = f"{web_url.rstrip('/')}/assets/idp-probe-missing-asset.js"
+    for accept in WEB_UI_PROXY_PROBE_ACCEPTS:
+        probe = run_command(
+            f"curl -s -H 'Accept: {accept}' -w '\\n%{{http_code}}' {missing_asset}",
+            check=False,
+        )
+        body, _, code = probe.stdout.rpartition("\n")
+        code = code.strip()
+        if code != "404" or body.strip() != WEB_UI_PROXY_NOT_FOUND_BODY:
+            return {
+                "success": False,
+                "error": (
+                    f"GET of a missing Web UI asset (Accept: {accept}) returned HTTP "
+                    f"{code!r} with a {len(body)}-byte body, expected 404 with the "
+                    f"fixed {WEB_UI_PROXY_NOT_FOUND_BODY!r} body; the S3 integration "
+                    "response template was not applied"
+                ),
+            }
+
     print(f"✅ GLOBAL REST API serving Web UI: {web_url} (types={types}, HTTP 200)")
     print(f"   CSP: {csp}")
+    print("   Missing asset: HTTP 404 with the fixed body")
     return {"success": True, "web_url": web_url, "csp": csp}
 
 
@@ -11841,8 +12351,8 @@ def deploy_and_test_probe(probe, admin_email, template_url):
     Stands up a throwaway IDP stack with the probe's extra CFN params (plus, for
     requires_vpc probes, the persistent-test-VPC params from env), runs its
     validator, and ALWAYS tears the stack down (finally). Runs on its own pool
-    thread and opts that thread out of the primary suite's fail-fast abort
-    machinery (_thread_local.never_abort) so a primary failure's kill sweep
+    thread and opts that thread out of the primary suite's abort
+    machinery (_thread_local.never_abort) so the primary suite's deadline kill sweep
     cannot terminate this independent-stack deploy mid-flight. CF failure events
     are captured before teardown so the AI summary can name the root cause.
 
@@ -11930,8 +12440,8 @@ def run_variant_probes(admin_email, template_url, probes=None, results=None):
     probes share one persistent pipeline-owned test VPC read-only).
 
     Each probe deploys/validates/tears-down its own throwaway stack and opts out
-    of fail-fast independently, so one probe failing (or the primary suite
-    failing) never affects the others. Returns a list of per-probe result dicts
+    of the suite's abort independently, so one probe failing (or the primary suite
+    failing or passing its deadline) never affects the others. Returns a list of per-probe result dicts
     (order not significant; each carries its own "probe" label; VPC-requiring
     probes with no test VPC configured come back skipped=True).
 
@@ -12158,8 +12668,8 @@ def update_ux_nightly_stack(template_url: str, stack_name: str | None = None) ->
     stack is long-lived and shared, so two rules shape everything here: it only
     ever moves the stack forward, and nothing it does can reach the run's verdict.
 
-    So it opts its thread out of the fail-fast kill sweep, because a primary-suite
-    failure must not kill an update of a different stack mid-flight. It deletes
+    So it opts its thread out of the deadline kill sweep, because the primary
+    suite's abort must not kill an update of a different stack mid-flight. It deletes
     nothing and calls none of this module's teardown paths, because the stack has
     to outlive every run, and it never disables the stack's CloudFront
     distribution, which the stack serves its web UI from. Its result is a counts-only outcome for
@@ -13308,6 +13818,37 @@ def generate_migration_failure_summary(
         return f"⚠️ Failed to generate the migration failure analysis: {e}"
 
 
+def _migration_iam_kept_reason(new_name, bucket=None, client=None):
+    """Why this migration run's `-iam` pre-stack must stay, or None.
+
+    The pre-stack holds the deploy role a later reap of the run's mirror assumes.
+    The driver removes its mirror only once nothing is left, so a mirror that
+    stands (for a run that created something) means the state is not confirmed
+    empty. A mirror that cannot be read counts as standing: deleting the role
+    cannot be undone, keeping it can."""
+    try:
+        bucket = bucket or _terraform_state_bucket()
+        client = client or boto3.client("s3", config=_THROTTLE_RETRY_CONFIG)
+        runs = _terraform_state_listing(
+            bucket, s3=client, prefix=TERRAFORM_MIGRATION_STATE_PREFIX
+        )
+        run = runs.get(new_name)
+        if run is None:
+            return None
+        prefix = f"{TERRAFORM_MIGRATION_STATE_PREFIX}{new_name}/"
+        if not _migration_run_created_anything(client, bucket, prefix, run["keys"]):
+            return None
+    except Exception as e:  # noqa: BLE001
+        return (
+            f"could not confirm the run's Terraform state is empty ({e}); "
+            f"{new_name}-iam was kept"
+        )
+    return (
+        f"the run's Terraform state mirror still stands, so {new_name}-iam, which "
+        "holds the deploy role a reap of it runs as, was kept"
+    )
+
+
 def run_terraform_migration(stack_name, module_url, terraform_bin, started=None):
     """Run the migration driver under this run's TFDeployRole. Returns
     ``(success, summary_text)``; never raises. ``started`` is the build's
@@ -13397,8 +13938,12 @@ def run_terraform_migration(stack_name, module_url, terraform_bin, started=None)
     except Exception as e:  # noqa: BLE001 - reported as the run's result
         summary += f"❌ the migration run failed before the driver finished: {e}"
     finally:
-        for finding in cleanup_iam_resources(new_name):
-            summary += f"\n⚠️ IAM cleanup: {finding}"
+        kept = _migration_iam_kept_reason(new_name)
+        if kept:
+            summary += f"\n⚠️ IAM cleanup skipped: {kept}"
+        else:
+            for finding in cleanup_iam_resources(new_name):
+                summary += f"\n⚠️ IAM cleanup: {finding}"
     if not success:
         analysis = generate_migration_failure_summary(
             summary, migration_failure_evidence(work_dir)
@@ -13516,6 +14061,17 @@ def _fetch_public_https(url: str) -> bytes:
         return resp.read()
 
 
+def resolve_upgrade_source(region: str) -> tuple[dict | None, str | None]:
+    """``(source, None)`` from :func:`resolve_terraform_upgrade_from`, or
+    ``(None, reason)`` when the release cannot be resolved. main() resolves it
+    before publishing, so a failure here is reported as itself rather than as a
+    failed build."""
+    try:
+        return resolve_terraform_upgrade_from(region), None
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        return None, f"the release to upgrade from could not be resolved: {e}"
+
+
 def resolve_terraform_upgrade_from(
     region: str, fetch: Callable[[str], bytes] | None = None
 ) -> dict:
@@ -13615,10 +14171,14 @@ def terraform_upgrade_driver_command(
     ]
 
 
-def run_terraform_upgrade(stack_name, module_url, terraform_bin, started=None):
+def run_terraform_upgrade(
+    stack_name, module_url, terraform_bin, started=None, source=None
+):
     """Run the upgrade driver from the newest published release's module to
     ``module_url`` (this build's). Returns ``(success, summary_text)``; never
-    raises. ``started`` is the build's ``time.monotonic()`` at start."""
+    raises. ``started`` is the build's ``time.monotonic()`` at start. ``source``
+    is the release main() resolved before publishing, which ``module_url`` was
+    translated against; without it the release is resolved here."""
     region = ci_region()
     work_dir = terraform_work_directory(f"upgrade-{stack_name}")
     os.makedirs(work_dir, exist_ok=True)
@@ -13626,7 +14186,7 @@ def run_terraform_upgrade(stack_name, module_url, terraform_bin, started=None):
     success = False
     iam_created = False
     try:
-        source = resolve_terraform_upgrade_from(region)
+        source = source or resolve_terraform_upgrade_from(region)
         summary += (
             f"FROM: release {source['version']} ({source['module_url']}, sha256 "
             f"{source['sha256'][:12]}…, named by {source['pointer_url']})\n"
@@ -13764,17 +14324,32 @@ def _reap_terraform_migration(new_name, bucket, keys, s3=None):
             "timed_out": False,
         }
     with tempfile.TemporaryDirectory(prefix="idp-tfmig-reap-") as tmp:
-        config_path = os.path.join(tmp, "aws-config")
-        with open(config_path, "w") as f:
-            f.write(render_migration_aws_config(record["role_arn"], record["region"]))
         env = dict(os.environ)
-        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
-            env.pop(name, None)
-        env.update(
-            AWS_CONFIG_FILE=config_path,
-            AWS_PROFILE=TERRAFORM_MIGRATION_PROFILE,
-            AWS_SDK_LOAD_CONFIG="1",
-        )
+        if _deploy_role_is_gone(record["role_arn"]):
+            # The run's `-iam` pre-stack was deleted while its state still stood;
+            # assuming the role can only fail. Tear down with this build's own
+            # credentials, and let the driver's findings report what they cannot do.
+            print(
+                f"[{new_name}] ⚠️ the deploy role {record['role_arn']} no longer "
+                "exists; tearing down with this build's own credentials"
+            )
+        else:
+            config_path = os.path.join(tmp, "aws-config")
+            with open(config_path, "w") as f:
+                f.write(
+                    render_migration_aws_config(record["role_arn"], record["region"])
+                )
+            for name in (
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+            ):
+                env.pop(name, None)
+            env.update(
+                AWS_CONFIG_FILE=config_path,
+                AWS_PROFILE=TERRAFORM_MIGRATION_PROFILE,
+                AWS_SDK_LOAD_CONFIG="1",
+            )
         cmd = terraform_migration_driver_command(
             record["old_name"],
             new_name,
@@ -13958,6 +14533,7 @@ def main():
     terraform = None
     migration = False
     upgrade = False
+    upgrade_from = None
     parity = False
     parity_twin = None
     try:
@@ -14108,22 +14684,36 @@ def main():
     ux_nightly_executor = None
 
     # Step 1: Publish templates to S3
-    try:
-        artifacts = publish_artifacts(IAC_TERRAFORM if migration or upgrade else iac)
-        template_url = artifacts["template_url"]
-        print(f"Publish script ran successfully template url {template_url}")
-        if iac == IAC_TERRAFORM:
-            terraform = TerraformRun(
-                module_url=artifacts["terraform_module_url"],
-                directory=terraform_work_directory(stack_name),
-                binary=terraform_bin,
-                state_bucket=_terraform_state_bucket(),
+    # The module an upgrade run deploys is translated against the release it
+    # upgrades from, as a release publish is (seed_previous_terraform_pointer),
+    # so that release is resolved first, and a run that cannot resolve it stops
+    # here under that name rather than as a failed build.
+    upgrade_refusal = None
+    if upgrade:
+        upgrade_from, upgrade_refusal = resolve_upgrade_source(ci_region())
+    if upgrade_refusal:
+        print(f"❌ {upgrade_refusal}")
+        failure_reason = upgrade_refusal
+    else:
+        try:
+            artifacts = publish_artifacts(
+                IAC_TERRAFORM if migration or upgrade else iac,
+                previous_terraform=upgrade_from,
             )
-        publish_success = True
-    except Exception as e:
-        print(f"❌ Publish failed: {e}")
-        failure_reason = f"publish/build failed: {e}"
-        ai_summary = generate_publish_failure_summary(str(e))
+            template_url = artifacts["template_url"]
+            print(f"Publish script ran successfully template url {template_url}")
+            if iac == IAC_TERRAFORM:
+                terraform = TerraformRun(
+                    module_url=artifacts["terraform_module_url"],
+                    directory=terraform_work_directory(stack_name),
+                    binary=terraform_bin,
+                    state_bucket=_terraform_state_bucket(),
+                )
+            publish_success = True
+        except Exception as e:
+            print(f"❌ Publish failed: {e}")
+            failure_reason = f"publish/build failed: {e}"
+            ai_summary = generate_publish_failure_summary(str(e))
 
     # A weekly Terraform-migration run ends here, and so does a weekly
     # Terraform-upgrade run: the driver replaces the primary suite, the headless
@@ -14142,7 +14732,10 @@ def main():
                 artifacts["terraform_module_url"],
                 terraform_bin,
                 started=main_started,
+                source=upgrade_from,
             )
+        elif upgrade_refusal:
+            ok, migration_summary = False, f"❌ {upgrade_refusal}"
         else:
             # The publish analysis main() already ran (generate_publish_failure_
             # summary) is the only diagnosis this run gets; keep it.
@@ -14201,7 +14794,7 @@ def main():
         # Step 2: Launch the deployment-variant probes on their OWN supervisor
         # thread FIRST so their ~30m stack deploys overlap the primary suite's
         # ~30m deploy instead of running after it. Each probe uses an independent
-        # throwaway stack and opts out of the fail-fast abort machinery, so
+        # throwaway stack and opts out of the suite's abort machinery, so
         # probes and the primary suite are fully isolated. The supervisor
         # internally caps concurrent probes at the quota budget
         # (IDP_PROBE_MAX_CONCURRENCY).
@@ -14288,7 +14881,7 @@ def main():
         print(f"🚀 Starting deployment for stack: {stack_name}")
 
         # Publish a PROGRESSIVE summary after each primary-suite milestone so the
-        # GitLab monitor's ~45-min handoff always finds a current snapshot in S3
+        # GitLab monitor's handoff always finds a current snapshot in S3
         # — even when the primary suite itself runs long (a slow Step 12 pushed
         # a run's only upload past the handoff, so after_script saw "No summary
         # found" despite the run finishing fine). Marked IN-PROGRESS; overwritten

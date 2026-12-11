@@ -21,7 +21,7 @@ from decimal import Decimal
 import boto3
 
 from idp_common.synthesis import bootstrap as bootstrap_mod
-from idp_common.synthesis import engine, schema_bridge
+from idp_common.synthesis import engine, generator_model_id, schema_bridge
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -305,7 +305,7 @@ def _process_job(job_id, body):
         doc_count=int(body.get("docCount", 3)),
         quality_threshold=int(body.get("threshold", 7)),
         augment=bool(body.get("augment", False)),
-        model_id=body.get("modelId") or os.environ.get("GENERATOR_MODEL_ID"),
+        model_id=generator_model_id(body.get("modelId")),
         example_doc_keys=body.get("exampleDocKeys", []),
         scenario=body.get("scenario") or "",
     )

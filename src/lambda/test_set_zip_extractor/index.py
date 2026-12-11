@@ -5,8 +5,10 @@ import logging
 import os
 import zipfile
 import tempfile
+from urllib.parse import unquote_plus
 
 import boto3
+from idp_common import s3_targets
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -87,10 +89,52 @@ def _match_baseline_name(path_parts, input_names):
 
     return None
 
+# The test-set statuses in which an uploaded archive is expected: QUEUED after
+# `addTestSetFromUpload` created the set, UPDATING after
+# `addDocumentsToTestSetFromUpload` opened an append. In any other status no upload
+# operation is waiting for an archive, so one arriving is not acted on.
+EXPECTED_STATUSES = ('QUEUED', 'UPDATING')
+
+
+def archive_test_set_id(key):
+    """The test set an archive at ``key`` was uploaded for, or ``None``.
+
+    The two upload operations place an archive at exactly ``<test_set_id>/<name>.zip``
+    -- one segment for the set and one for the file name, checked with the same key
+    rule (``s3_targets``) they apply to their arguments. A ``.zip`` at any other depth
+    was not put there by either of them, so it is not an upload to act on: the bucket
+    also holds each set's documents under ``<id>/input/`` and its labels under
+    ``<id>/baseline/``, and a document that happens to be named ``*.zip`` must not be
+    read as a new archive for the set.
+    """
+    if not isinstance(key, str) or not key.endswith('.zip'):
+        return None
+    parts = key.split('/')
+    if len(parts) != 2:
+        return None
+    test_set_id, name = parts
+    try:
+        s3_targets.assert_object_name(test_set_id)
+        s3_targets.assert_object_name(name)
+    except ValueError:
+        return None
+    return test_set_id
+
+
+def _awaiting_archive(test_set_id):
+    """Whether ``test_set_id`` exists and an upload operation is waiting on it."""
+    table = dynamodb.Table(os.environ['TRACKING_TABLE'])  # type: ignore
+    item = table.get_item(
+        Key={'PK': f'testset#{test_set_id}', 'SK': 'metadata'},
+        ConsistentRead=True,
+    ).get('Item')
+    return bool(item) and item.get('status') in EXPECTED_STATUSES
+
+
 def handler(event, context):
     """Process S3 events for uploaded ZIP files"""
     logger.info(f"Zip extractor invoked with {len(event['Records'])} S3 events")
-    
+
     for record in event['Records']:
         # Bind test_set_id fresh per record. Without this, an exception raised
         # BEFORE the assignment inside the try (e.g. a malformed record with
@@ -100,18 +144,29 @@ def handler(event, context):
         # set to FAILED. Cross-record contamination.
         test_set_id = None
         try:
-            # Parse S3 event
+            # Parse S3 event. The key in an S3 notification is URL-encoded.
             bucket = record['s3']['bucket']['name']
-            key = record['s3']['object']['key']
+            key = unquote_plus(record['s3']['object']['key'])
 
-            # Extract test set ID from key (key format: test_set_id/test_set_id.zip)
-            if '/' in key and key.endswith('.zip'):
-                test_set_id = key.split('/')[0]  # Get the folder name
-                zip_key = key  # Full path to ZIP file
-            else:
-                # Fallback for old format
-                test_set_id = key
-                zip_key = key
+            # Only an archive an upload operation placed, for a set that is waiting
+            # for one. Anything else is left alone and, in particular, is given no
+            # status: writing one would create or rewrite a test set's row from
+            # nothing more than an object key.
+            candidate = archive_test_set_id(key)
+            if candidate is None:
+                logger.warning(
+                    "Ignoring a .zip that is not at <test_set_id>/<name>.zip: %r", key
+                )
+                continue
+            if not _awaiting_archive(candidate):
+                logger.warning(
+                    "Ignoring an archive for test set %r: the set does not exist or "
+                    "is not waiting for an upload",
+                    candidate,
+                )
+                continue
+            test_set_id = candidate
+            zip_key = key
 
             logger.info(f"Processing zip extraction for test set: {test_set_id}, key: {key}")
 
@@ -135,8 +190,8 @@ def handler(event, context):
             if test_set_id is not None:
                 _update_test_set_status(test_set_id, 'FAILED', str(e))
 
-    
     return {'statusCode': 200}
+
 
 def _extract_uploaded_zip(bucket, test_set_id, zip_key):
     """Extract uploaded ZIP file and organize into input/ and baseline/ folders"""
@@ -164,6 +219,18 @@ def _extract_uploaded_zip(bucket, test_set_id, zip_key):
                     # Segment match, so the documented root-level layout works as
                     # well as a wrapped one. See classify_zip_entry.
                     role, relative = classify_zip_entry(file_path)
+                    if role is not None:
+                        # Written to `<id>/<role>/<relative>`, so the relative path
+                        # must stay inside that folder: no `..` or `.` segment, no
+                        # backslash, no control character. One such entry fails the
+                        # archive before anything is written, rather than being
+                        # skipped, so a set never holds part of an archive.
+                        try:
+                            s3_targets.assert_relative_key(relative)
+                        except ValueError:
+                            raise ValueError(
+                                f"Archive entry is not a plain relative path: {file_path!r}"
+                            ) from None
                     if role == 'input':
                         input_files.append(file_info)
                         input_names.add(relative.split('/')[-1])
@@ -283,11 +350,13 @@ def _update_test_set_status(test_set_id, status, error=None, file_count=None):
         # the reconcile needs to re-scan even though fileCount didn't move.
         update_expression += ' REMOVE contentSignature'
 
+        # Only an existing set: an update_item with no condition creates the row.
         table.update_item(
             Key={'PK': f'testset#{test_set_id}', 'SK': 'metadata'},
             UpdateExpression=update_expression,
             ExpressionAttributeNames=expression_names,
-            ExpressionAttributeValues=expression_values
+            ExpressionAttributeValues=expression_values,
+            ConditionExpression='attribute_exists(PK)',
         )
         
         logger.info(f"Updated test set {test_set_id} status to {status}" + 

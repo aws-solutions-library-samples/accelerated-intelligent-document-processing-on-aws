@@ -59,6 +59,22 @@ def _load_module():
     # instantly. Tests that specifically want to verify discovery behavior
     # override this cache directly.
     module._document_sections_tables_cache = []
+    # The same hazard, on the module's other hand-rolled paginators.
+    # ``_get_resources_by_tag`` and ``_feature_stack_names`` both loop until
+    # ``response.get("PaginationToken")`` is falsy, which never happens for a
+    # MagicMock response — so a test that reaches either one without stubbing
+    # it spins a sleepless ``while True``, exactly as above.
+    #
+    # Every test that reaches the tag queries today stubs the function it
+    # calls, so this default is for the ones that do not: one empty page with
+    # no continuation token. It is set on the client rather than on either
+    # function so that it covers whichever of them a future test reaches,
+    # including one added later. A test wanting real pages overrides
+    # ``get_resources`` directly, as the pagination tests do.
+    module.tagging_client.get_resources.return_value = {
+        "ResourceTagMappingList": [],
+        "PaginationToken": "",
+    }
     return module
 
 
@@ -789,6 +805,40 @@ class TestMeteringDailyRollup:
 
 
 @pytest.mark.unit
+class TestTagPaginatorsTerminateUnderTheFixture:
+    """The fixture must not let a hand-rolled paginator spin forever.
+
+    ⚠️ The module pages the tag API with ``while True`` until
+    ``response.get("PaginationToken")`` is falsy. A MagicMock returns a truthy
+    MagicMock for that, so the loop is endless and sleepless: it burns CPU and
+    memory rather than failing, and a whole-file run simply never finishes. It
+    is the same trap the ``_document_sections_tables_cache`` prepopulation in
+    the loader exists to avoid, on a different client.
+
+    This asserts the loader's PRECONDITION rather than the looping behaviour,
+    deliberately. A test that called the paginator to prove it terminates would
+    hang instead of failing if the default were removed, and a hanging test
+    reports nothing at all — so the precondition is asserted instead of the
+    loop.
+    """
+
+    def test_the_tagging_client_answers_with_a_real_terminating_page(self, rollup):
+        response = rollup.tagging_client.get_resources()
+        assert isinstance(response, dict), (
+            "the tagging client returns a MagicMock, so any unstubbed "
+            "hand-rolled paginator in the module will loop forever"
+        )
+        assert not response.get("PaginationToken"), (
+            "the continuation token is truthy, so the paginator's `while True` "
+            "never breaks"
+        )
+
+    def test_feature_stack_discovery_terminates_without_a_stub(self, rollup):
+        """Safe to call only because the assertions above hold."""
+        assert rollup._feature_stack_names("idp-test-stack") == []
+
+
+@pytest.mark.unit
 class TestControlPlaneDiscovery:
     """Discovery is subtractive: all IDP Lambdas in the stack TREE minus
     data-plane (allowlist model, §10.3). Nested-stack Lambdas MUST be
@@ -1193,7 +1243,7 @@ class TestControlPlaneRowBuilding:
         zero-cost noise the dashboard has to filter."""
         rows = rollup._build_control_plane_rows(
             function_name="MyFn",
-            component="monitor-dashboard",
+            own_component="monitor-dashboard",
             hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
             metrics={"duration_ms": 0.0, "invocations": 0.0},
         )
@@ -1207,13 +1257,15 @@ class TestControlPlaneRowBuilding:
         ):
             rows = rollup._build_control_plane_rows(
                 function_name="TestRunnerFunction",
-                component="test-runner",
+                own_component="test-runner",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 5000.0,
                     "invocations": 3.0,
-                    "athena_bytes": 1_000_000.0,
-                    "bedrock_by_model": {},
+                    "athena_by_component": {
+                        None: {"bytes": 1_000_000.0, "queries": 0.0}
+                    },
+                    "bedrock_by_component_model": {},
                 },
             )
         assert len(rows) == 1
@@ -1251,15 +1303,21 @@ class TestControlPlaneRowBuilding:
         ):
             rows = rollup._build_control_plane_rows(
                 function_name="AnalyticsAgentFn",
-                component="analytics-agent",
+                own_component="analytics-agent",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 10_000.0,
                     "invocations": 5.0,
-                    "athena_bytes": 0.0,
-                    "bedrock_by_model": {
-                        "us.anthropic.claude-opus-4-1": {"in": 1000, "out": 500},
-                        "us.anthropic.claude-haiku-4-5": {"in": 2000, "out": 1000},
+                    "athena_by_component": {None: {"bytes": 0.0, "queries": 0.0}},
+                    "bedrock_by_component_model": {
+                        (None, "us.anthropic.claude-opus-4-1"): {
+                            "in": 1000,
+                            "out": 500,
+                        },
+                        (None, "us.anthropic.claude-haiku-4-5"): {
+                            "in": 2000,
+                            "out": 1000,
+                        },
                     },
                 },
             )
@@ -1300,16 +1358,21 @@ class TestControlPlaneRowBuilding:
         ):
             rows = rollup._build_control_plane_rows(
                 function_name="MultiModelAgentFn",
-                component="analytics-agent",
+                own_component="analytics-agent",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 60_000.0,
                     "invocations": 5.0,
-                    "athena_bytes": 50_000_000_000,  # 50 GB → distinctive num
-                    "bedrock_by_model": {
-                        "model-a": {"in": 10, "out": 10},
-                        "model-b": {"in": 20, "out": 20},
-                        "model-c": {"in": 30, "out": 30},
+                    # 50 GB → distinctive number. queries=0 so the 10 MB
+                    # per-query floor cannot bind and this stays a pure
+                    # bytes-priced assertion, which is what it is pinning.
+                    "athena_by_component": {
+                        None: {"bytes": 50_000_000_000, "queries": 0.0}
+                    },
+                    "bedrock_by_component_model": {
+                        (None, "model-a"): {"in": 10, "out": 10},
+                        (None, "model-b"): {"in": 20, "out": 20},
+                        (None, "model-c"): {"in": 30, "out": 30},
                     },
                 },
             )
@@ -1338,7 +1401,8 @@ class TestControlPlaneRowBuilding:
     ):
         """Round-15 review fix #5: a malformed CW dimension can emit
         ``Model=""``. That used to sort FIRST under
-        ``sorted(bedrock_by_model.keys())`` and steal invocations /
+        ``sorted(bedrock_by_component_model.keys())`` (now keyed
+        ``(component, model)``) and steal invocations /
         duration / athena_bytes / est_lambda_cost / est_athena_cost from
         the real model rows, so a downstream
         ``WHERE bedrock_model='us.anthropic.claude-opus-4-1'`` query
@@ -1361,15 +1425,18 @@ class TestControlPlaneRowBuilding:
         ):
             rows = rollup._build_control_plane_rows(
                 function_name="AgentWithMalformedMetric",
-                component="analytics-agent",
+                own_component="analytics-agent",
                 hour_ts=datetime(2026, 8, 27, 13, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 60_000.0,
                     "invocations": 5.0,
-                    "athena_bytes": 0.0,
-                    "bedrock_by_model": {
-                        "": {"in": 999, "out": 999},  # malformed Model dim
-                        "us.anthropic.claude-opus-4-1": {"in": 1000, "out": 500},
+                    "athena_by_component": {None: {"bytes": 0.0, "queries": 0.0}},
+                    "bedrock_by_component_model": {
+                        (None, ""): {"in": 999, "out": 999},  # malformed Model dim
+                        (None, "us.anthropic.claude-opus-4-1"): {
+                            "in": 1000,
+                            "out": 500,
+                        },
                     },
                 },
             )
@@ -1407,14 +1474,14 @@ class TestControlPlaneRowBuilding:
         ):
             rows = rollup._build_control_plane_rows(
                 function_name="AnalyticsAgentFn",
-                component="analytics-agent",
+                own_component="analytics-agent",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 1.0,
                     "invocations": 1.0,
-                    "athena_bytes": 0.0,
-                    "bedrock_by_model": {
-                        "us.anthropic.claude-sonnet-4-20250514": {
+                    "athena_by_component": {None: {"bytes": 0.0, "queries": 0.0}},
+                    "bedrock_by_component_model": {
+                        (None, "us.anthropic.claude-sonnet-4-20250514"): {
                             "in": 1_000_000,
                             "out": 0,
                         },
@@ -1432,14 +1499,14 @@ class TestControlPlaneRowBuilding:
         ):
             rows_4gb = rollup._build_control_plane_rows(
                 function_name="BigFn",
-                component="test-runner",
+                own_component="test-runner",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={"duration_ms": 5000.0, "invocations": 1.0},
             )
         with patch.object(rollup, "_get_lambda_memory_mb", return_value=(512, "arm64")):
             rows_512 = rollup._build_control_plane_rows(
                 function_name="SmallFn",
-                component="test-runner",
+                own_component="test-runner",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={"duration_ms": 5000.0, "invocations": 1.0},
             )
@@ -1460,7 +1527,7 @@ class TestControlPlaneRowBuilding:
         ):
             rows_arm = rollup._build_control_plane_rows(
                 function_name="ArmFn",
-                component="test-runner",
+                own_component="test-runner",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={"duration_ms": 5000.0, "invocations": 1.0},
             )
@@ -1469,7 +1536,7 @@ class TestControlPlaneRowBuilding:
         ):
             rows_x86 = rollup._build_control_plane_rows(
                 function_name="X86Fn",
-                component="test-runner",
+                own_component="test-runner",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={"duration_ms": 5000.0, "invocations": 1.0},
             )
@@ -1486,7 +1553,7 @@ class TestControlPlaneRowBuilding:
         ):
             rows = rollup._build_control_plane_rows(
                 function_name="ManyInvokesFn",
-                component="api-dispatch",
+                own_component="api-dispatch",
                 hour_ts=datetime(2026, 8, 18, 13, 0, tzinfo=timezone.utc),
                 metrics={
                     "duration_ms": 0.001,  # essentially zero duration
@@ -1496,6 +1563,479 @@ class TestControlPlaneRowBuilding:
         # 1M invocations × $0.20/1M = $0.20 request cost dominates.
         assert rows[0]["est_lambda_cost"] >= 0.20 - 0.001
 
+    # ------------------------------------------------------------------
+    # Athena's 10 MB-per-query minimum.
+    # ------------------------------------------------------------------
+
+    def _athena_rows(self, rollup, bytes_, queries, component="rollup-lambda"):
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            return rollup._build_control_plane_rows(
+                function_name="DataMartRollupFunction",
+                own_component=component,
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 30_000.0,
+                    "invocations": 1.0,
+                    "athena_by_component": {
+                        component: {"bytes": bytes_, "queries": queries}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+
+    def test_athena_cost_applies_the_10mb_per_query_minimum(self, rollup):
+        """Athena bills a MINIMUM of 10 MB per query. Pricing on bytes
+        scanned alone understates by the ratio of the floor to the real
+        scan, which is largest exactly where this solution lives: many
+        tiny queries.
+
+        The numbers are the ones measured on a live stack over 24h — 264
+        queries scanning 4.79 MiB in total. Bytes-only pricing returned
+        $0.0000251, which reads as free on the dashboard and is
+        indistinguishable from a broken metric. The floor puts it at
+        $0.0138, 551x higher.
+        """
+        rows = self._athena_rows(rollup, bytes_=4.79 * 1024**2, queries=264)
+        assert len(rows) == 1
+        cost = rows[0]["est_athena_cost"]
+        expected = (264 * 10 * 1024**2 / 10**12) * 5.0
+        assert abs(cost - expected) < 1e-9
+        # And pin the direction against the old behaviour, so a revert to
+        # bytes-only pricing fails here rather than just moving a number.
+        bytes_only = (4.79 * 1024**2 / 10**12) * 5.0
+        assert cost > bytes_only * 500
+
+    def test_athena_cost_uses_actual_bytes_when_they_exceed_the_floor(self, rollup):
+        """The floor is a minimum, not a replacement. A query scanning
+        50 GB must price at 50 GB, not at 10 MB — clamping the wrong way
+        round would understate every large scan.
+        """
+        rows = self._athena_rows(rollup, bytes_=50_000_000_000, queries=1)
+        expected = (50_000_000_000 / 10**12) * 5.0
+        assert abs(rows[0]["est_athena_cost"] - expected) < 1e-9
+
+    def test_athena_cost_falls_back_to_bytes_when_query_count_is_missing(self, rollup):
+        """If the SampleCount read came back empty (a CloudWatch gap on
+        that statistic), the floor has no multiplier. Pricing must then
+        degrade to bytes-only rather than collapsing to zero — the old
+        under-count is still better than losing the row's cost entirely.
+        """
+        rows = self._athena_rows(rollup, bytes_=50_000_000_000, queries=0)
+        expected = (50_000_000_000 / 10**12) * 5.0
+        assert abs(rows[0]["est_athena_cost"] - expected) < 1e-9
+
+    def test_athena_queries_is_recorded_on_the_row(self, rollup):
+        """The query count has to be IN the table. est_athena_cost is
+        driven by it whenever the floor binds, so without the column
+        nobody can audit the cost figure from the row — which is the
+        complaint that produced this change.
+        """
+        rows = self._athena_rows(rollup, bytes_=5_000_000, queries=264)
+        assert rows[0]["athena_queries"] == 264
+        # athena_bytes_sum stays the bytes ACTUALLY scanned. Overwriting it
+        # with billable bytes would make the table lie about what the
+        # queries did.
+        assert rows[0]["athena_bytes_sum"] == 5_000_000
+
+    # ------------------------------------------------------------------
+    # Per-component attribution within one Lambda.
+    # ------------------------------------------------------------------
+
+    def _two_component_rows(self, rollup, monkeypatch):
+        """One Lambda, two components — a real configuration of the
+        agent-chat processor.
+
+        ``_component_for_function("AgentProcessorFunction")`` returns
+        ``analytics-agent``, so that is the function's own component. The
+        orchestrator builds each specialised agent as a *tool* in the same
+        process, so ``chat-orchestrator`` is emitted from that same
+        invocation. Both labels are reachable together; pairing this
+        function with any other own-component would pin a state the mapping
+        cannot produce.
+        """
+        monkeypatch.setattr(
+            rollup,
+            "_bedrock_pricing_map",
+            {"bedrock/m1": {"inputTokens": 1e-6, "outputTokens": 1e-6}},
+        )
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(1024, "arm64")
+        ):
+            return rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 60_000.0,
+                    "invocations": 7.0,
+                    "athena_by_component": {
+                        "analytics-agent": {"bytes": 1_000_000, "queries": 4},
+                        "chat-orchestrator": {"bytes": 3_000_000, "queries": 20},
+                    },
+                    "bedrock_by_component_model": {
+                        ("analytics-agent", "m1"): {"in": 100, "out": 10},
+                        ("chat-orchestrator", "m1"): {"in": 5000, "out": 900},
+                    },
+                },
+            )
+
+    def test_two_components_in_one_lambda_do_not_collapse(self, rollup, monkeypatch):
+        """The defect this fixes: the orchestrator and its sub-agents run
+        in the same Lambda, so a per-function label filed every one of
+        them under ``analytics-agent``. The emitted ``Component`` is the
+        only thing that can tell them apart, so it must survive into the
+        rows.
+        """
+        rows = self._two_component_rows(rollup, monkeypatch)
+        by_component = {r["component"]: r for r in rows}
+        assert set(by_component) == {"analytics-agent", "chat-orchestrator"}
+        # Tokens stay with the component that spent them — not merged, and
+        # not both attributed to the function's own label.
+        assert by_component["analytics-agent"]["bedrock_tokens_in"] == 100
+        assert by_component["chat-orchestrator"]["bedrock_tokens_in"] == 5000
+        assert (
+            by_component["chat-orchestrator"]["est_bedrock_cost"]
+            > by_component["analytics-agent"]["est_bedrock_cost"]
+        )
+
+    def test_lambda_compute_is_stamped_once_on_its_own_component(
+        self, rollup, monkeypatch
+    ):
+        """Duration/Invocations are AWS/Lambda metrics with no custom
+        dimensions, so a function hosting two components cannot have its
+        compute split between them. The failure mode to exclude here is
+        replicating it onto both rows — then
+        ``SUM(invocations) GROUP BY function_name`` fans out by the
+        component count. Same bug class as the round-5 model fan-out.
+
+        Stamping it on whichever component sorts first is the other
+        failure mode, and it cannot be caught from this fixture: every
+        component the agent-chat processor hosts sorts after
+        ``analytics-agent``, so the function's own component IS the
+        alphabetically-first one and the two rules agree. It is pinned
+        separately by
+        ``test_compute_is_not_stamped_on_the_alphabetically_first_component``.
+        """
+        rows = self._two_component_rows(rollup, monkeypatch)
+        assert sum(r["invocations"] for r in rows) == 7
+        assert sum(r["duration_ms_sum"] for r in rows) == 60_000
+        carriers = [r for r in rows if r["invocations"]]
+        assert len(carriers) == 1
+        assert carriers[0]["component"] == "analytics-agent"
+
+    def test_compute_is_not_stamped_on_the_alphabetically_first_component(
+        self, rollup, monkeypatch
+    ):
+        """Compute goes to the function's OWN component, which is not the
+        same rule as "the component that sorts first" even though the two
+        agree for the agent-chat processor.
+
+        The component labels here are deliberately synthetic: no real
+        function in this repo hosts a component sorting before its own,
+        so the discriminating case has to be constructed. What is being
+        pinned is the rule in ``_build_control_plane_rows``, not a
+        configuration — a reader should not take this pair for one.
+        """
+        monkeypatch.setattr(
+            rollup,
+            "_bedrock_pricing_map",
+            {"bedrock/m1": {"inputTokens": 1e-6, "outputTokens": 1e-6}},
+        )
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(1024, "arm64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="SomeFunction",
+                own_component="zzz-own",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 60_000.0,
+                    "invocations": 7.0,
+                    "athena_by_component": {
+                        "aaa-other": {"bytes": 3_000_000, "queries": 20},
+                        "zzz-own": {"bytes": 1_000_000, "queries": 4},
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        carriers = [r for r in rows if r["invocations"]]
+        assert len(carriers) == 1
+        assert carriers[0]["component"] == "zzz-own"
+        # The alphabetically-first component carries none of the compute.
+        assert sorted(r["component"] for r in rows)[0] == "aaa-other"
+
+    def test_athena_is_stamped_once_per_component_not_once_per_function(
+        self, rollup, monkeypatch
+    ):
+        """Athena carries ``Component``, so unlike compute it DOES split.
+        Each component must carry its own bytes and query count, and the
+        per-function total must still be recoverable by summing.
+        """
+        rows = self._two_component_rows(rollup, monkeypatch)
+        by_component = {r["component"]: r for r in rows}
+        assert by_component["analytics-agent"]["athena_bytes_sum"] == 1_000_000
+        assert by_component["analytics-agent"]["athena_queries"] == 4
+        assert by_component["chat-orchestrator"]["athena_bytes_sum"] == 3_000_000
+        assert by_component["chat-orchestrator"]["athena_queries"] == 20
+        assert sum(r["athena_bytes_sum"] for r in rows) == 4_000_000
+        assert sum(r["athena_queries"] for r in rows) == 24
+
+    def test_athena_stamped_once_across_a_components_model_rows(
+        self, rollup, monkeypatch
+    ):
+        """A component with two Bedrock models gets two rows. Its Athena
+        columns must land on exactly one of them, or summing by component
+        double-counts the scan.
+        """
+        monkeypatch.setattr(
+            rollup,
+            "_bedrock_pricing_map",
+            {
+                "bedrock/m1": {"inputTokens": 1e-6, "outputTokens": 1e-6},
+                "bedrock/m2": {"inputTokens": 1e-6, "outputTokens": 1e-6},
+            },
+        )
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(1024, "arm64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 1000.0,
+                    "invocations": 1.0,
+                    "athena_by_component": {
+                        "analytics-agent": {"bytes": 2_000_000, "queries": 8}
+                    },
+                    "bedrock_by_component_model": {
+                        ("analytics-agent", "m1"): {"in": 1, "out": 1},
+                        ("analytics-agent", "m2"): {"in": 2, "out": 2},
+                    },
+                },
+            )
+        assert len(rows) == 2
+        assert sum(r["athena_bytes_sum"] for r in rows) == 2_000_000
+        assert sum(r["athena_queries"] for r in rows) == 8
+
+    def test_metric_without_a_component_dim_falls_back_to_the_lambdas_own(
+        self, rollup, monkeypatch
+    ):
+        """A ``None`` component key means the emitted metric carried no
+        ``Component`` dim. Resolve it to the Lambda's own component rather
+        than inventing a label or dropping the usage.
+        """
+        monkeypatch.setattr(
+            rollup,
+            "_bedrock_pricing_map",
+            {"bedrock/m1": {"inputTokens": 1e-6, "outputTokens": 1e-6}},
+        )
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="SomeFn",
+                own_component="feature:idp-monitor",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 1000.0,
+                    "invocations": 1.0,
+                    "athena_by_component": {None: {"bytes": 500, "queries": 2}},
+                    "bedrock_by_component_model": {(None, "m1"): {"in": 10, "out": 10}},
+                },
+            )
+        assert len(rows) == 1
+        assert rows[0]["component"] == "feature:idp-monitor"
+        assert rows[0]["athena_queries"] == 2
+        assert rows[0]["bedrock_tokens_in"] == 10
+
+    def test_an_idle_component_discovered_by_list_metrics_makes_no_row(self, rollup):
+        """``ListMetrics`` answers about the metric's whole retention
+        window, not about this hour, so a component that ran one query
+        last week is still discovered today with zero bytes and zero
+        queries. Under the old function-level sum that was a harmless
+        ``+= 0``; now that each component becomes a ROW it would invent a
+        row — and make an idle component look present on the dashboard.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="SomeFn",
+                own_component="config-mgmt",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 1000.0,
+                    "invocations": 1.0,
+                    "athena_by_component": {
+                        "config-mgmt": {"bytes": 0.0, "queries": 0.0},
+                        "stale-component": {"bytes": 0.0, "queries": 0.0},
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        assert [r["component"] for r in rows] == ["config-mgmt"]
+        assert rows[0]["athena_queries"] == 0
+
+    def test_custom_metric_activity_survives_a_native_metric_gap(self, rollup):
+        """A function with Athena usage but no Duration/Invocations for
+        the hour (a CloudWatch gap on the native side) must still produce
+        a row. Dropping it would lose real, dimensioned spend — and the
+        partition idempotency skip makes that permanent.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="SomeFn",
+                own_component="test-results",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 0.0,
+                    "invocations": 0.0,
+                    "athena_by_component": {
+                        "test-results": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        assert len(rows) == 1
+        assert rows[0]["est_athena_cost"] > 0
+        assert rows[0]["invocations"] == 0
+
+    def test_no_all_zero_row_for_a_host_that_did_nothing_itself(self, rollup):
+        """Same native-metric gap as above, but the hour's only usage sits
+        under a CO-HOSTED component. The own-component row then has
+        nothing to carry — no compute, because there was none, and no
+        Athena, because that belongs to the other component — so forcing
+        one into existence emits an all-zero row the dashboard has to
+        filter out again.
+
+        The distinction from the test above is which component the usage
+        landed on, not whether there was any: keep both.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 0.0,
+                    "invocations": 0.0,
+                    "athena_by_component": {
+                        "chat-orchestrator": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        assert [r["component"] for r in rows] == ["chat-orchestrator"]
+        # The usage itself is still reported — this must not become a
+        # reason to drop the hour.
+        assert rows[0]["est_athena_cost"] > 0
+
+    def test_the_compute_guard_agrees_with_the_cost_it_gates(self, rollup):
+        """The "is there compute?" test must read the same normalised values
+        the cost is computed from, not ``metrics`` a second time.
+        ``invocations`` is int-cast, so a sub-1 value is truthy in the dict
+        and zero in the cost — reading the dict would add an own-component
+        row whose every column is zero, which is what the guard exists to
+        prevent.
+
+        The 0.4 is synthetic: a CloudWatch ``Invocations`` Sum is a whole
+        count, so this input is not reachable from the real emitter. It is
+        here because the two spellings of the predicate are otherwise
+        indistinguishable, and the dict one reads as the more natural
+        simplification.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 0.0,
+                    "invocations": 0.4,
+                    "athena_by_component": {
+                        "chat-orchestrator": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        assert [r["component"] for r in rows] == ["chat-orchestrator"]
+
+    def test_compute_still_lands_when_the_host_has_no_other_usage(self, rollup):
+        """The guard above must not cost the opposite case: a function that
+        ran but whose own component emitted no Athena or Bedrock still
+        needs a row, or its compute vanishes from the hour.
+        """
+        with patch.object(
+            rollup, "_get_lambda_memory_mb", return_value=(512, "x86_64")
+        ):
+            rows = rollup._build_control_plane_rows(
+                function_name="AgentProcessorFunction",
+                own_component="analytics-agent",
+                hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                metrics={
+                    "duration_ms": 5_000.0,
+                    "invocations": 3.0,
+                    "athena_by_component": {
+                        "chat-orchestrator": {"bytes": 1000, "queries": 12}
+                    },
+                    "bedrock_by_component_model": {},
+                },
+            )
+        by_component = {r["component"]: r for r in rows}
+        assert set(by_component) == {"analytics-agent", "chat-orchestrator"}
+        assert by_component["analytics-agent"]["invocations"] == 3
+        assert by_component["analytics-agent"]["est_lambda_cost"] > 0
+        assert sum(r["invocations"] for r in rows) == 3
+
+    def test_bedrock_read_keys_results_by_the_emitted_component(self, rollup):
+        """The ``Component`` dim has to be read off the signature, not just
+        requested. Every other test in this class feeds
+        ``_build_control_plane_rows`` a pre-split dict, so discarding the
+        dim HERE — the one place it is extracted — left the whole
+        component split untested while reading green. Found by mutating
+        the extraction to ``component = None`` and watching nothing fail.
+        """
+        emitted = [
+            {"Name": "Component", "Value": "analytics-agent"},
+            {"Name": "FunctionName", "Value": "AgentProcessorFunction"},
+            {"Name": "Model", "Value": "us.anthropic.claude-sonnet-5"},
+        ]
+        mock_cw = MagicMock()
+        mock_cw.list_metrics.side_effect = lambda **_k: {
+            "Metrics": [
+                {
+                    "Namespace": "IDPControlPlane",
+                    "MetricName": "BedrockInputTokens",
+                    "Dimensions": emitted,
+                }
+            ]
+        }
+        mock_cw.get_metric_data.side_effect = lambda MetricDataQueries, **_k: {  # noqa: N803
+            "MetricDataResults": [
+                {"Id": q["Id"], "Values": [7.0]} for q in MetricDataQueries
+            ]
+        }
+        with patch.object(rollup, "cloudwatch_client", mock_cw):
+            result = rollup._get_bedrock_tokens_by_component_model(
+                function_name="AgentProcessorFunction",
+                hour_start=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                hour_end=datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc),
+            )
+        assert ("analytics-agent", "us.anthropic.claude-sonnet-5") in result, (
+            f"Component dim did not reach the result key: {list(result)}. "
+            f"Keyed on the model alone, the orchestrator and its "
+            f"sub-agents collapse into one label again."
+        )
+
     def test_flatten_cw_response_missing_values(self, rollup):
         """CloudWatch returns an empty Values list when there's no data
         for the query. We treat missing as 0.0 — the alternative
@@ -1504,13 +2044,13 @@ class TestControlPlaneRowBuilding:
             "MetricDataResults": [
                 {"Id": "duration", "Values": [1234.5]},
                 {"Id": "invocations", "Values": []},
-                {"Id": "athena_bytes", "Values": []},
+                {"Id": "ab0", "Values": []},
             ]
         }
         result = rollup._flatten_cw_response(response)
         assert result["duration"] == 1234.5
         assert result["invocations"] == 0.0
-        assert result["athena_bytes"] == 0.0
+        assert result["ab0"] == 0.0
 
     def test_flatten_cw_response_filters_nan(self, rollup):
         """A NaN value slipping through would poison a downstream int()
@@ -1621,11 +2161,6 @@ class TestControlPlaneRowBuilding:
             )
         # Athena query must have used the FULL emitted dim signature —
         # NOT a FunctionName-only subset.
-        athena_queries = [
-            q
-            for q in get_captured
-            if q["Id"].startswith("a") and q["Id"] != "athena_bytes"
-        ]
         # We might see other queries; grab all queries touching AthenaBytesScanned.
         athena_queries = [
             q
@@ -1641,8 +2176,21 @@ class TestControlPlaneRowBuilding:
                 f"Expected [Component, FunctionName] (emitter's shape), "
                 f"got {names}. Subset match returns 0 datapoints in real CloudWatch."
             )
-        # And the value must have reached the caller.
-        assert result["athena_bytes"] == 42.0
+        # Both statistics must be read off that signature — Sum for the
+        # bytes and SampleCount for the query count the 10 MB-per-query
+        # floor needs. A single-Stat read is how the floor silently stops
+        # being applied.
+        stats = {q["MetricStat"]["Stat"] for q in athena_queries}
+        assert stats == {"Sum", "SampleCount"}, (
+            f"Expected both Sum and SampleCount on AthenaBytesScanned, got "
+            f"{stats}. Without SampleCount there is no query count and "
+            f"est_athena_cost falls back to bytes-only, which understates."
+        )
+        # And the value must have reached the caller, keyed by the emitted
+        # Component rather than collapsed onto the function.
+        assert result["athena_by_component"] == {
+            "analytics-agent": {"bytes": 42.0, "queries": 42.0}
+        }
 
 
 @pytest.mark.unit
@@ -1697,15 +2245,14 @@ class TestBedrockPricing:
         p = rollup._bedrock_price_for_model("us.anthropic.claude-sonnet-4-20250514")
         assert p["in"] == 3.0e-6
 
-    def test_unknown_model_falls_back_to_zero(self, rollup):
-        """Round-7 review fix: an unknown model must NOT get Sonnet
-        defaults (which silently overcounts Nova-Lite by 50× and
-        undercounts Opus by 5×). Instead it gets 0.0 — the missing
-        row / zero cost is a clearer signal than a wrong-by-1×-to-50×
-        number. An ERROR log surfaces the config gap.
+    def test_unknown_model_is_unpriced(self, rollup):
+        """An unknown model must NOT get Sonnet defaults (which silently
+        overcounts Nova-Lite by 50× and undercounts Opus by 5×), and must not
+        read as free either: its rates are None, so the row's Bedrock cost is
+        NULL (#1964). An ERROR log names the config gap.
         """
         p = rollup._bedrock_price_for_model("some-brand-new-model")
-        assert p == {"in": 0.0, "out": 0.0}
+        assert p == {"in": None, "out": None}
 
     def test_none_model_falls_back(self, rollup):
         p = rollup._bedrock_price_for_model(None)
@@ -1978,7 +2525,9 @@ class TestPricingUnavailableRaises:
             return {
                 "duration_ms": 100.0,
                 "invocations": 1.0,
-                "bedrock_by_model": {"anthropic.claude-opus": {"in": 1, "out": 1}},
+                "bedrock_by_component_model": {
+                    (None, "anthropic.claude-opus"): {"in": 1, "out": 1}
+                },
             }
 
         with (
@@ -2007,7 +2556,7 @@ class TestPricingUnavailableRaises:
             return {
                 "duration_ms": 100.0,
                 "invocations": 1.0,
-                "bedrock_by_model": {},  # no bedrock calls
+                "bedrock_by_component_model": {},  # no bedrock calls
             }
 
         with (
@@ -2069,7 +2618,11 @@ class TestControlPlaneRollupFanOut:
         def cw_side_effect(function_name, hour_start, hour_end):  # noqa: ARG001
             if function_name == "FnBad":
                 raise RuntimeError("throttled")
-            return {"duration_ms": 100.0, "invocations": 1.0, "bedrock_by_model": {}}
+            return {
+                "duration_ms": 100.0,
+                "invocations": 1.0,
+                "bedrock_by_component_model": {},
+            }
 
         with (
             patch.object(rollup, "_s3_object_exists", return_value=False),
@@ -2106,9 +2659,9 @@ class TestControlPlaneRollupFanOut:
             return {
                 "duration_ms": 100.0,
                 "invocations": 1.0,
-                "bedrock_by_model": {
-                    "zz.model": {"in": 1, "out": 1},
-                    "aa.model": {"in": 1, "out": 1},
+                "bedrock_by_component_model": {
+                    (None, "zz.model"): {"in": 1, "out": 1},
+                    (None, "aa.model"): {"in": 1, "out": 1},
                 },
             }
 
@@ -2334,6 +2887,189 @@ class TestDataPlaneLambdaRollup:
             "duration_ms_sum",
             "est_lambda_cost",
         }
+
+    # ------------------------------------------------------------------
+    # Writer schema <-> Glue table parity.
+    # ------------------------------------------------------------------
+
+    #: Glue column type -> the pyarrow type the writer must declare for it.
+    _GLUE_TO_ARROW = {
+        "string": "string",
+        "bigint": "int64",
+        "double": "double",
+        "timestamp": "timestamp[ms, tz=UTC]",
+    }
+
+    #: ``_write_parquet`` schema name -> the Glue table logical id it feeds.
+    _SCHEMA_TO_GLUE_TABLE = {
+        "control_plane": "ControlPlaneHourlyTable",
+        "data_plane_lambda": "DataPlaneLambdaHourlyTable",
+    }
+
+    @pytest.mark.parametrize(
+        "schema_name,logical_id", sorted(_SCHEMA_TO_GLUE_TABLE.items())
+    )
+    def test_writer_schema_matches_the_glue_table(
+        self, rollup, schema_name, logical_id
+    ):
+        """The Parquet writer's schema and the Glue table's Columns are two
+        hand-maintained lists of the same thing, in two files, and nothing
+        tied them together.
+
+        Either direction of drift is silent. A column in Glue that the
+        writer never writes reads NULL forever; a column the writer emits
+        that Glue does not declare is invisible to every query. Neither
+        raises, so the table just quietly answers wrong — and because
+        rollup partitions are immutable, every hour written before anyone
+        notices keeps the wrong shape.
+
+        Name ORDER is asserted, not just membership: Athena resolves these
+        Parquet columns by name, but a positional reader exists in
+        principle and appending is free, so keeping the two orders equal
+        costs nothing and removes the question.
+
+        Parametrised over every schema ``_write_parquet`` knows, so a new
+        rollup table is covered without editing this test — adding a
+        schema branch without a mapping entry fails the closure test below.
+        """
+        import io as _io
+        import re as _re
+        from pathlib import Path as _Path
+
+        import pyarrow.parquet as _pq
+        import yaml as _yaml
+
+        class _CfnLoader(_yaml.SafeLoader):
+            """CFN short-form tags are not valid YAML tags; keep the value."""
+
+        def _passthrough(loader, _suffix, node):
+            if isinstance(node, _yaml.ScalarNode):
+                return loader.construct_scalar(node)
+            if isinstance(node, _yaml.SequenceNode):
+                return loader.construct_sequence(node, deep=True)
+            return loader.construct_mapping(node, deep=True)
+
+        _CfnLoader.add_multi_constructor("!", _passthrough)
+
+        # Derive the root from the module UNDER TEST (src/lambda/<fn>/index.py)
+        # rather than from this file, so the two cannot disagree about which
+        # checkout is being measured.
+        repo_root = _Path(rollup.__file__).resolve().parents[3]
+        template = _yaml.load(
+            (repo_root / "template.yaml").read_text(encoding="utf-8"),
+            Loader=_CfnLoader,
+        )
+        resource = template["Resources"][logical_id]
+        glue_columns = resource["Properties"]["TableInput"]["StorageDescriptor"][
+            "Columns"
+        ]
+        glue_names = [c["Name"] for c in glue_columns]
+        glue_types = [c["Type"] for c in glue_columns]
+
+        # Drive the real writer so the schema under test is the one that
+        # ships, not a copy of it restated here.
+        row = {}
+        for name, gtype in zip(glue_names, glue_types):
+            if gtype == "timestamp":
+                row[name] = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+            elif gtype == "string":
+                row[name] = "x"
+            elif gtype == "bigint":
+                row[name] = 1
+            else:
+                row[name] = 1.0
+        s3 = MagicMock()
+        with (
+            patch.object(rollup, "_s3_object_exists", return_value=False),
+            patch.object(rollup, "s3_client", s3),
+        ):
+            rollup._write_parquet([row], "k", schema_name=schema_name)
+        body = s3.put_object.call_args.kwargs["Body"]
+        arrow_schema = _pq.ParquetFile(_io.BytesIO(body)).schema_arrow
+
+        assert list(arrow_schema.names) == glue_names, (
+            f"{logical_id} and the '{schema_name}' writer schema disagree. "
+            f"Glue: {glue_names}. Writer: {list(arrow_schema.names)}."
+        )
+        for name, gtype in zip(glue_names, glue_types):
+            expected = self._GLUE_TO_ARROW[gtype]
+            actual = str(arrow_schema.field(name).type)
+            # pyarrow renders the tz-aware timestamp with a space; normalise.
+            assert _re.sub(r"\s+", "", actual) == _re.sub(r"\s+", "", expected), (
+                f"{logical_id}.{name} is Glue '{gtype}' but the writer "
+                f"declares '{actual}'."
+            )
+
+    def test_every_writer_schema_has_a_glue_table_mapping(self, rollup):
+        """Closure over the parity test above: a new ``schema_name`` branch
+        in ``_write_parquet`` with no entry in ``_SCHEMA_TO_GLUE_TABLE``
+        would be silently unchecked, which is the state that made the
+        parity gap possible in the first place.
+
+        Read from the module SOURCE rather than by calling the writer,
+        because the branches are inline ``if``/``elif`` on a string and
+        there is no registry to enumerate.
+        """
+        import re as _re
+        from pathlib import Path as _Path
+
+        source = _Path(rollup.__file__).read_text(encoding="utf-8")
+        branches = set(_re.findall(r'schema_name == "([a-z_]+)"', source))
+        assert branches, "Found no schema_name branches - did the writer change shape?"
+        assert branches == set(self._SCHEMA_TO_GLUE_TABLE), (
+            f"_write_parquet knows {sorted(branches)} but the parity test "
+            f"maps {sorted(self._SCHEMA_TO_GLUE_TABLE)}."
+        )
+
+    def test_write_parquet_control_plane_schema_carries_athena_queries(self, rollup):
+        """``athena_queries`` must reach the Parquet file. ``est_athena_cost``
+        is driven by it whenever the 10 MB-per-query floor binds, so without
+        the column the cost cannot be audited from the row — and the Glue
+        table declaring a column the writer never writes reads as NULL
+        forever, silently.
+
+        The column must also be LAST: the Glue table is Parquet with no
+        ``parquet.column.index.access``, so partitions written before it
+        existed resolve by name and read NULL. Moving it earlier would be
+        safe for name resolution and wrong for any positional reader.
+        """
+        import io as _io
+
+        import pyarrow.parquet as _pq
+
+        rows = [
+            {
+                "hour_ts": datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+                "function_name": "DataMartRollupFunction",
+                "component": "rollup-lambda",
+                "bedrock_model": None,
+                "invocations": 1,
+                "duration_ms_sum": 30_000,
+                "athena_bytes_sum": 5_000_000,
+                "athena_queries": 264,
+                "bedrock_tokens_in": 0,
+                "bedrock_tokens_out": 0,
+                "est_lambda_cost": 0.001,
+                "est_athena_cost": 0.0138,
+                "est_bedrock_cost": 0.0,
+            }
+        ]
+        s3 = MagicMock()
+        with (
+            patch.object(rollup, "_s3_object_exists", return_value=False),
+            patch.object(rollup, "s3_client", s3),
+        ):
+            rollup._write_parquet(rows, "test-key", schema_name="control_plane")
+        body = s3.put_object.call_args.kwargs["Body"]
+        pf = _pq.ParquetFile(_io.BytesIO(body))
+        names = list(pf.schema_arrow.names)
+        assert "athena_queries" in names
+        assert names[-1] == "athena_queries", (
+            f"athena_queries must be the LAST column so pre-existing "
+            f"partitions read it as NULL; got {names}"
+        )
+        table = pf.read()
+        assert table.column("athena_queries").to_pylist() == [264]
 
     def test_write_parquet_rejects_unknown_schema_name(self, rollup):
         with (
@@ -4477,3 +5213,199 @@ def test_bedrock_pricing_load_prices_a_default_model_a_saved_table_omits(
         "bedrock/old": {"inputTokens": 2.0e-6},
         "bedrock/new": {"inputTokens": 3.0e-6},
     }
+
+
+def _shipped_pricing_config():
+    import yaml
+
+    from idp_common.config.models import STORED_PRICING_CONTEXT, PricingConfig
+
+    path = os.path.join(
+        os.path.dirname(__file__), "../../../../../config_library/pricing.yaml"
+    )
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    return raw, lambda doc: PricingConfig.model_validate(
+        doc, context=STORED_PRICING_CONTEXT
+    )
+
+
+def _rows_for(module, model, tokens_in, tokens_out):
+    with patch.object(module, "_get_lambda_memory_mb", return_value=(1024, "arm64")):
+        return module._build_control_plane_rows(
+            function_name="AnalyticsAgentFn",
+            own_component="analytics-agent",
+            hour_ts=datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc),
+            metrics={
+                "duration_ms": 1.0,
+                "invocations": 1.0,
+                "athena_by_component": {},
+                "bedrock_by_component_model": {
+                    (None, model): {"in": tokens_in, "out": tokens_out},
+                },
+            },
+        )
+
+
+def _loaded_rollup(doc):
+    """The rollup module with ``doc`` as the merged pricing, through the real loader."""
+    _raw, validate = _shipped_pricing_config()
+    module = _load_with_env(CONFIGURATION_TABLE_NAME="t")
+    manager = MagicMock()
+    manager.get_merged_pricing.return_value = validate(doc)
+    with patch("idp_common.config.ConfigurationManager", return_value=manager):
+        module._load_bedrock_pricing_from_config()
+    return module
+
+
+@pytest.mark.unit
+class TestUnpricedBedrockCostIsNull:
+    """A Bedrock row the pricing cannot price is NULL, not $0.00 (#1964).
+
+    ``_pick`` answered 0.0 for a unit the model's entry does not list and a model
+    with no entry got ``{in: 0.0, out: 0.0}``, so ``control_plane_hourly`` stored
+    a measured-looking zero. The ``metering`` table records the same gap as NULL.
+    The entry is a shipped one from ``config_library/pricing.yaml``, read through
+    the rollup's real pricing loader.
+    """
+
+    @staticmethod
+    def _entry():
+        raw, _validate = _shipped_pricing_config()
+        entry = next(
+            e
+            for e in raw["pricing"]
+            if e["name"].startswith("bedrock/")
+            and {"inputTokens", "outputTokens"} <= {u["name"] for u in e["units"]}
+        )
+        rates = {u["name"]: float(u["price"]) for u in entry["units"]}
+        return entry, rates
+
+    def test_a_fully_priced_shipped_model_is_priced(self):
+        entry, rates = self._entry()
+        module = _loaded_rollup({"pricing": [entry]})
+        model = entry["name"].split("/", 1)[1]
+        (row,) = _rows_for(module, model, 1000, 200)
+        expected = 1000 * rates["inputTokens"] + 200 * rates["outputTokens"]
+        assert row["est_bedrock_cost"] == pytest.approx(expected)
+        assert expected > 0
+
+    def test_a_unit_the_entry_does_not_list_makes_the_row_unpriced(self):
+        entry, rates = self._entry()
+        without_output = {
+            "name": entry["name"],
+            "units": [u for u in entry["units"] if u["name"] != "outputTokens"],
+        }
+        module = _loaded_rollup({"pricing": [without_output]})
+        model = entry["name"].split("/", 1)[1]
+        (row,) = _rows_for(module, model, 1000, 200)
+        assert row["est_bedrock_cost"] is None
+        # No output tokens: the missing rate costs nothing, so the row prices.
+        (row,) = _rows_for(module, model, 1000, 0)
+        assert row["est_bedrock_cost"] == pytest.approx(1000 * rates["inputTokens"])
+
+    def test_an_unreadable_price_makes_the_row_unpriced(self):
+        entry, _rates = self._entry()
+        bad = {
+            "name": entry["name"],
+            "units": [
+                {**u, "price": "0x10"} if u["name"] == "inputTokens" else u
+                for u in entry["units"]
+            ],
+        }
+        module = _loaded_rollup({"pricing": [bad]})
+        (row,) = _rows_for(module, entry["name"].split("/", 1)[1], 1000, 200)
+        assert row["est_bedrock_cost"] is None
+
+    def test_a_model_with_no_entry_is_unpriced(self):
+        entry, _rates = self._entry()
+        module = _loaded_rollup({"pricing": [entry]})
+        (row,) = _rows_for(module, "vendor.unpriced-model-v1:0", 1000, 200)
+        assert row["est_bedrock_cost"] is None
+        # Lambda compute on the same row is still costed.
+        assert row["est_lambda_cost"] > 0
+
+    def test_the_null_cost_is_written_as_a_parquet_null(self):
+        import io as _io
+
+        import pyarrow.parquet as _pq
+
+        entry, _rates = self._entry()
+        module = _loaded_rollup({"pricing": [entry]})
+        rows = _rows_for(module, "vendor.unpriced-model-v1:0", 1000, 200)
+        s3 = MagicMock()
+        with (
+            patch.object(module, "_s3_object_exists", return_value=False),
+            patch.object(module, "s3_client", s3),
+        ):
+            module._write_parquet(rows, "k", schema_name="control_plane")
+        table = _pq.read_table(_io.BytesIO(s3.put_object.call_args.kwargs["Body"]))
+        assert table.column("est_bedrock_cost").to_pylist() == [None]
+        assert table.column("bedrock_tokens_in").to_pylist() == [1000]
+
+
+def _repeated_name_tables():
+    """Pricing tables that repeat a shipped entry's name, built from the shipped entry.
+
+    ``split``: the first row lists every unit, the second relists one unit at its
+    real rate after the first gave it a wrong one — so a reader that keeps only
+    the last row loses the other units, and one that keeps only the first row
+    prices the relisted unit wrong. ``later_invalid``: the second row relists the
+    unit with a price that cannot be read, which leaves it unpriced.
+    """
+    raw, _validate = _shipped_pricing_config()
+    entry = next(
+        e
+        for e in raw["pricing"]
+        if e["name"].startswith("bedrock/")
+        and {"inputTokens", "outputTokens"} <= {u["name"] for u in e["units"]}
+    )
+    relisted = next(u for u in entry["units"] if u["name"] == "outputTokens")
+    first = {
+        "name": entry["name"],
+        "units": [
+            {**u, "price": "9.0"} if u["name"] == "outputTokens" else u
+            for u in entry["units"]
+        ],
+    }
+    split = [first, {"name": entry["name"], "units": [relisted]}]
+    later_invalid = [
+        entry,
+        {"name": entry["name"], "units": [{**relisted, "price": "0x10"}]},
+    ]
+    return entry, split, later_invalid
+
+
+@pytest.mark.unit
+class TestRepeatedPricingName:
+    """Every cost reader resolves a repeated pricing entry name the same way (#1964).
+
+    ``build_pricing_map`` combined same-named entries while this rollup's loader
+    and the web UI's ``toPricingLookup`` kept only the last one, so one table
+    priced differently in the cost report, the control-plane table and the
+    document cost panel. ``metering-cost.test.ts`` pins the UI to the same tables.
+    """
+
+    def test_the_loader_combines_same_named_entries_like_build_pricing_map(self):
+        from idp_common.config.models import IDPConfig
+        from idp_common.reporting.pricing import build_pricing_map
+
+        entry, split, later_invalid = _repeated_name_tables()
+        for table in (split, later_invalid):
+            module = _loaded_rollup({"pricing": table})
+            reference = build_pricing_map(
+                IDPConfig.model_validate({"pricing": table}).pricing
+            )
+            expected = {
+                k: {u: v for u, v in units.items() if v is not None}
+                for k, units in reference.items()
+            }
+            assert module._bedrock_pricing_map == expected
+
+        rates = {u["name"]: float(u["price"]) for u in entry["units"]}
+        module = _loaded_rollup({"pricing": split})
+        price = module._bedrock_price_for_model(entry["name"].split("/", 1)[1])
+        assert price == {"in": rates["inputTokens"], "out": rates["outputTokens"]}
+        module = _loaded_rollup({"pricing": later_invalid})
+        price = module._bedrock_price_for_model(entry["name"].split("/", 1)[1])
+        assert price == {"in": rates["inputTokens"], "out": None}

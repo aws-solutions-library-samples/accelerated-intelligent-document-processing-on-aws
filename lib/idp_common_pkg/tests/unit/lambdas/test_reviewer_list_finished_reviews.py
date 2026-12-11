@@ -66,6 +66,8 @@ REVIEWER = {"username": "rev", "email": "rev@example.com"}
 FINISHED = {
     "complete",
     "rejected",
+    # A skipped review's status-object status (the row keeps "complete").
+    "not_reviewed",
     "Completed",
     "Review Completed",
     "Skipped",
@@ -215,7 +217,7 @@ def _range_includes(rng, item):
     caller = {**REVIEWER, "groups": ["Reviewer"]}
     caller.update(is_admin=False, is_author=False, is_viewer=False, is_reviewer=True)
     assert rng._is_reviewer_only(caller)
-    return rng._should_include_document(item, caller, True, None)
+    return rng._should_include_document(item, caller, True, None, test_runs=None)
 
 
 @pytest.mark.unit

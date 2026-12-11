@@ -16,6 +16,8 @@
     "@astrojs/markdown-remark": "^7.3.8",
     "@astrojs/starlight": "^0.41.4",
     "astro": "^7.4.12",
+    "astro-mermaid": "^2.2.0",
+    "mermaid": "^12.3.0",
     "sharp": "^0.35.5",
     "zod": "^4.6.6"
   },
@@ -30,6 +32,7 @@
     "@astrojs/starlight": {
       "@astrojs/internal-helpers": "^0.13.2",
       "@astrojs/prism": "^4.1.2"
-    }
+    },
+    "postcss-selector-parser@^6.0.0": "6.1.6"
   }
 }

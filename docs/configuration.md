@@ -32,9 +32,14 @@ The web interface allows real-time configuration updates without stack redeploym
 
 The solution supports **multiple named configuration profiles**, enabling you to maintain independent configurations for A/B testing and environment separation — all without redeploying the stack. Each profile stores a complete, self-contained configuration, and every save of a profile records an immutable **revision**, so iterative prompt tuning happens inside one profile rather than across a series of new names. The active profile determines which configuration is used for new document processing.
 
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page,
+which lists the profiles; each profile is edited on its own page, **Configuration:
+<profile>** (see
+[Managing Profiles via Web UI](configuration-profiles.md#managing-profiles-via-web-ui)).
+
 Key capabilities:
 - **Create, edit, and delete** configuration profiles with unique names and descriptions
-- **Activate** any profile to make it the default for new processing
+- **Activate** any profile to make it the default for new processing, on the Configuration Profiles page
 - **Compare** profiles side-by-side to see differences (exportable as CSV/JSON)
 - **Revision history** — view, compare, label and restore earlier revisions of a profile; restoring is forward-only, so no save is ever lost
 - **Track** which profile (and revision) was used for each processed document and test run
@@ -49,7 +54,7 @@ The stack automatically deploys **managed configuration profiles** for each pre-
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution (each update that changes one is recorded as a new revision)
 - **Save disabled** — the Save button is disabled and an info banner explains the config is stack-managed
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
-- **Editable copies** — use **Create profile** in the Configuration Profiles table to create a custom, editable copy
+- **Editable copies** — use **Create profile** on the Configuration Profiles page to create a custom, editable copy
 - **Not importable** — managed configs are stored separately (`config_library/managed_config/`) and do not appear in the configuration import browser
 - **Test Studio integration** — when a test set is selected, the matching managed configuration profile is auto-selected
 
@@ -57,14 +62,15 @@ For comprehensive documentation, see [configuration-profiles.md](configuration-p
 
 ### Configuration Management Features
 
-- **Save Changes**: Save your current configuration changes. The button is **enabled only when you have unsaved changes** (comparing your edits against the last saved configuration); when it's disabled on a stack-managed profile, hovering it explains why. After a successful save, a confirmation banner **and** a brief success toast (top-right notification area) are shown. Less-frequent actions (Export, Save as default, Restore default (All), Save current edits as new profile, and BDA sync) are grouped under an **Actions** menu next to Save changes. To create a new profile from an existing one's *saved* state, use **Create profile** in the Configuration Profiles table instead.
+- **Save Changes**: Save your current configuration changes. The button is **enabled only when you have unsaved changes** (comparing your edits against the last saved configuration); when it's disabled on a stack-managed profile, hovering it explains why. After a successful save, a confirmation banner **and** a brief success toast (top-right notification area) are shown. Less-frequent actions (Export, Save as default, Restore default (All), Save current edits as new profile, and BDA sync) are grouped under an **Actions** menu next to Save changes, on the profile's page. To create a new profile from an existing one's *saved* state, use **Create profile** on the Configuration Profiles page instead.
+- **View**: The **View** drop-down in the profile page's header switches the editor between **Form View** (the default), **JSON View** and **YAML View**.
 - **Unsaved Changes Indicator**: Individual fields with unsaved edits display an orange dot next to the field label, and an info banner with a "Discard changes" button appears when the configuration form has unsaved edits (shown on all profiles, including the stack-managed `default`).
-- **Browser Navigation Guard**: The browser warns before leaving the page when unsaved configuration changes exist (both on browser close/refresh and SPA navigation).
+- **Browser Navigation Guard**: The browser warns before leaving the page when unsaved configuration changes exist (on browser close/refresh, on navigation within the app and on the browser's Back button).
 - **Save as Default**: Save the current profile's configuration as the new `default` baseline. The configuration it replaces is kept in `default`'s revision history. Stack upgrades also write to `default` (each as a new revision), so keep long-lived customizations in a custom profile rather than in `default`.
 - **Restore Default (All)**: Reset the current profile's configuration back to the default values, replacing all customizations. The save is recorded as a revision, so the customizations can be restored from **Configuration revisions…**.
 - **Refresh**: Reload the configuration from the server. Use this to sync your view with the latest saved configuration, discard unsaved local changes, or verify your configuration after external updates.
 - **Export Configuration**: Download your current configuration to local files in JSON or YAML format with customizable filenames. Use this to backup configurations before upgrades or share configurations between environments.
-- **Import Configuration** (**Import** in the Configuration Profiles table, Admin only): Create a **new profile** from a configuration file on your local machine OR from the Configuration Library:
+- **Import Configuration** (**Import** on the Configuration Profiles page, Admin only): Create a **new profile** from a configuration file on your local machine OR from the Configuration Library:
   - **From Local File**: Upload configuration files from your computer in JSON or YAML format with automatic format detection and validation
   - **From Configuration Library**: Browse and import pre-configured document processing workflows from the solution's built-in configuration library
     - **Library Scope**: Shows the configurations under `config_library/unified/`, which cover both processing modes
@@ -171,7 +177,7 @@ yet. The authoritative enumeration is the `system_defaults/` directory itself:
 | `base.yaml` | top-level keys shared by every pattern |
 | `base-ocr.yaml` | OCR backends and image handling |
 | `base-classification.yaml` | classification: strategy, the combined and split-then-classify calls, `document_shape`; its default prompts are files under `prompts/classification/` ([Default prompts](./classification.md#default-prompts)) |
-| `base-extraction.yaml` | extraction, `agentic.*`, `forced_tool.*`, `multi_instance_detection.*` |
+| `base-extraction.yaml` | extraction, `agentic.*`, `forced_tool.*`, `structured_output.*`, `multi_instance_detection.*` |
 | `base-confidence.yaml` | assessment / confidence |
 | `base-routing.yaml` | Review Routing: the routing table and its built-in routing rules (see [Review Routing](./review-routing.md)) |
 | `base-evaluation.yaml`, `base-summarization.yaml`, `base-discovery.yaml`, `base-agents.yaml`, `base-chat.yaml`, `base-geometry.yaml`, `base-rule-validation.yaml`, `base-rule-discovery.yaml`, `base-classes.yaml`, `base-notes.yaml` | the remaining stages |
@@ -373,16 +379,9 @@ Two failure shapes to distinguish:
   ```
 
   A legacy model also receives no further Service Quota increases, so it is a
-  poor choice for new work even while it answers. No default in the commercial
-  partition names one. **GovCloud is the exception.** That partition offers
-  three models — `us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0`,
-  `amazon.nova-pro-v1:0` and `amazon.nova-lite-v1:0` — and the
-  `lending-package-sample-govcloud` preset names the Sonnet for extraction,
-  summarization, LLM evaluation and confidence escalation, so a GovCloud
-  deployment runs the legacy Sonnet for those stages until that partition offers
-  a successor. (The `--govcloud` template transform defaults the knowledge-base
-  model to `amazon.nova-pro-v1:0`; it reaches the Sonnet only by selecting that
-  preset.)
+  poor choice for new work even while it answers. The GovCloud lending preset
+  uses the Claude Sonnet 5.5 and Haiku 5.5 inference profiles described in the
+  [GovCloud Deployment Guide](./govcloud-deployment.md#models-in-the-govcloud-preset).
 
 A model removed from the picklists keeps its `pricing.yaml` entry, so cost
 reports covering documents processed while it was selectable still resolve the
@@ -900,6 +899,8 @@ Calls through the `idp_common` Bedrock client (Converse and embeddings) and agen
 
 The solution tracks metrics for throttling events and successful retries, viewable in the CloudWatch dashboard.
 
+Tracking-table writes, configuration reads and document payloads retry inside the call before a step sees an error: 6 attempts for DynamoDB and 5 for S3, in botocore's `standard` retry mode. That covers the `idp_common` clients named in `idp_common/aws_retry.py`; every other client, in the library and in individual Lambda functions, keeps botocore's default. That is set by the solution rather than left to botocore's default, which since botocore 1.44.0 gives DynamoDB 4 attempts and rides out a 5-second throttle burst far less often. A call that still fails is reported as transient, so the step is retried as described below. See the [DynamoDB module README](../lib/idp_common_pkg/idp_common/dynamodb/README.md#retries).
+
 ### Step Functions Retry Configuration
 
 The state machine retries each processing task on **transient** failures only. Step
@@ -916,7 +917,14 @@ states (`ExtractionStep`, `ExtractionPlanStep`, `ShardExtractionStep`,
 definition, search `patterns/unified/statemachine/workflow.asl.json` for the
 retriers that name `TransientError`. That is the one name their handlers re-raise a
 transient cause under when it arrives as an ordinary Python exception (a botocore
-read or connect timeout, a dropped connection, a Strands wrapper around one). This
+read or connect timeout, a dropped connection, a TLS session that broke, a Strands
+wrapper around one). The transport failures it recognises are the ones the Bedrock
+client's own retries catch, so one that outlasts those retries is retried by the
+task as well. A failure that repeats on every attempt is not retried by the task:
+a TLS certificate that fails verification, a TLS connection the server refuses to
+negotiate (such as an `https` endpoint that serves plain HTTP), a CA bundle path that
+names no file, or a request that cannot be sent as built (an invalid header value or
+proxy URL). This
 includes a failure the service records instead of raising: an OCR page whose
 Textract or Bedrock call failed transiently, and a summarization section whose
 model call did, now fail their step with `TransientError` and are retried, where
@@ -1089,12 +1097,19 @@ Inside one shard, several durations draw on the same invocation:
 | Lambda `Timeout` | 900 s | The whole invocation — Lambda's maximum, so it cannot be widened |
 
 With botocore held to one attempt, `BedrockClient`'s own ladder is what retries a
-transient network failure on the non-streamed `converse`: a read or connect timeout, a
-failed connection, and a connection dropped before the response arrived
+transient network failure on the non-streamed `converse` and on an embedding request:
+every transport failure botocore's own retries treat as transient. That is a read or
+connect timeout, a failed connection, a proxy failure, a TLS session that broke (an
+`SSLError` such as an unexpected EOF), and a connection dropped before the response arrived
 (`ConnectionClosedError`), including a connection reset or cut short while the
-response body is being read, which botocore reports the same way. The last of these
-used to fail the call on its first attempt.
-The retry ladder around the agentic extraction call retries the same four failures
+response body is being read, which botocore reports the same way. What fails the same
+way every time is not retried, and fails the call on its first attempt: a TLS
+certificate that fails verification, a TLS connection the server refuses to negotiate,
+a CA bundle path that names no file, or a request that cannot be sent as built. These
+are the failures the processing step does not retry either (see
+[Step Functions retry configuration](#step-functions-retry-configuration)), and every
+Bedrock retry ladder, including the agentic one below, applies the same rule.
+The retry ladder around the agentic extraction call retries the same failures
 when they happen before the response arrives, including when the Strands agent reports
 one wrapped in its own exception, which it does for every model call after the first
 tool use. Before, that ladder did not retry a dropped or failed connection at all, and
@@ -1237,9 +1252,10 @@ Document class schemas support evaluation-specific extensions for fine-grained c
 ### Available Extensions
 
 - `x-aws-idp-evaluation-method`: Comparison method (EXACT, FUZZY, LEVENSHTEIN, NUMERIC_EXACT, SEMANTIC, DATE, LLM, HUNGARIAN)
-- `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`)
+- `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except LLM and HUNGARIAN, and must be a number from 0.0-1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on NUMERIC_EXACT, where it is the numeric tolerance
 - `x-aws-idp-evaluation-threshold`: Minimum score to consider a match. The scale is 0.0-1.0, so `0.9` means 90% similarity
 - `x-aws-idp-evaluation-weight`: Field importance for weighted scoring (default: 1.0, higher values = more important)
+- `x-aws-idp-evaluation-clip-under-threshold`: When `true`, a field that scores below its threshold scores 0, and on a list of objects an item below its match threshold scores 0. On a list of objects it applies only when set to `true`
 
 ⚠️ **The 0.0-1.0 range is not enforced, so write the fraction and not the
 percentage.** Nothing validates the value — `idp-cli config-validate` accepts `50`
@@ -1776,6 +1792,9 @@ ocr:
     - name: TABLES
     - name: LAYOUT
     - name: SIGNATURES
+  # Textract only. Follow text Textract read as handwriting with "(HANDWRITING)"
+  # in the page text. Default false. See "Marking handwriting in the page text".
+  mark_handwriting: false
 
   # For BDA backend (optional): use a specific standard-output SYNC project
   # instead of the per-stack <stackname>_OCR_StdOutput project the stack
@@ -1917,6 +1936,105 @@ with a detection (including false positives on stray ink) add a few prompt token
 and an extra signal the model may over-read, for no benefit when nothing asks about
 signatures. Removing it costs nothing, since the feature was free to begin with.
 
+### Marking handwriting in the page text
+
+Textract reads handwriting less accurately than print ("Smith" can come back as
+"Smlth"), and it reports which is which for every word (`TextType`). The page text
+that classification, extraction and summarization read (`pages/N/result.json`)
+does not carry that, so a document with a printed form and a handwritten note on
+the same page gives the model no way to prefer the printed value, short of the
+page image.
+
+`ocr.mark_handwriting: true` adds the missing signal. On each line, every run of
+words Textract typed as handwriting is followed by `(HANDWRITING)`, and a short
+note after the page text explains the marker and tells the model not to copy it into a value.
+Abridged, with the blank lines between page-text lines left out:
+
+```text
+Account holder: Jane Smith
+Jane Smlth (HANDWRITING)
+
+--- OCR handwriting markers ---
+Text followed by (HANDWRITING) was read from handwriting by the OCR engine. ...
+```
+
+Then say what to do with it in a field description or the extraction prompt:
+
+```yaml
+account_holder_name:
+  type: string
+  description: >
+    Full name of the account holder. Use the name as printed on the document.
+    Text marked (HANDWRITING) is more likely to be misread, so prefer a printed
+    name over a handwritten one. If the name appears only in handwriting, use
+    it, and do not include the (HANDWRITING) marker in the value.
+```
+
+This works without `{DOCUMENT_IMAGE}`, so it suits a profile that deliberately
+never sends page images to a model.
+
+**Scope and limits**
+
+- **Textract only.** Only Textract's per-word `TextType` is read; with any other
+  backend the setting is ignored and a warning is logged when the service starts.
+  Textract recognises handwriting in English only (see
+  [Textract Backend Language Limitations](languages.md#textract-backend-language-limitations)),
+  so handwriting in other languages is not marked reliably.
+- **Per run of words, per line.** Textract types each word, so on each OCR line
+  the marker follows the last word of each run of handwritten words. On a line
+  that mixes a printed label with a handwritten value (`Name: Smlth`), only the
+  value is marked. A handwritten paragraph of three lines carries three markers,
+  one per line. Handwriting inside a table cell or form value is marked as well.
+- **Markers can land mid-sentence.** The page text is reflowed by the layout
+  analysis, so a marker follows the run it belongs to, not the end of a sentence.
+  When layout analysis splits one handwritten line across two table cells, only
+  the cell holding the end of the run carries the marker.
+- **Every step that reads page text sees it,** including classification,
+  summarization, Chat with Document and the Markdown text on the Document
+  Details page. This is deliberate: one marked copy of the text, rather than a second extraction-only
+  copy. Evaluation compares extracted values, not page text, so baselines are
+  unaffected unless a model copies the marker into a value; the note on the
+  page asks it not to.
+- **Page content regexes ignore the markers.** A
+  `x-aws-idp-document-page-content-regex` is matched against the page text with
+  the `(HANDWRITING)` markers and the handwriting legend removed, in all three
+  places that read it:
+  [page-level classification](classification.md#page-content-regex-page-granularity),
+  a [policy class](rule-validation.md#policy-classes) in rule validation, and a
+  page type under `x-aws-idp-page-types` in
+  [missing-page handling](missing-page-handling.md).
+  Write a pattern for the page as printed, with no allowance for the marker. One
+  difference remains inside Markdown tables: a marked cell widens its column, so
+  the padding spaces between cells differ with the setting on. A pattern that
+  spans table cells should match whitespace with `\s+` rather than a fixed run of
+  spaces. The signature-detection note
+  that the `SIGNATURES` feature appends is not removed, so a pattern can still
+  match it, as before this setting existed.
+- **The OCR Lines pane shows no marker.** The page viewer's OCR Lines pane reads
+  `pageData.json`, which is built from the unmarked blocks. Its per-line
+  `textType` is read from the LINE block, which Textract does not generally
+  populate ([Lines and words of text](https://docs.aws.amazon.com/textract/latest/dg/how-it-works-lines-words.html) shows `TextType` on the WORD
+  blocks), so it is usually empty for Textract pages as well.
+- **Token cost.** Each marker adds a few tokens, and the note adds a few dozen
+  tokens to each page that has handwriting. Pages without handwriting are
+  unchanged.
+- **Table parsing.** A handwritten table cell reads `329.00 (HANDWRITING)` in the
+  page text, but the agentic `parse_table` tool removes the markers and legend
+  before parsing, so its rows, and the values `map_table_to_schema` writes from
+  them, carry the bare value.
+- **Unchanged files.** `rawText.json` is the unmodified Textract response, and
+  `textConfidence.json` and `pageData.json` are not changed by this setting.
+- **Takes effect when OCR runs.** Documents already processed keep their page
+  text until reprocessed from the OCR step.
+- **Not a guarantee.** The setting only makes handwriting visible. Whether a model
+  then prefers the printed value depends on the prompt; check it on your own
+  documents.
+- **The marker is plain text.** A document can itself contain the text
+  `(HANDWRITING)` or a copy of the note, and the model cannot tell those apart
+  from the ones OCR added. A document could therefore make printed text look
+  handwritten, or the other way round. Do not rely on the marker as a security
+  control; the signature-detection note has the same property.
+
 ### Bedrock OCR Benefits
 
 - Better handling of complex layouts and tables
@@ -1947,6 +2065,11 @@ Your Lambda receives:
 - Configuration parameters
 
 The Lambda should return modified prompt content or additional context.
+
+The Lambda is not applied to a sharded Advanced section: it returns content for the
+whole section, and each shard is built from the class or configured extraction prompt
+instead. The Lambda is still invoked for such a section, and what it returns is
+discarded. See [Custom prompt generator Lambda](extraction-and-confidence.md#custom-prompt-generator-lambda).
 
 ### Use Cases
 
@@ -2118,6 +2241,47 @@ extraction — records the reduction per page under the section's
 is auditable. To avoid the downscale (and the warning) on every request, set
 `target_width` / `target_height` so pages render inside the budget. See
 [#778](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/778).
+
+### A page more than 20 times as long as it is wide is padded
+
+A model can also reject an image for its shape. Amazon Nova refuses an image whose
+long side is more than **20 times** its short side, with `ValidationException: The
+aspect ratio of the provided image must be a maximum of 20:1`. Resizing keeps the
+aspect ratio, so downscaling cannot fix it: such a page, a long stitched scan or a
+continuous strip printout, failed on every attempt. In confidence assessment that
+meant the assessment of the section holding the page failed.
+
+The pipeline now **pads the short side of such a page with white**, before any
+other fit, and logs a `WARNING` naming the page (in extraction and assessment) and
+its ratio. A page beyond 20:1 is padded to 19:1, a margin that the rounding of a
+later downscale (which shortens the short side by up to a pixel) cannot use up, and
+a page that a downscale takes past 19:1, including one that started at or just
+under 20:1, is topped up to 19:1 in the same step. A page within 20:1 that needs no
+downscale is sent unchanged. Nothing is cropped or removed. The padding goes on the right of a tall page and the bottom of a wide one.
+A page longer than the 8,000 px per-side cap is downscaled to the cap first and
+padded at that size; that is the downscale it would have had anyway, because the
+long side is the side every downscale is measured on, so padding does not lower the
+resolution the model gets. Extraction records the change in the section's
+`metadata.image_downscale`, with a `reason` that names the padding.
+
+It applies to every model, because a page that far from an ordinary page's shape is
+never an ordinary page, and to every step that prepares page images through the
+shared image fit: classification, extraction (both modes), assessment, OCR with a
+Bedrock model, few-shot examples, and class and rule discovery prompts. The
+discovery agent and the embedding-based classifier prepare their images separately
+and are not covered.
+
+Two things to know:
+
+- ⚠️ **Coordinates on a padded page refer to the padded image.** With
+  `extraction.geometry.mode` set to `llm` or `llm_grounded`, the model returns
+  bounding boxes relative to the image it saw, so a box on a padded page is
+  offset along the padded side. The default `ocr_only` takes its boxes from OCR
+  and is not affected.
+- **The 20:1 figure comes from Amazon Nova's error message.** The Converse API
+  reference does not list it, and it has not been measured against a live
+  endpoint. It is the constant `BEDROCK_IMAGE_MAX_ASPECT_RATIO` in
+  `idp_common.image`.
 
 ### A request with more than 20 page images caps every image at 2,000 px
 

@@ -17,6 +17,7 @@ from idp_common.docs_service import (
 )
 from idp_common.document_versions import (  # type: ignore[import-untyped]
     build_run_id,
+    run_started_at,
     snapshot_output_versions,
 )
 from idp_common.models import (  # type: ignore[import-untyped]
@@ -32,13 +33,14 @@ from idp_common.utils.log_sanitizer import (
 )
 from idp_common.utils.metering import (  # type: ignore[import-untyped]
     cumulative_metering,
+    merge_metering_data,
     subtract_metering,
 )
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
@@ -86,6 +88,71 @@ def review_store():
         else:
             _REVIEW_STORE_CACHE["store"] = None
     return _REVIEW_STORE_CACHE["store"]
+
+
+# The document history (the tracking table): every finished run is recorded there.
+# Built on first use; None when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE
+# is set, and nothing is recorded.
+_HISTORY_STORE_CACHE: Dict[str, Any] = {}
+
+
+def history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        from idp_common.document_history import (
+            history_store_from_env,  # type: ignore[import-untyped]
+        )
+
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def record_run_finished(
+    document: Any,
+    object_key: str,
+    workflow_status: str,
+    execution_arn: Optional[str],
+    *,
+    stop_date: Optional[int] = None,
+    run_id: Optional[str] = None,
+    run_kind: Optional[str] = None,
+) -> None:
+    """Record ``run_finished`` in the document history: one per execution (keyed
+    on its ARN, stamped with its ``stopDate``), whatever its status. Never raises."""
+    if not execution_arn:
+        return
+    try:
+        # Inside the try: building the store imports and reads the environment,
+        # and a failure there must not fail tracking either.
+        store = history_store()
+        if store is None:
+            return
+        from idp_common.document_history import (
+            DocumentHistoryEntry,  # type: ignore[import-untyped]
+        )
+
+        status = getattr(document, "status", None)
+        details: Dict[str, Any] = {
+            "status": workflow_status,
+            "document_status": getattr(status, "value", status),
+            "config_version": getattr(document, "config_version", None),
+        }
+        if run_id:
+            details["run_id"] = run_id
+        if run_kind:
+            details["run_kind"] = run_kind
+        store.record(
+            DocumentHistoryEntry.new(
+                object_key,
+                "run_finished",
+                source="run",
+                source_id=execution_arn,
+                run_id=run_id,
+                details={k: v for k, v in details.items() if v is not None},
+                now_ms=stop_date,
+            )
+        )
+    except Exception as e:  # noqa: BLE001 — history never fails tracking
+        logger.warning(f"Could not record the finished run in the history: {e}")
 
 
 def review_tracker():
@@ -152,6 +219,8 @@ def _delete_superseded_original(object_key: str) -> None:
             s3_client=s3,
             input_bucket=INPUT_BUCKET,
             output_bucket=OUTPUT_BUCKET or "",
+            # So the original's review item, drafts and history go with it.
+            review_store=review_store(),
         )
         # delete_single_document reports a failed step in ``errors`` rather than
         # raising, so ``success`` is what says whether the un-redacted original —
@@ -254,10 +323,54 @@ def _record_metering_reported(execution_arn: Optional[str]) -> None:
         )
 
 
+def _failed_attempt_usage(object_key: str, execution_arn: Optional[str]) -> Any:
+    """The usage of this execution's step attempts that failed and were retried.
+
+    A step that fails transiently records the usage of the calls it completed in
+    the tracking row's ``FailedAttemptMetering``, because every attempt starts by
+    writing the document it was given and that write replaces ``Metering``
+    (#2155). Returns ``FailedAttemptUsage`` or None when it cannot be read; a read
+    failure is logged and the execution is reported without it.
+    """
+    if not execution_arn:
+        return None
+    try:
+        return document_service.get_failed_attempt_usage(object_key, execution_arn)
+    except Exception as e:
+        logger.error(
+            f"Could not read the failed-attempt usage of {object_key}: {e}",
+            exc_info=True,
+        )
+        return None
+
+
+def _drop_other_executions_attempts(object_key: str, failed: Any) -> None:
+    """Remove stale failed-attempt entries other executions of the document left.
+
+    Each execution's entries are read by its own tracker invocation, so the map
+    would otherwise grow with every run of a document that is reprocessed. Only
+    entries older than ``STALE_FAILED_ATTEMPT_SECONDS`` are removed: a younger one
+    may belong to an execution that is still running, or whose completion event is
+    still being redelivered, and removing it would under-report that execution.
+    The current execution's entries stay, so a redelivered SUCCEEDED event reports
+    the same usage again.
+    """
+    if failed is None or not failed.stale_keys:
+        return
+    try:
+        document_service.remove_failed_attempt_usage(object_key, failed.stale_keys)
+    except Exception as e:
+        logger.warning(
+            f"Could not remove earlier executions' failed-attempt usage of "
+            f"{object_key}: {e}"
+        )
+
+
 def _unsuccessful_run_document(
     object_key: str,
     input_data: Optional[Dict[str, Any]],
     doc_status: Status,
+    execution_arn: Optional[str] = None,
 ) -> Optional[Document]:
     """The usage an execution that did not succeed had incurred, for reporting.
 
@@ -273,9 +386,14 @@ def _unsuccessful_run_document(
     document the baseline is unknown, and subtracting nothing would report every
     earlier run's usage again, so nothing is reported.
 
-    Usage incurred after the last write of the row is not in it: the step that
-    failed, and shards of a section map that completed before another failed, are
-    not counted.
+    The step attempts that failed transiently and were retried are added from
+    ``FailedAttemptMetering`` (#2155), and folded into the row's ``Metering`` in
+    the same write that removes them, so the row keeps the cumulative total and a
+    redelivered event, finding them gone, does not add them twice.
+
+    Other usage incurred after the last write of the row is not in it: a step's
+    final attempt when it failed without writing (a timeout), and shards of a
+    section map that completed before another failed, are not counted.
     """
     start_data = (input_data or {}).get("document")
     if not start_data:
@@ -299,6 +417,25 @@ def _unsuccessful_run_document(
     if row is None:
         return None
     own = subtract_metering(row.metering or {}, baseline)
+    failed = _failed_attempt_usage(object_key, execution_arn)
+    if failed is not None and failed.metering:
+        own = merge_metering_data(own, copy.deepcopy(failed.metering))
+        try:
+            document_service.remove_failed_attempt_usage(
+                object_key,
+                failed.keys,
+                cumulative_metering_total=merge_metering_data(
+                    copy.deepcopy(row.metering or {}), copy.deepcopy(failed.metering)
+                ),
+                only_if_present=failed.keys[0],
+            )
+        except Exception as e:
+            logger.error(
+                f"Could not fold the failed attempts' usage into the tracking row "
+                f"of {object_key}: {e}",
+                exc_info=True,
+            )
+    _drop_other_executions_attempts(object_key, failed)
     if not own:
         logger.info(f"The unsuccessful run of {object_key} recorded no usage")
         return None
@@ -354,12 +491,14 @@ def update_document_completion(
     )
 
     # An unsuccessful execution was billed for the stages it ran. Read that usage
-    # before the status write below; it is reported, and the tracking row (which
-    # already holds it in its cumulative total) is not changed by it.
+    # before the status write below. The stages' own usage is already in the
+    # tracking row's cumulative total; the execution's failed step attempts are
+    # not, so this also folds them into it and removes them, in one write, so a
+    # redelivered event does not add them twice (#2155).
     unsuccessful_usage = None
     if workflow_status != "SUCCEEDED":
         unsuccessful_usage = _unsuccessful_run_document(
-            object_key, input_data, doc_status
+            object_key, input_data, doc_status, execution_arn
         )
 
     # Get sections, pages, and metering data if workflow succeeded
@@ -434,6 +573,19 @@ def update_document_completion(
                 processed_doc.status = Status.REDACTED_SUPERSEDED
                 processed_doc.completion_time = datetime.now(timezone.utc).isoformat()
                 return processed_doc
+
+            # A step attempt that failed and was retried before the run succeeded
+            # was billed, and its calls are not in the output document: the retry
+            # started again from the document the step was given (#2155). Kept on
+            # the row rather than removed, so a redelivered event adds them again
+            # to the same output rather than reporting less.
+            failed = _failed_attempt_usage(object_key, execution_arn)
+            if failed is not None and failed.metering:
+                processed_doc.metering = merge_metering_data(
+                    copy.deepcopy(processed_doc.metering or {}),
+                    copy.deepcopy(failed.metering),
+                )
+            _drop_other_executions_attempts(object_key, failed)
 
             # Use the processed document directly and update status. This is
             # safer than copying fields and ensures we don't miss any data.
@@ -570,6 +722,30 @@ def update_document_completion(
     return updated_doc
 
 
+def _recorded_run_id(document: Any, event: Dict[str, Any], workflow_status: str):
+    """The run id ``record_document_run`` gives a succeeded run, or None when no
+    run is recorded for it."""
+    if workflow_status != "SUCCEEDED" or not DOCUMENT_VERSIONING_ENABLED:
+        return None
+    if not OUTPUT_BUCKET:
+        return None
+    stop_date = event["detail"].get("stopDate")
+    run_timestamp = (
+        datetime.fromtimestamp(stop_date / 1000, tz=timezone.utc).isoformat()
+        if stop_date
+        else None
+    )
+    try:
+        return build_run_id(
+            run_timestamp
+            or document.completion_time
+            or datetime.now(timezone.utc).isoformat(),
+            document.workflow_execution_arn,
+        )
+    except Exception:  # noqa: BLE001 — the id is a detail of the history entry
+        return None
+
+
 def record_document_run(
     document: Document,
     run_timestamp: Optional[str] = None,
@@ -624,6 +800,12 @@ def record_document_run(
                 "config_version": document.config_version,
                 "workflow_execution_arn": document.workflow_execution_arn,
             },
+            # So the manifest pins only this document's objects, not those of a
+            # document stored beneath its key.
+            input_bucket=INPUT_BUCKET or None,
+            # ...and never drops an object this run wrote, whatever document's key
+            # its path happens to fall under.
+            written_since=run_started_at(document.start_time),
         )
         expires_after = int(
             (
@@ -1215,6 +1397,24 @@ def handler(event, context):
             logger.info(
                 f"Workflow did not succeed (status: {workflow_status}), "
                 "skipping latency metrics"
+            )
+
+        if not superseded and updated_doc is not None:
+            record_run_finished(
+                updated_doc,
+                object_key,
+                workflow_status,
+                execution_arn,
+                stop_date=event["detail"].get("stopDate"),
+                run_id=getattr(run_ref, "run_id", None)
+                or _recorded_run_id(updated_doc, event, workflow_status),
+                run_kind=(
+                    None
+                    if review_ctx is None
+                    else "review_phase1"
+                    if review_ctx.kind == "hold"
+                    else "review_final"
+                ),
             )
 
         # Review writes come before the decrement, which runs exactly once

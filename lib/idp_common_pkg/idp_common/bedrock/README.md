@@ -111,6 +111,15 @@ embedding = client.generate_embedding(
 # Use embedding for vector search, clustering, etc.
 ```
 
+`generate_embedding` also takes `image_bytes` for the multimodal models (Titan
+Multimodal Embeddings, Cohere Embed v3 and v4). Cohere embeds a text **or** an
+image in one request: Bedrock refuses `texts` and `images` together for v3 and
+v4, so a Cohere call given both raises `ValueError` without calling Bedrock.
+Titan Multimodal takes both in one request. A Cohere image is sent as a `data:`
+URI; for Cohere v3 the client also sends `input_type: "image"` whatever
+`input_type` the caller passed, because v3 refuses an image under any other
+input type. Cohere v4 keeps the caller's `input_type` for images.
+
 ## Prompt Caching with CachePoint
 
 Prompt caching in Amazon Bedrock bills a repeated prompt prefix at a reduced cache-read rate. On most Claude models a read is 0.1× the input price (0.05× on Sonnet 5.5 and Opus 5.5) and a write 1.25×, so a prefix written and not read again within five minutes costs more than no caching, and a prefix below the model's minimum is never cached (see the minimum-token note below and `docs/benchmarking/studies/prompt-caching.md`). No benchmark in this repository has measured its effect on latency. The Bedrock client provides built-in support for this via the `<<CACHEPOINT>>` tag.
@@ -134,6 +143,13 @@ The Canada geo profile `ca.amazon.nova-lite-v1:0` is on the list as well,
 measured in ca-central-1 (2026-10-12): a 7,530-token system prompt followed by a
 `cachePoint` reported `cacheWriteInputTokens=7530`, and an identical second call
 `cacheReadInputTokens=7530`.
+
+The GovCloud lending preset uses `us-gov.anthropic.claude-sonnet-5-5` for
+classification and `us-gov.anthropic.claude-haiku-5-5` for extraction and the
+other model-backed stages. Both profiles were verified on Converse in
+`us-gov-west-1` on 2026-12-02. A synthetic system prompt with a default
+`cachePoint` wrote 20,802 cache tokens on the first request and read the same
+20,802 tokens on the second request for each profile.
 
 OpenAI GPT-5.x models are deliberately absent: they are served via the
 bedrock-mantle Responses API and handle caching in `openai_responses.py`.
@@ -323,11 +339,9 @@ text = response["response"]["output"]["message"]["content"][0]["text"]
 
 ### Schema-enforced output (`output_schema`, opt-in)
 
-This is the **only** surface in the accelerator with a native constrained-decoding
-format. On Converse and InvokeModel, `strict` tool use and `output_config.format`
-are both rejected by `bedrock-runtime` (`Extra inputs are not permitted`), so
-schema enforcement there is best-effort `toolConfig` at most. The Responses API
-instead accepts:
+The Responses API has its own constrained-decoding format, separate from the
+Converse `outputConfig.textFormat` that Claude models take on `bedrock-runtime`
+(see [Structured outputs](#structured-outputs-outputconfig)). It accepts:
 
 ```
 text.format = {"type": "json_schema", "name": ..., "schema": {...}, "strict": true}
@@ -495,6 +509,56 @@ Both extraction helpers scan **every** content block rather than indexing
 `content[0]`. Reasoning models (Claude Sonnet 5 / 4.6+, and any model with
 extended thinking on) emit one or more `reasoningContent` blocks *before* the
 answer block, so `content[0]` is frequently not the answer.
+
+## Structured outputs (`outputConfig`)
+
+Bedrock structured outputs constrains decoding to a JSON Schema, so a reply that
+ends normally is guaranteed to be JSON matching it. `invoke_model(...,
+output_config=...)` passes a Converse `outputConfig` through:
+
+```python
+from idp_common.bedrock.client import supports_structured_output
+from idp_common.bedrock.structured_output import converse_output_config, prepare_schema
+from idp_common.bedrock.tool_schema import restore_names, sanitize_tool_schema
+
+clean, name_map = sanitize_tool_schema(class_schema)
+prepared = prepare_schema(clean)
+if supports_structured_output(model_id) and prepared.fits:
+    out = client.invoke_model(
+        model_id=model_id, system_prompt=system, content=content,
+        output_config=converse_output_config(prepared.schema, "extracted_fields"),
+    )
+    if out["response"]["stopReason"] == "end_turn":
+        fields = restore_names(json.loads(client.extract_text_from_response(out)), name_map)
+```
+
+| Piece | What it does |
+|---|---|
+| `structured_output_unsupported_reason(model_id)` / `supports_structured_output` | The capability gate. An allowlist, `STRUCTURED_OUTPUT_BASE_NAMES`, of the Claude models whose Bedrock model card lists structured outputs; every Claude model the solution offers is on it, and a test fails if one is offered without being decided. Lambda hook, GPT-5.x, Nova, Grok and Astra are refused, as is a botocore whose service model lacks Converse `outputConfig` (read from the installed model, not a version number). |
+| `prepare_schema(schema)` | Makes a sanitized schema acceptable: `additionalProperties: false` on every object, `$ref` inlined, only the documented keyword subset kept (`minItems` clamped to 1), and the limits of **16** union-typed and **12** optional properties met by listing optional properties in `required` and making them nullable while the union allowance lasts (a required nullable field comes back `null`; an optional string was measured coming back `""`). Returns a `PreparedSchema` with `fits`, `reason` and an `audit()` of what changed. |
+| `converse_output_config(schema, name, description)` | The Converse carrier. The schema is a JSON **string** there. Property order is kept as authored, not sorted: the model emits fields in schema order, and alphabetizing them was measured to change extracted values. Insertion order is deterministic, so an identical schema still hits Bedrock's 24-hour grammar cache. |
+
+`invoke_model` raises `ValueError` before any request when the model cannot take it,
+or when the dict is not a `textFormat` JSON Schema with a string `schema`.
+
+Things to know before relying on it:
+
+- **The first request for a new schema compiles a grammar**, which can take up to
+  ~90 s. The client read timeout is 300 s, above the 120 s the user guide asks for.
+- **A schema can still be rejected at run time.** The optional-property limit is
+  enforced during compilation, so "Schema is too complex" can arrive as a
+  `ValidationException` up to ~90 s in. Catch it and retry without the format.
+- **Only `end_turn` is a complete answer.** A `max_tokens` stop returns incomplete
+  JSON even under constrained decoding, and a refusal or filter is not an answer.
+- **Not compatible with citations**; Bedrock returns a 400 if both are requested.
+- **Verified live** (us-east-1, 2026-11-11): every Claude model in
+  `STRUCTURED_OUTPUT_BASE_NAMES` accepts it, alongside `output_config.effort`
+  where the model takes effort; Amazon Nova answers "This model doesn't support the
+  outputConfig field"; 13 optional properties fail with "Schema is too complex"
+  after ~80 s, 17 union-typed are refused at once; and a `type` array beside an
+  `enum` is refused ("Enum value ... does not match declared type").
+- Source: the Bedrock user guide,
+  [Get validated JSON results from models](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html).
 
 ## Tool Use (`toolConfig` / `toolChoice`)
 
@@ -702,11 +766,13 @@ else:
 
 ### Caveats before you add a caller
 
-- **There is no strict / structured-output mode on `bedrock-runtime`.**
-  `toolSpec.strict`, `output_config.format` and `response_format` are all
-  rejected (`Extra inputs are not permitted`) on **both** Converse and
-  InvokeModel. A forced `toolChoice` is best-effort constrained decoding, not a
-  grammar guarantee — always validate the returned object.
+- **A forced `toolChoice` is best effort, not a guarantee** — always validate the
+  returned object. The guarantee is Bedrock structured outputs on Converse:
+  `output_config` on `invoke_model`, sent as `outputConfig.textFormat` (see
+  [Structured outputs](#structured-outputs-outputconfig)). `toolSpec.strict`, an
+  InvokeModel `output_config.format` and `response_format` are not used here; all
+  three were rejected (`Extra inputs are not permitted`) on both Converse and
+  InvokeModel when last measured, and none has been re-measured.
 - **Property names must be sanitized by the caller.** Converse rejects
   *top-level* `inputSchema.json.properties` keys that don't match
   `^[a-zA-Z0-9_.-]{1,64}$` (`Property keys should match pattern ...`). Names like
@@ -1016,15 +1082,45 @@ The BedrockClient automatically handles common failure scenarios:
 
 - Exponential backoff with jitter for rate limits and transient errors
 - Intelligent classification of retryable vs. non-retryable errors
-- A read or connect timeout, a failed connection (`EndpointConnectionError`) and a
-  connection dropped before the response arrived (`ConnectionClosedError`, botocore's
-  rewrap of urllib3's `ProtocolError`) are retried by `_invoke_with_retry` and counted
-  as `BedrockTimeouts`. botocore's own retries are pinned to one attempt, so this
-  ladder is the only one that sees them; a dropped connection used to fall to the
-  unexpected-error branch and fail the call on its first attempt.
-  `tests/unit/bedrock/test_retry_ladder_bounds.py` drives a real `bedrock-runtime`
-  client with only urllib3's `urlopen` replaced, so the exception is the one botocore
-  itself raises (#1706).
+- Every transport failure botocore's own `standard` retry mode treats as transient
+  is retried: its two base classes `ConnectionError` (a failed or timed-out
+  connection, a proxy failure, and a TLS session that broke, `SSLError`) and
+  `HTTPClientError` (a read timeout, a connection dropped before the response arrived,
+  a broken response stream). botocore's own retries are pinned to one attempt, so each
+  ladder is the only layer that sees them, and each catches the same tuple,
+  `model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS`: `_invoke_with_retry` (counted as
+  `BedrockTimeouts`), `_generate_embedding_with_retry` (`BedrockEmbeddingTimeouts`),
+  the bedrock-mantle ladder and the agentic retry decorators in
+  `utils/bedrock_utils.py`. The ladders used to list subclasses, so a broken TLS
+  session and, earlier, a dropped connection failed the call on its
+  first attempt, and the embedding ladder retried no transport failure at all
+  (#1706, #2386).
+- What arrives under those bases and fails identically on every attempt is not
+  retried, and the call counts as a non-retryable error (`BedrockNonRetryableErrors`,
+  `BedrockEmbeddingNonRetryableErrors`) on its first attempt:
+  - a TLS **certificate that failed verification**, which botocore reports with the
+    same `SSLError` class as a broken session
+    (`model_utils.is_certificate_verification_failure`);
+  - a TLS negotiation the server refused — an OpenSSL reason such as
+    `WRONG_VERSION_NUMBER` (an `https` client on a plaintext port),
+    `NO_SHARED_CIPHER` or a `*_ALERT_HANDSHAKE_FAILURE` alert;
+  - a CA bundle path (`verify=` or `AWS_CA_BUNDLE`) that names no file;
+  - an `HTTPClientError` wrapping a `ValueError` or `TypeError`, which is how botocore
+    reports a request it could not build (an invalid header value, a malformed proxy
+    URL).
+
+  `model_utils.is_deterministic_transport_failure` is that rule, and it is the one
+  `utils.transient_errors` applies at the task level, so a failure the processing
+  step will not retry is not retried inside the call first. It finds the botocore
+  exception through `__cause__` too, so the agentic decorator judges an error Strands
+  raised `from` it the same way. It lives in `model_utils` because `utils` imports
+  `bedrock.model_utils` and `model_utils` imports nothing else from `idp_common` at
+  import time.
+  `tests/unit/bedrock/test_transport_retry_vocabulary.py` pins the tuple to botocore's
+  checker, builds the `SSLError`s through a real `bedrock-runtime` client, and runs
+  every ladder over the deterministic shapes in `tests/unit/_transport_errors.py`;
+  `tests/unit/bedrock/test_retry_ladder_bounds.py` does the same for a dropped
+  connection.
 - An HTTP 500, 502, 503 or 504 reply is retried whatever error code it carries, on
   both `_invoke_with_retry` and `_generate_embedding_with_retry`. That includes the
   bare status botocore uses as the code when a reply names no error type (`"500"`,

@@ -1,0 +1,35 @@
+mutation SkipReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String) {
+  skipReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote) {
+    objectKey
+    cycleId
+    profile
+    queue
+    priority
+    state
+    reviewStatus
+    enqueuedAt
+    reasons {
+      kind
+      sectionId
+      field
+      label
+      score
+      threshold
+    }
+    reasonCount
+    sections
+    ownerEmail
+    claimedAt
+    leaseExpiresAt
+    isMine
+    hasDraft
+    draftUpdatedAt
+    draftUpdatedBy
+    escalated
+    reviewResult
+    reviewReason
+    reviewReasonLabel
+    reviewTarget
+    version
+  }
+}

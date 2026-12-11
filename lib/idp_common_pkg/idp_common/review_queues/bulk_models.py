@@ -137,6 +137,9 @@ class ReviewCaller(BaseModel):
     #: background job re-checks the requester's scope with it, so a grant is bound
     #: to the account that made the request, not to another one sharing its email.
     sub: str = ""
+    #: The email claim as issued (not lowercased): the address the scope lookup and
+    #: a bulk job's per-step re-check use. ``email`` is the lowercased display form.
+    issued_email: str = ""
 
     def to_context(self) -> CallerContext:
         return CallerContext(
@@ -179,7 +182,7 @@ class BulkSkipRequest(BaseModel):
     submitted_from: Optional[datetime] = None
     submitted_to: Optional[datetime] = None
     reason: str
-    note: Optional[str] = None
+    review_note: Optional[str] = None
     resubmit: bool = True
     dry_run: bool = False
     client_request_id: Optional[str] = None
@@ -191,7 +194,7 @@ class BulkSkipRequest(BaseModel):
             raise ValueError("reason must be one of: " + ", ".join(SKIP_ALL_REASONS))
         return value
 
-    @field_validator("note", mode="before")
+    @field_validator("review_note", mode="before")
     @classmethod
     def _note(cls, value):
         return _clean_note(value)
@@ -318,7 +321,8 @@ class BulkJobView(BaseModel):
     submitted_from: Optional[str] = None
     submitted_to: Optional[str] = None
     reason: str
-    note: Optional[str] = None
+    #: Stored as the job's ``Note`` attribute (its earlier name).
+    review_note: Optional[str] = None
     resubmit: bool = True
     requested_by: str = ""
     requester_key: str = ""

@@ -257,8 +257,13 @@ That is what makes a throttled OCR retry cheap — and it is also why uploading 
 **different** document under an **existing** filename used to produce the
 previous document's extraction ([#719](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/719)).
 Two paths now purge before processing: the queue sender removes `<key>/pages/`
-on every upload event, and the **Reprocess** action removes everything under
-`<key>/` except `<key>/runs/` (matching its "start over" intent).
+and `<key>/summary/` on every upload event, and the **Reprocess** action removes
+everything under `<key>/` except `<key>/runs/` (matching its "start over" intent).
+`summary/` holds the previous document's summary and the full text that Chat with
+Document caches there; summarization writes both again when it runs, so removing
+them only matters for a run that does not summarize. Neither path removes the
+outputs of another document stored beneath the key (an upload at
+`<key>/summary/x.pdf`, for example).
 
 This failure is quiet in the same way the concurrency leak is: if the purge only
 partly succeeds, the document processes, reports success, and silently carries
@@ -310,17 +315,53 @@ scratch.
 A [config prefix mapping](configuration-profiles.md#prefix-mappings-assigning-a-profile-by-where-a-document-lands)
 assigns a Configuration Profile to everything arriving under an S3 prefix. Because
 that decision happens at ingest and is then invisible in the document's own result,
-it is instrumented: five metrics in the stack's own namespace (`<StackName>`). Three of them have **more than one emitter** — the queue sender on upload ingest and the reprocess resolver on a re-run — publishing into the same namespace with the same dimension schema, so one alarm covers both paths; `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below. `PrefixMappingRejected` and `PrefixMappingConflict` are ingest-only, because a reprocess carries no upload metadata to conflict with.
+it is instrumented: five metrics in the stack's own namespace (`<StackName>`). All five have **more than one emitter** — the queue sender on upload ingest, and the reprocess resolver on a re-run that reads the mappings: one that names a profile, or one of a document with no recorded profile (a re-run that keeps the document's own profile reads no mapping and publishes none of them). Both publish into the same namespace with the same dimension schema, so one alarm covers both paths. `PrefixMappingLookupFailed` has a **third**, the upload resolver, for the reason below.
 
 | Metric | Published when | Dimensions |
 |---|---|---|
 | `PrefixMappingApplied` | A mapping **matched** the object's key | `Prefix` |
-| `PrefixMappingConflict` | A mapping and the upload's own metadata disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
-| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest | none |
+| `PrefixMappingConflict` | A mapping and the upload's own metadata, or the profile a re-run names, disagreed, and one of them won | `Winner` (`prefix-mapping` or `metadata`) |
+| `PrefixMappingRejected` | A "Refuse the conflict" mapping failed a document at ingest, or refused a re-run that names another profile | none |
 | `PrefixMappingLookupFailed` | The mapping set could not be read | none |
-| `PrefixMappingUnresolvable` | A mapping named a Configuration Profile that does not exist, and the document was refused | none |
+| `PrefixMappingUnresolvable` | A prefix mapping, or an [attribute mapping](configuration-profiles.md), named a Configuration Profile that does not exist, and the document was refused. The logged reason says which kind | none |
 
 All five publish only on the event, so no data means it has not happened.
+
+[Attribute mappings](document-attributes.md) have two metrics of their own, each
+published by the queue sender on upload ingest and by the reprocess resolver on a
+re-run that reads the attribute mappings, with no dimensions. A re-run reads them
+only for a document that has attributes and either names a profile or has no
+recorded profile; one that keeps the document's own profile reads none and publishes
+neither:
+
+| Metric | Published when | Alarmed |
+|---|---|---|
+| `AttributeMappingApplied` | An attribute mapping's claim decided the document's profile: no prefix mapping matched, or the one that did defers to the producer | No |
+| `AttributeMappingLookupFailed` | The attribute mappings could not be read for a document that has attributes. It fails open the same way: the document is routed as if no attribute mapping existed | `AttributeMappingLookupFailedAlarm`, on the first occurrence |
+
+`AttributeMappingApplied` is narrower than `PrefixMappingApplied`. A claim that a prefix
+mapping overrode, or agreed with, is not counted, and neither is one that refused the
+document, so it counts documents whose profile an attribute mapping chose. The
+upload resolver publishes `AttributeMappingLookupFailed` too, when it reads the
+mappings to scope-check an upload. A document with no attributes never reads the
+attribute mappings, so it publishes neither, and on a re-run `AttributeMappingApplied`
+is published only for a document with no recorded profile, because a named profile
+is the claim and attribute mappings do not decide against it. Both are graphed beside the prefix-mapping
+metrics on the dashboard.
+
+[Attribute lookup](document-attributes.md#looking-documents-up-by-attribute) has two failure metrics,
+also published by both intake paths, also dimensionless, and both alarmed on the first
+occurrence. Each fails open: the document is processed, and it is missing from
+attribute lookups until a reprocess from the beginning or
+`idp-cli attributes backfill-index` re-syncs it.
+
+| Metric | Published when | Alarm | Log message |
+|---|---|---|---|
+| `AttributeIndexSettingsLookupFailed` | The stack's indexed attribute keys could not be read, so no lookup items were written for the document | `AttributeIndexSettingsLookupFailedAlarm` | `Could not read the indexed attribute keys` |
+| `AttributeLookupSyncFailed` | The indexed keys were read, but the document's lookup items could not be written | `AttributeLookupSyncFailedAlarm` | `Could not sync the attribute lookup items of <key>` |
+
+The log line names the document key and the error class, never an attribute value.
+A stack with no indexed keys writes no lookup items and publishes neither metric.
 
 ⚠️ **Two of these do not mean quite what their names suggest, and both differences
 matter when you build a graph on them.** `PrefixMappingApplied` is published whenever a
@@ -493,6 +534,13 @@ because partial evidence is not no evidence, and carries a warning-severity
 metric, since the section is not coming back without confidence. Either way the
 cause is upstream — check the Classification step's section boundaries and the OCR
 step's page list.
+
+A section whose confidence prompt asks for OCR confidence (`{OCR_TEXT_CONFIDENCE}`)
+while some of its pages supplied none carries a warning-severity
+`assessment_ocr_confidence_unavailable` issue naming those pages. It publishes no
+metric either, because the section has scores, computed without one of their
+inputs. Check that the OCR step's `textConfidence.json` exists under each named
+page's output prefix, then reprocess from Assessment.
 
 Not every empty result is a gap, though. Extraction records **why** its effective
 schema was empty (`metadata.empty_schema_reason` in the section's `result.json`),
@@ -734,6 +782,26 @@ recommended `WARN` or `ERROR` for production and why the default was changed fro
 deployed with — CloudFormation preserves the previous parameter value on update —
 so this only affects new stacks and updates that re-specify the parameter.
 
+The Bedrock client's logger follows the same level. The prompt itself (the system
+prompt, the messages with the page's OCR text, and the tool configuration) is logged
+only at `DEBUG`, so `INFO` shows each request's model, inference settings, duration
+and token usage but not the document. When a model's output cannot be parsed, the
+error line no longer carries a preview of that output; the preview is logged at
+`DEBUG`. The same holds for the other places a model's output used to reach the logs
+above `DEBUG`: the LLM comparator's reason, class discovery's responses, the
+assessment and Z3 value-extraction errors, Z3's extracted values, the agents' message
+and tool content, and the BDA human-review item.
+
+Some functions also read a `BEDROCK_LOG_LEVEL` environment variable, which overrides
+the Bedrock client's level for that function. A function reads it only if its
+`index.py` names `BEDROCK_LOG_LEVEL`, so
+`git grep -l BEDROCK_LOG_LEVEL -- '*/index.py'` lists them; any other function, such
+as the evaluation function or the agent chat processor, follows `LOG_LEVEL` only. No
+stack parameter sets the variable, so add it to the function's environment variables
+in the Lambda console. A value set there lasts only until the next stack update,
+which rewrites the function's environment from the template, so set it again after
+an update.
+
 Four things you may be used to seeing are absent at `WARN`, and each comes back
 only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
 
@@ -974,6 +1042,8 @@ on.
 | `<stack>-malware-no-verdicts` | Documents held at the gate with **no** verdict applied for an hour: ingest has stopped. The only signal for GuardDuty not answering at all | `AlertsTopic` | Threshold is fixed at > 0 |
 | `<stack>-malware-unapplied-refusal` | A refusing verdict arrived for a document that had already left the gate, so it was processed unscanned. The refusal is applied anyway rather than dismissed as a repeat delivery | `AlertsTopic` | Threshold is fixed at ≥ 1 — one occurrence is one document through the pipeline with nothing having decided it was safe |
 | `<stack>-malware-job-finalize-failed` | A refused document belonged to a `/Jobs` batch and the gate could not mark it terminal, or could not hand the finished batch on to be zipped. The batch answers `IN_PROGRESS` indefinitely | `AlertsTopic` | Threshold is fixed at ≥ 1 — the gate swallows this error by design, so the metric is the only signal and one occurrence is one permanently stalled batch |
+| `DmnEngineFunctionErrorsAlarm` | Any invocation error of the workflows DMN engine function in 5 min: an unhandled exception, a timeout or out of memory, which fails the workflow step that called it. Created only when workflows are enabled, in the workflows nested stack | `AlertsTopic` | — |
+| `DmnEngineFunctionThrottlesAlarm` | Any throttled invocation of the workflows DMN engine function in 5 min. Created only when workflows are enabled, in the workflows nested stack | `AlertsTopic` | — |
 | `BedrockServiceOutageAlarm` | Combined Bedrock error count exceeds the circuit-breaker threshold | `CircuitBreakerTopic` | `CircuitBreakerFailureThreshold` and the `CircuitBreakerTrigger*` toggles |
 
 `AlertsTopic` carries the display name **Workflow Alerts**.

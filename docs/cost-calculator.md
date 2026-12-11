@@ -129,17 +129,23 @@ calls of the failed attempt are not counted; only the attempt that finishes is.
 **A classification or summarization attempt that fails transiently records what it
 spent.** The step is retried, so the document keeps its `CLASSIFYING` or `SUMMARIZING`
 status rather than being shown as failed, and the usage of the calls the attempt
-completed is written to the document's tracking record. If the execution then ends
-unsuccessfully, that usage is in what it reports, but only for the **most recent**
-failed attempt: each attempt starts by writing the document it was given, which
-replaces the record's usage, so a step that failed transiently several times reports
-the last failed attempt's calls and not the earlier ones'. At page-level
-classification the pages earlier attempts classified are restored from the page
-cache on every attempt, so they stay counted. If a retry succeeds, the reported
-usage is the succeeding attempt's: at page-level classification that includes the
-pages the failed attempt classified, because the retry reuses them from the page cache,
-but under summarization, split-then-classify or packet granularity the failed
-attempt's calls are not in it.
+completed is kept on the document's tracking record, under the execution and the
+attempt. Every failed attempt is kept, so a step that failed transiently several times
+counts all of them, each once. The workflow tracker adds them to the execution's usage
+when the execution ends, whether it then fails or a retry succeeds, so the usage
+reported for the execution and the document's **Estimated Cost** both include them.
+Page-level classification works differently: the pages each attempt classified are
+cached, and every later attempt restores them with their usage, so their usage is
+already in the attempt that finishes and is not kept apart. While a retry is in
+progress, the **Estimated Cost** does not yet include the failed attempts' usage.
+
+**Pages an OCR retry recovers are counted.** When the OCR step is retried, for
+example after Textract or Bedrock throttling, the retry reuses the pages the failed
+attempt had finished instead of processing them again. This happens only for PDFs,
+the one input whose pages a retry skips. Each page of a PDF stores the usage it was
+billed for next to its OCR output, and the retry adds that usage back, so the
+document's OCR usage counts every page once however many attempts it took. See
+[the OCR module README](../lib/idp_common_pkg/idp_common/ocr/README.md#pages-recovered-by-a-retry-are-still-metered).
 
 **A workflow that fails still reports what it spent.** A workflow execution that
 ends `FAILED`, `TIMED_OUT` or `ABORTED` writes its usage to the reporting `metering`
@@ -186,7 +192,10 @@ backend refuses to store one.
 A custom table saved by an earlier release can still hold such a value. It still
 loads, and the page lists the value for correction. A value whose only problem is
 surrounding spaces is still priced, because the reports and the web UI both read it.
-Any other invalid value is reported as unpriced until it is corrected.
+Any other invalid value is reported as unpriced until it is corrected, in the cost
+reports and in the document's Estimated Cost table alike. That holds even for a unit
+that would cost nothing if the table did not list it (one the solution treats as
+non-chargeable, such as Bedrock `totalTokens`) and for a row whose count is 0.
 
 The Pricing page saves the whole table, and the stack prices with the shipped
 defaults with your saved table laid over them, model by model and unit by unit:
@@ -196,6 +205,10 @@ defaults with your saved table laid over them, model by model and unit by unit:
 - A default unit or model your saved table does not mention is priced at its
   default rate. So a model that a later release adds to `pricing.yaml` is priced
   on a stack that saved the page before the upgrade.
+- A model listed more than once is one model: its units are combined, and for a
+  unit more than one row lists, the last row's rate applies. The cost reports,
+  the hourly control-plane cost table and the document's Estimated Cost table
+  all read a repeated name this way.
 
 Two consequences follow:
 
@@ -273,7 +286,7 @@ companion metric:
 | Metric | Unit | Meaning |
 |---|---|---|
 | `DocumentEstimatedCost` | None (USD) | One datapoint per completed run of a document, carrying exactly the cost written to that run's metering rows: a reprocess or a finished review emits the cost of the stages it ran, not the document's total. Use `Sum` over a period for spend in that period, `Average` for cost per run, `Maximum` for the most expensive single run, `SampleCount` for runs completed |
-| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
+| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`, or listed a unit whose price cannot be read. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
 
 A document for which *no* row could be priced emits **no** cost datapoint rather
 than a zero — a zero would read as a free document, pull the average down and
@@ -426,8 +439,8 @@ By default, Bedrock usage appears in AWS Cost Explorer as a single line item per
 
 #### Step 2 — Update the IDP Configuration (No Code Change Needed)
 
-1. In the IDP web UI, go to **View/Edit Configuration**
-2. Toggle to **JSON View** or **YAML View**
+1. In the IDP web UI, go to **Configuration › View/Edit Configuration** and open the profile from **Configuration Profiles**
+2. Choose **View › JSON View** or **View › YAML View**
 3. Find the `model` or `model_id` fields in the relevant processing step sections — for example:
    - **Classification**: `classification.combined.llm.model` (or, under `strategy: split_then_classify`, each call's `llm.model`: `classification.split_then_classify.splitting.llm.model` and `classification.split_then_classify.section_classification.llm.model`)
    - **Extraction**: `extraction.model`

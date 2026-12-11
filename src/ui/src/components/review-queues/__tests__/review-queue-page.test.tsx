@@ -20,7 +20,7 @@ import React from 'react';
 import { act, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const defaultQueue = {
@@ -30,18 +30,37 @@ const defaultQueue = {
   priority: 50,
   checklist: [],
   rejectReasons: [],
-  skipReasons: [],
+  releaseReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: ['a@example.com', 'b@example.com'],
   isDefaultQueue: true,
   enabled: true,
   version: 4,
 };
-const { listReviewQueues, getReviewQueueReferences, role } = vi.hoisted(() => ({
+const { listReviewQueues, getReviewQueueReferences, fetchQueueItems, role } = vi.hoisted(() => ({
   listReviewQueues: vi.fn(),
   getReviewQueueReferences: vi.fn(),
+  fetchQueueItems: vi.fn(),
   role: { isAdmin: true },
 }));
+
+const firstPage = (nextToken: string | null = null) => ({
+  items: [
+    {
+      objectKey: 'in/doc.pdf',
+      cycleId: 'c1',
+      profile: 'default',
+      queue: 'default',
+      priority: 50,
+      state: 'OPEN',
+      enqueuedAt: '2026-10-22T00:00:00.000Z',
+      reasons: [],
+      reasonCount: 0,
+      isMine: false,
+    },
+  ],
+  nextToken,
+});
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
 vi.mock('../../../contexts/app', () => ({ default: () => ({ setSuccessMessage: vi.fn(), setErrorMessage: vi.fn() }) }));
@@ -55,23 +74,7 @@ vi.mock('../reviewer-assignment', async (importOriginal) => ({
 }));
 vi.mock('../review-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../review-api')>()),
-  fetchQueueItems: async () => ({
-    items: [
-      {
-        objectKey: 'in/doc.pdf',
-        cycleId: 'c1',
-        profile: 'default',
-        queue: 'default',
-        priority: 50,
-        state: 'OPEN',
-        enqueuedAt: '2026-10-22T00:00:00.000Z',
-        reasons: [],
-        reasonCount: 0,
-        isMine: false,
-      },
-    ],
-    nextToken: null,
-  }),
+  fetchQueueItems: (args: unknown) => fetchQueueItems(args),
   fetchQueuesOverview: async () => ({
     queues: [
       {
@@ -99,7 +102,7 @@ const Navigator = () => {
   return null;
 };
 
-const renderPage = async (onName?: (name: string) => void) => {
+const renderPage = async (onName?: (name: string) => void, rows = 1) => {
   renderWithIntl(
     <MemoryRouter initialEntries={['/review-queues/queues/default']}>
       <Navigator />
@@ -109,12 +112,13 @@ const renderPage = async (onName?: (name: string) => void) => {
     </MemoryRouter>,
   );
   await waitFor(() => expect(createWrapper(document.body).findAllTables()).toHaveLength(3));
-  await waitFor(() => expect(itemsTable().findRows()).toHaveLength(1));
+  await waitFor(() => expect(itemsTable().findRows()).toHaveLength(rows));
 };
 
 beforeEach(() => {
   listReviewQueues.mockReset().mockResolvedValue([defaultQueue]);
   getReviewQueueReferences.mockReset().mockResolvedValue([]);
+  fetchQueueItems.mockReset().mockResolvedValue(firstPage());
   role.isAdmin = true;
   // The Documents table keeps its settings in the browser.
   localStorage.clear();
@@ -190,6 +194,20 @@ describe('a production queue page', () => {
     expect(headers(itemsTable()).slice(1)).toEqual(['Document', 'Queue', 'Age', 'Reason', 'State', 'Annotator', 'Actions']);
     expect(JSON.parse(localStorage.getItem('review-queue-items-preferences')!).contentDisplay).toContainEqual({ id: 'age', visible: true });
   });
+
+  it.each([
+    ['cases', ['case'], 'Cases', 'Case'],
+    ['documents and cases', ['document', 'case'], 'Documents and cases', 'Document or case'],
+  ])('names the table and its first column for what the queue holds: %s', async (_what, kinds, title, column) => {
+    const [doc] = firstPage().items;
+    const items = kinds.map((kind) =>
+      kind === 'case' ? { ...doc, objectKey: 'CASE#c-1#review', profile: '', subject: 'case', case: { title: 'Order number 1042' } } : doc,
+    );
+    fetchQueueItems.mockResolvedValue({ items, nextToken: null });
+    await renderPage(undefined, items.length);
+    expect(itemsTable().findHeaderSlot()!.findHeader()!.findHeadingText().getElement().textContent).toBe(title);
+    expect(headers(itemsTable())[1]).toBe(column);
+  });
 });
 
 describe('the routing rules that use the queue', () => {
@@ -223,7 +241,7 @@ describe('the routing rules that use the queue', () => {
     expect(referencesSection().findHeader()!.getElement().textContent).toContain('(4)');
     // Each profile opens on its Routing Rules tab.
     expect(referencesTable().findBodyCell(1, 1)!.findLink()!.getElement().getAttribute('href')).toBe(
-      '#/documents/config?version=lending&tab=routing',
+      '#/documents/config/lending?tab=routing',
     );
   });
 
@@ -405,3 +423,37 @@ describe('the queue Settings dialog', () => {
     expect(description().getTextareaValue()).toBe('typed, not saved');
   });
 });
+
+describe('a refused page token', () => {
+  it('keeps the loaded items and offers to load the list from the start', async () => {
+    fetchQueueItems.mockResolvedValue(firstPage('pt1.token-of-the-first-page'));
+    await renderPage();
+
+    fetchQueueItems.mockRejectedValueOnce({ errors: [{ message: 'BAD_CURSOR: nextToken is not valid', errorType: 'BadRequest' }] });
+    await act(async () => {
+      fireEvent.click(await findButton('Load more'));
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('The rest of this list can no longer be loaded'));
+    expect(itemsTable().findRows()).toHaveLength(1);
+    expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.objectContaining({ nextToken: 'pt1.token-of-the-first-page' }));
+
+    fetchQueueItems.mockResolvedValue(firstPage());
+    await act(async () => {
+      fireEvent.click(await findButton('Load from the start'));
+    });
+
+    await waitFor(() => expect(document.body.textContent).not.toContain('The rest of this list can no longer be loaded'));
+    expect(fetchQueueItems).toHaveBeenLastCalledWith(expect.not.objectContaining({ nextToken: expect.anything() }));
+    expect(itemsTable().findRows()).toHaveLength(1);
+  });
+});
+
+const findButton = async (name: string): Promise<HTMLElement> => {
+  let found: HTMLElement | undefined;
+  await waitFor(() => {
+    found = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === name);
+    expect(found).toBeTruthy();
+  });
+  return found as HTMLElement;
+};

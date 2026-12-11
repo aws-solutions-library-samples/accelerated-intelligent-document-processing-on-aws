@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { fireEvent, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { IntlProvider } from 'react-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +13,9 @@ import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 vi.mock('../../../contexts/settings', () => ({
   default: () => ({ settings: {} }),
 }));
-const { role } = vi.hoisted(() => ({ role: { isAnnotatorOnly: false, isReviewerOnly: false, isAdmin: true, canWrite: true } }));
+const { role } = vi.hoisted(() => ({
+  role: { isAnnotatorOnly: false, isReviewerOnly: false, isAdmin: true, canWrite: true, groups: ['Admin'] as string[] },
+}));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => role }));
 
 const English = ({ children }: { children: React.ReactNode }) => (
@@ -36,6 +38,7 @@ describe('WelcomeContent', () => {
     role.isAdmin = true;
     role.canWrite = true;
     role.isReviewerOnly = false;
+    role.groups = ['Admin'];
   });
 
   it('does not offer the tour to a Reviewer-only user, whose navigation it has no step for', () => {
@@ -99,11 +102,26 @@ describe('WelcomeContent', () => {
     vi.stubEnv('VITE_ENABLE_QUICK_START_WIDGET', 'true');
     role.isAdmin = false;
     role.canWrite = false;
+    role.groups = ['Viewer'];
     renderWelcome();
 
     expect(screen.queryByText('Quick Start')).toBeNull();
     expect(screen.queryByText(/No configuration yet\?/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Take the tour' })).toBeInTheDocument();
+    // Configuration opens for a Viewer; Upload Documents does not.
+    expect(screen.getByText('View/Edit Configuration', { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText('Upload Documents')).toBeNull();
+  });
+
+  it('offers a Reviewer-only user neither setup hint, since neither page is theirs', () => {
+    role.isAdmin = false;
+    role.canWrite = false;
+    role.isReviewerOnly = true;
+    role.groups = ['Reviewer'];
+    renderWelcome();
+
+    expect(screen.queryByText(/Already have a config\?/)).toBeNull();
+    expect(screen.queryByText('Upload Documents')).toBeNull();
   });
 
   it.each([

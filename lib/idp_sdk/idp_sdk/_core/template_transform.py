@@ -344,6 +344,17 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "FeaturePlatformStack",
         }
 
+        # Workflows nested stack — gated on EnableWorkflows=true. Its people reach
+        # it through the UI REST API (APIRESOLVERSTACK) and it reads that stack's
+        # HttpApiEndpoint output, which headless mode removes, so it goes with it;
+        # EnableWorkflows defaults to 'false' in _remove_parameters. The engine's
+        # jar bucket and its policy exist only for that stack, so they go too.
+        self.workflows_resources: Set[str] = {
+            "WORKFLOWSSTACK",
+            "EngineArtifactBucket",
+            "EngineArtifactBucketPolicy",
+        }
+
         self.discovery_resources: Set[str] = {
             "DiscoveryBucket",
             "DiscoveryBucketPolicy",
@@ -453,6 +464,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ---- Outputs to remove ----
 
         self.outputs_to_remove: Set[str] = {
+            # The workflows stack's engine (WORKFLOWSSTACK is removed above).
+            "DmnEngineFunctionArn",
             "HITLTableName",
             "ApplicationWebURL",
             "WebUIBucketName",
@@ -558,6 +571,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             | self.kb_resources
             | self.discovery_resources
             | self.feature_platform_resources
+            | self.workflows_resources
             | self.inbox_resources
             | self.review_queue_resources
         )
@@ -763,6 +777,11 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             parameters["EnableFeaturePlatform"]["Default"] = "false"
             logger.info("Modified EnableFeaturePlatform parameter default to 'false'")
 
+        # Workflows likewise: its nested stack is removed above.
+        if "EnableWorkflows" in parameters:
+            parameters["EnableWorkflows"]["Default"] = "false"
+            logger.info("Modified EnableWorkflows parameter default to 'false'")
+
         logger.info(
             f"Removed {len(removed)} parameters ({original_count} → {len(parameters)})"
         )
@@ -888,6 +907,13 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             if func_name in resources:
                 self._clean_tracking_function(resources, func_name)
 
+        # Kept functions that read a removed resource but need nothing added: the
+        # post-processing decompressor reads review results from HITLTable, which
+        # headless mode removes, so its env var and that statement go.
+        for func_name in ("PostProcessingDecompressor",):
+            if func_name in resources:
+                self._strip_removed_references(resources[func_name], func_name)
+
         # Clean nested stack parameters (PATTERNSTACK)
         for stack_name in ["PATTERNSTACK"]:
             if stack_name in resources:
@@ -906,6 +932,42 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         self._clean_update_settings_values(template)
 
         return template
+
+    def _strip_removed_references(
+        self, func_def: Dict[str, Any], func_name: str
+    ) -> None:
+        """Drop a kept function's env vars and policy statements that name a
+        removed resource, and nothing else."""
+        removed = self.all_resources_to_remove
+        properties = func_def.get("Properties", {})
+        env_vars = properties.get("Environment", {}).get("Variables", {})
+        for name in [
+            n for n, v in env_vars.items() if self._mentions_removed(v, removed)
+        ]:
+            del env_vars[name]
+            logger.debug(f"Removed env var {name} (removed resource) from {func_name}")
+        kept: List[Any] = []
+        for policy in properties.get("Policies", []) or []:
+            if isinstance(policy, dict) and isinstance(policy.get("Statement"), list):
+                statements = [
+                    st
+                    for st in policy["Statement"]
+                    if not self._mentions_removed(st, removed)
+                ]
+                if len(statements) != len(policy["Statement"]):
+                    self._record_policy_statement_removal(
+                        func_name,
+                        "names a removed resource",
+                        removed=len(policy["Statement"]) - len(statements),
+                    )
+                if not statements:
+                    continue
+                policy["Statement"] = statements
+            elif self._mentions_removed(policy, removed):
+                continue
+            kept.append(policy)
+        if "Policies" in properties:
+            properties["Policies"] = kept
 
     def _clean_tracking_function(
         self, resources: Dict[str, Any], func_name: str

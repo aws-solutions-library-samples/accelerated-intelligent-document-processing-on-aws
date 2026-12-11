@@ -30,7 +30,7 @@ record of its last run.
 | [1. Offline test suites](#1-offline-test-suites) | no | ✅ both CIs, but through two other targets — see below | `make test` |
 | [2. Static gates](#2-static-gates-lint-types-and-hand-written-scanners) | no | ✅ both CIs | `make lint-cicd` · `make typecheck` · `make terraform-check` |
 | [3. Web UI unit tests](#3-web-ui-unit-tests) | no | ✅ both CIs | `make ui-test` |
-| [4. Security scanning](#4-security-scanning-sast-and-sca) | no | ✅ both CIs | `make srt-scan` · `make dep-audit` |
+| [4. Security scanning](#4-security-scanning-sast-and-sca) | no | ✅ both CIs (`dep-audit` nightly and when a dependency file changes) | `make srt-scan` · `make dep-audit` |
 | [5. Integration smoke suite](#5-integration-smoke-suite-ci-only) | **yes** | ⚠️ GitLab **scheduled** (primary suite nightly) + manual button — not a merge gate | pipeline `integration_tests` |
 | [6. Live-stack tiers](#6-live-stack-tiers-manual-plus-the-weekly-probe-schedule) | **yes** | ❌ manual, except the ZAP DAST and deploy-variant rows (GitLab weekly schedule, while it is active) | see the table |
 | [7. Benchmarks](#7-benchmarks) | **yes** | ❌ manual | `make benchmark-release` |
@@ -292,6 +292,7 @@ hand-written scanners for classes of defect that have each shipped at least once
 | `scripts/tests/test_doc_install_commands.py` (part of `make coverage-all-cicd`) | a `pip install` **documented** in a fenced code block that could resolve a first-party name from an index — a bare name, or a path install missing a sibling the package requires by name. The environment checker above cannot see an instruction nobody has run yet |
 | `python3 scripts/sdlc/validate_service_role_permissions.py` | the CloudFormation service role missing a permission the templates need |
 | `scripts/tests/test_agent_capabilities.py` (part of `make test-packages-cicd`) | an agent, tool, MCP tool or `claude -p` harness with no entry in `scripts/tests/agent_capabilities.yaml`, an entry whose surface is gone, and an entry that takes document-derived or external text and reads private data with an external output that no named control limits and no recorded finding lists. Surfaces are derived from source by AST. It checks the manifest's declarations, not whether they are true; the [`agent-capability-review`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/agent-capability-review/SKILL.md) skill is the audit that re-reads them. `scripts/tests/test_analytics_role_grants.py` bounds the IAM grants of the roles those entries name |
+| `scripts/tests/test_page_role_operation_parity.py` (part of `make coverage-all-cicd`) | a web UI page that a Cognito group can open, by the route guards and role checks on its way, sending an API operation that `scripts/api_rbac_expectations.yaml` refuses that group, which no entry records as an open finding, as a call the UI does not send for that group (with what stops it), or as a page of refusals the group's side navigation does not link; and an entry that is no longer measured. Pages, role checks and calls are derived from `src/ui/src` as text, one group at a time; what the derivation cannot see is listed in the module's docstring |
 | `scripts/tests/test_threat_model_evidence.py` (part of `make test-packages-cicd`) | an entry under `security/threat-modeling/` (every one the export builder reads) whose mitigations neither cite a test, gate or `make` target that resolves nor say `UNVERIFIED`, and a rise in the pinned count of `UNVERIFIED` entries |
 
 Three of these gates guard the **gates themselves**:
@@ -328,7 +329,7 @@ running basedpyright, not by inspecting the JSON.
 
 `make terraform-check` is a static gate that is not part of `make lint`, because it
 needs network access and about two gigabytes of cache. Each CI runs it as its own job,
-`terraform_checks`. It works in five steps:
+`terraform_checks`. It works in these steps:
 
 1. It translates `template.yaml`, with the nested templates read from source, into a
    temporary directory using `terraform/translator` in `--offline` mode. No AWS call
@@ -342,13 +343,18 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
    binary. Provider versions are pinned exactly through an override file: `aws` and
    `time` from the lock file, and `awscc` to the vendored schema's version. Errors
    fail the gate. Warnings are counted and printed but do not fail it.
-4. It runs `make terraform-scan-diff`: a pinned `checkov` (`CHECKOV_VERSION` in the
+4. It runs `make terraform-binary-tests`: the translator and SDK tests that run a real
+   Terraform binary offline, over the cache the previous steps filled. Elsewhere those
+   tests skip when there is no cache; here `IDP_REQUIRE_TERRAFORM_CACHE=1` makes a
+   missing binary or provider a failure, so this job is where they are guaranteed to
+   run.
+5. It runs `make terraform-scan-diff`: a pinned `checkov` (`CHECKOV_VERSION` in the
    `Makefile`) over the CloudFormation templates and over the generated module,
    failing on a Terraform finding the CloudFormation side does not have unless
    `scripts/terraform_scan_baseline.json` explains it. Findings on checks with no
    CloudFormation counterpart are pinned per check and resource type in
    `scripts/terraform_scan_tf_only_baseline.json`, so a new one fails too.
-5. It runs `make terraform-replay-releases`: the current translator, offline, over the
+6. It runs `make terraform-replay-releases`: the current translator, offline, over the
    template tree of every release listed in `terraform/tools/replay_releases.json`,
    each read with `git archive` from the commit recorded there. Any translation
    failure, a template the translator cannot read, or a recorded commit missing from
@@ -358,8 +364,8 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
 
 The gate proves that the generated HCL parses, that its references resolve, and that
 every resource and attribute type-checks against the pinned provider schemas, on the
-oldest and newest releases the module claims to support. It does **not** plan or
-deploy anything, so a value AWS would reject at apply time, an IAM policy grammar
+oldest and newest releases the module claims to support. Nothing it runs reaches
+AWS: the generated module is never planned or applied, and its binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS, so a value AWS would reject at apply time, an IAM policy grammar
 error, or an ordering problem between resources is outside what it can see. The
 release replay shows that the current translator still translates the templates of
 older releases; it does not show that a deployment of one of them upgrades to the
@@ -390,17 +396,18 @@ asserts protection is enabled, that every context a PR produces is required, tha
 stale approvals are dismissed, that force-push and deletion are blocked, that an
 approving review is required, and that `enforce_admins` is on — without it an
 administrator can push straight past everything else. It also names the contexts
-that must **stay** advisory: the docs and dependency-manifest workflows are
-path-filtered, and `Test Results` is a check run an action creates behind an `if:`,
+that must **stay** advisory: the docs, dependency-manifest and dependency-audit
+workflows are path-filtered, and `Test Results` is a check run an action creates behind an `if:`,
 so none of them reports on every PR and requiring one would leave a check pending
 forever and block every merge.
 
 Three details are worth knowing about what it reads. Eleven of the thirteen shared gates
-live in `developer-tests.yml` and the other two — the SRT scan and the dependency
-audit — in `security-checks.yml`; because a context is a *job*, and those two
-workflows hold six and two jobs respectively, the thirteen gates produce eight
-requireable contexts. ⚠️ **Requiring only the lint context is therefore weaker than
-it looks**: the test suites are their own contexts, so all eight have to be required
+live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
+dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
+required; because a context is a *job*, and the first two workflows hold six jobs
+and one, the thirteen gates produce seven requireable contexts. ⚠️ **Requiring only
+the lint context is therefore weaker than it looks**: the test suites are their own
+contexts, so all seven have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic
@@ -468,7 +475,14 @@ make srt-scan       # Sample Security Review Tool: SAST over the checkout
 make dep-audit      # every pinned Python + Node dependency against OSV (fails on HIGH+)
 ```
 
-Both run on every pull request in **both** CIs, and neither needs AWS. They cover
+Both run in **both** CIs, and neither needs AWS. `srt-scan` runs on every pull
+request. `dep-audit` runs nightly on `develop`, and on a pull or merge request that
+touches something that can change its verdict (a `requirements*.txt`,
+`pyproject.toml`, `uv.lock`, `package.json`, `package-lock.json`, `.npmrc` or `uv.toml`, the
+allowlist, the audit's scripts or its CI definition). Its verdict also depends on
+OSV's advisory database, which changes without a commit, so a newly published
+advisory is reported by the nightly run within a day, or by the next change that
+touches a dependency file, rather than turning an unrelated pull request red. They cover
 different things and one does not imply the other: SRT's `syft` stage builds an SBOM
 (inventory only, no vulnerability matching), so dependency CVEs are `dep-audit`'s
 job alone.
@@ -489,9 +503,12 @@ with a pinned package's name and a range that includes the pinned version. It is
 list to review, not a gate: it is read from prose, and it never changes the exit
 code. It needs a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or a `gh` login), and
 says "not checked" without one; `make dep-audit DEP_AUDIT_ARGS=--no-unmapped`
-skips it. GitLab's `dep_audit` job runs it. GitHub's passes `--no-unmapped`,
-because the Actions token's hourly request limit is shared by every job in the
-repository and one run of this report uses about a third of it.
+skips it. GitLab's `dep_audit` job runs it. GitHub's `dep_audit` workflow
+passes `--no-unmapped`, because the Actions token's hourly request limit is shared
+by every job in the repository and one run of this report uses about a third of
+it. The one GitHub workflow that does run it is the daily dependency steward
+(`.github/workflows/dep-steward.yml`), which acts on these advisories before they
+are mapped; that is one run a day against the same shared budget.
 
 An advisory in that list is not allowlisted: there is no OSV finding for the entry
 to suppress, so it would fail the audit as stale. Once reviewed it needs no
@@ -501,6 +518,13 @@ package, at which point OSV reports it normally.
 Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),
 produced by `make security-results`.
+
+GitHub also scans the repository through settings rather than anything in this
+tree: CodeQL code scanning (its `Analyze (…)` checks on pull requests and pushes to
+`develop`, plus a weekly run), secret scanning with push protection, and Dependabot
+security updates. None of them is a gate. For when every security test runs (per
+pull request, nightly, weekly or at release validation), see
+[When each security test runs](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/security/README.md#when-each-security-test-runs).
 
 ## 5. Integration smoke suite (CI only)
 
@@ -590,10 +614,11 @@ the rows run only when a person asks.
 | Template transforms | that a **transformed** template deploys and processes a real document — the only tier that can | `make transform-deploy-test-headless` · `make transform-deploy-test-govcloud` · both: `make transform-deploy-test-all` | [`transform-deploy-test`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/transform-deploy-test/SKILL.md) |
 | Seller Entitlement Service e2e | that the service deploys into a seller account, grants correctly, and **refuses** correctly | `make stacktest-seller` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Analytics interpreter network reach | what a session on the AWS-managed Bedrock AgentCore Code Interpreter the analytics agent runs Python on can reach: public DNS and HTTPS, a raw TCP connection, Amazon S3 in the session's region and in another region, the regional STS endpoint, a PUT to a presigned URL (and whether the object arrives), and whether any AWS credential source is present. Compares each with the posture recorded in `scripts/sdlc/sandbox_network_probe.py` and prints a pass/fail table. Needs no stack; creates and deletes a throwaway bucket | `make stacktest-sandbox-network` | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
+| AWS Continuum penetration test (manual, once per release; no CI schedule runs it) | what an automated attacker finds against a **deployed** stack: AWS's managed penetration-testing service (`aws securityagent`, AWS Continuum) logs in as an Admin, an Author and a Viewer and probes the web UI and REST API through a CloudFront proxy the run deploys, because the service tests only hosts whose ownership it has verified and an API Gateway host cannot serve the verification file. Deploys the proxy and a throwaway stack with `WebUIHosting=APIGateway` (or reuses `STACK_NAME`), creates the three test users, a service role and a context bucket, creates the pentest, and, only with `CONFIRM=1`, starts a FULL job, waits for it, exports the findings with credential-shaped strings masked, and tears everything down. A run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS` (at least 20). Findings are triaged by a person; they are not a pass or fail verdict | `make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=… ADMIN_EMAIL=…` (`DRY_RUN=1` prints the plan and touches nothing; `CONFIRM=1` starts the job; `ACTION=teardown RUN_ID=…` removes what a run left) | [`run-stack-tests`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/run-stack-tests/SKILL.md) |
 | Terraform property parity (also on a Terraform schedule carrying `IDP_TERRAFORM_PARITY=true`, while it is active, against a CloudFormation twin the run deploys) | that a Terraform deployment of the release stores the same configuration as a CloudFormation deployment of it with the same parameters, every resource of the main and nested stacks read back through Cloud Control, beyond the explained differences in `terraform/tools/parity_baseline.json`. Read-only; needs both deployments | `make terraform-parity CFN_STACK=… TF_STACK=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier I) |
 | In-place upgrade (X→Y) | that an existing customer stack survives `update-stack` without rollback **and still works afterwards** | `make stacktest-upgrade` (pointer) | [`test-upgrade`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/test-upgrade/SKILL.md) |
 | Migration from `genai-idp-terraform` (also on the weekly Terraform-migration schedule, while it is active) | that a deployment of the separate [`awslabs/genai-idp-terraform`](https://github.com/awslabs/genai-idp-terraform) implementation, at one of the releases the driver pins (the weekly schedule takes a different one each week) and seeded with documents, users, a configuration edit, a baseline and a test set, moves onto this repository's module with every phase of `idp-cli terraform migrate-from-genai-idp-terraform`, keeping every object and item, and that afterwards both users sign in to the new deployment with their old passwords and keep their scope, a new document is processed by the new deployment only, and destroying the old deployment leaves the adopted resources and the Region's API Gateway CloudWatch role setting in place; the teardown sets that setting back to its value at the start before deleting the role upstream pointed it at. `VARIANT=mcp` also deploys upstream's MCP integration and runs the guide's manual procedure for it before `plan`, then checks that the old gateway and resource server are gone and that the new deployment has its own gateway; it has not been run yet. `VARIANT=mcp-datasets` adds both Test Studio datasets and checks that every dataset record and file is kept without being downloaded again, and cannot pass at the pinned upstream releases, whose dataset stacks never complete. Deploys and destroys both deployments: measured end to end at 166 minutes, 76 of them waiting on DynamoDB's two time-to-live intervals and 33 the adoption apply and writes `result.json` and `summary.txt` in its work directory | `make stacktest-terraform-migration OLD_NAME=… NEW_NAME=… TERRAFORM_MODULE_URL=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier J) |
-| In-place Terraform upgrade (X→Y) (also on the weekly Terraform-upgrade schedule, while it is active, from the newest published release to the build under test) | that a **Terraform** deployment of release X, seeded with documents, two users, a configuration edit, a baseline and a test set, survives `idp-cli deploy --terraform` against release Y's module: every bucket, table, user pool and key keeps its physical identity (so a `moved` block that is missing shows up as the replacement it would cause), every object and item is still there, both users sign in with their old passwords and keep their scope, the configuration edit survives the deploy's own config rewrite, the label stack moves to the new version, and a document uploaded afterwards still processes. It never passes `--terraform-allow-replace-stateful`, so a plan the deploy guard refuses fails the run and names the addresses; it records every address the upgrade plan destroys or replaces, and fails when the re-plan straight after the upgrade is not empty, judged by the same check as the nightly Terraform run's re-plan. The Terraform counterpart of the in-place upgrade row above; deploys and destroys one deployment, and writes `result.json` and `summary.txt` in its work directory | `make stacktest-terraform-upgrade STACK_NAME=… ADMIN_EMAIL=… FROM_MODULE_URL=… TO_MODULE_URL=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier K) |
+| In-place Terraform upgrade (X→Y) (also on the weekly Terraform-upgrade schedule, while it is active, from the newest published release to the build under test) | that a **Terraform** deployment of release X, seeded with documents, two users, a configuration edit, a baseline and a test set, survives `idp-cli deploy --terraform` against release Y's module: every bucket, table, user pool and key keeps its physical identity (so a `moved` block that is missing shows up as the replacement it would cause), every object and item is still there apart from the rewrites an upgrade makes by design (each named in `UPGRADE_REWRITES` and `upgrade_item_change` in the driver, such as the configuration library copy and the new revision of `default`, while the stored revisions must come through unchanged), both users sign in with their old passwords and keep their scope, the configuration edit, saved in a profile of the test's own because an upgrade re-saves `default` from the release, is still in that profile, the label stack moves to the new version, and a document uploaded afterwards still processes. It never passes `--terraform-allow-replace-stateful`, so a plan the deploy guard refuses fails the run and names the addresses; it records every address the upgrade plan destroys or replaces, and fails when the re-plan straight after the upgrade is not empty, judged by the same check as the nightly Terraform run's re-plan. The Terraform counterpart of the in-place upgrade row above; deploys and destroys one deployment, and writes `result.json` and `summary.txt` in its work directory | `make stacktest-terraform-upgrade STACK_NAME=… ADMIN_EMAIL=… FROM_MODULE_URL=… TO_MODULE_URL=…` | [`release-validation`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/release-validation/SKILL.md) (tier K) |
 
 ### The UX review, and recording it
 
@@ -693,7 +718,7 @@ write one:
 | Record | What it holds |
 |---|---|
 | [Release Validation Records](./release-validation/README.md) | one file per release, never overwritten: every tier that needs a live stack, its verdict, and what it found |
-| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST and RBAC static + dynamic |
+| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST, RBAC static + dynamic and, when it was run for that release, the AWS Continuum penetration test |
 | [Release Benchmark Audit Trail](./benchmarking/releases/README.md) | the release-vs-release A/B, with `n` and spread on every claim |
 
 Everything else — raw logs, probe output, UX recordings — stays in gitignored

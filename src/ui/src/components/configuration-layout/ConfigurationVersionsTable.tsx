@@ -19,6 +19,7 @@ import {
 } from '@cloudscape-design/components';
 import { useCollection } from '@cloudscape-design/collection-hooks';
 import { useFormatters } from '../../i18n/format';
+import { configurationProfileHref } from '../../routes/constants';
 
 interface ConfigVersion {
   versionName: string;
@@ -36,9 +37,7 @@ interface ConfigVersion {
 interface ConfigurationVersionsTableProps {
   versions?: ConfigVersion[];
   loading?: boolean;
-  onVersionSelect?: (versionName: string) => void;
   selectedVersionsForCompare?: string[];
-  currentlyOpenVersion?: string | null;
   onVersionSelectForCompare?: (versionName: string, selected: boolean) => void;
   onCompareVersions?: () => void;
   onActivateVersion?: (versionName: string) => void;
@@ -49,6 +48,10 @@ interface ConfigurationVersionsTableProps {
   /** Open the revision history for one profile. */
   onShowHistory?: (versionName: string) => void;
   isAdmin?: boolean;
+  /** Offer Activate: the caller may activate a profile (Admin or Author, as the API admits). */
+  canActivate?: boolean;
+  /** Offer Delete Selected: the caller may delete a profile (Admin only, as the API admits). */
+  canDelete?: boolean;
 }
 
 type TypeFilter = 'all' | 'managed' | 'custom';
@@ -89,9 +92,7 @@ const DEFAULT_PREFERENCES = {
 const ConfigurationVersionsTable = ({
   versions = [],
   loading = false,
-  onVersionSelect,
   selectedVersionsForCompare = [],
-  currentlyOpenVersion = null,
   onVersionSelectForCompare,
   onCompareVersions,
   onActivateVersion,
@@ -100,6 +101,8 @@ const ConfigurationVersionsTable = ({
   onCreateProfile,
   onShowHistory,
   isAdmin = false,
+  canActivate = false,
+  canDelete = false,
 }: ConfigurationVersionsTableProps): React.JSX.Element => {
   const { formatDateTime } = useFormatters();
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -127,19 +130,9 @@ const ConfigurationVersionsTable = ({
       id: 'versionName',
       header: 'Profile Name',
       cell: (item: ConfigVersion) => (
-        <Box
-          fontWeight={item.versionName === currentlyOpenVersion ? 'bold' : 'normal'}
-          color={item.isActive ? 'text-status-success' : item.versionName === currentlyOpenVersion ? 'text-status-info' : 'inherit'}
-        >
-          <Link
-            href="#"
-            onFollow={(event) => {
-              event.preventDefault();
-              onVersionSelect?.(item.versionName);
-            }}
-          >
-            {item.versionName}
-          </Link>
+        <Box color={item.isActive ? 'text-status-success' : 'inherit'}>
+          {/* A real link, so the profile's page opens in a new tab on a modifier-click. */}
+          <Link href={configurationProfileHref(item.versionName)}>{item.versionName}</Link>
         </Box>
       ),
       sortingField: 'versionName',
@@ -302,7 +295,7 @@ const ConfigurationVersionsTable = ({
         }
         header={
           <SpaceBetween size="s">
-            <Header {...({ variant: 'h4' } as Record<string, unknown>)}>Configuration Profiles ({filteredItemsCount})</Header>
+            <Header variant="h1">Configuration Profiles ({filteredItemsCount})</Header>
             {/* Action buttons row */}
             <SpaceBetween direction="horizontal" size="xs">
               {/* "profiles" is explicit because the revision-history panel has its
@@ -312,14 +305,17 @@ const ConfigurationVersionsTable = ({
               <Button onClick={onCompareVersions} disabled={selectedVersionsForCompare.length < 2}>
                 Compare profiles ({selectedVersionsForCompare.length})
               </Button>
-              <Button
-                onClick={() => onActivateVersion?.(selectedVersionsForCompare[0])}
-                disabled={
-                  selectedVersionsForCompare.length !== 1 || versions.find((v) => v.versionName === selectedVersionsForCompare[0])?.isActive
-                }
-              >
-                Activate
-              </Button>
+              {canActivate && (
+                <Button
+                  onClick={() => onActivateVersion?.(selectedVersionsForCompare[0])}
+                  disabled={
+                    selectedVersionsForCompare.length !== 1 ||
+                    versions.find((v) => v.versionName === selectedVersionsForCompare[0])?.isActive
+                  }
+                >
+                  Activate
+                </Button>
+              )}
               {isAdmin && (
                 <Button variant="normal" onClick={() => onImportAsNewVersion?.()} iconName="upload">
                   Import
@@ -328,36 +324,38 @@ const ConfigurationVersionsTable = ({
               {/* Delete is deliberately NOT the primary button: a destructive action
                   should not be the visual default on a table whose main job is
                   creating and opening profiles. */}
-              <Button
-                variant="normal"
-                onClick={() => {
-                  // Check if any selected versions are active, default, or managed
-                  const activeVersions = selectedVersionsForCompare.filter((vId) => {
-                    const version = versions.find((v) => v.versionName === vId);
-                    return version?.isActive || vId === 'default';
-                  });
-                  const managedVersions = selectedVersionsForCompare.filter((vId) => {
-                    const version = versions.find((v) => v.versionName === vId);
-                    return version?.managed === true;
-                  });
+              {canDelete && (
+                <Button
+                  variant="normal"
+                  onClick={() => {
+                    // Check if any selected versions are active, default, or managed
+                    const activeVersions = selectedVersionsForCompare.filter((vId) => {
+                      const version = versions.find((v) => v.versionName === vId);
+                      return version?.isActive || vId === 'default';
+                    });
+                    const managedVersions = selectedVersionsForCompare.filter((vId) => {
+                      const version = versions.find((v) => v.versionName === vId);
+                      return version?.managed === true;
+                    });
 
-                  if (activeVersions.length > 0) {
-                    setDeleteError(`Cannot delete active or default profiles: ${activeVersions.join(', ')}`);
-                    return;
-                  }
-                  if (managedVersions.length > 0) {
-                    setDeleteError(`Cannot delete stack-managed profiles: ${managedVersions.join(', ')}`);
-                    return;
-                  }
+                    if (activeVersions.length > 0) {
+                      setDeleteError(`Cannot delete active or default profiles: ${activeVersions.join(', ')}`);
+                      return;
+                    }
+                    if (managedVersions.length > 0) {
+                      setDeleteError(`Cannot delete stack-managed profiles: ${managedVersions.join(', ')}`);
+                      return;
+                    }
 
-                  setDeleteError(null);
-                  // Confirm before the destructive delete (S5).
-                  setPendingDeleteVersions(selectedVersionsForCompare);
-                }}
-                disabled={selectedVersionsForCompare.length === 0}
-              >
-                Delete Selected ({selectedVersionsForCompare.length})
-              </Button>
+                    setDeleteError(null);
+                    // Confirm before the destructive delete (S5).
+                    setPendingDeleteVersions(selectedVersionsForCompare);
+                  }}
+                  disabled={selectedVersionsForCompare.length === 0}
+                >
+                  Delete Selected ({selectedVersionsForCompare.length})
+                </Button>
+              )}
               {/* Creating a profile from an existing one used to require opening the
                   source profile in the editor and finding "Save as Profile" in the
                   Actions menu. It is the most common way a profile gets made, so it

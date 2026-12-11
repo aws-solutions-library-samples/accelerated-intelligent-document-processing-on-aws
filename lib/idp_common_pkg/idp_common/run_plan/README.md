@@ -300,8 +300,11 @@ the code that queues a run first clears the output of the start step and of ever
 later step. The skip checks in the Lambdas stay, for a run with no plan.
 
 `clear_for_start(document, start, *, sections=(), s3=None, output_bucket=None,
-keep_objects=False)` clears the document object and deletes the matching objects
-from S3:
+keep_objects=False, before_delete=None)` clears the document object and deletes the
+matching objects from S3. `before_delete` is called with each section result's URI
+just before the result is deleted; `ReprocessService` and the `processChanges`
+resolver pass one that copies the result's pre-history field edits into the
+document history (`document_history.carry_section_edits`):
 
 | Start | Cleared |
 |---|---|
@@ -352,7 +355,7 @@ document as loaded. Check a whole selection before queueing any of it.
 
 | Code | Refused when |
 |---|---|
-| `MALWARE_GATE` | The status is one the malware gate refuses (`MALWARE_REFUSED_STATUSES`), the scan is still running, or the status cannot be read |
+| `MALWARE_GATE` | The status is one the malware gate refuses (`MALWARE_REFUSED_STATUSES`), the scan is still running, the document was aborted while held at the gate (`aborted_before_malware_verdict`: `ABORTED` with the `malware_aborted_before_verdict` marker, whatever verdict arrived later, or with a `malware_scan_version_id` and no `malware_scan_time`), or the status cannot be read |
 | `RUN_IN_PROGRESS` | The kind is `reprocess`, `sent_back`, `restart_failed` or `saved_edits`, and the status is in `IN_PROGRESS_STATUSES` |
 | `NOT_FAILED` | The start is `resume` and the status is not `FAILED` |
 | `UNKNOWN_STEP` | The start or a skip value is not in the step list, or the start is an internal one |
@@ -470,7 +473,7 @@ queued, from `beginning`.
 | `status` | Meaning | `reason` |
 |---|---|---|
 | `QUEUED` | The document was queued. `start_step` is the step the run starts at | |
-| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code |
+| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code, or `PROFILE_NOT_FOUND` when a reprocess from the beginning that names no profile would keep the document on a profile that no longer exists |
 | `FAILED` | Storing or sending failed, or the document's file is not in the input bucket | The error's class name |
 
 A refused or failed document does not stop the others. The service works in this
@@ -483,10 +486,15 @@ order:
 3. **Configuration.** For every accepted document, the profile and revision the
    run is pinned to (below). A prefix mapping set to refuse a conflicting profile
    raises `ValueError`, and a mapped profile outside the caller's scope raises
-   `PermissionError`. Steps 1 to 3 finish for the whole request before anything
-   is queued, so a call that raises has changed nothing.
+   `PermissionError`. A reprocess from the beginning that names no profile keeps
+   each document's own profile; when that profile no longer exists, only that
+   document is refused (`PROFILE_NOT_FOUND`) and the others continue. Steps 1 to 3
+   finish for the whole request before anything is queued, so a call that raises
+   has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
-   bucket; withdraw a live review; clear and write the tracking row; `send_run`.
+   bucket; read the tracking row's review record (`read_review_record`) when the
+   row is recreated or the run supersedes a finished review; withdraw a live
+   review; clear and write the tracking row; `send_run`.
    A send-back withdraws the review with a `sent_back` history entry (who sent it
    back, the start step and the note) and only for the review cycle the reviewer
    acted on: when that review has been replaced, the document is refused with
@@ -499,14 +507,14 @@ order:
 
 | Start | Tracking row | Output in S3 | Message body |
 |---|---|---|---|
-| `beginning` | Recreated: no pages, no sections, status `QUEUED`. It keeps `submission_source` and `test_set_id`, so a Test Studio document stays one, and the caller-supplied attributes of the original intake (`Document.attributes`, #1851) with the warning that intake dropped some. When no row is left, the attributes are read from the input object by the intake rules (`document_attributes.read_object_attributes`) | Everything under `<key>/` is deleted, except `<key>/runs/` | The document's JSON |
+| `beginning` | Recreated: no pages, no sections, status `QUEUED`. It keeps `submission_source` and `test_set_id`, so a Test Studio document stays one, its review history (`HITLReviewHistory`), and the caller-supplied attributes of the original intake (`Document.attributes`, #1851) with the warning that intake dropped some. When no row is left, the attributes are read from the input object by the intake rules (`document_attributes.read_object_attributes`) | Everything under `<key>/` is deleted, except `<key>/runs/` | The document's JSON |
 | A later step | Kept and updated: status `QUEUED`, no start time, completion time or execution ARN. The attributes `clear_for_start` names are removed | What `clear_for_start` deletes | A reference to the document in the working bucket, when the service has one |
 
 **The configuration a run is pinned to:**
 
 | Run | Profile | Revision |
 |---|---|---|
-| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for a caller with a configuration scope; the profile a prefix mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
+| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for every caller; for a document with no recorded profile, the profile a prefix or attribute mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
 | Reprocess from a later step | The document's own. Naming another is refused (`OTHER_PROFILE_BEGINNING_ONLY`), and prefix mappings are not consulted | The named revision, else the profile's published revision, else the pinned one |
 | Send-back, restart of a failed run | The document's own | The pinned one. `version` and `revision` are ignored |
 
@@ -517,6 +525,56 @@ reprocess or a restart that starts at policy rule validation or later on a
 document whose review was completed. A send-back never sets it: it asks for the
 review again.
 
+**A run that supersedes a finished review is recorded.** Reprocessing a document
+whose review has finished is allowed, from every route, and when the run does not
+leave the review standing (`reviewed` is false) the service adds an entry to the
+document's review history, the tracking row's `HITLReviewHistory`. A finished
+review is a legacy review completed or skipped, or a queue review that ended
+complete or rejected (`review_queues.statuses.is_review_finished`). The entry is in
+the shape of the legacy review's own entries, which the web UI's Review Activity
+lists, with a `historyId`:
+
+| Key | Holds |
+|---|---|
+| `action` | `superseded_by_reprocess` (`SUPERSEDED_BY_REPROCESS`) |
+| `timestamp` | When the run was queued, ISO 8601 UTC |
+| `user` | Who asked (`ReprocessOrigin.actor`); left out when not known |
+| `requestedVia` | How the request arrived (`ReprocessOrigin.requested_via`): `api` (the REST API the web UI calls), `mcp` or `direct_invoke` (the SDK and the CLI) |
+| `runKind` | The origin's kind (`ReprocessOrigin.kind`). In practice `reprocess`, `restart_failed` or `saved_edits`: a send-back acts on a review that is still live, which is not a finished one |
+| `startStep` | The step the run starts at |
+| `supersededStatus` | The review's `HITLStatus` |
+| `supersededReviewBy`, `supersededCycleId`, `supersededQueue` | Who finished it and, for a queue review, its cycle and queue, when the row has them |
+
+The reprocess resolver fills `actor` and `requested_via` for every request: the
+verified identity on the REST route, the principal the MCP server acts for, or the
+`requestedBy` argument of another direct invoke (the SDK sends the ARN of its AWS
+principal). A run from the beginning recreates the tracking row with a whole-item
+write, so the service passes the row's history, with the new entry at its end, to
+`create_document(..., review_history=...)`: the history survives a reprocess from
+the beginning whether or not it supersedes anything. A later start appends the
+entry (`append_review_history`) before the row is written for the run. The record
+is part of the run: when the review record cannot be read or the entry cannot be
+written, the document is `FAILED` and nothing is queued, and the read comes before
+the purge and the withdrawal so that such a failure changes nothing.
+
+**The run is recorded in the document history.** After the run is queued, the
+service records a `reprocessed` entry in the
+[document history](../document_history/README.md), keyed on the run's message id
+(`details`: `start`, `skip`, `kind`, and `version` and `sections` when set), and,
+for a review the run superseded, a `superseded_by_reprocess` entry keyed on the
+review-history entry's `historyId` and stamped with its time
+(`superseded_history_entry`). Both are best-effort and never fail the run.
+
+`superseded_review_entry(record, document, *, actor, requested_via, run_kind,
+start)` builds the entry, and is the one builder of its shape. The service calls
+it with its origin's fields. The `processChanges` resolver
+(`nested/api-resolvers/src/lambda/process_changes_resolver`) calls it too, with
+`run_kind` `saved_edits` and `requested_via` `api`, when an Admin saves edits to a
+document whose review has finished. It records the entry whichever step the run
+starts at, because the saved edits themselves change the reviewed result. It reads
+the review record before it writes anything, and appends the entry before the run is
+queued, so a failed append queues nothing.
+
 `options(object_keys, *, version=None, revision=None, allowed_versions=None)`
 reads only. For each document it returns `objectKey`, `mode`, `defaultStep`
 (`beginning`) and `steps`: every step of the mode with `id`, `available`,
@@ -525,8 +583,12 @@ reads only. For each document it returns `objectKey`, `mode`, `defaultStep`
 Metrics the service publishes through `metrics`: `StaleOutputPurgeFailed` (the
 output of a run from the beginning could not be deleted; the run is still
 queued), and `PrefixMappingApplied` (with `Prefix`), `PrefixMappingConflict`
-(with `Winner`), `PrefixMappingRejected`, `PrefixMappingUnresolvable` and
-`PrefixMappingLookupFailed`, with the meanings they have at upload.
+(with `Winner`), `PrefixMappingRejected`, `PrefixMappingUnresolvable`,
+`PrefixMappingLookupFailed`, `AttributeMappingApplied`,
+`AttributeMappingLookupFailed`, `AttributeIndexSettingsLookupFailed` and
+`AttributeLookupSyncFailed`, with the meanings they have at upload. The last
+is reported by `DocumentDynamoDBService.create_document` through its
+`on_lookup_sync_failure` callback.
 
 ## The processing mode
 

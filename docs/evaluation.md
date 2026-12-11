@@ -131,7 +131,7 @@ The evaluation framework is powered by [Stickler](https://github.com/awslabs/sti
 - **Extensible Comparators**: Support for exact, fuzzy, numeric, semantic, and LLM-based comparison
 - **Native JSON Schema Support**: Direct use of JSON Schema with custom extensions
 
-The IDP solution installs Stickler from PyPI (`stickler-eval==1.0.2`, verified at import via `idp_common.evaluation.stickler_version`).
+The IDP solution installs Stickler from PyPI (`stickler-eval==1.1.0`, verified at import via `idp_common.evaluation.stickler_version`).
 
 ### Architecture
 
@@ -219,7 +219,10 @@ The evaluation service stores confidence scores from extraction results alongsid
    - Writes a markdown report built directly from the comparison results. No model
      is called to write the report. Model calls in evaluation come only from the
      comparisons themselves: an `LLM`-method field calls a Bedrock model, and a
-     `SEMANTIC`-method field calls a Bedrock embedding model
+     `SEMANTIC`-method field calls a Bedrock embedding model, once per distinct
+     value in the document. Both appear in the document's metering under the
+     `Evaluation` context; the Titan embedding models have no entry in
+     `config_library/pricing.yaml`, so their calls are counted but not priced
 
 3. **Evaluation Reports**
    - Compare section classification accuracy
@@ -415,11 +418,13 @@ The evaluation framework provides different comparison methods optimized for var
 | **NumericExact** | Amounts, quantities | No (uses tolerance) | N/A | Numeric comparison with configurable tolerance for rounding differences. Uses absolute/relative tolerance, not similarity threshold |
 | **Fuzzy** | Names, addresses, general text | Yes | 0.7 | Token-based fuzzy matching allowing minor variations and reordering. Threshold controls minimum similarity score |
 | **Levenshtein** | Text with typos, variations | Yes | 0.7 | Edit distance-based string comparison for detecting character-level differences. Threshold controls minimum similarity score |
-| **Semantic** | Descriptions, free text | Yes | 0.7 | Embedding-based similarity using Bedrock Titan embeddings for meaning comparison. Threshold controls minimum similarity score |
+| **Semantic** | Descriptions, free text | Yes | 0.7 | Embedding-based similarity using Bedrock Titan embeddings for meaning comparison. Threshold controls minimum similarity score. Each distinct value is embedded once per document, so a field inside a list costs about one call per distinct value rather than two per pair compared; the calls are metered under `Evaluation`. A failed or throttled embedding falls back to string equality |
 | **Date** | Dates, date ranges | No (binary) | N/A | Format-insensitive date comparison (Stickler's `DateComparator`). Parses both values into dates first, so `01/05/2024`, `2024-01-05`, and `January 5, 2024` all match. Handles ranges. Optionally tuned via `x-aws-idp-evaluation-method-config` (`dayfirst`, `tolerance`, `range_mode`). Not for time-only values |
 | **LLM** | Complex semantic equivalence on **scalar** fields | No (binary) | N/A | AI-powered comparison with detailed reasoning. Returns binary match decision (1.0 or 0.0), not similarity score. Judged with the `evaluation.llm_method` model and prompts, including on a field that sets its own `x-aws-idp-evaluation-method-config`. **Not supported inside a list** — see below |
 | **Hungarian** | Arrays of structured objects | Yes (match_threshold) | 0.8 | Optimal bipartite matching algorithm for list comparison. Uses the class-level match threshold for item pairing |
 | **AggregateObject** | Nested objects | No | N/A | Recursive field-by-field comparison of nested structures. No top-level threshold |
+
+A `threshold` key in a field's `x-aws-idp-evaluation-method-config` sets that field's match threshold for every method except LLM and HUNGARIAN, and must be a number from 0.0 to 1.0 (a quoted number is read as one). `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on NUMERIC_EXACT, where it is the numeric tolerance rather than a match threshold. The attribute's `evaluation_threshold` in the results reports the threshold the field was scored against, whichever key set it, so a method-config `threshold` appears there as an `x-aws-idp-evaluation-threshold` does; on NUMERIC_EXACT it is the method-config value when one is set and the tolerance otherwise. A method-config `threshold` on LLM is not applied and not reported.
 
 ### ⚠️ Do not use `LLM` on a field inside a list
 
@@ -597,6 +602,8 @@ The evaluation framework automatically integrates with the assessment feature to
 The evaluation framework automatically extracts confidence scores from the `explainability_info` section of assessment results and displays them in both JSON and Markdown evaluation reports:
 
 - **Confidence**: Confidence score for extraction results being evaluated
+
+A confidence that is not a number between 0 and 1 (for example `2.0`, `100` or `NaN`) is left out of the confidence calibration metrics, and the field is still evaluated normally. The assessment step reports a numeric value outside that range as an `assessment_confidence_out_of_range` processing issue; a value that is not a number at all is visible only in the evaluation log. See the [evaluation module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/evaluation/README.md#confidence-calibration-metrics) for details.
 
 ### Enhanced Evaluation Reports
 
@@ -1672,7 +1679,7 @@ All existing configurations are compatible through the `SticklerConfigMapper`, w
 
 ### Stickler Version Information
 
-The solution installs Stickler from PyPI (`stickler-eval==1.0.2`, pinned in
+The solution installs Stickler from PyPI (`stickler-eval==1.1.0`, pinned in
 `lib/idp_common_pkg/pyproject.toml`). The resolved version is
 exposed at runtime via
 `idp_common.evaluation.stickler_version.STICKLER_VERSION` — derived from
@@ -1818,6 +1825,11 @@ So such a failure no longer appears as fields scored as misses or a judge score 
 keeps its results. A missing object or an unreadable file keeps its existing outcome,
 and a judge error a retry cannot fix (a request Bedrock rejects, a reply that is not
 JSON) still scores the field 0.0.
+
+The Bedrock client's retries also stop inside the evaluation Lambda's timeout. A
+judge call that starts late in the invocation under sustained throttling waits
+less between attempts and fails with `TransientError` in time to be retried,
+rather than running past the timeout and being recorded as `TIMED_OUT`.
 
 If you see `TIMED_OUT`, the document's extraction results are intact — only its
 score is missing. Re-run evaluation for that document after reducing the

@@ -1,8 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// The Admin actions on production review items — Assign, Unassign, Move, Remove from
-// queue — for one item (row menu) or several (the selection), plus the modals they open.
+// The Admin actions on production review items — Assign, Unassign, Move, Skip review —
+// for one item (row menu) or several (the selection), plus the modals they open. The
+// action id of Skip review is `remove` (its name before Skip review replaced Remove).
 import React, { useCallback, useState } from 'react';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
@@ -12,8 +13,8 @@ import useAppContext from '../../contexts/app';
 import { QueueItemState } from '../common/review-status';
 import { describeApiError } from '../../hooks/utils/graphql-error';
 import AssignModal from './AssignModal';
-import { MoveItemModal, RemoveItemModal, UnassignModal } from './SupervisorModals';
-import { documentName, forceReleaseItem, moveItem, reassignItem, removeItem } from './review-api';
+import { MoveItemModal, SkipReviewModal, UnassignModal } from './SupervisorModals';
+import { forceReleaseItem, isCaseItem, itemName, moveItem, reassignItem, skipReviewItem } from './review-api';
 import { eligibleAnnotators, listAnnotatorEmails } from './reviewer-assignment';
 
 export type SupervisorAction = 'assign' | 'unassign' | 'move' | 'remove';
@@ -27,8 +28,8 @@ export const isAssignable = (item: ReviewItem): boolean => item.state === QueueI
 /** Whether an item is assigned and can be taken back. */
 export const isUnassignable = (item: ReviewItem): boolean => item.state === QueueItemState.CLAIMED;
 
-/** Whether an item can be taken out of review (it is waiting, or assigned). */
-export const isRemovable = isAssignable;
+/** Whether an item's review can be skipped (it is waiting, or assigned). A case item's can't: it has no machine results. */
+export const isRemovable = (item: ReviewItem): boolean => isAssignable(item) && !isCaseItem(item);
 
 const ELIGIBLE: Record<SupervisorAction, (item: ReviewItem) => boolean> = {
   assign: isAssignable,
@@ -54,7 +55,7 @@ const messages = defineMessages<{
   assignItemAction: NoMessageValues;
   unassignItemAction: NoMessageValues;
   moveItemAction: NoMessageValues;
-  removeItemAction: NoMessageValues;
+  skipReviewAction: NoMessageValues;
   assigned: { readonly count: number; readonly email: string };
   unassigned: Count;
   moved: { readonly count: number; readonly queue: string };
@@ -83,8 +84,7 @@ const messages = defineMessages<{
   notWaiting: {
     id: 'reviewQueues.supervisorActions.notWaiting',
     defaultMessage: 'This item is not waiting for review',
-    description:
-      "Why the Assign… or Remove from queue… item of a review item's row menu is disabled: the item is neither waiting nor assigned.",
+    description: "Why the Assign… or Skip review… item of a review item's row menu is disabled: the item is neither waiting nor assigned.",
   },
   unassign: {
     id: 'reviewQueues.supervisorActions.unassign',
@@ -108,8 +108,9 @@ const messages = defineMessages<{
   },
   remove: {
     id: 'reviewQueues.supervisorActions.remove',
-    defaultMessage: 'Remove from queue…',
-    description: 'Row menu item of a review item that takes it out of review (opens a dialog).',
+    defaultMessage: 'Skip review…',
+    description:
+      'Row menu item of a review item that skips its review (Skip review, opens a dialog): the document completes with its machine results, not reviewed.',
   },
   loadAnnotatorsAction: {
     id: 'reviewQueues.supervisorActions.loadAnnotatorsAction',
@@ -135,11 +136,11 @@ const messages = defineMessages<{
     description:
       'Action phrase completing an API error sentence ("Failed to …: <error>" / "You do not have permission to …") when one review item cannot be moved to another queue; "it" is the item.',
   },
-  removeItemAction: {
+  skipReviewAction: {
     id: 'reviewQueues.supervisorActions.removeItemAction',
-    defaultMessage: 'remove it',
+    defaultMessage: 'skip its review',
     description:
-      'Action phrase completing an API error sentence ("Failed to …: <error>" / "You do not have permission to …") when one review item cannot be taken out of review; "it" is the item.',
+      'Action phrase completing an API error sentence ("Failed to …: <error>" / "You do not have permission to …") when the review of one review item cannot be skipped (Skip review); "its" is the item\'s.',
   },
   assigned: {
     id: 'reviewQueues.supervisorActions.assigned',
@@ -160,8 +161,8 @@ const messages = defineMessages<{
   },
   removed: {
     id: 'reviewQueues.supervisorActions.removed',
-    defaultMessage: 'Removed {count, plural, one {# item} other {# items}} from review.',
-    description: 'Notice after an Admin took review items out of review. {count} is how many.',
+    defaultMessage: 'Skipped the review of {count, plural, one {# item} other {# items}}.',
+    description: 'Notice after an Admin skipped the review of review items (Skip review). {count} is how many.',
   },
   assignFailed: {
     id: 'reviewQueues.supervisorActions.assignFailed',
@@ -183,9 +184,9 @@ const messages = defineMessages<{
   },
   removeFailed: {
     id: 'reviewQueues.supervisorActions.removeFailed',
-    defaultMessage: "Couldn't remove {count, plural, one {# item} other {# items}}: {failures}",
+    defaultMessage: "Couldn't skip the review of {count, plural, one {# item} other {# items}}: {failures}",
     description:
-      'Error after an Admin removed review items from review and some failed. {count} is how many failed; {failures} lists each one as its file name followed by the reason in parentheses, separated by semicolons.',
+      'Error after an Admin skipped the review of review items (Skip review) and some failed. {count} is how many failed; {failures} lists each one as its file name followed by the reason in parentheses, separated by semicolons.',
   },
 });
 
@@ -202,7 +203,7 @@ const itemActionMessages: Record<SupervisorAction, TypedMessageDescriptor<NoMess
   assign: messages.assignItemAction,
   unassign: messages.unassignItemAction,
   move: messages.moveItemAction,
-  remove: messages.removeItemAction,
+  remove: messages.skipReviewAction,
 };
 
 interface Options {
@@ -277,7 +278,8 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
               disabled: !removable,
               disabledReason: removable ? undefined : intl.formatMessage(messages.notWaiting),
             },
-          ],
+            // Skip review isn't offered for a case item, which has no machine results.
+          ].filter((entry) => entry.id !== 'remove' || !isCaseItem(item)),
         },
       ];
     },
@@ -295,7 +297,7 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
         await fn(item);
         ok += 1;
       } catch (err) {
-        failed.push(`${documentName(item.objectKey)} (${describeApiError(err, itemActionMessages[action], intl)})`);
+        failed.push(`${itemName(item)} (${describeApiError(err, itemActionMessages[action], intl)})`);
       }
     }
     setBusy(false);
@@ -315,7 +317,7 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
       <AssignModal
         visible={target?.action === 'assign'}
         count={items.length}
-        documentLabel={single ? documentName(single.objectKey) : undefined}
+        documentLabel={single ? itemName(single) : undefined}
         currentAssignee={single?.ownerEmail}
         candidates={eligibleAnnotators(annotators ?? [], firstQueue)}
         candidatesLoading={annotatorsLoading}
@@ -340,22 +342,22 @@ const useSupervisorActions = ({ queues, onChanged }: Options) => {
         loading={busy}
         queues={queues.map((q) => ({ id: q.id, name: q.name }))}
         onDismiss={() => setTarget(null)}
-        onConfirm={(queueId) =>
+        onConfirm={(queueId, reviewNote) =>
           void runAll(
             'move',
-            (item) => moveItem(item, queueId),
+            (item) => moveItem(item, queueId, reviewNote),
             (count) => intl.formatMessage(messages.moved, { count, queue: queues.find((q) => q.id === queueId)?.name ?? queueId }),
           )
         }
       />
-      <RemoveItemModal
+      <SkipReviewModal
         items={target?.action === 'remove' ? items : []}
         loading={busy}
         onDismiss={() => setTarget(null)}
-        onConfirm={(note) =>
+        onConfirm={(reason, reviewNote) =>
           void runAll(
             'remove',
-            (item) => removeItem(item, note),
+            (item) => skipReviewItem(item, reason, reviewNote),
             (count) => intl.formatMessage(messages.removed, { count }),
           )
         }

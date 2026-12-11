@@ -24,18 +24,22 @@ https://github.com/user-attachments/assets/9dfe2aac-f69e-4354-a44e-1fa2cf38fc6a
 ## Generating synthetic test sets
 
 When the [Test Set Generator](extensions/idp-data-generator.md) extension is
-installed, the **Test Sets** tab shows a **Generate Test Set** button. It
-opens a modal to generate labeled synthetic documents (PDF + ground-truth JSON)
-— either from a plain-language description of a document type, or from an
-existing configuration profile's document class. You can add an optional
+installed, you can generate labeled synthetic documents (PDF + ground-truth JSON)
+in two places: choose **Generate synthetic documents** in the
+[Create test set](#creating-test-sets) wizard, or open a test set and choose
+**Add documents → Generate synthetic documents** to generate into that set.
+Either way you generate from a plain-language description of a document type or
+from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
-Generation runs as a background job; the resulting test set appears in the list
-when it completes. A new set's name whose id is already taken is refused when
-the job is submitted, with the same message Test Studio gives. Click a test set's
-name to preview its generated documents without running a test execution. See the
-[Test Set Generator extension](extensions/idp-data-generator.md) for details and
-installation.
+Generation is available to users in the `Admin` or `Author` group.
+Generation runs as a background job. A new set is listed straight away with a
+**Generating** status, and that status shows the job's progress until it
+completes. A new set's name whose id is already taken is refused when the job is
+submitted, with the same message Test Studio gives. Once generation completes,
+click a test set's name to preview its generated documents without running a test
+execution. See the [Test Set Generator extension](extensions/idp-data-generator.md)
+for details and installation.
 
 
 ## Deploying the ConfBench benchmark on demand
@@ -686,6 +690,15 @@ an error; delete it again to finish. The record is kept on purpose: a folder wit
 no record is picked up as a [direct upload](#creating-test-sets) and would come
 back as a new set.
 
+A delete names registered sets only. An id that is not a single top-level folder
+(such as `my-set/input`) or that has no record is refused, and nothing under it is
+deleted. A folder in the test-set bucket that never became a set (one without an
+`input/` folder, for example) is therefore not deletable from Test Studio; remove it
+in the S3 console. **Remove** on a set's documents likewise removes only documents that are
+in the set: a name that is not one, such as a folder that holds documents, is
+reported as not in the set and removes nothing, and removing a document never
+removes the ground truth of another document stored beneath its name.
+
 When only some of the selected sets go, the Test Sets list reloads at once, so the
 deleted ones disappear, and the error reads **Deleted N of M test sets** followed
 by the reason for each set that was refused or could not be finished. If the
@@ -1086,7 +1099,7 @@ that curve it derives:
 | **Residual error** | Expected error remaining after that review |
 | **Effort** | Estimated review time, including the audit sample below |
 | **Audit sample** | Random spot-check of the *high-confidence* documents |
-| **Burndown** | Residual error at every review depth |
+| **Burndown** | Residual error by review depth, charted at up to 500 depths |
 
 On a large set the estimate reads a bounded sample of documents rather than all of
 them, and scales what it finds to the whole set — both the confidences and the
@@ -1095,6 +1108,16 @@ sample is taken in listing order, so a set whose labelled files sort together ca
 be sized off. When a partial sample holds only ground truth, the dialog says how
 much of the set it read rather than reporting the set as fully labelled, and still
 lets you continue to the annotation queue, which lists every document.
+
+The burndown chart shows every review depth while the set holds up to 499
+documents with draft labels. Past that it shows 500 depths: no review, the whole
+set, the recommended depth and every depth where the confidence of the next
+document changes, with the rest spaced evenly. The remaining error falls in a
+straight line between those depths, so the chart draws the curve exactly,
+including a steep drop over a handful of documents, and it stays the same size
+however large the set is. The documents to review, residual error,
+effort and audit sample are always computed over every document, not over the
+charted points.
 
 ### How the curve is measured and refined
 
@@ -1316,6 +1339,11 @@ A **Reviewer** works Production review queues only. Test Studio queues, labellin
 test-set file reads are for Admins, Authors and Annotators: a Reviewer who labels test
 sets also needs the Annotator role, with the sets in their `allowedTestSets`. Admins
 assign documents to Annotators only.
+
+Test Studio opens for Admins, Authors and Annotators. A Viewer or Reviewer who holds
+none of those roles is not shown the documents a test run submits, their evaluation
+reports or their ground truth, in the Document List or anywhere else in the API (see
+[Test Studio run documents](rbac.md#test-studio-run-documents)).
 
 ### Working the queue collaboratively
 
@@ -1694,6 +1722,8 @@ Test runs with status **QUEUED** or **RUNNING** can be aborted:
    - Evaluation metrics for completed documents
    - Cost breakdown for processed documents
 
+A run's metrics and cost breakdown are computed from the documents the run itself submitted, the ones its record lists, and never from other documents stored under the run's folder. Uploads into an existing run's folder are refused. Aborting or deleting a run applies the caller's configuration scope (`allowedConfigVersions`) to the run's profile, as viewing it does.
+
 **Note**: Test runs with status **EVALUATING**, **COMPLETE**, **PARTIAL_COMPLETE**, or **FAILED** cannot be aborted.
 
 The abort waits a few seconds for each document's workflow to confirm it has stopped. A document that could not be confirmed stopped is reported rather than hidden. The Test Studio page shows a warning beside the success message. In the abort response, the message ends with the number of such documents, and `errors` gives, for each affected run, how many and why: the stop request could not be made, was refused, or was not answered in time; the document was at a processing step the abort cannot stop, such as rule validation or malware scanning; or the request was too large to wait for in full — each run's documents are sent in stop requests of up to 25, and the abort waits for the answers to at most 20 of them, taking every run's first request before any run's second (so at most 500 documents, and fewer when a run's count is not a multiple of 25) — in which case the remaining stop requests are sent at the same moment without waiting for an answer. The run is still marked **ABORTED**, but those documents may still be processing. Documents that had already finished are not counted among them.
@@ -1701,7 +1731,10 @@ The abort waits a few seconds for each document's workflow to confirm it has sto
 The abort then waits for the run's documents to reach a final status. A document the wait did not see reach one is reported the same way, as not seen to reach a terminal state, even if its stop request was answered: a document can be reported stopped and still be processing, so the response describes what the wait read rather than what the stop requests answered. That includes a document whose status the wait could not read in time. When a stop request is still unanswered at the time by which the wait must end, the wait has no time left to read any status, so every document not already counted is reported this way, including one that had finished. A completed document counts as finished once its evaluation has a final status. Each document is counted at most once across the two counts. A document already reported as not confirmed stopped is not counted again. When the document abort reports that some of a stop request's documents failed without naming them, up to that many of the request's unfinished documents that no error names are taken to be those failures rather than counted a second time, so the two counts together are the fewest documents consistent with both readings, and the number still processing may be higher. If the wait itself fails, every document of the run is reported, because none was observed to finish.
 
 ### Results Management
-- Filter and paginate test runs
+- Lists every test run in the selected date range, up to 5,000. A range with more shows its newest 5,000 and says so; narrow the range to see older runs. If some runs in the range could not be read in time, the list warns that it leaves them out; refresh it or narrow the range
+- Filter on any column. Combine filters with **and**, **or** and groups, and use `*` for any characters and `?` for one in text, for example `Test Run ID = invoices-2026*`. Free text searches every text column
+- The filter stays in the page address, so you can share or reload a filtered list
+- Selected runs stay selected while you change the filter or the page, so you can find two runs one after the other and compare them. They are listed under the filter: dismiss one to deselect it, or turn on **Show only selected** to see just them. A selected run stays selected when you load another date range, marked as outside it, so you can compare runs from different ranges
 - Multi-select for comparison
 - Navigate to detailed results view
 - Abort running test runs
@@ -2126,10 +2159,9 @@ The figures are stored under `confidenceMetrics.empty_values` in the test run's 
 2. **Test Aggregation**: When viewing test results, the aggregation function:
    - Loads all `stickler_comparison_result` records for the test run, and processes them in
      document-key order, so aggregating the same results again gives the same metrics. Where
-     several values of one field have the same confidence and the review budget covers only
-     some of them, ECARB@30 counts the ones from documents earlier in that order as reviewed.
-     In the overall figure, tied values of different fields are ordered by field first, in
-     the order the fields first appear
+     several values have the same confidence and the review budget covers only some of them,
+     ECARB@30 counts that group's errors in proportion to the share of it the budget covers,
+     so the figure does not depend on the order and `errors_found` can be fractional
    - Computes calibration metrics (AUROC, ECE, Brier) via `aggregate_from_comparisons` and a `BulkStructuredModelEvaluator` with the confidence metrics installed as bulk-level accumulators
    - Also runs `BulkStructuredModelEvaluator` with `ErrorCaptureAtBudgetMetric` to compute ECAB (Error Capture at Budget)
    - Aggregates path-based keys (e.g., `LineItems[0].Rate`) to pattern-based keys (`LineItems.Rate`)

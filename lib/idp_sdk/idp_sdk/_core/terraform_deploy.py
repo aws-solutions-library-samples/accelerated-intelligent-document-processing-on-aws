@@ -13,7 +13,7 @@ deterministically and uploads it beside the templates::
     <prefix>/terraform/idp-terraform-latest.json   {"version", "moduleUrl", "sha256"}
 
 ``idp-cli deploy --terraform`` writes a root configuration that calls that module,
-runs ``init`` (with ``-upgrade`` only when the module source changed), saves a
+runs ``init`` (with ``-upgrade`` only when the module changed), saves a
 plan, refuses it if it would delete or replace a resource CloudFormation
 retains or one that holds data (unless told otherwise), and applies exactly
 that plan; ``idp-cli delete --terraform`` empties the
@@ -249,6 +249,7 @@ def translator_command(
     nested_cache: str,
     version: str,
     previous_manifest: Optional[str] = None,
+    previous_module: Optional[str] = None,
 ) -> Tuple[List[str], Dict[str, str]]:
     """The translator invocation and its environment.
 
@@ -256,8 +257,11 @@ def translator_command(
     by ``TemplateURL`` into ``nested_cache``. The same template labels the
     deployment, at ``version``. ``previous_manifest`` is the path of the
     previous release's ``idp-terraform.json``, from which the translator writes
-    ``moved`` blocks for resources whose address changed. The checkout's
-    ``template.yaml`` supplies the scanner suppressions carried into the module.
+    ``moved`` blocks for resources whose address changed. ``previous_module``
+    is the path of that release's module zip, from which the translator reads
+    the inline policy names a manifest before format 3 does not record. The
+    checkout's ``template.yaml`` supplies the scanner suppressions carried into
+    the module.
     """
     translator = Path(source_dir) / "terraform" / "translator"
     if not (translator / "idp_tf" / "cli.py").is_file():
@@ -293,6 +297,8 @@ def translator_command(
     ]
     if previous_manifest:
         cmd += ["--previous-manifest", previous_manifest]
+    if previous_module:
+        cmd += ["--previous-module", previous_module]
     # The published template has lost its comments, so the scanner suppressions
     # the module carries are read from the source template it was packaged from.
     source_template = Path(source_dir) / "template.yaml"
@@ -304,7 +310,23 @@ def translator_command(
 def previous_release_manifest(
     s3, bucket: str, prefix: str, variant: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
-    """The ``idp-terraform.json`` of the module the bucket's latest pointer names.
+    """The ``idp-terraform.json`` of the module the bucket's latest pointer names
+    (see :func:`previous_release_module`).
+
+    Publishing calls :func:`previous_release_module` instead, because the
+    translator needs the module as well as its manifest, so nothing in this
+    repository calls this. It is kept because its tests are the ones that pin
+    the behaviour the two share: the pointer key for each variant, the absent
+    pointer meaning a first publish, and an unreadable pointer failing rather
+    than translating without the previous release's moves."""
+    data = previous_release_module(s3, bucket, prefix, variant)
+    return None if data is None else manifest_from_zip(data)
+
+
+def previous_release_module(
+    s3, bucket: str, prefix: str, variant: Optional[str] = None
+) -> Optional[bytes]:
+    """The zip of the module the bucket's latest pointer names, checksum-verified.
 
     Publishing reads it before uploading the new module, so it is the previous
     release's. ``None`` when there is no pointer yet (the first publish of a
@@ -323,7 +345,9 @@ def previous_release_manifest(
             f"cannot read the previous Terraform pointer s3://{bucket}/{key}: {e}"
         ) from e
     module_url, sha = resolve_pointer(json.loads(body))
-    return load_module_manifest(module_url, sha, lambda region: s3)
+    data = load_module_zip(module_url, sha, lambda region: s3)
+    manifest_from_zip(data)  # raises if the zip carries no manifest
+    return data
 
 
 def translate_published_template(
@@ -332,11 +356,14 @@ def translate_published_template(
     work_dir: str,
     version: str,
     previous_manifest: Optional[Dict[str, Any]] = None,
+    previous_module: Optional[bytes] = None,
 ) -> Path:
     """Translate the published main template into ``<work_dir>/module``.
 
     ``previous_manifest`` (the previous release's ``idp-terraform.json``) makes
-    the translator generate ``moved`` blocks for addresses that changed."""
+    the translator generate ``moved`` blocks for addresses that changed;
+    ``previous_module`` (that release's module zip) supplies the inline policy
+    names an older manifest does not record."""
     work = Path(work_dir)
     out = work / "module"
     cache = work / "nested-cache"
@@ -348,6 +375,10 @@ def translate_published_template(
     if previous_manifest is not None:
         previous_path = work / "previous-idp-terraform.json"
         previous_path.write_text(json.dumps(previous_manifest))
+    module_path = None
+    if previous_module is not None:
+        module_path = work / "previous-module.zip"
+        module_path.write_bytes(previous_module)
     cmd, env = translator_command(
         source_dir,
         template_path,
@@ -355,6 +386,7 @@ def translate_published_template(
         str(cache),
         version,
         str(previous_path) if previous_path else None,
+        str(module_path) if module_path else None,
     )
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
     for line in (proc.stdout or "").splitlines():
@@ -771,9 +803,44 @@ def upload_module(
 # ---------------------------------------------------------------------------
 
 
+#: S3 error codes that mean the caller's own identity may not read the object.
+#: A public object in another account answers a signed request this way when
+#: the caller's identity policy grants no ``s3:GetObject`` on it.
+_S3_ACCESS_DENIED_CODES = frozenset({"AccessDenied", "403", "Forbidden"})
+
+
+def _is_s3_access_denied(error: Exception) -> bool:
+    response = getattr(error, "response", None)
+    if not isinstance(response, dict):
+        return False
+    code = str(response.get("Error", {}).get("Code", ""))
+    status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return code in _S3_ACCESS_DENIED_CODES or status == 403
+
+
+def unsigned_s3_read(region: str, bucket: str, key: str) -> bytes:
+    """Read an S3 object with an unsigned (anonymous) request, so a public
+    object is readable whatever the caller's own identity policy says."""
+    import boto3
+    from botocore import UNSIGNED
+    from botocore.config import Config
+
+    s3 = boto3.client(
+        "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+    )
+    return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+
+
 def fetch_url(url: str, s3_factory: Optional[Callable[[str], Any]] = None) -> bytes:
     """Read an S3 HTTPS URL through the S3 API (so a private bucket works), or
-    any other HTTPS URL with a plain GET."""
+    any other HTTPS URL with a plain GET.
+
+    The S3 read is signed with the caller's credentials first. If S3 refuses it
+    (``AccessDenied`` or a 403), the same object is read again unsigned: a
+    signed request to another account's public object needs the caller's own
+    identity policy to allow it, and an unsigned one does not. Any other error
+    is raised as it is.
+    """
     parsed = parse_s3_https_url(url.removeprefix("s3::"))
     if parsed:
         region, bucket, key = parsed
@@ -783,7 +850,27 @@ def fetch_url(url: str, s3_factory: Optional[Callable[[str], Any]] = None) -> by
             import boto3
 
             s3 = boto3.client("s3", region_name=region)
-        return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        try:
+            return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        except Exception as signed_error:  # noqa: BLE001 - re-raised unless denied
+            if not _is_s3_access_denied(signed_error):
+                raise
+            logger.warning(
+                "S3 refused a signed read of s3://%s/%s (%s); reading it unsigned, "
+                "as a public object",
+                bucket,
+                key,
+                signed_error,
+            )
+            try:
+                return unsigned_s3_read(region, bucket, key)
+            except Exception as unsigned_error:  # noqa: BLE001 - reported below
+                raise IDPConfigurationError(
+                    f"cannot read {url}: the signed S3 read with your AWS "
+                    f"credentials failed ({signed_error}), and the unsigned read "
+                    f"failed too ({unsigned_error}). The object is neither readable "
+                    "by your identity nor public, or it does not exist."
+                ) from unsigned_error
     if not url.startswith("https://"):
         raise IDPConfigurationError(f"module URL must be HTTPS: {url}")
     import urllib.request
@@ -874,6 +961,18 @@ def load_module_manifest(
     s3_factory: Optional[Callable[[str], Any]] = None,
     checksum_source: str = "its pointer",
 ) -> Dict[str, Any]:
+    return manifest_from_zip(
+        load_module_zip(module_url, expected_sha256, s3_factory, checksum_source)
+    )
+
+
+def load_module_zip(
+    module_url: str,
+    expected_sha256: Optional[str] = None,
+    s3_factory: Optional[Callable[[str], Any]] = None,
+    checksum_source: str = "its pointer",
+) -> bytes:
+    """A module zip, checked against ``expected_sha256`` when one is given."""
     data = fetch_url(module_url, s3_factory)
     if expected_sha256:
         actual = hashlib.sha256(data).hexdigest()
@@ -882,7 +981,7 @@ def load_module_manifest(
                 f"the module at {module_url} has sha256 {actual}, but {checksum_source} "
                 f"says {expected_sha256}"
             )
-    return manifest_from_zip(data)
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -955,8 +1054,13 @@ def missing_required(values: Dict[str, Any], manifest: Dict[str, Any]) -> List[s
 
 # The deployment's parameter values by CloudFormation name, beside tfvars.
 PARAMETERS_FILE = "idp-cli-parameters.json"
-# The module source the directory was last initialised with (see needs_upgrade).
-MODULE_SOURCE_FILE = ".idp-cli-module-source"
+# The digest of the module zip the directory was last initialised with (see
+# needs_upgrade).
+INIT_MODULE_SHA256_FILE = ".idp-cli-init-module.sha256"
+# What that file replaced: the module URL, which stopped identifying the module
+# once main.tf began sourcing every module from ./.idp-module. Removed on the
+# next successful init.
+LEGACY_MODULE_SOURCE_FILE = ".idp-cli-module-source"
 # The saved plan `deploy --terraform` checks and then applies; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
 PLAN_FILE = "idp-cli.tfplan"
@@ -1154,8 +1258,19 @@ def render_main_tf(
     specs: Dict[str, Dict[str, Any]],
     assume_role_arn: Optional[str] = None,
     tags: Optional[Dict[str, str]] = None,
+    module_source: Optional[str] = None,
+    module_sha256: Optional[str] = None,
 ) -> str:
     """Root configuration: providers in the region and ``module "idp"``.
+
+    The module's ``source`` is ``module_source`` when given (the deploy passes
+    :data:`LOCAL_MODULE_SOURCE`, the module it already fetched and checked, see
+    :func:`stage_module`), and :func:`terraform_module_source` of
+    ``module_url`` otherwise. With ``module_source``, a comment names
+    ``module_url``, so the file still says which module it deploys, and with
+    ``module_sha256`` another records the digest of the zip extracted there,
+    which :func:`recover_module_dir` reads to tell which module this ``main.tf``
+    was written for.
 
     Only variables with a value are declared and passed; every other module
     variable keeps its default. No backend block is written, so state is local
@@ -1168,11 +1283,20 @@ def render_main_tf(
     provider's ``default_tags``, which covers the rest. Without, the file is
     what it was before the module had a tags input.
     """
-    source = terraform_module_source(module_url)
+    source = module_source or terraform_module_source(module_url)
     blocks = [
         ROOT_MARKER,
         "# Rewritten on every deploy; put your own configuration (a backend block,",
         "# for example) in another .tf file in this directory.",
+    ]
+    if module_source:
+        blocks += [
+            f"# The idp module is {module_url},",
+            f"# checked and extracted into {module_source} by idp-cli.",
+        ]
+        if module_sha256:
+            blocks.append(f"{MODULE_SHA256_COMMENT}{module_sha256}")
+    blocks += [
         "",
         "terraform {",
         "  required_providers {",
@@ -1313,10 +1437,13 @@ def write_root_config(
     assume_role_arn: Optional[str] = None,
     recorded: Optional[Dict[str, str]] = None,
     tags: Optional[Dict[str, str]] = None,
+    module_source: Optional[str] = None,
+    module_sha256: Optional[str] = None,
 ) -> RootConfigValues:
     """Write ``main.tf`` and ``terraform.tfvars`` into ``directory``.
 
     ``assume_role_arn`` puts ``assume_role`` in both provider blocks.
+    ``module_source`` and ``module_sha256`` are passed to :func:`render_main_tf`.
 
     ``tags`` replaces the deployment's tags, as a CloudFormation update given
     tags replaces the stack's. An empty dict stops passing any: the ``aws``
@@ -1500,6 +1627,8 @@ def write_root_config(
             specs,
             check_assume_role_arn(assume_role_arn),
             tags=values.tags,
+            module_source=module_source,
+            module_sha256=module_sha256,
         )
     )
     # The values can include NoEcho parameters.
@@ -1780,25 +1909,204 @@ def record_effective_parameters(
 # ---------------------------------------------------------------------------
 
 
-def needs_upgrade(directory: Path, module_url: str) -> bool:
+#: Where a deploy extracts the module zip, inside the root directory.
+LOCAL_MODULE_DIR = ".idp-module"
+#: The ``source`` ``main.tf`` gives the extracted module. Terraform reads a local
+#: path in place, so ``init`` downloads no module (it can still download
+#: providers), needs no access to the module's bucket, and the module it runs is
+#: the bytes the deploy checked.
+LOCAL_MODULE_SOURCE = f"./{LOCAL_MODULE_DIR}"
+
+
+#: The line of ``main.tf`` recording the digest of the module zip it was
+#: written for, followed by the digest.
+MODULE_SHA256_COMMENT = "# idp-cli module sha256: "
+#: The file in an extracted module holding the digest of the zip it came from.
+MODULE_SHA256_FILE = ".idp-cli-module.sha256"
+_MODULE_SHA256_LINE_RE = re.compile(
+    "^" + re.escape(MODULE_SHA256_COMMENT) + r"([0-9a-f]{64})\s*$", re.MULTILINE
+)
+
+
+def _module_dirs(directory: Path) -> Tuple[Path, Path, Path, Path]:
+    """``(module, partial, staged, aside)``: the installed module, a new one
+    still being extracted, a new one fully extracted and waiting to be swapped
+    in, and the previous one while it is being replaced."""
+    root = Path(directory)
+    return (
+        root / LOCAL_MODULE_DIR,
+        root / f"{LOCAL_MODULE_DIR}.partial",
+        root / f"{LOCAL_MODULE_DIR}.staged",
+        root / f"{LOCAL_MODULE_DIR}.previous",
+    )
+
+
+def _read_sha(path: Path) -> Optional[str]:
+    try:
+        return path.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def main_tf_module_sha256(directory: Path) -> Optional[str]:
+    """The module digest ``main.tf`` in ``directory`` records, if any."""
+    try:
+        text = (Path(directory) / "main.tf").read_text()
+    except OSError:
+        return None
+    match = _MODULE_SHA256_LINE_RE.search(text)
+    return match.group(1) if match else None
+
+
+def installed_module_sha256(directory: Path) -> Optional[str]:
+    """The digest of the zip the installed ``.idp-module`` was extracted from."""
+    return _read_sha(Path(directory) / LOCAL_MODULE_DIR / MODULE_SHA256_FILE)
+
+
+def recover_module_dir(directory: Path) -> None:
+    """Finish or undo a module install an interrupted run left in ``directory``,
+    so the module there is the one ``main.tf`` was written for.
+
+    A deploy stages the new module (extracts it into ``.partial``, then renames
+    that to ``.staged`` once the extraction is whole), rewrites ``main.tf`` for
+    it, and only then swaps it in: the installed module is moved aside, the
+    staged one moved into place, and the old one removed. ``main.tf`` is the
+    commit point. A staged module whose digest ``main.tf`` records is rolled
+    forward into place; any other is discarded and the installed module kept,
+    restored from aside if the swap had moved it. A half-extracted ``.partial``
+    is always discarded.
+    """
+    target, partial, staged, aside = _module_dirs(directory)
+    if partial.exists():
+        shutil.rmtree(partial)
+    if staged.exists():
+        wanted = main_tf_module_sha256(directory)
+        if wanted is not None and wanted == _read_sha(staged / MODULE_SHA256_FILE):
+            if target.exists():
+                if aside.exists():
+                    shutil.rmtree(aside)
+                target.rename(aside)
+            staged.rename(target)
+        else:
+            shutil.rmtree(staged)
+    if aside.exists():
+        if target.exists():
+            shutil.rmtree(aside)
+        else:
+            aside.rename(target)
+
+
+def check_local_module_present(directory: Path) -> None:
+    """Refuse, naming ``.idp-module``, a directory whose ``main.tf`` sources the
+    local module when that module is gone, rather than let ``terraform init``
+    fail on it. A ``main.tf`` with any other source is left to ``init``."""
+    main_tf = Path(directory) / "main.tf"
+    if not main_tf.is_file() or f'"{LOCAL_MODULE_SOURCE}"' not in main_tf.read_text():
+        return
+    if not (Path(directory) / LOCAL_MODULE_DIR / MANIFEST_NAME).is_file():
+        raise IDPConfigurationError(
+            f"{directory}/{LOCAL_MODULE_DIR} is missing or incomplete, and main.tf "
+            "names it as the module source. It holds the module this deployment "
+            "was applied with; restore it from a copy of the directory, or "
+            "download the zip the comment at the top of main.tf names and unzip it "
+            f"into {LOCAL_MODULE_DIR}/"
+        )
+    wanted = main_tf_module_sha256(directory)
+    installed = installed_module_sha256(directory)
+    if wanted and installed and wanted != installed:
+        raise IDPConfigurationError(
+            f"main.tf was written for the module with sha256 {wanted}, but "
+            f"{LOCAL_MODULE_DIR} holds the one with sha256 {installed}; run "
+            "`idp-cli deploy --terraform` from this directory to reconcile them"
+        )
+
+
+def stage_module(directory: Path, data: bytes) -> str:
+    """Extract the module zip ``data`` beside the installed module, ready for
+    :func:`activate_staged_module`, and return its sha256.
+
+    ``data`` is what :func:`load_module_zip` read and checked. An entry naming a
+    path outside the module directory is refused. The extraction goes to
+    ``.partial`` and is renamed to ``.staged`` only once it is whole, so a staged
+    module is always complete.
+    """
+    recover_module_dir(directory)
+    _, partial, staged, _ = _module_dirs(directory)
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            root = partial.resolve()
+            for info in zf.infolist():
+                dest = (partial / info.filename).resolve()
+                if dest != root and root not in dest.parents:
+                    raise IDPConfigurationError(
+                        f"the Terraform module zip has an entry outside the module "
+                        f"directory: {info.filename}"
+                    )
+            partial.mkdir(parents=True)
+            zf.extractall(partial)
+    except zipfile.BadZipFile as e:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise IDPConfigurationError("the Terraform module is not a zip file") from e
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    (partial / MODULE_SHA256_FILE).write_text(digest + "\n")
+    partial.rename(staged)
+    return digest
+
+
+def activate_staged_module(directory: Path) -> Path:
+    """Swap the staged module into ``directory``/:data:`LOCAL_MODULE_DIR`.
+
+    The installed module is moved aside, the staged one moved into place, then
+    the old one removed, so a file the new module dropped does not linger. No
+    step cleans up after itself: an interruption at any point leaves a state
+    :func:`recover_module_dir` resolves, rolling forward because ``main.tf``
+    has already been written for the staged module.
+    """
+    target, _, staged, aside = _module_dirs(directory)
+    if target.exists():
+        target.rename(aside)
+    staged.rename(target)
+    if aside.exists():
+        shutil.rmtree(aside)
+    return target
+
+
+def install_module(directory: Path, data: bytes) -> Path:
+    """:func:`stage_module` then :func:`activate_staged_module`, for a caller
+    that does not rewrite ``main.tf`` in between."""
+    stage_module(directory, data)
+    return activate_staged_module(directory)
+
+
+def needs_upgrade(directory: Path, module_sha256: str) -> bool:
     """Whether ``init`` should run with ``-upgrade``.
 
-    Only when the module source differs from the one the directory was last
+    Only when the module differs from the one the directory was last
     initialised with (or none is recorded): a new module can raise a provider
-    floor, which the existing lock file would refuse. Otherwise the providers
-    stay at the versions in ``.terraform.lock.hcl`` rather than floating to the
-    newest release inside the module's range on every deploy.
+    floor, and ``init`` without ``-upgrade`` then fails on the existing lock
+    file ("locked provider ... does not match configured version constraint").
+    Otherwise the providers stay at the versions in ``.terraform.lock.hcl``
+    rather than floating to the newest release inside the module's range on
+    every deploy.
+
+    The module is identified by the sha256 of its zip, not by its URL: every
+    module is read from ``./.idp-module``, and one URL can serve different
+    bytes (a development build republished under the same version).
     """
-    recorded = directory / MODULE_SOURCE_FILE
-    if not recorded.is_file():
+    try:
+        recorded = (directory / INIT_MODULE_SHA256_FILE).read_text().strip()
+    except OSError:
         return True
-    return recorded.read_text().strip() != terraform_module_source(module_url)
+    return recorded != module_sha256
 
 
-def record_module_source(directory: Path, module_url: str) -> None:
-    (directory / MODULE_SOURCE_FILE).write_text(
-        terraform_module_source(module_url) + "\n"
-    )
+def record_module_sha256(directory: Path, module_sha256: str) -> None:
+    """Record, after a successful ``init``, the module it was run for."""
+    (directory / INIT_MODULE_SHA256_FILE).write_text(module_sha256 + "\n")
+    (directory / LEGACY_MODULE_SOURCE_FILE).unlink(missing_ok=True)
 
 
 def protected_addresses(*manifests: Dict[str, Any]) -> Dict[str, str]:
@@ -1877,6 +2185,140 @@ def refuse_protected_deletions(
 
 #: Kept for callers of the retained-only guard.
 refuse_retained_deletions = refuse_protected_deletions
+
+
+#: The first module whose inline-policy addresses differ from 0.6.15's. An
+#: upgrade from a module before it onto it or past it can finish its apply with
+#: one of a role's inline policies deleted (measured on 0.6.15 to 0.6.16; #2259);
+#: see docs/terraform.md, "What keeps an upgrade from replacing a resource".
+ROLE_POLICY_RENAME_VERSION = (0, 6, 16)
+
+
+def _manifest_version(manifest: Dict[str, Any]) -> Optional[Tuple[int, ...]]:
+    version = manifest.get("version")
+    if not isinstance(version, str):
+        return None
+    return _version_sort_key(version)[0] or None
+
+
+def crosses_role_policy_rename(
+    previous_manifest: Dict[str, Any], manifest: Dict[str, Any]
+) -> bool:
+    """Whether a deploy moved from a module before 0.6.16 onto 0.6.16 or later.
+
+    False when either version is unknown, which includes a first deploy (no
+    previous module) and a previous module whose manifest records none.
+    """
+    old = _manifest_version(previous_manifest)
+    new = _manifest_version(manifest)
+    return (
+        old is not None and new is not None and old < ROLE_POLICY_RENAME_VERSION <= new
+    )
+
+
+def role_policy_check_undecided(
+    previous_manifest: Dict[str, Any], manifest: Dict[str, Any]
+) -> bool:
+    """Whether an update onto a module at or past :data:`ROLE_POLICY_RENAME_VERSION`
+    cannot be checked because the installed module's version is unknown.
+
+    The caller asks only for an update (a state exists): the installed module is
+    read by :func:`read_installed_manifest`, from ``.terraform/modules`` or
+    ``.idp-module/``, and a directory may have kept neither (an S3 state used from
+    a new directory); a first deploy has no installed module at all.
+    """
+    new = _manifest_version(manifest)
+    return (
+        _manifest_version(previous_manifest) is None
+        and new is not None
+        and new >= ROLE_POLICY_RENAME_VERSION
+    )
+
+
+def warn_role_policy_check_undecided(directory: Path) -> None:
+    """Warn that the pre-0.6.16 check could not be decided.
+
+    Reached only from a directory holding neither ``.terraform/modules`` nor
+    ``.idp-module/`` (a new directory pointed at an existing state): a deploy
+    leaves ``.idp-module/`` behind, so a kept directory decides the check on
+    every later deploy and never warns."""
+    logger.warning(
+        "If this deployment was ever on a module before 0.6.16, run `terraform "
+        "plan` in %s after this apply; if it shows an aws_iam_role_policy to "
+        "create, run the same `idp-cli deploy --terraform` again. An upgrade from "
+        "such a module can finish with a role missing one of its inline policies, "
+        "and this deploy could not check for that itself, because neither "
+        "%s/.terraform/modules nor %s/%s records the module it was on. A "
+        "deployment that started on 0.6.16 or later is not affected.",
+        directory,
+        directory,
+        directory,
+        LOCAL_MODULE_DIR,
+    )
+
+
+def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
+    """Addresses of ``aws_iam_role_policy`` resources ``plan`` would create.
+
+    ``plan`` is ``terraform show -json <planfile>`` output. A replacement counts
+    too: right after an apply, either one means the apply did not converge.
+    """
+    out = []
+    for change in plan.get("resource_changes") or []:
+        actions = (change.get("change") or {}).get("actions") or []
+        if change.get("type") == "aws_iam_role_policy" and "create" in actions:
+            out.append(change.get("address") or "")
+    return sorted(out)
+
+
+def check_role_policies_converged(runner: "TerraformRunner", directory: Path) -> None:
+    """After an apply that crossed :data:`ROLE_POLICY_RENAME_VERSION`, plan again
+    and warn if a role's inline policy is still to be created.
+
+    Warns only: nothing is applied. Any failure of the follow-up plan (Terraform
+    exiting non-zero, the binary failing to start, unreadable plan output) is
+    reported as a warning too, never raised, because the apply it follows has
+    already succeeded.
+    """
+    remedy_dir = Path(directory)
+    try:
+        runner.plan(PLAN_FILE)
+        missing = planned_role_policy_creations(runner.show_plan(PLAN_FILE))
+    except Exception as e:  # the apply has already succeeded; never raise
+        logger.warning(
+            "This deploy upgraded from a module before 0.6.16, which can leave a "
+            "role without one of its inline policies, but the follow-up plan that "
+            "checks for that failed: %s. Run `terraform plan` in %s; if it shows "
+            "an aws_iam_role_policy to create, run the same `idp-cli deploy "
+            "--terraform` again.",
+            e,
+            remedy_dir,
+        )
+        return
+    finally:
+        try:
+            (remedy_dir / PLAN_FILE).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(
+                "Could not remove the plan file %s, which holds the deployment's "
+                "variable values: %s. Delete it.",
+                remedy_dir / PLAN_FILE,
+                e,
+            )
+    if not missing:
+        return
+    logger.warning(
+        "The apply finished, but a plan made straight after it would still create "
+        "%d inline IAM policy(ies):\n%s\nAn upgrade from a module before 0.6.16 "
+        "can finish with a role missing one of its inline policies, and the role "
+        "stays without that permission until the next apply. Run the same "
+        "`idp-cli deploy --terraform` again (or `terraform apply` in %s) to "
+        "create them, then `terraform plan` there to confirm nothing is left to "
+        "create.",
+        len(missing),
+        "\n".join(f"  - {a}" for a in missing),
+        remedy_dir,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2358,17 +2800,7 @@ def ensure_state_backend(
     table = state_lock_table_name(stack_name)
 
     created_bucket = False
-    try:
-        s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account)
-    except Exception as e:  # botocore ClientError
-        code = _error_code(e)
-        if code not in ("404", "NoSuchBucket", "NotFound"):
-            raise IDPConfigurationError(
-                f"state bucket {bucket} exists but is not readable as a bucket of "
-                f"account {account} ({code or e}): it belongs to another account, "
-                "or these credentials lack s3:ListBucket on it. Nothing was "
-                "written to it."
-            ) from e
+    if not _state_bucket_is_owned(s3, bucket, account):
         created_bucket = _create_state_bucket(s3, bucket, region)
     _complete_state_bucket(s3, bucket, partition, account)
     logger.info(
@@ -2412,6 +2844,86 @@ def ensure_state_backend(
         created_table=created_table,
         state_exists=state_exists,
     )
+
+
+def _state_bucket_is_owned(s3: Any, bucket: str, account: str) -> bool:
+    """``True`` when ``bucket`` is a bucket of ``account``, ``False`` when no
+    bucket has that name; refuses one that exists but is not provably the
+    account's (another account's, or one these credentials cannot list)."""
+    try:
+        s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=account)
+    except Exception as e:  # botocore ClientError
+        code = _error_code(e)
+        if code not in ("404", "NoSuchBucket", "NotFound"):
+            raise IDPConfigurationError(
+                f"state bucket {bucket} exists but is not readable as a bucket of "
+                f"account {account} ({code or e}): it belongs to another account, "
+                "or these credentials lack s3:ListBucket on it. Nothing was "
+                "written to it."
+            ) from e
+        return False
+    return True
+
+
+_BACKEND_SETTING = re.compile(r'^\s*(bucket|key|region)\s*=\s*("(?:[^"\\]|\\.)*")\s*$')
+
+
+def read_managed_backend(directory: Path) -> Optional[Dict[str, str]]:
+    """``bucket``, ``key`` and ``region`` of the ``backend.tf`` idp-cli wrote in
+    ``directory``; ``None`` when there is none (local state, or a backend the
+    user wrote, which idp-cli leaves to them)."""
+    backend_tf = Path(directory) / BACKEND_FILE
+    if not backend_tf.is_file():
+        return None
+    text = backend_tf.read_text()
+    if ROOT_MARKER not in text:
+        return None
+    found: Dict[str, str] = {}
+    for line in text.splitlines():
+        m = _BACKEND_SETTING.match(line)
+        if m:
+            try:
+                found.setdefault(m.group(1), json.loads(m.group(2)))
+            except ValueError:
+                pass
+    if not found.get("bucket"):
+        raise IDPConfigurationError(
+            f"{backend_tf} was written by idp-cli but names no state bucket "
+            'idp-cli can read; restore its `bucket = "..."` line as idp-cli '
+            "wrote it, with nothing else on the line, and run the delete again"
+        )
+    return found
+
+
+def verify_state_backend(
+    directory: Path, region: str, *, s3: Any = None, sts: Any = None
+) -> Optional[str]:
+    """Before Terraform reads the state of ``directory``: the state bucket in
+    the ``backend.tf`` idp-cli wrote must be a bucket of the caller's account,
+    the check :func:`ensure_state_backend` makes on deploy.
+
+    Returns the bucket, or ``None`` when the directory has no such backend.
+    Refuses a bucket of another account, and one that does not exist, since
+    then there is no state of this deployment to destroy from.
+    """
+    backend = read_managed_backend(directory)
+    if backend is None:
+        return None
+    import boto3
+
+    bucket = backend["bucket"]
+    bucket_region = backend.get("region") or region
+    sts = sts or boto3.client("sts", region_name=region)
+    s3 = s3 or boto3.client("s3", region_name=bucket_region)
+    account = sts.get_caller_identity()["Account"]
+    if not _state_bucket_is_owned(s3, bucket, account):
+        raise IDPConfigurationError(
+            f"state bucket {bucket}, named in {Path(directory) / BACKEND_FILE}, "
+            f"does not exist in account {account}, so there is no state of this "
+            "deployment to destroy. Run the delete with credentials of the "
+            "account that deployed it."
+        )
+    return bucket
 
 
 def _create_state_bucket(s3: Any, bucket: str, region: str) -> bool:
@@ -2608,6 +3120,29 @@ class TerraformRunner:
     def state_rm(self, addresses: List[str]) -> None:
         if addresses:
             self.run("state", "rm", *addresses)
+
+
+def read_installed_manifest(directory: Path) -> Dict[str, Any]:
+    """The manifest of the module installed in ``directory`` before a deploy,
+    or ``{}`` when none can be read.
+
+    ``.terraform/modules`` answers first. A directory kept without ``.terraform/``
+    (it is regenerable) still holds ``.idp-module/`` when ``main.tf`` names it,
+    and that is the module the deployment was applied with, so it answers next.
+    Call it after :func:`recover_module_dir` and before staging the new module.
+    """
+    try:
+        return read_manifest_from_dir(directory)
+    except IDPConfigurationError:
+        pass
+    main_tf = Path(directory) / "main.tf"
+    local = Path(directory) / LOCAL_MODULE_DIR / MANIFEST_NAME
+    try:
+        if f'"{LOCAL_MODULE_SOURCE}"' in main_tf.read_text() and local.is_file():
+            return json.loads(local.read_text())
+    except (OSError, ValueError):
+        pass
+    return {}
 
 
 def read_manifest_from_dir(directory: Path) -> Dict[str, Any]:

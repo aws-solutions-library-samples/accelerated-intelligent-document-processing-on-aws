@@ -17,6 +17,8 @@ import {
 } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
+import useUserRole from '../../hooks/use-user-role';
+import { describeApiError } from '../../hooks/utils/graphql-error';
 import StringConstraints from './constraints/StringConstraints';
 import NumberConstraints from './constraints/NumberConstraints';
 import ArrayConstraints from './constraints/ArrayConstraints';
@@ -25,6 +27,7 @@ import MetadataFields from './constraints/MetadataFields';
 import ValueConstraints from './constraints/ValueConstraints';
 import ExamplesEditor from './constraints/ExamplesEditor';
 import PolicyUploadHistory from './PolicyUploadHistory';
+import { reviewedMark, specificityFlag, specificityMessages, type PolicyRuleFinding } from './utils/specificity';
 import PageTypesEditor, { PageTypeEntry } from './constraints/PageTypesEditor';
 import {
   TYPE_OPTIONS,
@@ -42,6 +45,7 @@ import {
   X_AWS_IDP_EXAMPLES,
   X_AWS_IDP_DOCUMENT_NAME_REGEX,
   X_AWS_IDP_POLICY_UPLOADS,
+  X_AWS_IDP_SPECIFICITY_REVIEWED,
   X_AWS_IDP_PAGE_CONTENT_REGEX,
   X_AWS_IDP_EXTRACTION_MODEL,
   X_AWS_IDP_EXTRACTION_ESCALATION_MODEL,
@@ -118,6 +122,8 @@ interface SchemaInspectorProps {
   onNavigateToClass?: ((classId: string) => void) | null;
   onNavigateToAttribute?: ((classId: string, attributeName: string | null) => void) | null;
   isRuleSchema?: boolean;
+  /** The server's finding that the selected rule may hold values from one document. */
+  specificityFinding?: PolicyRuleFinding | null;
 }
 
 // GraphQL mutation for generating RuleJSON
@@ -134,14 +140,33 @@ const GENERATE_RULE_JSON_MUTATION = /* GraphQL */ `
   }
 `;
 
+const ruleJsonMessages = defineMessages<{ generateAction: NoMessageValues; notConfigured: NoMessageValues }>({
+  generateAction: {
+    id: 'schemaBuilder.ruleJson.generateAction',
+    defaultMessage: 'generate RuleJSON',
+    description:
+      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when generating the RuleJSON (SMT-LIB constraints for the Z3 solver) of a policy rule failed. RuleJSON is a product term.',
+  },
+  notConfigured: {
+    id: 'schemaBuilder.ruleJson.notConfigured',
+    defaultMessage: 'No RuleJSON is configured for this rule.',
+    description:
+      'Shown in place of the Generate RuleJSON button to a user whose role cannot generate it, when the Z3 policy rule has no RuleJSON yet. RuleJSON is a product term.',
+  },
+});
+
 /**
  * Sub-component for Z3 RuleJSON generation and display.
- * Shows Generate button + JSON viewer/editor when engine is Z3.
+ * Shows Generate button + JSON viewer/editor when engine is Z3. Generate and
+ * Regenerate call generateRuleJson, so they are offered only to a role it admits.
  */
 const RuleJsonSection: React.FC<{
   selectedAttribute: SchemaAttribute;
   onUpdate: (updates: Partial<SchemaAttribute>) => void;
 }> = ({ selectedAttribute, onUpdate }) => {
+  const intl = useIntl();
+  // generateRuleJson is Admin or Author, as the API admits it.
+  const { canWrite } = useUserRole();
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -173,8 +198,7 @@ const RuleJsonSection: React.FC<{
         setGenerateError(response?.error?.message || 'Failed to generate RuleJSON');
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unexpected error';
-      setGenerateError(message);
+      setGenerateError(describeApiError(err, ruleJsonMessages.generateAction, intl));
     } finally {
       setIsGenerating(false);
     }
@@ -202,9 +226,11 @@ const RuleJsonSection: React.FC<{
             <StatusIndicator type="success">RuleJSON configured</StatusIndicator>
             {!isEditing ? (
               <SpaceBetween size="xs" direction="horizontal">
-                <Button onClick={handleGenerate} loading={isGenerating} iconName="refresh">
-                  Regenerate
-                </Button>
+                {canWrite && (
+                  <Button onClick={handleGenerate} loading={isGenerating} iconName="refresh">
+                    Regenerate
+                  </Button>
+                )}
                 <Button
                   onClick={() => {
                     setEditValue(JSON.stringify(existingRuleJson, null, 2));
@@ -231,6 +257,8 @@ const RuleJsonSection: React.FC<{
             )}
             {!isEditing && <Textarea value={JSON.stringify(existingRuleJson, null, 2)} readOnly rows={8} />}
           </SpaceBetween>
+        ) : !canWrite ? (
+          <Box color="text-status-inactive">{intl.formatMessage(ruleJsonMessages.notConfigured)}</Box>
         ) : (
           <SpaceBetween size="xs">
             <div title="Translates the natural language rule description into formal SMT-LIB constraints that the Z3 solver uses for deterministic validation">
@@ -484,6 +512,7 @@ const SchemaInspector = ({
   onNavigateToClass = null,
   onNavigateToAttribute = null,
   isRuleSchema = false,
+  specificityFinding = null,
 }: SchemaInspectorProps): React.JSX.Element => {
   const intl = useIntl();
   // Dynamic labels based on schema type
@@ -1001,6 +1030,50 @@ const SchemaInspector = ({
             />
           </FormField>
         )}
+
+        {isRuleSchema &&
+          selectedAttributeName &&
+          (() => {
+            const flag = specificityFlag(
+              specificityFinding,
+              selectedAttributeName,
+              selectedAttribute.description,
+              selectedAttribute[X_AWS_IDP_SPECIFICITY_REVIEWED],
+            );
+            if (flag === 'reviewed') {
+              return <StatusIndicator type="success">{intl.formatMessage(specificityMessages.reviewed)}</StatusIndicator>;
+            }
+            if (flag !== 'flagged' || !specificityFinding) return null;
+            return (
+              <Alert
+                type="warning"
+                header={intl.formatMessage(specificityMessages.alertHeader)}
+                action={
+                  <Button
+                    onClick={() =>
+                      onUpdate({
+                        [X_AWS_IDP_SPECIFICITY_REVIEWED]: reviewedMark(selectedAttributeName, selectedAttribute.description),
+                      })
+                    }
+                  >
+                    {intl.formatMessage(specificityMessages.markReviewed)}
+                  </Button>
+                }
+              >
+                <SpaceBetween size="xs">
+                  <Box>{intl.formatMessage(specificityMessages.alertBody)}</Box>
+                  <Box>
+                    <strong>{intl.formatMessage(specificityMessages.triggerLabel)}</strong>
+                    <ul>
+                      {specificityFinding.triggers.map((trigger) => (
+                        <li key={`${trigger.kind}-${trigger.text}`}>{trigger.text}</li>
+                      ))}
+                    </ul>
+                  </Box>
+                </SpaceBetween>
+              </Alert>
+            );
+          })()}
 
         {isRuleSchema && (
           <FormField label="Validation Engine" description="Choose the engine for validating this rule">

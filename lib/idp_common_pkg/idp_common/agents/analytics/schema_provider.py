@@ -11,14 +11,10 @@ from typing import Any, Dict, Generator, Optional
 from idp_common.config import get_config
 from idp_common.config.models import IDPConfig
 from idp_common.config.schema_constants import (
-    SCHEMA_DESCRIPTION,
-    SCHEMA_ITEMS,
     SCHEMA_PROPERTIES,
-    SCHEMA_TYPE,
-    TYPE_ARRAY,
-    TYPE_OBJECT,
     X_AWS_IDP_DOCUMENT_TYPE,
 )
+from idp_common.reporting.schema_columns import iter_schema_columns
 
 logger = logging.getLogger(__name__)
 
@@ -270,11 +266,53 @@ number of (service, unit) rows a doc touched.
 ### 5. `control_plane_hourly`
 - **Grain**: (hour, function_name, component, bedrock_model)
 - **Columns**: `hour_ts`, `function_name`, `component`, `bedrock_model` (nullable),
-  `invocations`, `duration_ms_sum`, `athena_bytes_sum`, `bedrock_tokens_in`,
+  `invocations`, `duration_ms_sum`, `athena_bytes_sum`, `athena_queries`, `bedrock_tokens_in`,
   `bedrock_tokens_out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`, plus partition keys `date` (VARCHAR YYYY-MM-DD) and `hour` (VARCHAR HH)
+- **Column scopes differ — do not assume every column is per-row.**
+  `invocations`, `duration_ms_sum` and `est_lambda_cost` are per
+  (hour, `function_name`) and are carried on ONE of that function's rows,
+  zero on the rest; `athena_bytes_sum`, `athena_queries` and
+  `est_athena_cost` are per (hour, `function_name`, `component`), carried on
+  one row per component. No column double-counts, so `SUM()` never
+  OVER-reports, and reading a single row's `invocations` is wrong — a zero
+  there means "counted on a sibling row", not "idle".
+- ⚠️ **`GROUP BY component` UNDER-reports compute.** `Duration` and
+  `Invocations` have no `Component` dimension, so all of a function's
+  compute is attributed to that function's OWN component. When one Lambda
+  hosts several components, `SELECT component, SUM(est_lambda_cost) ...
+  GROUP BY component` reports the full amount for the host's own component
+  and **zero** for every co-hosted one. This is a measurement limit, not a
+  data error: do not answer "which component costs most to run?" from that
+  grouping. Group `est_lambda_cost` and `invocations` by `function_name`
+  instead; `component` is only a safe grouping key for the Athena and
+  Bedrock columns.
+- **`est_athena_cost` includes Athena's 10 MB-per-query minimum**, so it is
+  `max(athena_bytes_sum, 10 MiB * athena_queries)` priced at $5/TB. When our
+  scans are below the floor — which is usual — the cost is driven by
+  `athena_queries`, not by bytes. Do not re-derive cost from
+  `athena_bytes_sum` alone: that understates by over 500x on the small,
+  frequent queries this solution actually issues. `athena_bytes_sum` remains the bytes actually
+  scanned.
+- ⚠️ **Rows with `athena_queries IS NULL` predate the floor fix** and price
+  Athena on bytes scanned alone. Rollup partitions are immutable, so those
+  hours keep the older, much lower `est_athena_cost` and cannot be
+  recomputed from the row. A window spanning the fix therefore mixes two
+  pricing bases, with the cheaper-looking half being the OLDER one — which
+  makes a cost trend look like a sudden regression. Add
+  `WHERE athena_queries IS NOT NULL` when comparing Athena cost over time,
+  or present the two periods as separate series and say so.
 - **Use for**: "What is IDP infrastructure costing when I'm not processing docs?"
   Broken down by `component` (`monitor-dashboard`, `monitor-agent`, `analytics-agent`,
   `doc-chat`, `test-runner`, `config-mgmt`, `rollup-lambda`, etc.).
+  One Lambda can host several components (the agent-chat processor runs the
+  chat orchestrator and its sub-agents in one process), so `component` is
+  finer than `function_name` for Athena and Bedrock spend — and for Lambda
+  compute it is not, which is what the scope note above is about.
+  An installed Feature Platform extension appears as `feature:` followed by its
+  extension id. The set is open-ended — one value per installed extension — so
+  for "what is each extension costing?" filter on the prefix
+  (`WHERE component LIKE 'feature:%'`) and group by `component`, rather than
+  naming extensions you would have to know in advance.
 - **Partitioned by**: `date`, `hour`.
 
 ### 6. `data_plane_lambda_hourly`
@@ -284,6 +322,16 @@ number of (service, unit) rows a doc touched.
 - **Use for**: Lambda compute cost of pipeline Lambdas (OCR/Classification/Extraction/etc.).
   Bedrock and Textract API cost for these Lambdas is already in `metering_hourly` per doc,
   so this table intentionally omits those to avoid double-count.
+- **`metering`, `metering_hourly` and `metering_daily` also hold Lambda rows.** The
+  pipeline Lambdas that meter their own compute write `service_api` values
+  `lambda/requests` (unit `requests`) and `lambda/duration` (unit `gb_seconds`). The
+  step is the separate `context` column on raw `metering`; the rollups do not carry
+  it. This table prices that compute too, from CloudWatch. So for an **all-in
+  total** that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
+  metering cost, leave the Lambda rows out of the metering side with
+  `service_api NOT LIKE 'lambda/%'`. The pattern keeps LambdaHook OCR rows
+  (`service_api` `lambda_hook/<function>`), which are an external OCR provider's
+  cost, not the pipeline's compute: their seventh character is `_`, not `/`.
 - **Combine with `control_plane_hourly` for total Lambda compute:**
   `SUM(est_lambda_cost)` over both tables.
 - **Partitioned by**: `date`, `hour`.
@@ -407,19 +455,38 @@ tail AS (
 )
 SELECT (SELECT cost FROM sealed) + (SELECT cost FROM tail) AS cost_24h
 
--- Control-plane cost by component last week.
--- Sum each cost column separately (not `SUM(a + b + c)`): with the
--- combined form, if any single column is NULL in a row the whole row's
--- contribution becomes NULL and that row drops out of the aggregate.
--- Three separate SUMs are NULL-safe by default.
+-- Control-plane SERVICE spend by component last week (Athena + Bedrock).
+-- est_lambda_cost is deliberately NOT here. Athena and Bedrock columns
+-- carry the emitted Component dimension, so grouping them by component is
+-- meaningful; compute does not, and is stamped on the function's own
+-- component row. Adding it would give a shared function's whole compute
+-- to one of its components and report zero for the others. Group compute
+-- by function_name instead - the next query.
+-- Sum each column separately (not `SUM(a + b)`): with the combined form, a
+-- single NULL column makes the whole row's contribution NULL and drops it
+-- from the aggregate. Separate SUMs are NULL-safe by default.
+-- Caveat on a multi-day window: rollup partitions are immutable, so
+-- hours written before the 10 MB-per-query floor shipped keep their
+-- older, lower est_athena_cost and have athena_queries NULL. A week-long
+-- total can therefore straddle both pricings; it cannot be recomputed
+-- from the row for the earlier hours.
 SELECT "component",
-       COALESCE(SUM("est_lambda_cost"), 0)
-         + COALESCE(SUM("est_athena_cost"), 0)
-         + COALESCE(SUM("est_bedrock_cost"), 0) AS total_cost
+       COALESCE(SUM("est_athena_cost"), 0)
+         + COALESCE(SUM("est_bedrock_cost"), 0) AS service_cost
 FROM control_plane_hourly
 WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
 GROUP BY "component"
-ORDER BY total_cost DESC
+ORDER BY service_cost DESC
+
+-- Control-plane Lambda COMPUTE last week, by function.
+-- function_name is the finest key est_lambda_cost can be grouped by,
+-- because Duration and Invocations are AWS/Lambda metrics with no
+-- Component dimension. Do not group this column by component.
+SELECT "function_name", SUM("est_lambda_cost") AS compute_cost
+FROM control_plane_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+GROUP BY "function_name"
+ORDER BY compute_cost DESC
 
 -- Total Lambda compute (data plane + control plane) last 7 days
 SELECT SUM("est_lambda_cost") AS lambda_cost
@@ -430,6 +497,16 @@ FROM (
   SELECT "est_lambda_cost" FROM data_plane_lambda_hourly
   WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
 )
+
+-- Metering cost for an all-in total that also adds control_plane_hourly and
+-- data_plane_lambda_hourly: leave out metering's Lambda rows, which
+-- data_plane_lambda_hourly already prices, or pipeline compute counts twice.
+-- sum_cost is NULL for an unpriced group: COALESCE it, and report how many.
+SELECT SUM(COALESCE("sum_cost", 0)) AS api_cost,
+       COUNT_IF("sum_cost" IS NULL) AS unpriced_groups
+FROM metering_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND "service_api" NOT LIKE 'lambda/%'
 ```
 """
 
@@ -920,6 +997,12 @@ def _walk_properties_for_columns(
     """
     Walk JSON Schema properties and yield (column_description, count) tuples.
 
+    The columns themselves come from
+    ``idp_common.reporting.schema_columns.iter_schema_columns``, the same walk
+    the reporting writer uses for the Glue column comments, so the prompt and
+    those comments describe the same columns. The catalog's column list itself
+    comes from the Parquet the writer produces, which this walk does not read.
+
     Args:
         properties: JSON Schema properties dict
         parent_path: Parent column path
@@ -929,46 +1012,14 @@ def _walk_properties_for_columns(
     Yields:
         Tuples of (description_text, columns_added_count)
     """
-    for prop_name, prop_schema in properties.items():
-        # Handle $ref by resolving to the actual definition
-        if "$ref" in prop_schema and defs:
-            ref_path = prop_schema["$ref"]
-            # Extract the definition name from the reference (e.g., "#/$defs/employer_info")
-            if ref_path.startswith("#/$defs/"):
-                def_name = ref_path.replace("#/$defs/", "")
-                if def_name in defs:
-                    # Merge the referenced definition with any override fields
-                    resolved_schema = {**defs[def_name], **prop_schema}
-                    # Remove $ref from the resolved schema
-                    resolved_schema.pop("$ref", None)
-                    prop_schema = resolved_schema
-
-        prop_type = prop_schema.get(SCHEMA_TYPE)
-        prop_desc = prop_schema.get(SCHEMA_DESCRIPTION, "")
-        column_path = f"{parent_path}.{prop_name.lower()}"
-
-        if prop_type == TYPE_OBJECT:
-            # Group - recurse to get leaf columns only (no group header)
-            # Groups don't become columns themselves - only leaf attributes do
-            nested_props = prop_schema.get(SCHEMA_PROPERTIES, {})
-            yield from _walk_properties_for_columns(
-                nested_props, column_path, indent, defs
+    for column in iter_schema_columns(properties, defs=defs, parent_path=parent_path):
+        desc = f'{indent}- `"{column.path}"` (string): {column.description}\n'
+        if column.item_names:
+            desc += (
+                f"{indent}  - JSON array containing items with: "
+                f"{', '.join(column.item_names)}\n"
             )
-
-        elif prop_type == TYPE_ARRAY:
-            # List - single array column
-            items_schema = prop_schema.get(SCHEMA_ITEMS, {})
-            item_props = items_schema.get(SCHEMA_PROPERTIES, {})
-            item_names = list(item_props.keys())
-            desc = f'{indent}- `"{column_path}"` (string): {prop_desc}\n'
-            if item_names:
-                desc += f"{indent}  - JSON array containing items with: {', '.join(item_names)}\n"
-            yield (desc, 1)
-
-        else:
-            # Simple - single column
-            desc = f'{indent}- `"{column_path}"` (string): {prop_desc}\n'
-            yield (desc, 1)
+        yield (desc, 1)
 
 
 def _get_error_aware_fallback(
@@ -1038,10 +1089,13 @@ Table name: `metering_docs_hourly` / `metering_docs_daily`
 ### Operational cost (Lambda compute, control-plane vs data-plane)
 Table name: `control_plane_hourly`
 **Purpose**: Per-hour compute + service cost for CONTROL-PLANE Lambdas (rollup Lambda, resolvers, agents).
-**Key columns**: `function_name`, `component`, `bedrock_model`, `duration_ms_sum`, `athena_bytes_sum`, `bedrock_tokens_in/out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`. Partition: `date`, `hour`.
+**Key columns**: `function_name`, `component`, `bedrock_model`, `duration_ms_sum`, `athena_bytes_sum`, `athena_queries`, `bedrock_tokens_in/out`, `est_lambda_cost`, `est_athena_cost`, `est_bedrock_cost`. Partition: `date`, `hour`.
+**Do NOT derive Athena cost from `athena_bytes_sum`**: Athena bills a 10 MB minimum per query, so `est_athena_cost` is priced on `max(athena_bytes_sum, 10 MiB x athena_queries)`. Bytes alone understate it — by over 500x on a real stack, where the queries are small and frequent. Use `est_athena_cost`.
+**Column scopes differ, so always `SUM()` with `GROUP BY`**: compute columns are per (function, hour), Athena columns per (function, component), Bedrock columns per (function, component, model). A single row showing `invocations = 0` means the compute was counted on a sibling row, NOT that the function was idle.
 
 Table name: `data_plane_lambda_hourly`
 **Purpose**: Per-hour Lambda compute cost for DATA-PLANE pipeline Lambdas (OCR, Classification, Extraction, Assessment, Summarization, Evaluation, etc. — anything tagged `idp:plane=data`). Bedrock/Textract API cost for these Lambdas is already in `metering_hourly` (per-doc). This table adds ONLY Lambda compute (Duration × arch-price + invocations × request-price) so total-compute queries work across both planes.
+**`metering_hourly` also has Lambda rows** (`service_api` `lambda/requests` and `lambda/duration`), part of the same compute this table prices. An all-in total that adds both hourly tables to metering cost must exclude them: `service_api NOT LIKE 'lambda/%'` on the metering side.
 **Key columns**: `function_name`, `component`, `invocations`, `duration_ms_sum`, `est_lambda_cost`. Partition: `date`, `hour`.
 **Total-compute query**: SUM(est_lambda_cost) across `control_plane_hourly` + `data_plane_lambda_hourly` gives full Lambda spend.
 

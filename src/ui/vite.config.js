@@ -63,7 +63,7 @@ export default defineConfig(({ mode }) => ({
           'aws-sdk': ['@aws-sdk/client-ssm', '@aws-sdk/client-cognito-identity'],
           cloudscape: ['@cloudscape-design/components', '@cloudscape-design/global-styles'],
           chart: ['chart.js', 'react-chartjs-2'],
-          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'react-vendor': ['react', 'react-dom', 'react-router'],
         },
       },
     },
@@ -91,7 +91,7 @@ export default defineConfig(({ mode }) => ({
     include: [
       'react',
       'react-dom',
-      'react-router-dom',
+      'react-router',
       'aws-amplify',
       '@aws-amplify/ui-react',
       '@cloudscape-design/components',
@@ -138,6 +138,13 @@ export default defineConfig(({ mode }) => ({
     // round-trip every time. The fix for a genuinely slow test is still to make it
     // cheaper; a real hang still fails, just later.
     testTimeout: 10000,
+    // Extension code a host test drives (feature-config-wire-shape.test.ts). Defined
+    // for Vitest only: the deployed stack builds the web UI from src/ui alone, where
+    // feature-platform/ does not exist, so nothing the build lints or type-checks
+    // may resolve it; src/test-utils/feature-platform.d.ts declares what tests import.
+    alias: {
+      '@feature-platform': resolve(__dirname, '../../feature-platform'),
+    },
   },
 
   // CSS configuration

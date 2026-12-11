@@ -60,6 +60,19 @@ def lambda_context():
     return context
 
 
+def _record_run_files(table, run_id):
+    """Give a mocked tracking table the run record listing every scanned document.
+
+    The aggregation scores only the documents the run's own ``testrun#<id>`` record
+    lists, so a fixture whose scan returns documents must list them there too.
+    """
+    keys = [item["ObjectKey"] for item in table.scan.return_value["Items"]]
+    table.get_item.return_value = {
+        "Item": {"Files": [key.removeprefix(f"{run_id}/") for key in keys]}
+    }
+    return table
+
+
 @pytest.fixture
 def mock_dynamodb_table():
     """Mock DynamoDB table."""
@@ -68,13 +81,13 @@ def mock_dynamodb_table():
         "Items": [
             {
                 "PK": "doc#test-run-123#doc1.pdf",
-                "ObjectKey": "doc1.pdf",
+                "ObjectKey": "test-run-123/doc1.pdf",
                 "EvaluationStatus": "COMPLETED",
                 "EvaluationReportUri": "s3://bucket/doc1.pdf/evaluation/report.md",
             },
             {
                 "PK": "doc#test-run-123#doc2.pdf",
-                "ObjectKey": "doc2.pdf",
+                "ObjectKey": "test-run-123/doc2.pdf",
                 "EvaluationStatus": "COMPLETED",
                 "EvaluationReportUri": "s3://bucket/doc2.pdf/evaluation/report.md",
             },
@@ -169,7 +182,9 @@ class TestAggregation:
         index = import_test_module()
 
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = mock_dynamodb_table
+            mock_dynamodb.Table.return_value = _record_run_files(
+                mock_dynamodb_table, "test-run-123"
+            )
             with patch.object(index, "_load_s3_json") as mock_load_s3:
                 mock_load_s3.return_value = mock_s3_results
 
@@ -179,9 +194,9 @@ class TestAggregation:
 
                 assert len(results) == 2  # Two documents with stickler results
                 assert len(scores) == 2  # Two weighted scores
-                assert "doc1.pdf" in scores
-                assert "doc2.pdf" in scores
-                assert scores["doc1.pdf"] == 0.95
+                assert "test-run-123/doc1.pdf" in scores
+                assert "test-run-123/doc2.pdf" in scores
+                assert scores["test-run-123/doc1.pdf"] == 0.95
                 # No doc_split_metrics in this fixture → empty graded map.
                 assert graded == {}
                 # No no-op sections in this fixture → empty excluded list.
@@ -196,7 +211,7 @@ class TestAggregation:
             "Items": [
                 {
                     "PK": "doc#test-run-123#doc1.pdf",
-                    "ObjectKey": "doc1.pdf",
+                    "ObjectKey": "test-run-123/doc1.pdf",
                     "EvaluationStatus": "RUNNING",  # Not completed
                     "EvaluationReportUri": "s3://bucket/doc1.pdf/evaluation/report.md",
                 }
@@ -204,7 +219,9 @@ class TestAggregation:
         }
 
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = incomplete_table
+            mock_dynamodb.Table.return_value = _record_run_files(
+                incomplete_table, "test-run-123"
+            )
 
             results, scores, graded, excluded, _cls = index._load_comparison_results(
                 "test-run-123", "test-table"
@@ -420,12 +437,12 @@ class TestAggregation:
             "Items": [
                 {
                     "PK": "doc#test-run-123#scored.pdf",
-                    "ObjectKey": "scored.pdf",
+                    "ObjectKey": "test-run-123/scored.pdf",
                     "EvaluationStatus": "COMPLETED",
                 },
                 {
                     "PK": "doc#test-run-123#noop.pdf",
-                    "ObjectKey": "noop.pdf",
+                    "ObjectKey": "test-run-123/noop.pdf",
                     "EvaluationStatus": "COMPLETED",
                 },
             ]
@@ -459,7 +476,7 @@ class TestAggregation:
             }
 
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = table
+            mock_dynamodb.Table.return_value = _record_run_files(table, "test-run-123")
             with patch.object(index, "_load_s3_json", side_effect=fake_load):
                 results, scores, _graded, excluded, _cls = (
                     index._load_comparison_results("test-run-123", "test-table")
@@ -469,9 +486,9 @@ class TestAggregation:
         # weighted score. The no-op doc is absent from ``doc_weighted_scores``
         # and present in ``excluded_doc_keys``.
         assert len(results) == 1
-        assert set(scores) == {"scored.pdf"}
-        assert scores["scored.pdf"] == 0.9
-        assert excluded == ["noop.pdf"]
+        assert set(scores) == {"test-run-123/scored.pdf"}
+        assert scores["test-run-123/scored.pdf"] == 0.9
+        assert excluded == ["test-run-123/noop.pdf"]
 
     def test_load_comparison_results_reads_graded_packet_metrics(self, mock_env):
         """When ``doc_split_metrics`` is present in results.json, the graded
@@ -486,7 +503,7 @@ class TestAggregation:
             "Items": [
                 {
                     "PK": "doc#test-run-123#doc1.pdf",
-                    "ObjectKey": "doc1.pdf",
+                    "ObjectKey": "test-run-123/doc1.pdf",
                     "EvaluationStatus": "COMPLETED",
                 },
             ]
@@ -510,16 +527,16 @@ class TestAggregation:
             },
         }
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = table
+            mock_dynamodb.Table.return_value = _record_run_files(table, "test-run-123")
             with patch.object(index, "_load_s3_json", return_value=payload):
                 _, _, graded, _excluded, _cls = index._load_comparison_results(
                     "test-run-123", "test-table"
                 )
 
-        assert set(graded) == {"doc1.pdf"}
+        assert set(graded) == {"test-run-123/doc1.pdf"}
         # Only the three numeric graded fields make it in; the non-numeric
         # ones are filtered and page_level_accuracy is not a graded field.
-        assert graded["doc1.pdf"] == {
+        assert graded["test-run-123/doc1.pdf"] == {
             "final_score": 0.85,
             "v_measure": 0.9,
             "avg_ordering_score": 0.75,
@@ -539,7 +556,7 @@ class TestAggregation:
             "Items": [
                 {
                     "PK": "doc#test-run-123#doc1.pdf",
-                    "ObjectKey": "doc1.pdf",
+                    "ObjectKey": "test-run-123/doc1.pdf",
                     "EvaluationStatus": "COMPLETED",
                 },
             ]
@@ -571,16 +588,16 @@ class TestAggregation:
             },
         }
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = table
+            mock_dynamodb.Table.return_value = _record_run_files(table, "test-run-123")
             with patch.object(index, "_load_s3_json", return_value=payload):
                 _, _, _graded, _excluded, cls_errors = index._load_comparison_results(
                     "test-run-123", "test-table"
                 )
 
         # Only the mismatched section is reported; the agreeing one is not noise.
-        assert set(cls_errors) == {"doc1.pdf"}
-        assert len(cls_errors["doc1.pdf"]) == 1
-        error = cls_errors["doc1.pdf"][0]
+        assert set(cls_errors) == {"test-run-123/doc1.pdf"}
+        assert len(cls_errors["test-run-123/doc1.pdf"]) == 1
+        error = cls_errors["test-run-123/doc1.pdf"][0]
         assert error["kind"] == "class"
         assert error["expected_class"] == "Invoice"
         assert error["predicted_class"] == "Receipt"
@@ -2206,7 +2223,7 @@ class TestVersionDriftWarning:
             "Items": [
                 {
                     "PK": f"doc#run#{doc}",
-                    "ObjectKey": doc,
+                    "ObjectKey": f"run/{doc}",
                     "EvaluationStatus": "COMPLETED",
                     "EvaluationReportUri": f"s3://b/{doc}/evaluation/report.md",
                 }
@@ -2221,7 +2238,7 @@ class TestVersionDriftWarning:
             return {}
 
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = table
+            mock_dynamodb.Table.return_value = _record_run_files(table, "run")
             with patch.object(index, "_load_s3_json", side_effect=_load):
                 with caplog.at_level(logging.WARNING):
                     index._load_comparison_results("run", "test-table")
@@ -2917,7 +2934,7 @@ class TestClassificationErrorsFromTheDocSplitMatcher:
             "Items": [
                 {
                     "PK": "doc#run-1#invoice-5.pdf",
-                    "ObjectKey": "invoice-5.pdf",
+                    "ObjectKey": "run-1/invoice-5.pdf",
                     "EvaluationStatus": "COMPLETED",
                 }
             ]
@@ -2930,7 +2947,7 @@ class TestClassificationErrorsFromTheDocSplitMatcher:
             "doc_split_metrics": doc_split_metrics,
         }
         with patch.object(index, "dynamodb") as mock_dynamodb:
-            mock_dynamodb.Table.return_value = table
+            mock_dynamodb.Table.return_value = _record_run_files(table, "run-1")
             with patch.object(index, "_load_s3_json", return_value=payload):
                 *_, per_doc = index._load_comparison_results("run-1", "test-table")
 
@@ -2939,7 +2956,7 @@ class TestClassificationErrorsFromTheDocSplitMatcher:
         assert run_level["total"] == 1
         assert run_level["errors"] == [
             {
-                "doc_key": "invoice-5.pdf",
+                "doc_key": "run-1/invoice-5.pdf",
                 "section_id": "1",
                 "kind": "unmatched",
                 "expected_class": "Invoice",
@@ -3420,3 +3437,104 @@ class TestEmptyValueCalibration:
         # = 26 of 78 pairs.
         assert empty["including_empty"]["auroc"]["value"] == pytest.approx(26 / 78)
         assert "brier" in empty["overall"] and "brier_score" not in empty["overall"]
+
+    def test_stored_out_of_range_confidence_does_not_lose_the_block(self, mock_env):
+        """A result written before #2295 can carry an unscoreable value.
+
+        ``ConfidencePair`` raised on it, and the caller's ``try`` then dropped the
+        whole ``empty_values`` block for the run. The value is now skipped.
+        """
+        index = import_test_module()
+        stored = {
+            "field_comparisons": [
+                self._row("F0", "v", "v", True),
+                self._row("M0", "v", None, False),
+                self._row("M1", "v", None, False),
+                self._row("M2", "v", None, False),
+            ],
+            "prediction_confidences": {"F0": 0.6},
+            "empty_prediction_confidences": {
+                "M0": 2.0,
+                "M1": float("nan"),
+                "M2": 0.9,
+            },
+        }
+        empty = index._empty_value_confidence_metrics([stored])
+        assert (empty["count"], empty["wrong"], empty["with_confidence"]) == (3, 3, 1)
+
+    def test_accumulator_skips_an_unscoreable_stored_confidence(self, mock_env):
+        """The main calibration feed applies the same rule as the empty-value one."""
+        index = import_test_module()
+        acc = index._IndexCollapsingConfidenceAccumulator()
+        acc.accumulate(
+            {
+                "field_comparisons": [
+                    self._row("F0", "v", "v", True),
+                    self._row("F1", "v", "x", False),
+                ],
+                "prediction_confidences": {"F0": 100.0, "F1": 0.4},
+            },
+            None,
+        )
+        assert set(acc.compute()["fields"]) == {"F1"}
+
+
+@pytest.mark.unit
+class TestOnlyTheRunsOwnDocumentsAreScored:
+    """The tracking-table scan matches every key that starts with the run id, which
+    includes a document stored under the run's folder by an upload and a document
+    whose key merely begins with the run id. Neither is one of the run's documents,
+    so neither may contribute to its scores."""
+
+    def test_a_document_the_run_did_not_submit_is_not_loaded(self, mock_env):
+        index = import_test_module()
+        table = MagicMock()
+        table.scan.return_value = {
+            "Items": [
+                {"ObjectKey": "run-1/own.pdf", "EvaluationStatus": "COMPLETED"},
+                {
+                    "ObjectKey": "run-1/stored-later.pdf",
+                    "EvaluationStatus": "COMPLETED",
+                },
+                {"ObjectKey": "run-1x.pdf", "EvaluationStatus": "COMPLETED"},
+            ]
+        }
+        table.get_item.return_value = {"Item": {"Files": ["own.pdf"]}}
+        loaded = []
+
+        def load(uri):
+            loaded.append(uri)
+            return {
+                "overall_metrics": {"weighted_overall_score": 0.5},
+                "section_results": [
+                    {"section_id": "1", "stickler_comparison_result": {"tp": 1}}
+                ],
+            }
+
+        with patch.object(index, "dynamodb") as mock_dynamodb:
+            mock_dynamodb.Table.return_value = table
+            with patch.object(index, "_load_s3_json", side_effect=load):
+                _r, scores, *_ = index._load_comparison_results("run-1", "t")
+
+        assert set(scores) == {"run-1/own.pdf"}
+        assert len(loaded) == 1 and "run-1/own.pdf/" in loaded[0]
+        assert table.get_item.call_args.kwargs["Key"] == {
+            "PK": "testrun#run-1",
+            "SK": "metadata",
+        }
+
+    def test_a_run_with_no_record_scores_nothing(self, mock_env):
+        index = import_test_module()
+        table = MagicMock()
+        table.scan.return_value = {
+            "Items": [{"ObjectKey": "run-1/x.pdf", "EvaluationStatus": "COMPLETED"}]
+        }
+        table.get_item.return_value = {}
+
+        with patch.object(index, "dynamodb") as mock_dynamodb:
+            mock_dynamodb.Table.return_value = table
+            with patch.object(index, "_load_s3_json") as load:
+                _r, scores, *_ = index._load_comparison_results("run-1", "t")
+
+        load.assert_not_called()
+        assert scores == {}

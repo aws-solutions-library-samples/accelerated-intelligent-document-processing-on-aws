@@ -51,7 +51,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from functools import lru_cache
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 
 import pytest
 from boto3.dynamodb.types import TypeDeserializer
@@ -206,7 +206,27 @@ def _s3(pages: list | None = None, input_pages=None) -> MagicMock:
 
     paginator.paginate.side_effect = paginate
     s3.get_paginator.return_value = paginator
+    # The delete first lists ``<key>/`` in the Input bucket for documents stored
+    # beneath the key (``list_objects_v2``). That listing answers "none" here, apart
+    # from the version listings the fixtures above describe.
+    nested_listing = MagicMock()
+    nested_listing.paginate.return_value = [{}]
+    s3.get_paginator.side_effect = lambda name: (
+        nested_listing if name == "list_objects_v2" else DEFAULT
+    )
     return s3
+
+
+def _fail_version_listings(s3):
+    """Refuse every version listing, leaving the nested-document listing working."""
+    listing = s3.get_paginator.side_effect
+
+    def get_paginator(name):
+        if name == "list_object_versions":
+            raise RuntimeError("no access")
+        return listing(name)
+
+    s3.get_paginator.side_effect = get_paginator
 
 
 @pytest.mark.unit
@@ -963,6 +983,11 @@ class TestDeleteSingleDocument:
         # A caller refused the versioned purge must still leave the upload no longer
         # current, which is what the versionless delete gave every caller before.
         s3 = _s3(input_pages=[_ListingFailure("AccessDenied on ListObjectVersions")])
+        # No attributes sidecar beside this document, so the fallback deletes only
+        # the upload (test_delete_input_versions_moto covers one that has a sidecar).
+        s3.head_object.side_effect = ClientError(
+            {"Error": {"Code": "404", "Message": "Not Found"}}, "HeadObject"
+        )
         result = delete_single_document(KEY, _table(), s3, "in", "out")
         s3.delete_object.assert_called_once_with(Bucket="in", Key=KEY)
         assert result["success"] is False
@@ -1409,7 +1434,7 @@ class TestDeleteSingleDocument:
         table = _table()
         table.get_item.return_value = {"Item": {"PK": f"doc#{KEY}"}}
         s3 = _s3()
-        s3.get_paginator.side_effect = RuntimeError("no access")
+        _fail_version_listings(s3)
         result = delete_single_document(KEY, table, s3, "in", "out")
         assert result["success"] is False
         assert result["deleted"]["document_record"] is True, (
@@ -2218,11 +2243,13 @@ class TestSelectionReadsThePartitionKey:
 
 #: How the retryability partition below is expected to fall, by error code. Written out
 #: rather than computed from the same checkers the implementation consults, which would
-#: assert nothing. Measured against botocore 1.42.97's own throttling and transient
-#: tables; the two write-conflict shapes are the ones worth reading twice — botocore's
-#: `standard` checkers do not treat either as retryable, so this ladder does not retry
-#: them, while legacy client-level retries (what a bare `boto3.resource` gets) do retry
-#: `ReplicatedWriteConflictException` through a 409 policy of their own.
+#: assert nothing. Taken from botocore's throttling and transient tables, which this
+#: ladder consults and which are the same in botocore 1.42.97 and 1.44.22; the two
+#: write-conflict shapes are the ones worth reading twice — those two checkers do not
+#: treat either as retryable, so this ladder does not retry them, while a bare client
+#: does retry `ReplicatedWriteConflictException` beneath it: `legacy` mode through a 409
+#: policy of its own, `standard` mode through `ModeledRetryableChecker`, because the
+#: service model marks it retryable (`test_botocore_retry_defaults.py` measures it).
 RETRYABLE_BY_CODE = {
     "ThrottlingException": True,
     "ProvisionedThroughputExceededException": True,
@@ -2370,7 +2397,7 @@ class TestAListEntryFaultIsNotReportedAsADeletedDocument:
         table = _table()
         table.get_item.return_value = {"Item": {"PK": f"doc#{KEY}"}}
         s3 = _s3()
-        s3.get_paginator.side_effect = RuntimeError("no access")
+        _fail_version_listings(s3)
 
         result = delete_single_document(KEY, table, s3, "in", "out")
 
@@ -2490,8 +2517,9 @@ class TestAThrottleIsRetriedBeforeItBecomesAFailure:
     def test_the_backoff_grows_and_is_capped(self, monkeypatch, recorded_sleeps):
         """Bounded on purpose: this ladder sits *above* the client's own.
 
-        A bare `boto3.resource("dynamodb")` runs botocore's `legacy` retry mode, whose
-        DynamoDB entry allows 10 attempts, so the two layers multiply. The cap is what
+        A bare `boto3.resource("dynamodb")` retries beneath it in botocore's default
+        mode (`legacy`, 10 DynamoDB attempts, before botocore 1.44.0; `standard`, 4,
+        from 1.44.0), so the two layers multiply. The cap is what
         keeps the worst case this one adds a number that can be stated.
         """
         monkeypatch.setattr("idp_common.delete_documents.RETRY_MAX_ATTEMPTS", 8)
@@ -2515,8 +2543,8 @@ class TestAThrottleIsRetriedBeforeItBecomesAFailure:
     def test_the_ladder_stops_once_its_seconds_budget_is_spent(self, monkeypatch):
         """The limit that binds when each attempt is slow, which is the real case.
 
-        One attempt here is a whole *client* call, and a client in botocore's default
-        `legacy` mode spends up to 25.5s of its own retries inside one of them for
+        One attempt here is a whole *client* call, and a client in botocore's `legacy`
+        mode (the default before 1.44.0) spends up to 25.5s of its own retries inside one of them for
         DynamoDB — so four attempts of this ladder is up to 103s, past the 60s timeout on
         the delete resolver and the 29s on its dispatcher. A ladder that outlives its
         caller reports nothing at all.

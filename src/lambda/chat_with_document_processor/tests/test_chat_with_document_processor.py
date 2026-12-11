@@ -159,6 +159,28 @@ def _dynamodb_resource(
 #: supplies it. The processor resolves the scope from the email in here.
 _VERIFIED_IDENTITY = {"claims": {"email": "scoped.user@example.com"}}
 
+#: A cached full text holding one page, shaped the way both writers write it, so a
+#: turn on a one-page document takes the cache-hit branch.
+_CACHED_ONE_PAGE = b"<page-number>1</page-number>\nFULL DOC TEXT\n"
+
+
+
+def _answer_document_rows_only(tracking_table):
+    """Serve the tracking double's document row for ``doc#`` keys only.
+
+    The processor also reads the ``testrun#<id>`` record a document key's first
+    folder could name, for a caller without Test Studio; a double that answered
+    every key with the document row would report every document as a Test Studio
+    run's.
+    """
+    if tracking_table.get_item.side_effect is not None:
+        return tracking_table  # already key-aware
+    document = tracking_table.get_item.return_value
+    tracking_table.get_item.side_effect = lambda Key, **_kwargs: (
+        {} if str(Key.get("PK", "")).startswith("testrun#") else document
+    )
+    return tracking_table
+
 
 def _install_capture_sink(index, publishes: list[dict]) -> None:
     """Install an emission sink on the processor that records every event.
@@ -210,14 +232,13 @@ class TestProcessorHappyPath:
                 ],
             }
         }
-        dyn_resource = _dynamodb_resource(tracking_table)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
 
-        # Pretend the cached fulltext already exists so we don't need to
-        # exercise the page-assembly branch.
+        # get_object answers the cache read with non-empty text, so the turn
+        # uses the cached fulltext and does not exercise the page-assembly branch.
         s3 = MagicMock()
-        s3.head_object.return_value = {}
         s3.get_object.return_value = {
-            "Body": MagicMock(read=MagicMock(return_value=b"FULL DOC TEXT")),
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
         }
 
         # Bedrock mock: return a streaming response with several deltas.
@@ -294,12 +315,11 @@ class TestProcessorOpenAIResponses:
                 ],
             }
         }
-        dyn_resource = _dynamodb_resource(tracking_table)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
 
         s3 = MagicMock()
-        s3.head_object.return_value = {}
         s3.get_object.return_value = {
-            "Body": MagicMock(read=MagicMock(return_value=b"FULL DOC TEXT")),
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
         }
 
         # converse_stream must NOT be called for OpenAI models.
@@ -375,6 +395,7 @@ def _run_scope_turn(
     doc_config_version: str | None = "secret-v1",
     users_store: dict | None = None,
     users_get_item_error: Exception | None = None,
+    item_extra: dict | None = None,
 ) -> tuple:
     """Run one chat turn against a restricted document and report the outcome.
 
@@ -385,10 +406,11 @@ def _run_scope_turn(
     item = {"PK": "doc#uploads/restricted.pdf", "SK": "none", "Pages": []}
     if doc_config_version is not None:
         item["ConfigVersion"] = doc_config_version
+    item.update(item_extra or {})
     tracking_table = MagicMock()
     tracking_table.get_item.return_value = {"Item": item}
     dyn_resource = _dynamodb_resource(
-        tracking_table,
+        _answer_document_rows_only(tracking_table),
         users_items=users_items,
         users_query_error=users_query_error,
         users_store=users_store,
@@ -403,9 +425,8 @@ def _run_scope_turn(
     # Everything downstream of the scope gate is stubbed so a turn that gets past
     # it completes, and "did Bedrock get called" is a clean signal either way.
     s3 = MagicMock()
-    s3.head_object.return_value = {}
     s3.get_object.return_value = {
-        "Body": MagicMock(read=MagicMock(return_value=b"DOC")),
+        "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
     }
 
     env = {}
@@ -477,6 +498,42 @@ class TestProcessorRBAC:
             index,
             {"identity": _VERIFIED_IDENTITY},
             users_items=[{"allowedConfigVersions": ["secret-v1", "other-v2"]}],
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert bedrock.converse_stream.call_count == 1
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("groups", [["Viewer"], ["Reviewer"]])
+    def test_a_test_run_document_is_denied_to_a_role_without_test_studio(
+        self, groups
+    ):
+        import index
+
+        identity = {"claims": {**_VERIFIED_IDENTITY["claims"], "cognito:groups": groups}}
+        result, publishes, bedrock, _users = _run_scope_turn(
+            index,
+            {"identity": identity},
+            users_items=[],
+            item_extra={"SubmissionSource": "test-studio"},
+        )
+
+        assert result == {"ok": False, "reason": "scope_denied"}
+        bedrock.converse_stream.assert_not_called()
+        err = [p for p in publishes if p.get("method") == "assistant_error"]
+        assert "configuration" in err[0]["content"].lower()
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("groups", [["Author"], ["Annotator"], ["Admin"]])
+    def test_a_test_run_document_is_allowed_to_a_role_with_test_studio(self, groups):
+        import index
+
+        identity = {"claims": {**_VERIFIED_IDENTITY["claims"], "cognito:groups": groups}}
+        result, _publishes, bedrock, _users = _run_scope_turn(
+            index,
+            {"identity": identity},
+            users_items=[],
+            item_extra={"TestSetId": "set-1"},
         )
 
         assert result == {"ok": True, "turnId": "t-1"}
@@ -1021,7 +1078,7 @@ class TestProcessorScopeFailsClosed:
         import index
 
         tracking_table = MagicMock()
-        dyn_resource = _dynamodb_resource(tracking_table, users_items=[])
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table), users_items=[])
 
         with patch.object(index, "_dynamodb", dyn_resource):
             assert (
@@ -1114,6 +1171,592 @@ class TestProcessorValidation:
         assert publishes and publishes[0]["method"] == "assistant_error"
 
 
+_DOC_KEY = "uploads/cached.pdf"
+_FULLTEXT_KEY = f"{_DOC_KEY}/summary/fulltext.txt"
+
+
+class TestProcessorFullTextCache:
+    """A chat turn cannot empty, truncate or overwrite the per-document text cache.
+
+    S3 is moto's, so the conditional puts (``IfNoneMatch`` / ``IfMatch``) are
+    evaluated by moto's implementation of them rather than by a stub written for
+    this test. The tracking row is a double, like the rest of this module.
+    """
+
+    @staticmethod
+    def _page(page_id: int) -> dict:
+        return {
+            "Id": page_id,
+            "TextUri": f"s3://output-bucket/{_DOC_KEY}/pages/{page_id}/result.txt",
+        }
+
+    def _turn(
+        self,
+        s3,
+        document: dict,
+        before_put=None,
+        row_on_reread: dict | None = None,
+        messages_table=None,
+    ):
+        """Run one turn against ``document`` and return ``(result, bedrock, publishes)``.
+
+        ``before_put`` runs just before the processor's first ``put_object``, to
+        model a write that lands between the turn's read of the cache and its own.
+        ``row_on_reread`` replaces the tracking row from its second read on, to model
+        a new run starting while the turn assembles the text. ``messages_table``
+        runs the turn as the REST (poll) path does: no emission sink, and the reply
+        persisted to that ChatMessages table double.
+        """
+        import index
+
+        def _row(fields: dict) -> dict:
+            return {
+                "Item": {
+                    "PK": f"doc#{_DOC_KEY}",
+                    "SK": "none",
+                    "ConfigVersion": "default",
+                }
+                | fields
+            }
+
+        tracking_table = MagicMock()
+        rows = [_row(document)]
+        if row_on_reread is not None:
+            rows.append(_row(row_on_reread))
+        tracking_table.get_item.side_effect = lambda Key, **_kwargs: (
+            {}
+            if str(Key.get("PK", "")).startswith("testrun#")
+            else (rows.pop(0) if len(rows) > 1 else rows[0])
+        )
+        bedrock = MagicMock()
+        bedrock.converse_stream.return_value = {
+            "stream": iter(_make_stream_events(["answer"]))
+        }
+        publishes: list[dict] = []
+        if messages_table is None:
+            _install_capture_sink(index, publishes)
+        else:
+            index.set_sink(None)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table), users_items=[])
+        if messages_table is not None:
+            by_name = dyn_resource.Table.side_effect
+            dyn_resource.Table.side_effect = lambda name: (
+                messages_table if name == "chat-messages" else by_name(name)
+            )
+
+        real_put = s3.put_object
+        pending = [before_put] if before_put is not None else []
+
+        def _put(**kwargs):
+            if pending:
+                pending.pop()()
+            return real_put(**kwargs)
+
+        with (
+            patch.object(s3, "put_object", side_effect=_put),
+            patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(
+                index,
+                "_CHAT_MESSAGES_TABLE",
+                "chat-messages" if messages_table is not None else "",
+            ),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(
+                index,
+                "_resolve_chat_settings",
+                return_value={
+                    "model_id": "us.amazon.nova-lite-v1:0",
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                    "reasoning_effort": None,
+                },
+            ),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": _DOC_KEY,
+                    "modelId": "",
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                None,
+            )
+        return result, bedrock, publishes
+
+    @staticmethod
+    def _cache(s3) -> bytes | None:
+        try:
+            return s3.get_object(Bucket="output-bucket", Key=_FULLTEXT_KEY)[
+                "Body"
+            ].read()
+        except ClientError:
+            return None
+
+    @staticmethod
+    def _sent_text(bedrock) -> str:
+        messages = bedrock.converse_stream.call_args.kwargs["messages"]
+        return messages[-1]["content"][0]["text"]
+
+    @pytest.fixture
+    def s3(self):
+        import boto3
+        from moto import mock_aws
+
+        with mock_aws():
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket="output-bucket")
+            for page_id, text in ((1, "PAGE ONE"), (2, "PAGE TWO")):
+                client.put_object(
+                    Bucket="output-bucket",
+                    Key=f"{_DOC_KEY}/pages/{page_id}/result.txt",
+                    Body=text.encode(),
+                )
+            yield client
+
+    @pytest.mark.unit
+    def test_a_turn_before_any_page_text_writes_no_cache_and_skips_the_model(self, s3):
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "QUEUED", "Pages": []}
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        assert self._cache(s3) is None
+        bedrock.converse_stream.assert_not_called()
+        assert publishes[-1]["method"] == "assistant_error"
+        assert "not available yet" in publishes[-1]["content"]
+
+    @pytest.mark.unit
+    def test_a_finished_document_with_no_readable_text_says_so(self, s3):
+        s3.delete_object(Bucket="output-bucket", Key=f"{_DOC_KEY}/pages/1/result.txt")
+
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1)]}
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert self._cache(s3) is None
+        assert "No text could be read" in publishes[-1]["content"]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("status", ["QUARANTINED", "FAILED", "ABORTED"])
+    def test_a_terminal_document_with_no_text_is_not_told_to_wait(self, s3, status):
+        result, _, publishes = self._turn(s3, {"ObjectStatus": status, "Pages": []})
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        assert "No text could be read" in publishes[-1]["content"]
+        assert "not available yet" not in publishes[-1]["content"]
+
+    @staticmethod
+    def _queued(offset_hours: int) -> str:
+        from datetime import datetime, timedelta, timezone
+
+        return (datetime.now(timezone.utc) + timedelta(hours=offset_hours)).isoformat()
+
+    @pytest.mark.unit
+    def test_a_cache_from_a_previous_run_is_rebuilt_once_finished(self, s3):
+        # The cache was written, then the key was re-uploaded: the new run's
+        # QueuedTime is later than the cached object.
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"OLD UPLOAD")
+
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(+1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert "OLD UPLOAD" not in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+    @pytest.mark.unit
+    def test_a_cache_from_a_previous_run_is_ignored_but_kept_while_running(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"OLD UPLOAD")
+
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "RUNNING",
+                "QueuedTime": self._queued(+1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "OLD UPLOAD" not in self._sent_text(bedrock)
+        assert self._cache(s3) == b"OLD UPLOAD"
+
+    @pytest.mark.unit
+    def test_a_previous_uploads_cache_is_not_answered_from_before_new_text(self, s3):
+        # Re-upload under the same key: the purge removed pages/ but not the
+        # previous document's cache, and the new run has no page text yet.
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"OLD UPLOAD")
+
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "QUEUED", "QueuedTime": self._queued(+1), "Pages": []}
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert "not available yet" in publishes[-1]["content"]
+        assert self._cache(s3) == b"OLD UPLOAD"
+
+    @pytest.mark.unit
+    def test_a_cache_deleted_before_the_replacing_write_is_created(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        def _deleted():
+            s3.delete_object(Bucket="output-bucket", Key=_FULLTEXT_KEY)
+
+        result, _, _ = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_deleted,
+        )
+
+        assert result["ok"] is True
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+    @staticmethod
+    def _summarization_copy(*page_texts: str) -> bytes:
+        """A cache body in the shape ``SummarizationService._get_all_text`` writes."""
+        return "".join(
+            f"<page-number>{n}</page-number>\n{text}\n\n"
+            for n, text in enumerate(page_texts, start=1)
+        ).encode()
+
+    @pytest.mark.unit
+    def test_a_cache_written_for_the_current_run_is_used(self, s3):
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=_FULLTEXT_KEY,
+            Body=self._summarization_copy("SUMMARY ONE", "SUMMARY TWO"),
+        )
+
+        _, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert "SUMMARY TWO" in self._sent_text(bedrock)
+        assert "PAGE ONE" not in self._sent_text(bedrock)
+
+    @pytest.mark.unit
+    def test_a_cache_missing_a_page_is_rebuilt(self, s3):
+        # A page read failed when this copy was written: it holds one of two pages.
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=_FULLTEXT_KEY,
+            Body=self._summarization_copy("SUMMARY ONE"),
+        )
+
+        _, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert "PAGE TWO" in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE TWO" in cached
+
+    @pytest.mark.unit
+    def test_a_cache_from_before_a_later_step_rerun_is_rebuilt(self, s3):
+        # A page-text edit reruns from a later step: QueuedTime keeps its old
+        # value, and only WorkflowStartTime moves past the cached object.
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"BEFORE EDIT")
+
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-2),
+                "WorkflowStartTime": self._queued(+1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "BEFORE EDIT" not in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+    @pytest.mark.unit
+    def test_text_read_before_a_later_step_rerun_started_is_not_cached(self, s3):
+        queued = self._queued(-2)
+        result, _, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": queued,
+                "WorkflowStartTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+            row_on_reread={
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": queued,
+                "WorkflowStartTime": self._queued(0),
+                "Pages": [self._page(1), self._page(2)],
+            },
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_text_read_before_a_new_run_started_is_not_cached(self, s3):
+        # The turn reads a COMPLETED row; by the time it is about to write, a
+        # reprocess has purged the output and re-queued the document.
+        result, bedrock, _ = self._turn(
+            s3,
+            {
+                "ObjectStatus": "COMPLETED",
+                "QueuedTime": self._queued(-1),
+                "Pages": [self._page(1), self._page(2)],
+            },
+            row_on_reread={
+                "ObjectStatus": "QUEUED",
+                "QueuedTime": self._queued(0),
+                "Pages": [],
+            },
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_the_rest_path_persists_the_no_text_reply(self, s3):
+        """The REST route installs no sink, so the stored row is the whole reply."""
+        messages = MagicMock()
+
+        result, bedrock, publishes = self._turn(
+            s3, {"ObjectStatus": "QUEUED", "Pages": []}, messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert publishes == []
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        assert stored[0]["PK"] == stored[1]["PK"] == "s-1"
+        assert "not available yet" in stored[1]["content"]
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_the_finished_statuses_are_the_document_services(self):
+        """``_FINISHED_OBJECT_STATUSES`` against idp_common's own terminal map.
+
+        Read from the source with ``ast`` because this suite stubs ``idp_common``
+        (``tests/conftest.py``), so the authority cannot be imported here.
+        """
+        import ast
+
+        import index
+
+        lib = Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common"
+        status_values = {}
+        for node in ast.walk(ast.parse((lib / "models.py").read_text())):
+            if isinstance(node, ast.ClassDef) and node.name == "Status":
+                for stmt in node.body:
+                    if isinstance(stmt, ast.Assign) and isinstance(
+                        stmt.value, ast.Constant
+                    ):
+                        status_values[stmt.targets[0].id] = stmt.value.value
+        terminal = None
+        service = (lib / "dynamodb/service.py").read_text()
+        for node in ast.walk(ast.parse(service)):
+            if (
+                isinstance(node, ast.Assign)
+                and getattr(node.targets[0], "id", None) == "_TERMINAL_WORKFLOW_STATUS"
+            ):
+                terminal = {status_values[key.attr] for key in node.value.keys}
+        assert terminal, (
+            "found no `_TERMINAL_WORKFLOW_STATUS = {Status.X: ...}` dict literal in "
+            "idp_common/dynamodb/service.py: if its definition changed shape, "
+            "update this parser"
+        )
+        assert set(index._FINISHED_OBJECT_STATUSES) == terminal
+
+    @pytest.mark.unit
+    def test_a_cache_write_that_fails_client_side_does_not_fail_the_turn(self, s3):
+        from botocore.exceptions import EndpointConnectionError
+
+        def _connection_drops():
+            raise EndpointConnectionError(endpoint_url="https://s3.example")
+
+        result, bedrock, publishes = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_connection_drops,
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert publishes[-1]["method"] == "assistant_final"
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_a_turn_while_the_run_is_in_flight_answers_but_writes_no_cache(self, s3):
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "RUNNING", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_a_finished_document_missing_a_pages_text_is_not_cached(self, s3):
+        s3.delete_object(Bucket="output-bucket", Key=f"{_DOC_KEY}/pages/2/result.txt")
+
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) is None
+
+    @pytest.mark.unit
+    def test_a_finished_page_without_text_is_cached_once_and_reused(self, s3):
+        # On a COMPLETED document a page with no TextUri has no text; it must not
+        # make every later turn re-read every page.
+        document = {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), {"Id": 2}]}
+
+        result, _, _ = self._turn(s3, document)
+        assert result["ok"] is True
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE ONE" in cached
+
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=f"{_DOC_KEY}/pages/1/result.txt",
+            Body=b"CHANGED",
+        )
+        _, bedrock, publishes = self._turn(s3, document)
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert "CHANGED" not in self._sent_text(bedrock)
+        # The second turn answered from the cache without assembling the pages.
+        assert not [
+            p for p in publishes if p["content"].startswith("Loading document text")
+        ]
+
+    @pytest.mark.unit
+    def test_a_short_copy_is_kept_while_the_missing_page_stays_unreadable(self, s3):
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=_FULLTEXT_KEY,
+            Body=self._summarization_copy("SUMMARY ONE"),
+        )
+        s3.delete_object(Bucket="output-bucket", Key=f"{_DOC_KEY}/pages/2/result.txt")
+
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "SUMMARY ONE" in self._sent_text(bedrock)
+        assert self._cache(s3) == self._summarization_copy("SUMMARY ONE")
+
+    @pytest.mark.unit
+    def test_a_finished_document_is_cached_once_with_every_page(self, s3):
+        document = {
+            "ObjectStatus": "COMPLETED",
+            "Pages": [self._page(1), self._page(2)],
+        }
+
+        self._turn(s3, document)
+        cached = self._cache(s3)
+        assert cached is not None
+        assert b"PAGE ONE" in cached and b"PAGE TWO" in cached
+
+        # The second turn reads the cache: changing a page's text does not
+        # reach the model, which is what being built once means.
+        s3.put_object(
+            Bucket="output-bucket",
+            Key=f"{_DOC_KEY}/pages/1/result.txt",
+            Body=b"CHANGED",
+        )
+        _, bedrock, _ = self._turn(s3, document)
+        assert "PAGE ONE" in self._sent_text(bedrock)
+        assert "CHANGED" not in self._sent_text(bedrock)
+
+    @pytest.mark.unit
+    def test_an_empty_cache_is_ignored_and_replaced_with_the_page_text(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        result, bedrock, _ = self._turn(
+            s3, {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]}
+        )
+
+        assert result["ok"] is True
+        assert "PAGE TWO" in self._sent_text(bedrock)
+        cached = self._cache(s3)
+        assert cached is not None and b"PAGE TWO" in cached
+
+    @pytest.mark.unit
+    def test_an_empty_cache_on_an_unfinished_document_is_left_alone(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        result, bedrock, _ = self._turn(s3, {"ObjectStatus": "QUEUED", "Pages": []})
+
+        assert result == {"ok": False, "reason": "text_unavailable"}
+        bedrock.converse_stream.assert_not_called()
+        assert self._cache(s3) == b""
+
+    @pytest.mark.unit
+    def test_a_cache_written_during_the_turn_is_not_overwritten(self, s3):
+        def _summarization_writes():
+            s3.put_object(
+                Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT"
+            )
+
+        result, _, _ = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_summarization_writes,
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) == b"SUMMARY TEXT"
+
+    @pytest.mark.unit
+    def test_an_empty_cache_rewritten_during_the_turn_is_not_overwritten(self, s3):
+        s3.put_object(Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"")
+
+        def _summarization_writes():
+            s3.put_object(
+                Bucket="output-bucket", Key=_FULLTEXT_KEY, Body=b"SUMMARY TEXT"
+            )
+
+        result, _, _ = self._turn(
+            s3,
+            {"ObjectStatus": "COMPLETED", "Pages": [self._page(1), self._page(2)]},
+            before_put=_summarization_writes,
+        )
+
+        assert result["ok"] is True
+        assert self._cache(s3) == b"SUMMARY TEXT"
+
+
 class TestProcessorModelIdSuffixes:
     """Verify the processor's model-ID-suffix handling for Bedrock Converse:
 
@@ -1146,12 +1789,11 @@ class TestProcessorModelIdSuffixes:
                 ],
             }
         }
-        dyn_resource = _dynamodb_resource(tracking_table)
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
 
         s3 = MagicMock()
-        s3.head_object.return_value = {}
         s3.get_object.return_value = {
-            "Body": MagicMock(read=MagicMock(return_value=b"DOC")),
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
         }
 
         bedrock = MagicMock()
@@ -1516,3 +2158,305 @@ def test_the_default_chat_model_is_the_one_the_swap_writes(
     else:
         monkeypatch.setenv("AWS_REGION", region)
     assert index._default_model_for_region() == expected
+
+
+#: An AWS SDK refusal as the model call reports it: the message names the
+#: processor's assumed role, the account and the resource it was refused on.
+_SDK_REFUSAL = ClientError(
+    {
+        "Error": {
+            "Code": "AccessDeniedException",
+            "Message": (
+                "User: arn:aws:sts::123456789012:assumed-role/stack-ChatRole/"
+                "stack-ChatFunction is not authorized to perform: "
+                "bedrock:InvokeModelWithResponseStream on resource: "
+                "arn:aws:bedrock:us-east-1:123456789012:foundation-model/x"
+            ),
+        }
+    },
+    "ConverseStream",
+)
+
+
+def _assert_names_nothing_internal(text: str) -> None:
+    assert "123456789012" not in text
+    assert "arn:aws" not in text
+    assert "assumed-role" not in text
+    assert "ChatRole" not in text
+    assert "Request ID: req-1" in text
+
+
+class TestUnexpectedFailureText:
+    """An unexpected failure reaches the caller as a request id, never SDK text.
+
+    Both delivery paths are covered: the streamed ``assistant_error`` event, and
+    the reply stored in ChatMessages that a polling client reads back.
+    """
+
+    def _turn(self, messages_table=None):
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {
+                "PK": "doc#uploads/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "default",
+                "Pages": [
+                    {"Id": 1, "TextUri": "s3://output-bucket/uploads/x.pdf/pages/1.txt"}
+                ],
+            }
+        }
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
+        if messages_table is not None:
+            by_name = dyn_resource.Table.side_effect
+            dyn_resource.Table.side_effect = lambda name: (
+                messages_table if name == "chat-messages" else by_name(name)
+            )
+        s3 = MagicMock()
+        s3.get_object.return_value = {
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.side_effect = _SDK_REFUSAL
+        publishes: list[dict] = []
+        if messages_table is None:
+            _install_capture_sink(index, publishes)
+        else:
+            index.set_sink(None)
+        with (
+            patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(
+                index,
+                "_CHAT_MESSAGES_TABLE",
+                "chat-messages" if messages_table is not None else "",
+            ),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(
+                index,
+                "_resolve_chat_settings",
+                return_value={
+                    "model_id": "us.amazon.nova-lite-v1:0",
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                    "reasoning_effort": None,
+                },
+            ),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": "uploads/x.pdf",
+                    "modelId": "",
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                MagicMock(aws_request_id="req-1"),
+            )
+        return result, publishes
+
+    @pytest.mark.unit
+    def test_the_streamed_error_carries_a_request_id_not_the_sdk_text(self):
+        result, publishes = self._turn()
+
+        errors = [p for p in publishes if p["method"] == "assistant_error"]
+        assert len(errors) == 1
+        _assert_names_nothing_internal(errors[0]["content"])
+        _assert_names_nothing_internal(result["error"])
+
+    @pytest.mark.unit
+    def test_the_stored_reply_carries_a_request_id_not_the_sdk_text(self):
+        messages = MagicMock()
+
+        self._turn(messages_table=messages)
+
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        _assert_names_nothing_internal(stored[1]["content"])
+
+    @pytest.mark.unit
+    def test_a_missing_document_is_still_reported_as_not_found(self):
+        import index
+
+        messages = MagicMock()
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {}
+        dyn_resource = MagicMock()
+        dyn_resource.Table.side_effect = lambda name: (
+            messages if name == "chat-messages" else tracking_table
+        )
+        index.set_sink(None)
+        with (
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(index, "_CHAT_MESSAGES_TABLE", "chat-messages"),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": "uploads/missing.pdf",
+                    "modelId": "",
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                MagicMock(aws_request_id="req-1"),
+            )
+
+        assert result == {"ok": False, "reason": "document_not_found"}
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert stored[1]["content"] == "This document was not found."
+
+
+class TestProcessorModelChoice:
+    """The processor holds a turn to the models the chat panel offers.
+
+    The REST resolver and the streaming route refuse an unoffered ``modelId``
+    with a 400 before the turn starts; this is the same rule where the work
+    happens, for an invocation that reaches the processor another way.
+    """
+
+    def _run(self, model_id, *, offered, configured="us.amazon.nova-lite-v1:0"):
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {
+                "PK": "doc#uploads/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "default",
+                "Pages": [
+                    {"Id": 1, "TextUri": "s3://output-bucket/uploads/x.pdf/pages/1.txt"},
+                ],
+            }
+        }
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
+        s3 = MagicMock()
+        s3.get_object.return_value = {
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.return_value = {
+            "stream": iter(_make_stream_events(["ok"]))
+        }
+        publishes: list[dict] = []
+        _install_capture_sink(index, publishes)
+        with (
+            patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(index, "load_offered_chat_models", return_value=offered),
+            patch.object(
+                index,
+                "_resolve_chat_settings",
+                return_value={
+                    "model_id": configured,
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                },
+            ),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is this?",
+                    "s3Uri": "uploads/x.pdf",
+                    "modelId": model_id,
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                None,
+            )
+        return result, bedrock, publishes
+
+    @pytest.mark.unit
+    def test_an_unoffered_model_is_refused_and_bedrock_is_not_called(self):
+        result, bedrock, publishes = self._run(
+            "qwen.qwen3-vl-235b-a22b", offered=["us.amazon.nova-pro-v1:0"]
+        )
+        assert result == {"ok": False, "reason": "model_not_offered"}
+        bedrock.converse_stream.assert_not_called()
+        assert publishes[-1]["method"] == "assistant_error"
+
+    @pytest.mark.unit
+    def test_an_offered_model_is_the_one_invoked(self):
+        result, bedrock, _ = self._run(
+            "us.amazon.nova-pro-v1:0", offered=["us.amazon.nova-pro-v1:0"]
+        )
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert (
+            bedrock.converse_stream.call_args.kwargs["modelId"]
+            == "us.amazon.nova-pro-v1:0"
+        )
+
+    @pytest.mark.unit
+    def test_the_profiles_own_model_is_accepted_when_not_in_the_enum(self):
+        result, bedrock, _ = self._run(
+            "custom.model-v1", offered=[], configured="custom.model-v1"
+        )
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert bedrock.converse_stream.call_args.kwargs["modelId"] == "custom.model-v1"
+
+
+class TestDefaultSystemPrompt:
+    """The fallback prompt used when the configuration holds none.
+
+    The handler sends the chat model one user message holding the document text
+    and the current question, so the fallback must not tell it to use earlier
+    turns.
+    The vendored-copy drift test only proves the two Lambda copies agree; this
+    pins the text itself and ties it to the shipped default in ``base-chat.yaml``.
+    """
+
+    EXPECTED = (
+        "You are an assistant that answers questions about the attached document "
+        "text. If you don't know the answer, say so. Do not invent information. "
+        "Respond in plain text, not JSON."
+    )
+
+    @staticmethod
+    def _shipped_default_prompt() -> str:
+        """Read ``chat.system_prompt`` (a ``>-`` folded scalar) from the shipped YAML."""
+        path = (
+            Path(__file__).resolve().parents[4]
+            / "lib/idp_common_pkg/idp_common/config/system_defaults/base-chat.yaml"
+        )
+        match = re.search(
+            r"^  system_prompt: >-\n((?:    \S.*\n?)+)",
+            path.read_text(),
+            re.MULTILINE,
+        )
+        assert match, f"chat.system_prompt folded block not found in {path}"
+        return " ".join(line.strip() for line in match.group(1).splitlines())
+
+    def test_fallback_prompt_text_is_pinned(self):
+        import index
+
+        assert index.DEFAULT_SYSTEM_PROMPT == self.EXPECTED
+        assert "history" not in index.DEFAULT_SYSTEM_PROMPT.lower()
+
+    def test_fallback_prompt_matches_the_shipped_default(self):
+        import index
+
+        assert index.DEFAULT_SYSTEM_PROMPT == self._shipped_default_prompt()
+
+    def test_empty_configuration_uses_the_fallback_prompt(self):
+        import index
+
+        with patch.object(index, "get_config", return_value={}):
+            settings = index._resolve_chat_settings("v1")
+        assert settings["system_prompt"] == self.EXPECTED
+
+    def test_configured_prompt_replaces_the_fallback(self):
+        import index
+
+        config = {
+            "chat": {"system_prompt": "Answer from the attached transcript."},
+            "summarization": {"system_prompt": "Summarize the document."},
+        }
+        with patch.object(index, "get_config", return_value=config):
+            settings = index._resolve_chat_settings("v1")
+        assert settings["system_prompt"] == "Answer from the attached transcript."

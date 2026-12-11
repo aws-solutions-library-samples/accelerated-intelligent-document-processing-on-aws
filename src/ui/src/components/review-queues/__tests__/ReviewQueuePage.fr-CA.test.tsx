@@ -16,7 +16,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import type { ButtonDropdownWrapper, ModalWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { I18n } from 'aws-amplify/utils';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReviewItem } from '../../../graphql/generated/operation-types';
@@ -90,7 +90,7 @@ const DEFAULT_QUEUE = {
   priority: 50,
   checklist: [],
   rejectReasons: [],
-  skipReasons: [],
+  releaseReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: [],
   isDefaultQueue: true,
@@ -373,7 +373,7 @@ describe("a production queue's page under en, for an Admin", () => {
       'Assign…',
       'Unassign',
       'Move to another queue…',
-      'Remove from queue…',
+      'Skip review…',
     ]);
     expect(disabledReason(menu, 'unassign')).toBe('This item is not assigned');
   });

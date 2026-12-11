@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router';
 import { SpaceBetween } from '@cloudscape-design/components';
 import { fetchSharedAuthSession } from '../../api/auth-session';
 
@@ -14,14 +14,16 @@ import useSubscribeFeature from '../../hooks/use-subscribe-feature';
 import useUnsubscribeFeature from '../../hooks/use-unsubscribe-feature';
 import { DEFAULT_LOCALE } from '../../i18n/locales';
 import { useOptionalLocale } from '../../i18n/LocaleProvider';
-import type { FeatureContext } from '../../types/feature-platform';
+import type { FeatureHostContext } from '../../types/feature-platform';
 // Region this stack runs in — used only to name the Region in the
 // "not available in <region>" message. The server-side catalog resolver is
 // authoritative about availability; this is display text.
 import { awsRegion } from '../../aws-exports';
+import { FEATURES_PATH_PREFIX } from '../../routes/constants';
 
 import FeatureLoader from './FeatureLoader';
 import FeatureCatalogBrowser from './FeatureCatalogBrowser';
+import LandingUpdateNotice from './LandingUpdateNotice';
 import { resolveFeatureDocsUrl } from './feature-docs-url';
 import { isUnverifiedGrant, isVerifiedEntitlement, licenseModeMismatchNote, unverifiedReason } from './entitlement-source';
 import {
@@ -54,6 +56,13 @@ export interface FeaturePageProps {
    * this unset is the normal case (no route passes it).
    */
   marketplaceUrls?: Record<string, string>;
+  /**
+   * The feature is the stack's landing page (`DefaultFeatureId`), shown
+   * full-bleed: the version notice appears only when an update is available, as
+   * one line, and the subscription notices only to Admins. Everything else, the
+   * not-installed and expired states included, is as for any other feature.
+   */
+  landing?: boolean;
 }
 
 async function getAuthToken(): Promise<string> {
@@ -79,9 +88,13 @@ async function getAuthToken(): Promise<string> {
  *   | ACTIVE      | yes, <v   | non-adm | Feature UI + UpdateAvailable (no btn) |
  *   | EXPIRED     | yes       | any     | Feature UI blurred + Renew  |
  */
-const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, mainStackName, marketplaceUrls }) => {
-  const params = useParams<{ featureId?: string }>();
+const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, mainStackName, marketplaceUrls, landing = false }) => {
+  const params = useParams<{ featureId?: string; '*'?: string }>();
   const featureId = featureIdOverride ?? params.featureId ?? '';
+  // Everything below /features/<featureId>/ — the route is `:featureId/*` — so a
+  // feature can be deep-linked (#/features/insurance-claims/claims/<caseId>).
+  const subPath = (params['*'] ?? '').replace(/^\/+|\/+$/g, '');
+  const routerNavigate = useNavigate();
   const isAdmin = groups.includes('Admin');
 
   const { loading: installedLoading, byId, refresh: refreshInstalled } = useInstalledFeatures();
@@ -102,6 +115,15 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // Subscribe button is deliberately suppressed because it drives the simulator,
   // that left an admin who genuinely needed to subscribe with no button at all.
   const marketplaceUrl = marketplaceUrls?.[featureId] ?? catalogEntry?.marketplaceListingUrl ?? undefined;
+
+  const navigateWithinFeature = useCallback(
+    (nextSubPath: string, options?: { replace?: boolean }) => {
+      const clean = String(nextSubPath ?? '').replace(/^\/+/, '');
+      const base = `${FEATURES_PATH_PREFIX}/${encodeURIComponent(featureId)}`;
+      routerNavigate(clean ? `${base}/${clean}` : base, { replace: options?.replace ?? false });
+    },
+    [routerNavigate, featureId],
+  );
 
   const handleInstall = useCallback(async () => {
     try {
@@ -281,7 +303,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   }
 
   const entitlementSource = entitlement?.source ?? 'none';
-  const context: FeatureContext = {
+  const context: FeatureHostContext = {
     featureId,
     installedVersion: installed.installedVersion,
     featureApiEndpoint: installed.featureApiEndpoint,
@@ -296,10 +318,15 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     // is what makes that flag unusable as a licence gate.
     entitlementVerified: isVerifiedEntitlement(state, entitlementSource),
     locale,
+    subPath,
+    navigate: navigateWithinFeature,
   };
 
   const featureContent = (
     <FeatureLoader
+      // Keyed so another feature gets a fresh loader: the loader's registration
+      // state and its claim on the tools panel belong to one feature.
+      key={featureId}
       featureId={featureId}
       uiBundlePath={installed.uiBundlePath}
       expectedVersion={installed.installedVersion}
@@ -338,6 +365,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // AHEAD of the published latest, and plain inequality then invited the admin
   // to "update" backwards.
   const hasUpdate = installed.updateAvailable && !!installed.latestVersion;
+  // The landing feature is a business user's home page: the subscription notices
+  // are for the Admins who can act on them, and the version notice is a single
+  // line that appears only when there is an update.
+  const showSubscriptionNotice = !landing || isAdmin;
 
   return (
     <SpaceBetween size="l">
@@ -358,7 +389,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
             - `auto` — checks are switched off, so there is no contract to cancel
               (and `auto` is an unverified source, so it lands on the banner
               above). */}
-      {unverifiedGrant ? (
+      {!showSubscriptionNotice ? null : unverifiedGrant ? (
         <UnverifiedSubscriptionBanner
           featureDisplayName={featureDisplayName}
           source={entitlementSource}
@@ -386,7 +417,15 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
           />
         )
       )}
-      {hasUpdate ? (
+      {landing ? (
+        hasUpdate && (
+          <LandingUpdateNotice
+            latestVersion={installed.latestVersion as string}
+            onUpdate={isAdmin ? handleUpdate : undefined}
+            loading={launchLoading}
+          />
+        )
+      ) : hasUpdate ? (
         <UpdateAvailableBanner
           installedVersion={installed.installedVersion}
           latestVersion={installed.latestVersion as string}

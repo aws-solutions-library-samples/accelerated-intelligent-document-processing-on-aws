@@ -184,8 +184,12 @@ an object that is publicly readable. For a module you published to a private buc
 prefix the URL with `s3::` and use the dash form of the S3 host
 (`s3::https://s3-<region>.amazonaws.com/<bucket>/<key>`), which makes Terraform fetch
 it with your AWS credentials. Terraform's S3 getter reads the dotted form
-(`s3.<region>.amazonaws.com`) as a bucket named `s3`; `idp-cli deploy --terraform`
-writes the dash form for you.
+(`s3.<region>.amazonaws.com`) as a bucket named `s3`. The `s3::` getter signs every
+request, so for an object in another account's public bucket it needs your own
+identity policy to allow `s3:GetObject` on it; use the plain HTTPS URL for a public
+module. `idp-cli deploy --terraform` needs neither: it downloads the module itself
+and points Terraform at the extracted copy (see
+[With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
 ### Verifying the archive
 
@@ -297,11 +301,11 @@ idp-cli deploy --terraform --terraform-module-version 0.6.15 \
 The CLI looks the version up in the Region's versions index (the headless or GovCloud
 index with `--headless` or `--govcloud`), downloads the zip at that entry's key, and
 refuses to continue if the zip's SHA-256 differs from the index entry. It writes
-nothing before that check. The check covers the copy the CLI downloads. `terraform init`
-then downloads the module from the same URL again and does not verify it, which is
-also true of the default latest-pointer deploy. To apply exactly the bytes you
-verified, use an extracted copy as the source, as in
-[Verifying the archive](#verifying-the-archive). `--terraform-module-version` cannot be combined with
+nothing before that check. Terraform then runs the copy the CLI checked, extracted
+into `.idp-module/` in the deployment directory, as on the default latest-pointer
+deploy. In your own root configuration, `terraform init` downloads the module itself
+and does not verify it; to apply exactly the bytes you verified there, use an
+extracted copy as the source, as in [Verifying the archive](#verifying-the-archive). `--terraform-module-version` cannot be combined with
 `--terraform-module-url` or with `--from-code`, which name the module themselves.
 In the SDK, pass `module_version` to `client.stack.deploy_terraform` together with
 `pointer_url`. The index is read from beside the pointer.
@@ -612,6 +616,9 @@ variable can be named differently from the root input that feeds it):
 grep -rho 'variable "[a-z0-9_]*__cond"' --include=variables.tf .terraform/modules/idp | sort -u
 ```
 
+In a directory `idp-cli deploy --terraform` wrote, the module is in `.idp-module`
+instead of `.terraform/modules/idp`.
+
 Those `__cond` variables are how the module passes known values to its nested
 modules, and setting one yourself is not a dependable way around the rule: it is read
 only by the conditions of the module that declares it, and the input still reaches
@@ -662,13 +669,44 @@ The command writes a directory, `./idp-terraform/<stack-name>` by default, conta
 a `main.tf` with the `aws` and `awscc` providers configured for the Region and a
 `module "idp"` block, plus a `terraform.tfvars` holding your settings and an
 `idp-cli-parameters.json` recording them by CloudFormation parameter name. Both files
-can hold sensitive values and are created readable by their owner only. It then runs,
-in that directory:
+can hold sensitive values and are created readable by their owner only.
 
-1. `terraform init`, with `-upgrade` only when the module source differs from the one
-   the directory was last initialised with. Otherwise the providers stay at the
-   versions recorded in `.terraform.lock.hcl` instead of moving to the newest release
-   the module allows on every deploy.
+The module zip is downloaded once, by `idp-cli`, and extracted into `.idp-module/` in
+that directory, which `main.tf` names as the module's `source`. Terraform reads a
+local module in place, so `terraform init` makes no module download (it can still
+download providers), needs no access to the
+module's bucket, and runs exactly the bytes `idp-cli` checked against the pointer's or
+the versions index's `sha256` (a module named with `--terraform-module-url` has no
+checksum to check against). An S3 module URL is read with your AWS credentials
+first, so a module in a private bucket works; if S3 refuses that read (`AccessDenied`
+or 403), the same object is read again unsigned, so a public module works even when
+your identity policy grants no `s3:GetObject` on another account's bucket. If both
+reads fail, the error names both. A redeploy replaces `.idp-module/` whole, by extracting the new module beside it, rewriting `main.tf` to record
+its sha256, and only then swapping the two with renames. If a deploy is interrupted,
+the next deploy or `delete --terraform` first makes `.idp-module/` the module
+`main.tf` records, finishing the swap or undoing it, before running `terraform init`. `.idp-module/` belongs to the deployment
+directory as `.terraform/` does: keep it with the directory, because
+`delete --terraform` runs `terraform init` against it. A directory an earlier
+`idp-cli` initialised from an `s3::` source switches to the local copy on its next
+deploy. That deploy runs `terraform init -upgrade` once, because the directory
+records the module it was initialised with by URL rather than by digest. The module's path
+changes with it, so the first plan after the switch can show in-place updates to the
+`filename` of Lambda functions whose code ships inside the module; the code itself is
+unchanged.
+
+This changes only how the module zip is read. The S3 objects the module refers to,
+such as the Lambda code published beside it, are read during `apply` by the AWS
+services that use them, as for a CloudFormation deployment, so the [prerequisite](#prerequisites) about reading the module's bucket still applies to them.
+
+It then runs, in that directory:
+
+1. `terraform init`, with `-upgrade` only when the module differs from the one the
+   directory was last initialised with. The module is compared by the sha256 of its
+   zip, not by its `source`, which is always `./.idp-module`. A new module can raise a
+   provider's minimum version, and `init` without `-upgrade` then fails against the
+   existing `.terraform.lock.hcl`. Otherwise the providers stay at the versions
+   recorded there instead of moving to the newest release the module allows on every
+   deploy.
 2. `terraform plan -out=<file>`, then `terraform show -json` on that plan.
 3. A check of the plan. If any change deletes or replaces a resource that holds data
    or that CloudFormation would have retained, the command stops, lists those
@@ -683,6 +721,22 @@ in that directory:
    `--terraform-allow-replace-stateful` applies such a plan anyway.
 4. `terraform apply` of exactly that saved plan. The plan file is removed afterwards,
    because it holds your settings too.
+5. After an upgrade from a module before 0.6.16 onto 0.6.16 or later, one more
+   `terraform plan`. If it would create an `aws_iam_role_policy`, the command warns,
+   naming each one, and tells you to run the same deploy again: such an upgrade can
+   finish with a role missing one of its inline policies (see
+   [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
+   Nothing is applied from that plan. The deploy you run next is not an upgrade
+   across 0.6.16, so it does not check again: run `terraform plan` in the directory
+   afterwards to confirm nothing is left to create. The check needs the version of
+   the module the deployment was on, which the command reads from `.terraform/` in the
+   directory or, without it, from `.idp-module/`. When an update can read neither (a
+   new directory pointed at an existing state), the command warns
+   that the check did not run and, if the deployment was ever on a module before
+   0.6.16, asks you to run `terraform plan` yourself. A directory a deploy has run in
+   keeps `.idp-module/`, so it decides the check on every later deploy. If the
+   follow-up plan itself fails, that is a warning too: the apply has already
+   succeeded.
 
 The options are:
 
@@ -761,6 +815,18 @@ in. A setting someone changed is left as it is, with a warning, for versioning
 policy (one without a deny on non-TLS requests). Every call on the bucket names your
 account as its expected owner.
 
+`idp-cli delete --terraform` makes the same owner check on the bucket that the
+directory's `backend.tf` names, before it runs `terraform init` or changes anything in
+the directory. If that bucket belongs to another account, or your credentials cannot
+list it, the delete stops with `✗ Error: state bucket <bucket> exists but is not
+readable as a bucket of account <account-id> ...` and exits 1. If the bucket no longer
+exists, it stops with an error saying there is no state of the deployment to destroy.
+Terraform's S3 backend sends no expected owner of its own, so a `terraform` command you
+run by hand in the directory does not get this check, and nor does a `backend.tf` you
+wrote yourself, which `idp-cli` leaves to you. The check reads `backend.tf` as
+`idp-cli` writes it, one setting per line; it does not follow an edit to that file, an
+`override.tf` or a `-backend-config` passed through `TF_CLI_ARGS_init`.
+
 Two directory changes are refused rather than carried out. A directory that already
 holds a local `terraform.tfstate` cannot be switched to `s3`, because moving an
 existing state into S3 (`terraform init -migrate-state`) is not supported yet; it is
@@ -773,8 +839,8 @@ own:
 
 | Permission | Resource | Why |
 |---|---|---|
-| `sts:GetCallerIdentity` | — | the account id in the bucket name |
-| `s3:ListBucket` | the state bucket | `HeadBucket`, and the backend listing the state |
+| `sts:GetCallerIdentity` | — | the account id in the bucket name, and the owner check on delete |
+| `s3:ListBucket` | the state bucket | `HeadBucket` (on deploy and on delete), and the backend listing the state |
 | `s3:CreateBucket`, `s3:PutBucketVersioning`, `s3:PutBucketPublicAccessBlock`, `s3:PutEncryptionConfiguration`, `s3:PutBucketPolicy` | the state bucket | creating it, on the first deploy |
 | `s3:GetBucketVersioning`, `s3:GetBucketPublicAccessBlock`, `s3:GetEncryptionConfiguration`, `s3:GetBucketPolicy` | the state bucket | checking a reused bucket's settings |
 | `s3:GetObject`, `s3:PutObject` | `<bucket>/<stack-name>/terraform.tfstate` | reading and writing the state |
@@ -943,7 +1009,11 @@ idp-cli delete --terraform --stack-name idp-tf
 ```
 
 Add `--terraform-dir DIR` if you deployed with a directory other than the default, and
-`--force` to skip the confirmation. A deployment applied with
+`--force` to skip the confirmation. The delete runs against the deployment directory's
+`.idp-module/`, the module `main.tf` names as its `source`, so that directory has to
+be there: a delete refuses, before running anything, a directory whose `.idp-module/`
+is missing or is not the module `main.tf` records. Copy the deployment directory with
+its dotfiles. A deployment applied with
 `--terraform-assume-role-arn` keeps that role in `main.tf`, so the delete uses it
 too; pass `--terraform-assume-role-arn` to the delete to set or change it, which
 rewrites the two provider blocks before `init`. The command empties the deployment's buckets the
@@ -1076,7 +1146,7 @@ deployment has.
 Your own root configuration does not get this: a variable you do not set takes the
 new module's default, so read the release's `CHANGELOG.md` for changed defaults
 before upgrading it. The `idp-cli` deploy runs `init -upgrade` because the module
-source changed, and refuses the plan if it would delete or replace a stateful
+changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
@@ -1086,9 +1156,14 @@ Three things in the module do what CloudFormation does implicitly on an update:
 
 - **`moved` blocks.** When a release renames a resource or moves it between nested
   stacks, its Terraform address changes, and without help Terraform would destroy
-  the old resource and create a new one. Each release's module carries a `moved.tf`
-  with a block for every address that changed since the previous release, and for
-  every earlier release, so an upgrade that skips releases is covered too.
+  the old resource and create a new one. Each release's module carries `moved`
+  blocks for every address that changed since the previous release, and for every
+  earlier release, so an upgrade that skips releases is covered too. A block is in
+  the `moved.tf` of the module that holds both of its ends (`modules/<name>/moved.tf`
+  in the module tree), and only a move between modules is in the root `moved.tf`.
+  A nested stack that a release starts or stops creating conditionally gets a
+  block too, because its module call changes between `module.<name>` and
+  `module.<name>[0]`, which Terraform does not follow on its own.
   Terraform applies them as part of the plan; there is nothing to run.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a
@@ -1102,6 +1177,28 @@ Three things in the module do what CloudFormation does implicitly on an update:
   Where the result is known to be stable, the module keeps the stored value and
   replaces the resource only when one of its other inputs changes, which is when
   CloudFormation would.
+
+A role's inline policies are named in the module by policy name, as IAM identifies
+them: the address is `aws_iam_role_policy.<role>_<name>`, where `<role>` is the
+role's own resource label and `<name>` is the policy name snake-cased, with the
+role's logical id dropped from its front where SAM prefixed it, and prefixed with
+`p` if what remains is all digits. For example, the policy `SmRolePolicy1` of the
+role `SmRole` is `aws_iam_role_policy.sm_role_policy1`. A policy name written as an
+intrinsic function is keyed by a hash of the expression instead.
+So a release that adds a policy to a role, or reorders the role's list, updates the
+role's other policies in place. Modules up to 0.6.16 named them by position (`<role>_<n>`), and
+the upgrade from such a module moves each one, by name, to its new address.
+
+⚠️ Those moves follow the 0.6.16 module's names. A deployment on an older module
+(0.6.15, the first published) that upgrades straight past 0.6.16 is paired as if it
+were on 0.6.16, so wherever a role's policy order differs between the two it can, as
+on the 0.6.15 to 0.6.16 upgrade, finish the apply without one or more of that role's
+inline policies. Comparing the two modules, the state machine role's policy that
+lets it invoke the pipeline-hooks dispatcher is the one that differs. Run
+`terraform plan` after the apply; if it shows an `aws_iam_role_policy` to create,
+apply again. `idp-cli deploy --terraform` makes that check itself after such an
+upgrade: it plans once more and warns, naming each inline policy still to be created,
+and the remedy is to run the same deploy again. It does not apply that plan.
 
 The plan check in `idp-cli deploy --terraform` is the backstop for anything these
 miss. If you deploy the module from your own configuration, read the plan for
@@ -1214,6 +1311,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 |---|---|---|
 | cfn_nag `F3` | bedrock-agentcore:* covers the AgentCore Gateway and gateway target lifecycle (list, get, create, update, delete); the CloudWatch Logs actions are the deletes that remove the log group and delivery resources older gateways created, and are not wildcards | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `F38` | PassRole is required to delegate the execution role to the Bedrock AgentCore Gateway service, and is scoped to the single AgentCoreGatewayExecutionRole ARN | `AgentCoreGatewayManagerFunction` |
+| cfn_nag `W11` | CloudWatch Logs log-delivery actions (CreateLogDelivery, GetLogDelivery, UpdateLogDelivery, DeleteLogDelivery, ListLogDeliveries, PutResourcePolicy, DescribeResourcePolicies, DescribeLogGroups) accept no resource ARN; Step Functions needs them to deliver execution logs to the stack's log group | `WORKFLOWSSTACK/WorkflowStateMachineRole` |
 | cfn_nag `W11` | CloudWatch Logs require wildcard for log group creation | `MULTIDOCDISCOVERYSTACK/DockerBuildRunFunctionRole` |
 | cfn_nag `W11` | CloudWatch does not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `PATTERNSTACK/MLflowLoggerFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions | `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
@@ -1240,6 +1338,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W12` | Amazon Inspector ListCoverage and ListFindings require wildcard resource per AWS documentation | `PATTERNSTACK/DockerBuildRole` |
 | cfn_nag `W12` | Lambda requires CloudWatch logs permissions | `APIRESOLVERSTACK/AbortTestRunsResolverFunction`, `APIRESOLVERSTACK/AbortWorkflowResolverFunction`, `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/BulkReviewWorkerFunction`, `APIRESOLVERSTACK/ConfigurationResolverFunction`, `APIRESOLVERSTACK/CopyToBaselineResolverFunction`, `APIRESOLVERSTACK/CreateDocumentResolverFunction`, `APIRESOLVERSTACK/DeleteDocumentResolverFunction`, `APIRESOLVERSTACK/DeleteTestsResolverFunction`, `APIRESOLVERSTACK/DiscoveryUploadResolverFunction`, `APIRESOLVERSTACK/DocumentVersionsResolverFunction`, `APIRESOLVERSTACK/GetFileContentsResolverFunction`, `APIRESOLVERSTACK/GetSampleDocumentResolverFunction`, `APIRESOLVERSTACK/ListDocumentsByDateRangeResolverFunction`, `APIRESOLVERSTACK/NotificationsResolverFunction`, `APIRESOLVERSTACK/ProcessChangesResolverFunction`, `APIRESOLVERSTACK/QueryKnowledgeBaseResolverFunction`, `APIRESOLVERSTACK/ReprocessDocumentResolverFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction`, `APIRESOLVERSTACK/SendChatDocumentMessageResolverFunction`, `APIRESOLVERSTACK/TestResultsResolverFunction`, `APIRESOLVERSTACK/TestRunnerFunction`, `APIRESOLVERSTACK/TestSetResolverFunction`, `APIRESOLVERSTACK/UploadResolverFunction`, `BlueprintOptimizationFunction`, `DiscoveryProcessorFunction`, `TestFileCopierFunction`, `TestSetFileCopierFunction` |
 | cfn_nag `W12` | cloudwatch:GetMetricData and resourcegroupstaggingapi:GetResources require * resource — no partition-level scoping available | `DataMartRollupFunction` |
+| cfn_nag `W12` | lambda:CreateEventSourceMapping accepts no resource ARN; the statement is conditioned on lambda:FunctionArn naming the trigger function | `WORKFLOWSSTACK/WorkflowTriggersApiPolicy` |
 | cfn_nag `W35` | This is the logging destination bucket - does not require its own access logging | `LoggingBucket` |
 | cfn_nag `W58` | DLQ not required for Cfn Custom Resource function | `AgentChatProcessorFunction`, `AgentProcessorFunction`, `DOCUMENTKB/S3VectorManagerFunction`, `DOCUMENTKB/StartIngestionJobFunction` |
 | cfn_nag `W58` | DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller | `APIRESOLVERSTACK/AgentChatResolverFunction`, `APIRESOLVERSTACK/GetStepFunctionExecutionResolverFunction` |
@@ -1286,6 +1385,11 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | Reserved concurrency not required; scales on demand | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
 | cfn_nag `W92` | ReservedConcurrentExecutions=12 pins concurrency (was 1, bumped to accommodate the migration state machine's Map MaxConcurrency=8 + 3 scheduled crons + 1 headroom); the setting is present, not absent | `DataMartRollupFunction` |
 | checkov `CKV_AWS_173` | Env vars are non-sensitive (table names, ARNs) | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
+| checkov `CKV_AWS_173` | Environment holds only the log level | `WORKFLOWSSTACK/EngineBuildFunction` |
+| checkov `CKV_AWS_173` | Environment holds table and bucket names and the log level | `WORKFLOWSSTACK/DocumentSignalFunction` |
+| checkov `CKV_AWS_173` | Environment holds table and bucket names, an ARN prefix and the log level | `WORKFLOWSSTACK/WorkflowTriggerFunction` |
+| checkov `CKV_AWS_173` | Environment holds table names, the engine function name and the log level | `WORKFLOWSSTACK/WorkflowsApiFunction` |
+| checkov `CKV_AWS_173` | Environment holds table names, the engine function name, an ARN prefix and the log level | `WORKFLOWSSTACK/WorkflowStepsFunction` |
 | checkov `CKV_AWS_173` | Environment variables contain non-sensitive configuration | `FinetuningDeploymentHandlerFunction`, `FinetuningJobCreatorFunction`, `FinetuningJobStatusCheckerFunction`, `FinetuningJobsResolverFunction`, `FinetuningListDocumentsFunction`, `FinetuningMergeDataFunction`, `FinetuningProcessDocumentFunction` |
 | checkov `CKV_AWS_173` | Environment variables contain non-sensitive configuration values | `APIRESOLVERSTACK/AbortTestRunsResolverFunction`, `APIRESOLVERSTACK/DeleteTestsResolverFunction`, `APIRESOLVERSTACK/TestResultsResolverFunction`, `APIRESOLVERSTACK/TestSetResolverFunction`, `MeteringHourMigrationFunction`, `TestSetZipExtractorFunction` |
 | checkov `CKV_AWS_173` | Environment variables contain non-sensitive configuration values (Cognito pool and group IDs) | `UserManagementFunction`, `UserSyncFunction` |
@@ -1307,6 +1411,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold only resource names, log level and stack name - no sensitive data | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/BulkReviewWorkerFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
+| checkov `CKV_AWS_173` | No environment variables | `WORKFLOWSSTACK/DmnEngineFunction` |
 | checkov `CKV_AWS_173` | No sensitive env vars | `MULTIDOCDISCOVERYSTACK/DockerBuildRunFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction` |
 | checkov `CKV_AWS_99` | Encryption is already enabled with SSE-KMS | `DocumentSectionsCrawlerSecurityConfigurationV2` |
 
@@ -1320,7 +1425,11 @@ A Terraform deployment runs the same functions with the same configuration as a
 CloudFormation deployment of the same version, but these things differ:
 
 - The feature-platform extensions (see [Feature Platform](./feature-platform.md)) still
-  install as their own CloudFormation stacks, beside the Terraform deployment.
+  install as their own CloudFormation stacks, beside the Terraform deployment. Their cost is
+  still reported: the rollup queries feature stacks under
+  `aws:cloudformation:stack-name`, which such a stack carries whatever the host
+  deployment is, alongside the `idp:stack-name` query for the deployment's own
+  functions.
 - A headless or GovCloud module is published only by a publish that also produced
   that template variant (`idp-cli publish --terraform --headless --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that

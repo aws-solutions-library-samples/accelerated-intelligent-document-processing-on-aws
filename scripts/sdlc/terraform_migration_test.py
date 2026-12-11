@@ -58,10 +58,15 @@ WHAT IT DOES NOT PROVE
 SAFETY
 ------
 Everything it deletes is either named in this run's own Terraform states (recorded
-before each destroy) or starts with one of this run's two exact name prefixes
-(``owned_prefixes``; never a substring, never case-folded). Preflight runs the very
-inventory the sweep and the leftover check use, and refuses to start when it finds
-anything, so the sweep cannot reach a resource this run did not create. No teardown
+before each destroy), a log group a resource those states manage creates at run
+time (``implied_log_groups``: a Lambda function's, a REST API stage's execution
+logs, a Glue crawler's under its own role and security configuration), or starts
+with one of this run's two exact name prefixes
+(``owned_prefixes``; never a substring, never case-folded). Preflight runs the
+inventory the sweep and the leftover check use, with nothing recorded yet, and
+refuses to start when it finds anything under the prefixes; the recorded and
+derived names are this run's by construction and are matched exactly, so the
+sweep cannot reach a resource this run did not create. No teardown
 of any kind runs unless this invocation's preflight passed (names usable, the same
 as the work directory's run, unclaimed, right account) and the run created
 something; ``--teardown-only`` checks the same. Passwords live only in
@@ -736,7 +741,8 @@ def state_instances(state: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def physical_names(state: Dict[str, Any]) -> Dict[str, List[str]]:
     """The physical names of the resources the sweep knows how to delete, read from
-    a state before it is destroyed. The sweep deletes only these, plus names
+    a state before it is destroyed, plus the log groups those resources create at
+    run time (:func:`implied_log_groups`). The sweep deletes only these, plus names
     carrying one of the run's two names."""
     names: Dict[str, List[str]] = {
         "buckets": [],
@@ -746,6 +752,7 @@ def physical_names(state: Dict[str, Any]) -> Dict[str, List[str]]:
         "kms_keys": [],
         "bda_projects": [],
         "roles": [],
+        "kms_aliases": [],
     }
     for inst in state_instances(state):
         a = inst["attributes"]
@@ -772,7 +779,119 @@ def physical_names(state: Dict[str, Any]) -> Dict[str, List[str]]:
             names["bda_projects"].append(a["project_arn"])
         elif t == "aws_iam_role" and a.get("name"):
             names["roles"].append(a["name"])
+        elif t == "aws_kms_alias" and a.get("name"):
+            names["kms_aliases"].append(a["name"])
+        elif t == "awscc_kms_alias" and a.get("alias_name"):
+            names["kms_aliases"].append(a["alias_name"])
+    names["log_groups"] += implied_log_groups(state)
+    # ``alias/aws/...`` is AWS's own namespace: no state creates one.
+    names["kms_aliases"] = [n for n in names["kms_aliases"] if run_alias(n)]
     return {k: sorted(set(v)) for k, v in names.items()}
+
+
+def _plain_name(value: Any) -> str:
+    """``value`` when it is a usable resource name, else ``""``: a name holding a
+    ``/``, ``:`` or whitespace would make a derived log-group name ambiguous."""
+    if not isinstance(value, str) or not value or "/" in value or ":" in value:
+        return ""
+    if any(c.isspace() for c in value):
+        return ""
+    return value
+
+
+def run_alias(name: Any) -> bool:
+    """Whether a recorded KMS alias name may be probed and swept: a whole
+    ``alias/<name>`` (which may itself hold ``/``; it is only ever matched
+    exactly), never AWS's own ``alias/aws/`` namespace, which no state creates."""
+    if not isinstance(name, str) or not name.startswith("alias/"):
+        return False
+    rest = name[len("alias/") :]
+    return (
+        bool(rest)
+        and not name.startswith("alias/aws/")
+        and not any(c.isspace() for c in rest)
+    )
+
+
+def implied_log_groups(state: Dict[str, Any]) -> List[str]:
+    """The log groups a service creates at run time for resources in ``state``,
+    which no state lists and which need not carry either run name (measured: an
+    upstream deployment left ``/aws/lambda/ConfigurationResolver-<suffix>``,
+    ``API-Gateway-Execution-Logs_<id>/api`` and a Glue crawler group standing
+    while the leftover check reported nothing).
+
+    Each name is derived from resources the state itself manages, and is the
+    group the service creates for exactly those resources, so it is this run's.
+    Another account resource could produce the same name only by being named
+    after this run's own resources (a foreign Lambda configured to log into
+    ``/aws/lambda/<our function>``, or a foreign Glue role and configuration whose
+    names split this run's ``<role>-<configuration>`` at a different hyphen), and
+    the selection is by exact name, so a derived name that does not exist selects
+    nothing:
+
+    * a Lambda function ``F`` writes to ``/aws/lambda/F`` (function names are
+      unique in a Region);
+    * a REST API stage ``S`` of a REST API ``I`` that the same state manages
+      writes execution logs to ``API-Gateway-Execution-Logs_I/S`` (an API id is
+      unique in a Region);
+    * a Glue crawler running as role ``R`` with security configuration ``C`` writes
+      to ``/aws-glue/crawlers-role/R-C``, and only when the same state manages both
+      ``R`` and ``C``. Without a security configuration a crawler writes to the
+      Region's shared ``/aws-glue/crawlers``, which is never derived.
+
+    Data sources are not read: :func:`state_instances` returns managed resources
+    only, so nothing a state merely looks up is named here.
+    """
+    instances = state_instances(state)
+    out: List[str] = []
+    rest_apis = set()
+    roles = set()
+    security_configurations = set()
+    for inst in instances:
+        a, t = inst["attributes"], inst["type"]
+        if t == "aws_api_gateway_rest_api":
+            rest_apis.add(_plain_name(a.get("id")))
+        elif t == "awscc_apigateway_rest_api":
+            rest_apis.add(_plain_name(a.get("rest_api_id")))
+        elif t == "aws_iam_role":
+            roles.add(_plain_name(a.get("name")))
+        elif t in (
+            "aws_glue_security_configuration",
+            "awscc_glue_security_configuration",
+        ):
+            security_configurations.add(_plain_name(a.get("name")))
+    rest_apis.discard("")
+    roles.discard("")
+    security_configurations.discard("")
+    for inst in instances:
+        a, t = inst["attributes"], inst["type"]
+        if t in ("aws_lambda_function", "awscc_lambda_function"):
+            function = _plain_name(a.get("function_name"))
+            if function:
+                out.append(f"/aws/lambda/{function}")
+        elif t in (
+            "aws_api_gateway_stage",
+            "awscc_apigateway_stage",
+            "aws_api_gateway_deployment",
+        ):
+            api = _plain_name(a.get("rest_api_id"))
+            stage = _plain_name(a.get("stage_name"))
+            if api in rest_apis and stage:
+                out.append(f"API-Gateway-Execution-Logs_{api}/{stage}")
+        elif t in ("aws_glue_crawler", "awscc_glue_crawler"):
+            role = a.get("role") if isinstance(a.get("role"), str) else ""
+            if role.startswith("arn:"):
+                # An ARN's last path segment is the role's name.
+                role = role.rsplit("/", 1)[-1]
+            role = _plain_name(role)
+            configuration = _plain_name(
+                a.get("security_configuration")
+                if t == "aws_glue_crawler"
+                else a.get("crawler_security_configuration")
+            )
+            if role in roles and configuration in security_configurations:
+                out.append(f"/aws-glue/crawlers-role/{role}-{configuration}")
+    return sorted(set(out))
 
 
 def merge_names(*parts: Dict[str, List[str]]) -> Dict[str, List[str]]:
@@ -964,15 +1083,19 @@ def compare_items(
     before: Dict[str, Dict[str, Any]],
     after: Dict[str, Dict[str, Any]],
     restored: Iterable[str] = (),
+    judge: Optional[Callable[..., bool]] = None,
 ) -> Dict[str, Any]:
     """Items present before must be present after, unchanged except as
-    :func:`allowed_item_change` allows. Items added since are counted."""
+    :func:`allowed_item_change` allows (or ``judge``, which takes the same
+    arguments, for a run whose expected changes differ). Items added since are
+    counted."""
+    judge = judge or allowed_item_change
     missing = sorted(k for k in before if k not in after)
     changed, allowed = [], []
     for k, item in before.items():
         if k not in after or after[k] == item:
             continue
-        if allowed_item_change(table_kind, item, after[k], restored):
+        if judge(table_kind, item, after[k], restored):
             allowed.append(k)
         else:
             changed.append(
@@ -1156,9 +1279,10 @@ def summarise(result: Dict[str, Any]) -> str:
         lines += ["", "Findings:"] + [f"  - {f}" for f in findings]
     leftovers = result.get("leftovers")
     if leftovers is not None:
-        lines += ["", f"Leftovers after teardown: {len(leftovers)}"] + [
-            f"  - {x}" for x in leftovers
-        ]
+        lines += [
+            "",
+            f"Leftovers after teardown (standing or unlistable): {len(leftovers)}",
+        ] + [f"  - {x}" for x in leftovers]
     lines += ["", "Phases:"]
     for p in result.get("phases", []):
         seconds = p.get("seconds")
@@ -1398,8 +1522,13 @@ class Run:
     def boto(self, service: str):
         if service not in self._boto_cache:
             import boto3
+            from botocore.config import Config
 
-            self._boto_cache[service] = boto3.client(service, region_name=self.s.region)
+            self._boto_cache[service] = boto3.client(
+                service,
+                region_name=self.s.region,
+                config=Config(retries={"max_attempts": 10, "mode": "adaptive"}),
+            )
         return self._boto_cache[service]
 
     def env(self) -> Dict[str, str]:
@@ -1655,8 +1784,8 @@ class Run:
             clashes = self.existing_matches()
             if clashes:
                 raise PhaseFailed(
-                    "resources already carrying this run's names exist, so the sweep could "
-                    "reach something this run did not create: "
+                    "resources already carrying this run's names exist or could not be "
+                    "listed, so the sweep could reach something this run did not create: "
                     + ", ".join(clashes[:10])
                 )
         if "apiGatewayRoleAtStart" not in self.ctx:
@@ -3017,10 +3146,34 @@ class Run:
         self.ctx["newDestroyed"] = True
         return "idp-cli delete --terraform completed"
 
-    def phase_sweep(self) -> str:
+    def recorded_names(self) -> Dict[str, List[str]]:
+        """Every name this run's own states recorded: the context's, plus the old
+        state as ``required_targets`` saved it before ``detach``. The saved copy
+        matters for a context written before a kind was recorded (``kms_aliases``):
+        by the old destroy the state no longer lists what detach removed, so
+        re-reading it then cannot recover the upstream alias."""
         names = merge_names(
             self.ctx.get("oldNames") or {}, self.ctx.get("newNames") or {}
         )
+        saved = self.work / "old-before.tfstate"
+        targets = self.ctx.get("snapshotTargets")
+        if not targets or not saved.is_file():
+            # No snapshot in this context: the file, if any, is not this run's.
+            return names
+        try:
+            state = json.loads(saved.read_text())
+        except (OSError, ValueError):
+            return names
+        saved_names = physical_names(state)
+        # The file is this run's only if it holds every bucket and table this
+        # context snapshotted from it; a copy left by another run does not.
+        for kind in ("buckets", "tables"):
+            if not set(targets.get(kind) or []) <= set(saved_names[kind]):
+                return names
+        return merge_names(names, saved_names)
+
+    def phase_sweep(self) -> str:
+        names = self.recorded_names()
         if self.ctx.get("reportingBucket"):
             names["buckets"] = sorted(
                 set(names.get("buckets", [])) | {self.ctx["reportingBucket"]}
@@ -3114,9 +3267,7 @@ class Run:
         return None
 
     def phase_leftover_check(self) -> str:
-        names = merge_names(
-            self.ctx.get("oldNames") or {}, self.ctx.get("newNames") or {}
-        )
+        names = self.recorded_names()
         left = Sweeper(self, names).inventory()
         # The inventory reaches only the kinds the sweep deletes, by name, and many
         # upstream resources carry neither run name (measured: a failed old destroy
@@ -3149,7 +3300,8 @@ class Run:
         # A KMS key cannot be deleted at once; pending deletion is the end state.
         if left:
             raise PhaseFailed(
-                f"{len(left)} resources still stand: " + ", ".join(left[:15])
+                f"{len(left)} resources still stand or could not be listed: "
+                + ", ".join(left[:15])
             )
         return "nothing left"
 
@@ -3476,12 +3628,67 @@ class Run:
 # ---------------------------------------------------------------------------
 
 
+#: Error codes that mean "slow down", not "this is not there". CloudWatch Logs
+#: reports its `DescribeLogGroups` limit as ThrottlingException, and other
+#: services use the rest.
+THROTTLE_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "ThrottledException",
+        "RequestLimitExceeded",
+        "TooManyRequestsException",
+        "RequestThrottled",
+        "SlowDown",
+        "ProvisionedThroughputExceededException",
+    }
+)
+
+
+def is_not_found(error: BaseException) -> bool:
+    """True only for the answer "that resource does not exist". A per-item probe
+    that treats any other error as absence reports a throttled or denied call
+    as a clean account, so everything else must propagate."""
+    err = (getattr(error, "response", None) or {}).get("Error", {})
+    code = err.get("Code")
+    if code in ("NotFoundException", "ResourceNotFoundException"):
+        return True
+    return code == "ValidationError" and "does not exist" in (err.get("Message") or "")
+
+
+def is_throttle(error: BaseException) -> bool:
+    code = (getattr(error, "response", None) or {}).get("Error", {}).get("Code")
+    return code in THROTTLE_CODES
+
+
+def retry_throttled(
+    fn: Callable[[], Any],
+    attempts: int = 6,
+    base_delay: float = 2.0,
+    sleep: Optional[Callable[[float], None]] = None,
+) -> Any:
+    """Call ``fn``, retrying with exponential backoff while it is throttled.
+
+    The client's own retries are exhausted by the time this sees an error; this
+    is the second line, so an inventory that is merely rate-limited is not
+    reported as a leftover or as a failed sweep. Any other error, and a throttle
+    that outlasts ``attempts``, is raised."""
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 - re-raised unless a throttle
+            if not is_throttle(e) or attempt == attempts - 1:
+                raise
+            (sleep or time.sleep)(min(base_delay * 2**attempt, 60.0))
+
+
 class Sweeper:
     """Find and delete resources this run created that outlived both destroys.
 
     A resource is in scope only when :func:`owned_name` says so: named in one of
-    this run's Terraform states (recorded before each destroy), or starting with
-    one of the run's exact name prefixes. Preflight runs the same inventory and
+    this run's Terraform states (recorded before each destroy), a log group one
+    of those resources creates at run time (:func:`implied_log_groups`), or
+    starting with one of the run's exact name prefixes. Preflight runs the same inventory and
     refuses to start if anything is in scope already. The CI's ``<new>-iam``
     pre-stack and its roles are never in scope: the build created them before the
     driver ran, and the build deletes them.
@@ -3491,6 +3698,25 @@ class Sweeper:
         self.owner = run
         self.recorded = recorded
         self.old, self.new = run.s.old_name, run.s.new_name
+        # Every listing is retried through a throttle, so the inventory and the
+        # sweep read the same answer a quiet account would give.
+        for name in (
+            "_buckets",
+            "_tables",
+            "_log_groups",
+            "_pools",
+            "_roles",
+            "_keys",
+            "_aliases",
+            "_bda",
+            "_stacks",
+            "_gateways",
+        ):
+            setattr(self, name, self._retrying(getattr(self, name)))
+
+    @staticmethod
+    def _retrying(fn: Callable[[], Any]) -> Callable[[], Any]:
+        return lambda: retry_throttled(fn)
 
     def owned(self, name: str, kind: str) -> bool:
         if name.startswith(f"{self.new}-iam"):
@@ -3522,7 +3748,15 @@ class Sweeper:
                     for g in page["logGroups"]
                     if self.owned(g["logGroupName"], "log_groups")
                 )
+        # A recorded name under one of the prefixes was found by the scans above if
+        # it exists and owned() accepts it (it refuses only the CI's <new>-iam
+        # pre-stack, which never enters a Terraform state), so only the others need a call each. Describing every recorded
+        # name sent one unpaced call per log group in both states, hundreds in a
+        # run, and was throttled.
+        all_prefixes = tuple(prefixes)
         for name in self.recorded.get("log_groups", []):
+            if name.startswith(all_prefixes):
+                continue
             page = logs.describe_log_groups(logGroupNamePrefix=name)
             found.update(
                 g["logGroupName"]
@@ -3555,10 +3789,33 @@ class Sweeper:
         for key in self.recorded.get("kms_keys", []):
             try:
                 state = kms.describe_key(KeyId=key)["KeyMetadata"]["KeyState"]
-            except Exception:  # noqa: BLE001 - NotFound
-                continue
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
             if state not in KMS_KEY_DELETION_STATES:
                 out.append(key)
+        return out
+
+    def _aliases(self) -> List[str]:
+        """The KMS aliases a state recorded that still exist. Only recorded names,
+        each probed by its exact name, are ever selected: an alias is not deleted
+        for pointing at one of the run's keys, nor for its name's shape. Upstream
+        names its alias ``alias/idp-unified-<suffix>``, carrying neither run name,
+        and ``detach`` drops it from the old state while it still points at the
+        adopted key, so neither destroy deletes it (measured)."""
+        kms = self.owner.boto("kms")
+        out = []
+        for alias in self.recorded.get("kms_aliases", []):
+            if not run_alias(alias):
+                continue
+            try:
+                kms.describe_key(KeyId=alias)
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
+            out.append(alias)
         return out
 
     def _bda(self) -> List[str]:
@@ -3568,8 +3825,10 @@ class Sweeper:
             try:
                 bda.get_data_automation_project(projectArn=arn)
                 out.append(arn)
-            except Exception:  # noqa: BLE001 - ResourceNotFound
-                continue
+            except Exception as e:  # noqa: BLE001 - only NotFound means absent
+                if is_not_found(e):
+                    continue
+                raise
         return out
 
     def _stacks(self) -> List[str]:
@@ -3578,8 +3837,10 @@ class Sweeper:
         for name in (self.new,):
             try:
                 stack = cf.describe_stacks(StackName=name)["Stacks"][0]
-            except Exception:  # noqa: BLE001
-                continue
+            except Exception as e:  # noqa: BLE001 - only "does not exist" means absent
+                if is_not_found(e):
+                    continue
+                raise
             if stack["StackStatus"] != "DELETE_COMPLETE":
                 out.append(name)
         return out
@@ -3600,17 +3861,34 @@ class Sweeper:
         )
 
     def inventory(self) -> List[str]:
-        return (
-            [f"stack {n}" for n in self._stacks()]
-            + [f"bucket {n}" for n in self._buckets()]
-            + [f"table {n}" for n in self._tables()]
-            + [f"log group {n}" for n in self._log_groups()]
-            + [f"user pool {i} ({n})" for i, n in self._pools()]
-            + [f"role {n}" for n in self._roles()]
-            + [f"kms key {k}" for k in self._keys()]
-            + [f"bda project {a}" for a in self._bda()]
-            + [f"agentcore gateway {i} ({n})" for i, n in self._gateways()]
-        )
+        """Every in-scope resource still standing, one label each. A kind that
+        cannot be listed is reported as a label of its own rather than raised, so
+        one failed listing neither hides the other kinds nor reads as clean."""
+        out: List[str] = []
+        kinds: List[Tuple[str, Callable[[], List[str]]]] = [
+            ("stacks", lambda: [f"stack {n}" for n in self._stacks()]),
+            ("buckets", lambda: [f"bucket {n}" for n in self._buckets()]),
+            ("tables", lambda: [f"table {n}" for n in self._tables()]),
+            ("log groups", lambda: [f"log group {n}" for n in self._log_groups()]),
+            (
+                "user pools",
+                lambda: [f"user pool {i} ({n})" for i, n in self._pools()],
+            ),
+            ("roles", lambda: [f"role {n}" for n in self._roles()]),
+            ("kms keys", lambda: [f"kms key {k}" for k in self._keys()]),
+            ("kms aliases", lambda: [f"kms alias {a}" for a in self._aliases()]),
+            ("bda projects", lambda: [f"bda project {a}" for a in self._bda()]),
+            (
+                "agentcore gateways",
+                lambda: [f"agentcore gateway {i} ({n})" for i, n in self._gateways()],
+            ),
+        ]
+        for kind, list_kind in kinds:
+            try:
+                out += list_kind()
+            except Exception as e:  # noqa: BLE001 - reported as a leftover
+                out.append(f"{kind} (cannot list: {e})")
+        return out
 
     def sweep(self) -> Tuple[List[str], List[str]]:
         deleted: List[str] = []
@@ -3623,13 +3901,23 @@ class Sweeper:
             except Exception as e:  # noqa: BLE001 - collected and reported
                 errors.append(f"{label}: {e}")
 
+        def listed(kind: str, list_kind: Callable[[], List[Any]]) -> List[Any]:
+            # A listing that fails is one error, and the sweep goes on to the next
+            # kind: raising here once ended the sweep at the log groups and left
+            # every retained bucket, pool, key and role standing.
+            try:
+                return list_kind()
+            except Exception as e:  # noqa: BLE001 - collected and reported
+                errors.append(f"cannot list {kind}: {e}")
+                return []
+
         s3 = self.owner.boto("s3")
         ddb = self.owner.boto("dynamodb")
         logs = self.owner.boto("logs")
         cognito = self.owner.boto("cognito-idp")
         kms = self.owner.boto("kms")
         bda = self.owner.boto("bedrock-data-automation")
-        for name in self._tables():
+        for name in listed("tables", self._tables):
 
             def drop_table(n=name):
                 ddb.update_table(TableName=n, DeletionProtectionEnabled=False)
@@ -3637,15 +3925,17 @@ class Sweeper:
                 ddb.delete_table(TableName=n)
 
             attempt(f"table {name}", drop_table)
-        for name in self._log_groups():
+        for name in listed("log groups", self._log_groups):
             attempt(
                 f"log group {name}",
                 lambda n=name: logs.delete_log_group(logGroupName=n),
             )
-        buckets = sorted(self._buckets(), key=lambda n: ("log" in n, n))
+        buckets = sorted(
+            listed("buckets", self._buckets), key=lambda n: ("log" in n, n)
+        )
         for name in buckets:
             attempt(f"bucket {name}", lambda n=name: empty_and_delete_bucket(s3, n))
-        for pool_id, name in self._pools():
+        for pool_id, name in listed("user pools", self._pools):
 
             def drop_pool(p=pool_id):
                 desc = cognito.describe_user_pool(UserPoolId=p)["UserPool"]
@@ -3660,24 +3950,29 @@ class Sweeper:
                 cognito.delete_user_pool(UserPoolId=p)
 
             attempt(f"user pool {pool_id} ({name})", drop_pool)
-        for arn in self._bda():
+        for arn in listed("bda projects", self._bda):
             attempt(
                 f"bda project {arn}",
                 lambda a=arn: bda.delete_data_automation_project(projectArn=a),
             )
-        for gateway_id, name in self._gateways():
+        for gateway_id, name in listed("agentcore gateways", self._gateways):
             attempt(
                 f"agentcore gateway {gateway_id} ({name})",
                 lambda g=gateway_id: delete_gateway(
                     self.owner.boto("bedrock-agentcore-control"), g
                 ),
             )
-        for key in self._keys():
+        for alias in listed("kms aliases", self._aliases):
+            attempt(
+                f"kms alias {alias}",
+                lambda a=alias: kms.delete_alias(AliasName=a),
+            )
+        for key in listed("kms keys", self._keys):
             attempt(
                 f"kms key {key} (scheduled)",
                 lambda k=key: schedule_key_deletion(kms, k),
             )
-        for role in self._roles():
+        for role in listed("roles", self._roles):
             attempt(
                 f"role {role}", lambda r=role: delete_role(self.owner.boto("iam"), r)
             )

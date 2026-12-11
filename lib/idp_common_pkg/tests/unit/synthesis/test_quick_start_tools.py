@@ -4,11 +4,31 @@
 """Unit tests for Quick Start Agent tool logic (the *_impl functions)."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import jsonschema
 import pytest
 
 pytestmark = pytest.mark.unit
+
+GENERATION_JOB_SCHEMA = (
+    Path(__file__).resolve().parents[5]
+    / "feature-platform"
+    / "idp-data-generator"
+    / "contracts"
+    / "generation-job.schema.json"
+)
+
+
+def _assert_is_generation_job(message):
+    """The message is one the generator's processor reads, and holds nothing else."""
+    assert GENERATION_JOB_SCHEMA.is_file(), (
+        f"the generator's job contract is not at {GENERATION_JOB_SCHEMA}; if the "
+        "extension moved, point this at its contracts/generation-job.schema.json"
+    )
+    schema = json.loads(GENERATION_JOB_SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(message)
 
 
 SCHEMA = {
@@ -144,7 +164,8 @@ class TestRequestGenerationGuards:
         assert sent["url"] == "https://sqs/q"
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 4
-        assert "NetPay" in sent["body"]["allowedFieldNames"]
+        assert sent["body"]["preauthoredSchema"] == SCHEMA
+        _assert_is_generation_job(sent["body"])
 
     @pytest.mark.parametrize(
         ("version", "listed"),
@@ -173,6 +194,30 @@ class TestRequestGenerationGuards:
             )
         assert out["enqueued"] is False
         assert out["refused"] is True
+        enqueue.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "schema_text,key,expected",
+        [
+            ("[1, 2]", "error", "schema_text must be a JSON object"),
+            (
+                json.dumps({**SCHEMA, "properties": {"Pay": {"$ref": "#/$defs/X"}}}),
+                "reason",
+                "$ref target not found",
+            ),
+        ],
+    )
+    def test_refuses_a_schema_it_cannot_generate_from(self, schema_text, key, expected):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        enqueue = Mock()
+        with (
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation", enqueue),
+        ):
+            out = json.loads(bt.request_document_generation_impl(schema_text, "v1"))
+        assert expected in out[key]
+        assert out.get("enqueued") is not True
         enqueue.assert_not_called()
 
     def test_queue_url_from_arn(self):
@@ -229,11 +274,31 @@ class TestGenerateFromExistingConfig:
         assert out["enqueued"] is True
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 2
-        assert "NetPay" in sent["body"]["allowedFieldNames"]
+        _assert_is_generation_job(sent["body"])
         assert sent["body"]["fromExistingConfig"] is True
         assert sent["body"]["configVersion"] == "v1"
         assert sent["body"]["className"] == "Paystub"
         assert "preauthoredSchema" not in sent["body"]
+
+    def test_generate_from_existing_refuses_a_class_it_cannot_convert(self):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        broken = {**SCHEMA, "properties": {"Pay": {"$ref": "#/$defs/Missing"}}}
+        mgr = Mock()
+        mgr.get_raw_configuration.return_value = {"classes": [broken]}
+        enqueue = Mock()
+        with (
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation", enqueue),
+        ):
+            out = json.loads(bt.generate_from_existing_config_impl("v1", "Paystub"))
+        assert out["enqueued"] is False
+        assert "$ref target not found" in out["reason"]
+        enqueue.assert_not_called()
 
     def test_generate_from_existing_missing_class(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
@@ -364,6 +429,7 @@ class TestActivateConfigVersion:
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
 
         mgr = Mock()
+        mgr.list_config_versions.return_value = [{"versionName": "bootstrap-paystub"}]
         with patch(
             "idp_common.config.configuration_manager.ConfigurationManager",
             return_value=mgr,
@@ -372,7 +438,7 @@ class TestActivateConfigVersion:
         mgr.activate_version.assert_called_once_with("bootstrap-paystub")
         assert out == {"config_version": "bootstrap-paystub", "activated": True}
 
-    def test_refuses_an_empty_name_without_touching_configuration(self):
+    def test_rejects_an_empty_name_without_touching_configuration(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
 
         with patch(
@@ -380,20 +446,73 @@ class TestActivateConfigVersion:
         ) as manager:
             out = json.loads(bt.activate_config_version_impl(""))
         manager.assert_not_called()
-        assert out["activated"] is False
-        assert "required" in out["error"]
+        assert out == {
+            "activated": False,
+            "refused": False,
+            "error": "version_name is required",
+        }
 
     def test_reports_a_failed_activation_instead_of_raising(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt
 
         mgr = Mock()
+        mgr.list_config_versions.return_value = []
         mgr.activate_version.side_effect = ValueError("version not found")
         with patch(
             "idp_common.config.configuration_manager.ConfigurationManager",
             return_value=mgr,
         ):
             out = json.loads(bt.activate_config_version_impl("missing"))
-        assert out == {"activated": False, "error": "version not found"}
+        assert out == {
+            "config_version": "missing",
+            "activated": False,
+            "refused": False,
+            "error": "version not found",
+        }
+
+    @pytest.mark.parametrize(
+        ("version", "listed"),
+        [
+            ("default", [{"versionName": "default", "isActive": False}]),
+            ("docsplit", [{"versionName": "docsplit", "managed": True}]),
+        ],
+    )
+    def test_a_protected_profile_is_refused_before_anything_is_activated(
+        self, version, listed
+    ):
+        """The same profiles the write tools refuse; none of them is activated."""
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        mgr = Mock()
+        mgr.list_config_versions.return_value = listed
+        with patch(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            return_value=mgr,
+        ):
+            out = json.loads(bt.activate_config_version_impl(version))
+        mgr.activate_version.assert_not_called()
+        assert out["activated"] is False
+        assert out["refused"] is True
+        assert "View/Edit Configuration" in out["error"]
+
+    def test_an_unreadable_profile_list_activates_nothing(self):
+        """A listing that cannot be read is not taken to mean "nothing is managed"."""
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        mgr = Mock()
+        mgr.list_config_versions.side_effect = RuntimeError("table unavailable")
+        with patch(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            return_value=mgr,
+        ):
+            out = json.loads(bt.activate_config_version_impl("quickstart-1"))
+        mgr.activate_version.assert_not_called()
+        assert out == {
+            "config_version": "quickstart-1",
+            "activated": False,
+            "refused": False,
+            "error": "The profile could not be checked; try again.",
+        }
 
 
 class TestRefineSchema:
@@ -474,6 +593,21 @@ class TestGetClassSchema:
 
 
 class TestCreateConfigVersionErrors:
+    def test_invalid_json_is_a_failure_without_accessing_configuration(self):
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        with patch(
+            "idp_common.config.configuration_manager.ConfigurationManager"
+        ) as manager:
+            out = json.loads(bt.create_config_version_impl("{", "v1"))
+
+        manager.assert_not_called()
+        assert out == {
+            "activated": False,
+            "refused": False,
+            "error": "schema_text is not valid JSON",
+        }
+
     @staticmethod
     def _create(merge_error):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt

@@ -1,10 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Per-document authorization on the Input and Output buckets.
+"""Per-document authorization on the Input, Output and Evaluation Baseline buckets.
 
 ``test_key_scope.py`` covers the two buckets partitioned by a **per-user** axis.
-This file covers the two document buckets, where the axis is the **document**:
+This file covers the three document buckets, where the axis is the **document**:
 ``Document.ConfigVersion`` on the tracking table against the caller's
 ``allowedConfigVersions`` on the UsersTable.
 
@@ -46,6 +46,7 @@ from moto import mock_aws
 INPUT_BUCKET = "idp-input-bucket"
 OUTPUT_BUCKET = "idp-output-bucket"
 CONFIGURATION_BUCKET = "idp-configuration-bucket"
+BASELINE_BUCKET = "idp-evaluation-baseline-bucket"
 TRACKING_TABLE = "idp-tracking-table"
 USERS_TABLE = "idp-users-table"
 
@@ -95,13 +96,19 @@ def resolver(monkeypatch):
     monkeypatch.setenv("INPUT_BUCKET", INPUT_BUCKET)
     monkeypatch.setenv("OUTPUT_BUCKET", OUTPUT_BUCKET)
     monkeypatch.setenv("CONFIGURATION_BUCKET", CONFIGURATION_BUCKET)
+    monkeypatch.setenv("EVALUATION_BASELINE_BUCKET", BASELINE_BUCKET)
     monkeypatch.setenv("TRACKING_TABLE_NAME", TRACKING_TABLE)
     monkeypatch.setenv("USERS_TABLE_NAME", USERS_TABLE)
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     with mock_aws():
         s3 = boto3.client("s3", region_name="us-east-1")
-        for bucket in (INPUT_BUCKET, OUTPUT_BUCKET, CONFIGURATION_BUCKET):
+        for bucket in (
+            INPUT_BUCKET,
+            OUTPUT_BUCKET,
+            CONFIGURATION_BUCKET,
+            BASELINE_BUCKET,
+        ):
             s3.create_bucket(Bucket=bucket)
         for object_key in (MINE, THEIRS, UNSTAMPED):
             s3.put_object(Bucket=INPUT_BUCKET, Key=object_key, Body=b"%PDF-1.4")
@@ -115,6 +122,13 @@ def resolver(monkeypatch):
                 Bucket=OUTPUT_BUCKET,
                 Key=_section_key(object_key),
                 Body=b'{"inference_result": {"EmployeeName": "x"}}',
+                ContentType="application/json",
+            )
+            # The document's ground truth, under the document's own key.
+            s3.put_object(
+                Bucket=BASELINE_BUCKET,
+                Key=_section_key(object_key),
+                Body=b'{"inference_result": {"EmployeeName": "expected"}}',
                 ContentType="application/json",
             )
 
@@ -933,7 +947,11 @@ def test_a_batch_over_one_document_costs_a_handful_of_round_trips(resolver):
         f"only {candidates} candidates were resolved for 269 page keys, which is too "
         "few for a strictly-ordered walk — the ordering may have been shortcut again"
     )
-    assert batches <= 1 + candidates // 100, (
+    # A caller without Test Studio (this one is a Viewer) also reads the record of
+    # the test run the key's first folder could name: one round trip per run id.
+    run_lookups = scope._resolver.run_lookups
+    assert run_lookups == 1
+    assert batches <= 1 + candidates // 100 + run_lookups, (
         f"{batches} round trips for {candidates} candidates; priming is not batching "
         "them"
     )
@@ -1211,7 +1229,12 @@ def test_the_read_is_strongly_consistent_and_projects_what_the_check_reads():
     table = captured[0]["tracking"]
     assert table["ConsistentRead"] is True
     projected = {part.strip() for part in table["ProjectionExpression"].split(",")}
-    assert projected == {"PK", *document_scope._CONFIG_VERSION_ATTRIBUTES}, projected
+    # The Test Studio markers too, which assert_not_test_run_document reads.
+    assert projected == {
+        "PK",
+        *document_scope._CONFIG_VERSION_ATTRIBUTES,
+        *document_scope.testrun_documents.MARKER_ATTRIBUTES,
+    }, projected
 
 
 @pytest.mark.unit
@@ -1282,3 +1305,259 @@ def test_the_memo_is_per_request_not_per_container(resolver):
     )
     with pytest.raises(PermissionError, match="^Unauthorized:"):
         index.handler(_event("getFilePresignedUrl", uri, email=SCOPED_EMAIL), None)
+
+
+# --------------------------------------------------------------------------- #
+# the Evaluation Baseline bucket is a document bucket
+# --------------------------------------------------------------------------- #
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field,locator",
+    [
+        ("getFileContents", lambda: f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}"),
+        (
+            "getFilePresignedUrl",
+            lambda: f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}",
+        ),
+        (
+            "getFilePresignedUrls",
+            lambda: [f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}"],
+        ),
+    ],
+)
+def test_a_scoped_caller_is_refused_another_documents_ground_truth(
+    resolver, field, locator
+):
+    """A baseline object is the ground truth for one document and lives under that
+    document's key, so the owning document's profile is checked as it is for an
+    Output-bucket object, on all three fields.
+
+    **Mutation that fails it:** drop ``baseline_bucket`` from
+    ``document_scope.is_document_bucket``, which makes every baseline key read as
+    belonging to no document and so skip the check.
+    """
+    index, *_ = resolver
+    with pytest.raises(PermissionError, match="^Unauthorized:"):
+        index.handler(_event(field, locator(), email=SCOPED_EMAIL), None)
+
+
+@pytest.mark.unit
+def test_a_scoped_caller_reads_their_own_documents_ground_truth(resolver):
+    index, *_ = resolver
+    result = index.handler(
+        _event(
+            "getFileContents",
+            f"s3://{BASELINE_BUCKET}/{_section_key(MINE)}",
+            email=SCOPED_EMAIL,
+        ),
+        None,
+    )
+    assert "expected" in result["content"]
+
+
+@pytest.mark.unit
+def test_a_baseline_key_no_document_owns_is_refused_not_reported_missing(resolver):
+    """An absent baseline key and an out-of-scope one answer the same 403 to a
+    scoped caller, so the answer does not say which baseline objects exist."""
+    index, *_ = resolver
+    absent = f"s3://{BASELINE_BUCKET}/no-such-run/doc.pdf/sections/1/result.json"
+    out_of_scope = f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}"
+    messages = []
+    for uri in (absent, out_of_scope):
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(_event("getFileContents", uri, email=SCOPED_EMAIL), None)
+        messages.append((type(excinfo.value).__name__, str(excinfo.value)))
+    assert messages[0] == messages[1]
+
+
+@pytest.mark.unit
+def test_an_unscoped_caller_reads_any_ground_truth_by_design(resolver):
+    """The same opt-in bound as every document read: a caller with no
+    ``allowedConfigVersions`` is unrestricted on this axis."""
+    index, *_ = resolver
+    result = index.handler(
+        _event(
+            "getFileContents",
+            f"s3://{BASELINE_BUCKET}/{_section_key(THEIRS)}",
+            email=UNSCOPED_EMAIL,
+        ),
+        None,
+    )
+    assert "expected" in result["content"]
+
+
+@pytest.mark.unit
+def test_baseline_keys_are_walked_like_output_keys():
+    import document_scope
+
+    assert document_scope.document_key_candidates(
+        "base",
+        "run-1/inbox/a.pdf/sections/1/result.json",
+        output_bucket="out",
+        baseline_bucket="base",
+    ) == [
+        "run-1/inbox/a.pdf/sections/1/result.json",
+        "run-1/inbox/a.pdf/sections/1",
+        "run-1/inbox/a.pdf/sections",
+        "run-1/inbox/a.pdf",
+        "run-1/inbox",
+        "run-1",
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Test Studio run documents: refused to a caller without Test Studio
+# --------------------------------------------------------------------------- #
+RUN_ID = "lending-20260101-120000"
+RUN_DOC = f"{RUN_ID}/inbox/a.pdf"
+MARKED_DOC = "other/b.pdf"
+
+
+@pytest.fixture
+def run_documents(resolver):
+    """A run's document (no markers, under a run with a record), a document marked
+    by its row, and their page, evaluation report and ground-truth objects."""
+    index, s3, tracking, users = resolver
+    tracking.put_item(Item={"PK": f"testrun#{RUN_ID}", "SK": "metadata"})
+    tracking.put_item(Item={"PK": f"doc#{RUN_DOC}", "SK": "none", "ObjectKey": RUN_DOC})
+    tracking.put_item(
+        Item={
+            "PK": f"doc#{MARKED_DOC}",
+            "SK": "none",
+            "ObjectKey": MARKED_DOC,
+            "SubmissionSource": "test-studio",
+        }
+    )
+    for key in (RUN_DOC, MARKED_DOC):
+        s3.put_object(Bucket=INPUT_BUCKET, Key=key, Body=b"%PDF-1.4")
+        s3.put_object(Bucket=OUTPUT_BUCKET, Key=_page_key(key), Body=b"\xff\xd8\xff")
+        s3.put_object(
+            Bucket=OUTPUT_BUCKET, Key=f"{key}/evaluation/report.md", Body=b"# report"
+        )
+        s3.put_object(Bucket=BASELINE_BUCKET, Key=_section_key(key), Body=b"{}")
+    # Ground truth staged under a run whose document row is gone.
+    s3.put_object(
+        Bucket=BASELINE_BUCKET,
+        Key=f"{RUN_ID}/gone.pdf/sections/1/result.json",
+        Body=b"{}",
+    )
+    return index
+
+
+def _run_object_uris():
+    uris = []
+    for key in (RUN_DOC, MARKED_DOC):
+        uris += [
+            f"s3://{INPUT_BUCKET}/{key}",
+            f"s3://{OUTPUT_BUCKET}/{_page_key(key)}",
+            f"s3://{OUTPUT_BUCKET}/{key}/evaluation/report.md",
+            f"s3://{BASELINE_BUCKET}/{_section_key(key)}",
+        ]
+    uris.append(f"s3://{BASELINE_BUCKET}/{RUN_ID}/gone.pdf/sections/1/result.json")
+    return uris
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("uri", _run_object_uris())
+@pytest.mark.parametrize("groups", [("Viewer",), ("Reviewer",)])
+@pytest.mark.parametrize("field", ["getFileContents", "getFilePresignedUrl"])
+def test_a_test_run_documents_objects_are_refused_to_a_role_without_test_studio(
+    run_documents, uri, groups, field
+):
+    index = run_documents
+    with pytest.raises(index.s3_targets.ResourceAccessDenied) as refused:
+        index.handler(_event(field, uri, email=UNSCOPED_EMAIL, groups=groups), None)
+    assert str(refused.value) == index.document_scope.REFUSAL
+
+
+@pytest.mark.unit
+def test_one_test_run_object_refuses_the_whole_batch(run_documents):
+    index = run_documents
+    with pytest.raises(index.s3_targets.ResourceAccessDenied):
+        index.handler(
+            _event(
+                "getFilePresignedUrls",
+                [f"s3://{OUTPUT_BUCKET}/{_page_key(MINE)}"]
+                + [f"s3://{OUTPUT_BUCKET}/{_page_key(RUN_DOC)}"],
+                email=UNSCOPED_EMAIL,
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("groups", [("Admin",), ("Author",), ("Annotator",)])
+def test_a_role_with_test_studio_reads_a_test_run_documents_objects(
+    run_documents, groups
+):
+    index = run_documents
+    result = index.handler(
+        _event(
+            "getFilePresignedUrls",
+            _run_object_uris(),
+            email=UNSCOPED_EMAIL,
+            groups=groups,
+        ),
+        None,
+    )
+    assert len(result["results"]) == len(_run_object_uris())
+
+
+@pytest.mark.unit
+def test_an_unprocessed_run_record_refuses_rather_than_reading_as_no_run():
+    """A throttled read of the run record is not "no such run", which would allow."""
+    import document_scope
+
+    class _Throttled:
+        def batch_get_item(self, RequestItems):  # noqa: N803 - boto3's own spelling
+            (table,) = RequestItems
+            return {
+                "Responses": {},
+                "UnprocessedKeys": {table: RequestItems[table]},
+            }
+
+    resolver = document_scope.DocumentResolver(_Throttled(), "tracking")
+    with pytest.raises(PermissionError) as refused:
+        resolver.run_exists("run-1")
+    assert not isinstance(refused.value, document_scope.ResourceAccessDenied)
+    assert resolver.run_lookups == 0
+
+
+@pytest.mark.unit
+def test_run_record_reads_spend_the_round_trip_budget():
+    import document_scope
+
+    class _Empty:
+        def batch_get_item(self, RequestItems):  # noqa: N803 - boto3's own spelling
+            return {"Responses": {}, "UnprocessedKeys": {}}
+
+    resolver = document_scope.DocumentResolver(_Empty(), "tracking", budget=2)
+    assert resolver.run_exists("a") is False
+    assert resolver.run_exists("a") is False  # memoised: no second round trip
+    assert resolver.run_exists("b") is False
+    with pytest.raises(document_scope.DocumentLookupBudgetExceeded):
+        resolver.run_exists("c")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "event", [None, {}, {"identity": None}, {"identity": {"claims": None}}]
+)
+def test_a_missing_identity_holds_no_test_studio_group(event):
+    import document_scope
+
+    assert document_scope.may_read_test_run_documents(event) is False
+
+
+@pytest.mark.unit
+def test_a_viewer_still_reads_an_upload_in_a_folder(run_documents):
+    index = run_documents
+    result = index.handler(
+        _event(
+            "getFilePresignedUrl",
+            f"s3://{OUTPUT_BUCKET}/{_page_key(MINE)}",
+            email=UNSCOPED_EMAIL,
+        ),
+        None,
+    )
+    assert result["presignedUrl"].startswith("https://")

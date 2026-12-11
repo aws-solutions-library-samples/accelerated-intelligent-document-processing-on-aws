@@ -506,6 +506,37 @@ Resources:
                 Resource: 
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-*'
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-*/index/*'
+              # Account-wide listing for the Terraform test drivers' leftover sweep
+              # (Sweeper in scripts/sdlc/terraform_migration_test.py, which the
+              # upgrade driver's preflight also runs). ListTables and ListUserPools
+              # take no resource ARN, so they cannot be scoped to idp-*; they return
+              # names and ids only and grant no access to any table's or pool's data.
+              # The sweep filters the result to this run's own names.
+              - Effect: Allow
+                Action:
+                  - dynamodb:ListTables
+                  - cognito-idp:ListUserPools
+                Resource: '*'
+              # The same sweep's delete of a leftover pool (Sweeper.drop_pool):
+              # read it, remove its domain and deletion protection, delete it. Pool
+              # ARNs carry the pool id, not its name, so this cannot be narrowed to
+              # idp-* below userpool/*, the scope the RBAC test grant already uses;
+              # the sweep only deletes pools whose name it owns.
+              - Effect: Allow
+                Action:
+                  - cognito-idp:DescribeUserPool
+                  - cognito-idp:DeleteUserPoolDomain
+                  - cognito-idp:UpdateUserPool
+                  - cognito-idp:DeleteUserPool
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+              # The upgrade driver's before/after snapshot of a deployment's users
+              # and groups: read only. (The migration driver runs as the run's
+              # TFDeployRole, so its own Cognito reads are granted there.)
+              - Effect: Allow
+                Action:
+                  - cognito-idp:ListUsers
+                  - cognito-idp:ListUsersInGroup
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
               # Step Functions
               - Effect: Allow
                 Action:
@@ -943,8 +974,9 @@ Resources:
           # Read-only credentials the agent runs on. Built by convention from
           # the IAM stack's role name rather than imported, because that stack
           # (scripts/sdlc/cfn/sdlc-iam-role.yml) exports nothing and is deployed
-          # independently of this one. If the assume fails the agent logs loudly
-          # and degrades — it does NOT silently run on this role's credentials.
+          # independently of this one. If the variable is unset or the assume
+          # fails, the agent is skipped and the single-shot summary is used: it
+          # never runs on this role's credentials.
           - Name: IDP_FAILURE_AGENT_ROLE_ARN
             Value: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${FailureAgentRoleName}'
           # Keep a failed stack alive for inspection instead of tearing it down

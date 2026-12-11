@@ -26,6 +26,14 @@ from idp_common.config.schema_constants import ID_FIELD
 # BDA's blueprintName constraint and the UI's CLASS_NAME_PATTERN.
 CLASS_NAME_PATTERN: Final = re.compile(r"^[a-zA-Z0-9_-]+$")
 
+#: Longest type name multi-document discovery reports for a cluster: the label shown
+#: in its results, put in the reflection prompt and the Quick Start chat, and used in
+#: the schema file names ``idp-cli discover-multidoc --output`` writes, which all
+#: stay readable at this length. It bounds only that reported label.
+#: A profile saves the schema's ``$id``, which is normalized for characters but
+#: not cut to any length.
+MAX_DISCOVERED_CLASS_NAME_CHARS: Final = 64
+
 _INVALID_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
 _HYPHEN_RUN = re.compile(r"-+")
 

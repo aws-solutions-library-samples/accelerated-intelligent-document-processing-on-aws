@@ -23,6 +23,10 @@ classification:
   # extraction schema; `validate_config` (idp-cli config-validate) warns when the
   # name matches no class's x-aws-idp-document-type, but does not reject it.
   fallback_class: unclassified
+  # Document attribute keys whose values are added to the classification prompts
+  # (#1851): the combined calls and split-then-classify's section classification,
+  # never its splitting call. Off by default ([]). Rendered as for extraction.
+  prompt_attributes: []
   # ── strategy: combined ────────────────────────────────────────────────
   # Each default prompt lives in its own file under prompts/classification/, named
   # by its key path, and `{_file: <path>}` stands for that file's text (one trailing

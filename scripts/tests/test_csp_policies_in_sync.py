@@ -227,6 +227,31 @@ def test_script_src_names_specific_origins_only():
         )
 
 
+#: ``script-src`` keywords that re-admit inline or string-evaluated script. The
+#: built SPA needs neither (no inline script in ``index.html``; no first-party or
+#: runtime path that requires ``eval``/``new Function``), so either one returning
+#: turns the policy back into no protection against injected script.
+_SCRIPT_SRC_FORBIDDEN = ("'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'")
+
+
+def test_script_src_admits_no_inline_or_evaluated_script():
+    for mode, policy in (
+        ("CloudFront", _cloudfront_policy()),
+        ("APIGateway", _api_gateway_policy()),
+    ):
+        directives = _directives(policy)
+        script_directives = [d for d in directives if d.startswith("script-src")]
+        assert "script-src" in script_directives, f"{mode} has no script-src"
+        for name in script_directives:
+            # Keywords are case-insensitive in CSP, so compare lowercased.
+            sources = [s.lower() for s in directives[name].split()]
+            present = [k for k in _SCRIPT_SRC_FORBIDDEN if k in sources]
+            assert not present, (
+                f"{mode} CSP {name} carries {present}; the Web UI runs no inline "
+                "or string-evaluated script, so these only re-admit injected script"
+            )
+
+
 #: The two methods that serve the SPA in APIGateway hosting mode. Both must send
 #: the CSP: the document is what the policy protects, and an asset response that
 #: omits it is a same-origin script/style delivered with no policy at all.

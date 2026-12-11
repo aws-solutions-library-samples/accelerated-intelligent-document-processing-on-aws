@@ -69,6 +69,10 @@ class _Documents:
         self.created = []
         self.updated = []
         self.removed = []
+        #: The review attributes of each row (``read_review_record``).
+        self.records = {}
+        self.unreadable_records = set()
+        self.unwritable_records = set()
         self._events = events if events is not None else []
 
     def add(self, document):
@@ -83,10 +87,41 @@ class _Documents:
             raise RuntimeError("ProvisionedThroughputExceededException")
         return self.rows.get(key)
 
-    def create_document(self, document, expires_after=None):
+    def create_document(
+        self,
+        document,
+        expires_after=None,
+        *,
+        review_history=None,
+        indexed_attribute_keys=(),
+        on_lookup_sync_failure=None,
+    ):
         self._events.append("create")
         self.created.append((document, expires_after))
+        # The row is written whole: the history is what this call carries.
+        self.records[document.input_key] = {
+            **self.records.get(document.input_key, {}),
+            "HITLReviewHistory": list(review_history or []),
+        }
         return document.input_key
+
+    def read_review_record(self, key):
+        self._events.append("read_review_record")
+        if key in self.unreadable_records:
+            raise RuntimeError("ProvisionedThroughputExceededException")
+        return dict(self.records.get(key, {}))
+
+    def append_review_history(self, key, entries):
+        self._events.append("append_review_history")
+        if key in self.unwritable_records:
+            raise RuntimeError("ConditionalCheckFailedException")
+        record = self.records.setdefault(key, {})
+        record["HITLReviewHistory"] = list(record.get("HITLReviewHistory") or []) + [
+            dict(e) for e in entries
+        ]
+
+    def history(self, key):
+        return list(self.records.get(key, {}).get("HITLReviewHistory") or [])
 
     def update_document(self, document):
         self._events.append("update")
@@ -427,6 +462,70 @@ class TestCallerAttributesAreCarriedForward:
         (issue,) = created.processing_issues
         assert issue.code == document_attributes.ISSUE_ATTRIBUTES_DROPPED
 
+    def test_the_recreated_rows_lookup_items_are_resynced_with_the_indexed_keys(
+        self, harness
+    ):
+        calls = []
+
+        def create(document, expires_after=None, **kwargs):
+            calls.append(kwargs)
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service._indexed_keys_loader = lambda: ["account_id"]
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        ((options),) = calls
+        assert set(options) == {"indexed_attribute_keys", "on_lookup_sync_failure"}
+        assert options["indexed_attribute_keys"] == ["account_id"]
+
+    def test_a_failed_lookup_sync_publishes_the_intake_metric(self, harness):
+        """The document service reports a failed re-sync through the callback, and
+        the reprocess publishes the metric intake publishes for the same failure."""
+
+        def create(document, expires_after=None, **kwargs):
+            kwargs["on_lookup_sync_failure"]()
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service._indexed_keys_loader = lambda: ["account_id"]
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert ("AttributeLookupSyncFailed", {}) in harness.metrics
+
+    def test_no_index_setting_means_no_sync_callback(self, harness):
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+        calls = []
+
+        def create(document, expires_after=None, **kwargs):
+            calls.append(kwargs)
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service.reprocess([KEY])
+        ((options),) = calls
+        assert "on_lookup_sync_failure" not in options
+
+    def test_an_unreadable_index_setting_does_not_stop_the_reprocess(self, harness):
+        def unreadable():
+            raise RuntimeError("throttled")
+
+        harness.service._indexed_keys_loader = unreadable
+        harness.documents.add(_document(attributes=dict(self.ATTRIBUTES)))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert len(harness.documents.created) == 1
+        # The same metric intake publishes, which an alarm watches.
+        assert ("AttributeIndexSettingsLookupFailed", {}) in harness.metrics
+
     def test_a_document_without_attributes_reprocesses_exactly_as_before(self, harness):
         harness.documents.add(_document())
 
@@ -704,11 +803,12 @@ class TestDeleteOutputDataArgPassing:
 
 
 class TestTheForwardDirectionStaysInScope:
-    """Omitting ``version`` must not move a document OUT of the caller's scope.
+    """Omitting ``version`` must not move a document off its own profile.
 
     An unpinned reprocess reaches ``queue_processor`` with no ``config_version``,
-    which resolves the **globally active** profile, a value nothing scope-checks.
-    A scoped caller's reprocess is therefore pinned to the document's own profile.
+    which resolves the **globally active** profile, a value nothing scope-checks
+    and whose preprocessing hook the document may never have run under. Every
+    caller's reprocess is therefore pinned to the document's own profile.
     """
 
     def test_a_scoped_caller_is_pinned_to_the_documents_own_profile(self, harness):
@@ -729,11 +829,41 @@ class TestTheForwardDirectionStaysInScope:
         assert harness.created() == [(KEY, "tenant-a2", "explicit-request")]
 
     @pytest.mark.parametrize("allowed", [None, []])
-    def test_an_unscoped_caller_is_not_pinned(self, harness, allowed):
-        """No pin, so the active profile is resolved when the run starts."""
+    def test_an_unscoped_caller_is_pinned_to_the_documents_own_profile(
+        self, harness, allowed
+    ):
+        """Not only a scoped caller: re-resolving would move the document onto
+        whichever profile is active when the run starts."""
         harness.documents.add(_document(profile="tenant-a"))
 
         harness.service.reprocess([KEY], allowed_versions=allowed)
+
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]
+
+    def test_a_document_stays_off_an_active_pii_initiating_profile(self, harness):
+        """The case that deletes data: with a "Redact copy and stop" profile
+        active, a document from another profile reprocessed without naming one
+        must not move onto it, or its preprocessing hook deletes the original."""
+        harness.manager = _Manager(active="claims__pii_stop")
+        harness.documents.add(_document(profile="claims"))
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "claims", "document-pin")]
+
+    @pytest.mark.parametrize("allowed", [None, []])
+    def test_a_named_profile_is_still_used(self, harness, allowed):
+        harness.documents.add(_document(profile="tenant-a"))
+
+        harness.service.reprocess([KEY], version="other", allowed_versions=allowed)
+
+        assert harness.created() == [(KEY, "other", "explicit-request")]
+
+    def test_a_document_with_no_profile_resolves_the_active_one(self, harness):
+        """Nothing to keep, so it is assigned one the way a new upload is."""
+        harness.documents.add(_document(profile=None, revision=None))
+
+        harness.service.reprocess([KEY])
 
         assert harness.created() == [(KEY, None, "active-profile")]
 
@@ -806,16 +936,30 @@ class TestTheServiceKeepsACallerInScope:
 
 
 class TestConfigPrefixMappingsOnReprocess:
-    """Moving a mapping and reprocessing is how a backlog is re-run under a new
-    profile, but the mapping must never override the scope pin.
+    """A mapping assigns a profile on reprocess only where the document has none
+    of its own or the caller names one, and it must never override the pin.
 
     That ordering is the easy thing to get backwards: the pin exists for exactly
     the case "no explicit profile was requested", which is also the case a mapping
     wants to fill.
     """
 
-    def test_an_unscoped_caller_picks_up_the_mapping(self, harness, monkeypatch):
+    def test_the_documents_own_profile_beats_the_mapping(self, harness, monkeypatch):
+        """For an unscoped caller too. To re-run it under the mapping's profile,
+        name that profile."""
         harness.documents.add(_document(profile="tenant-a"))
+        harness.mappings(
+            monkeypatch, {"prefix": "acme/", "configProfile": "mapped-profile"}
+        )
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]
+
+    def test_a_document_with_no_profile_picks_up_the_mapping(
+        self, harness, monkeypatch
+    ):
+        harness.documents.add(_document(profile=None, revision=None))
         harness.mappings(
             monkeypatch, {"prefix": "acme/", "configProfile": "mapped-profile"}
         )
@@ -895,7 +1039,7 @@ class TestConfigPrefixMappingsOnReprocess:
         message = str(excinfo.value)
         assert "acme/" in message, "the refusal must name the mapping to edit"
         assert "upload metadata" not in message
-        assert "Reprocess without naming a profile" in message
+        assert "without naming a profile to keep the document's own" in message
 
     def test_a_refusal_for_one_document_queues_none_of_the_batch(
         self, harness, monkeypatch
@@ -1032,7 +1176,6 @@ class TestConfigPrefixMappingsOnReprocess:
             None,
             None,
             KEY,
-            None,
             ["tenant-a"],
             mappings=harness.service._prefix_mappings(None),
         )
@@ -1044,7 +1187,7 @@ class TestConfigPrefixMappingsOnReprocess:
     def test_no_mapping_leaves_the_reprocess_unpinned_as_before(
         self, harness, monkeypatch
     ):
-        harness.documents.add(_document(profile="tenant-a"))
+        harness.documents.add(_document(profile=None, revision=None))
         harness.mappings(monkeypatch)
 
         harness.service.reprocess([KEY])
@@ -1053,7 +1196,7 @@ class TestConfigPrefixMappingsOnReprocess:
         assert harness.created() == [(KEY, None, "active-profile")]
 
     def test_the_mapping_fields_reach_the_recreated_row(self, harness, monkeypatch):
-        harness.documents.add(_document(profile="tenant-a"))
+        harness.documents.add(_document(profile=None, revision=None))
         harness.mappings(
             monkeypatch, {"prefix": "acme/", "configProfile": "mapped-profile"}
         )
@@ -1658,7 +1801,7 @@ class TestOutcomes:
     def test_a_storage_failure_is_failed(self, harness, monkeypatch):
         harness.documents.add(_document())
 
-        def _refused(document, expires_after=None):
+        def _refused(document, expires_after=None, *, review_history=None):
             raise RuntimeError("TransactionCanceledException")
 
         monkeypatch.setattr(harness.documents, "create_document", _refused)
@@ -1969,6 +2112,172 @@ class TestReviewed:
         assert harness.queue.plan().reviewed is False
 
 
+class TestASupersededReviewIsRecorded:
+    """A run that supersedes a finished review records it in the review history.
+
+    The run is allowed, as before; what changes is that the document's review
+    history says who asked, when, from which step, and which review it
+    superseded. A finished review is a legacy review completed or skipped, or a
+    queue review that ended complete or rejected.
+    """
+
+    ASKED = ReprocessOrigin(actor="author@example.com", requested_via="api")
+    EARLIER = {"sectionId": "1", "reviewedBy": "rev", "reviewedAt": "2026-01-02"}
+
+    def _superseding(self, history):
+        return [e for e in history if e.get("action") == "superseded_by_reprocess"]
+
+    @pytest.mark.parametrize(
+        "status", ["Review Completed", "Completed", "Review Skipped", "complete"]
+    )
+    def test_a_run_from_the_beginning_records_it_and_keeps_the_history(
+        self, harness, status
+    ):
+        harness.documents.add(_document(hitl_status=status))
+        harness.documents.records[KEY] = {
+            "HITLStatus": status,
+            "HITLReviewHistory": [self.EARLIER],
+            "HITLReviewedByEmail": "reviewer@example.com",
+        }
+
+        (outcome,) = harness.service.reprocess([KEY], origin=self.ASKED)
+
+        assert outcome.status == QUEUED
+        history = harness.documents.history(KEY)
+        assert history[0] == self.EARLIER
+        (entry,) = self._superseding(history)
+        assert history[-1] == entry
+        assert {
+            k: v for k, v in entry.items() if k not in ("timestamp", "historyId")
+        } == {
+            "action": "superseded_by_reprocess",
+            "user": "author@example.com",
+            "requestedVia": "api",
+            "runKind": "reprocess",
+            "startStep": "beginning",
+            "supersededStatus": status,
+            "supersededReviewBy": "reviewer@example.com",
+        }
+        assert entry["timestamp"].startswith("20")
+        # The document history entry recording it has this id (IDP-0015).
+        assert len(entry["historyId"]) == 32
+
+    def test_a_queue_review_names_its_cycle_and_queue(self, harness):
+        harness.documents.add(_document(hitl_status="rejected"))
+        harness.documents.records[KEY] = {
+            "HITLStatus": "rejected",
+            "HITLReviewedBy": "reviewer",
+            "ReviewCycleId": "cycle-1",
+            "ReviewQueue": "claims",
+        }
+
+        harness.service.reprocess([KEY], origin=self.ASKED)
+
+        (entry,) = self._superseding(harness.documents.history(KEY))
+        assert (
+            entry["supersededStatus"],
+            entry["supersededReviewBy"],
+            entry["supersededCycleId"],
+            entry["supersededQueue"],
+        ) == ("rejected", "reviewer", "cycle-1", "claims")
+
+    def test_a_later_start_that_extracts_again_appends_it(self, harness):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.records[KEY] = {"HITLReviewHistory": [self.EARLIER]}
+
+        harness.service.reprocess([KEY], start="extraction", origin=self.ASKED)
+
+        history = harness.documents.history(KEY)
+        assert history[0] == self.EARLIER
+        (entry,) = self._superseding(history)
+        assert entry["startStep"] == "extraction"
+        # Recorded before the row is written for the run.
+        events = harness.events
+        assert events.index("append_review_history") < events.index("update")
+
+    def test_a_later_start_that_keeps_the_review_records_nothing(self, harness):
+        """A run from summarization leaves a completed review standing."""
+        harness.documents.add(_document(hitl_status="Review Completed"))
+
+        harness.service.reprocess([KEY], start="summarization", origin=self.ASKED)
+
+        assert harness.queue.plan().reviewed is True
+        assert harness.documents.history(KEY) == []
+        assert "append_review_history" not in harness.events
+
+    @pytest.mark.parametrize("status", [None, "PendingReview", "in_review"])
+    def test_a_review_that_is_not_finished_is_not_recorded(self, harness, status):
+        harness.documents.add(_document(hitl_status=status))
+        harness.documents.records[KEY] = {"HITLReviewHistory": [self.EARLIER]}
+
+        harness.service.reprocess([KEY], origin=self.ASKED)
+
+        # The history is still carried into the recreated row.
+        assert harness.documents.history(KEY) == [self.EARLIER]
+
+    def test_a_request_naming_no_requester_says_how_it_arrived(self, harness):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+
+        harness.service.reprocess(
+            [KEY], origin=ReprocessOrigin(requested_via="direct_invoke")
+        )
+
+        (entry,) = self._superseding(harness.documents.history(KEY))
+        assert "user" not in entry
+        assert entry["requestedVia"] == "direct_invoke"
+
+    def test_an_unreadable_record_queues_nothing_and_changes_nothing(
+        self, harness, purge
+    ):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.unreadable_records.add(KEY)
+
+        (outcome,) = harness.service.reprocess([KEY], origin=self.ASKED)
+
+        assert outcome.status == FAILED
+        assert harness.queue.sent == []
+        assert harness.documents.created == []
+        purge.assert_not_called()
+
+    def test_an_append_that_fails_queues_nothing(self, harness):
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.unwritable_records.add(KEY)
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], start="extraction", origin=self.ASKED
+        )
+
+        assert outcome.status == FAILED
+        assert harness.queue.sent == []
+        assert harness.documents.updated == []
+
+    def test_the_history_and_the_indexed_keys_both_reach_the_recreated_row(
+        self, harness
+    ):
+        calls = []
+
+        def create(document, expires_after=None, **kwargs):
+            calls.append(kwargs)
+            return document.input_key
+
+        harness.documents.create_document = create
+        harness.service._indexed_keys_loader = lambda: ["account_id"]
+        harness.documents.add(_document(hitl_status="Review Completed"))
+        harness.documents.records[KEY] = {"HITLReviewHistory": [self.EARLIER]}
+
+        harness.service.reprocess([KEY], origin=self.ASKED)
+
+        ((options),) = calls
+        assert options["indexed_attribute_keys"] == ["account_id"]
+        first, entry = options["review_history"]
+        assert first == self.EARLIER
+        assert entry["action"] == "superseded_by_reprocess"
+
+    def test_an_unknown_route_is_refused(self):
+        with pytest.raises(ValueError):
+            ReprocessOrigin(requested_via="email")
+
+
 # ----- options ---------------------------------------------------------------
 
 
@@ -2061,3 +2370,231 @@ class TestOptions:
 
         assert harness.events == []
         assert harness.queue.sent == []
+
+
+# ----- configuration attribute mappings on reprocess (#1851) ------------------
+
+
+class TestAttributeMappingsOnReprocess:
+    """A reprocess from the beginning is routed as its upload would be, so the
+    document's stored attributes and the attribute mappings apply."""
+
+    MAPPING = {
+        "attributeKey": "document_type",
+        "attributeValue": "bordereau",
+        "configProfile": "bordereaux",
+    }
+
+    def test_an_attribute_mapping_routes_a_document_with_no_pin(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager(active="active")
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", lambda *_: True)
+        harness.documents.add(
+            _document(
+                profile=None, revision=None, attributes={"document_type": "bordereau"}
+            )
+        )
+        harness.mappings(monkeypatch)
+        monkeypatch.setattr(
+            harness.service, "_attribute_mappings", lambda _m: [dict(self.MAPPING)]
+        )
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "bordereaux", "attribute-mapping")]
+        assert harness.metrics.count(("AttributeMappingApplied", {})) == 1
+
+    def _prefix_and_attribute_claim(self, harness, monkeypatch, precedence):
+        harness.manager = _Manager(active="active")
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", lambda *_: True)
+        harness.documents.add(
+            _document(
+                profile=None, revision=None, attributes={"document_type": "bordereau"}
+            )
+        )
+        harness.mappings(
+            monkeypatch,
+            {
+                "prefix": "acme/",
+                "configProfile": "mapped-profile",
+                "metadataPrecedence": precedence,
+            },
+        )
+        monkeypatch.setattr(
+            harness.service, "_attribute_mappings", lambda _m: [dict(self.MAPPING)]
+        )
+        harness.service.reprocess([KEY])
+        return [n for n, _ in harness.metrics]
+
+    def test_applied_counts_a_claim_that_won_over_a_deferring_prefix_mapping(
+        self, harness, monkeypatch
+    ):
+        """`AttributeMappingApplied` means the attribute mapping's claim decided the
+        profile, as at ingest; the prefix mapping that deferred to it is counted by
+        its own metric."""
+        names = self._prefix_and_attribute_claim(harness, monkeypatch, "metadata")
+
+        assert harness.created() == [(KEY, "bordereaux", "attribute-mapping")]
+        assert "PrefixMappingApplied" in names
+        assert names.count("AttributeMappingApplied") == 1
+
+    def test_a_claim_the_prefix_mapping_overrode_is_not_counted_as_applied(
+        self, harness, monkeypatch
+    ):
+        names = self._prefix_and_attribute_claim(harness, monkeypatch, "mapping")
+
+        assert harness.created() == [(KEY, "mapped-profile", "prefix-mapping")]
+        assert "AttributeMappingApplied" not in names
+
+    def test_attribute_mappings_are_not_read_for_a_document_without_attributes(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager(active="active")
+        harness.documents.add(_document(profile=None, revision=None))
+        harness.mappings(monkeypatch)
+
+        def unexpected(_m):
+            raise AssertionError("read for a document with no attributes")
+
+        monkeypatch.setattr(harness.service, "_attribute_mappings", unexpected)
+        harness.service.reprocess([KEY])
+        assert harness.created() == [(KEY, None, "active-profile")]
+
+    def test_an_unreadable_attribute_mapping_set_fails_open(self, harness):
+        class Broken:
+            @property
+            def table(self):
+                raise RuntimeError("throttled")
+
+        assert harness.service._attribute_mappings(Broken()) == []
+        assert "AttributeMappingLookupFailed" in [n for n, _ in harness.metrics]
+        assert harness.service._attribute_mappings(None) == []
+
+    def test_matches_naming_different_profiles_refuse_the_reprocess(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager(active="active")
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", lambda *_: True)
+        harness.documents.add(
+            _document(
+                profile=None,
+                revision=None,
+                attributes={"document_type": "bordereau", "region": "eu"},
+            )
+        )
+        harness.mappings(monkeypatch)
+        other = {
+            "attributeKey": "region",
+            "attributeValue": "eu",
+            "configProfile": "eu",
+        }
+        monkeypatch.setattr(
+            harness.service,
+            "_attribute_mappings",
+            lambda _m: [dict(self.MAPPING), other],
+        )
+        with pytest.raises(ValueError, match="name different profiles"):
+            harness.service.reprocess([KEY])
+        assert harness.queue.sent == []
+
+
+class TestAKeptProfileReadsNoMapping:
+    """A reprocess that keeps the document's profile cannot apply a mapping, so it
+    reads none and reports no mapping-table failure."""
+
+    def test_no_mapping_is_read(self, harness, monkeypatch):
+        reads = []
+        monkeypatch.setattr(
+            harness.service, "_prefix_mappings", lambda _m: reads.append(1) or []
+        )
+        monkeypatch.setattr(
+            harness.service,
+            "_attribute_mappings",
+            lambda _m: reads.append(2) or [],
+        )
+        harness.documents.add(_document(profile="tenant-a", attributes={"k": "v"}))
+
+        harness.service.reprocess([KEY])
+
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]
+        assert reads == []
+
+    def test_an_unreadable_mapping_table_publishes_nothing(self):
+        h = _Harness()
+        h.documents.add(_document(profile="tenant-a"))
+
+        class Boom:
+            @property
+            def table(self):
+                raise RuntimeError("throttled")
+
+        h.manager = Boom()
+        h.service.reprocess([KEY])
+
+        assert h.created() == [(KEY, "tenant-a", "document-pin")]
+        assert "PrefixMappingLookupFailed" not in [name for name, _ in h.metrics]
+
+    def test_a_named_profile_still_reads_the_mappings(self, harness, monkeypatch):
+        reads = []
+        monkeypatch.setattr(
+            harness.service, "_prefix_mappings", lambda _m: reads.append(1) or []
+        )
+        harness.documents.add(_document(profile="tenant-a"))
+
+        harness.service.reprocess([KEY], version="other")
+
+        assert reads == [1]
+
+
+class TestAKeptProfileThatNoLongerExists:
+    """A document kept on a deleted profile would fail in the queue processor, and
+    moving it elsewhere is what the pin prevents, so that document is refused."""
+
+    def test_the_document_is_refused_and_the_others_run(self, harness, monkeypatch):
+        harness.manager = _Manager()
+        monkeypatch.setattr(
+            reprocess_module,
+            "_profile_head_exists",
+            lambda _manager, profile: profile != "deleted",
+        )
+        harness.documents.add(_document("gone.pdf", profile="deleted"))
+        harness.documents.add(_document("kept.pdf", profile="tenant-a"))
+
+        outcomes = harness.service.reprocess(["gone.pdf", "kept.pdf"])
+
+        by_key = {o.object_key: o for o in outcomes}
+        assert by_key["gone.pdf"].status == REFUSED
+        assert by_key["gone.pdf"].reason == reprocess_module.PROFILE_NOT_FOUND
+        assert "'deleted'" in by_key["gone.pdf"].message
+        assert "Name a profile" in by_key["gone.pdf"].message
+        assert by_key["kept.pdf"].status == QUEUED
+        assert harness.created() == [("kept.pdf", "tenant-a", "document-pin")]
+
+    def test_a_named_profile_is_not_checked_here(self, harness, monkeypatch):
+        """Naming one is the way out, so a deleted own profile does not block it."""
+        harness.manager = _Manager()
+        monkeypatch.setattr(
+            reprocess_module,
+            "_profile_head_exists",
+            lambda _manager, profile: profile != "deleted",
+        )
+        harness.documents.add(_document(profile="deleted"))
+
+        (outcome,) = harness.service.reprocess([KEY], version="tenant-a")
+
+        assert outcome.status == QUEUED
+
+    def test_a_check_that_fails_keeps_the_pin(self, harness, monkeypatch):
+        harness.manager = _Manager()
+
+        def boom(_manager, _profile):
+            raise RuntimeError("throttled")
+
+        monkeypatch.setattr(reprocess_module, "_profile_head_exists", boom)
+        harness.documents.add(_document(profile="tenant-a"))
+
+        (outcome,) = harness.service.reprocess([KEY])
+
+        assert outcome.status == QUEUED
+        assert harness.created() == [(KEY, "tenant-a", "document-pin")]

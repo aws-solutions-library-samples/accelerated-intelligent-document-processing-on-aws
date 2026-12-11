@@ -86,7 +86,7 @@ pytestmark = pytest.mark.unit
 #: 120 throughout the period when the set was missing 15 container-built source
 #: trees, because the count was never wrong — the set was. The per-resource closure
 #: assertions at the bottom of this module are what hold the set itself.
-EXPECTED_PACKAGED_DIRS = 148  # both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656)
+EXPECTED_PACKAGED_DIRS = 153  # both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build)
 
 #: CloudFormation resource types whose code comes from somewhere, and so whose
 #: packaging this gate has an opinion about.

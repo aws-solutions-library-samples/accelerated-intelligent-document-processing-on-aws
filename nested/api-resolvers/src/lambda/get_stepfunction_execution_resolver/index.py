@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common import document_scope, testrun_documents
+from idp_common.api_adapter import caller_safe_error_message
 from idp_common.config_scope import (
     ScopeLookupError,
     caller_email_from_claims,
@@ -73,6 +75,14 @@ def _state_machine_name_from_arn(arn: str) -> str:
     return parts[6].split("/")[0]
 
 
+def _arn_owner(arn: str) -> tuple:
+    """``(partition, service, region, account)`` of an ARN, or ``()`` if unparseable."""
+    parts = arn.split(":") if isinstance(arn, str) else []
+    if len(parts) < 7 or parts[0] != "arn":
+        return ()
+    return tuple(parts[1:5])
+
+
 def _require_execution_in_this_stack(execution_arn: str) -> None:
     """Reject an executionArn that is not one of this stack's executions.
 
@@ -93,11 +103,18 @@ def _require_execution_in_this_stack(execution_arn: str) -> None:
 
     expected = _state_machine_name_from_arn(_STATE_MACHINE_ARN)
     requested = _state_machine_name_from_arn(execution_arn)
-    if not requested or requested != expected:
+    # The name alone is not enough: an ARN naming the same state machine in another
+    # account, Region or partition passed it and reached Step Functions, whose
+    # refusal then named this function's role. Partition, service, Region and
+    # account must all be this state machine's too.
+    same_owner = _arn_owner(execution_arn) == _arn_owner(_STATE_MACHINE_ARN)
+    if not requested or requested != expected or not same_owner:
         logger.warning(
-            "Rejected executionArn for state machine %r (this stack runs %r)",
+            "Rejected executionArn for state machine %r (this stack runs %r; "
+            "same partition, Region and account: %s)",
             requested,
             expected,
+            same_owner,
         )
         raise _unauthorized("Execution does not belong to this deployment")
 
@@ -211,6 +228,57 @@ def _enforce_config_version_scope(
         raise _unauthorized("Execution is outside your configuration scope")
 
 
+def _document_key_of_execution(execution_response: Dict[str, Any]) -> Optional[str]:
+    """The object key of the document the execution processed, or None.
+
+    The compressed wrapper names it ``document_id``; an uncompressed document
+    carries ``id`` and ``input_key``.
+    """
+    raw_input = execution_response.get("input")
+    if not raw_input:
+        return None
+    try:
+        document = (json.loads(raw_input) or {}).get("document") or {}
+    except Exception as e:
+        logger.warning(f"Could not parse execution input for the test-run check: {e}")
+        return None
+    for name in ("document_id", "input_key", "id"):
+        value = document.get(name)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _enforce_test_run_visibility(
+    event: Dict[str, Any], execution_response: Dict[str, Any]
+) -> None:
+    """Refuse the execution of a Test Studio run's document to a caller without
+    Test Studio (a Viewer or Reviewer holding none of Admin, Author and Annotator),
+    with the refusal an out-of-scope execution gets. An execution that names no
+    document cannot be shown not to be one, so it is refused to that caller too.
+    """
+    claims = (event.get("identity") or {}).get("claims") or {}
+    if testrun_documents.may_read_test_run_documents(
+        testrun_documents.groups_from_claims(claims)
+    ):
+        return
+    object_key = _document_key_of_execution(execution_response)
+    try:
+        if not object_key:
+            raise PermissionError("no document named")
+        document_scope.assert_not_hidden_test_run_document(
+            claims,
+            object_key,
+            tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE"]),
+        )
+    except PermissionError as e:
+        logger.warning(
+            "Denying getStepFunctionExecution: the execution is a Test Studio run "
+            "document's (or names none), and the caller has no Test Studio role"
+        )
+        raise _unauthorized("Execution is outside your configuration scope") from e
+
+
 def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """
     Lambda handler to get Step Functions execution details
@@ -253,6 +321,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             raise api_error
 
         _enforce_config_version_scope(event, execution_response)
+        _enforce_test_run_visibility(event, execution_response)
 
         api_duration = (datetime.now() - start_time).total_seconds()
         logger.info(f"describe_execution API call took {api_duration:.2f} seconds")
@@ -407,9 +476,12 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         raise
 
     except Exception as e:
-        logger.error(f"Error getting Step Functions execution: {str(e)}")
-        logger.error(f"Traceback: {traceback.format_exc()}")
-        # Return error in a format that can be displayed in the UI
+        # Reported in the result so the flow viewer can render it, but as a generic
+        # message and request id: the exception is usually a Step Functions error,
+        # whose text names this function's role. The detail is logged.
+        message = caller_safe_error_message(
+            e, operation="getStepFunctionExecution", context=context, event=event
+        )
         execution_arn = "Unknown"
         if isinstance(event, dict):
             if "arguments" in event:
@@ -420,7 +492,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         return {
             "executionArn": execution_arn,
             "status": "ERROR",
-            "error": f"Failed to retrieve execution details: {str(e)}",
+            "error": f"Failed to retrieve execution details. {message}",
             "steps": [],
         }
 

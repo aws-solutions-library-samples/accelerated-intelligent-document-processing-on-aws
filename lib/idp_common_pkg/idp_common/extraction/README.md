@@ -248,6 +248,40 @@ rule in `idp_common/document_image_placeholder.py`) for the whole template, befo
 the few-shot split, and `_build_extraction_content` lets it out instead of falling
 back to the default prompt as it does for other formatting errors.
 
+Which prompt is "the task prompt" is decided per class: a class's
+`x-aws-idp-extraction-task-prompt` replaces the configured one. Three places
+resolve it: `_build_extraction_content` (Simple and single-agent request content),
+`_prompt_overhead_tokens` (the shard token budget), and
+`ExtractionService._agentic_task_prompt`, which both sharded plans (in-process and
+Step Functions) build each shard's content from and which the single-agent branch
+reads to decide whether `view_image` gets a page pool. A class prompt without
+`{DOCUMENT_IMAGE}` therefore extracts that class from text only on every path (#2301).
+Under `confidence.mode: integrated` a class prompt replaces the confidence-bearing
+prompt too, so `_agentic_task_prompt` warns when the class prompt carries no
+confidence-reporting instruction.
+
+Because a class prompt replaces the configured one on every path, `validate_config`
+holds it to the same rule as `extraction.task_prompt`: it must contain
+`{DOCUMENT_TEXT}` or `{DOCUMENT_IMAGE}` once its `{# ... #}` comments are removed, or
+validation fails with an error naming the class
+(`config/merge_utils.py::_validate_class_extraction_prompt_placeholders`). An empty
+class prompt is not judged, because the configured prompt is then used instead.
+
+`extraction.custom_prompt_lambda_arn` is applied only in `_build_extraction_content`,
+so it shapes Simple and single-agent Advanced requests and **not** a sharded Advanced
+section. The Lambda's contract returns content for the whole section, and each shard
+is built from `_agentic_task_prompt` and its own pages, so neither the content nor the
+system prompt the Lambda returns reaches a shard; there is no per-shard Lambda contract.
+`_prepare_section_context` still calls it for such a section (the Step Functions plan
+step, each shard Lambda and the merge step each prepare the section; the in-process
+route prepares it once), and its result is discarded. `_invoke_custom_prompt_lambda`
+stays fail-fast on that path, so a Lambda error or an invalid response still fails the
+section, on the Step Functions route before the plan step reaches the warning.
+`_warn_custom_prompt_lambda_not_applied_to_shards` logs one warning per
+sharded section naming it: from the in-process sharded branch, and from
+`plan_section_shards` on the Step Functions route rather than from
+`_build_agentic_shard_plan`, which every shard rebuilds.
+
 Example fields are read under either the `x-aws-idp-*` names or the legacy
 camelCase names (`x-aws-idp-class-prompt` / `x-aws-idp-attributes-prompt` / `x-aws-idp-image-path`). Unreadable
 example images log a warning and the example is sent as text-only rather than
@@ -658,7 +692,23 @@ mirrors both in `src/ui/src/components/common/promptCacheModel.ts` (per-class in
 section's Processing Report tab, per-phase on the document cost table's subtotal rows).
 See [#780](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/780) and `docs/benchmarking/studies/prompt-caching.md` for the measurements.
 
-## Forced tool use (Simple mode, `extraction.forced_tool`)
+## Schema enforcement (Simple mode)
+
+Two settings make the reply match the class schema instead of only describing the
+schema in the prompt. Both are off by default.
+
+| Setting | Mechanism | Decided by |
+|---|---|---|
+| `extraction.structured_output.enabled` | Bedrock structured outputs (`outputConfig.textFormat`) | `structured_output.should_use_structured_output`, then `prepare_schema` fitting the limits |
+| `extraction.forced_tool.enabled` | forced Converse tool (`toolChoice: {"tool": ...}`) | `forced_tool.should_force_tool` |
+
+Structured outputs is planned first. Where it applies, the forced tool stands down
+for that request and records why in `metadata.forced_tool.skipped`, so the two are
+never combined. Where it can't apply, the section runs exactly as it would with
+structured outputs off: the forced tool if that is on, otherwise the prompt. If
+Bedrock rejects the output format, the section is retried the same way.
+
+### Forced tool call (`extraction.forced_tool`)
 
 Coercion and validation act on a result that already exists. Forced tool use tries
 to prevent one failure mode up front: instead of describing the schema in prose
@@ -700,6 +750,66 @@ effect" from "forcing never ran", and both look identical in the output.
 > `tests/unit/bedrock/test_module_level_api.py` sweeps the package for
 > `bedrock.<name>(...)` calls and asserts each resolves; add the re-export line
 > whenever you call a new client method that way.
+
+### Structured outputs (`extraction.structured_output`)
+
+Bedrock structured outputs constrains decoding to a JSON Schema, so the reply is
+**guaranteed** to be JSON matching it — where a forced tool only steers the shape.
+With `extraction.structured_output.enabled` (off by default), the Simple path
+sends the wire class schema as a Converse `outputConfig.textFormat` and, for a reply
+that ends with `stopReason: end_turn`, parses it with `json.loads` directly: no
+fenced-block heuristics and no `repair_truncated_json`. The prompt is unchanged.
+
+`idp_common.extraction.structured_output` owns the extraction side:
+
+| Helper | Purpose |
+|---|---|
+| `should_use_structured_output(model_id, enabled, class_schema)` | `(use, skip_reason)`. Refuses routes that cannot carry it (Lambda hook, GPT-5.x Responses API) and models outside `bedrock.client.STRUCTURED_OUTPUT_BASE_NAMES` — the Claude models whose Bedrock model card lists structured outputs. Nova, Grok and Astra are refused. |
+| `build_extraction_output_config(class_schema)` | `(output_config, name_map, prepared)`. Sanitizes names (as forced tool does), then `bedrock.structured_output.prepare_schema`. `output_config` is None when the schema does not fit, and `prepared.reason` says why. |
+| `parse_structured_reply(text, stop_reason, name_map)` | The parsed, name-restored reply, or None to use the ordinary text path. |
+| `record_rejection` / `rejected_reason` | Per-container memory of schemas Bedrock rejected, keyed on model and schema. |
+
+**Schema preparation** (`idp_common.bedrock.structured_output.prepare_schema`) sets
+`additionalProperties: false` on every object, inlines `$ref` (so the limits are
+counted on the tree actually sent, and a recursive schema is detected), keeps only
+the documented keyword subset (`minItems` above 1 is clamped to 1; `minimum`,
+`maxLength`, `maxItems`, unlisted `format` values, lookaround patterns and
+annotations such as `data_type` are removed), and fits the limits: optional
+properties are listed in `required` and made nullable while the **16** union-typed
+allowance lasts, and at most **12** may stay optional across the whole schema. Any
+allowance left makes required scalars nullable too, still required, so a required
+field the document lacks can come back `null` instead of a forced value; the audit
+counts the ones left non-nullable as `required_not_nullable`.
+Nullable is spent first because, measured live, a required nullable field the
+document lacks comes back `null` while an optional string comes back `""`. A nullable
+enum is wrapped in `anyOf` rather than given a type array, which Bedrock rejects. Full-schema validation still
+reads the original class schema, so a removed constraint is still checked when
+`extraction.validation` is on. Measure how many of the shipped class schemas fit with
+`prepare_schema` over `config_library/unified/*/config.yaml`;
+`tests/unit/bedrock/test_structured_output.py` does exactly that.
+
+**Fallbacks never fail the section.** An unsupported model or a schema that does not
+fit runs as it would with structured outputs off. A `ValidationException`
+from Bedrock — a schema is validated immediately, but the optional-property limit is
+enforced while the grammar compiles, up to ~90 s — is retried once without the output
+format, and remembered for the container, per model, once that retry succeeds. A content-filter
+block is the exception: whether it arrives as a `ValidationException` or as a
+`content_filtered` stop, it is not retried or remembered, and fails the section as
+any content-filter block does. A `max_tokens` stop or a refusal is never trusted as
+complete, even if the text parses, and goes down the ordinary parse-and-repair path.
+
+**`metadata.structured_output`** records `requested`, `applied`, `parsed`,
+`stop_reason`, `skipped` or `rejected` with the reason, and `schema` — the
+preparation audit (`optional_properties`, `union_properties`, `made_required`,
+`made_nullable`, `required_made_nullable`, `required_not_nullable`,
+`relaxed_keywords`).
+
+**Latency.** Bedrock compiles a grammar the first time it sees a schema (up to ~90 s)
+and caches it for 24 hours per account. The schema string keeps the authored property
+order, which is deterministic, so an unchanged class always hits that cache. It is not
+sorted: constrained decoding emits properties in schema order, and alphabetizing them
+measurably changed what the model wrote. The client read timeout
+(`CONFIDENCE_READ_TIMEOUT_SECONDS`) is above the 120 s the user guide asks for.
 
 ## Page images over Bedrock's per-image limit (`metadata.image_downscale`)
 

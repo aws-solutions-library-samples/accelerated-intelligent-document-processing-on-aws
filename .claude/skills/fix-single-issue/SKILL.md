@@ -20,6 +20,17 @@ amortise, so this skill does the opposite and waits for the real thing: the PR's
 own checks and the posted AI review are the gate, and the local battery is the
 fast pre-filter that stops you spending a CI cycle on a lint error.
 
+**This applies to one PR only.** If a session is running several of these at
+once, it must not wait for a full CI pass on each one in turn: verify each PR
+locally, merge the heads into one batch branch, and gate a single PR to
+`develop` on CI. See the CI-efficiency rule in
+[`.claude/rules/lint-and-gates.md`](../../rules/lint-and-gates.md).
+
+**Don't wait for CI that cannot change the answer.** A PR that touches only
+documentation, comments, CHANGELOG or `.claude/` prose can merge after the local
+checks that cover it, with a PR comment saying why; the same rule file lists what
+qualifies and what never does.
+
 Repository: `aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws`.
 
 ---
@@ -243,7 +254,7 @@ gh pr checks <pr> --repo <repo>
 
 ### What you are waiting for, precisely
 
-**Six required-shaped check contexts**, from two workflows:
+**Six check contexts**, from three workflows:
 
 | Context | Workflow |
 |---|---|
@@ -252,7 +263,7 @@ gh pr checks <pr> --repo <repo>
 | Package and Lambda Test Suites | `developer-tests.yml` |
 | UI Unit Tests | `developer-tests.yml` |
 | SRT Security Review | `security-checks.yml` |
-| Dependency Audit (SCA) | `security-checks.yml` |
+| Dependency Audit (SCA) | `dep-audit.yml`, only when the PR touches a dependency file, the allowlist, the audit's scripts or that workflow; otherwise it never reports, and that is not a pending check |
 
 **Plus the AI review**, `AI PR Review (advisory)` in `ai-pr-review.yml`. Four things
 about it decide whether waiting for it is even meaningful:

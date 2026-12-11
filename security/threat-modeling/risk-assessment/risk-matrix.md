@@ -8,7 +8,7 @@
 | **Last Updated** | 2026-11-24 |
 | **Applies to release** | v0.6.9 |
 | **Classification** | Internal |
-| **Total Threats Identified** | 123 |
+| **Total Threats Identified** | 124 |
 
 ## 1. Risk Scoring Methodology
 
@@ -195,11 +195,11 @@
 ## 3. Risk Distribution Summary
 
 ```mermaid
-pie title Risk Distribution (123 Threats)
+pie title Risk Distribution (124 Threats)
     "Critical (8-9)" : 8
     "High (6-7)" : 33
     "Medium (3-5)" : 63
-    "Low (1-2)" : 19
+    "Low (1-2)" : 20
 ```
 
 ### By Component
@@ -218,12 +218,12 @@ pie title Risk Distribution (123 Threats)
 | PII Anonymization | 0 | 2 | 3 | 0 | 5 |
 | Pipeline Mode | 2 | 1 | 5 | 2 | 10 |
 | Reporting/Analytics | 0 | 3 | 3 | 2 | 8 |
-| Review Queues | 0 | 0 | 4 | 2 | 6 |
+| Review Queues | 0 | 0 | 4 | 3 | 7 |
 | SDK/CLI | 0 | 3 | 6 | 0 | 9 |
 | Seller Entitlement Service | 2 | 3 | 4 | 1 | 10 |
 | Tenant Isolation | 0 | 1 | 3 | 1 | 5 |
 | Web UI | 0 | 3 | 1 | 3 | 7 |
-| **Total** | **8** | **33** | **63** | **19** | **123** |
+| **Total** | **8** | **33** | **63** | **20** | **124** |
 
 ### By STRIDE Category
 
@@ -233,9 +233,9 @@ than the threat total.
 | STRIDE Category | Threats | Highest Risk |
 |----------------|---------|--------------|
 | **Spoofing** | 17 | Critical |
-| **Tampering** | 51 | Critical |
-| **Repudiation** | 7 | High |
-| **Information Disclosure** | 49 | Critical |
+| **Tampering** | 52 | Critical |
+| **Repudiation** | 8 | High |
+| **Information Disclosure** | 50 | Critical |
 | **Denial of Service** | 22 | High |
 | **Elevation of Privilege** | 43 | Critical |
 
@@ -244,7 +244,7 @@ than the threat total.
 | Status | Count | Description |
 |--------|-------|-------------|
 | **Mitigated** | 63 | Controls implemented and verified |
-| **Partially Mitigated** | 55 | Some controls in place, additional measures recommended |
+| **Partially Mitigated** | 56 | Some controls in place, additional measures recommended |
 | **Open** | 1 | **Real gap with no effective control today — see the open-items list below** |
 | **Accepted** | 4 | Risk accepted with documented rationale |
 
@@ -348,11 +348,10 @@ effort-to-value:
 3. **Post-Processing Hook Exfiltration (HOOK.T02)**: Document customer-side VPC and egress control requirements; provide reference architecture for secure hook deployment
 4. **SDK Credential Management (SDK.T01, SDK.T02)**: Implement credential helper integration; provide secure automation pipeline templates
 5. **Hook IAM Scoping (HOOK.T05, MCP.T04)**: Publish IAM role templates for hook Lambdas with least-privilege configurations
-6. **XSS defense-in-depth (UI.T01)**: complete the Monaco editor compatibility
-   work so `'unsafe-inline'`/`'unsafe-eval'` can be dropped from `script-src`
-   (Talos #12 phase 2). The blanket `https:` source is already gone — self-host
-   Monaco out of the Web UI bucket to drop the remaining `cdn.jsdelivr.net`
-   source (and the same source in `style-src`) as well
+6. **XSS defense-in-depth (UI.T01)**: `script-src` carries no scheme source,
+   `'unsafe-inline'` or `'unsafe-eval'`; self-host Monaco out of the Web UI bucket
+   to drop the remaining `cdn.jsdelivr.net` source (and the same source in
+   `style-src`) as well
 7. **Ground-truth change visibility (RPT.T07)**: surface/alert on baseline
    `_editHistory` mutations for high-value test sets
 8. **Log redaction (AUTH.T15)**: every resolver now applies the one canonical

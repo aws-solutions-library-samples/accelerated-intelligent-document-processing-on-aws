@@ -415,6 +415,31 @@ detected and the splitting call never runs.
 - Displayed with automatic conversion to minutes for reference
 - `0` is outside the range and is refused as such ("maxAllowedLatency must be positive"), since no plan can meet a zero-second budget. Leaving the field empty is a different case and reports the field as missing.
 
+**Request limits**:
+
+The calculator refuses a request outside these bounds with a message naming the field,
+before any calculation runs. The limits are the constants at the top of
+`src/lambda/calculate_capacity/validation.py`, and each is well above what the planner
+screen produces:
+
+- At most 200 document types and at most 4,800 time slots in all, which is room for
+  one slot per document type in each of the 24 hours.
+- Every number must be a finite number: `NaN` and infinities are refused, and so are
+  negative values. Documents per hour are at most 10,000,000, average pages at most
+  100,000, and each token figure at most 1,000,000,000. A number may be sent as text,
+  as form fields are, but that text may be at most 32 characters long; the
+  calculator converts it to a number before using it.
+- The history window (`latencyMetricsHours`) is a whole number of hours from 1 to 8,760,
+  the range the screen's selector offers. The timing analysis is cached for five
+  minutes per pattern and window, so one request's window never changes what a
+  request for another window, or for the deployed default, is given.
+- The request may nest objects and lists at most 8 levels deep, and may be at most
+  1,000,000 bytes.
+
+When an estimate fails for any other reason, the message names the kind of failure (for
+an AWS error, its error code) and a request ID. The full error is in the calculator's
+CloudWatch log under that ID.
+
 ### 4. Capacity Calculation and Results
 
 **Running Capacity Analysis**:

@@ -107,9 +107,11 @@ def overlay_pricing_rows(
       earlier, and a default row deleted in the editor reappears.
 
     Entries are matched on ``name`` and units on ``name`` within an entry, the
-    keys the cost readers price by. Those readers build a name-keyed dict, so of
-    two rows with the same name the **last** one prices; a saved row is therefore
-    applied to the last default entry, and the last unit within it, of that name.
+    keys the cost readers price by. Those readers (``build_pricing_map``, the
+    control-plane rollup and the web UI's ``toPricingLookup``) combine the units
+    of entries that share a name, the **last** row winning for a unit more than
+    one of them lists; a saved row is therefore applied to the last default entry,
+    and the last unit within it, of that name, which is the one that prices.
     Saved rows are applied in order, so when a name repeats in them the later row
     wins for each unit it names. A saved entry the defaults lack is added once.
 
@@ -1020,6 +1022,7 @@ def validate_config(
     # only inside a comment must not count. The stored text is not changed.
     sent_prompts = strip_prompt_comments_in_config(merged)
     _validate_task_prompt_placeholders(sent_prompts, result)
+    _validate_class_extraction_prompt_placeholders(sent_prompts, result)
     _validate_confidence_prompt_as_sent(validated, merged, result)
     _validate_document_image_placeholders(validated, sent_prompts, result)
     _validate_schema_fields(config.get("classes", []), result)
@@ -1953,7 +1956,9 @@ def _validate_task_prompt_placeholders(
     Required placeholders by prompt:
     - ocr.task_prompt: {DOCUMENT_IMAGE}
     - classification: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}
-    - extraction.task_prompt: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}
+    - extraction.task_prompt: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}, and the same of
+      every class's x-aws-idp-extraction-task-prompt
+      (``_validate_class_extraction_prompt_placeholders``)
     - extraction.confidence.task_prompt: {EXTRACTION_RESULTS}, and at least one of
       {DOCUMENT_TEXT}, {OCR_TEXT_CONFIDENCE} or {DOCUMENT_IMAGE}
     - summarization.task_prompt: {DOCUMENT_TEXT}, {EXTRACTION_RESULTS}
@@ -2065,6 +2070,58 @@ def _validate_task_prompt_placeholders(
                 result["valid"] = False
                 # `replace`, not `format`: the messages hold literal braces.
                 result["errors"].append(error_message.replace("{path}", path))
+
+
+def _validate_class_extraction_prompt_placeholders(
+    merged_config: Dict[str, Any], result: Dict[str, Any]
+) -> None:
+    """Apply the ``extraction.task_prompt`` placeholder rule to every class prompt.
+
+    A class's ``x-aws-idp-extraction-task-prompt`` replaces the configured
+    extraction prompt for that class on every extraction path (Simple, single-pass
+    Advanced and both sharded Advanced routes), so it needs the same
+    ``{DOCUMENT_TEXT}`` or ``{DOCUMENT_IMAGE}`` placeholder: without one, the
+    class's extraction requests carry no document content. The error names the
+    class.
+
+    An error, like the configured-prompt rule it mirrors, and for the same reason
+    it is safe to raise: ``validate_config`` runs in ``idp-cli config-validate``,
+    the SDK's validate operation and the validation ``config-upload`` performs
+    before storing. Loading a configuration that is already stored does not run it,
+    so a stored configuration keeps loading.
+
+    ``merged_config`` is the comment-stripped configuration, so a placeholder
+    written only inside a ``{# ... #}`` comment does not count, exactly as for the
+    configured prompt. An empty class prompt (including one that was only a
+    comment) is skipped, because the runtime then falls back to the configured
+    prompt, which the rule above already judges.
+    """
+    from idp_common.config.schema_constants import (
+        ID_FIELD,
+        X_AWS_IDP_DOCUMENT_TYPE,
+        X_AWS_IDP_EXTRACTION_TASK_PROMPT,
+    )
+
+    required_any = ("{DOCUMENT_TEXT}", "{DOCUMENT_IMAGE}")
+    for cls in merged_config.get("classes") or []:
+        if not isinstance(cls, dict):
+            continue
+        prompt = cls.get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if not isinstance(prompt, str) or not prompt:
+            continue
+        if any(p in prompt for p in required_any):
+            continue
+        cid = cls.get(ID_FIELD) or cls.get(X_AWS_IDP_DOCUMENT_TYPE) or "?"
+        result["valid"] = False
+        result["errors"].append(
+            f"class {cid} {X_AWS_IDP_EXTRACTION_TASK_PROMPT} must include "
+            "{DOCUMENT_TEXT} or {DOCUMENT_IMAGE} placeholder. This prompt replaces "
+            "extraction.task_prompt for the class, so without these placeholders "
+            "the LLM will not receive document content for this class, resulting "
+            "in silent extraction failures. Either add at least one required "
+            f"placeholder or remove {X_AWS_IDP_EXTRACTION_TASK_PROMPT} to use the "
+            "configured extraction prompt."
+        )
 
 
 def _validate_fallback_class(validated: Any, result: Dict[str, Any]) -> None:

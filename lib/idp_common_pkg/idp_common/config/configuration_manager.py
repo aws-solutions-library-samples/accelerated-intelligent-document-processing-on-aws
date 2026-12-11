@@ -9,12 +9,15 @@ import gzip
 import hashlib
 import json
 import os
+import secrets
+import time
 from typing import Callable, Dict, Any, Optional, Tuple, Union, List
 from botocore.exceptions import ClientError
 import logging
 from dataclasses import dataclass
 from boto3.dynamodb.types import Binary
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 from idp_common.ddb_numbers import coerce_int
 
 from .models import (
@@ -55,6 +58,36 @@ class ConfigurationValidationError(ValueError):
     Raised for cross-field rules that are deliberately not model validators, so a
     stored configuration that breaks them still loads.
     """
+
+
+class ConfigurationConflictError(RuntimeError):
+    """A profile changed between this operation's read and its write.
+
+    Every profile write is a read-modify-write: the stored configuration is read,
+    the change is applied and checked (the write guard, the cross-field rules),
+    and the whole configuration is written back. The write is conditional on the
+    profile still being the one that was read, so a concurrent save can neither be
+    lost nor be judged against a configuration it did not replace. Operations that
+    can re-apply their change to the newer configuration retry; this is raised
+    when they still could not, and the caller should reload and retry.
+    """
+
+
+@dataclass(frozen=True)
+class ProfileToken:
+    """What a profile head looked like when an operation read it.
+
+    ``exists`` is False for a profile with no head item. ``updated_at`` is the
+    head's ``UpdatedAt``, which every configuration write sets.
+    """
+
+    exists: bool
+    updated_at: Optional[str] = None
+
+    def matches(self, head: Optional[Dict[str, Any]]) -> bool:
+        if head is None:
+            return not self.exists
+        return self.exists and head.get("UpdatedAt") == self.updated_at
 
 
 #: Called before every configuration-profile save with
@@ -98,6 +131,48 @@ _PRESERVED_HEAD_FIELDS = (
     "PublishedRevision",
 )
 
+# Head-item attributes a profile write is conditional on. `UpdatedAt` changes on
+# every configuration write; the rest are written by targeted updates (the
+# revision counters, the BDA link, `IsActive`) and are copied onto the item a
+# write puts, so the put must fail rather than restore a value that moved after
+# it was read. Without that a concurrent revision cut's counter increment was
+# rolled back and the next cut reused its number.
+_HEAD_GUARD_FIELDS = ("UpdatedAt", "IsActive") + _PRESERVED_HEAD_FIELDS
+
+# How many times a head write re-reads and retries when only a targeted field
+# (a counter, the BDA link, `IsActive`) moved under it, and how many times an
+# operation that can re-apply its change does so after a concurrent save.
+_HEAD_WRITE_ATTEMPTS = 5
+_PROFILE_WRITE_ATTEMPTS = 3
+
+#: How many times a discovery job saves into a profile that concurrent saves keep
+#: changing before it fails. Discovery of several documents at once is the normal
+#: workflow and its jobs merge into one profile, so contention is expected; the
+#: attempts are spaced by `sleep_before_conflict_retry` so writers that collided
+#: do not collide again on the next attempt.
+DISCOVERY_SAVE_ATTEMPTS = 6
+_CONFLICT_BACKOFF_BASE_SECONDS = 0.2
+_CONFLICT_BACKOFF_CAP_SECONDS = 5.0
+_backoff_random = secrets.SystemRandom()
+
+
+def conflict_backoff_seconds(attempt: int) -> float:
+    """The wait after failed attempt `attempt` (1-based): full-jitter exponential.
+
+    Uniform between zero and ``base * 2 ** (attempt - 1)``, the ceiling capped at
+    `_CONFLICT_BACKOFF_CAP_SECONDS`.
+    """
+    ceiling = min(
+        _CONFLICT_BACKOFF_CAP_SECONDS,
+        _CONFLICT_BACKOFF_BASE_SECONDS * (2 ** max(0, attempt - 1)),
+    )
+    return _backoff_random.uniform(0.0, ceiling)
+
+
+def sleep_before_conflict_retry(attempt: int) -> None:
+    """Wait before retrying a save that lost to a concurrent one (see above)."""
+    time.sleep(conflict_backoff_seconds(attempt))
+
 # DynamoDB item size limit (400KB) with safety margin
 _DYNAMODB_ITEM_SIZE_LIMIT = 400 * 1024
 _DYNAMODB_ITEM_SIZE_WARNING = 350 * 1024  # Warn at 350KB
@@ -115,6 +190,35 @@ EXPIRED_REVISION_REMEDY = (
     "gets a new revision from a stack update that changes its configuration, so "
     "process its documents under an editable copy of it until then."
 )
+
+
+def admin_only_write_reason(
+    profile: str, *, exists: bool, managed: bool
+) -> Optional[str]:
+    """Why only an Admin may write `profile`, or None when an Author may too.
+
+    The one statement of the rule: `default`, a profile that does not exist yet
+    (writing it would create it) and a stack-managed profile are written by Admins
+    only. `ConfigurationManager.profile_write_refusal` applies it to the stored
+    profile before a write, and `list_config_versions` reports it per profile as
+    `adminOnlyWrite`, which the web UI's profile pickers read.
+    """
+    if profile == DEFAULT_VERSION:
+        return (
+            f"Configuration Profile '{DEFAULT_VERSION}' can be changed by an "
+            f"Admin only"
+        )
+    if not exists:
+        return (
+            f"Configuration Profile '{profile}' does not exist, and only an "
+            f"Admin can create one"
+        )
+    if managed:
+        return (
+            f"Configuration Profile '{profile}' is stack-managed and can be "
+            f"changed by an Admin only"
+        )
+    return None
 
 
 def _is_full_config(raw_dict: Dict[str, Any]) -> bool:
@@ -233,7 +337,9 @@ class ConfigurationManager:
             )
 
         self.region = region
-        self.dynamodb = boto3.resource("dynamodb", region_name=self.region)
+        self.dynamodb = boto3.resource(
+            "dynamodb", region_name=self.region, config=DYNAMODB_RETRY_CONFIG
+        )
         self.table = self.dynamodb.Table(table_name)  # pyright: ignore[reportAttributeAccessIssue]
         self.table_name = table_name
         # Revision history for Configuration Profiles. Disabled (no-op) when no
@@ -728,7 +834,8 @@ class ConfigurationManager:
         cut_revision: bool = True,
         created_by: Optional[str] = None,
         revision_notes: Optional[str] = None,
-    ) -> None:
+        expected_head: Optional[ProfileToken] = None,
+    ) -> Optional[int]:
         """
         Save configuration to DynamoDB.
 
@@ -753,9 +860,18 @@ class ConfigurationManager:
             created_by: Email of the user whose save this is, recorded on the
                 revision. None is recorded as "system".
             revision_notes: Optional note stored on the revision.
+            expected_head: The profile head the caller read (`read_profile_token`)
+                before computing `config`. The write is refused with
+                `ConfigurationConflictError` when the profile changed since, so a
+                read-modify-write never overwrites a concurrent save. Without one
+                the head is written whatever it holds.
+
+        Returns:
+            The revision number this save cut, or None when it cut none.
 
         Raises:
             ValueError: If the profile name is reserved
+            ConfigurationConflictError: If `expected_head` no longer matches
             ClientError: If DynamoDB operation fails
         """
         if config_type == CONFIG_TYPE_CONFIG and version in RESERVED_VERSION_NAMES:
@@ -912,10 +1028,11 @@ class ConfigurationManager:
         )
 
         # Write to DynamoDB (adds full config marker automatically)
-        stored_hash = self._write_record(record)
+        stored_hash = self._write_record(record, expected_head=expected_head)
+        written_updated_at = record.metadata.updated_at if record.metadata else None
 
+        cut: Optional[int] = None
         if config_type == CONFIG_TYPE_CONFIG and version and cut_revision:
-            cut: Optional[int] = None
             try:
                 cut = self._record_revisions(
                     profile=version,
@@ -936,7 +1053,7 @@ class ConfigurationManager:
                     logger.warning(
                         f"Saved profile '{version}' but could not record its revision: {e}"
                     )
-                    return
+                    return None
                 # If the counter has already moved past the revision this save
                 # started from, a revision was published after this head was
                 # written: this save's (the failure came after its publish) or a
@@ -949,8 +1066,10 @@ class ConfigurationManager:
                         f"Saved profile '{version}' and r{now_published} is published, "
                         f"but a later step of recording it failed: {e}"
                     )
-                    return
-                restored = self._restore_head(version, raw_previous_head)
+                    return None
+                restored = self._restore_head(
+                    version, raw_previous_head, written_updated_at
+                )
                 # A failure inside the cut never returned its number; the store
                 # attaches it to the exception.
                 if cut is None:
@@ -970,6 +1089,7 @@ class ConfigurationManager:
                     )
                     + f". Cause: {e}"
                 ) from e
+        return cut
 
     def record_resolution_against_default(self, profile: str) -> Optional[int]:
         """
@@ -1100,40 +1220,60 @@ class ConfigurationManager:
             )
 
     def _restore_head(
-        self, profile: str, raw_previous_head: Optional[Dict[str, Any]]
+        self,
+        profile: str,
+        raw_previous_head: Optional[Dict[str, Any]],
+        written_updated_at: Optional[str] = None,
     ) -> bool:
         """
         Put back the head a failed save replaced, keeping its current head fields.
 
-        Every field other writers own (`_PRESERVED_HEAD_FIELDS`) is taken from the
-        head as it is now, not from the one being restored. For the counters that
-        is load-bearing: a failed cut may already have allocated a revision number,
-        and restoring the older `LatestRevision` would hand that number out again
-        and overwrite its body. For the BDA fields it keeps a link made while the
-        save was in flight. Returns whether the head was restored.
+        Every field other writers own (`_PRESERVED_HEAD_FIELDS`, and `IsActive`) is
+        taken from the head as it is now, not from the one being restored. For the
+        counters that is load-bearing: a failed cut may already have allocated a
+        revision number, and restoring the older `LatestRevision` would hand that
+        number out again and overwrite its body. For the BDA fields it keeps a link
+        made while the save was in flight. Returns whether the head was restored.
 
-        The residual is that this is an unconditional put. A concurrent save that
-        wrote the head after this one and did not move `PublishedRevision` (it
-        failed as well, or has not reached its publish) is overwritten with the
-        older configuration. The caller declines to restore once the counter has
-        moved, which covers a concurrent save that succeeded.
+        The put is conditional, like every head write (`_head_put_condition`).
+        `written_updated_at` is the `UpdatedAt` the failed save wrote: when the
+        head no longer carries it, a concurrent save has written the head since,
+        and that save is not overwritten with the older configuration. The caller
+        also declines to restore once the published counter has moved.
         """
         if raw_previous_head is None:
             return False
-        key = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"}
+        config_key = f"{CONFIG_TYPE_CONFIG}#{profile}"
         try:
-            current = (
-                self.table.get_item(
-                    Key=key, ProjectionExpression=", ".join(_PRESERVED_HEAD_FIELDS)
-                ).get("Item")
-                or {}
+            for _attempt in range(_HEAD_WRITE_ATTEMPTS):
+                read = self.table.get_item(
+                    Key={"Configuration": config_key}, **self._head_guard_projection()
+                )
+                current = read.get("Item")
+                if not isinstance(current, dict) or (
+                    written_updated_at is not None
+                    and current.get("UpdatedAt") != written_updated_at
+                ):
+                    logger.error(
+                        f"Not restoring configuration profile '{profile}' after a "
+                        f"failed revision: it was written again since this save"
+                    )
+                    return False
+                item = dict(raw_previous_head)
+                for field in _PRESERVED_HEAD_FIELDS + ("IsActive",):
+                    if field in current:
+                        item[field] = current[field]
+                try:
+                    self.table.put_item(Item=item, **self._head_put_condition(current))
+                    return True
+                except ClientError as e:
+                    if not self._is_condition_failure(e):
+                        raise
+            logger.error(
+                f"Could not restore configuration profile '{profile}' after a failed "
+                f"revision: its head kept changing"
             )
-            item = dict(raw_previous_head)
-            for field in _PRESERVED_HEAD_FIELDS:
-                if field in current:
-                    item[field] = current[field]
-            self.table.put_item(Item=item)
-            return True
+            return False
         except Exception as e:  # noqa: BLE001
             logger.error(
                 f"Could not restore configuration profile '{profile}' after a failed "
@@ -1648,28 +1788,47 @@ class ConfigurationManager:
         Raises:
             ValueError: If the revision is not retained or is unreadable
         """
-        body = self._read_revision_body(profile, revision)
-        if body is None:
-            raise ValueError(
-                f"Revision r{revision} of profile '{profile}' is no longer available"
-            )
-        # Restored as a pinned read runs it, so the new head resolves exactly as a
-        # document pinned to the restored revision does (#1955).
-        restored = self._resolved_revision(profile, revision, body)
-        if write_guard is not None:
-            write_guard(self._get_full_config_for_version(profile), restored, profile)
-        self.save_configuration(
-            CONFIG_TYPE_CONFIG,
-            restored,
-            version=profile,
-            created_by=created_by,
-            revision_notes=f"Restored from r{revision}",
-        )
-        head = self.table.get_item(
-            Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"},
-            ProjectionExpression="LatestRevision",
-        ).get("Item", {})
-        return int(head.get("LatestRevision") or revision)
+        attempt = 0
+        while True:
+            attempt += 1
+            # Read before the configuration the guard compares against, and write
+            # conditionally on it, so the guard judges the configuration this
+            # restore actually replaces.
+            token = self.read_profile_token(profile)
+            body = self._read_revision_body(profile, revision)
+            if body is None:
+                raise ValueError(
+                    f"Revision r{revision} of profile '{profile}' is no longer available"
+                )
+            # Restored as a pinned read runs it, so the new head resolves exactly as
+            # a document pinned to the restored revision does (#1955).
+            restored = self._resolved_revision(profile, revision, body)
+            if write_guard is not None:
+                write_guard(
+                    self._get_full_config_for_version(profile), restored, profile
+                )
+            try:
+                cut = self.save_configuration(
+                    CONFIG_TYPE_CONFIG,
+                    restored,
+                    version=profile,
+                    created_by=created_by,
+                    revision_notes=f"Restored from r{revision}",
+                    expected_head=token,
+                )
+            except ConfigurationConflictError:
+                if attempt == _PROFILE_WRITE_ATTEMPTS:
+                    raise
+                logger.info(
+                    f"Configuration profile '{profile}' changed during a restore "
+                    f"(attempt {attempt}); restoring against the newer configuration"
+                )
+                continue
+            if cut is not None:
+                return cut
+            # The restored configuration is what the profile already runs, so no
+            # revision was cut: the published one is the answer.
+            return self.resolve_published_revision(profile) or revision
 
     def label_revision(
         self,
@@ -1714,7 +1873,90 @@ class ConfigurationManager:
                 f"Cannot delete r{revision}: it is the current configuration of "
                 f"profile '{profile}'"
             )
+        # A configuration prefix mapping that pins this revision would be left
+        # naming a configuration that no longer exists, and every document
+        # arriving under its prefix would fail. Refused like deleting a profile a
+        # mapping names: the mapping is an operator's routing decision, so it is
+        # repointed or deleted first rather than on their behalf. A read failure
+        # propagates, because "cannot tell" must not read as "nothing pins it".
+        from .prefix_mappings import PrefixMappingStore
+
+        pinning = sorted(
+            entry["prefix"]
+            for entry in PrefixMappingStore(self.table).list()
+            if entry["configProfile"] == profile
+            and entry["configRevision"] == int(revision)
+        )
+        if pinning:
+            raise ValueError(
+                f"Cannot delete r{revision} of profile '{profile}': it is pinned by "
+                f"{len(pinning)} configuration prefix mapping(s) "
+                f"({', '.join(pinning)}). Repoint or delete them first."
+            )
         return self.revisions.delete(profile, revision)
+
+    def profile_write_refusal(self, profile: str) -> Optional[str]:
+        """Why a caller who is not an Admin may not write this profile, or None.
+
+        Three profiles are written by Admins only, whichever operation writes them:
+
+        - ``default``, which an Admin changes with Save as Default;
+        - a stack-managed profile, which a stack update revises;
+        - a profile that does not exist yet, because writing one creates it and
+          only an Admin creates a profile (Save as Profile).
+
+        Decided from the stored profile rather than from the request, so every
+        route that writes a profile's configuration applies the same rule. The
+        profile listing reports the same decision for each profile it lists as
+        ``adminOnlyWrite`` (see :func:`admin_only_write_reason`).
+        """
+        if profile == DEFAULT_VERSION:
+            return admin_only_write_reason(profile, exists=True, managed=False)
+        # Read consistently: an authorization decision must not be made from a
+        # copy older than a write that just marked the profile stack-managed.
+        item = self.table.get_item(
+            Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"},
+            ConsistentRead=True,
+        ).get("Item")
+        record = (
+            ConfigurationRecord.from_dynamodb_item(self._decompress_item(item))
+            if isinstance(item, dict)
+            else None
+        )
+        return admin_only_write_reason(
+            profile,
+            exists=record is not None,
+            managed=record is not None
+            and getattr(record.config, "managed", False) is True,
+        )
+
+    def _stored_managed(self, profile: str, head: Dict[str, Any]) -> bool:
+        """Whether a listed profile head is stored as stack-managed.
+
+        Decided as `profile_write_refusal` decides it, so the listing and the write
+        check cannot disagree. The head's `Managed` attribute, which every head
+        written since the attribute was introduced carries, is parsed as the
+        validated read parses it (a string such as "true" included). A head without
+        it is read in full, since the validated read then falls back to a `managed`
+        key an older writer left in the body. A value the validated read cannot
+        parse raises, as it does there.
+
+        The listing is not an authorization decision: its reads are not
+        consistent, so a profile saved a moment ago can list with the decision
+        it had before, and every write route decides again on its own consistent
+        read. The full read costs one item per head without the attribute; a
+        head gains the attribute on its next save.
+        """
+        if "Managed" in head:
+            parsed = IDPConfig.model_validate({"managed": head["Managed"]})
+            return parsed.managed is True
+        item = self.table.get_item(
+            Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"}
+        ).get("Item")
+        if not isinstance(item, dict):
+            return False
+        record = ConfigurationRecord.from_dynamodb_item(self._decompress_item(item))
+        return getattr(record.config, "managed", False) is True
 
     def activate_version(self, version: str) -> None:
         """
@@ -1866,7 +2108,9 @@ class ConfigurationManager:
         Returns:
             List of profile info dicts with versionName, isActive, createdAt,
             updatedAt, description, bdaProjectArn, bdaSyncStatus,
-            bdaLastSyncedAt, managed, latestRevision, publishedRevision
+            bdaLastSyncedAt, managed, adminOnlyWrite, latestRevision,
+            publishedRevision. ``adminOnlyWrite`` is True when only an Admin may
+            write the profile, by the rule `profile_write_refusal` applies.
         """
         try:
             # DynamoDB scan returns at most 1MB per call, so paginate through
@@ -1891,6 +2135,26 @@ class ConfigurationManager:
                             continue
                         latest = item.get("LatestRevision")
                         published = item.get("PublishedRevision")
+                        try:
+                            managed = self._stored_managed(version, item)
+                            admin_only = (
+                                admin_only_write_reason(
+                                    version, exists=True, managed=managed
+                                )
+                                is not None
+                            )
+                        except Exception as e:  # noqa: BLE001 - one bad head must not hide every profile
+                            # Undecidable. Listed as Admin-only, so a picker offers
+                            # it only to an Admin (the write check decides on its
+                            # own read), while `managed` keeps the attribute the
+                            # head carries: readers of `managed` treat it as "the
+                            # stack owns this", which an unknown is not.
+                            logger.warning(
+                                f"Could not tell whether profile '{version}' is "
+                                f"stack-managed: {e}"
+                            )
+                            managed = item.get("Managed", False) is True
+                            admin_only = True
                         versions.append(
                             {
                                 "versionName": version,
@@ -1901,7 +2165,8 @@ class ConfigurationManager:
                                 "bdaProjectArn": item.get("BdaProjectArn"),
                                 "bdaSyncStatus": item.get("BdaSyncStatus"),
                                 "bdaLastSyncedAt": item.get("BdaLastSyncedAt"),
-                                "managed": item.get("Managed", False),
+                                "managed": managed,
+                                "adminOnlyWrite": admin_only,
                                 "latestRevision": int(latest)
                                 if latest is not None
                                 else None,
@@ -2241,9 +2506,66 @@ class ConfigurationManager:
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         warnings: Optional[List[str]] = None,
+        must_exist: bool = False,
     ) -> bool:
         """
         Handle the updateConfiguration GraphQL mutation.
+
+        Every save this operation makes is conditional on the profile it read
+        (see `ConfigurationConflictError`). When a concurrent save wins, the whole
+        operation runs again against the newer configuration, so the change is
+        re-applied to it and the write guard judges the configuration actually
+        replaced; after `_PROFILE_WRITE_ATTEMPTS` it raises
+        `ConfigurationConflictError`. `must_exist` refuses (``PermissionError``, a 403 at the API) a
+        save to a profile that has no head, so a caller allowed to edit profiles
+        but not to create one cannot create one by naming it. The other arguments
+        are documented on `_update_custom_configuration_once`.
+        """
+        from copy import deepcopy
+
+        collected_before = len(warnings) if warnings is not None else 0
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self._update_custom_configuration_once(
+                    deepcopy(custom_config)
+                    if isinstance(custom_config, dict)
+                    else custom_config,
+                    version,
+                    description,
+                    created_by,
+                    revision_notes,
+                    write_guard=write_guard,
+                    routing_queue_lookup=routing_queue_lookup,
+                    warnings=warnings,
+                    must_exist=must_exist,
+                )
+            except ConfigurationConflictError:
+                if attempt == _PROFILE_WRITE_ATTEMPTS:
+                    raise
+                logger.info(
+                    f"Configuration profile '{version}' changed during this save "
+                    f"(attempt {attempt}); re-applying the change to it"
+                )
+                if warnings is not None:
+                    del warnings[collected_before:]
+
+    def _update_custom_configuration_once(
+        self,
+        custom_config: Union[str, Dict[str, Any], IDPConfig],
+        version: Optional[str] = None,
+        description: Optional[str] = None,
+        created_by: Optional[str] = None,
+        revision_notes: Optional[str] = None,
+        *,
+        write_guard: Optional[WriteGuard] = None,
+        routing_queue_lookup: Optional[Callable[[str], Any]] = None,
+        warnings: Optional[List[str]] = None,
+        must_exist: bool = False,
+    ) -> bool:
+        """
+        One attempt of `handle_update_custom_configuration`.
 
         NEW DESIGN: Versions store FULL configurations.
         - Frontend sends deltas which are applied to the current full config
@@ -2253,7 +2575,8 @@ class ConfigurationManager:
         Operations:
         - resetToDefault=True: Copy default config into this version
         - saveAsDefault=True: Copy this version's config as new default, then reset version to default
-        - saveAsVersion=True: Save full config as a new version
+        - saveAsVersion=True: Save full config as a new version; ``copyOf`` names
+          the profile it copies, if any (see `_validate_routing_of_copy`)
         - Normal update: Apply deltas to current full config, save full result
 
         Args:
@@ -2296,6 +2619,16 @@ class ConfigurationManager:
         """
         from copy import deepcopy
 
+        # Read BEFORE any configuration is read: every save below is conditional
+        # on these, so a save landing after this point refuses this one rather
+        # than being overwritten by a configuration computed without it.
+        token = self.read_profile_token(version or "")
+        if must_exist and not token.exists:
+            raise PermissionError(
+                f"ROLE: Configuration Profile '{version}' does not exist, and this "
+                "save may not create it"
+            )
+
         # Parse input
         if isinstance(custom_config, str):
             config_dict = json.loads(custom_config)
@@ -2319,6 +2652,11 @@ class ConfigurationManager:
             config_dict.pop("saveAsVersion", False)
             if isinstance(config_dict, dict)
             else False
+        )
+        # The profile a Save as copies, sent by the web UI's Create profile. It
+        # says only where to look; see `_validate_routing_of_copy`.
+        copy_of = (
+            config_dict.pop("copyOf", None) if isinstance(config_dict, dict) else None
         )
 
         # Remove legacy pricing field if present
@@ -2376,6 +2714,7 @@ class ConfigurationManager:
                     description=description,
                     created_by=created_by,
                     revision_notes="Reset to default",
+                    expected_head=token,
                 )
                 logger.info(
                     f"Version {version} reset to default (saved full default config)"
@@ -2386,6 +2725,11 @@ class ConfigurationManager:
 
         # === Save as default ===
         if save_as_default:
+            default_token = (
+                token
+                if version == DEFAULT_VERSION
+                else self.read_profile_token(DEFAULT_VERSION)
+            )
             # Frontend sends the complete config to become the new default
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
@@ -2404,9 +2748,11 @@ class ConfigurationManager:
                 version=DEFAULT_VERSION,
                 created_by=created_by,
                 revision_notes=f"Promoted from profile '{version}'",
+                expected_head=default_token,
             )
 
-            # Reset the current version to default
+            # Reset the current version to default. When it IS the default, the
+            # save above already replaced the head `token` describes.
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -2414,6 +2760,7 @@ class ConfigurationManager:
                 description=description,
                 created_by=created_by,
                 revision_notes="Saved as default",
+                expected_head=None if version == DEFAULT_VERSION else token,
             )
 
             logger.info(f"Saved version {version} state as new default, version reset")
@@ -2432,7 +2779,9 @@ class ConfigurationManager:
                 # Validate
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
-                self._validate_routing(full_config, config_dict, routing_queue_lookup)
+                self._validate_routing_of_copy(
+                    full_config, config_dict, routing_queue_lookup, copy_of, warnings
+                )
                 self._collect_routing_warnings(full_config, warnings)
                 if write_guard is not None:
                     write_guard(
@@ -2447,13 +2796,16 @@ class ConfigurationManager:
                     description=description,
                     created_by=created_by,
                     revision_notes=revision_notes or "Profile created",
+                    expected_head=token,
                 )
                 logger.info(f"Saved new version: {version} with full configuration")
             else:
                 # No default available, try to save as-is
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
-                self._validate_routing(config, config_dict, routing_queue_lookup)
+                self._validate_routing_of_copy(
+                    config, config_dict, routing_queue_lookup, copy_of, warnings
+                )
                 self._collect_routing_warnings(config, warnings)
                 if write_guard is not None:
                     write_guard(self._get_full_config_for_version(version), config, version)
@@ -2464,6 +2816,7 @@ class ConfigurationManager:
                     description=description,
                     created_by=created_by,
                     revision_notes=revision_notes or "Profile created",
+                    expected_head=token,
                 )
                 logger.info(f"Saved new version: {version} (no default to merge with)")
             return True
@@ -2522,6 +2875,7 @@ class ConfigurationManager:
             description=description,
             created_by=created_by,
             revision_notes=revision_notes,
+            expected_head=token,
         )
         logger.info(f"Updated version {version} configuration (full config saved)")
 
@@ -2590,7 +2944,9 @@ class ConfigurationManager:
         pinned to must always load. Reset-to-default and ``restore_revision`` do
         not run it, for the same reason they skip the gating-hook check: both
         copy something that was valid when it was saved, and both must stay
-        possible when a queue has since been deleted.
+        possible when a queue has since been deleted. A Save as that copies
+        another profile's routing unchanged reports what it finds as a warning
+        instead (see ``_validate_routing_of_copy``).
 
         A write that carries the single-outcome shape (a routing rule with
         ``outcome``, a ``default_outcome`` with ``kind`` or ``queue``) is refused
@@ -2607,6 +2963,53 @@ class ConfigurationManager:
         # single-outcome shape, so `config` does not show that it was written.
         refuse_single_outcome_shape(delta["routing"])
         validate_routing(config, queue_lookup=queue_lookup)
+
+    def _validate_routing_of_copy(
+        self,
+        config: IDPConfig,
+        delta: Optional[Dict[str, Any]],
+        queue_lookup: Optional[Callable[[str], Any]],
+        copy_of: Any,
+        warnings: Optional[List[str]],
+    ) -> None:
+        """``_validate_routing`` for a Save as, which may copy another profile.
+
+        A save that does not touch ``routing`` is not checked, so a profile can
+        keep routing rules that name a class it no longer has. Copying it sends
+        the whole configuration, ``routing`` included, and was refused (#2365).
+        A copy whose ``routing`` section is the one ``copy_of`` has stored adds
+        nothing that is not already stored, as a restored revision does not, so
+        what the check finds is a warning and the copy is saved. That includes a
+        refusal of the routing section's shape (``refuse_single_outcome_shape``,
+        for a stored source that still has the single-outcome shape), not only a
+        failed save check: both are a ``ConfigurationValidationError`` from
+        ``_validate_routing``, and the identical-section comparison bounds both.
+
+        ``copy_of`` is only where to look. The section is compared with the one
+        stored on that profile, and a section that differs, or a profile that does
+        not exist, is refused as any write is. The source is read without a scope
+        check: Save as is Admin-only at the API, and IAM callers are not scoped.
+        """
+        try:
+            self._validate_routing(config, delta, queue_lookup)
+        except ConfigurationValidationError as refusal:
+            source = (
+                self._get_full_config_for_version(copy_of)
+                if isinstance(copy_of, str) and copy_of
+                else None
+            )
+            if (
+                source is None
+                or source.routing.model_dump() != config.routing.model_dump()
+            ):
+                raise
+            message = (
+                f"The routing rules copied unchanged from '{copy_of}' do not pass "
+                f"the save checks: {refusal}"
+            )
+            logger.warning(message)
+            if warnings is not None:
+                warnings.append(message)
 
     @staticmethod
     def _collect_routing_warnings(
@@ -2748,7 +3151,10 @@ class ConfigurationManager:
         return self._decompress_item(item)
 
     def _write_record(
-        self, record: ConfigurationRecord, identifier: Optional[str] = None
+        self,
+        record: ConfigurationRecord,
+        identifier: Optional[str] = None,
+        expected_head: Optional[ProfileToken] = None,
     ) -> str:
         """
         Write ConfigurationRecord to DynamoDB using single key.
@@ -2762,6 +3168,15 @@ class ConfigurationManager:
 
         For Config type records, adds the full config format marker.
 
+        The put is conditional on the head it replaces (`_head_put_condition`),
+        so the fields copied from that head (the revision counters, the BDA link,
+        `IsActive`) are never written back over a newer value; when only one of
+        those moved, the write is retried with the new value. `expected_head` is
+        the head the caller read before computing this record. When the stored
+        head no longer matches it the write is refused with
+        `ConfigurationConflictError`, because the record was computed from a
+        configuration that is no longer the one it would replace.
+
         Backward compatibility:
         - New writes always use compressed format
         - Reads auto-detect compressed vs legacy inline format
@@ -2769,6 +3184,7 @@ class ConfigurationManager:
         Args:
             record: ConfigurationRecord to write
             identifier: Optional identifier for logging
+            expected_head: The head the caller read, or None for no such check
         """
         item = record.to_dynamodb_item()
 
@@ -2776,26 +3192,50 @@ class ConfigurationManager:
         if record.configuration_type == CONFIG_TYPE_CONFIG:
             item[_FULL_CONFIG_MARKER] = _FULL_CONFIG_VALUE
 
-        # Preserve head-item metadata from the existing record (put_item replaces
-        # the entire item, so fields set by set_bda_project_arn() or by the
-        # revision counters would be lost)
-        config_key = item.get("Configuration")
-        if config_key and any(f not in item for f in _PRESERVED_HEAD_FIELDS):
-            try:
-                existing = self.table.get_item(
-                    Key={"Configuration": config_key},
-                    ProjectionExpression=", ".join(_PRESERVED_HEAD_FIELDS),
-                ).get("Item", {})
+        config_key = item["Configuration"]
+        subject = (
+            f"Configuration profile '{record.version}'"
+            if record.configuration_type == CONFIG_TYPE_CONFIG and record.version
+            else config_key
+        )
+        for _attempt in range(_HEAD_WRITE_ATTEMPTS):
+            read = self.table.get_item(
+                Key={"Configuration": config_key}, **self._head_guard_projection()
+            )
+            current = read.get("Item")
+            if not isinstance(current, dict):
+                current = None
+            if expected_head is not None and not expected_head.matches(current):
+                raise ConfigurationConflictError(
+                    f"{subject} changed after it was read; reload it and retry"
+                )
+            # Preserve head-item metadata from the existing record (put_item
+            # replaces the entire item, so fields set by set_bda_project_arn(), by
+            # the revision counters or by activation would otherwise be lost).
+            attempt_item = dict(item)
+            if current is not None:
                 for field in _PRESERVED_HEAD_FIELDS:
-                    if field in existing and field not in item:
-                        item[field] = existing[field]
-            except Exception as e:
-                logger.warning(f"Failed to preserve head metadata: {e}")
+                    if field in current:
+                        attempt_item[field] = current[field]
+                if record.configuration_type == CONFIG_TYPE_CONFIG and (
+                    "IsActive" in current
+                ):
+                    attempt_item["IsActive"] = current["IsActive"]
 
-        # Compress config data to avoid DynamoDB 400KB item limit
-        compressed_item = self._compress_item(item)
-
-        self.table.put_item(Item=compressed_item)
+            # Compress config data to avoid DynamoDB 400KB item limit
+            compressed_item = self._compress_item(attempt_item)
+            try:
+                self.table.put_item(
+                    Item=compressed_item, **self._head_put_condition(current)
+                )
+                break
+            except ClientError as e:
+                if not self._is_condition_failure(e):
+                    raise
+        else:
+            raise ConfigurationConflictError(
+                f"{subject} kept changing while it was written; retry"
+            )
 
         # Generate log identifier
         if identifier:
@@ -2807,6 +3247,72 @@ class ConfigurationManager:
 
         logger.info(f"Saved configuration: {log_id}")
         return _stored_content_hash(item)
+
+    @staticmethod
+    def _head_guard_projection() -> Dict[str, Any]:
+        """`get_item` arguments, beside the key, reading `_HEAD_GUARD_FIELDS`."""
+        names = {f"#g{i}": f for i, f in enumerate(_HEAD_GUARD_FIELDS)}
+        names["#k"] = "Configuration"
+        return {
+            "ProjectionExpression": ", ".join(names),
+            "ExpressionAttributeNames": names,
+            "ConsistentRead": True,
+        }
+
+    def _read_head_guard(self, config_key: str) -> Optional[Dict[str, Any]]:
+        """The head's key and `_HEAD_GUARD_FIELDS`, read consistently, or None."""
+        item = self.table.get_item(
+            Key={"Configuration": config_key}, **self._head_guard_projection()
+        ).get("Item")
+        return item if isinstance(item, dict) else None
+
+    @staticmethod
+    def _head_put_condition(current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """`put_item` arguments that hold the put to the head being `current`.
+
+        `current` is what a `_head_guard_projection` read returned, None for an
+        absent head. The put then fails with `ConditionalCheckFailedException`
+        if any guarded attribute changed since (`_is_condition_failure`).
+        """
+        names: Dict[str, str] = {"#k": "Configuration"}
+        values: Dict[str, Any] = {}
+        if current is None:
+            condition = "attribute_not_exists(#k)"
+        else:
+            clauses = ["attribute_exists(#k)"]
+            for i, field in enumerate(_HEAD_GUARD_FIELDS):
+                names[f"#g{i}"] = field
+                if field in current:
+                    values[f":g{i}"] = current[field]
+                    clauses.append(f"#g{i} = :g{i}")
+                else:
+                    clauses.append(f"attribute_not_exists(#g{i})")
+            condition = " AND ".join(clauses)
+        kwargs: Dict[str, Any] = {
+            "ConditionExpression": condition,
+            "ExpressionAttributeNames": names,
+        }
+        if values:
+            kwargs["ExpressionAttributeValues"] = values
+        return kwargs
+
+    @staticmethod
+    def _is_condition_failure(error: ClientError) -> bool:
+        return (
+            error.response.get("Error", {}).get("Code")
+            == "ConditionalCheckFailedException"
+        )
+
+    def read_profile_token(self, profile: str) -> ProfileToken:
+        """What the profile head is now, for a later conditional write.
+
+        Read it BEFORE reading the configuration a write is computed from, so a
+        write landing between the two refuses the save instead of being lost.
+        """
+        head = self._read_head_guard(f"{CONFIG_TYPE_CONFIG}#{profile}")
+        if head is None:
+            return ProfileToken(exists=False)
+        return ProfileToken(exists=True, updated_at=head.get("UpdatedAt"))
 
     # ===== Compression Helpers =====
 
@@ -2936,6 +3442,9 @@ class ConfigurationManager:
         config_dict: Dict[str, Any],
         version: str,
         description: Optional[str] = None,
+        *,
+        created_by: Optional[str] = None,
+        expected_head: Optional[ProfileToken] = None,
     ) -> None:
         """
         Save raw configuration dict to DynamoDB.
@@ -2951,6 +3460,8 @@ class ConfigurationManager:
             config_dict: Configuration dict to save, or None to reset to default
             version: Version to save
             description: Optional description
+            created_by: Recorded on the revision the save cuts (else "system")
+            expected_head: See `save_configuration`
         """
         if config_dict is None or (
             isinstance(config_dict, dict) and len(config_dict) == 0
@@ -2963,6 +3474,8 @@ class ConfigurationManager:
                     default_config,
                     version=version,
                     description=description,
+                    created_by=created_by,
+                    expected_head=expected_head,
                 )
                 logger.info(
                     f"Reset version {version} to default (via save_raw_configuration)"
@@ -2980,7 +3493,12 @@ class ConfigurationManager:
             }
             config = IDPConfig(**config_dict_clean)
             self.save_configuration(
-                CONFIG_TYPE_CONFIG, config, version=version, description=description
+                CONFIG_TYPE_CONFIG,
+                config,
+                version=version,
+                description=description,
+                created_by=created_by,
+                expected_head=expected_head,
             )
             return
 
@@ -2994,7 +3512,12 @@ class ConfigurationManager:
             deep_update(merged, config_dict)
             config = IDPConfig(**merged)
             self.save_configuration(
-                CONFIG_TYPE_CONFIG, config, version=version, description=description
+                CONFIG_TYPE_CONFIG,
+                config,
+                version=version,
+                description=description,
+                created_by=created_by,
+                expected_head=expected_head,
             )
             logger.info(
                 f"Saved version {version} (merged sparse delta with default into full config)"
@@ -3004,7 +3527,12 @@ class ConfigurationManager:
             try:
                 config = IDPConfig(**config_dict)
                 self.save_configuration(
-                    CONFIG_TYPE_CONFIG, config, version=version, description=description
+                    CONFIG_TYPE_CONFIG,
+                    config,
+                    version=version,
+                    description=description,
+                    created_by=created_by,
+                    expected_head=expected_head,
                 )
             except Exception as e:
                 logger.error(f"Cannot save sparse config without default: {e}")

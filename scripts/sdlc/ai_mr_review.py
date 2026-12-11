@@ -22,13 +22,16 @@ and ``ai_pr_review`` in ``.github/workflows/ai-pr-review.yml``.
 
 What this is NOT
 ----------------
-**It is not a gate.** It produces an advisory review for a human to act on, and
-the CI jobs that run it are advisory on both platforms: ``allow_failure: true``
-on GitLab, and on GitHub a status-check context deliberately kept out of the
-required set. A model's opinion must not decide whether code merges; the gates
-in ``make lint-cicd`` / ``make test`` do that. Exit 1 here means the *tooling*
-failed (no token, Bedrock unreachable, ``claude`` absent), never that a review
-found something.
+**Its review is not a gate.** It produces an advisory review for a human to act
+on, and the CI jobs that run it are advisory on both platforms: ``allow_failure:
+true`` on GitLab, and on GitHub a status-check context deliberately kept out of
+the required set. Nothing reads its verdict to decide a merge; a model's opinion
+must not decide whether code merges, and the gates in ``make lint-cicd`` /
+``make test`` do that. The one thing that gates, on GitLab only, is that a review
+*exists*: ``ai_review_gate`` runs this script with ``--gate``, which fails while
+the MR's head commit has no review note from the reviewer's own token. Exit 1
+here means the *tooling* failed (no token, Bedrock unreachable, ``claude``
+absent), never that a review found something.
 
 Three properties it is built around
 -----------------------------------
@@ -211,14 +214,22 @@ PROMPT_REVISION = 1
 #: a new push changes the SHA, a prompt change changes the revision, and
 #: anything else is a re-run that should do nothing.
 #:
-#: Note it is read from ANY note on the MR, so any project member can suppress a
-#: review by posting a comment containing one. Accepted for an advisory tool —
-#: suppressing a review you did not want is not an attack — and the alternative
-#: (filtering notes to the token's own author id) costs a second API call per MR.
-#: If the register ever becomes load-bearing, that is the fix.
+#: For idempotency it is read from ANY note on the MR, so any project member can
+#: suppress a review by posting a comment that opens with one. Accepted for an advisory
+#: tool: suppressing a review you did not want is not an attack. :func:`review_gate`
+#: is where a marker is load-bearing, and it counts only markers in notes the review
+#: token's own user wrote, so a typed marker cannot satisfy the gate. A typed marker
+#: can still make the review job post nothing, and the gate then runs the review
+#: itself with ``--force``.
 MARKER_RE = re.compile(
     r"<!--\s*ai-review:\s*sha=(?P<sha>[0-9a-f]{7,40})\s+rev=(?P<rev>\d+)\s*-->"
 )
+
+
+def opening_marker(body: object) -> re.Match[str] | None:
+    """The marker a review note opens with, or None. Only the opening counts."""
+    return MARKER_RE.match(body.lstrip()) if isinstance(body, str) else None
+
 
 DEFAULT_MODEL = "us.anthropic.claude-opus-5"
 DEFAULT_TARGET_BRANCH = "develop"
@@ -483,7 +494,15 @@ class Gitlab:
     def _request(
         self, method: str, path: str, body: dict | None = None
     ) -> tuple[object, dict[str, str]]:
-        url = f"{self.api_url}/projects/{self._encoded}{path}"
+        """A call on this project's API: ``path`` is under ``/projects/<id>``."""
+        return self._request_url(
+            method, f"{self.api_url}/projects/{self._encoded}{path}", path, body
+        )
+
+    def _request_url(
+        self, method: str, url: str, path: str, body: dict | None = None
+    ) -> tuple[object, dict[str, str]]:
+        """A call on ``url``, named ``path`` in every message it raises."""
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(url, data=data, method=method)
         request.add_header("PRIVATE-TOKEN", self.token)
@@ -544,30 +563,46 @@ class Gitlab:
         mistake.
         """
         found: list[MergeRequest] = []
+        for item in self._every_page(
+            "/merge_requests",
+            {
+                "state": "opened",
+                "target_branch": target_branch,
+                "wip": "no",
+                "order_by": "updated_at",
+            },
+        ):
+            merge_request = MergeRequest.from_api(item)
+            if merge_request.draft or merge_request.title.startswith("Draft:"):
+                continue
+            found.append(merge_request)
+        return found
+
+    def _every_page(self, path: str, params: Mapping[str, str]) -> list[dict]:
+        """Every item of a list endpoint, following ``X-Next-Page``.
+
+        An answer that is not a list, or a next page that is not ahead of the
+        current one, is a :class:`Failure` rather than an ``assert`` or an endless
+        loop, so a changed endpoint is reported as the tooling breaking.
+        """
+        items: list[dict] = []
         page = 1
         while True:
             query = urllib.parse.urlencode(
-                {
-                    "state": "opened",
-                    "target_branch": target_branch,
-                    "wip": "no",
-                    "per_page": "100",
-                    "page": str(page),
-                    "order_by": "updated_at",
-                }
+                {**params, "per_page": "100", "page": str(page)}
             )
-            payload, headers = self._request("GET", f"/merge_requests?{query}")
-            assert isinstance(payload, list)
-            for item in payload:
-                merge_request = MergeRequest.from_api(item)
-                if merge_request.draft or merge_request.title.startswith("Draft:"):
-                    continue
-                found.append(merge_request)
-            next_page = headers.get("X-Next-Page", "").strip()
-            if not next_page:
-                break
-            page = int(next_page)
-        return found
+            payload, headers = self._request("GET", f"{path}?{query}")
+            if not isinstance(payload, list):
+                raise Failure(
+                    f"GET {path} answered {type(payload).__name__}, not a list"
+                )
+            items.extend(item for item in payload if isinstance(item, dict))
+            following = _header(headers, "X-Next-Page").strip()
+            if not following:
+                return items
+            if not following.isdigit() or int(following) <= page:
+                raise Failure(f"GET {path} gave a next page that is not ahead")
+            page = int(following)
 
     def merge_request(self, iid: int) -> MergeRequest:
         payload, _ = self._request("GET", f"/merge_requests/{iid}")
@@ -576,22 +611,41 @@ class Gitlab:
 
     def reviewed_shas(self, iid: int) -> set[tuple[str, int]]:
         """(sha, prompt revision) pairs this tool has already reviewed."""
-        seen: set[tuple[str, int]] = set()
-        page = 1
-        while True:
-            query = urllib.parse.urlencode({"per_page": "100", "page": str(page)})
-            payload, headers = self._request(
-                "GET", f"/merge_requests/{iid}/notes?{query}"
-            )
-            assert isinstance(payload, list)
-            for note in payload:
-                for match in MARKER_RE.finditer(note.get("body", "")):
-                    seen.add((match.group("sha"), int(match.group("rev"))))
-            next_page = headers.get("X-Next-Page", "").strip()
-            if not next_page:
-                break
-            page = int(next_page)
-        return seen
+        return {(sha, rev) for sha, rev, _ in self.review_markers(iid)}
+
+    def review_markers(self, iid: int) -> list[tuple[str, int, int | None]]:
+        """(sha, prompt revision, note author id) for every review note on the MR.
+
+        A review note opens with its marker; a marker anywhere else in a body is a
+        quotation (of a diff, or of another note) and names nothing this tool posted.
+        """
+        found: list[tuple[str, int, int | None]] = []
+        for note in self._every_page(f"/merge_requests/{iid}/notes", {}):
+            author = (note.get("author") or {}).get("id")
+            match = opening_marker(note.get("body"))
+            if match:
+                found.append(
+                    (
+                        match.group("sha"),
+                        int(match.group("rev")),
+                        author if isinstance(author, int) else None,
+                    )
+                )
+        return found
+
+    def current_user(self) -> dict:
+        """The token's own user. Not project-scoped, so it is ``/user`` itself."""
+        payload, _ = self._request_url("GET", f"{self.api_url}/user", "/user")
+        if not isinstance(payload, dict):
+            raise Failure("GET /user did not name the token's user id")
+        ident = payload.get("id")
+        if isinstance(ident, bool) or not isinstance(ident, int):
+            raise Failure("GET /user did not name the token's user id")
+        return payload
+
+    def token_user_id(self) -> int:
+        """The id of the user this token posts as: the review's author."""
+        return self.current_user()["id"]
 
     def post_note(self, iid: int, body: str) -> None:
         self._request("POST", f"/merge_requests/{iid}/notes", {"body": body})
@@ -769,7 +823,8 @@ class Github:
         for comment in self._paginate(
             self._url(f"/issues/{iid}/comments?per_page=100")
         ):
-            for match in MARKER_RE.finditer(comment.get("body") or ""):
+            match = opening_marker(comment.get("body"))
+            if match:
                 seen.add((match.group("sha"), int(match.group("rev"))))
         return seen
 
@@ -1396,8 +1451,19 @@ def claude_command(binary: str, prompt: str) -> list[str]:
 
 
 def run_claude(
-    prompt: str, cwd: Path, model: str, timeout: int
+    prompt: str,
+    cwd: Path,
+    model: str,
+    timeout: int,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[str, float | None]:
+    """One review by the ``claude`` CLI, and what it cost.
+
+    ``env`` is the environment the CLI runs in, :func:`child_env` when omitted. A
+    caller that starts reviews from several threads takes it on the thread that
+    renews the review role's session, so no review reads the credentials halfway
+    through a renewal.
+    """
     binary = shutil.which("claude")
     if binary is None:
         raise Skip(
@@ -1405,7 +1471,8 @@ def run_claude(
             "(npm i -g @anthropic-ai/claude-code@$CLAUDE_CODE_VERSION)."
         )
     command = claude_command(binary, prompt)
-    result = _run(command, cwd=cwd, env=child_env(model), timeout=timeout)
+    run_env = dict(env) if env is not None else child_env(model)
+    result = _run(command, cwd=cwd, env=run_env, timeout=timeout)
     if result.returncode != 0:
         # BOTH streams, and say when each is empty. Reporting stderr alone
         # produced `claude exited 1: ` — a failure message whose entire content
@@ -1652,10 +1719,43 @@ def compose_note(
         # from that directory and fail. A code span says the same thing and is
         # correct in both places.
         "`.claude/skills/pr-review/SKILL.md`. "
-        "**Advisory only** — it approves nothing and gates nothing; the "
+        "**Advisory only** — it approves nothing and its findings block nothing; the "
         "pipeline's own checks decide whether this can merge. Re-runs are "
         "skipped until the head commit changes.\n"
     )
+
+
+def _nothing_to_review(
+    forge: Forge | None,
+    merge_request: MergeRequest,
+    detail: str,
+    args: argparse.Namespace,
+    artifact_dir: Path,
+) -> Outcome:
+    """Post a marker-bearing note saying the head has nothing to review.
+
+    The merge gate asks only whether a review exists for the head commit, so a
+    head with an empty diff needs one too, or the MR could never pass the gate.
+    The note goes through :func:`compose_note` like a review, and the per-head
+    marker keeps it to one note per head.
+    """
+    forge_host = urllib.parse.urlsplit(args.api_url).hostname or ""
+    note = compose_note(
+        merge_request,
+        f"No changes to review: {detail}.",
+        (0, 0, 0),
+        False,
+        args.model,
+        forge_host,
+    )
+    artifact = artifact_dir / f"mr-{merge_request.iid}.md"
+    artifact.write_text(note)
+    if args.dry_run or forge is None:
+        return Outcome(
+            merge_request.iid, "skipped", f"{detail}; dry run, written to {artifact}"
+        )
+    forge.post_note(merge_request.iid, note)
+    return Outcome(merge_request.iid, "skipped", f"{detail}; posted a no-changes note")
 
 
 def review_one(
@@ -1705,7 +1805,7 @@ def review_one(
             if merged.returncode == 0
             else "no changed files against the merge base"
         )
-        return Outcome(merge_request.iid, "skipped", detail)
+        return _nothing_to_review(forge, merge_request, detail, args, artifact_dir)
 
     diff, truncated = build_diff(
         merge_request.iid, merge_request.target_branch, args.max_diff_bytes
@@ -2084,6 +2184,92 @@ NEUTRALISED_CREDENTIAL_SETTINGS = {
 #: review quoting the job's first credential is still withheld.
 _RETIRED_CREDENTIALS: list[str] = []
 
+#: How long a review-role session is asked for. A session assumed from another
+#: role's session (role chaining) cannot last longer than an hour, whatever the
+#: role's ``MaxSessionDuration``, so a run that outlives it renews it instead.
+REVIEW_SESSION_SECONDS = 3600
+
+#: A review never starts on a session with less than its own timeout plus this
+#: left, so no review outlives the credentials it started with.
+SESSION_RENEWAL_MARGIN_SECONDS = 300
+
+#: The environment names that say where the job's own credentials come from: the
+#: static keys, the profile, the shared files and the home directory they default
+#: to. They are copied, in memory only, before the switch replaces or neutralises
+#: them, so the session can be renewed from the same source later.
+_SOURCE_LOCATOR_KEYS = (
+    *_CREDENTIAL_FILE_KEYS,
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+    "HOME",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+)
+
+
+@dataclass
+class AssumedSession:
+    """The review-role session this process assumed, and how to assume it again.
+
+    ``source`` holds the copied locator values, and so can hold the job's own
+    static keys; it is kept out of ``repr`` so no log line can print it.
+    """
+
+    expected: str
+    role_arn: str
+    expires: datetime.datetime
+    source: dict[str, str] = field(repr=False)
+
+
+#: Set by :func:`assume_review_role` when this process switched roles itself; None
+#: when the job already held the review role (GitHub's OIDC session).
+_ASSUMED_SESSION: AssumedSession | None = None
+
+
+def _assume(
+    role_arn: str, source: Mapping[str, str]
+) -> tuple[dict[str, str], datetime.datetime]:
+    """AssumeRole with ``source``'s credentials: the three values, and when they
+    expire (taken as a full session from now when STS does not say)."""
+    asked = datetime.datetime.now(datetime.timezone.utc)
+    answer = _sts(
+        "Action=AssumeRole&"
+        + urllib.parse.urlencode(
+            {
+                "RoleArn": role_arn,
+                "RoleSessionName": f"ai-mr-review-{os.getpid()}",
+                "DurationSeconds": str(REVIEW_SESSION_SECONDS),
+            }
+        ),
+        source,
+    )
+    issued: dict[str, str] = {}
+    for name in ("AccessKeyId", "SecretAccessKey", "SessionToken"):
+        found = re.search(rf"<{name}>([^<]+)</{name}>", answer)
+        if not found:
+            raise Failure("STS AssumeRole answered without a complete credential")
+        issued[name] = found.group(1)
+    stated = re.search(r"<Expiration>([^<]+)</Expiration>", answer)
+    expires = asked + datetime.timedelta(seconds=REVIEW_SESSION_SECONDS)
+    if stated:
+        try:
+            expires = datetime.datetime.fromisoformat(
+                stated.group(1).strip().replace("Z", "+00:00")
+            )
+        except ValueError:
+            pass
+    return issued, expires
+
+
+def _install_session(
+    environ: MutableMapping[str, str], issued: Mapping[str, str]
+) -> None:
+    environ["AWS_ACCESS_KEY_ID"] = issued["AccessKeyId"]
+    environ["AWS_SECRET_ACCESS_KEY"] = issued["SecretAccessKey"]
+    environ["AWS_SESSION_TOKEN"] = issued["SessionToken"]
+
 
 def assume_review_role(
     expected: str, role_arn: str, environ: MutableMapping[str, str] | None = None
@@ -2110,23 +2296,9 @@ def assume_review_role(
             f"was given to assume it; set the masked CI variable named by "
             f"--assume-role-from"
         )
-    answer = _sts(
-        "Action=AssumeRole&"
-        + urllib.parse.urlencode(
-            {
-                "RoleArn": role_arn,
-                "RoleSessionName": f"ai-mr-review-{os.getpid()}",
-                "DurationSeconds": "3600",
-            }
-        ),
-        environ,
-    )
-    issued: dict[str, str] = {}
-    for name in ("AccessKeyId", "SecretAccessKey", "SessionToken"):
-        found = re.search(rf"<{name}>([^<]+)</{name}>", answer)
-        if not found:
-            raise Failure("STS AssumeRole answered without a complete credential")
-        issued[name] = found.group(1)
+    global _ASSUMED_SESSION
+    source = {key: environ[key] for key in _SOURCE_LOCATOR_KEYS if key in environ}
+    issued, expires = _assume(role_arn, source)
     # The first session may have come from the shared files rather than the
     # environment (GitLab's runner fleet), so retire whatever was actually used.
     _RETIRED_CREDENTIALS.extend(job_credentials(environ).values())
@@ -2136,10 +2308,45 @@ def assume_review_role(
     for key in CREDENTIAL_SOURCE_KEYS:
         environ.pop(key, None)
     environ.update(NEUTRALISED_CREDENTIAL_SETTINGS)
-    environ["AWS_ACCESS_KEY_ID"] = issued["AccessKeyId"]
-    environ["AWS_SECRET_ACCESS_KEY"] = issued["SecretAccessKey"]
-    environ["AWS_SESSION_TOKEN"] = issued["SessionToken"]
+    _install_session(environ, issued)
+    _ASSUMED_SESSION = AssumedSession(expected, role_arn, expires, source)
     print(f"Assumed the review role {expected!r} from the job's own credentials.")
+    return True
+
+
+def renew_review_role(
+    needed_seconds: float,
+    environ: MutableMapping[str, str] | None = None,
+    now: datetime.datetime | None = None,
+) -> bool:
+    """Renew the review role's session before work that needs ``needed_seconds``.
+
+    A session assumed from the job's own session lasts an hour at most, and one
+    process can run reviews for longer than that. Before each review this asks
+    STS for a new session from the same source credentials when the current one
+    would end within the review's time plus :data:`SESSION_RENEWAL_MARGIN_SECONDS`,
+    puts it in the environment the next ``claude`` inherits, and confirms the role
+    again. True when it renewed; False when the session has time left, or when
+    this process never switched roles itself. A source session that has itself
+    expired, or any STS refusal, raises :class:`Failure`.
+    """
+    session = _ASSUMED_SESSION
+    if session is None:
+        return False
+    environ = os.environ if environ is None else environ
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    left = (session.expires - now).total_seconds()
+    if left >= needed_seconds + SESSION_RENEWAL_MARGIN_SECONDS:
+        return False
+    issued, expires = _assume(session.role_arn, session.source)
+    _RETIRED_CREDENTIALS.extend(job_credentials(session.source).values())
+    _RETIRED_CREDENTIALS.extend(
+        environ[key] for key in _CREDENTIAL_FILE_KEYS if environ.get(key)
+    )
+    _install_session(environ, issued)
+    session.expires = expires
+    require_role(session.expected, environ)
+    print(f"Renewed the review role's session, {int(max(left, 0))}s before it ended.")
     return True
 
 
@@ -2190,6 +2397,18 @@ SCOPING THE AWS CREDENTIAL
         help="review every open non-Draft MR targeting --target-branch",
     )
     selection.add_argument("--mr", type=int, help="review one MR by iid")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="review nothing; report whether --head of --mr has a review this "
+        "tool posted: exit 0 if it has, 3 if not, 4 if the MR is still a Draft, "
+        "1 if that cannot be read. GitLab only. The verdict is never read",
+    )
+    parser.add_argument(
+        "--head",
+        default="",
+        help="the commit --gate asks about: the pipeline's head commit",
+    )
     parser.add_argument(
         "--target-branch",
         default=DEFAULT_TARGET_BRANCH,
@@ -2399,6 +2618,8 @@ def main(argv: list[str] | None = None) -> int:
     platform: Platform = args.platform
     unit = platform.unit
     token = os.environ.get(platform.credential_env, "")
+    if args.gate:
+        return _gate_main(args, platform, token)
     forge: Forge | None = None
     try:
         if args.no_api:
@@ -2464,6 +2685,76 @@ def main(argv: list[str] | None = None) -> int:
     return _report(outcomes, args)
 
 
+#: :func:`review_gate`'s answers besides 0 (the head has a review) and 1 (the
+#: gate could not read the MR). The CI job runs the review on GATE_NO_REVIEW and
+#: then asks again.
+GATE_NO_REVIEW = 3
+GATE_STILL_DRAFT = 4
+
+
+def _marker_matches(marker_sha: str, head: str) -> bool:
+    return head == marker_sha or (len(marker_sha) >= 7 and head.startswith(marker_sha))
+
+
+def review_gate(forge: Gitlab, iid: int, head: str) -> int:
+    """Whether ``head`` of MR ``iid`` has a review this tool posted.
+
+    It reads only that a review exists, never what it says: the verdict and the
+    findings stay advisory, and the author decides which to act on. A withheld
+    review counts, because its note carries the marker too: the review ran, and
+    only its text was kept back. A marker counts only in a note the review token's
+    own user wrote, because a marker is plain text and anyone can type one.
+    """
+    poster = forge.token_user_id()
+    markers = forge.review_markers(iid)
+    if any(
+        author == poster and _marker_matches(sha, head) for sha, _, author in markers
+    ):
+        print(
+            f"✅ {head[:8]} on !{iid} has an AI review. Its findings are advisory; "
+            "this gate checks only that the review exists."
+        )
+        return 0
+    if any(
+        author != poster and _marker_matches(sha, head) for sha, _, author in markers
+    ):
+        print(
+            "  A review marker for this head is in a note the review token did not "
+            "write, so it is not counted."
+        )
+    merge_request = forge.merge_request(iid)
+    if merge_request.draft or merge_request.title.startswith("Draft:"):
+        print(
+            f"❌ !{iid} is still a Draft. Mark it ready, then run this job again: it "
+            "reviews the head first when no review exists."
+        )
+        return GATE_STILL_DRAFT
+    print(
+        f"❌ {head[:8]} on !{iid} has no AI review. This job runs the review when "
+        "one is missing; if it still finds none, the review's own output above "
+        "says why. Retry this job once that is fixed."
+    )
+    return GATE_NO_REVIEW
+
+
+def _gate_main(args: argparse.Namespace, platform: Platform, token: str) -> int:
+    try:
+        if platform is not GITLAB:
+            raise Failure("--gate reads GitLab merge requests only")
+        if args.mr is None or not args.head:
+            raise Failure("--gate needs --mr <iid> and --head <sha>")
+        if not token:
+            raise Failure(_no_token_message(platform))
+        if not args.project:
+            raise Failure("no project: pass --project or run inside GitLab CI")
+        return review_gate(
+            Gitlab(args.api_url, args.project, token), args.mr, args.head
+        )
+    except (Skip, Failure) as problem:
+        print(f"FAILED: {problem}")
+        return 1
+
+
 def _no_token_message(platform: Platform) -> str:
     """Why nothing can run, naming the variable for THIS platform.
 
@@ -2509,6 +2800,15 @@ def _review_all(
             flush=True,
         )
         try:
+            renew_review_role(args.timeout)
+        except Failure as error:
+            reason = f"the review role's session could not be renewed: {error}"
+            print(f"STOPPED: {reason}")
+            unreached = targets[targets.index(merge_request) :]
+            outcomes.append(Outcome(merge_request.iid, "failed", reason))
+            outcomes.extend(Outcome(m.iid, "skipped", reason) for m in unreached[1:])
+            break
+        try:
             outcome = review_one(forge, merge_request, args, args.artifact_dir)
         except Skip as skip:
             # A missing precondition is global, not per-MR: stop rather than
@@ -2553,7 +2853,9 @@ def _report(outcomes: list[Outcome], args: argparse.Namespace) -> int:
 
     failed = [o for o in outcomes if o.status == "failed"]
     if failed:
-        print(f"\n{len(failed)} review(s) failed to run. This gates nothing.")
+        print(
+            f"\n{len(failed)} review(s) failed to run, so those heads have no review yet."
+        )
         return 1
     return 0
 

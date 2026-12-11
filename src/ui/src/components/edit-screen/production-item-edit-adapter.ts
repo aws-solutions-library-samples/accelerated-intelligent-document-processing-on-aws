@@ -16,6 +16,7 @@ import { getDocument as getDocumentQuery } from '../../graphql/generated';
 import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import usePolling from '../../hooks/use-polling';
 import { completeItem, fetchReviewItem, reviewErrorCode, saveDraft } from '../review-queues/review-api';
+import type { ReviewEnding } from './edit-model';
 import { EditPageError, failedActionMessages } from './edit-messages';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
@@ -24,7 +25,10 @@ import type { RawDocument } from './use-edit-mode';
 const client = generateClient();
 const logger = new ConsoleLogger('ProductionItemEditAdapter');
 
-export const REVIEW_ITEM_POLL_INTERVAL_MS = 20_000;
+// The edit page reloads the review item once a minute (IDP-0015 FR-3, superseding IDP-0002 FR-37's
+// 15-30 s): a reload re-renders the item, so a shorter interval reads as flicker. Autosave is a
+// separate debounce, AUTOSAVE_MS after the last edit.
+export const REVIEW_ITEM_POLL_INTERVAL_MS = 60_000;
 export const AUTOSAVE_MS = 2000;
 
 const messages = defineMessages<{ noResultToReview: NoMessageValues }>({
@@ -65,7 +69,8 @@ export interface ProductionItemEditModel {
   clearNotice: () => void;
   loadSection: (sectionId: string) => Promise<LoadedSection>;
   saveSection: (sectionId: string, data: Record<string, unknown>) => Promise<void>;
-  complete: (checklist?: boolean[]) => Promise<void>;
+  /** Complete the item as `ending` says; with a questionnaire, `answers` and `drafts` are submitted as its result. */
+  complete: (ending?: ReviewEnding, answers?: Record<string, unknown>, drafts?: Record<string, string>) => Promise<void>;
 }
 
 /** The page images of a document read. */
@@ -95,10 +100,12 @@ const revisionsOf = (detail: ReviewItemDetail | null | undefined, known: Record<
 /**
  * `seed`: the item and the document as the edit page has just read them (to choose the
  * mode), so neither first read is repeated; the item poll then starts on its interval.
+ * `withDocument: false`: an item with no document (a case item), so only the item is read.
  */
 export const useProductionItemEdit = (
   objectKey: string,
   seed?: { detail: ReviewItemDetail; document: RawDocument },
+  { withDocument = true }: { withDocument?: boolean } = {},
 ): ProductionItemEditModel => {
   const [detail, setDetail] = useState<ReviewItemDetail | null>(seed?.detail ?? null);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -174,6 +181,7 @@ export const useProductionItemEdit = (
       seededKey.current = null;
       return undefined;
     }
+    if (!withDocument) return undefined;
     setPagesLoading(true);
     setPages([]);
     setDocumentSections([]);
@@ -181,12 +189,12 @@ export const useProductionItemEdit = (
     return () => {
       documentRead.current += 1;
     };
-  }, [refreshDocument]);
+  }, [refreshDocument, withDocument]);
 
   const refresh = useCallback(async (): Promise<void> => {
     await readItem();
-    await refreshDocument();
-  }, [readItem, refreshDocument]);
+    if (withDocument) await refreshDocument();
+  }, [readItem, refreshDocument, withDocument]);
 
   const sections: ReviewSectionRef[] = useMemo(
     () =>
@@ -234,9 +242,9 @@ export const useProductionItemEdit = (
   );
 
   const complete = useCallback(
-    async (checklist?: boolean[]): Promise<void> => {
+    async (ending?: ReviewEnding, answers?: Record<string, unknown>, drafts?: Record<string, string>): Promise<void> => {
       if (!item) return;
-      await completeItem(item, checklist);
+      await completeItem(item, { ending, answers, drafts });
     },
     [item],
   );

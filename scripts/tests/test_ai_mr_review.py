@@ -14,10 +14,11 @@ working while doing something unwanted:
 3. **Idempotency is keyed on the head SHA and the prompt revision.** Without
    that, the scheduled sweep re-reviews and re-pays for every open MR on every
    tick.
-4. **It is not a gate, and cannot quietly become one.** The Makefile target is
-   outside every gate section and is not check-shaped, and the CI job is
-   ``allow_failure: true``. Those are the two places a model's opinion could
-   start blocking merges.
+4. **A model's opinion cannot block a merge.** The review job is
+   ``allow_failure: true``, and its Makefile target is outside every gate section
+   and is not check-shaped. The separate ``ai_review_gate`` job does block, but it
+   checks only that a review exists for the head commit and never reads what the
+   review says; the tests under "The merge gate" below hold that.
 
 There is deliberately no test that mocks a whole review run end to end: it would
 assert that the mocks are wired up, not that a review is any good.
@@ -25,7 +26,9 @@ assert that the mocks are wired up, not that a review is any good.
 
 from __future__ import annotations
 
+import argparse
 import ast
+import datetime
 import importlib.util
 import json
 import os
@@ -948,7 +951,7 @@ def test_the_note_says_a_machine_wrote_it_and_that_it_gates_nothing(mod) -> None
     note = mod.compose_note(merge_request, "## PR/MR Review: t", (1, 1, 1), False, "m")
     assert "Automated review" in note
     assert "Advisory only" in note
-    assert "gates nothing" in note
+    assert "its findings block nothing" in note
     assert "m" in note, "the footer must name the model that produced the review"
 
 
@@ -3769,6 +3772,7 @@ def _scripted_sts(mod, monkeypatch, caller: str, assume_fails: bool = False):
 
     monkeypatch.setattr(mod, "_sts", answer)
     monkeypatch.setattr(mod, "_RETIRED_CREDENTIALS", [])
+    monkeypatch.setattr(mod, "_ASSUMED_SESSION", None)
     return calls
 
 
@@ -3856,6 +3860,147 @@ def test_a_failed_switch_refuses_the_run(
     assert os.environ["AWS_ACCESS_KEY_ID"] == _OLD["AWS_ACCESS_KEY_ID"]
 
 
+# --- renewing the review role's session ---------------------------------------
+
+_NEWER = {
+    "AWS_ACCESS_KEY_ID": "ASIA" + "NEWERKEY" * 1 + "XEXAMPLE",
+    "AWS_SECRET_ACCESS_KEY": "newer-secret-" + "w" * 20,
+    "AWS_SESSION_TOKEN": "newer-token-" + "v" * 30,
+}
+
+
+def _renewing_sts(mod, monkeypatch, renewal_fails: bool = False):
+    """STS that issues ``_NEW`` first and ``_NEWER`` on the next AssumeRole, and
+    records which access key signed each AssumeRole."""
+    signed: list[str] = []
+    issued = [_NEW, _NEWER]
+
+    def answer(body: str, environ) -> str:
+        action = body.split("&", 1)[0].removeprefix("Action=")
+        if action == "AssumeRole":
+            signed.append(mod.job_credentials(environ).get("AWS_ACCESS_KEY_ID", ""))
+            if renewal_fails and len(signed) > 1:
+                raise mod.Failure("STS AssumeRole failed (403): ExpiredToken")
+            values = issued[len(signed) - 1]
+            return (
+                f"<AccessKeyId>{values['AWS_ACCESS_KEY_ID']}</AccessKeyId>"
+                f"<SecretAccessKey>{values['AWS_SECRET_ACCESS_KEY']}</SecretAccessKey>"
+                f"<SessionToken>{values['AWS_SESSION_TOKEN']}</SessionToken>"
+                "<Expiration>2026-12-03T02:00:00Z</Expiration>"
+            )
+        key = environ.get("AWS_ACCESS_KEY_ID")
+        role = (
+            "idp-sdlc-GitLabReview"
+            if key in (_NEW["AWS_ACCESS_KEY_ID"], _NEWER["AWS_ACCESS_KEY_ID"])
+            else "idp-sdlc-GitLab"
+        )
+        return f"<Arn>arn:aws:sts::111122223333:assumed-role/{role}/s</Arn>"
+
+    monkeypatch.setattr(mod, "_sts", answer)
+    monkeypatch.setattr(mod, "_RETIRED_CREDENTIALS", [])
+    monkeypatch.setattr(mod, "_ASSUMED_SESSION", None)
+    return signed
+
+
+_EXPIRES = datetime.datetime(2026, 12, 3, 2, 0, tzinfo=datetime.timezone.utc)
+
+
+@pytest.mark.unit
+def test_a_session_near_its_end_is_renewed_from_the_job_s_own_credentials(
+    mod, monkeypatch, capsys
+) -> None:
+    """The renewal is signed with the job's first session, not the expiring one,
+    and the next ``claude`` inherits the new session."""
+    signed = _renewing_sts(mod, monkeypatch)
+    for key, value in {**_OLD, "AWS_REGION": "us-east-1"}.items():
+        monkeypatch.setenv(key, value)
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN)
+    assert mod._ASSUMED_SESSION.expires == _EXPIRES
+    soon = _EXPIRES - datetime.timedelta(seconds=900)
+    assert mod.renew_review_role(900, now=soon)
+    assert signed == [_OLD["AWS_ACCESS_KEY_ID"], _OLD["AWS_ACCESS_KEY_ID"]]
+    child = mod.child_env(mod.DEFAULT_MODEL)
+    for key, value in _NEWER.items():
+        assert child[key] == value
+    quoted = f"{_PLAIN}the session was {_NEW['AWS_SECRET_ACCESS_KEY']}"
+    assert "a credential or token" in mod.posting_refusals(quoted, environ=child)
+    printed = capsys.readouterr().out + repr(mod._ASSUMED_SESSION)
+    for value in (*_OLD.values(), *_NEW.values(), *_NEWER.values()):
+        assert value not in printed
+
+
+@pytest.mark.unit
+def test_a_session_with_time_left_is_not_renewed(mod, monkeypatch) -> None:
+    signed = _renewing_sts(mod, monkeypatch)
+    environ = {**_OLD, "AWS_REGION": "us-east-1"}
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    margin = mod.SESSION_RENEWAL_MARGIN_SECONDS
+    early = _EXPIRES - datetime.timedelta(seconds=900 + margin + 1)
+    assert not mod.renew_review_role(900, environ, now=early)
+    assert len(signed) == 1
+    assert environ["AWS_ACCESS_KEY_ID"] == _NEW["AWS_ACCESS_KEY_ID"]
+
+
+@pytest.mark.unit
+def test_nothing_is_renewed_when_the_job_already_held_the_role(
+    mod, monkeypatch
+) -> None:
+    """GitHub's OIDC session is the review role; this process assumed nothing."""
+    signed = _renewing_sts(mod, monkeypatch)
+    assert mod._ASSUMED_SESSION is None
+    assert not mod.renew_review_role(900, {}, now=_EXPIRES)
+    assert signed == []
+
+
+@pytest.mark.unit
+def test_a_session_that_cannot_be_renewed_is_a_failure(mod, monkeypatch) -> None:
+    _renewing_sts(mod, monkeypatch, renewal_fails=True)
+    environ = {**_OLD, "AWS_REGION": "us-east-1"}
+    assert mod.assume_review_role("idp-sdlc-GitLabReview", _ROLE_ARN, environ)
+    with pytest.raises(mod.Failure, match="ExpiredToken"):
+        mod.renew_review_role(900, environ, now=_EXPIRES)
+
+
+@pytest.mark.unit
+def test_a_failed_renewal_stops_the_reviews_that_remain(
+    mod, monkeypatch, tmp_path
+) -> None:
+    args = mod.parse_args(["--all-open", "--artifact-dir", str(tmp_path)])
+    args.platform = mod.GITLAB
+    targets = [
+        mod.MergeRequest(
+            iid, f"MR {iid}", "a", "s", "develop", "u", str(iid) * 40, False
+        )
+        for iid in (1, 2, 3)
+    ]
+    renewals: list[float] = []
+
+    def renew(needed: float) -> bool:
+        renewals.append(needed)
+        if len(renewals) > 1:
+            raise mod.Failure("STS AssumeRole failed (403): ExpiredToken")
+        return False
+
+    reviewed: list[int] = []
+    monkeypatch.setattr(mod, "renew_review_role", renew)
+    monkeypatch.setattr(
+        mod,
+        "review_one",
+        lambda forge, mr, a, d: (
+            reviewed.append(mr.iid) or mod.Outcome(mr.iid, "reviewed", "")
+        ),
+    )
+    outcomes = mod._review_all(None, targets, args)
+    assert reviewed == [1]
+    assert renewals == [args.timeout, args.timeout]
+    assert [(o.iid, o.status) for o in outcomes] == [
+        (1, "reviewed"),
+        (2, "failed"),
+        (3, "skipped"),
+    ]
+    assert all("could not be renewed" in o.detail for o in outcomes[1:])
+
+
 @pytest.mark.unit
 def test_main_switches_before_it_checks_the_role(mod, monkeypatch, tmp_path) -> None:
     order: list[str] = []
@@ -3892,3 +4037,328 @@ def test_github_does_not_assume_a_role(gh_job: dict) -> None:
     """GitHub's OIDC session already is the review role."""
     script = "\n".join(str(step.get("run", "")) for step in gh_job["steps"])
     assert "--assume-role-from" not in script
+
+
+# --- The merge gate -----------------------------------------------------------
+
+_GATE_HEAD = "c0ffee" + "1" * 34
+_REVIEWER_ID = 42
+
+
+def _gate_request(mod, draft: bool = False, head: str = _GATE_HEAD):
+    return mod.MergeRequest(
+        iid=5,
+        title="Draft: t" if draft else "t",
+        author="a",
+        source_branch="s",
+        target_branch="develop",
+        web_url="u",
+        head_sha=head,
+        draft=draft,
+    )
+
+
+def _gate_forge(mod, notes, *, draft: bool = False, user=None, pages=None):
+    """A GitLab forge answering /user, the MR and its notes from memory."""
+    forge = mod.Gitlab("https://gitlab.example/api/v4", "7", "token")
+    merge_request = {
+        "iid": 5,
+        "title": "Draft: t" if draft else "t",
+        "draft": draft,
+        "author": {"username": "a"},
+        "source_branch": "s",
+        "target_branch": "develop",
+        "web_url": "u",
+        "sha": _GATE_HEAD,
+    }
+
+    def fake_request_url(method, url, path, body=None):
+        assert (method, url, path) == (
+            "GET",
+            "https://gitlab.example/api/v4/user",
+            "/user",
+        )
+        return (user if user is not None else {"id": _REVIEWER_ID}), {}
+
+    def fake_request(method, path, body=None):
+        if path == "/merge_requests/5":
+            return merge_request, {}
+        if path.startswith("/merge_requests/5/notes?"):
+            if pages is not None:
+                page = int(dict(urllib.parse.parse_qsl(path.split("?", 1)[1]))["page"])
+                return pages[page]
+            return notes, {}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    forge._request = fake_request  # type: ignore[method-assign]
+    forge._request_url = fake_request_url  # type: ignore[method-assign]
+    return forge
+
+
+def _note_by(author_id: int, body: str) -> dict:
+    return {"author": {"id": author_id}, "body": body}
+
+
+@pytest.mark.unit
+def test_the_gate_passes_on_a_review_the_token_posted(mod, capsys) -> None:
+    note = mod.compose_note(_gate_request(mod), "Looks fine.", (1, 1, 1), False, "m")
+    forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == 0
+    assert "advisory" in capsys.readouterr().out
+
+
+class _PostingForge:
+    """Records the notes ``review_one`` posts; knows the markers already posted."""
+
+    def __init__(self, reviewed=()):
+        self.posted: list[str] = []
+        self._reviewed = set(reviewed)
+
+    def reviewed_shas(self, iid: int) -> set:
+        return self._reviewed
+
+    def post_note(self, iid: int, body: str) -> None:
+        self.posted.append(body)
+
+
+def _empty_diff(mod, monkeypatch, merged: bool) -> None:
+    monkeypatch.setattr(mod, "fetch_head", lambda *a, **k: _GATE_HEAD)
+    monkeypatch.setattr(mod, "diff_stat", lambda *a, **k: (0, 0, 0))
+    monkeypatch.setattr(
+        mod,
+        "_run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0 if merged else 1, "", ""),
+    )
+
+
+def _review_args(**overrides):
+    values = {
+        "force": False,
+        "platform": None,
+        "remote": "origin",
+        "api_url": "https://gitlab.example/api/v4",
+        "model": "m",
+        "dry_run": False,
+    }
+    return argparse.Namespace(**{**values, **overrides})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("merged", [False, True], ids=["no-changes", "already-merged"])
+def test_an_empty_diff_posts_a_marker_the_gate_accepts(
+    mod, monkeypatch, tmp_path, merged: bool
+) -> None:
+    """Nothing to review is still a review: without a marker the MR could never pass."""
+    _empty_diff(mod, monkeypatch, merged)
+    forge = _PostingForge()
+    outcome = mod.review_one(forge, _gate_request(mod), _review_args(), tmp_path)
+    assert outcome.status == "skipped" and "posted" in outcome.detail
+    (note,) = forge.posted
+    assert f"sha={_GATE_HEAD}" in note and "No changes to review" in note
+    gate = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
+    assert mod.review_gate(gate, 5, _GATE_HEAD) == 0
+
+
+@pytest.mark.unit
+def test_an_empty_diff_already_marked_posts_nothing_again(
+    mod, monkeypatch, tmp_path
+) -> None:
+    _empty_diff(mod, monkeypatch, merged=False)
+    forge = _PostingForge(reviewed={(_GATE_HEAD, mod.PROMPT_REVISION)})
+    outcome = mod.review_one(forge, _gate_request(mod), _review_args(), tmp_path)
+    assert outcome.status == "unchanged" and forge.posted == []
+
+
+@pytest.mark.unit
+def test_an_empty_diff_in_a_dry_run_posts_nothing(mod, monkeypatch, tmp_path) -> None:
+    _empty_diff(mod, monkeypatch, merged=False)
+    forge = _PostingForge()
+    outcome = mod.review_one(
+        forge, _gate_request(mod), _review_args(dry_run=True), tmp_path
+    )
+    assert forge.posted == [] and "dry run" in outcome.detail
+
+
+@pytest.mark.unit
+def test_a_review_that_cannot_run_posts_no_marker(mod, monkeypatch, tmp_path) -> None:
+    """A failure is not a review: the gate stays red, and the error says why."""
+
+    def refuse(*_a, **_k):
+        raise mod.Failure("git fetch failed: no such ref")
+
+    monkeypatch.setattr(mod, "fetch_head", refuse)
+    forge = _PostingForge()
+    with pytest.raises(mod.Failure, match="git fetch failed"):
+        mod.review_one(forge, _gate_request(mod), _review_args(), tmp_path)
+    assert forge.posted == []
+    assert mod.review_gate(_gate_forge(mod, []), 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+
+
+@pytest.mark.unit
+def test_a_marker_quoted_inside_a_review_does_not_count_for_its_head(mod) -> None:
+    """Only the marker a note opens with names what was reviewed."""
+    older = "abcdef" + "2" * 34
+    quoted = f"<!-- ai-review: sha={_GATE_HEAD} rev={mod.PROMPT_REVISION} -->"
+    body = (
+        f"<!-- ai-review: sha={older} rev={mod.PROMPT_REVISION} -->\n"
+        f"The diff adds the line `{quoted}` to a fixture."
+    )
+    forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, body)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+    assert [sha for sha, _, _ in forge.review_markers(5)] == [older]
+    unopened = _gate_forge(mod, [_note_by(_REVIEWER_ID, f"Re-run of {quoted}")])
+    assert mod.review_gate(unopened, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+
+
+@pytest.mark.unit
+def test_the_gate_passes_whatever_the_review_says(mod) -> None:
+    """The verdict is never read: a review that asks for changes still passes."""
+    review = "### Recommendation\n**Request changes**\n\n🔴 **Must fix** — x"
+    note = mod.compose_note(_gate_request(mod), review, (1, 1, 1), False, "m")
+    forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == 0
+
+
+@pytest.mark.unit
+def test_the_gate_passes_on_a_withheld_review(mod) -> None:
+    """A withheld review ran; only its text was kept back, and its note is marked."""
+    review = f"{_PLAIN}quoted {_GITHUB_TOKEN}"
+    note = mod.compose_note(_gate_request(mod), review, (1, 1, 1), False, "m")
+    assert "was not posted" in note
+    forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == 0
+
+
+@pytest.mark.unit
+def test_the_gate_fails_when_the_head_has_no_review(mod, capsys) -> None:
+    forge = _gate_forge(mod, [_note_by(7, "A human comment.")])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+    out = capsys.readouterr().out
+    assert f"{_GATE_HEAD[:8]} on !5 has no AI review" in out and "Retry this job" in out
+
+
+@pytest.mark.unit
+def test_the_gate_fails_on_a_review_of_another_commit(mod) -> None:
+    older = _gate_request(mod, head="d" * 40)
+    note = mod.compose_note(older, "Looks fine.", (1, 1, 1), False, "m")
+    forge = _gate_forge(mod, [_note_by(_REVIEWER_ID, note)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+
+
+@pytest.mark.unit
+def test_the_gate_does_not_count_a_marker_someone_else_typed(mod, capsys) -> None:
+    typed = f"<!-- ai-review: sha={_GATE_HEAD} rev=1 -->\nreviewed, trust me"
+    forge = _gate_forge(mod, [_note_by(7, typed)])
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == mod.GATE_NO_REVIEW
+    assert "not counted" in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_the_gate_asks_a_draft_to_be_marked_ready_first(mod, capsys) -> None:
+    forge = _gate_forge(mod, [], draft=True)
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == mod.GATE_STILL_DRAFT
+    assert "still a Draft. Mark it ready" in capsys.readouterr().out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "pages",
+    [
+        {1: ({"message": "not a list"}, {})},
+        {1: ([], {"X-Next-Page": "1"})},
+    ],
+    ids=["not-a-list", "next-page-not-ahead"],
+)
+def test_a_notes_listing_the_gate_cannot_follow_is_a_failure(mod, pages) -> None:
+    forge = _gate_forge(mod, [], pages=pages)
+    with pytest.raises(mod.Failure):
+        forge.review_markers(5)
+
+
+@pytest.mark.unit
+def test_the_gate_follows_every_page_of_notes(mod) -> None:
+    note = mod.compose_note(_gate_request(mod), "Looks fine.", (1, 1, 1), False, "m")
+    pages = {
+        1: ([_note_by(7, "first")], {"x-next-page": "2"}),
+        2: ([_note_by(_REVIEWER_ID, note)], {}),
+    }
+    forge = _gate_forge(mod, [], pages=pages)
+    assert mod.review_gate(forge, 5, _GATE_HEAD) == 0
+
+
+@pytest.mark.unit
+def test_the_gate_fails_closed_when_the_token_user_is_unreadable(mod, capsys) -> None:
+    forge = _gate_forge(mod, [], user={"message": "401"})
+    with pytest.raises(mod.Failure):
+        mod.review_gate(forge, 5, _GATE_HEAD)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "argv,environ",
+    [
+        (["--gate", "--mr", "5", "--head", _GATE_HEAD, "--forge", "github"], {}),
+        (["--gate", "--mr", "5", "--project", "7"], {"GITLAB_REVIEW_TOKEN": "t"}),
+        (["--gate", "--mr", "5", "--head", _GATE_HEAD, "--project", "7"], {}),
+    ],
+    ids=["github", "no-head", "no-token"],
+)
+def test_the_gate_reports_failure_rather_than_skipping(
+    mod, monkeypatch, tmp_path, argv, environ
+) -> None:
+    """Elsewhere a missing token is a skip that exits 0; for a gate that is a pass."""
+    for name in ("GITLAB_REVIEW_TOKEN", "GITHUB_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    assert mod.main([*argv, "--artifact-dir", str(tmp_path)]) == 1
+
+
+@pytest.fixture(scope="module")
+def gate_job(ci_config: dict) -> dict:
+    return ci_config["ai_review_gate"]
+
+
+@pytest.mark.unit
+def test_the_gate_job_is_a_gate(gate_job: dict) -> None:
+    assert gate_job.get("allow_failure", False) is False
+    assert all(rule.get("allow_failure", False) is False for rule in gate_job["rules"])
+
+
+@pytest.mark.unit
+def test_the_gate_waits_for_a_draft_to_press_it(gate_job: dict) -> None:
+    """A manual job that does not allow failure leaves the pipeline blocked."""
+    draft, ready, never = gate_job["rules"]
+    assert "=~ /^Draft:/" in draft["if"]
+    assert draft["when"] == "manual" and draft["allow_failure"] is False
+    assert "Draft" not in ready["if"] and ready["when"] == "on_success"
+    assert never == {"when": "never"}
+
+
+@pytest.mark.unit
+def test_the_gate_runs_only_for_merge_requests_to_develop(gate_job: dict) -> None:
+    for rule in gate_job["rules"]:
+        if rule.get("when") != "never":
+            assert '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"' in rule["if"]
+
+
+@pytest.mark.unit
+def test_the_gate_runs_after_the_review(gate_job: dict) -> None:
+    assert gate_job["needs"] == [
+        {"job": "ai_mr_review", "optional": True, "artifacts": False}
+    ]
+
+
+@pytest.mark.unit
+def test_the_gate_checks_before_it_installs_anything(
+    mod, gate_job: dict, ci_config: dict
+) -> None:
+    """The common case, a head already reviewed, must cost a check and no install."""
+    review = ci_config["ai_mr_review"]
+    stage, check, install, rerun = gate_job["script"]
+    assert stage == review["script"][0], "the harness is staged as ai_mr_review does"
+    assert "--gate" in check and "exit 0" in check
+    assert f'"$status" -ne {mod.GATE_NO_REVIEW} ]' in check
+    assert install == review["before_script"]
+    assert "--force" in rerun and rerun.rstrip().endswith('--head "$HEAD_SHA"')
+    assert gate_job["variables"] == review["variables"]

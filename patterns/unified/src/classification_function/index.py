@@ -16,6 +16,7 @@ from idp_common import classification, metrics, get_config
 from idp_common.classification import apply_forced_document_class
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
+from idp_common.dynamodb.service import record_failed_attempt
 from idp_common.utils import (
     calculate_lambda_metering,
     failure_metering,
@@ -32,7 +33,7 @@ MAX_WORKERS = int(os.environ.get('MAX_WORKERS', 20))
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 
 @xray_recorder.capture('classification_function')  # pyright: ignore[reportCallIssue] - aws-xray-sdk types capture() as the wrapped function, not the decorator factory
 def handler(event, context):
@@ -167,14 +168,21 @@ def _handle(event, context):
         document = service.classify_document(document)
     except Exception as e:
         if is_transient_error(e):
-            # Retried by Step Functions: the attempt's usage, attached to the
-            # error by the service, is recorded and no FAILED status is written.
-            _record_transient_attempt(
+            # Retried by Step Functions, and no FAILED status is written. The
+            # attempt's usage, attached to the error by the service, is recorded
+            # with every other failed attempt of the execution, apart from the
+            # row's Metering that the next attempt's first write replaces. The
+            # workflow tracker adds it to the execution's usage, whether it fails
+            # or later succeeds (#2122, #2155). These paths (split-then-classify,
+            # packet windows, section pools) keep no page cache, so the retry
+            # makes the calls again and nothing is counted twice.
+            record_failed_attempt(
                 document_service,
-                attempt_start,
-                merge_metering_data(
-                    copy.deepcopy(attempt_start.metering), failure_metering(e)
-                ),
+                attempt_start.input_key,
+                event.get("execution_arn"),
+                context,
+                failure_metering(e),
+                "classification",
             )
         raise
     
@@ -203,7 +211,11 @@ def _handle(event, context):
             # The handler wrapper raises this as TransientError and Step Functions
             # retries the step, so the document is not marked FAILED: only a final
             # failure is persisted. The pages that were classified were billed,
-            # and their usage is already in document.metering (#2122).
+            # and their usage is already in document.metering (#2122). That usage
+            # goes onto Metering rather than with the raised path's failed
+            # attempts: it includes the pages earlier attempts classified, which
+            # the page cache restored with their usage, so it already spans every
+            # attempt, and the retry that succeeds restores it again (#2155).
             _record_transient_attempt(
                 document_service, attempt_start, copy.deepcopy(document.metering)
             )

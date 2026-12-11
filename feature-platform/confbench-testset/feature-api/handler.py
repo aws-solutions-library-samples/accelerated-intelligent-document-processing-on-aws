@@ -60,14 +60,33 @@ _JOB_ID_RE = re.compile(r"^[0-9a-f-]{36}$")
 _DATASET_SOURCE = f"huggingface:{variant_catalog.HF_REPO_ID}"
 
 
-def _foreign_test_set(test_set_id: str) -> bool:
-    """Whether the host holds a record for this id that ConfBench did not write."""
-    item = (
+def _host_record(test_set_id: str) -> Optional[Dict[str, Any]]:
+    return (
         _ddb.Table(_HOST_TRACKING_TABLE)
         .get_item(Key={"PK": f"testset#{test_set_id}", "SK": "metadata"})
         .get("Item")
     )
+
+
+def _foreign_test_set(test_set_id: str) -> bool:
+    """Whether the host holds a record for this id that ConfBench did not write."""
+    item = _host_record(test_set_id)
     return bool(item) and item.get("source") != _DATASET_SOURCE
+
+
+def _busy_test_set(test_set_id: str) -> Optional[str]:
+    """The host busy status another writer holds ConfBench's set in, if any.
+
+    Called after ``_active_job_for`` has found no ConfBench job running, so a busy
+    record here belongs to someone else, typically Test Studio adding documents.
+    """
+    item = _host_record(test_set_id) or {}
+    status = item.get("status")
+    if item.get("source") == _DATASET_SOURCE and (
+        status in variant_catalog.CLAIM_REFUSED_STATUSES
+    ):
+        return str(status)
+    return None
 
 
 def _id_in_use(test_set_id: str) -> Dict[str, Any]:
@@ -205,6 +224,11 @@ def _start_ingest(body: Dict[str, Any]) -> Dict[str, Any]:
     # actually keeps a set created after this read.
     if _foreign_test_set(test_set_id):
         return _id_in_use(test_set_id)
+    busy = _busy_test_set(test_set_id)
+    if busy:
+        return _response(
+            409, {"error": variant_catalog.busy_test_set_message(test_set_id, busy)}
+        )
 
     job_id = str(uuid.uuid4())
     item = {

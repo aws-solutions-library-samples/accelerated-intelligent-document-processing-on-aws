@@ -12,9 +12,14 @@ import datetime
 import json
 import logging
 import re
+import time
+import uuid
 from decimal import Decimal
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
+from botocore.exceptions import BotoCoreError, ClientError
+
+from idp_common import testrun_documents
 from idp_common.dynamodb.client import (
     CONDITIONAL_CHECK_FAILED,
     DynamoDBClient,
@@ -29,17 +34,153 @@ from idp_common.models import (
     coerce_revision,
     deserialize_issue_list,
     serialize_issue_list,
+    shorten_class_reasons,
 )
 from idp_common.review_queues.statuses import LEGACY_PENDING
-from idp_common.utils import cumulative_metering
+from idp_common.stored_pages import (
+    PAGES_STORED_ATTRIBUTES,
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+    UNWRITTEN_ATTRIBUTES_RESERVE,
+    append_review_history_entries,
+    expand_stored_pages,
+    expand_stored_review_history,
+    pack_pages,
+    pack_review_history,
+    page_list_budget,
+    stored_pages,
+    updated_attributes_size,
+)
+from idp_common.utils import cumulative_metering, merge_metering_data
 
 logger = logging.getLogger(__name__)
 
-# TypeDateIndex hash-key values. A document submitted by a non-production caller
-# (currently only Test Studio) gets its own ItemType so it never appears in the
-# production Document List, while staying efficiently queryable on its own.
+# REVIEW_HISTORY_ATTRIBUTE, imported above, is the tracking-row attribute holding
+# a document's review history: the legacy review's records, and an entry for each
+# reprocess that superseded a finished review (``idp_common.run_plan.reprocess``).
+# A long history is folded into REVIEW_HISTORY_COMPRESSED_ATTRIBUTE; see
+# ``idp_common.stored_pages``.
+
+#: What ``read_review_record`` reads: the history, who finished the last review,
+#: and the queue cycle it was.
+REVIEW_RECORD_ATTRIBUTES = (
+    REVIEW_HISTORY_ATTRIBUTE,
+    REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
+    "HITLStatus",
+    "HITLReviewedBy",
+    "HITLReviewedByEmail",
+    "ReviewCycleId",
+    "ReviewQueue",
+)
+
+#: Tracking-row attribute holding the usage of step attempts that failed
+#: transiently and were retried, which ``Metering`` cannot keep (#2155). See
+#: ``DocumentDynamoDBService.record_failed_attempt_usage``.
+FAILED_ATTEMPT_METERING_ATTRIBUTE = "FailedAttemptMetering"
+#: The tracking row's references to the review results of the document's current
+#: processing: a list of ``{Queue, CycleId}``, oldest first (issue #1980).
+REVIEW_RESULTS_ATTRIBUTE = "ReviewResults"
+
+
+def review_results_from_item(item: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The review result references a tracking row holds, oldest first."""
+    refs = []
+    for entry in item.get(REVIEW_RESULTS_ATTRIBUTE) or []:
+        if isinstance(entry, dict) and entry.get("Queue") and entry.get("CycleId"):
+            refs.append(
+                {"queue": str(entry["Queue"]), "cycle_id": str(entry["CycleId"])}
+            )
+    return refs
+
+
+_FAILED_ATTEMPT_KEY_SEPARATOR = "|"
+
+
+def failed_attempt_key(execution_arn: str, attempt_id: str) -> str:
+    """The ``FailedAttemptMetering`` map key of one attempt of one execution."""
+    return f"{execution_arn}{_FAILED_ATTEMPT_KEY_SEPARATOR}{attempt_id}"
+
+
+#: How long another execution's failed-attempt entries are kept before a tracker
+#: invocation for a different execution removes them. Removal is only housekeeping
+#: (it stops the map growing with every reprocess), and an entry younger than this
+#: may belong to an execution still running, or one whose completion event
+#: EventBridge is still retrying (for up to 24 hours), whose tracker has yet to
+#: read it. Seven days is well past both for any execution that does not sit on a
+#: failed attempt for a week.
+STALE_FAILED_ATTEMPT_SECONDS = 7 * 24 * 3600
+
+
+class FailedAttemptUsage(NamedTuple):
+    """One execution's failed-attempt usage, read from the tracking row."""
+
+    #: The usage of every failed attempt of the execution, summed.
+    metering: Dict[str, Any]
+    #: The map keys that usage came from.
+    keys: List[str]
+    #: Keys of other executions old enough to remove (``STALE_FAILED_ATTEMPT_SECONDS``)
+    stale_keys: List[str]
+
+
+def failed_attempt_entry(metering: Dict[str, Any], recorded_at: float) -> str:
+    """The stored value of one failed attempt: its usage and when it was recorded."""
+    return json.dumps(
+        {"recordedAt": int(recorded_at), "metering": metering}, default=str
+    )
+
+
+def summarize_failed_attempts(
+    entries: Mapping[str, Any], execution_arn: str, now: float
+) -> FailedAttemptUsage:
+    """Sum the ``FailedAttemptMetering`` entries that belong to ``execution_arn``.
+
+    Another execution's entry is listed as stale only when it was recorded more
+    than ``STALE_FAILED_ATTEMPT_SECONDS`` before ``now``, so a tracker invocation
+    for one execution cannot remove an entry another execution's tracker still
+    has to read. An entry whose key or value cannot be read is stale.
+    """
+    total: Dict[str, Any] = {}
+    keys: List[str] = []
+    stale_keys: List[str] = []
+    for entry_key, raw in entries.items():
+        arn, separator, _attempt = str(entry_key).rpartition(
+            _FAILED_ATTEMPT_KEY_SEPARATOR
+        )
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError):
+            value = None
+        if not isinstance(value, dict) or not isinstance(value.get("metering"), dict):
+            logger.warning(f"Unreadable failed-attempt usage under {entry_key}")
+            stale_keys.append(entry_key)
+            continue
+        if not separator or arn != execution_arn:
+            try:
+                recorded_at = float(value.get("recordedAt"))
+            except (TypeError, ValueError):
+                recorded_at = 0.0
+            if now - recorded_at > STALE_FAILED_ATTEMPT_SECONDS:
+                stale_keys.append(entry_key)
+            continue
+        keys.append(entry_key)
+        total = merge_metering_data(
+            total, convert_decimals_to_native(value["metering"])
+        )
+    return FailedAttemptUsage(total, keys, stale_keys)
+
+
+# TypeDateIndex hash-key values. A test-run document, by the shared rule
+# (``testrun_documents.has_test_run_marker``: a ``TestSetId``, or a
+# ``SubmissionSource`` of ``test-studio``), gets its own ItemType so it never
+# appears in the production Document List, while staying efficiently queryable on
+# its own; the readers that leave test-run documents out by partition (the
+# Analytics agent's run list) must see every such row. Any other submission source,
+# such as the PII anonymizer's redacted copies, is production work and is written
+# as ``document``.
+# ``testrun`` is the ItemType of the ``testrun#<id>`` record the test runner writes.
 ITEM_TYPE_DOCUMENT = "document"
 ITEM_TYPE_TEST_DOCUMENT = "test-document"
+ITEM_TYPE_TEST_RUN = "testrun"
 
 #: ``WorkflowStatus`` for each document status that ENDS a document's life.
 #: The document service derives ``WorkflowStatus`` from ``ObjectStatus``, and the
@@ -195,6 +336,77 @@ def serialize_page_classification_signals(page: Any) -> Dict[str, Any]:
     if page.document_boundary:
         signals["Boundary"] = page.document_boundary
     return signals
+
+
+def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
+    """Serialize where a Page's raw OCR response and OCR confidence live.
+
+    ``TextUri`` holds the parsed text. Two more OCR outputs sit beside it and are
+    read back when a document is rebuilt from the tracking item (Reprocess, Send
+    back for reprocessing): ``TextConfidenceUri``, the per-line OCR confidence the
+    confidence assessment and the table parser read, and ``RawTextUri``, the raw
+    OCR response. Without them a rebuilt page had no confidence location and its
+    raw location pointed at the parsed text, so the assessment ran with no OCR
+    confidence at all (GitHub #2258).
+
+    Returns only the keys the reader cannot recover by itself. The ``Pages``
+    list is inline in the item and uncapped, and the item has DynamoDB's
+    409,600-byte ceiling (see the alert caps below), so a location is omitted
+    when it is the OCR step's own sibling of ``TextUri``
+    (``_sibling_ocr_output``), which ``get_document`` derives. That is every page
+    the standard OCR path writes, so those items stay byte-identical to what
+    older code wrote. What is stored is what the derivation cannot reach: a
+    location in another layout, such as BDA mode's raw ``result.json`` beside
+    ``parsedResult.json``, or a confidence location replaced after OCR.
+    ``RawTextUri`` is also omitted when it equals ``TextUri``; for a ``TextUri``
+    in the OCR layout the reader then returns the derived ``rawText.json``, not
+    ``TextUri``, which is the OCR step's raw location.
+
+    Shared by the live doc item writer (update_document) and the run-record
+    writer (create_document_run), as ``serialize_page_classification_signals``
+    is.
+    """
+    locations: Dict[str, Any] = {}
+    text_uri = page.parsed_text_uri or page.raw_text_uri
+    page_id = page.page_id
+    if page.text_confidence_uri and page.text_confidence_uri != _sibling_ocr_output(
+        text_uri, page_id, "textConfidence.json"
+    ):
+        locations["TextConfidenceUri"] = page.text_confidence_uri
+    if (
+        page.raw_text_uri
+        and page.raw_text_uri != text_uri
+        and page.raw_text_uri != _sibling_ocr_output(text_uri, page_id, "rawText.json")
+    ):
+        locations["RawTextUri"] = page.raw_text_uri
+    return locations
+
+
+#: The page-output layout every OCR backend writes (``OcrService``):
+#: ``<prefix>/pages/<page id>/result.json`` (parsed text) beside
+#: ``rawText.json`` and ``textConfidence.json``.
+_OCR_PARSED_TEXT_URI = re.compile(
+    r"^(?P<dir>s3://.+/pages/(?P<page>[^/]+)/)result\.json$"
+)
+
+
+def _sibling_ocr_output(text_uri: Any, page_id: str, filename: str) -> Optional[str]:
+    """The OCR output ``filename`` beside a page's parsed text, or ``None``.
+
+    This is how a standard OCR page's confidence and raw locations are read,
+    for every row and not only old ones: ``serialize_page_ocr_locations``
+    stores neither when they are these siblings, so removing this derivation
+    would leave every such page without them again (#2258). Derived only when
+    ``text_uri`` has the OCR step's own layout for this page id, so a location
+    written by anything else (BDA mode stores ``parsedResult.json``) is never
+    guessed at.
+    """
+    if not isinstance(text_uri, str):
+        return None
+    match = _OCR_PARSED_TEXT_URI.match(text_uri)
+    if not match or match.group("page") != str(page_id):
+        return None
+    return f"{match.group('dir')}{filename}"
 
 
 # Confidence alerts are stored INLINE in the tracking item, and EVERY section's
@@ -451,6 +663,46 @@ def serialize_processing_issues(section: Section) -> List[Dict[str, Any]]:
     return serialize_issue_list(section.processing_issues or [])
 
 
+def record_failed_attempt(
+    service: Any,
+    object_key: str,
+    execution_arn: Optional[str],
+    lambda_context: Any,
+    metering: Dict[str, Any],
+    where: str,
+) -> None:
+    """Record a transiently failed step attempt's usage, never raising (#2155).
+
+    For a Lambda handler about to re-raise a ``TransientError``: the usage goes to
+    ``FailedAttemptMetering`` (``DocumentDynamoDBService.record_failed_attempt_usage``)
+    under this execution and this invocation's request id, and a failure to write
+    it is logged, so it cannot replace the error Step Functions retries on.
+    Without an execution ARN in the event there is no execution for the tracker
+    to report the usage under, so nothing is written.
+    """
+    if not metering:
+        return
+    if not execution_arn:
+        logger.warning(
+            f"The {where} attempt that failed with a transient error carried usage, "
+            "but the event names no execution; it is not recorded"
+        )
+        return
+    attempt_id = getattr(lambda_context, "aws_request_id", None) or uuid.uuid4().hex
+    try:
+        service.record_failed_attempt_usage(
+            object_key, execution_arn, str(attempt_id), metering
+        )
+        logger.info(
+            f"Recorded the usage of the {where} attempt that failed with a "
+            "transient error, for the workflow tracker to report"
+        )
+    except Exception as e:
+        logger.error(
+            f"Failed to record the failed {where} attempt's usage: {e}", exc_info=True
+        )
+
+
 class DocumentDynamoDBService:
     """
     Service for interacting directly with DynamoDB to manage Documents.
@@ -524,15 +776,18 @@ class DocumentDynamoDBService:
             # projected attribute: DynamoDB applies FilterExpression *after* Limit,
             # so where most documents are test artifacts a page of 50 can return 1
             # with no indication the rest were dropped.
-            "ItemType": ITEM_TYPE_TEST_DOCUMENT
-            if document.submission_source
-            else ITEM_TYPE_DOCUMENT,
+            "ItemType": ITEM_TYPE_DOCUMENT,
         }
 
         if document.submission_source:
             item["SubmissionSource"] = document.submission_source
         if document.test_set_id:
             item["TestSetId"] = document.test_set_id
+        # The partition follows the shared test-run rule, read from the markers just
+        # written, so the row is hidden by ItemType exactly when the document APIs
+        # hide it by its attributes.
+        if testrun_documents.has_test_run_marker(item):
+            item["ItemType"] = ITEM_TYPE_TEST_DOCUMENT
         # Caller-supplied attributes, snapshotted at intake (#1851). Written only
         # when present, so a document without any gets exactly the item it always
         # did. Floats go in as Decimal; a whole-valued float reads back as an int.
@@ -674,7 +929,10 @@ class DocumentDynamoDBService:
             expression_names["#PageCount"] = "PageCount"
             expression_values[":PageCount"] = document.num_pages
 
-        # Convert pages
+        # Convert pages. Packed below, once every other value of this update is
+        # known, because the page list's budget is what the rest leaves (#2439).
+        page_removals: List[str] = []
+        pages_to_store: List[Dict[str, Any]] = []
         if document.pages:
             pages_data = []
             for page_id, page in document.pages.items():
@@ -692,6 +950,10 @@ class DocumentDynamoDBService:
                     "TextUri": page.parsed_text_uri or page.raw_text_uri or "",
                     "OcrPageDataUri": page.ocr_page_data_uri or "",
                 }
+                # Where the page's OCR confidence and raw OCR response live, so
+                # a document rebuilt from this item for reprocessing still has
+                # them (#2258). Omitted when absent or derivable from TextUri.
+                page_data.update(serialize_page_ocr_locations(page))
                 # Optional classification signals — the confidence in Class, the
                 # model's reason for it, and the "start"/"continue" boundary
                 # signal that sectionSplitting: llm_determined splits on.
@@ -701,10 +963,7 @@ class DocumentDynamoDBService:
                 page_data.update(serialize_page_classification_signals(page))
                 pages_data.append(page_data)
 
-            if pages_data:
-                set_expressions.append("#Pages = :Pages")
-                expression_names["#Pages"] = "Pages"
-                expression_values[":Pages"] = pages_data
+            pages_to_store = pages_data
 
         # Convert sections
         if document.sections:
@@ -882,6 +1141,16 @@ class DocumentDynamoDBService:
             set_expressions.append("#MalwareScanTime = :MalwareScanTime")
             expression_names["#MalwareScanTime"] = "MalwareScanTime"
             expression_values[":MalwareScanTime"] = document.malware_scan_time
+        # The review results of the current processing (#1980). Written only when
+        # there are any, so every other document's update is unchanged; a
+        # reprocess, which starts a new list, removes the attribute explicitly.
+        if document.review_results:
+            set_expressions.append("#ReviewResults = :ReviewResults")
+            expression_names["#ReviewResults"] = REVIEW_RESULTS_ATTRIBUTE
+            expression_values[":ReviewResults"] = [
+                {"Queue": r["queue"], "CycleId": r["cycle_id"]}
+                for r in document.review_results
+            ]
         if document.malware_scan_version_id:
             set_expressions.append("#MalwareScanVersionId = :MalwareScanVersionId")
             expression_names["#MalwareScanVersionId"] = "MalwareScanVersionId"
@@ -1002,6 +1271,27 @@ class DocumentDynamoDBService:
                 expression_names["#HasProcessingIssues"] = "HasProcessingIssues"
                 expression_values[":HasProcessingIssues"] = "true"
 
+        if pages_to_store:
+            # In whichever form fits what the rest of this update leaves (#2439),
+            # with the other form removed so a document that crossed the threshold
+            # between two steps does not keep a stale copy beside the current one.
+            stored = pack_pages(
+                pages_to_store,
+                shorten_reasons=shorten_class_reasons,
+                budget=page_list_budget(
+                    updated_attributes_size(expression_values),
+                    reserve=UNWRITTEN_ATTRIBUTES_RESERVE,
+                ),
+                document_key=document.input_key,
+            )
+            for name in PAGES_STORED_ATTRIBUTES:
+                expression_names[f"#{name}"] = name
+                if name in stored:
+                    set_expressions.append(f"#{name} = :{name}")
+                    expression_values[f":{name}"] = stored[name]
+                else:
+                    page_removals.append(f"#{name}")
+
         # Build update expression with optional REMOVE clause
         update_expression = "SET " + ", ".join(set_expressions)
 
@@ -1010,6 +1300,7 @@ class DocumentDynamoDBService:
         if document.hitl_status:
             if document.hitl_status not in LEGACY_PENDING:
                 remove_expressions.append("HITLPendingReview")
+        remove_expressions.extend(page_removals)
         if remove_expressions:
             update_expression += " REMOVE " + ", ".join(remove_expressions)
 
@@ -1084,18 +1375,30 @@ class DocumentDynamoDBService:
                 logger.warning(f"Error processing metering data: {e}, using empty dict")
                 doc.metering = {}
 
-        # Convert pages
-        pages_data = item.get("Pages", [])
-        if pages_data is not None:  # Ensure pages_data is not None before iterating
+        # Convert pages, from whichever form they were stored in (#2439).
+        pages_data = stored_pages(item)
+        if pages_data:
             for page_data in pages_data:
                 page_id = str(page_data.get("Id"))
                 text_uri = page_data.get("TextUri")
+                # Pages in the OCR step's layout store neither location; both
+                # are derived from TextUri (see serialize_page_ocr_locations).
+                # A page that stores none and matches no layout keeps the
+                # parsed text as its raw location, as before (#2258).
+                raw_text_uri = (
+                    page_data.get("RawTextUri")
+                    or _sibling_ocr_output(text_uri, page_id, "rawText.json")
+                    or text_uri
+                )
+                text_confidence_uri = page_data.get(
+                    "TextConfidenceUri"
+                ) or _sibling_ocr_output(text_uri, page_id, "textConfidence.json")
                 doc.pages[page_id] = Page(
                     page_id=page_id,
                     image_uri=page_data.get("ImageUri"),
-                    raw_text_uri=text_uri,
-                    parsed_text_uri=text_uri,  # Set both raw and parsed to same URI
-                    text_confidence_uri=page_data.get("TextConfidenceUri"),
+                    raw_text_uri=raw_text_uri,
+                    parsed_text_uri=text_uri,
+                    text_confidence_uri=text_confidence_uri,
                     ocr_page_data_uri=page_data.get("OcrPageDataUri") or None,
                     classification=page_data.get("Class"),
                     # Stored as a DynamoDB Decimal; back to float for the model.
@@ -1201,6 +1504,10 @@ class DocumentDynamoDBService:
         doc.malware_scan_reasons = list(item.get("MalwareScanReasons") or [])
         doc.malware_scan_time = item.get("MalwareScanTime")
         doc.malware_scan_version_id = item.get("MalwareScanVersionId")
+        doc.review_results = review_results_from_item(item)
+        doc.malware_aborted_before_verdict = bool(
+            item.get("MalwareAbortedBeforeVerdict", False)
+        )
 
         # Read back so a load->write round trip (process changes, an SDK rerun)
         # does not stamp the measured count back to 0 before the workflow's
@@ -1267,7 +1574,13 @@ class DocumentDynamoDBService:
         return doc
 
     def create_document(
-        self, document: Document, expires_after: Optional[int] = None
+        self,
+        document: Document,
+        expires_after: Optional[int] = None,
+        *,
+        review_history: Optional[Sequence[Mapping[str, Any]]] = None,
+        indexed_attribute_keys: Sequence[str] = (),
+        on_lookup_sync_failure: Optional[Callable[[], None]] = None,
     ) -> Optional[str]:
         """
         Create a new document in DynamoDB using a transaction.
@@ -1275,6 +1588,18 @@ class DocumentDynamoDBService:
         Args:
             document: The Document object to create
             expires_after: Optional TTL timestamp for document expiration
+            review_history: ``HITLReviewHistory`` for the new row. The row is
+                written whole, so a caller recreating the row of a document that
+                has a review history passes it here, or it is gone. Not on the
+                ``Document`` model: see ``read_review_record``.
+            indexed_attribute_keys: The stack's indexed attribute keys
+                (``idp_common.attribute_lookup.IndexedKeysStore``). When any are
+                given, the document's attribute lookup items are re-synced after
+                the row is written; when none are, nothing more is done.
+            on_lookup_sync_failure: Called, with no arguments, when that re-sync
+                fails, so the caller can publish a metric. The document row is
+                written either way, and an exception from the callback is logged
+                and dropped.
 
         Returns:
             The ObjectKey of the created document
@@ -1284,6 +1609,15 @@ class DocumentDynamoDBService:
         """
         # Create the main document item
         doc_item = self._document_to_create_item(document, expires_after)
+        if review_history:
+            # Inline while it fits, folded as an append would leave it otherwise.
+            doc_item.update(
+                pack_review_history(
+                    [dict(e) for e in review_history],
+                    other_bytes=updated_attributes_size(doc_item),
+                    document_key=document.input_key,
+                )
+            )
 
         # Generate shard information for list partition
         list_pk, list_sk = self._generate_shard_info(document.queued_time)
@@ -1316,7 +1650,55 @@ class DocumentDynamoDBService:
         self.client.transact_write_items(transact_items)
         logger.info(f"Successfully created document: {document.input_key}")
 
+        if indexed_attribute_keys:
+            synced = self.sync_attribute_lookups(
+                document, indexed_attribute_keys, expires_after=expires_after
+            )
+            if not synced and on_lookup_sync_failure is not None:
+                try:
+                    on_lookup_sync_failure()
+                except Exception as e:  # noqa: BLE001 - telemetry never fails a write
+                    logger.warning(
+                        "The lookup sync failure callback raised (%s)",
+                        type(e).__name__,
+                    )
+
         return document.input_key
+
+    def sync_attribute_lookups(
+        self,
+        document: Document,
+        indexed_attribute_keys: Sequence[str],
+        *,
+        expires_after: Optional[int] = None,
+    ) -> bool:
+        """Re-sync the document's attribute lookup items (#1851). Never raises.
+
+        The document row is already written when this runs, so a failure here is
+        logged and the document still processes: it is then missing from attribute
+        lookups until a reprocess or a backfill re-syncs it, which is a smaller
+        harm than refusing the document. Returns whether the sync succeeded. The
+        log names the document and the error class, never an attribute value.
+        """
+        from idp_common.attribute_lookup import sync_document_lookups
+
+        try:
+            sync_document_lookups(
+                self.client.table,
+                document.input_key,
+                document.attributes,
+                list(indexed_attribute_keys),
+                expires_after=expires_after,
+            )
+            return True
+        except Exception as e:  # noqa: BLE001 - see docstring
+            logger.error(
+                "Could not sync the attribute lookup items of %s (%s); it is "
+                "missing from attribute lookups until it is re-synced",
+                document.input_key,
+                type(e).__name__,
+            )
+            return False
 
     def update_document(
         self,
@@ -1333,11 +1715,10 @@ class DocumentDynamoDBService:
             expected_status: When given, the write lands only if the stored
                 ``ObjectStatus`` is still this value, so a caller that read the
                 document and decided from its status learns, instead of
-                overwriting, that something else changed it in between. The
-                abort resolver uses this for a document it read as QUEUED: if
-                the queue processor has started it since, the abort must stop
-                the execution rather than write ABORTED over a running document
-                (#1612). Raises ``DynamoDBError`` with error_code
+                overwriting, that something else changed it in between. Aborts
+                do not use it: they go through ``mark_aborted``, which also pins
+                the write to the upload version read and writes only the abort's
+                own fields, rather than writing the whole document back. Raises ``DynamoDBError`` with error_code
                 ``ConditionalCheckFailedException`` when it does not hold.
             unless_status: When given, the write lands unless the stored
                 ``ObjectStatus`` is this value; a record with no status, or no
@@ -1399,6 +1780,74 @@ class DocumentDynamoDBService:
         logger.info(f"Successfully updated document: {document.input_key}")
         return updated_document
 
+    def mark_aborted(
+        self,
+        object_key: str,
+        *,
+        malware_scan_version_id: Optional[str],
+        expected_status: Optional[Status] = None,
+        completion_time: Optional[str] = None,
+    ) -> None:
+        """Write ABORTED onto the upload the caller read, and nothing else.
+
+        A targeted ``UpdateItem`` of the status, the workflow status, the
+        completion time and -- when ``expected_status`` is ``MALWARE_SCANNING`` --
+        ``MalwareAbortedBeforeVerdict``. Never a write-back of the document the
+        caller read: that would also write back its ``MalwareScanVersionId``, and
+        a same-key re-upload between the read and the write replaces the row with
+        a new upload, which the write-back would then stamp with the old
+        version. A verdict for the old upload would then match the row and be
+        recorded against bytes it never scanned.
+
+        So the write is pinned to the upload the caller read:
+        ``MalwareScanVersionId`` must still equal ``malware_scan_version_id``, or
+        be absent when that is empty. With ``expected_status`` the stored
+        ``ObjectStatus`` must also still be that value.
+
+        Raises:
+            DynamoDBError: with error_code ``ConditionalCheckFailedException``
+                when the row is gone, is another upload, or has left
+                ``expected_status``; the caller re-reads to find out which.
+        """
+        sets = [
+            "#ObjectStatus = :ObjectStatus",
+            "#WorkflowStatus = :WorkflowStatus",
+        ]
+        names = {"#ObjectStatus": "ObjectStatus", "#WorkflowStatus": "WorkflowStatus"}
+        values: Dict[str, Any] = {
+            ":ObjectStatus": Status.ABORTED.value,
+            ":WorkflowStatus": _workflow_status_for(Status.ABORTED),
+        }
+        if completion_time:
+            sets.append("#CompletionTime = :CompletionTime")
+            names["#CompletionTime"] = "CompletionTime"
+            values[":CompletionTime"] = completion_time
+        if expected_status == Status.MALWARE_SCANNING:
+            sets.append("#MalwareAbortedBeforeVerdict = :MalwareAbortedBeforeVerdict")
+            names["#MalwareAbortedBeforeVerdict"] = "MalwareAbortedBeforeVerdict"
+            values[":MalwareAbortedBeforeVerdict"] = True
+
+        names["#MalwareScanVersionId"] = "MalwareScanVersionId"
+        conditions = ["attribute_exists(PK)"]
+        if malware_scan_version_id:
+            conditions.append("#MalwareScanVersionId = :ReadVersionId")
+            values[":ReadVersionId"] = malware_scan_version_id
+        else:
+            conditions.append("attribute_not_exists(#MalwareScanVersionId)")
+        if expected_status is not None:
+            conditions.append("#ObjectStatus = :ExpectedObjectStatus")
+            values[":ExpectedObjectStatus"] = expected_status.value
+
+        self.client.update_item(
+            key={"PK": f"doc#{object_key}", "SK": "none"},
+            update_expression="SET " + ", ".join(sets),
+            expression_attribute_names=names,
+            expression_attribute_values=values,
+            return_values="NONE",
+            condition_expression=" AND ".join(conditions),
+        )
+        logger.info(f"Marked {object_key} ABORTED")
+
     def update_review_attributes(
         self,
         object_key: str,
@@ -1440,6 +1889,65 @@ class DocumentDynamoDBService:
             condition_expression="attribute_exists(PK)",
         )
 
+    def read_review_record(self, object_key: str) -> Dict[str, Any]:
+        """The review attributes of a document's tracking row, read consistently.
+
+        ``HITLReviewHistory`` and the attributes that say who finished the last
+        review and in which queue cycle (``REVIEW_RECORD_ATTRIBUTES``). None of
+        them is on the ``Document`` model. Empty when the row does not exist. A
+        folded history is expanded, so ``HITLReviewHistory`` is the whole of it.
+
+        Raises:
+            DynamoDBError: If the DynamoDB operation fails
+        """
+        names = {f"#a{i}": name for i, name in enumerate(REVIEW_RECORD_ATTRIBUTES)}
+        item = self.client.get_item(
+            {"PK": f"doc#{object_key}", "SK": "none"},
+            consistent_read=True,
+            projection_expression=", ".join(names),
+            expression_attribute_names=names,
+        )
+        return dict(expand_stored_review_history(item or {}))
+
+    def append_review_history(
+        self, object_key: str, entries: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Append entries to a document's ``HITLReviewHistory``.
+
+        Appended by DynamoDB (``list_append``), as every writer of the attribute
+        does, so a concurrent append is not lost, and the history folded after
+        if it no longer fits (``idp_common.stored_pages``). Requires the row to
+        exist.
+
+        Raises:
+            DynamoDBError: If the DynamoDB operation fails
+        """
+        if not entries:
+            return
+        try:
+            append_review_history_entries(
+                self.client.table,
+                {
+                    "Key": {"PK": f"doc#{object_key}", "SK": "none"},
+                    "UpdateExpression": (
+                        "SET #h = list_append(if_not_exists(#h, :empty), :entries)"
+                    ),
+                    "ExpressionAttributeNames": {"#h": REVIEW_HISTORY_ATTRIBUTE},
+                    "ExpressionAttributeValues": {
+                        ":empty": [],
+                        ":entries": [dict(e) for e in entries],
+                    },
+                    "ConditionExpression": "attribute_exists(PK)",
+                },
+            )
+        except ClientError as e:
+            error = e.response.get("Error") or {}
+            raise DynamoDBError(
+                f"Update item failed: {error.get('Message')}", error.get("Code")
+            ) from e
+        except BotoCoreError as e:
+            raise DynamoDBError(f"BotoCore error: {e}") from e
+
     def remove_attributes(self, object_key: str, names: Sequence[str]) -> None:
         """Remove the named attributes from a document's tracking row.
 
@@ -1448,6 +1956,127 @@ class DocumentDynamoDBService:
         removes the attributes that held it. Requires the row to exist.
         """
         self.update_review_attributes(object_key, {}, names)
+
+    def record_failed_attempt_usage(
+        self,
+        object_key: str,
+        execution_arn: str,
+        attempt_id: str,
+        metering: Dict[str, Any],
+    ) -> None:
+        """Add one failed step attempt's usage to the tracking row (#2155).
+
+        A step that fails transiently is retried by Step Functions, and each
+        attempt starts by writing the document it was given, which replaces the
+        row's ``Metering``. The usage of the calls a failed attempt completed is
+        therefore kept apart, in ``FailedAttemptMetering``: a map from
+        ``failed_attempt_key(execution_arn, attempt_id)`` to that attempt's
+        usage and the time it was recorded, as JSON. ``update_document`` never writes the map, so every failed
+        attempt of the execution survives until the workflow tracker adds them to
+        the execution's usage, on failure and on eventual success.
+
+        Each attempt writes its own key, so a write repeated for the same attempt
+        replaces rather than adds, and attempts of one step or of concurrent
+        steps never overwrite each other. Requires the row to exist.
+        """
+        if not metering:
+            return
+        key = {"PK": f"doc#{object_key}", "SK": "none"}
+        names = {"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE}
+        # A nested path can be SET only once its parent map exists, and one
+        # expression cannot both create the map and set a key inside it.
+        self.client.update_item(
+            key=key,
+            update_expression="SET #F = if_not_exists(#F, :empty)",
+            expression_attribute_names=names,
+            expression_attribute_values={":empty": {}},
+            return_values="NONE",
+            condition_expression="attribute_exists(PK)",
+        )
+        self.client.update_item(
+            key=key,
+            update_expression="SET #F.#k = :usage",
+            expression_attribute_names={
+                **names,
+                "#k": failed_attempt_key(execution_arn, attempt_id),
+            },
+            expression_attribute_values={
+                ":usage": failed_attempt_entry(metering, time.time())
+            },
+            return_values="NONE",
+            condition_expression="attribute_exists(PK)",
+        )
+
+    def get_failed_attempt_usage(
+        self, object_key: str, execution_arn: str
+    ) -> "FailedAttemptUsage":
+        """The failed attempts' usage recorded on the row for one execution.
+
+        Read strongly consistently: the tracker reads it when the execution has
+        ended, right after the last attempt wrote it. An entry whose usage cannot
+        be parsed is skipped with a warning rather than failing the read.
+        """
+        item = self.client.get_item(
+            {"PK": f"doc#{object_key}", "SK": "none"},
+            consistent_read=True,
+            projection_expression="#F",
+            expression_attribute_names={"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE},
+        )
+        entries = (item or {}).get(FAILED_ATTEMPT_METERING_ATTRIBUTE) or {}
+        return summarize_failed_attempts(entries, execution_arn, time.time())
+
+    def remove_failed_attempt_usage(
+        self,
+        object_key: str,
+        keys: Sequence[str],
+        *,
+        cumulative_metering_total: Optional[Dict[str, Any]] = None,
+        only_if_present: Optional[str] = None,
+    ) -> bool:
+        """Remove failed-attempt entries, optionally writing ``Metering`` with it.
+
+        With ``cumulative_metering_total`` the row's ``Metering`` is set in the
+        same write, which is how the tracker folds an unsuccessful execution's
+        failed attempts into the row exactly once: ``only_if_present`` names one
+        of the removed keys, and the write lands only while that key is still
+        there. Returns False when that condition was refused (another invocation
+        folded them first), True otherwise.
+        """
+        if not keys:
+            return True
+        names: Dict[str, str] = {"#F": FAILED_ATTEMPT_METERING_ATTRIBUTE}
+        values: Dict[str, Any] = {}
+        removes = []
+        for i, entry_key in enumerate(keys):
+            names[f"#k{i}"] = entry_key
+            removes.append(f"#F.#k{i}")
+        expression = "REMOVE " + ", ".join(removes)
+        if cumulative_metering_total is not None:
+            names["#Metering"] = "Metering"
+            values[":Metering"] = json.dumps(cumulative_metering_total, default=str)
+            expression = "SET #Metering = :Metering " + expression
+        condition = "attribute_exists(PK)"
+        if only_if_present is not None:
+            if only_if_present in keys:
+                placeholder = f"#k{list(keys).index(only_if_present)}"
+            else:
+                placeholder = "#present"
+                names[placeholder] = only_if_present
+            condition += f" AND attribute_exists(#F.{placeholder})"
+        try:
+            self.client.update_item(
+                key={"PK": f"doc#{object_key}", "SK": "none"},
+                update_expression=expression,
+                expression_attribute_names=names,
+                expression_attribute_values=values or None,
+                return_values="NONE",
+                condition_expression=condition,
+            )
+        except DynamoDBError as e:
+            if e.error_code == CONDITIONAL_CHECK_FAILED:
+                return False
+            raise
+        return True
 
     def get_document(
         self,
@@ -2249,6 +2878,7 @@ class DocumentDynamoDBService:
                 sections_data.append(section_data)
             item["Sections"] = sections_data
 
+        run_pages: List[Dict[str, Any]] = []
         if document.pages:
             pages_data = []
             for page_id, page in document.pages.items():
@@ -2263,16 +2893,32 @@ class DocumentDynamoDBService:
                     "TextUri": page.parsed_text_uri or page.raw_text_uri or "",
                     "OcrPageDataUri": page.ocr_page_data_uri or "",
                 }
+                page_snapshot.update(serialize_page_ocr_locations(page))
                 # Snapshot the classification signals too (confidence, reason,
                 # boundary), so a historical run can be audited for why its pages
                 # were classified — and its sections split — the way they were.
                 page_snapshot.update(serialize_page_classification_signals(page))
                 pages_data.append(page_snapshot)
             if pages_data:
-                item["Pages"] = pages_data
+                run_pages = pages_data
 
         if expires_after:
             item["ExpiresAfter"] = expires_after
+
+        if run_pages:
+            # Bounded like the live item's list (#2439): a run item is the same
+            # size problem, written whole once with put_item, so everything else
+            # on it is known and only a small margin is reserved.
+            item.update(
+                pack_pages(
+                    run_pages,
+                    shorten_reasons=shorten_class_reasons,
+                    budget=page_list_budget(
+                        updated_attributes_size(item), reserve=1024
+                    ),
+                    document_key=document.input_key,
+                )
+            )
 
         item = convert_floats_to_decimal(item)  # type: ignore[assignment]
         # Idempotent create: EventBridge delivers Step Functions events
@@ -2333,7 +2979,7 @@ class DocumentDynamoDBService:
             if exclusive_start_key:
                 kwargs["exclusive_start_key"] = exclusive_start_key
             response = self.client.query(**kwargs)
-            runs.extend(response.get("Items", []))
+            runs.extend(expand_stored_pages(run) for run in response.get("Items", []))
             exclusive_start_key = response.get("LastEvaluatedKey")
             if not exclusive_start_key:
                 break
@@ -2346,7 +2992,9 @@ class DocumentDynamoDBService:
     ) -> Optional[Dict[str, Any]]:
         """Get a single run (version) item for a document."""
         item = self.client.get_item({"PK": f"doc#{object_key}", "SK": f"run#{run_id}"})
-        return convert_decimals_to_native(item) if item else None  # type: ignore[return-value]
+        if not item:
+            return None
+        return convert_decimals_to_native(expand_stored_pages(item))  # type: ignore[return-value]
 
     def delete_document_run(self, object_key: str, run_id: str) -> bool:
         """

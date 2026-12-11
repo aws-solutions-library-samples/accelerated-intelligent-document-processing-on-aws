@@ -121,14 +121,30 @@ window.IdpFeatures.register('my-feature', {
 The host-side half of this contract is
 [`src/ui/src/components/feature-page/feature-host-globals.ts`](../src/ui/src/components/feature-page/feature-host-globals.ts).
 
-That file also exposes a `window.IdpFeatureHost` helper namespace. Today it
-provides `SafeMarkdown` — the host's XSS-sanitizing markdown renderer
-(rehype-raw + rehype-sanitize allow-list). Use it to render backend-emitted
-markdown/HTML (e.g. rule-validation summaries, which embed `<style>`,
-`<colgroup>`, and document-derived content) instead of bundling your own
-renderer. The Health Insurance Review sample wraps it in a small
-`HostMarkdown` helper that falls back to preformatted text on older hosts —
-see `feature-platform/sample-health-insurance-review/feature-ui/src/HostMarkdown.tsx`.
+That file also exposes a `window.IdpFeatureHost` helper namespace with two
+members:
+
+- `SafeMarkdown` — the host's XSS-sanitizing markdown renderer
+  (rehype-raw + rehype-sanitize allow-list). Use it to render backend-emitted
+  markdown/HTML (e.g. rule-validation summaries, which embed `<style>`,
+  `<colgroup>`, and document-derived content) instead of bundling your own
+  renderer. The Health Insurance Review sample wraps it in a small
+  `HostMarkdown` helper that falls back to preformatted text on older hosts —
+  see `feature-platform/sample-health-insurance-review/feature-ui/src/HostMarkdown.tsx`.
+- `generateClient` — the host's own API client, for calling **host** API
+  operations (`listDocuments`, `getDocument`, …). `generateClient().graphql({
+  query, variables })` reads the operation name from the query string and sends
+  `POST <host API>/op/<operation>` with the signed-in user's Cognito ID token,
+  the same transport the host UI uses. The client has no list of operations of
+  its own: what decides whether a call succeeds is the host API, which denies
+  any operation it has no required-groups entry for (403, even for an Admin)
+  and then applies that operation's group and per-object checks. An operation
+  the host does not already declare therefore has to be added to the host —
+  resolver, required groups, routing and the generated manifests, as listed in
+  `.claude/skills/api-rbac-test/SKILL.md` ("Adding a new API operation") — and
+  shipped in a host release; an extension cannot add one. Your extension's own
+  operations belong on your own backend API (below). See [RBAC](./rbac.md) for
+  where the host enforces authorization.
 
 **Backend API (optional)** — if your feature needs a backend, `template.yaml`
 creates an HTTP API + Lambda and outputs the endpoint. The ui-deployer writes it
@@ -290,6 +306,154 @@ whenever a paid extension is served from `auto`, `advisory` or `simulated`. Note
 the customer's CloudWatch, not the seller's — so it helps an admin notice a
 misconfigured or unsubscribed stack. It is not revenue protection.
 
+### Optional: supply the help panel
+
+While your page is shown, you can put your own content in the host's right-hand
+tools (help) panel, in place of the host's Extensions panel, and ask the host to
+open it:
+
+- `setToolsContent(node)` puts `node` in the panel. Call it again whenever the
+  content should change, for example when the user opens a different record.
+  `setToolsContent(null)` gives the panel back to the host.
+- `openTools()` opens the panel. The user can still close it.
+- The host clears your content when your page unmounts or the user moves to
+  another extension, so there is nothing to clean up. A call that arrives after
+  that (a late promise, a timer) is ignored.
+
+Call both from an effect or an event handler, never during render. The content
+renders in the host's React tree with the host's Cloudscape, so a `HelpPanel`
+is the natural shape for it:
+
+```tsx
+const App: React.FC<FeatureContext> = ({ setToolsContent, openTools, subPath }) => {
+  useEffect(() => {
+    setToolsContent?.(
+      <HelpPanel header={<h2>Claims</h2>}>
+        <p>How a claim moves from intake to decision.</p>
+      </HelpPanel>,
+    );
+  }, [setToolsContent, subPath]);
+  return <Button onClick={() => openTools?.()}>How this works</Button>;
+};
+```
+
+If your extension never calls `setToolsContent`, the panel shows the host's
+Extensions panel. When the subscription has expired, the host dims your page
+and makes it non-interactive, but not the panel; keep anything in the panel
+that acts on data behind `uiAccessAllowed`, as on the page.
+
+### Optional: deep-linkable sub-paths
+
+Every URL below `#/features/<featureId>/` reaches your extension, so a user can
+bookmark a page inside it, for example
+`#/features/insurance-claims/claims/<caseId>`, and `#/features/<featureId>` keeps
+working. The host passes the part after your feature id as `subPath`, without a
+leading or trailing slash and without the query string (`''` at your root,
+`'claims/<caseId>'` above), and gives you `navigate(subPath, { replace? })` to
+move within it:
+
+```tsx
+const App: React.FC<FeatureContext> = ({ subPath = '', navigate }) => {
+  const [section, caseId] = subPath.split('/');
+  if (section === 'claims' && caseId) return <ClaimDetail caseId={decodeURIComponent(caseId)} />;
+  return <ClaimList onOpen={(id) => navigate?.(`claims/${encodeURIComponent(id)}`)} />;
+};
+```
+
+A change of sub-path re-renders your component with the new value; it does not
+remount it. `navigate('')` returns to your root, and `replace: true` replaces the
+current history entry instead of adding one. `navigate` uses the value as given,
+so encode each segment you build from data. If your extension is the stack's
+landing page (`DefaultFeatureId`), a bookmarked sub-path opens directly: the
+landing redirect applies only to URLs no route matches. As an alternative to
+`subPath`, a nested `<Routes>` from `react-router-dom` in your bundle resolves
+relative to your feature's URL, because the host routes `/features/<featureId>/*`
+to it.
+
+Declare these four fields optional (`subPath?: string`, and so on) and check for
+them before calling, as the examples do: hosts older than them do not pass them.
+The template's `feature-ui/src/types.ts` already declares them that way.
+
+### Optional: side-navigation entries
+
+Your registration can carry `nav`, a list of entries for the host's side
+navigation:
+
+```tsx
+window.IdpFeatures.register('claims-desk', {
+  Component: App,
+  version: '1.2.0',
+  displayName: 'Claims Desk',
+  nav: [
+    { label: 'Overview', subPath: '' },
+    { label: 'Cases', subPath: 'cases', icon: 'folder' },
+    { label: 'Reports', subPath: 'reports', icon: 'file' },
+  ],
+});
+```
+
+- The host shows a section titled with your extension's display name (the
+  installed row's, as in the Extensions section), first in the navigation and
+  expanded, with one link per entry in the order you give them.
+- Each link opens `#/features/<featureId>/<subPath>`, which reaches your
+  component with that `subPath` (see
+  [Deep-linkable sub-paths](#optional-deep-linkable-sub-paths)). `''` is your
+  root; leading and trailing slashes are ignored.
+- The entry for the current sub-path is highlighted: an entry matches its own
+  sub-path and everything below it, and the longest match wins, so `cases`
+  stays highlighted on `cases/42` and `''` only where nothing else matches.
+- `icon` is a Cloudscape icon name. The side navigation has no slot before a
+  link's label, so the host shows the icon after it.
+- `label` is shown as given; translate it from `locale` before registering if
+  you want to, and keep it short.
+- An entry without a non-empty string `label` and a string `subPath` is dropped.
+
+The host learns your entries when your bundle registers, which is when your
+page is first opened in the session; until then your extension appears only
+in the Extensions section. The exception is the stack's landing extension
+(`DefaultFeatureId`): the navigation loads its bundle itself as soon as the
+installed list names it, so its section is there from sign-in on every page.
+An extension without `nav` gets no section, and the navigation is what it was.
+Hosts older than this field ignore it. The section is navigation only: it does
+not change who may open your pages.
+
+### The landing extension and landing groups
+
+The stack parameter `DefaultFeatureId` makes one installed extension the page
+users land on after sign-in. That extension is shown **full-bleed**, which
+differs from every other extension's page in three ways:
+
+- no "Document Processing > Extensions" breadcrumb, at its root or below it;
+- no "up to date" banner: a one-line "Update available" notice appears only
+  when a newer version is published, with an **Update** action for an Admin;
+- the subscription notices ("Access allowed without a verified subscription ·
+  source: `<source>`", "Subscription active") only for Admins.
+
+The rest is as for any other extension, including the expired state (the page
+is dimmed behind its "Subscription expired" banner for every user, which says
+why) and the not-installed and not-subscribed pages. If the landing extension
+needs to tell a business user something about its subscription, it can use
+`entitlementVerified` and `entitlementSource` itself.
+
+The stack parameter `LandingFeatureGroups` (comma-separated Cognito group names)
+names the users for whom the landing extension is the whole application. A
+user all of whose groups are listed, who is not an Admin, gets a reduced
+navigation: the landing extension's section (from its `nav`) first and
+expanded, then a collapsed **Document processing** group holding the navigation
+they would otherwise see, which opens by itself when the page shown is one of
+its entries. Everyone else, an Admin in a listed group included, gets the full
+navigation, with any extension sections added first. A user also in a group
+that is not listed gets the full navigation. Annotator-only and Reviewer-only
+users keep their review-queue navigation, and the parameter has no effect while
+`DefaultFeatureId` is empty.
+
+⚠️ **This is navigation only.** Neither parameter changes what any user may
+access: the routes and every API operation authorize exactly as they do without
+them, so a landing-group user can still open any page their groups allow,
+from the collapsed group or by URL. Use Cognito groups to restrict access. See
+[An extension as the home page](feature-platform.md#an-extension-as-the-home-page)
+for setting the parameters.
+
 ### Optional: follow the web UI's language
 
 The host passes the web UI's language as `FeatureContext.locale`, a BCP 47 tag:
@@ -309,7 +473,7 @@ To translate your own text:
 
 - Ship the translations inside `ui-bundle.js`: the template's ui-deployer
   copies only that file, and `idp-feature-cli build` rejects a bundle over
-  500 KiB.
+  1 MiB (1,048,576 bytes).
 - Treat a tag you have no translation for as English; the host can add
   languages.
 - Default to `en` when `locale` is absent: hosts older than this field do not
@@ -363,6 +527,13 @@ point; the mechanism is inert until a feature registers one.
   "document": { ... }, "section": { ... }, "executionArn": "arn:aws:states:...",
   "args": [ { "key": "...", "value": "..." } ], "argsMap": { "...": "..." } }
 ```
+
+`document` is the document as the workflow carries it, which is normally a
+compressed reference rather than the document itself: a small object with
+`"compressed": true`, `document_id`, `status`, `num_pages`, the section ids and
+an `s3_uri` naming the full document in the stack's working bucket. Resolve it
+with `load_hook_document` (below) before reading pages, sections or results. It
+arrives as the full document only on a stack running without a working bucket.
 
 `args` is the hook entry's generic key/value settings (string values, opaque to
 the platform); `argsMap` is the same list flattened to `{key: value}` for
@@ -595,6 +766,32 @@ fields say which run the hook is in. In particular:
   beginning in BDA mode), with `runKind` `sent_back` and `reviewed` `false`, and
   fires the hooks of every step that run does.
 
+⚠️ **Two hooks run in both runs, and must be idempotent.** `postRuleValidation`
+runs before a document is held and again after its review, and `postExtraction`
+runs again for each section the run after a regroup extracts again. A hook at
+either point that writes somewhere must produce the same outcome when it runs a
+second time for the same document: key what it writes by document and section,
+and overwrite rather than append.
+
+**Review results in the event.** When a queue with a questionnaire has been
+answered in the document's current processing, every hook in the run after that
+review, and the [post-processing Lambda](post-processing-lambda-hook.md), receive
+the results themselves, oldest first: `reviewResults`, a list of results, or
+`reviewResultsUri`, an S3 URI in the working bucket holding that list when it is
+larger than 64 KB. Each result carries the `queue`, the `cycle_id`, the
+questionnaire `id` and `version` it answers, the `outcome` (`complete` or
+`rejected`), who submitted it and how (`submitted_by`), the `answers` by the keys
+the Admin chose, and the `labels` of choice answers. The run itself carries only
+references; the dispatcher reads each result from the review queue table every
+time it builds an event, so a retried hook gets the same results; if it cannot
+read them, the hook counts as failed and its `onError` applies. To read
+`reviewResultsUri`, the hook's role needs `s3:GetObject` on
+`<WorkingBucket>/review_results/*` and `kms:Decrypt` on the stack's key. A
+document with no result gets the event it always got. A hook cannot change which results a run
+carries. **Answers are user input:** treat them as data, render them as plain
+text, and never put them in a model prompt. See
+[Queue questionnaires](review-queues.md#questionnaires).
+
 Because each of these points holds a *single* hook, only one feature can own it:
 registering over another feature's hook is refused rather than silently
 disabling it.
@@ -685,6 +882,42 @@ the always-available `<MainStackName>-TrackingTableName` and
 | `<MainStackName>-OutputBucketName`  | Reading processed-document results (e.g. consolidated summaries) |
 | `<MainStackName>-WorkingBucketName` | Loading the compressed document payload a pipeline hook receives |
 | `<MainStackName>-DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
+
+### Host exports and registration for features that call the Workflow API
+
+A feature whose backend calls the [Workflow API](workflows-api.md) imports these exports.
+They are produced by the host's workflows stack and exist only when the host is deployed
+with `EnableWorkflows=true`, so a feature that imports them cannot be installed on a host
+without workflows:
+
+| Export                                    | For                                                                   |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `<MainStackName>-WorkflowsApiUrl`         | Base URL of the host REST API: `POST {url}/op/{operation}` with a signed-in user's Cognito token |
+| `<MainStackName>-WorkflowsIamApiUrl`      | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
+| `<MainStackName>-WorkflowsIamApiId`       | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
+| `<MainStackName>-WorkflowsTableName`      | Read-only access to workflow definitions and rule sets                |
+| `<MainStackName>-CasesTableName`          | Read-only access to the case store                                    |
+| `<MainStackName>-PoliciesTableName`       | Read-only access to policy records and running totals                 |
+| `<MainStackName>-DmnEngineFunctionArn`    | Invoking the DMN engine's `live` alias directly                       |
+
+An IAM grant is not enough to call the IAM route: the calling role also needs a
+registered **service role**. Declare the service roles the feature needs in
+`feature.yaml`:
+
+```yaml
+workflowServiceRoles: [designer, policy-librarian]
+```
+
+`idp-cli publish` copies the list into the feature's catalog entry (for a Marketplace
+feature, put the same `workflowServiceRoles` list on its entry in
+`extensions-marketplace.yaml`). At install, the feature's `registerFeature` call passes
+`workflowServicePrincipals`, a map from each calling role's ARN to the service roles it
+needs. The host checks that every role is an `AWS::IAM::Role` of the feature's own stack
+(not a nested stack of it) and that every service role is in the catalog entry's list.
+A registration within the list takes effect at once; for a feature installed from source,
+whose catalog entry carries no list, it waits for an Admin to approve it. The checks, the
+statuses and the Admin operations are described in
+[Workflow API: who the caller is](workflows-api.md#who-the-caller-is).
 
 ## 3. Add to the catalog
 
@@ -826,6 +1059,12 @@ idp-feature-cli deploy \
 
 `--from-code` and `--template-url` are mutually exclusive (mirroring
 `idp-cli deploy`'s `--from-code` / `--template-url`); pass exactly one.
+
+The default `idp-accelerator-artifacts-<account>-<region>` bucket is used only if
+your account owns it. If a bucket of that name belongs to another account,
+`publish`, `publish-pack`, `deploy-pack`, `deploy --from-code` and
+`seller-service publish-endpoint` stop with an error naming the bucket and upload nothing; see
+the [feature SDK README](../lib/idp_feature_sdk/README.md).
 
 > The `--from-code` path requires the **AWS SAM CLI** (`sam`) on `PATH`: both
 > `publish` and `deploy --from-code` run `sam build` + `sam package` to rewrite

@@ -17,7 +17,9 @@ import re
 import time
 from typing import Any, Callable
 
-from idp_common import bedrock, image, metrics, s3, utils
+from botocore.exceptions import ClientError
+
+from idp_common import bedrock, document_attributes, image, metrics, s3, utils
 from idp_common.bedrock import format_prompt, is_openai_responses_model
 from idp_common.config import without_prompt_comments
 from idp_common.config.models import IDPConfig
@@ -242,6 +244,20 @@ def _escalation_failure_reason(exc: BaseException) -> str:
     return f"{_ESCALATION_FAILED_PREFIX}{type(exc).__name__}: {text[:160]}"
 
 
+#: Wording whose presence in a class's own extraction task prompt shows it asks
+#: the agent to report confidence under ``confidence.mode: integrated``: the
+#: shipped prompt's block tag, and the two tool names that block tells the agent
+#: to call. Used only to decide whether to warn (``_agentic_task_prompt``), and
+#: deliberately loose: it is a substring test on the class prompt (prompt comments
+#: are already stripped by then), so any prose mention of a tool name silences it,
+#: including one telling the agent not to call it.
+_INTEGRATED_CONFIDENCE_MARKERS = (
+    "<confidence-assessment>",
+    "provide_field_assessment",
+    "extraction_with_confidence",
+)
+
+
 class ExtractionService:
     """Service for extracting fields from documents using LLMs."""
 
@@ -316,6 +332,7 @@ class ExtractionService:
         self._pending_validation_metadata: dict[str, Any] | None = None
         self._pending_abstained_fields: dict[str, Any] | None = None
         self._pending_forced_tool_metadata: dict[str, Any] | None = None
+        self._pending_structured_output_metadata: dict[str, Any] | None = None
         # Deterministic type/format repairs applied to the most recent section's
         # simple-mode result, so nothing is silently rewritten. Reset per section.
         self._pending_coercion_metadata: dict[str, Any] | None = None
@@ -344,6 +361,15 @@ class ExtractionService:
         self._assessment_deadline_epoch: float | None = None
         self._integrated_downgrade_reason: str | None = None
         self._integrated_downgrade_checked = False
+        # Short label for why integrated confidence ran as a separate pass, shown
+        # in the Processing Flow box: "list fields" for the Simple list downgrade,
+        # "class prompt" when a class's own prompt asked for no inline confidence.
+        self._integrated_downgrade_label = "list fields"
+        # Set by _agentic_task_prompt when a class prompt under integrated
+        # confidence carries no confidence instruction; turned into a recorded
+        # downgrade by _record_class_prompt_confidence_fallback only if the
+        # section then produced no inline assessment.
+        self._class_prompt_confidence_fallback: str | None = None
         # Memoized model-aware SizingPlan for the current section (item 2).
         self._sizing_plan: Any = None
         # Memoized per-section prompt-overhead estimate (#775); None = not yet
@@ -400,7 +426,7 @@ class ExtractionService:
             for img in self._page_images:
                 content.append(image.prepare_bedrock_image_attachment(img))
 
-        return content
+        return self._with_attribute_block(content)
 
     def _get_class_schema(self, class_label: str) -> dict[str, Any]:
         """
@@ -577,10 +603,46 @@ class ExtractionService:
                     self._build_text_and_image_content(parts[1], image_for_after)
                 )
 
-                return content
+                return self._with_attribute_block(content)
 
         # No FEW_SHOT_EXAMPLES, just handle text and images
-        return self._build_text_and_image_content(prompt_template, image_content)
+        return self._with_attribute_block(
+            self._build_text_and_image_content(prompt_template, image_content)
+        )
+
+    def _attribute_prompt_block(self) -> str | None:
+        """The opted-in document attributes as prompt text (#1851), or None.
+
+        ``extraction.prompt_attributes`` lists the keys; nothing is sent for an
+        empty list (the default) or a document carrying none of them. The text is
+        built by ``idp_common.document_attributes.prompt_block`` and never logged.
+        """
+        keys = getattr(self.config.extraction, "prompt_attributes", None) or []
+        if not keys:
+            return None
+        document = getattr(self, "_document", None)
+        return document_attributes.prompt_block(
+            getattr(document, "attributes", None), keys
+        )
+
+    def _with_attribute_block(
+        self, content: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``content`` with the attribute block as its LAST item, when there is one.
+
+        Last, so it follows every ``<<CACHEPOINT>>`` marker in the template and
+        leaves the cached prefix, which is shared across documents, unchanged. It
+        is its own content item rather than part of the document text, so the
+        table parser, which reads the document text, never sees it. Every
+        extraction path builds its content here (Simple, single-agent Advanced and
+        each shard of a sharded Advanced section), so each gets the block once.
+        """
+        block = self._attribute_prompt_block()
+        if not block:
+            return content
+        if content and content[-1].get("text") == block:
+            return content
+        return [*content, {"text": block}]
 
     def _build_text_and_image_content(
         self,
@@ -1215,6 +1277,22 @@ class ExtractionService:
                     total += estimate_tokens(
                         _json.dumps(build_extraction_tool_config(wire_schema)[0])
                     )
+                if getattr(getattr(ex, "structured_output", None), "enabled", False):
+                    # Counted whenever it may be sent, including with the forced
+                    # tool also on, where only one of the two is sent: an
+                    # over-estimate only makes a shard smaller, an under-estimate
+                    # overflows one.
+                    from idp_common.extraction.structured_output import (
+                        build_extraction_output_config,
+                    )
+
+                    so_config = build_extraction_output_config(wire_schema)[0]
+                    if so_config is not None:
+                        total += estimate_tokens(_json.dumps(so_config))
+            # The opted-in attribute block (#1851) rides in every shard's request.
+            block = self._attribute_prompt_block()
+            if block:
+                total += estimate_tokens(block)
             self._prompt_overhead_cache = int(total)
             return self._prompt_overhead_cache
         except Exception as e:  # noqa: BLE001 - never break sizing on an estimate
@@ -1437,11 +1515,15 @@ class ExtractionService:
         self._prompt_overhead_cache = None
         self._document = None
         self._agent_table_tool_note = None
-        # Reason a Simple + integrated section was downgraded to a separate
-        # confidence pass (list-bearing class), or None. Set lazily per section by
-        # _simple_integrated_list_downgrade; surfaced in metadata and the flow.
+        # Reason an integrated-confidence section ran a separate confidence pass,
+        # or None: set lazily by _simple_integrated_list_downgrade (Simple, a
+        # list-bearing class) or by _record_class_prompt_confidence_fallback
+        # (Advanced, a class prompt with no confidence instruction); surfaced in
+        # metadata and the flow.
         self._integrated_downgrade_reason = None
         self._integrated_downgrade_checked = False
+        self._integrated_downgrade_label = "list fields"
+        self._class_prompt_confidence_fallback = None
         self._last_simple_input_estimate: dict[str, Any] | None = None
 
     def _validate_and_find_section(
@@ -1847,9 +1929,14 @@ class ExtractionService:
             # a stored page image over 3.75 MiB fails the whole request (#778).
             # Fit it here — where the reduction can be recorded per page — rather
             # than at the attach choke point, whose fit is then a pass-through.
-            # ``max_dimension`` additionally applies the many-image pixel cap.
+            # ``max_dimension`` additionally applies the many-image pixel cap, and
+            # a page beyond the aspect ratio limit is padded to it (#2435). This
+            # pool is also what the agentic (Strands) path sends, which does not
+            # go through the Bedrock client, so it has to be fitted here.
             image_content, fit = image.fit_image_to_bedrock_limit(
-                image_content, max_dimension=max_dimension
+                image_content,
+                max_dimension=max_dimension,
+                image_label=f"page {page_id}",
             )
             if fit is not None:
                 if self._pending_image_fit_metadata is None:
@@ -2303,6 +2390,10 @@ class ExtractionService:
             # Use Lambda results
             system_prompt = lambda_result.get("system_prompt", system_prompt)
             content = lambda_result.get("task_prompt_content", default_content)
+            # The opted-in attributes reach the model on this path too (#1851):
+            # appended after whatever content the Lambda returned, unless it kept
+            # the block already at the end.
+            content = self._with_attribute_block(content)
 
             logger.info("Successfully applied custom prompt from Lambda function")
         else:
@@ -3646,6 +3737,68 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self.config.extraction.multi_instance_detection.question,
         )
         return (wire if isinstance(wire, dict) else class_schema), added
+
+    def _plan_structured_output(
+        self, model_id: str, wire_schema: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, Any]:
+        """Decide whether this Simple-mode request uses structured outputs (#1785).
+
+        Returns ``(output_config, name_map)``; ``output_config`` is None when it is
+        off or cannot apply. Every outcome other than "off" is recorded on
+        ``_pending_structured_output_metadata``, because an A/B in which "applied"
+        and "skipped" look the same cannot be read.
+        """
+        so_cfg = self.config.extraction.structured_output
+        from idp_common.extraction.structured_output import (
+            build_extraction_output_config,
+            rejected_reason,
+            should_use_structured_output,
+        )
+
+        use, skip = should_use_structured_output(model_id, so_cfg.enabled, wire_schema)
+        if not use:
+            if skip:
+                logger.info("Structured outputs skipped — %s", skip)
+                self._pending_structured_output_metadata = {
+                    "requested": True,
+                    "applied": False,
+                    "skipped": skip,
+                }
+            return None, None
+
+        output_config, name_map, prepared = build_extraction_output_config(wire_schema)
+        audit = prepared.audit()
+        if output_config is None:
+            reason = (
+                f"the class schema does not fit structured outputs: {prepared.reason}"
+            )
+            logger.info("Structured outputs skipped — %s", reason)
+            self._pending_structured_output_metadata = {
+                "requested": True,
+                "applied": False,
+                "skipped": reason,
+                "schema": audit,
+            }
+            return None, None
+        earlier = rejected_reason(model_id, output_config)
+        if earlier:
+            reason = (
+                f"Bedrock rejected this schema for this model earlier in this "
+                f"container: {earlier}"
+            )
+            logger.info("Structured outputs skipped — %s", reason)
+            self._pending_structured_output_metadata = {
+                "requested": True,
+                "applied": False,
+                "skipped": reason,
+                "schema": audit,
+            }
+            return None, None
+        self._pending_structured_output_metadata = {
+            "requested": True,
+            "schema": audit,
+        }
+        return output_config, name_map
 
     def _agentic_probe_model(
         self, dynamic_model: Any, class_label: str, *, resuming: bool
@@ -5307,13 +5460,14 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 conf_name = conf_cfg.model or "model"
                 scoring_detail = "1 pass"
             if conf_mode == "integrated" and self._integrated_downgrade_reason:
-                # Configured integrated, ran separately (list-bearing class).
+                # Configured integrated, ran separately (a list-bearing class in
+                # Simple mode, or a class prompt with no confidence instruction).
                 # Report what HAPPENED, not what was configured; the full reason
                 # is in metadata.confidence_mode_downgraded_reason, the box stays
                 # short so the flow graph keeps its shape.
                 c_detail = (
                     f"{conf_cfg.model or 'model'} · separate pass "
-                    "(downgraded: list fields)"
+                    f"(downgraded: {self._integrated_downgrade_label})"
                 )
                 if batch_count and batch_count > 1:
                     c_detail += f" · {batch_count} batches"
@@ -6595,6 +6749,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         self._pending_coercion_metadata = None
         self._pending_extraction_model = None
         self._pending_forced_tool_metadata = None
+        self._pending_structured_output_metadata = None
 
         # Get extraction config — use per-class model override if specified,
         # otherwise fall back to the global extraction model.
@@ -6705,7 +6860,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 message_prompt = content
 
             logger.info("Using Agentic extraction")
-            logger.debug(f"Using input: {str(message_prompt)}")
+            # Redacted: the content can carry opted-in document attributes (#1851).
+            logger.debug(
+                f"Using input: {document_attributes.redact_prompt_text(str(message_prompt))}"
+            )
 
             # Convert checkpoint data for resume-on-timeout
             existing_data_model = None
@@ -6771,16 +6929,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # If the task prompt does not reference {DOCUMENT_IMAGE}, sending
             # page images is wasteful and can cause context-window overflow
             # on large documents.
-            from idp_common.extraction.prompt_assembly import (
-                select_extraction_task_prompt,
-            )
-
-            # No `integrated_ok=` here: this is the agentic branch and the Simple +
-            # integrated downgrade never applies to it (cfg.agentic.enabled
-            # short-circuits _simple_integrated_list_downgrade).
-            prompt_template = (
-                select_extraction_task_prompt(self.config.extraction) or ""
-            )
+            # The class's own task prompt wins, as it does for the request
+            # content itself (_build_extraction_content); see
+            # _agentic_task_prompt.
+            prompt_template = self._agentic_task_prompt()
             prompt_wants_images = "{DOCUMENT_IMAGE}" in prompt_template
             num_pages = len(self._page_images) or len(section_info.sorted_page_ids)
             # Local+live A/B: identical completeness/accuracy (recall 1.0) with
@@ -6907,6 +7059,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 logger.info(
                     f"Using sharded concurrent extraction: {len(shard_payloads)} "
                     f"shard(s), parallelism {num_batches}, for {num_pages} pages"
+                )
+                # The section id is not in scope here; the page range names it.
+                self._warn_custom_prompt_lambda_not_applied_to_shards(
+                    section_info, len(shard_payloads), section_id=None
                 )
                 from idp_common.extraction.runtime import select_runtime
 
@@ -7071,12 +7227,15 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     metering["_merged_assessment"] = inline
                     metering["_merged_assessment_alerts"] = []
         else:
-            # Optionally put the class schema on the wire as a FORCED tool instead
-            # of relying on the prompt's description of it (WS-05). Off by default
-            # and gated on a measured win — forcing constrains the response shape,
-            # not the values in it. The prompt is deliberately left unchanged so
-            # the A/B measures forcing alone; dropping the prose schema is #710's
-            # separate question, and bundling the two would confound both.
+            # Optionally make the reply match the class schema instead of relying
+            # on the prompt's description of it: Bedrock structured outputs
+            # (extraction.structured_output) or a forced tool
+            # (extraction.forced_tool). Both off by default and gated on a
+            # measured win — either mechanism constrains the response shape, not
+            # the values in it. The prompt is deliberately left
+            # unchanged so an A/B measures the mechanism alone; dropping the prose
+            # schema is #710's separate question, and bundling the two would
+            # confound both.
             from idp_common.extraction.forced_tool import (
                 EXTRACTION_TOOL_NAME,
                 build_extraction_tool_config,
@@ -7093,18 +7252,39 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # regression #753 warns about for forced tool use generally.
             ft_cfg = self.config.extraction.forced_tool
             wire_schema = self._wire_class_schema or self._class_schema
-            force, skip_reason = should_force_tool(
-                model_id, ft_cfg.enabled, wire_schema
+
+            # Structured outputs (#1785) is decided FIRST: when it applies, the
+            # reply is guaranteed to match the schema, which is strictly more than
+            # a forced tool offers, so the two are not combined.
+            output_config, so_name_map = self._plan_structured_output(
+                model_id, wire_schema
             )
-            tool_config = tool_choice = None
-            tool_name_map = None
-            if force:
-                tool_config, tool_name_map = build_extraction_tool_config(wire_schema)
-                tool_choice = forced_tool_choice()
-            elif skip_reason:
-                # Recorded, not just logged: an A/B in which "no effect" and
-                # "never ran" look identical is unreadable.
-                logger.info("Forced tool use skipped — %s", skip_reason)
+
+            def _plan_forced_tool() -> tuple[bool, str | None, Any, Any, Any]:
+                if output_config is not None:
+                    return (
+                        False,
+                        "structured outputs constrains this request instead "
+                        "(extraction.structured_output.enabled)"
+                        if ft_cfg.enabled
+                        else None,
+                        None,
+                        None,
+                        None,
+                    )
+                force_, skip_ = should_force_tool(model_id, ft_cfg.enabled, wire_schema)
+                if force_:
+                    tc_, nm_ = build_extraction_tool_config(wire_schema)
+                    return True, None, tc_, forced_tool_choice(), nm_
+                if skip_:
+                    # Recorded, not just logged: an A/B in which "no effect" and
+                    # "never ran" look identical is unreadable.
+                    logger.info("Forced tool use skipped — %s", skip_)
+                return False, skip_, None, None, None
+
+            force, skip_reason, tool_config, tool_choice, tool_name_map = (
+                _plan_forced_tool()
+            )
 
             self._simple_mode_input_preflight(
                 content=content,
@@ -7112,23 +7292,78 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 model_id=model_id,
                 section_id=getattr(section_info, "section_id", None),
             )
-            response_with_metering = bedrock.invoke_model(
-                model_id=model_id,
-                system_prompt=system_prompt,
-                content=content,
-                temperature=temperature,
-                top_k=top_k,
-                top_p=top_p,
-                max_tokens=max_tokens,
-                context="Extraction",
-                model_lambda_hook_arn=self.config.extraction.model_lambda_hook_arn,
-                reasoning_effort=reasoning_effort,
-                tool_config=tool_config,
-                tool_choice=tool_choice,
-            )
+            invoke_kwargs: dict[str, Any] = {
+                "model_id": model_id,
+                "system_prompt": system_prompt,
+                "content": content,
+                "temperature": temperature,
+                "top_k": top_k,
+                "top_p": top_p,
+                "max_tokens": max_tokens,
+                "context": "Extraction",
+                "model_lambda_hook_arn": self.config.extraction.model_lambda_hook_arn,
+                "reasoning_effort": reasoning_effort,
+                "tool_config": tool_config,
+                "tool_choice": tool_choice,
+            }
+            if output_config is not None:
+                invoke_kwargs["output_config"] = output_config
+            try:
+                response_with_metering = bedrock.invoke_model(**invoke_kwargs)
+            except ClientError as exc:
+                # Bedrock validates a schema against its subset immediately, and
+                # enforces the optional-property limit while compiling the grammar
+                # (up to ~90 s). Either is a ValidationException, and neither may
+                # fail the document: retry once on today's path. A different
+                # ValidationException fails the retry the same way and is raised
+                # from there, exactly as it would have been without this feature.
+                code = exc.response.get("Error", {}).get("Code")
+                if output_config is None or code != "ValidationException":
+                    raise
+                # A content-filter block is also a ValidationException, but it
+                # is a verdict on this section's content, not on the schema:
+                # it fails the section unretried (_handle_content_filtered),
+                # and must not be remembered as a schema rejection.
+                from idp_common.utils.bedrock_utils import (
+                    is_content_filter_block,
+                )
+
+                if is_content_filter_block(exc):
+                    raise
+                message = str(exc.response.get("Error", {}).get("Message", ""))[:500]
+                logger.warning(
+                    "Bedrock rejected the structured-output schema for %s (%s); "
+                    "retrying without it",
+                    section_info.class_label,
+                    message,
+                )
+                from idp_common.extraction.structured_output import (
+                    record_rejection,
+                )
+
+                rejected_config = output_config
+                output_config = None
+                so_name_map = None
+                force, skip_reason, tool_config, tool_choice, tool_name_map = (
+                    _plan_forced_tool()
+                )
+                invoke_kwargs.pop("output_config", None)
+                invoke_kwargs["tool_config"] = tool_config
+                invoke_kwargs["tool_choice"] = tool_choice
+                response_with_metering = bedrock.invoke_model(**invoke_kwargs)
+                # Remembered only once the retry has succeeded, i.e. once the
+                # output format is known to have been the cause.
+                record_rejection(model_id, rejected_config, message)
+                self._pending_structured_output_metadata = {
+                    **(self._pending_structured_output_metadata or {}),
+                    "applied": False,
+                    "rejected": message,
+                }
+
             # A reply the content filter or a guardrail withheld is a 200, not an
             # answer: raised as a block so the section fails as it does for a
-            # blocked ValidationException (_handle_content_filtered).
+            # blocked ValidationException (_handle_content_filtered). Checked on
+            # the final reply, whether or not structured outputs was retried.
             from idp_common.utils.bedrock_utils import raise_if_output_withheld
 
             raise_if_output_withheld(response_with_metering)
@@ -7187,6 +7422,36 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             )
             metering = response_with_metering["metering"]
 
+            # Structured outputs: a reply that ended normally IS the JSON, so it
+            # is parsed directly — no fenced-block heuristics, no repair. Any other
+            # stop (max_tokens, a refusal) falls through to the text path below,
+            # which already handles truncation and repair. A withheld reply never
+            # gets here: raise_if_output_withheld above raised it as a block.
+            structured_fields = None
+            if output_config is not None:
+                from idp_common.extraction.structured_output import (
+                    parse_structured_reply,
+                )
+
+                raw = response_with_metering.get("response")
+                so_stop = raw.get("stopReason") if isinstance(raw, dict) else None
+                structured_fields = parse_structured_reply(
+                    extracted_text, so_stop, so_name_map
+                )
+                self._pending_structured_output_metadata = {
+                    **(self._pending_structured_output_metadata or {}),
+                    "applied": True,
+                    "stop_reason": so_stop,
+                    "parsed": structured_fields is not None,
+                }
+                if structured_fields is None:
+                    logger.warning(
+                        "Structured-output reply for %s was not used directly "
+                        "(stopReason=%s); parsing it as text",
+                        section_info.class_label,
+                        so_stop,
+                    )
+
             # Parse response into JSON
             extracted_fields = {}
             parsing_succeeded = True
@@ -7227,6 +7492,18 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     recovered_instances,
                 ) = self._normalize_list_result(
                     forced_tool_input, context="forced-tool"
+                )
+            elif structured_fields is not None:
+                # Constrained decoding guarantees the shape. Normalized like every
+                # other source, because a multi-instance class can legitimately
+                # come back as a list (#565/#687).
+                (
+                    extracted_fields,
+                    parsing_succeeded,
+                    instance_count,
+                    recovered_instances,
+                ) = self._normalize_list_result(
+                    structured_fields, context="structured-output"
                 )
             elif force and not ft_cfg.fallback_to_prompt:
                 # Explicitly configured to treat an unhonored force as a failure.
@@ -7299,10 +7576,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                             )
                     else:
                         # Repair failed - store raw output
+                        # The raw output is extracted values: preview at DEBUG only.
                         logger.error(
-                            f"JSON repair failed: {repair_info.get('error', 'unknown error')}. "
-                            f"Raw output preview: {extracted_text[:500]}..."
+                            f"JSON repair failed: {repair_info.get('error', 'unknown error')}"
                         )
+                        logger.debug(f"Raw output preview: {extracted_text[:500]}...")
                         extracted_fields = {"raw_output": extracted_text}
                         parsing_succeeded = False
 
@@ -8225,6 +8503,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # never ran" — a skipped route or an unhonored force are both normal
             # and both invisible without this.
             metadata["forced_tool"] = self._pending_forced_tool_metadata
+        if self._pending_structured_output_metadata is not None:
+            # Same reason as forced_tool: "applied and had no effect" and "never
+            # applied" must be distinguishable, and so must a schema that did not
+            # fit or that Bedrock rejected.
+            metadata["structured_output"] = self._pending_structured_output_metadata
 
         # Deterministic type/format repairs. Recorded so a human can audit exactly
         # what was rewritten and what was refused — coercion must never silently
@@ -8315,6 +8598,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             self._class_schema,
             self._grounded_assessment if merged_assessment else None,
         )
+
+        self._record_class_prompt_confidence_fallback(merged_assessment)
 
         # Extraction-completeness issue (BOTH modes): flag empty / suspiciously
         # sparse extractions — e.g. a large list schema field that came back
@@ -8821,6 +9106,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             f"'{self._class_label}' declares list field(s) {list_fields}, so "
             "confidence for this section is scored in a separate pass instead."
         )
+        # Already the reset value; written beside the reason so every writer of
+        # _integrated_downgrade_reason states its own Processing Flow label.
+        self._integrated_downgrade_label = "list fields"
         logger.warning(
             "Downgrading integrated confidence to a separate pass for section "
             f"class '{self._class_label}': list fields {list_fields}"
@@ -9116,6 +9404,151 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "Single-agent in-shard assessment failed (keeping extraction): %s", e
             )
 
+    def _agentic_task_prompt(self) -> str:
+        """The extraction task prompt for this section on the agentic paths.
+
+        A class's own ``x-aws-idp-extraction-task-prompt`` replaces the configured
+        prompt, exactly as it does on the Simple path and for the single-pass
+        agentic request content (``_build_extraction_content``). Otherwise the
+        prompt is the one ``select_extraction_task_prompt`` chooses, so the
+        integrated-confidence variants (which differ in ``{DOCUMENT_IMAGE}`` slot
+        presence) are honoured, falling back to ``extraction.task_prompt``.
+
+        Every agentic consumer reads the prompt from here: the sharded plans
+        (in-process and Step Functions), which build each shard's content from
+        it, and the single-pass branch, which decides from it whether page
+        images are wanted and whether ``view_image`` gets a page pool. The
+        sharded plans used to read the configured prompt directly, so a class
+        override was ignored on exactly the large sections that shard (#2301) —
+        including a prompt that omits ``{DOCUMENT_IMAGE}`` to keep a class
+        text-only, whose shards still carried page images.
+
+        No ``integrated_ok=``: the Simple + integrated downgrade never applies on
+        the agentic branch (``cfg.agentic.enabled`` short-circuits
+        ``_simple_integrated_list_downgrade``).
+
+        Under ``confidence.mode: integrated`` the instruction to report confidence
+        lives in the configured ``task_prompt_extraction_with_confidence``, and a
+        class prompt replaces that prompt wholesale, as it does in Simple mode
+        (where a user-controlled prompt is never half-applied). A class prompt
+        that carries no confidence-reporting instruction therefore asks the agent
+        for no inline confidence. Unless the agent calls the offered
+        ``provide_field_assessment`` on its own, the section has no
+        ``explainability_info`` and the standalone Assessment step runs as the
+        fallback, as it does for a flat 1S-TopK response. What is
+        lost is integrated mode's single inference, so that case is logged as a
+        warning naming the class.
+        """
+        from idp_common.extraction.prompt_assembly import (
+            select_extraction_task_prompt,
+        )
+
+        class_prompt = (self._class_schema or {}).get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if (
+            class_prompt
+            and self._integrated_assessment_enabled()
+            # Under single_shot / topk the primary tool's own schema carries the
+            # confidence fields, so the class is scored inline whatever the
+            # prompt says; only two_step depends on the prompt's instruction.
+            and self.config.extraction.agentic.integrated_confidence_strategy
+            == "two_step"
+            and not any(m in class_prompt for m in _INTEGRATED_CONFIDENCE_MARKERS)
+        ):
+            self._class_prompt_confidence_fallback = (
+                f"Class '{self._class_label}' sets its own extraction task prompt, "
+                "which replaces the integrated-confidence prompt and carries no "
+                "instruction to report confidence, so confidence for this section "
+                "is scored by the standalone Assessment step instead."
+            )
+            logger.warning(
+                "Class '%s' sets its own extraction task prompt under "
+                "confidence.mode: integrated, and that prompt carries no "
+                "confidence-reporting instruction (none of %s), so the agent is "
+                "not asked to report confidence inline; unless it calls "
+                "provide_field_assessment on its own, the standalone Assessment "
+                "step scores this class instead, at the cost of a second "
+                "inference. To keep the single inference, add the "
+                "<confidence-assessment> block from "
+                "extraction.task_prompt_extraction_with_confidence to the class "
+                "prompt.",
+                self._class_label,
+                ", ".join(_INTEGRATED_CONFIDENCE_MARKERS),
+            )
+        return (
+            class_prompt
+            or select_extraction_task_prompt(self.config.extraction)
+            or self.config.extraction.task_prompt
+            or ""
+        )
+
+    def _record_class_prompt_confidence_fallback(self, merged_assessment: Any) -> None:
+        """Record the class-prompt confidence fallback when it actually happened.
+
+        ``_agentic_task_prompt`` notes when a class prompt under integrated
+        confidence asks for no inline confidence; the agent may still call the
+        offered ``provide_field_assessment`` tool on its own. Only a section that
+        then produced no inline assessment falls back to the standalone
+        Assessment step, so only then is the downgrade recorded, through the same
+        ``_integrated_downgrade_reason`` the Simple list downgrade uses: that is
+        what makes ``metadata.confidence_mode_effective`` and the Processing Flow
+        report a separate pass rather than "integrated (inline with extraction)".
+
+        ⚠️ Call it only after the section's last ``_integrated_assessment_enabled()``
+        read. ``_simple_integrated_list_downgrade`` memoizes, and returns the reason
+        written here, so from this point on ``_integrated_assessment_enabled()``
+        answers False for the rest of the section.
+        """
+        if (
+            self._class_prompt_confidence_fallback
+            and merged_assessment is None
+            and not self._integrated_downgrade_reason
+        ):
+            self._integrated_downgrade_reason = self._class_prompt_confidence_fallback
+            self._integrated_downgrade_label = "class prompt"
+
+    def _warn_custom_prompt_lambda_not_applied_to_shards(
+        self, section_info: SectionInfo, num_shards: int, section_id: str | None
+    ) -> None:
+        """Warn that ``custom_prompt_lambda_arn`` does not shape a sharded section.
+
+        The custom prompt Lambda's contract returns the content for the whole
+        section (``_build_extraction_content``). A sharded Advanced section sends
+        each shard its own content, built from ``_agentic_task_prompt`` and that
+        shard's pages, so neither the content nor the system prompt the Lambda
+        returned reaches any shard. There is no per-shard Lambda contract, by design,
+        so the section runs with the class or configured prompt instead, and this
+        says so once per section naming it.
+
+        Called by the in-process sharded branch, which runs once per section, and
+        by ``plan_section_shards`` on the Step Functions route rather than by
+        ``_build_agentic_shard_plan``, which every shard Lambda and the merge step
+        rebuild and would repeat the warning once per shard.
+        """
+        arn = self.config.extraction.custom_prompt_lambda_arn
+        if not (arn and arn.strip()):
+            return
+        section = (
+            f"section {section_id} (pages {section_info.start_page}-"
+            f"{section_info.end_page})"
+            if section_id is not None
+            else f"the section covering pages {section_info.start_page}-"
+            f"{section_info.end_page}"
+        )
+        logger.warning(
+            "extraction.custom_prompt_lambda_arn is configured, but %s "
+            "(class '%s') is extracted in %d shards, and the custom prompt Lambda "
+            "is not applied to sharded Advanced sections: each shard is built from "
+            "the class's x-aws-idp-extraction-task-prompt or the configured "
+            "extraction prompt. The Lambda is still invoked while the section is "
+            "prepared, and the content and system prompt it returns are "
+            "discarded. To apply the Lambda to every section, run "
+            "Advanced sections single-pass (extraction.agentic."
+            "max_concurrent_batches: 1) or use Simple extraction.",
+            section,
+            section_info.class_label,
+            num_shards,
+        )
+
     def _build_agentic_shard_plan(
         self, section_info: SectionInfo
     ) -> tuple[str, type, list[dict[str, Any]], str | None]:
@@ -9173,24 +9606,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             scope_note=self._SHARD_SCOPE_NOTE,
         )
 
-        # Same prompt-selection as the single-pass agentic path — use
-        # ``select_extraction_task_prompt`` so integrated-confidence variants
-        # (which have different ``{DOCUMENT_IMAGE}`` slot presence) are
-        # honoured here too. Reading ``self.config.extraction.task_prompt``
-        # directly missed those variants, so a stack running with
-        # ``confidence.mode == 'integrated'`` would see the sharded path's
-        # send-images decision disagree with the single-pass path's for the
-        # same document. Falling back to ``self.config.extraction.task_prompt``
-        # matches the historical default when no selector rule fires.
-        from idp_common.extraction.prompt_assembly import (
-            select_extraction_task_prompt,
-        )
-
-        prompt_template = (
-            select_extraction_task_prompt(self.config.extraction)
-            or self.config.extraction.task_prompt
-            or ""
-        )
+        # Same prompt as the single-pass agentic path, class override included;
+        # see _agentic_task_prompt.
+        prompt_template = self._agentic_task_prompt()
         # Same lazy_images decision as the single-pass agentic path. This path is
         # the DEFAULT for multi-page table documents, and it used to skip the
         # check entirely: every shard carried its page images on every agent
@@ -9395,6 +9813,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "shards": [],
             }
 
+        self._warn_custom_prompt_lambda_not_applied_to_shards(
+            section_info, len(shard_payloads), section_id
+        )
         shards = [
             {
                 "shard_index": i,

@@ -16,8 +16,9 @@ import pytest
 import yaml
 from moto import mock_aws
 
-from idp_common import testset_scope
-from idp_common.review_queues.queue_defs import DEFAULT_SKIP_REASONS
+from idp_common import page_tokens, testset_scope
+from idp_common.api_arguments import encode_opaque_token
+from idp_common.review_queues.queue_defs import DEFAULT_RELEASE_REASONS
 
 TEST_SET_BUCKET = "test-set-bucket"
 TRACKING_TABLE = "tracking-table"
@@ -56,6 +57,12 @@ def resolver(monkeypatch):
     monkeypatch.setenv("TEST_SET_COPY_QUEUE_URL", "https://sqs/queue")
     monkeypatch.delenv("S3_ENDPOINT_URL", raising=False)
     with mock_aws():
+        # The key getTestSetDocuments seals its page tokens with.
+        key_arn = boto3.client("kms", region_name="us-east-1").create_key()[
+            "KeyMetadata"
+        ]["Arn"]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, key_arn)
+        page_tokens.clear_client_cache()
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket=TEST_SET_BUCKET)
         ddb = boto3.client("dynamodb", region_name="us-east-1")
@@ -89,6 +96,7 @@ def resolver(monkeypatch):
 
         importlib.reload(index)
         yield index, s3
+    page_tokens.clear_client_cache()
 
 
 @pytest.mark.unit
@@ -402,7 +410,7 @@ def test_an_admin_updates_the_queue_settings(queues):
         "eligibleAnnotators": [ANNOTATOR],
         "checklist": ["Check totals", "Check dates"],
         # Never saved for this set, so the review queues' defaults.
-        "skipReasons": list(DEFAULT_SKIP_REASONS),
+        "releaseReasons": list(DEFAULT_RELEASE_REASONS),
     }
     meta = _metadata(tracking)
     assert meta["QueuePriority"] == 70
@@ -416,7 +424,7 @@ def test_an_admin_updates_the_queue_settings(queues):
         ({"priority": 101}, "priority must be 0-100"),
         ({"eligibleAnnotators": ["not-an-email"]}, "must contain email addresses"),
         ({"checklist": [f"item {i}" for i in range(21)]}, "at most 20 items"),
-        ({"skipReasons": [f"r{i}" for i in range(21)]}, "1 to 20 reasons"),
+        ({"releaseReasons": [f"r{i}" for i in range(21)]}, "1 to 20 reasons"),
         ({}, "Nothing to update"),
     ],
 )
@@ -618,17 +626,17 @@ def test_a_claim_is_refused_to_anyone_not_listed_on_the_queue(
         {"testSetId": TEST_SET_ID},
     ],
 )
-def test_claim_and_skip_refuse_malformed_identifiers(queues, args):
+def test_claim_and_release_refuse_malformed_identifiers(queues, args):
     index, _, _ = queues
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
     with pytest.raises(ValueError, match="^Invalid"):
         index.claim_test_set_document(args, event)
     with pytest.raises(ValueError, match="^Invalid"):
-        index.skip_test_set_document(args, event)
+        index.release_test_set_document(args, event)
 
 
 @pytest.mark.unit
-def test_skipping_hands_the_document_back_to_the_queue(queues):
+def test_releasing_hands_the_document_back_to_the_queue(queues):
     index, hitl, tracking = queues
     _put_doc_item(hitl, "a.pdf")
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
@@ -636,17 +644,17 @@ def test_skipping_hands_the_document_back_to_the_queue(queues):
         {"testSetId": TEST_SET_ID, "objectKey": "a.pdf"}, event
     )
 
-    result = index.skip_test_set_document(
+    result = index.release_test_set_document(
         {
             "testSetId": TEST_SET_ID,
             "objectKey": "a.pdf",
             "reason": "Out of time",
-            "note": "  back tomorrow  ",
+            "reviewNote": "  back tomorrow  ",
         },
         event,
     )
 
-    assert result == {"testSetId": TEST_SET_ID, "objectKey": "a.pdf", "skipped": True}
+    assert result == {"testSetId": TEST_SET_ID, "objectKey": "a.pdf", "released": True}
     item = hitl.get_item(Key={"PK": f"TSDOC#{TEST_SET_ID}", "SK": "D#a.pdf"})["Item"]
     assert "Assignee" not in item and "OwnerPK" not in item
     # The skip is recorded with the document: who, why, and the note.
@@ -662,7 +670,7 @@ def test_skipping_hands_the_document_back_to_the_queue(queues):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("reason", [None, "", "Lunch"])
-def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
+def test_a_release_needs_a_reason_from_the_sets_list(queues, reason):
     """Refused before the assignment ends."""
     index, hitl, _ = queues
     _put_doc_item(hitl, "b.pdf")
@@ -671,7 +679,7 @@ def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
         {"testSetId": TEST_SET_ID, "objectKey": "b.pdf"}, event
     )
     with pytest.raises(ValueError, match="REASON_REQUIRED"):
-        index.skip_test_set_document(
+        index.release_test_set_document(
             {"testSetId": TEST_SET_ID, "objectKey": "b.pdf", "reason": reason}, event
         )
     item = hitl.get_item(Key={"PK": f"TSDOC#{TEST_SET_ID}", "SK": "D#b.pdf"})["Item"]
@@ -679,10 +687,10 @@ def test_a_skip_needs_a_reason_from_the_sets_list(queues, reason):
 
 
 @pytest.mark.unit
-def test_a_set_with_its_own_skip_reasons_checks_against_them(queues):
+def test_a_set_with_its_own_release_reasons_checks_against_them(queues):
     index, hitl, _ = queues
     index.update_test_set_queue(
-        {"input": {"testSetId": TEST_SET_ID, "skipReasons": ["Needs a tax expert"]}}
+        {"input": {"testSetId": TEST_SET_ID, "releaseReasons": ["Needs a tax expert"]}}
     )
     _put_doc_item(hitl, "c.pdf")
     event = {"identity": _caller(["Annotator"], ANNOTATOR)}
@@ -690,11 +698,11 @@ def test_a_set_with_its_own_skip_reasons_checks_against_them(queues):
         {"testSetId": TEST_SET_ID, "objectKey": "c.pdf"}, event
     )
     with pytest.raises(ValueError, match="REASON_REQUIRED"):
-        index.skip_test_set_document(
+        index.release_test_set_document(
             {"testSetId": TEST_SET_ID, "objectKey": "c.pdf", "reason": "Out of time"},
             event,
         )
-    index.skip_test_set_document(
+    index.release_test_set_document(
         {
             "testSetId": TEST_SET_ID,
             "objectKey": "c.pdf",
@@ -1095,3 +1103,263 @@ def test_naming_a_profile_other_than_the_sets_own_is_still_refused(
             None,
         )
     reached["estimate_review_effort"].assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "token",
+    [
+        "not-a-token",
+        "1abc-raw-s3-continuation-token",
+        "match:50",
+        # The encoded format this listing issued before its tokens were sealed.
+        encode_opaque_token("1abc-raw-s3-continuation-token", listing="my-set/input/"),
+    ],
+)
+def test_a_page_token_this_listing_did_not_issue_is_a_client_error(resolver, token):
+    """Handed to S3 as is, a made-up token came back as InvalidArgument: a 500."""
+    index, s3 = resolver
+    _seed_document(s3, "doc-0.pdf")
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(
+            _event(
+                "getTestSetDocuments", {"testSetId": TEST_SET_ID, "nextToken": token}
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_a_page_token_from_another_listing_is_refused(resolver):
+    """The token is bound to the prefix it pages through."""
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    first = index.handler(
+        _event("getTestSetDocuments", {"testSetId": TEST_SET_ID, "limit": 1}), None
+    )
+    assert first["nextToken"]
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(
+            _event(
+                "getTestSetDocuments",
+                {
+                    "testSetId": TEST_SET_ID,
+                    "objectKey": "doc-1.pdf",
+                    "nextToken": first["nextToken"],
+                },
+            ),
+            None,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bucket_type", ["output", "", "INPUT"])
+def test_an_unknown_bucket_type_is_a_client_error(resolver, bucket_type):
+    """listBucketFiles raised a bare Exception for these, which answered 500."""
+    index, _s3 = resolver
+
+    with pytest.raises(ValueError, match="bucketType must be one of"):
+        index.handler(
+            _event("listBucketFiles", {"bucketType": bucket_type, "filePattern": "*"}),
+            None,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Granting the test set on the Annotator's own user row
+# --------------------------------------------------------------------------- #
+USERS_TABLE = "users-table"
+MIXED = "Mixed.Case@Example.com"
+
+
+def _users_table():
+    ddb = boto3.resource("dynamodb", region_name="us-east-1")
+    return ddb.create_table(
+        TableName=USERS_TABLE,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+            {"AttributeName": "email", "AttributeType": "S"},
+        ],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "EmailIndex",
+                "KeySchema": [{"AttributeName": "email", "KeyType": "HASH"}],
+                "Projection": {"ProjectionType": "ALL"},
+            }
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+def _account(email=MIXED, sub="sub-mixed"):
+    return {"sub": sub, "email": email, "groups": frozenset({"Annotator"})}
+
+
+@pytest.mark.unit
+def test_a_mixed_case_annotator_is_granted_on_their_existing_row(resolver, monkeypatch):
+    """The assignee arrives lowercased; the row User Management stored keeps the
+    capitals. The grant lands on that row (and its scope) rather than a new one."""
+    index, _ = resolver
+    monkeypatch.setenv("USERS_TABLE_NAME", USERS_TABLE)
+    table = _users_table()
+    table.put_item(
+        Item={
+            "PK": "USER#mixed",
+            "SK": "USER#mixed",
+            "email": MIXED,
+            "allowedConfigVersions": ["acme-*"],
+        }
+    )
+
+    index._grant_allowed_test_set(MIXED.lower(), TEST_SET_ID, _account())
+
+    rows = table.scan()["Items"]
+    assert len(rows) == 1, "a second, lowercased user row was created"
+    assert rows[0]["PK"] == "USER#mixed"
+    assert rows[0]["allowedTestSets"] == [TEST_SET_ID]
+    assert rows[0]["allowedConfigVersions"] == ["acme-*"]
+
+
+@pytest.mark.unit
+def test_a_new_row_keeps_the_address_as_cognito_stores_it(resolver, monkeypatch):
+    index, _ = resolver
+    monkeypatch.setenv("USERS_TABLE_NAME", USERS_TABLE)
+    table = _users_table()
+
+    index._grant_allowed_test_set(MIXED.lower(), TEST_SET_ID, _account())
+
+    (row,) = table.scan()["Items"]
+    assert row["email"] == MIXED
+    assert row["cognitoSub"] == "sub-mixed"
+    assert row["allowedTestSets"] == [TEST_SET_ID]
+
+
+@pytest.mark.unit
+def test_cognito_account_returns_the_stored_email():
+    from datetime import datetime, timezone
+
+    from idp_common.review_queues.annotators import cognito_account
+
+    class _Cognito:
+        def list_users(self, **kwargs):
+            return {
+                "Users": [
+                    {
+                        "Username": "u-1",
+                        "UserCreateDate": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                        "Attributes": [
+                            {"Name": "sub", "Value": "sub-1"},
+                            {"Name": "email", "Value": MIXED},
+                        ],
+                    }
+                ]
+            }
+
+        def admin_list_groups_for_user(self, **kwargs):
+            return {"Groups": [{"GroupName": "Annotator"}]}
+
+    account = cognito_account("pool", MIXED.lower(), client_factory=_Cognito)
+
+    assert account["email"] == MIXED
+    assert account["sub"] == "sub-1"
+    assert account["groups"] == frozenset({"Annotator"})
+
+
+def _pages(index, arguments, identity_claims=None, limit=10):
+    tokens, names, token = [], [], None
+    for _ in range(limit):
+        args = dict(arguments, **({"nextToken": token} if token else {}))
+        event = _event("getTestSetDocuments", args)
+        if identity_claims is not None:
+            event["identity"]["claims"].update(identity_claims)
+        page = index.handler(event, None)
+        names += [d["objectKey"] for d in page["documents"]]
+        token = page["nextToken"]
+        if not token:
+            break
+        tokens.append(token)
+    return names, tokens
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("search", [None, "doc"])
+def test_the_page_token_is_sealed_and_pages_the_whole_set(resolver, search):
+    """Listing and search pages both: every document once, through sealed tokens."""
+    index, s3 = resolver
+    for i in range(5):
+        _seed_document(s3, f"doc-{i}.pdf")
+    args = {"testSetId": TEST_SET_ID, "limit": 2}
+    if search:
+        args["search"] = search
+
+    names, tokens = _pages(index, args)
+
+    assert sorted(names) == [f"doc-{i}.pdf" for i in range(5)]
+    assert len(tokens) == 2
+    for token in tokens:
+        assert token.startswith(page_tokens.SEALED_PREFIX)
+        for revealing in ("match:", TEST_SET_ID, "doc-"):
+            assert revealing not in token
+
+
+@pytest.mark.unit
+def test_a_page_token_from_another_caller_is_refused(resolver):
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    _, tokens = _pages(index, {"testSetId": TEST_SET_ID, "limit": 1}, {"sub": "a"})
+    assert tokens
+
+    event = _event(
+        "getTestSetDocuments", {"testSetId": TEST_SET_ID, "nextToken": tokens[0]}
+    )
+    event["identity"]["claims"]["sub"] = "b"
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(event, None)
+
+
+@pytest.mark.unit
+def test_a_search_page_token_is_refused_for_another_search(resolver):
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    _, tokens = _pages(index, {"testSetId": TEST_SET_ID, "limit": 1, "search": "doc"})
+    assert tokens
+
+    for other in ({"search": "doc-1"}, {}):
+        with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+            index.handler(
+                _event(
+                    "getTestSetDocuments",
+                    {"testSetId": TEST_SET_ID, "nextToken": tokens[0], **other},
+                ),
+                None,
+            )
+
+
+@pytest.mark.unit
+def test_an_expired_page_token_is_refused(resolver, monkeypatch):
+    index, s3 = resolver
+    for i in range(3):
+        _seed_document(s3, f"doc-{i}.pdf")
+    _, tokens = _pages(index, {"testSetId": TEST_SET_ID, "limit": 1})
+    assert tokens
+    later = page_tokens.time.time() + page_tokens.TOKEN_TTL_SECONDS + 3600
+    monkeypatch.setattr(page_tokens.time, "time", lambda: later)
+
+    with pytest.raises(ValueError, match="^BAD_CURSOR: nextToken is not valid"):
+        index.handler(
+            _event(
+                "getTestSetDocuments",
+                {"testSetId": TEST_SET_ID, "nextToken": tokens[0]},
+            ),
+            None,
+        )

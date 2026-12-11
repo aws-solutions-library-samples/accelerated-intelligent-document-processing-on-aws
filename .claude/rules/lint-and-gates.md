@@ -9,7 +9,9 @@ exemptions are handled, and how CI parity is kept.
 - Read the SRT result on the PR before merging; both CIs run it on every PR. Run
   `make srt-scan` locally only when you need the answer before CI does, and then
   read its findings table instead of trusting the exit code.
-- Run `make dep-audit` whenever dependencies change.
+- Run `make dep-audit` whenever dependencies change. Both CIs run it only nightly
+  and when a change touches a dependency file, the allowlist, the audit's scripts
+  or its CI definition, so it is not a check every PR gets.
 - Use `make lint-cicd` when you need the CI-equivalent run. A UI-lint checksum hit
   is a skip, not a pass.
 - To find out whether a file is linted, run
@@ -32,6 +34,21 @@ exemptions are handled, and how CI parity is kept.
 - Before you merge a change on the deploy path, start the manual
   `integration_tests` job.
 - Treat a red gate as blocking even though branch protection isn't enforced.
+- When one session manages several PRs, spend GitHub CI once per batch, not once
+  per PR, because waiting for a full runner pass on each PR in turn is the
+  bottleneck. Verify each PR locally with `make premerge` (or the suites it
+  touches), then merge the PR heads into one batch branch and open a single PR
+  to `develop`. Merge that PR only when its full CI run is green, and close the
+  individual PRs as superseded. `work-the-backlog` applies the same idea through
+  `backlog/staging`.
+- Decide whether a PR needs CI before waiting for it. A change that cannot
+  affect any gate's result (documentation or comment text, CHANGELOG entries,
+  skill and rule prose) may merge without waiting for the full CI run or the
+  advisory AI review. First run the local checks that cover it:
+  `make check-markdown-links`, `make fastlint` for a comment in a code file, and
+  `scripts/tests/test_claude_rules.py` for `.claude/` changes. Then post a PR
+  comment naming the checks you ran and why CI adds nothing, and merge with
+  `ALLOW_UNCHECKED_MERGE=1`.
 
 ## Must not
 - Hand-edit the exclusion arrays in `ruff.toml`, or grow lint debt without
@@ -44,6 +61,9 @@ exemptions are handled, and how CI parity is kept.
 - Unpin the `cfn-lint` version, or add a gate to one CI only.
 - Put `[skip ci]` (or any equivalent) in a commit message, or skip hooks with
   `--no-verify`.
+- Merge without CI when a change touches code, templates, IAM, dependency
+  manifests, CI configuration, hooks, gate or suppression registries, or anything
+  else on the deploy path, or when any check on the PR has already failed.
 
 ## Verify with
 - `make lint-cicd` and `make typecheck`
@@ -59,3 +79,5 @@ exemptions are handled, and how CI parity is kept.
   triage and suppression
 - [.claude/skills/testing-qa/SKILL.md](../skills/testing-qa/SKILL.md): how to write a gate
   exemption
+- [.claude/skills/work-the-backlog/SKILL.md](../skills/work-the-backlog/SKILL.md): batching
+  PRs behind one CI run

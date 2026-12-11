@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
@@ -22,7 +22,7 @@ import {
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { DISCOVERY_JOB_PATH } from '../../routes/constants';
 import { activatesWithoutAsking, newQuickStartProfileName } from './quickStartDiscoveryTarget';
-import { typedText, visibleChatText, withPanelContext } from './panelContext';
+import { contextClassNames, typedText, visibleChatText, withPanelContext } from './panelContext';
 import { SupportPromptGroup, LoadingBar } from '@cloudscape-design/chat-components';
 import SafeMarkdown from '../common/SafeMarkdown';
 import { generateClient } from '../../api/client-shim';
@@ -431,12 +431,14 @@ const AgentChatLayout = ({
   const handleUploadComplete = useCallback(
     (result: QuickStartUploadResult) => {
       // The Quick Start agent reads this summary, so it stays English; it is sent hidden, in a panel-context block.
-      const names = result.classNames.length ? result.classNames.join(', ') : 'document type(s)';
+      // Only class names go into the block: the names come from the user's documents.
+      const classNames = contextClassNames(result.classNames);
+      const names = classNames.length ? `, including ${classNames.join(', ')}` : '';
       const discoveryKind = result.totalDocuments === 1 ? 'Single-document' : 'Multi-document';
       const typeCount = result.clustersFound || result.classNames.length;
       const summaryFor = (activeness: 'already' | 'not') =>
         `I uploaded ${result.totalDocuments} document(s). ${discoveryKind} discovery inferred ` +
-        `${typeCount} document type(s): ${names}, saved as a new configuration profile. Please summarize what was ` +
+        `${typeCount} document type(s)${names}. Discovery saved a new configuration profile. Please summarize what was ` +
         `found in plain language for a first-time user. Briefly explain, in one plain sentence, that ` +
         `this was saved as a reusable "configuration" that tells the system what to pull out of these ` +
         `documents (introduce the term gently, do not assume I already know it). Then ask whether I'd ` +

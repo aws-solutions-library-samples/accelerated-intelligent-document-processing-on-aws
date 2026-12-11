@@ -10,6 +10,8 @@ Unit tests for the BdaBlueprintService class.
 
 import pytest
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
+
 # Import standard library modules first
 import json
 import re
@@ -220,7 +222,9 @@ class TestBdaBlueprintService:
             # in-Lambda caller wants; an out-of-region caller passes a region
             # instead. Asserted explicitly rather than dropped, so a hardcoded
             # region appearing here would still fail.
-            mock_dynamodb.assert_called_once_with("dynamodb", region_name=None)
+            mock_dynamodb.assert_called_once_with(
+                "dynamodb", region_name=None, config=DYNAMODB_RETRY_CONFIG
+            )
 
     def test_create_blueprints_from_custom_configuration_no_config(self, service):
         """Test handling when no custom configuration exists."""

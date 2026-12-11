@@ -63,6 +63,9 @@ def manager(monkeypatch):
     fake.restore_revision.return_value = 3
     fake.label_revision.return_value = True
     fake.delete_revision.return_value = True
+    # An ordinary profile an Author may write; which profiles are Admin-only is
+    # test_profile_write_rules.py's subject.
+    fake.profile_write_refusal.return_value = None
     monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: fake)
     # Default to an unscoped caller unless a test says otherwise.
     monkeypatch.setattr(index, "_get_user_allowed_config_versions", lambda email, sub="": None)

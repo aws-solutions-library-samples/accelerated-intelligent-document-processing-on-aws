@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -426,6 +427,19 @@ class TestMergeWindowSegments:
         assert merged == [earlier, later]
         assert merged[0] is earlier and merged[1] is later
 
+    def test_a_segment_with_no_pages_is_skipped_with_a_warning(self, caplog):
+        """The single-window sort reads each segment's first page, so an empty
+        segment would raise IndexError. The reply parser already drops one, so
+        this guards callers that build segments some other way."""
+        service = _service()
+        kept = Segment(page_ids=["1", "2"], doc_class="invoice", confidence=0.7)
+        with caplog.at_level(logging.WARNING):
+            merged = service._merge_window_segments(
+                [[Segment(page_ids=[], doc_class="receipt"), kept]], ["1", "2"]
+            )
+        assert merged == [kept] and merged[0] is kept
+        assert "cover no page" in caplog.text
+
     def test_the_earlier_window_wins_for_an_overlapping_page(self):
         """The overlap pages are window k's trailing pages and window k+1's
         leading pages. Window k saw everything before them; window k+1 sees only
@@ -581,6 +595,178 @@ class TestMergeWindowSegments:
         assert [(s.page_ids, s.candidates) for s in merged] == [
             (["1", "2"], ranked),
             (["3"], other),
+        ]
+
+    @staticmethod
+    def _segments(*ranges: tuple, doc_class: Optional[str] = "invoice") -> list:
+        return [
+            Segment(
+                page_ids=[str(p) for p in range(first, last + 1)],
+                doc_class=doc_class,
+            )
+            for first, last in ranges
+        ]
+
+    def test_nested_suffix_segments_each_keep_their_document(self):
+        """#2389: a reply listing 1-6, 2-6, ..., 6-6 reported a start on every
+        page. Claimed in reply order, 1-6 took every page and the five starts
+        nested inside it were dropped, folding six documents into one."""
+        service = _service()
+        pages = [str(p) for p in range(1, 7)]
+        merged = service._merge_window_segments(
+            [self._segments(*[(first, 6) for first in range(1, 7)])], pages
+        )
+        assert [s.page_ids for s in merged] == [[p] for p in pages]
+
+    def test_a_whole_packet_segment_does_not_swallow_the_documents_inside_it(self):
+        service = _service()
+        pages = ["1", "2", "3", "4"]
+        merged = service._merge_window_segments(
+            [self._segments((1, 4), (2, 2), (3, 3), (4, 4))], pages
+        )
+        assert [s.page_ids for s in merged] == [["1"], ["2"], ["3"], ["4"]]
+
+    def test_a_nested_reply_gives_the_same_documents_in_either_order(self):
+        """The same two segments, listed wide-first and nested-first, describe
+        the same packet and must give the same sections."""
+        service = _service()
+        pages = ["1", "2", "3", "4", "5"]
+        wide, inner = self._segments((1, 5), (2, 3))
+        wide_first = service._merge_window_segments([[wide, inner]], pages)
+        inner_first = service._merge_window_segments([[inner, wide]], pages)
+        assert [s.page_ids for s in wide_first] == [["1"], ["2", "3"], ["4", "5"]]
+        assert [s.page_ids for s in inner_first] == [s.page_ids for s in wide_first]
+
+    def test_a_nested_segment_of_another_class_splits_the_enclosing_one(self):
+        service = _service()
+        (outer,) = self._segments((1, 5))
+        (inner,) = self._segments((3, 3), doc_class="receipt")
+        merged = service._merge_window_segments(
+            [[outer, inner]], ["1", "2", "3", "4", "5"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2"], "invoice"),
+            (["3"], "receipt"),
+            (["4", "5"], "invoice"),
+        ]
+
+    def test_the_smallest_nested_segment_claims_first(self):
+        """2-4 is inside 1-5 and 3-3 is inside both; 3-3 keeps page 3, 2-4 the
+        pages around it, and 1-5 what is left."""
+        service = _service()
+        (outer,) = self._segments((1, 5))
+        (middle,) = self._segments((2, 4), doc_class="receipt")
+        (inner,) = self._segments((3, 3))
+        merged = service._merge_window_segments(
+            [[outer, middle, inner]], ["1", "2", "3", "4", "5"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1"], "invoice"),
+            (["2"], "receipt"),
+            (["3"], "invoice"),
+            (["4"], "receipt"),
+            (["5"], "invoice"),
+        ]
+
+    def test_a_nested_segment_claims_ahead_of_its_enclosers_only(self):
+        """3-4 lies inside 2-5 only. It claims before 2-5, but 1-3 shares page
+        3 with it without enclosing it, so 1-3, reported first, keeps page 3."""
+        service = _service()
+        (first,) = self._segments((1, 3))
+        (outer,) = self._segments((2, 5), doc_class="receipt")
+        (inner,) = self._segments((3, 4))
+        merged = service._merge_window_segments(
+            [[first, outer, inner]], ["1", "2", "3", "4", "5"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3"], "invoice"),
+            (["4"], "invoice"),
+            (["5"], "receipt"),
+        ]
+
+    def test_nested_siblings_that_overlap_keep_reply_order(self):
+        """2-3 and 3-4 are both inside 1-4 and share page 3; between the two
+        the one reported first keeps it."""
+        service = _service()
+        (outer,) = self._segments((1, 4))
+        (left,) = self._segments((2, 3), doc_class="receipt")
+        (right,) = self._segments((3, 4))
+        merged = service._merge_window_segments(
+            [[outer, left, right]], ["1", "2", "3", "4"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1"], "invoice"),
+            (["2", "3"], "receipt"),
+            (["4"], "invoice"),
+        ]
+
+    def test_a_partial_overlap_does_not_depend_on_where_a_nested_segment_sits(self):
+        """1-4 and 4-6 only share page 4, which 1-4 reported first. 2-2 lies
+        inside 1-4; wherever the reply lists it, page 4 stays with 1-4."""
+        service = _service()
+        (outer,) = self._segments((1, 4))
+        (inner,) = self._segments((2, 2), doc_class="receipt")
+        (later,) = self._segments((4, 6), doc_class="receipt")
+        pages = ["1", "2", "3", "4", "5", "6"]
+        expected = [
+            (["1"], "invoice"),
+            (["2"], "receipt"),
+            (["3", "4"], "invoice"),
+            (["5", "6"], "receipt"),
+        ]
+        for reply in ([outer, inner, later], [outer, later, inner]):
+            merged = service._merge_window_segments([reply], pages)
+            assert [(s.page_ids, s.doc_class) for s in merged] == expected
+
+    def test_a_page_goes_to_the_innermost_segment_then_the_first_reported(self):
+        """1-5, 5-7 and 4-5 cover page 5. 4-5 lies inside 1-5, so 1-5 is set
+        aside there; of 5-7 and 4-5, which only overlap, 5-7 was reported first.
+        No order of whole segments gives this, which is why it is per page."""
+        service = _service()
+        (wide,) = self._segments((1, 5))
+        (right,) = self._segments((5, 7), doc_class="receipt")
+        (inner,) = self._segments((4, 5))
+        merged = service._merge_window_segments(
+            [[wide, right, inner]], [str(p) for p in range(1, 8)]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3"], "invoice"),
+            (["4"], "invoice"),
+            (["5", "6", "7"], "receipt"),
+        ]
+
+    def test_two_segments_over_the_same_pages_are_not_nested(self):
+        """Strictly inside, not equal: two 3-4 segments are not nested in each
+        other, so neither claims ahead of 1-3 and page 3 stays with the segment
+        reported first."""
+        service = _service()
+        merged = service._merge_window_segments(
+            [
+                self._segments((1, 3))
+                + self._segments((3, 4), (3, 4), doc_class="receipt")
+            ],
+            ["1", "2", "3", "4"],
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3"], "invoice"),
+            (["4"], "receipt"),
+        ]
+
+    def test_nesting_is_judged_within_one_call_not_across_windows(self):
+        """A later window's segment lying inside an earlier window's is not
+        nested in this sense: the earlier window still wins its pages."""
+        service = _service()
+        merged = service._merge_window_segments(
+            [
+                self._segments((1, 4)),
+                self._segments((3, 4), doc_class="receipt")
+                + self._segments((5, 6), doc_class="receipt"),
+            ],
+            ["1", "2", "3", "4", "5", "6"],
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3", "4"], "invoice"),
+            (["5", "6"], "receipt"),
         ]
 
     def test_one_call_and_two_windows_resolve_an_overlap_the_same_way(self):
@@ -747,7 +933,9 @@ class TestPacketClassifyDocument:
 
     def test_overlapping_segments_never_put_a_page_in_two_sections(self):
         """#1654, through the real parse and section builder: a wide segment
-        followed by narrower ones covering some of the same pages."""
+        followed by narrower ones covering some of the same pages. 2-2 lies
+        inside 1-3, so it keeps page 2 and 1-3 resumes after it (#2389); 3-4
+        only overlaps 1-3, so page 3 stays with the segment reported first."""
         service = _service()
         document = _document(4)
         with (
@@ -767,9 +955,32 @@ class TestPacketClassifyDocument:
         placed = [pid for s in result.sections for pid in s.page_ids]
         assert sorted(placed) == ["1", "2", "3", "4"]
         assert [(s.page_ids, s.classification) for s in result.sections] == [
-            (["1", "2", "3"], "invoice"),
+            (["1"], "invoice"),
+            (["2"], "receipt"),
+            (["3"], "invoice"),
             (["4"], "receipt"),
         ]
+
+    def test_nested_segments_each_become_a_section(self):
+        """#2389, through the real parse and section builder: a whole-packet
+        segment listed before the documents inside it."""
+        service = _service()
+        document = _document(4)
+        reply = [{"ordinal_start_page": 1, "ordinal_end_page": 4, "type": "invoice"}]
+        reply += [
+            {"ordinal_start_page": n, "ordinal_end_page": n, "type": "invoice"}
+            for n in (2, 3, 4)
+        ]
+        with (
+            patch("idp_common.s3.get_text_content", return_value="page text"),
+            patch("idp_common.image.prepare_image", return_value=_png()),
+            patch.object(service, "_invoke_bedrock_model") as invoke,
+        ):
+            invoke.return_value = _bedrock_reply(reply)
+            result = service.packet_classify_document(document)
+
+        assert invoke.call_count == 1
+        assert [s.page_ids for s in result.sections] == [["1"], ["2"], ["3"], ["4"]]
 
     def test_a_long_packet_makes_one_call_per_window_and_merges(self):
         service = _service(packet={"window_pages": "4", "overlap_pages": "1"})
@@ -1313,8 +1524,12 @@ class TestPacketTextUnavailable:
     boundaries, which is worse than a failure because nothing downstream can
     tell it apart from a real one."""
 
+    # Under a real OCR backend, a packet whose every page was read and is blank
+    # completes instead; see test_blank_packet_document.py.
+
     def test_no_text_anywhere_with_a_text_only_prompt_fails(self):
         service = _service(packet={"task_prompt": "text only {DOCUMENT_TEXT}"})
+        service.config.ocr.backend = "none"
         document = _document(3, with_images=False)
         with patch.object(service, "_invoke_bedrock_model") as invoke:
             result = service.packet_classify_document(document)
@@ -1324,6 +1539,7 @@ class TestPacketTextUnavailable:
 
     def test_the_message_names_both_remedies(self):
         service = _service(packet={"task_prompt": "text only {DOCUMENT_TEXT}"})
+        service.config.ocr.backend = "none"
         result = service.packet_classify_document(_document(1, with_images=False))
         message = " ".join(result.errors)
         assert "OCR backend" in message

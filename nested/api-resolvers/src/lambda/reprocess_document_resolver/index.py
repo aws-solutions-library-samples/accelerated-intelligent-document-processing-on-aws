@@ -8,6 +8,7 @@ import os
 import boto3
 from pydantic import ValidationError
 
+from idp_common.attribute_lookup import load_indexed_keys
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config_scope import (
     ScopeLookupError,
@@ -66,18 +67,23 @@ def _review_service():
 #     a scoped caller.
 #   * **Forward** — the profile the documents will be re-run *under*. An explicit
 #     `version` argument is matched against the scope, as sync_bda_idp_resolver and
-#     configuration_resolver do. When it is omitted, a scoped caller's reprocess is
-#     **pinned** to the document's own (already-verified) profile, because an
-#     unpinned document reaches queue_processor with no `config_version` and is
-#     resolved to the *globally active* profile — a value nothing scope-checks, which
-#     would move the caller's own document out of their scope and stamp the tracking
-#     row accordingly. See `ReprocessService._version_for_document`.
+#     configuration_resolver do. When it is omitted, every caller's reprocess is
+#     **pinned** to the document's own profile (for a scoped caller, the one the
+#     backward check has verified), because an unpinned document reaches
+#     queue_processor with no `config_version` and is resolved to the *globally
+#     active* profile — a value nothing scope-checks, which would move a scoped
+#     caller's own document out of their scope, and which could move anyone's
+#     document onto a profile whose preprocessing hook it never ran under (a
+#     PII-initiating profile in "Redact copy and stop" mode deletes the original).
+#     A document with no recorded profile is not pinned. See
+#     `ReprocessService._pins_for`.
 #
 # Both directions fail closed. A document whose `ConfigVersion` cannot be read — no
 # tracking row, an unstamped row, or a failed GetItem — is refused, because a document
 # with no profile name cannot be proven in scope. That is the same rule the list
 # resolvers apply, so a scoped caller cannot see such a document to reprocess it.
-# Admins and unscoped callers are unaffected in either direction.
+# Admins and unscoped callers pass both scope checks; the forward pin applies to them
+# too, for the preprocessing-hook reason above, not as a scope control.
 #
 # This resolver authorises the caller and hands the scope it resolved to
 # `idp_common.run_plan.reprocess.ReprocessService`, which does the reprocess and
@@ -275,7 +281,13 @@ def _service():
         review_service_factory=_review_service,
         metrics=_emit,
         retention_days=retentionDays,
+        indexed_keys_loader=_indexed_attribute_keys,
     )
+
+
+def _indexed_attribute_keys():
+    """The stack's indexed attribute keys (#1851), read once per call."""
+    return load_indexed_keys(os.environ.get("CONFIGURATION_TABLE_NAME"))
 
 
 #: The groups that may reprocess a document.
@@ -342,22 +354,65 @@ def _allowed_versions(event, field):
     return caller.scope
 
 
+#: The longest ``requestedBy`` a direct invoke may name. It is recorded in the
+#: document's review history, and an IAM role session ARN fits well inside it.
+_REQUESTED_BY_MAX = 512
+
+
+def _requester(event, args):
+    """Who asked for the run, and how the request arrived: ``(actor, via)``.
+
+    Recorded in the review history when the run supersedes a finished review.
+
+    * **The REST route** (``api``): the identity the dispatcher verified, by its
+      email claim, else its username. A ``requestedBy`` argument is ignored, so a
+      caller cannot record the request as someone else's.
+    * **The MCP server** (``mcp``): the principal it resolved (``actingCaller``).
+    * **Any other direct invoke** (``direct_invoke``): the SDK and the CLI. The
+      event carries no identity, so the caller names itself in ``requestedBy``
+      (the SDK sends its AWS principal's ARN). It is admitted by IAM on this
+      function, as the rest of a direct invoke is, and is recorded as given.
+    """
+    if not is_direct_invoke(event):
+        caller = _get_caller_info(event)
+        # A name for the history, never a scope lookup key: the scope was resolved
+        # from the email claim alone, in `_allowed_versions`. A caller with no email
+        # claim is recorded by username rather than as nobody.
+        if caller["email"]:
+            return caller["email"], "api"
+        return caller["username"], "api"
+    acting = event.get("actingCaller")
+    if isinstance(acting, dict):
+        caller = Caller.from_payload(acting)
+        return caller.name or caller.id or "", "mcp"
+    named = args.get("requestedBy")
+    if named is not None and not isinstance(named, str):
+        raise ValueError("BAD_ARGUMENT: requestedBy must be a string")
+    return (named or "").strip()[:_REQUESTED_BY_MAX], "direct_invoke"
+
+
 def _origin(event, args):
-    """Why the run is asked for, when a trusted caller says so.
+    """Why the run is asked for, and by whom.
 
     Only a direct invoke may name an origin: the review queues resolver does,
     for a send-back it has authorised. On the REST route the argument is
     ignored, so a caller cannot record a reprocess as someone's send-back.
+
+    Every other request names who asked and how it arrived (``_requester``). A
+    named origin keeps the actor it names, and no route: the review queues
+    resolver invokes this function for a reviewer who used the web UI, so
+    ``direct_invoke`` would misdescribe it.
     """
+    actor, via = _requester(event, args)
     raw = args.get("origin")
     if raw is None or not is_direct_invoke(event):
-        return None
+        return ReprocessOrigin(actor=actor, requested_via=via)
     if not isinstance(raw, dict):
         raise ValueError("BAD_ARGUMENT: origin must be an object")
     try:
         return ReprocessOrigin(
             kind=raw.get("kind"),
-            actor=raw.get("actor") or "",
+            actor=raw.get("actor") or actor,
             cycle_id=raw.get("cycleId") or "",
             note=raw.get("note") or "",
         )

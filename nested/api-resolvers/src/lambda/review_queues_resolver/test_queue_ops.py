@@ -6,7 +6,9 @@
 The handler holds no queue-definition logic of its own: it parses the call into a
 typed argument model, hands it to ``ReviewQueueService`` and shapes the answer.
 A direct Lambda invoke (the SDK and the CLI, with no identity) may run the four
-queue-definition operations as a system Admin, and nothing else.
+queue-definition operations and the two that read results and questionnaire
+versions, as a system Admin, and nothing else: in particular nothing that answers
+a questionnaire.
 """
 
 from unittest.mock import MagicMock, patch
@@ -29,6 +31,9 @@ QUEUE_FIELDS = (
     "updateReviewQueue",
     "deleteReviewQueue",
 )
+#: What integrators read by direct invoke (issue #1980).
+READ_FIELDS = ("getReviewResult", "getReviewQuestionnaire", "listDocumentReviewResults")
+DIRECT_FIELDS = QUEUE_FIELDS + READ_FIELDS
 
 
 @pytest.fixture
@@ -39,34 +44,66 @@ def module():
 
 
 @pytest.fixture
-def stored(module):
-    """The handler over the real queue operations and a stub queue store."""
+def stored(module, monkeypatch):
+    """The handler over the real queue operations and a stub queue store, with a
+    moto KMS key that seals the queue list's page tokens."""
+    import boto3
+    from moto import mock_aws
+
+    from idp_common import page_tokens
+
     module._SERVICE = stub_service()
-    return module._SERVICE.directory.queue_defs
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        arn = boto3.client("kms", region_name="us-east-1").create_key()["KeyMetadata"][
+            "Arn"
+        ]
+        monkeypatch.setenv(page_tokens.KEY_ARN_ENV, arn)
+        page_tokens.clear_client_cache()
+        yield module._SERVICE.directory.queue_defs
+    page_tokens.clear_client_cache()
 
 
 class TestListing:
     def test_a_page_has_its_items_and_the_next_token(self, module, stored):
+        # The store says more follow after "default"; the service seals that id.
         stored.list_page.return_value = (
             [QueueDefinition(id="claims"), QueueDefinition(id="default")],
-            "after-default",
+            "default",
         )
 
         page = module.handler(event("listReviewQueues", {"limit": 2}), None)
 
         assert [q["id"] for q in page["items"]] == ["claims", "default"]
-        assert page["nextToken"] == "after-default"
+        assert page["nextToken"].startswith("pt1.")
+        assert "default" not in page["nextToken"]
         assert page["items"][1]["isDefaultQueue"] is True
 
     def test_the_limit_and_the_token_reach_the_store(self, module, stored):
+        stored.list_page.return_value = ([QueueDefinition(id="claims")], "claims")
+        token = module.handler(event("listReviewQueues", {"limit": 1}), None)[
+            "nextToken"
+        ]
         stored.list_page.return_value = ([], None)
 
         page = module.handler(
-            event("listReviewQueues", {"limit": 5, "nextToken": "after-claims"}), None
+            event("listReviewQueues", {"limit": 5, "nextToken": token}), None
         )
 
-        assert stored.list_page.call_args.args == (5, "after-claims")
+        # The sealed token opens to the last id of the page before.
+        assert stored.list_page.call_args.args == (5, "claims")
         assert page == {"items": [], "nextToken": None}
+
+    def test_a_token_the_service_did_not_issue_is_refused(self, module, stored):
+        stored.list_page.return_value = ([], None)
+
+        with pytest.raises(ValueError, match="BAD_CURSOR"):
+            module.handler(
+                event("listReviewQueues", {"limit": 5, "nextToken": "after-claims"}),
+                None,
+            )
+        stored.list_page.assert_not_called()
 
     def test_a_call_with_no_arguments_gets_the_first_page(self, module, stored):
         stored.list_page.return_value = ([], None)
@@ -211,15 +248,18 @@ class TestADirectInvoke:
         assert module._SERVICE.mock_calls == []
 
     def test_every_other_field_is_refused(self, module):
-        refused = sorted(set(module._FIELDS) - set(QUEUE_FIELDS))
+        refused = sorted(set(module._FIELDS) - set(DIRECT_FIELDS))
         assert "sendBackReviewItem" in refused and "testRoutingTable" in refused
+        assert {"saveReviewAnswers", "completeReviewItem", "rejectReviewItem"} <= set(
+            refused
+        )
         for field in refused:
             with pytest.raises(PermissionError, match="ROLE"):
                 module.handler(direct_event(field), None)
         assert module._SERVICE.mock_calls == []
 
-    def test_the_fields_a_direct_invoke_may_run_are_the_four(self, module):
-        assert set(module._DIRECT_INVOKE_FIELDS) == set(QUEUE_FIELDS)
+    def test_the_fields_a_direct_invoke_may_run(self, module):
+        assert set(module._DIRECT_INVOKE_FIELDS) == set(DIRECT_FIELDS)
 
     @pytest.mark.parametrize("identity", [{}, {"claims": {}}])
     def test_an_identity_with_no_groups_is_not_a_direct_invoke(self, module, identity):

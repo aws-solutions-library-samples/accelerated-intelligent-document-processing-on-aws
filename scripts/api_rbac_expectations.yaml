@@ -99,7 +99,7 @@
 #                  (chat sessions, agent jobs).
 #   schema_groups: set only when the code INTENTIONALLY enforces different
 #                  groups than the schema.graphql directive (documented drift).
-#   conditional:   circuit_breaker | feature_platform | mcp — op is only routable
+#   conditional:   circuit_breaker | feature_platform | mcp | workflows — op is only routable
 #                  when that stack feature is enabled; dynamic test skips on
 #                  404-for-admin instead of failing.
 #   args:          safe arguments for the dynamic test. Mutations use
@@ -187,6 +187,12 @@ operations:
     scope_filtered: true
     enforced_in: nested/api-resolvers/src/lambda/list_documents_gsi_resolver/index.py
     args: {}
+    note: >-
+      Filtered by config-version scope after the query, so the query's resume
+      point can be a document the scope left out: the nextToken is sealed
+      (idp_common.page_tokens, vendored) and bound to the verified caller, the view
+      and the date range, and a token that cannot be opened is refused as
+      BAD_CURSOR rather than restarting the list.
   getDocumentCount:
     groups: ANY_GROUP
     kind: read
@@ -204,29 +210,35 @@ operations:
       caller receives is the deployment's whole tally. ANY_GROUP, matching the list
       it is the header for.
   listDocumentsDateHour:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. It returns raw TrackingTable index rows for one date and hour,
-      each carrying ObjectKey, with no filter of any kind applied — so it is a
-      source of document keys rather than a volume-and-timing summary, and it is
-      the pairing with listDocuments (ANY_GROUP) that decides it. The web UI does
-      not call this operation: the timeline pages through listDocuments and
+      It returns raw TrackingTable index rows for one date and hour, each
+      carrying ObjectKey, with no filter of any kind applied — so it is a source
+      of document keys rather than a volume-and-timing summary. The rows include
+      the documents Test Studio runs submit, and they carry neither the document's
+      profile nor its Test Studio markers, so they cannot be filtered without a
+      second read per row. The groups are therefore the ones that have Test
+      Studio (idp_common.testrun_documents.TEST_STUDIO_GROUPS): a Viewer or a
+      Reviewer, who is not shown test-run documents in listDocuments, is refused
+      here rather than handed their keys. The web UI does not call this
+      operation: the timeline pages through listDocuments and
       listDocumentsByDateRange, so the floor costs the UI nothing.
   listDocumentsDateShard:
-    groups: ANY_GROUP
+    groups: [Admin, Author, Annotator]
     kind: read
     scope_checked: true
     scope_enforced_in: _refuse_scoped_date_partition_read
     enforced_in: *ddb
     args: {}
     note: >-
-      ANY_GROUP. Same unfiltered TrackingTable index rows carrying ObjectKey as
-      listDocumentsDateHour, for a four-hour shard instead of an hour. This is the
+      Same unfiltered TrackingTable index rows carrying ObjectKey as
+      listDocumentsDateHour, for a four-hour shard instead of an hour, and the
+      same groups for the same reason. This is the
       operation the #1033 chain was measured against: on a live stack a
       self-registered caller in no group got 200 and a document's object key and
       queued time from it, so a caller needs no prior knowledge of the deployment
@@ -264,8 +276,8 @@ operations:
       (`<test_set_id>/`) — so `key_scope` applies the caller's
       allowedConfigVersions / allowedTestSets to the key, fail-closed, before any
       S3 call. A bucket-only check was the negation of both axes for exactly the
-      callers they restrict. Per-DOCUMENT scope on the Input and Output buckets
-      is the third control, in `document_scope`: the owning document is found on
+      callers they restrict. Per-DOCUMENT scope on the Input, Output and
+      Evaluation Baseline buckets is the third control, in `document_scope`: the owning document is found on
       the tracking table from the key and its `ConfigVersion` matched against the
       caller's allowedConfigVersions, fail-closed on an unidentifiable document
       and on an unstamped one. It narrows a SCOPED caller only — a caller whose
@@ -385,6 +397,15 @@ operations:
       live stack (#1033), a caller in no group passed both and received 317,614
       bytes: the execution input and the step history, which name the document and
       the S3 location of its full state.
+  listDocumentHistory:
+    groups: ANY_GROUP
+    kind: read
+    scope_checked: true
+    scope_enforced_in: handler
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { objectKey: "__nonexistent__.pdf" }
+    note: >-
+      ANY_GROUP, with the same document scope and Test Studio rule as listDocumentVersions (IDP-0015). It returns the document's history entries, which carry review notes, field values before and after an edit, and who acted; every group whose scope covers the document may read them, as it may read the document's results and versions. A hidden Test Studio run document is refused.
   listDocumentVersions:
     groups: ANY_GROUP
     kind: read
@@ -420,6 +441,36 @@ operations:
     scope_enforced_in: handler
     enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
     args: { objectKey: "__nonexistent__.pdf", runIdA: "__a__", runIdB: "__b__" }
+  lookupDocumentsByAttribute:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    scope_filtered: true
+    scope_enforced_in: _lookup_documents_by_attribute
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: { key: "__not_indexed__", value: "\"__x__\"" }
+    note: >-
+      Returns documents, with their attributes, whose indexed attribute holds a
+      value (#1851). The groups are the ones whose document list is the
+      scope-filtered listing; a Reviewer or Annotator reaches documents through
+      review work, and the lookup would otherwise be a second, unfiltered route to
+      the list. Each hit is filtered by the caller's allowedConfigVersions after
+      the index read (idp_common.attribute_lookup.lookup_documents, failing closed
+      for a document with no profile), and, for a caller holding neither Admin
+      nor Author (a Viewer, who has no Test Studio), each hit a Test Studio run
+      submitted is left out the same way (idp_common.testrun_documents). The
+      nextToken is sealed and bound to the caller and the key and value, because
+      its position is the last item read, which can be a document either filter
+      left out. The dynamic test's key is
+      not indexed, so an allowed caller gets the benign "not indexed" refusal.
+  listIndexedAttributeKeys:
+    groups: ANY_GROUP
+    kind: read
+    enforced_in: nested/api-resolvers/src/lambda/document_versions_resolver/index.py
+    args: {}
+    note: >-
+      ANY_GROUP. Returns the attribute key NAMES the stack indexes (an Admin
+      setting), never a value or a document, so any assigned group may read it;
+      a caller in no group is refused.
 
   # ==========================================================================
   # Documents — mutations (Admin + Author)
@@ -487,7 +538,10 @@ operations:
       that is in a review queue is refused with QUEUE_MANAGED (400), as
       processChanges and saveSectionReviewEdits refuse it: the queue item's
       finalize run owns those results, so a direct write would be lost or would
-      overwrite the review's input. The groups are unchanged.
+      overwrite the review's input. The destination is one of the Input, Output
+      and Evaluation Baseline buckets only, never the Configuration or Test Set
+      bucket; an Output- or Evaluation-Baseline-bucket key must sit under a tracked
+      document inside the caller's scope. The groups are unchanged.
   uploadSampleDocument:
     groups: [Admin, Author]
     kind: mutation
@@ -510,7 +564,15 @@ operations:
   # Configuration & pricing (configuration_resolver)
   # ==========================================================================
   getConfigVersions:
-    groups: [Admin, Author, Viewer]
+    # Reviewer and Annotator included: the pages they work on list the profiles in
+    # their scope (Skip All Reviews by profile, a document's page, the test-set item
+    # editor), and getConfigVersion, the singular read, already admits both. The list
+    # is filtered to the caller's allowedConfigVersions, and each row carries the
+    # profile's name, description, timestamps, write rule, BDA project resource id
+    # (bdaProjectArn) and BDA sync state, never its configuration. So admitting them
+    # makes the BDA project id and sync state visible to Reviewer and Annotator too,
+    # as they already were to Viewer.
+    groups: [Admin, Author, Viewer, Reviewer, Annotator]
     kind: read
     scope_filtered: true
     enforced_in: *cfg
@@ -535,8 +597,9 @@ operations:
     scope_checked: true
     enforced_in: *cfg
     # schema: updateConfiguration(versionName: String!, customConfig: AWSJSON!, description: String)
-    args: { versionName: "__nope__", customConfig: "{}" }
-    note: saveAsVersion/saveAsDefault flags are additionally Admin-only in-code
+    args: { versionName: "__resolved-at-runtime__", customConfig: "{}" }
+    note: >-
+      Writing `default`, a stack-managed profile or a profile that does not exist yet is Admin-only in-code (ConfigurationManager.profile_write_refusal), whatever the request's flags say; the saveAsVersion and saveAsDefault flags are refused to an Author before that. The `args` profile is REPLACED by apply_dynamic_args() with a profile the harness creates as Admin (AUTHOR_PROFILE), because a profile an Author may not write is refused by that rule and the matrix would read it as the group floor wrongly denying the Author. An empty delta on that profile is accepted and writes nothing.
   setActiveVersion:
     groups: [Admin, Author]
     kind: mutation
@@ -587,7 +650,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: *cfg
-    args: { profileName: "__nope__", revision: 1 }
+    args: { profileName: "__resolved-at-runtime__", revision: 999999 }
+    note: >-
+      A restore rewrites the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; the revision is one it does not retain, so an allowed role gets a ValidationError and nothing is restored.
   labelConfigProfileRevision:
     groups: [Admin, Author]
     kind: mutation
@@ -638,6 +703,24 @@ operations:
     kind: mutation
     enforced_in: *cfg
     args: { prefix: "__nope__/" }
+  # Config attribute mappings (#1851): Admin-only on the same grounds as prefix
+  # mappings, since a mapping assigns the document-visibility partition, and the
+  # list is unfiltered for the same reason.
+  listConfigAttributeMappings:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: {}
+  putConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"", configProfile: "__nope__" }
+  deleteConfigAttributeMapping:
+    groups: [Admin]
+    kind: mutation
+    enforced_in: *cfg
+    args: { attributeKey: "__nope__", attributeValue: "\"__nope__\"" }
   # Tenant declarations. Admin-only on the same grounds as mapping CRUD: a
   # declaration decides which prefixes and profiles a scoped user can be confined
   # to, and saving one re-judges every existing mapping against it.
@@ -743,7 +826,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
-    args: { direction: "__nope__" }
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -799,7 +884,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/discovery_upload_resolver/index.py
-    args: { fileName: "x.zip", fileSize: 1, configVersion: "__nope__" }
+    args: { fileName: "sectest-rbac.zip", fileSize: 1, configVersion: "__resolved-at-runtime__" }
+    note: >-
+      Discovery saves into the named profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile as for updateConfiguration; an allowed role gets a presigned upload URL the harness never uses.
 
   # ==========================================================================
   # Test Studio (Admin + Author)
@@ -855,12 +942,18 @@ operations:
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/delete_tests/index.py
+    # A run is scoped by the profile it ran under, as for the reads above: every
+    # named run is held to the caller's allowedConfigVersions before any is deleted.
+    scope_checked: true
     # schema: deleteTests(testRunIds: [String!]!) — arg is testRunIds, not testIds
     args: { testRunIds: ["__x__"] }
   abortTestRuns:
     groups: [Admin, Author]
     kind: mutation
     enforced_in: nested/api-resolvers/src/lambda/abort_test_runs/index.py
+    # Every named run is held to the caller's allowedConfigVersions before any of
+    # its documents is told to stop or its status is changed.
+    scope_checked: true
     args: { testRunIds: ["__x__"] }
   getTestSets:
     groups: [Admin, Author]
@@ -902,14 +995,14 @@ operations:
     args: { testSetId: "nonexistent-test-set", objectKeys: ["__x__"] }
     note: >-
       Clears test-set document assignments and notifies the former assignee. Admin only.
-  skipTestSetDocument:
+  releaseTestSetDocument:
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
-    args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)" }
+    args: { testSetId: "nonexistent-test-set", objectKey: "__x__", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Hands a test-set document back to its queue, with a reason from the set's skip list: the assignment ends and the document is unassigned again, not completed. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise).
+      Hands a test-set document back to its queue (Release), with a reason from the set's release list: the assignment ends and the document is unassigned again, not completed. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise).
 
   claimTestSetDocument:
     groups: [Annotator]
@@ -926,7 +1019,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     args: { testSetId: "nonexistent-test-set", objectKey: "__x__", sectionId: "1" }
     note: >-
-      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); the label is stamped reviewed-human with the token's identity.
+      Saves or confirms one section's labels of a test-set document without a review copy. Annotators must hold the set in allowedTestSets and be the document's assignee (NOT_ASSIGNED otherwise); an Author is refused a document with a review copy, whose completion excludes Authors; the label is stamped reviewed-human with the token's identity, and any _editHistory in the request is discarded.
   saveTestSetDocumentSectionDraft:
     groups: [Admin, Author, Annotator]
     kind: mutation
@@ -1009,8 +1102,10 @@ operations:
     # Annotator corrects a wrong packet split in their own set — the same kind of
     # annotation work as reextractTestSetDocument, and the correction most
     # often needed in practice. The resolver additionally enforces allowedTestSets per set,
-    # and writes only the grouping and class: field values, labelSource and edit
-    # history are preserved.
+    # refuses an Author a document with a review copy (as for every ground-truth write,
+    # GROUND_TRUTH_WRITE_FIELDS), and writes only the grouping and class: field values,
+    # labelSource and edit history are preserved, and a changed section's trail gains
+    # an entry naming the caller.
     groups: [Admin, Author, Annotator]
     kind: mutation
     testset_checked: true
@@ -1019,7 +1114,8 @@ operations:
 
   reextractTestSetDocument:
     # Annotator corrects a misclassified document in their own set; the resolver
-    # additionally enforces allowedTestSets per set.
+    # additionally enforces allowedTestSets per set and refuses an Author a document
+    # with a review copy, since the re-extract replaces its reviewed field values.
     groups: [Admin, Author, Annotator]
     kind: mutation
     scope_checked: true
@@ -1170,9 +1266,20 @@ operations:
     args: { objectKey: "__x__" }
     note: >-
       Where Process Changes would start for the document as saved and the steps the run executes, with the same group, scope and review-ownership checks as processChanges; reads only. Returns step ids, labels and section ids. A nonexistent key is a benign 404.
+  saveDocumentSectionEdits:
+    groups: [Admin, Author]
+    kind: mutation
+    scope_checked: true
+    scope_enforced_in: _assert_caller_may_process
+    enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
+    args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
+    note: >-
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
-    # requires the document's test set to be in their allowedTestSets.
+    # requires the document's test set to be in their allowedTestSets. On a
+    # production document it refuses a finished review (REVIEW_FINISHED) and, for a
+    # caller who is not an Admin, a review the caller does not own.
     groups: [Admin, Reviewer, Annotator]
     kind: mutation
     scope_checked: true
@@ -1291,7 +1398,8 @@ operations:
       A bulk Skip All Reviews job's progress and per-document results (object
       keys), which only the roles that can start one need. A Reviewer reads only
       jobs they requested (RequesterKey from verified claims); another user's job
-      reads as not found.
+      reads as not found. The results nextToken is sealed and bound to the caller,
+      the job and the outcome filter.
   listBulkReviewJobs:
     groups: [Admin, Reviewer]
     kind: read
@@ -1300,7 +1408,8 @@ operations:
     args: { limit: 1 }
     note: >-
       Home > Jobs. A Reviewer lists only the jobs they requested (their own index
-      partition, keyed by the verified caller); an Admin lists every job.
+      partition, keyed by the verified caller); an Admin lists every job. The
+      nextToken is sealed and bound to the caller.
   cancelBulkReviewJob:
     groups: [Admin, Reviewer]
     kind: mutation
@@ -1490,6 +1599,7 @@ operations:
     groups: ANY_GROUP
     kind: read
     skip_allowed: true
+    ownership: true
     enforced_in: nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py
     args: { input: "hi" }
     known_gap: GAP-02
@@ -1499,7 +1609,10 @@ operations:
       against it returns that content in synthesised form, and the call bills
       Bedrock inference. GAP-02 records that the resolver itself still has no
       group check — the dispatcher floor is now the only group gate, which is
-      why the gap stays open rather than being retired here.
+      why the gap stays open rather than being retired here. ownership: the
+      sessionId argument continues a Bedrock session only for the caller it is
+      recorded against (verified sub, in ChatSessionOwnersTable); another
+      caller's session id is refused.
 
   # ==========================================================================
   # Inbox (idp_common.notifications) — self-scoped by verified identity
@@ -1594,7 +1707,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { itemLimit: 1 }
     note: >-
-      Lists the queues the caller works with their depth, and those queues' items: every queue for an Admin or a Reviewer, the queues that list them for an Annotator (Home › Queues). Each listed item is filtered by its own profile against the caller's allowedConfigVersions.
+      Lists the queues the caller works with their depth, and those queues' items: every queue for an Admin or a Reviewer, the queues that list them for an Annotator (Home › Queues). Each listed item is filtered by its own profile against the caller's allowedConfigVersions. It returns no page token for the items.
   listReviewQueueItems:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1603,7 +1716,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { limit: 1 }
     note: >-
-      Lists a queue's items, or the items of every queue the caller works, in priority then FIFO order. An Annotator is refused a queue that doesn't list them (NOT_A_MEMBER); a Reviewer works every Production queue. Each listed item is filtered by its own profile against the caller's allowedConfigVersions.
+      Lists a queue's items, or the items of every queue the caller works, in priority then FIFO order. An Annotator is refused a queue that doesn't list them (NOT_A_MEMBER); a Reviewer works every Production queue. Each listed item is filtered by its own profile against the caller's allowedConfigVersions. The nextToken is sealed (idp_common.page_tokens) and bound to the caller, the queue (or all queues) and claimable; its position is a sort key or a merge frontier, never a document key, so it names no item the scope left out.
   listMyReviewWork:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1612,7 +1725,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { limit: 1 }
     note: >-
-      Lists only the items the caller holds (owner key from verified claims), each filtered by its own profile against the caller's allowedConfigVersions as they are now.
+      Lists only the items the caller holds (owner key from verified claims), each filtered by its own profile against the caller's allowedConfigVersions as they are now. The nextToken is sealed and bound to the caller, and carries an OwnerSK rather than a document key.
   getReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: read
@@ -1664,9 +1777,9 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Returns the caller's own item to its queue, keeping the draft (Skip), with a reason from the queue's skip list. Only the holder may release (NOT_LEASE_HOLDER).
+      Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
   saveReviewDraft:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1676,13 +1789,23 @@ operations:
     args: { objectKey: "__x__", cycleId: "000000000000000000000", sectionId: "1", data: "{}" }
     note: >-
       Saves a section draft for an item assigned to the caller (bounded size and depth).
+  saveReviewAnswers:
+    groups: [Admin, Annotator, Reviewer]
+    kind: mutation
+    enforced_in: *rq
+    scope_checked: true
+    scope_enforced_in: _caller_context
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", answers: "{}" }
+    note: >-
+      Saves questionnaire answers as a draft for an item assigned to the caller. The
+      service also requires the caller to hold the item and to be a signed-in person.
   completeReviewItem:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
       Completes an item assigned to the caller (Admin: any held item) and starts its durable finalize run.
   rejectReviewItem:
@@ -1691,7 +1814,7 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
       Rejects an item assigned to the caller with a reason from the queue's list; the document ends REJECTED.
   sendBackReviewItem:
@@ -1700,16 +1823,16 @@ operations:
     enforced_in: *rq
     scope_checked: true
     scope_enforced_in: _caller_context
-    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
       Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
-  removeReviewItem:
+  skipReviewItem:
     groups: [Admin]
     kind: mutation
     enforced_in: *rq
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", note: "rbac" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
-      Takes an open or assigned item out of review so the document completes with its machine results (the assignee is notified). Admin only.
+      Skip review: takes an open or assigned item out of review, with a Skip All Reviews reason, so the document completes with its machine results and its status object says not_reviewed (the assignee is notified). Admin only.
   getReviewQueuesOverview:
     groups: [Admin]
     kind: read
@@ -1742,7 +1865,7 @@ operations:
     groups: [Admin]
     kind: mutation
     enforced_in: *rq
-    args: { objectKey: "__x__", cycleId: "000000000000000000000", targetQueue: "__x__" }
+    args: { objectKey: "__x__", cycleId: "000000000000000000000", targetQueue: "__x__", reviewNote: "rbac" }
     note: >-
       Moves an item to another queue, e.g. Escalation (ends any assignment and notifies the former assignee). Admin only.
   listAnnotators:
@@ -1759,6 +1882,37 @@ operations:
     args: {}
     note: >-
       Lists the system-wide queue definitions, a page at a time in id order (limit, nextToken). Admin only.
+  validateRoutingCondition:
+    groups: [Admin]
+    kind: read
+    enforced_in: *cfg
+    args: { condition: "{}" }
+    note: >-
+      A pure check of one routing condition with the check a profile save runs (IDP-0015). It reads and writes nothing: the condition and the class lists come from the caller and the answer goes back to them. Admin only, as testRoutingTable and editing routing rules are. The args are an empty condition, which an allowed caller is answered with a 400.
+  getReviewResult:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__", cycleId: "000000000000000000000" }
+    note: >-
+      Reads an item's submitted questionnaire result (answers are user input). Admin
+      only on the REST route; integrators read results by direct invoke (SDK, CLI).
+  listDocumentReviewResults:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { objectKey: "__x__" }
+    note: >-
+      Reads the review results of a document's current processing (answers are user
+      input). Admin only on the REST route; integrators read it by direct invoke.
+  getReviewQuestionnaire:
+    groups: [Admin]
+    kind: read
+    enforced_in: *rq
+    args: { queueId: "__x__", version: 1 }
+    note: >-
+      Reads a saved version of a queue's questionnaire. Admin only on the REST route;
+      also offered to a direct invoke (SDK, CLI).
   testRoutingTable:
     groups: [Admin]
     kind: read
@@ -1884,7 +2038,12 @@ operations:
       creator attribute for one to be written against. What that list holds is
       platform state — job and test-set names, base and custom model ids and ARNs,
       status, hyperparameters, training metrics, deployment endpoint — and no
-      document content or document location. Creating and deleting jobs is
+      document content or document location. The list is a filtered Scan of the
+      tracking table, so its resume point can be any row's key, a document's among
+      them: the nextToken is sealed (idp_common.page_tokens, KMS, bound to the
+      verified caller, one hour) so it names no row, and a start key the caller made
+      up, or a token issued to anyone else, is refused as BAD_CURSOR
+      (test_scan_bounded.py). Creating and deleting jobs is
       [Admin, Author]. The whole of this reason is a property of ONE dict literal,
       _format_job_for_graphql, and the row it reads from does carry a dataset
       location: `trainingDataUri` and `validationDataUri` are written onto it by the
@@ -2062,6 +2221,388 @@ operations:
     args: { featureId: "__nope__" }
     note: schema directive switched from the silently-ignored @aws_auth to
       @aws_cognito_user_pools(cognito_groups:[Admin]). Formerly GAP-06.
+  # ==========================================================================
+  # Workflows (optional; EnableWorkflows=true) — docs/workflows-api.md
+  # ==========================================================================
+  # Every operation is served by one Lambda, WorkflowsApiFunction in
+  # nested/workflows, routed through FIELD_ALIASES to the single `listWorkflows`
+  # map entry. The groups below are copied from
+  # idp_common.workflows.api.build_operations, which repeats the check in the
+  # Lambda. The same Lambda is also reached by IAM service roles through the
+  # workflows stack's own SigV4 REST API, which is outside this dispatcher and is
+  # authorized in that module by service role (docs/workflows-api.md, "Who the
+  # caller is"). None of these operations is narrowed by allowedConfigVersions
+  # in this release, so none declares scope_checked or scope_filtered: the
+  # group check is the whole of their authorization on this route.
+  listWorkflows:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listWorkflows lists every workflow with its live revision and draft. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getWorkflow:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getWorkflow returns one workflow's metadata and revision list. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getWorkflowRevision:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getWorkflowRevision returns one workflow or rule-set revision body. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listRuleSets:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listRuleSets lists every rule set with its policy form and its live and draft revision numbers, the same metadata listWorkflows gives for workflows; it returns no rule-set body. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getRuleSet:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getRuleSet returns one rule set's metadata, policy form and revision list; a revision body is read through getWorkflowRevision, which these groups already admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putWorkflowDraft:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putWorkflowDraft creates or replaces a workflow draft. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putRuleSetDraft:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putRuleSetDraft creates or replaces a rule-set draft. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  validateDraft:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      validateDraft validates a draft without storing it. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  compileRevision:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      compileRevision checks that a draft can run, has the decision engine compile its rules and builds a workflow draft's state machine, recording the result on the draft; it makes nothing live and wires no trigger, so the authors who write drafts may call it, as may the designer service role. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  activateRevision:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      activateRevision makes a compiled draft the live revision and wires its triggers and bindings; no service role may call it (people_only). The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  approveRevision:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      approveRevision is the deprecated alias of compileRevision (when the draft has no compile result) then activateRevision, so it has activateRevision's groups; no service role may call it. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  retireRevision:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      retireRevision stops new cases on a revision; no service role may call it. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  startCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      startCase starts a case of a workflow. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getCase:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getCase returns one case's summary. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getCaseState:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getCaseState returns a case's state at an event, by replay. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCases:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCases lists the cases of one workflow. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  searchCases:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      searchCases finds cases by their indexed identifiers. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  confirmCaseVerdict:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      confirmCaseVerdict records that the system of record accepted a case's verdict and changes no running total; the record is
+      part of the case's audit history, so only an Admin (or the verdict-confirmer service role on the IAM route) may write it. The
+      group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions
+      (docs/workflows-api.md).
+  reverseCaseVerdict:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      reverseCaseVerdict takes a case's accumulator deltas off the running totals that other cases of the same policy read, so only
+      an Admin may call it and no service role may. The group list is build_operations' Cognito groups for this operation; it is
+      not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  evaluateDecision:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      evaluateDecision evaluates DMN models against a caller-supplied context. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getPolicy:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getPolicy returns one policy record. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listPolicies:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listPolicies lists policy records. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getAccumulators:
+    groups: [Admin, Author, Viewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getAccumulators returns a policy's accumulator balances. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putPolicy:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putPolicy creates or replaces a policy record. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listTasks:
+    groups: [Admin, Author, Reviewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listTasks lists human tasks; Reviewer is admitted to work them. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getTask:
+    groups: [Admin, Author, Reviewer]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getTask returns one human task. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  claimTask:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      claimTask claims a human task for the caller. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  releaseTask:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      releaseTask releases a claimed human task. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  answerTask:
+    groups: [Admin, Reviewer]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      answerTask submits the answer to a claimed human task. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  startCalibrationRun:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      startCalibrationRun runs a calibration set against a revision. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  getCalibrationRun:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      getCalibrationRun returns one calibration run. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCalibrationRuns:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCalibrationRuns lists calibration runs. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCalibrationCases:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCalibrationCases lists the cases of a workflow's or rule set's calibration set. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  approveFeatureServiceRoles:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      approveFeatureServiceRoles approves an extension's requested workflow service roles. The group list is build_operations' Cognito groups for this
+      operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  updateCalibrationCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      updateCalibrationCase edits the expected outcome of one case of a calibration set, the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putCalibrationCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putCalibrationCase stores one case of a workflow's or rule set's calibration set (inputs, scripted answers, fixture policy and expected outcome), the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  deleteCalibrationCase:
+    groups: [Admin, Author]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      deleteCalibrationCase removes one case of a calibration set, which changes the set's version; the same authoring the other calibration operations admit. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listCalibrationSetVersions:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listCalibrationSetVersions lists the kept versions of a calibration set, each with its cases' names, content hashes and expected outcomes; the same readers as listCalibrationRuns. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  diffCalibrationSet:
+    groups: [Admin, Author]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      diffCalibrationSet names the cases added, removed and changed between two kept versions of a calibration set, with the expected outcomes that changed; the same readers as listCalibrationRuns. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  putServicePrincipal:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      putServicePrincipal registers an IAM role that is not an extension, such as a customer system, with Workflow API service roles, which lets that role start cases or confirm verdicts on the IAM route; only an Admin may grant that, and no service role admits it (people_only). The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  deleteServicePrincipal:
+    groups: [Admin]
+    kind: mutation
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      deleteServicePrincipal removes an Admin-registered principal's service roles; revoking access is the same authority as granting it, so it is Admin only and people_only. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
+  listServicePrincipals:
+    groups: [Admin]
+    kind: read
+    conditional: workflows
+    enforced_in: lib/idp_common_pkg/idp_common/workflows/api.py
+    args: { input: {} }
+    note: >-
+      listServicePrincipals lists every registered role ARN with its service roles and status, extension and Admin-registered alike; the role ARNs and approvers it returns describe who can reach the IAM route, which only the Admin who manages those registrations needs. The group list is build_operations' Cognito groups for this operation; it is not narrowed by allowedConfigVersions (docs/workflows-api.md).
 
 # ============================================================================
 # Lambda Function URL endpoints — the OTHER way into the backend
@@ -2313,6 +2854,31 @@ mcp_tools:
     note: >-
       Every named document, or every document of the named batch, must be in the
       caller's scope; one outside it refuses the whole request.
+  lookup_documents:
+    groups: [Admin, Author, Viewer]
+    write: false
+    unscoped_only: false
+    scope_filtered: true
+    equivalent_op: lookupDocumentsByAttribute
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/lookup.py
+    note: >-
+      Returns the documents whose indexed attribute holds a value (#1851), through
+      idp_common.attribute_lookup.lookup_documents with the caller's
+      allowed_config_versions, so a document outside the scope, or with no profile
+      recorded, is left out. It returns no resume token, because a position names
+      the last document read, which can be one outside the scope.
+  review_results:
+    groups: [Admin]
+    write: false
+    unscoped_only: true
+    equivalent_op: listDocumentReviewResults
+    enforced_in: src/lambda/agentcore_mcp_handler/tools/review_results.py
+    note: >-
+      Reads a document's review results, or one review cycle's (#1980), from the
+      tracking row and the review queue table, with a GetItem the role's IAM
+      condition limits to result data. Admin only, as listDocumentReviewResults and
+      getReviewResult are on REST, and unscoped-only because results are filtered
+      by scope on no route. It only reads and invokes no function.
 
 # ============================================================================
 # Known gaps register — tracked deviations between the ideal authorization

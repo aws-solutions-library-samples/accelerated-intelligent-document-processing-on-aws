@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import zipfile
 from pathlib import Path
@@ -93,8 +94,8 @@ MANIFEST = {
 def _module_zip(manifest=MANIFEST) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("main.tf", "# module\n")
-        zf.writestr(tf.MANIFEST_NAME, json.dumps(manifest))
+        zf.writestr(zipfile.ZipInfo("main.tf"), "# module\n")
+        zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(manifest))
     return buf.getvalue()
 
 
@@ -1174,6 +1175,39 @@ class _Calls:
         return subprocess.CompletedProcess(cmd, 0, self.outputs.get(key, ""), "")
 
 
+class _LocalInit(_Calls):
+    """``_Calls`` whose ``init`` writes the modules.json Terraform writes for
+    ``source = "./.idp-module"``."""
+
+    def __init__(self, directory: Path, outputs=None):
+        super().__init__(outputs or {SHOW_PLAN: json.dumps({"resource_changes": []})})
+        self.directory = directory
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:2] == ["init"]:
+            if not (self.directory / tf.LOCAL_MODULE_DIR).is_dir():
+                # Terraform's init fails on a local source that does not exist.
+                self.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 1, "", "Unreadable module")
+            modules = self.directory / ".terraform" / "modules"
+            modules.mkdir(parents=True, exist_ok=True)
+            (modules / "modules.json").write_text(
+                json.dumps(
+                    {
+                        "Modules": [
+                            {"Key": "", "Source": "", "Dir": "."},
+                            {
+                                "Key": "idp",
+                                "Source": tf.LOCAL_MODULE_SOURCE,
+                                "Dir": tf.LOCAL_MODULE_DIR,
+                            },
+                        ]
+                    }
+                )
+            )
+        return super().__call__(cmd, **kwargs)
+
+
 @pytest.fixture
 def no_cfn_stack(monkeypatch):
     from idp_sdk.operations.stack import StackOperation
@@ -1468,6 +1502,148 @@ def _change(address, *actions):
     return {"address": address, "change": {"actions": list(actions)}}
 
 
+class TestInterruptedDeploy:
+    """An upgrade interrupted at any step leaves ``main.tf`` and ``.idp-module``
+    agreeing once recovered: both the old module or both the new one."""
+
+    #: Each step of an upgrade's module install, in order, interrupted so that
+    #: it does not happen. Up to and including the main.tf rewrite, main.tf
+    #: still names the old module, so recovery keeps it; from the swap on,
+    #: main.tf names the new one, so recovery rolls forward.
+    STEPS = [
+        ("extract", "old"),
+        ("stage", "old"),
+        ("rewrite main.tf", "old"),
+        ("move old aside", "new"),
+        ("move new in", "new"),
+        ("remove old", "new"),
+    ]
+
+    @staticmethod
+    def _manifest(version, retained):
+        return {**MANIFEST, "version": version, "retainedAddresses": retained}
+
+    def _deploy(self, monkeypatch, directory, data, plan=None):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        plan = plan or {"resource_changes": []}
+        monkeypatch.setattr(
+            tf.subprocess, "run", _LocalInit(directory, {SHOW_PLAN: json.dumps(plan)})
+        )
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+
+    def _interrupt(self, monkeypatch, step):
+        """Make ``step`` raise, as a kill would: nothing in the deploy catches a
+        ``BaseException`` that is not an error."""
+
+        class Interrupted(BaseException):
+            pass
+
+        if step == "extract":
+            monkeypatch.setattr(
+                zipfile.ZipFile,
+                "extractall",
+                lambda self, path: (_ for _ in ()).throw(Interrupted()),
+            )
+        elif step == "rewrite main.tf":
+            monkeypatch.setattr(
+                tf,
+                "render_main_tf",
+                lambda *a, **k: (_ for _ in ()).throw(Interrupted()),
+            )
+        elif step == "remove old":
+            real_rmtree = tf.shutil.rmtree
+
+            def rmtree(path, *a, **kw):
+                if Path(path).name.endswith(".previous"):
+                    raise Interrupted()
+                return real_rmtree(path, *a, **kw)
+
+            monkeypatch.setattr(tf.shutil, "rmtree", rmtree)
+        else:
+            # The renames of an install: .partial -> .staged, the installed
+            # module aside, the staged one in.
+            nth = {"stage": 1, "move old aside": 2, "move new in": 3}[step]
+            real_rename = Path.rename
+            count = {"n": 0}
+
+            def rename(self, dst):
+                count["n"] += 1
+                if count["n"] == nth:
+                    raise Interrupted()
+                return real_rename(self, dst)
+
+            monkeypatch.setattr(Path, "rename", rename)
+        return Interrupted
+
+    @pytest.mark.parametrize("step,expected", STEPS)
+    def test_main_tf_and_the_module_agree_after_recovery(
+        self, monkeypatch, tmp_path, no_cfn_stack, step, expected
+    ):
+        old = _module_zip(self._manifest("1.0.0", []))
+        new = _module_zip(self._manifest("2.0.0", []))
+        self._deploy(monkeypatch, tmp_path, old)
+        with monkeypatch.context() as m:
+            interrupted = self._interrupt(m, step)
+            with pytest.raises(interrupted):
+                self._deploy(m, tmp_path, new)
+
+        tf.recover_module_dir(tmp_path)
+        want = {"old": old, "new": new}[expected]
+        digest = hashlib.sha256(want).hexdigest()
+        assert tf.main_tf_module_sha256(tmp_path) == digest
+        assert tf.installed_module_sha256(tmp_path) == digest
+        installed = tmp_path / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME
+        assert json.loads(installed.read_text())["version"] == (
+            "1.0.0" if expected == "old" else "2.0.0"
+        )
+        tf.check_local_module_present(tmp_path)
+        assert sorted(p.name for p in tmp_path.iterdir() if "idp-module" in p.name) == [
+            tf.LOCAL_MODULE_DIR
+        ]
+        # And the next deploy completes with both on the new module.
+        self._deploy(monkeypatch, tmp_path, new)
+        new_digest = hashlib.sha256(new).hexdigest()
+        assert tf.main_tf_module_sha256(tmp_path) == new_digest
+        assert tf.installed_module_sha256(tmp_path) == new_digest
+
+    def test_a_mismatched_module_is_refused_by_delete(self, monkeypatch, tmp_path):
+        tf.install_module(tmp_path, _module_zip(self._manifest("1.0.0", [])))
+        (tmp_path / "main.tf").write_text(
+            f"{tf.ROOT_MARKER}\n{tf.MODULE_SHA256_COMMENT}{'0' * 64}\n"
+            f'module "idp" {{\n  source = "{tf.LOCAL_MODULE_SOURCE}"\n}}\n'
+        )
+        with pytest.raises(IDPConfigurationError, match="reconcile"):
+            tf.check_local_module_present(tmp_path)
+
+    def test_the_installed_modules_retained_resources_stay_protected(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """A deploy interrupted with no installed module (moved aside, the new
+        one not yet in) must not leave the next deploy reading no previous
+        manifest: a resource that module retains would lose its protection."""
+        kept = "aws_s3_bucket.logging_bucket"
+        first = _module_zip(self._manifest("1.0.0", [kept]))
+        self._deploy(monkeypatch, tmp_path, first)
+        with monkeypatch.context() as m:
+            # Interrupted before the staged module is moved in, after the
+            # installed one was moved aside.
+            interrupted = self._interrupt(m, "move new in")
+            with pytest.raises(interrupted):
+                self._deploy(m, tmp_path, _module_zip(self._manifest("2.0.0", [kept])))
+        assert not (tmp_path / tf.LOCAL_MODULE_DIR).exists()
+        # The next module drops the bucket and the plan deletes it.
+        plan = {"resource_changes": [_change(f"module.idp.{kept}", "delete")]}
+        with pytest.raises(IDPStackError, match="logging_bucket"):
+            self._deploy(
+                monkeypatch, tmp_path, _module_zip(self._manifest("3.0.0", [])), plan
+            )
+
+
 class TestRetainedResourceGuard:
     """`deploy --terraform` applies a saved plan only after checking it does not
     delete what CloudFormation would have kept."""
@@ -1730,16 +1906,17 @@ class TestPreviousReleaseManifest:
         s3 = MagicMock()
         monkeypatch.setattr(pub.boto3, "client", lambda *a, **k: s3)
         order = []
+        previous_zip = _module_zip()
         monkeypatch.setattr(
             tf,
-            "previous_release_manifest",
-            lambda s3c, b, p, v: order.append("previous") or {"resources": []},
+            "previous_release_module",
+            lambda s3c, b, p, v: order.append("previous") or previous_zip,
         )
         monkeypatch.setattr(
             tf,
             "translate_published_template",
-            lambda src, tpl, work, ver, prev=None: (
-                order.append(("translate", prev)) or Path(work)
+            lambda src, tpl, work, ver, prev=None, prev_zip=None: (
+                order.append(("translate", prev, prev_zip)) or Path(work)
             ),
         )
         monkeypatch.setattr(
@@ -1748,14 +1925,61 @@ class TestPreviousReleaseManifest:
         IDPClient(region=REGION).publish.publish_terraform(
             str(tmp_path), "b-us-west-2", "p", REGION, "1"
         )
-        assert order == ["previous", ("translate", {"resources": []}), "upload"]
+        # The manifest and the module it came from: an older manifest records
+        # no inline policy names, and the translator reads them from the module.
+        assert order == ["previous", ("translate", MANIFEST, previous_zip), "upload"]
+
+    def test_the_translator_is_given_the_previous_module(self, tmp_path, monkeypatch):
+        (tmp_path / "terraform" / "translator" / "idp_tf").mkdir(parents=True)
+        (tmp_path / "terraform" / "translator" / "idp_tf" / "cli.py").write_text("")
+        cmd, _ = tf.translator_command(
+            str(tmp_path), "t.yaml", "out", "cache", "9", "/w/p.json", "/w/p.zip"
+        )
+        assert cmd[cmd.index("--previous-module") + 1] == "/w/p.zip"
+        cmd, _ = tf.translator_command(str(tmp_path), "t.yaml", "out", "cache", "9")
+        assert "--previous-module" not in cmd
+        seen = {}
+
+        def run(cmd, **kw):
+            seen["zip"] = Path(cmd[cmd.index("--previous-module") + 1]).read_bytes()
+            out = Path(cmd[cmd.index("--out") + 1])
+            out.mkdir(parents=True)
+            (out / tf.MANIFEST_NAME).write_text("{}")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(tf.subprocess, "run", run)
+        tf.translate_published_template(
+            str(tmp_path), "t.yaml", str(tmp_path / "w"), "1", MANIFEST, b"zip-bytes"
+        )
+        assert seen["zip"] == b"zip-bytes"
+
+    def test_the_previous_module_is_checksum_verified(self):
+        data = _module_zip()
+        pointer = tf.build_pointer(
+            "0.6.14", "https://s3.us-west-2.amazonaws.com/b/p/0.6.14/m.zip", "0" * 64
+        )
+        s3 = MagicMock()
+        s3.get_object.side_effect = [
+            {"Body": io.BytesIO(json.dumps(pointer).encode())},
+            {"Body": io.BytesIO(data)},
+        ]
+        with pytest.raises(IDPConfigurationError, match="sha256"):
+            tf.previous_release_module(s3, "b", "p")
 
 
 class TestInitUpgrade:
-    """Providers float to a newer release only when the module changes."""
+    """Providers float to a newer release only when the module changes.
 
-    def _deploy(self, monkeypatch, tmp_path, module_url):
-        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+    ``init`` without ``-upgrade`` fails once the module raises a provider floor
+    above the locked version (measured with Terraform 1.17.1: "locked provider
+    registry.terraform.io/hashicorp/random 3.6.0 does not match configured
+    version constraint >= 3.7.0; must use terraform init -upgrade"), so the
+    module is identified by its bytes: every module is sourced from
+    ``./.idp-module``, and one URL can serve a republished build."""
+
+    def _deploy(self, monkeypatch, tmp_path, module_url, data=None):
+        data = data if data is not None else _module_zip()
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
         monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
         calls = _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})})
         monkeypatch.setattr(tf.subprocess, "run", calls)
@@ -1766,16 +1990,36 @@ class TestInitUpgrade:
         )
         return calls.cmds[0]
 
+    UPGRADE = ["init", "-input=false", "-upgrade"]
+    PLAIN = ["init", "-input=false"]
+
     def test_init_upgrades_on_the_first_deploy_and_when_the_module_changes(
         self, monkeypatch, tmp_path, no_cfn_stack
     ):
-        upgrade = ["init", "-input=false", "-upgrade"]
-        plain = ["init", "-input=false"]
-        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == upgrade
-        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == plain
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.UPGRADE
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.PLAIN
+        newer = _module_zip({**MANIFEST, "version": "0.6.14"})
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL, newer) == self.UPGRADE
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL, newer) == self.PLAIN
+
+    def test_a_new_url_serving_the_same_module_does_not_upgrade(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.UPGRADE
         other = MODULE_URL.replace("/1/", "/2/")
-        assert self._deploy(monkeypatch, tmp_path, other) == upgrade
-        assert self._deploy(monkeypatch, tmp_path, other) == plain
+        assert self._deploy(monkeypatch, tmp_path, other) == self.PLAIN
+
+    def test_a_directory_recorded_by_url_upgrades_once(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """A directory an earlier idp-cli initialised records the module URL,
+        which says nothing about the bytes in .idp-module."""
+        (tmp_path / tf.LEGACY_MODULE_SOURCE_FILE).write_text(
+            tf.terraform_module_source(MODULE_URL) + "\n"
+        )
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.UPGRADE
+        assert not (tmp_path / tf.LEGACY_MODULE_SOURCE_FILE).exists()
+        assert self._deploy(monkeypatch, tmp_path, MODULE_URL) == self.PLAIN
 
     def test_a_failed_init_is_not_recorded(self, monkeypatch, tmp_path, no_cfn_stack):
         monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
@@ -1791,7 +2035,331 @@ class TestInitUpgrade:
                 module_url=MODULE_URL,
                 terraform_dir=str(tmp_path),
             )
-        assert tf.needs_upgrade(tmp_path, MODULE_URL)
+        assert tf.needs_upgrade(tmp_path, hashlib.sha256(_module_zip()).hexdigest())
+
+
+class _Shows(_Calls):
+    """``_Calls`` whose successive ``show -json`` calls return ``plans`` in
+    order, and whose ``plan`` writes the plan file as Terraform does."""
+
+    def __init__(self, plans):
+        super().__init__()
+        self.plans = list(plans)
+
+    def __call__(self, cmd, **kwargs):
+        args = cmd[1:]
+        self.cmds.append(args)
+        if args[:1] == ["plan"]:
+            # Terraform writes the plan file, which holds the variable values.
+            out_arg = next(a for a in args if a.startswith("-out="))
+            (Path(kwargs["cwd"]) / out_arg.removeprefix("-out=")).write_text("plan")
+        out = json.dumps(self.plans.pop(0)) if " ".join(args) == SHOW_PLAN else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+class TestRolePolicyConvergence:
+    """An upgrade from before 0.6.16 can finish without a role's inline policy
+    (#2259); the deploy plans again and says so, and applies nothing more."""
+
+    MISSING = "module.idp.module.patternstack.aws_iam_role_policy.sm_role_policy15"
+    PLAN_FILE_CMD = ["plan", "-input=false", f"-out={tf.PLAN_FILE}"]
+    APPLY = ["apply", "-input=false", tf.PLAN_FILE]
+
+    def _install(self, directory, version):
+        installed = directory / ".terraform" / "modules" / "idp"
+        installed.mkdir(parents=True)
+        (installed / tf.MANIFEST_NAME).write_text(
+            json.dumps({**MANIFEST, "version": version})
+        )
+        (directory / ".terraform" / "modules" / "modules.json").write_text(
+            json.dumps({"Modules": [{"Key": "idp", "Dir": ".terraform/modules/idp"}]})
+        )
+
+    def _deploy(self, monkeypatch, tmp_path, calls, version="0.6.17"):
+        data = _module_zip({**MANIFEST, "version": version})
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+        )
+
+    def _plan(self, *changes):
+        return {"resource_changes": list(changes)}
+
+    def _policy(self, address, *actions):
+        return {**_change(address, *actions), "type": "aws_iam_role_policy"}
+
+    def test_a_missing_policy_after_skipping_0_6_16_is_reported(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan(self._policy(self.MISSING, "create"))])
+        result = self._deploy(monkeypatch, tmp_path, calls)
+        assert result.success
+        assert calls.cmds.count(self.APPLY) == 1
+        assert calls.cmds[-3:] == [
+            self.APPLY,
+            self.PLAN_FILE_CMD,
+            ["show", "-json", tf.PLAN_FILE],
+        ]
+        assert self.MISSING in caplog.text
+        assert "idp-cli deploy --terraform` again" in caplog.text
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_a_converged_upgrade_warns_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        updated = self._policy(self.MISSING, "update")
+        calls = _Shows([self._plan(), self._plan(updated)])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+        assert "aws_iam_role_policy" not in caplog.text
+
+    @pytest.mark.parametrize("installed", [None, "0.6.16", "0.6.17"])
+    def test_no_second_plan_unless_the_deploy_crosses_0_6_16(
+        self, monkeypatch, tmp_path, no_cfn_stack, installed
+    ):
+        if installed:
+            self._install(tmp_path, installed)
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+
+    def test_an_upgrade_onto_0_6_16_itself_is_checked(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """0.6.15 to 0.6.16 is the upgrade the defect was measured on."""
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls, version="0.6.16").success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+
+    def test_a_failed_second_plan_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def second_plan_fails(cmd, **kw):
+            if cmd[1:] == self.PLAN_FILE_CMD and self.APPLY in calls.cmds:
+                calls.cmds.append(cmd[1:])
+                (Path(kw["cwd"]) / tf.PLAN_FILE).write_text("partial")
+                return subprocess.CompletedProcess(cmd, 1, "", "throttled")
+            return real(cmd, **kw)
+
+        result = self._deploy(monkeypatch, tmp_path, second_plan_fails)
+        assert result.success
+        assert "follow-up plan" in caplog.text and "exit code 1" in caplog.text
+        assert calls.cmds.count(self.APPLY) == 1
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_an_unreadable_second_plan_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def garbled_show(cmd, **kw):
+            if cmd[1:] == ["show", "-json", tf.PLAN_FILE] and self.APPLY in calls.cmds:
+                calls.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 0, "not json", "")
+            return real(cmd, **kw)
+
+        assert self._deploy(monkeypatch, tmp_path, garbled_show).success
+        assert "follow-up plan" in caplog.text
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_a_follow_up_plan_that_cannot_start_is_a_warning_not_a_failure(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """subprocess.run raises OSError, not a non-zero exit, when the binary
+        has gone; nothing raised after a successful apply may fail the deploy."""
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan()])
+        real = calls.__call__
+
+        def binary_gone(cmd, **kw):
+            if cmd[1:] == self.PLAN_FILE_CMD and self.APPLY in calls.cmds:
+                raise FileNotFoundError(2, "No such file or directory", cmd[0])
+            return real(cmd, **kw)
+
+        assert self._deploy(monkeypatch, tmp_path, binary_gone).success
+        assert "follow-up plan" in caplog.text
+        assert "No such file or directory" in caplog.text
+
+    def test_a_plan_file_that_cannot_be_removed_is_a_warning(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        real_unlink = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == tf.PLAN_FILE and calls.cmds.count(self.PLAN_FILE_CMD) == 2:
+                raise PermissionError(13, "Read-only file system", str(path))
+            return real_unlink(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert "Could not remove the plan file" in caplog.text
+
+    def test_an_update_whose_previous_module_is_unknown_warns(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """A directory kept without .terraform/: the installed version cannot be
+        read, so the check cannot be decided, and the operator is told."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+        assert "was ever on a module before 0.6.16" in caplog.text
+
+    def _install_local_only(self, directory, version):
+        """A directory copied without .terraform/: main.tf names the local module
+        and .idp-module/ holds the one the deployment was applied with."""
+        module = directory / tf.LOCAL_MODULE_DIR
+        module.mkdir(parents=True)
+        (module / tf.MANIFEST_NAME).write_text(
+            json.dumps({**MANIFEST, "version": version})
+        )
+        (directory / "main.tf").write_text(
+            f"{tf.ROOT_MARKER}\n"
+            f'module "idp" {{\n  source = "{tf.LOCAL_MODULE_SOURCE}"\n}}\n'
+        )
+        (directory / tf.LOCAL_STATE_FILE).write_text("{}")
+
+    def test_without_terraform_dir_the_installed_module_decides_the_check(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """.terraform/ is regenerable, .idp-module/ is not: the version the
+        deployment was on is read from .idp-module/ when .terraform/ is gone."""
+        self._install_local_only(tmp_path, "0.6.15")
+        calls = _Shows([self._plan(), self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == ["show", "-json", tf.PLAN_FILE]
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    def test_without_terraform_dir_a_post_0_6_16_module_is_not_checked(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install_local_only(tmp_path, "0.6.16")
+        calls = _Shows([self._plan()])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds[-1] == self.APPLY
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    def test_a_kept_directory_never_warns_again(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """The first deploy into a new directory against an existing state
+        cannot decide the check; it leaves .idp-module/ behind, so every later
+        deploy from the directory reads the version from there instead."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        for _ in range(3):
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert caplog.text.count("was ever on a module before 0.6.16") == 1
+
+    @pytest.mark.parametrize("version", ["0.6.15", None])
+    def test_no_undecided_warning_on_a_first_deploy_or_an_old_target(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog, version
+    ):
+        if version is None:
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls).success
+        else:
+            (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+            calls = _Shows([self._plan()])
+            assert self._deploy(monkeypatch, tmp_path, calls, version=version).success
+        assert "was ever on a module before 0.6.16" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "old, new, crosses",
+        [
+            ("0.6.15", "0.6.16", True),
+            ("0.6.15", "0.6.17", True),
+            ("0.6.15", "0.6.17.dev1", True),
+            ("0.6.14", "0.7.0", True),
+            ("0.6.16", "0.6.17", False),
+            ("0.6.16.dev1", "0.6.17", False),
+            ("0.6.15", "0.6.15", False),
+            (None, "0.6.17", False),
+            ("0.6.15", None, False),
+        ],
+    )
+    def test_crossing_0_6_16(self, old, new, crosses):
+        def manifest(v):
+            return {} if v is None else {"version": v}
+
+        assert tf.crosses_role_policy_rename(manifest(old), manifest(new)) is crosses
+
+    def test_only_creations_of_inline_role_policies_count(self):
+        plan = self._plan(
+            self._policy("module.idp.aws_iam_role_policy.a", "create"),
+            self._policy("module.idp.aws_iam_role_policy.b", "delete", "create"),
+            self._policy("module.idp.aws_iam_role_policy.c", "update"),
+            self._policy("module.idp.aws_iam_role_policy.d", "delete"),
+            {
+                **_change("module.idp.aws_iam_role.e", "create"),
+                "type": "aws_iam_role",
+            },
+        )
+        assert tf.planned_role_policy_creations(plan) == [
+            "module.idp.aws_iam_role_policy.a",
+            "module.idp.aws_iam_role_policy.b",
+        ]
+
+
+class TestRefusedDirectoryKeepsNoStagedModule:
+    """The module is staged before main.tf is written for it; a directory
+    write_root_config refuses must not keep the staged copy."""
+
+    def test_a_failed_cleanup_does_not_hide_the_refusal(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", _Calls())
+        real = tf.recover_module_dir
+        calls = []
+
+        def recover(directory):
+            calls.append(directory)
+            if len(calls) > 2:  # the cleanup after the refusal
+                raise PermissionError(13, "Permission denied", str(directory))
+            return real(directory)
+
+        monkeypatch.setattr(tf, "recover_module_dir", recover)
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+            )
+
+    def test_a_foreign_main_tf_leaves_no_staged_module(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / "main.tf").write_text('terraform { backend "s3" {} }\n')
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        calls = _Calls()
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+            )
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["main.tf"]
+        assert calls.cmds == []
 
 
 class TestPrivateFiles:
@@ -1867,6 +2435,86 @@ class TestDeleteOperation:
         assert [r["physical_id"] for r in result.retained_resources["s3_buckets"]] == [
             "tfidp-logging"
         ]
+
+    def _deployed(self, monkeypatch, directory: Path) -> None:
+        """A directory written by a real deploy: ``./.idp-module`` as the source
+        and the module extracted there, with ``init`` writing the modules.json a
+        local source gets (measured with Terraform 1.17.1 and OpenTofu 1.13.9)."""
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", _LocalInit(directory))
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+
+    def _delete(self, monkeypatch, directory: Path):
+        from idp_sdk._core.stack import StackDeployer
+
+        calls = _LocalInit(
+            directory,
+            {"show -json": json.dumps(STATE), "state list": "\n".join(STATE_LIST)},
+        )
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        monkeypatch.setattr(StackDeployer, "_empty_buckets", lambda self, info: None)
+        result = IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+            terraform_dir=str(directory)
+        )
+        return calls, result
+
+    def test_a_directory_the_deploy_wrote_is_deleted_from_its_local_module(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deployed(monkeypatch, tmp_path)
+        assert re.search(
+            rf'source +=? *"{re.escape(tf.LOCAL_MODULE_SOURCE)}"',
+            (tmp_path / "main.tf").read_text(),
+        )
+        assert not (tmp_path / ".terraform" / "modules" / "idp").exists()
+        calls, result = self._delete(monkeypatch, tmp_path)
+        # The retained addresses come from the manifest in .idp-module.
+        assert [
+            "state",
+            "rm",
+            "module.idp.aws_s3_bucket.logging_bucket",
+            'module.idp.module.patternstack.aws_dynamodb_table.tracking["a"]',
+            'module.idp.module.patternstack.aws_dynamodb_table.tracking["b"]',
+        ] in calls.cmds
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+        assert result.success
+
+    def test_delete_recovers_a_module_swap_a_deploy_left_half_done(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deployed(monkeypatch, tmp_path)
+        # Interrupted between moving the old module aside and the new one in.
+        module = tmp_path / tf.LOCAL_MODULE_DIR
+        module.rename(tmp_path / f"{tf.LOCAL_MODULE_DIR}.previous")
+        (tmp_path / f"{tf.LOCAL_MODULE_DIR}.partial").mkdir()
+        calls, result = self._delete(monkeypatch, tmp_path)
+        assert (module / tf.MANIFEST_NAME).is_file()
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+        assert result.success
+
+    def test_delete_without_the_local_module_is_refused_before_destroy(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        import shutil
+
+        self._deployed(monkeypatch, tmp_path)
+        shutil.rmtree(tmp_path / tf.LOCAL_MODULE_DIR)
+        from idp_sdk._core.stack import StackDeployer
+
+        calls = _LocalInit(tmp_path)
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        monkeypatch.setattr(StackDeployer, "_empty_buckets", lambda self, info: None)
+        with pytest.raises(IDPConfigurationError, match=r"\.idp-module is missing"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+                terraform_dir=str(tmp_path)
+            )
+        # Refused before init, so nothing ran at all.
+        assert calls.cmds == []
 
     def test_a_role_is_written_into_main_tf_before_init(self, monkeypatch, tmp_path):
         from idp_sdk._core.stack import StackDeployer
@@ -2086,12 +2734,12 @@ class TestPublishOperation:
 
         s3 = MagicMock()
         monkeypatch.setattr(pub.boto3, "client", lambda *a, **k: s3)
-        monkeypatch.setattr(tf, "previous_release_manifest", lambda *a: None)
+        monkeypatch.setattr(tf, "previous_release_module", lambda *a: None)
         translated = []
         monkeypatch.setattr(
             tf,
             "translate_published_template",
-            lambda src, tpl, work, ver, prev=None: (
+            lambda src, tpl, work, ver, prev=None, prev_zip=None: (
                 translated.append((tpl, work)) or Path(work)
             ),
         )
@@ -2149,11 +2797,11 @@ class TestPublishOperation:
         from idp_sdk.operations import publish as pub
 
         monkeypatch.setattr(pub.boto3, "client", lambda *a, **k: MagicMock())
-        monkeypatch.setattr(tf, "previous_release_manifest", lambda *a: None)
+        monkeypatch.setattr(tf, "previous_release_module", lambda *a: None)
         monkeypatch.setattr(
             tf,
             "translate_published_template",
-            lambda src, tpl, work, ver, prev=None: Path(work),
+            lambda src, tpl, work, ver, prev=None, prev_zip=None: Path(work),
         )
 
         def upload(s3c, **kw):
@@ -2209,6 +2857,316 @@ class TestFetch:
     def test_a_non_https_url_is_refused(self):
         with pytest.raises(IDPConfigurationError, match="HTTPS"):
             tf.fetch_url("http://example.com/m.zip")
+
+
+PUBLIC_URL = (
+    "https://s3.us-east-1.amazonaws.com/public-bucket/artifacts/0.6.16/"
+    "terraform/idp-terraform-0.6.16.zip"
+)
+
+
+def _stubbed_s3(region, *, error_code=None, status=None, body=None):
+    """A real botocore S3 client whose one ``get_object`` call is answered by a
+    Stubber, so a refusal arrives as the ``ClientError`` botocore itself builds."""
+    import boto3
+    from botocore.response import StreamingBody
+    from botocore.stub import Stubber
+
+    s3 = boto3.client(
+        "s3",
+        region_name=region,
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    )
+    stubber = Stubber(s3)
+    if error_code is not None:
+        stubber.add_client_error(
+            "get_object", service_error_code=error_code, http_status_code=status
+        )
+    else:
+        stubber.add_response(
+            "get_object", {"Body": StreamingBody(io.BytesIO(body), len(body))}
+        )
+    stubber.activate()
+    return s3, stubber
+
+
+class TestPublicObjectFallback:
+    """A signed read S3 refuses is retried unsigned, as a public object."""
+
+    def _unsigned(self, monkeypatch, result):
+        calls = []
+
+        def unsigned(region, bucket, key):
+            calls.append((region, bucket, key))
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        monkeypatch.setattr(tf, "unsigned_s3_read", unsigned)
+        return calls
+
+    def test_a_signed_read_that_succeeds_makes_no_unsigned_attempt(self, monkeypatch):
+        s3, stubber = _stubbed_s3("us-east-1", body=b"signed")
+        calls = self._unsigned(monkeypatch, AssertionError("not called"))
+        assert tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3) == b"signed"
+        assert calls == []
+        stubber.assert_no_pending_responses()
+
+    @pytest.mark.parametrize(
+        "code,status", [("AccessDenied", 403), ("Forbidden", 403), ("403", 403)]
+    )
+    def test_an_access_denied_signed_read_is_retried_unsigned(
+        self, monkeypatch, code, status
+    ):
+        s3, _ = _stubbed_s3("us-east-1", error_code=code, status=status)
+        calls = self._unsigned(monkeypatch, b"public")
+        assert tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3) == b"public"
+        assert calls == [
+            (
+                "us-east-1",
+                "public-bucket",
+                "artifacts/0.6.16/terraform/idp-terraform-0.6.16.zip",
+            )
+        ]
+
+    def test_both_reads_failing_names_both_attempts(self, monkeypatch):
+        from botocore.exceptions import ClientError
+
+        s3, _ = _stubbed_s3("us-east-1", error_code="AccessDenied", status=403)
+        unsigned_error = ClientError(
+            {
+                "Error": {"Code": "AccessDenied", "Message": "Access Denied"},
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            },
+            "GetObject",
+        )
+        self._unsigned(monkeypatch, unsigned_error)
+        with pytest.raises(IDPConfigurationError) as info:
+            tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3)
+        message = str(info.value)
+        assert "signed S3 read" in message and "unsigned read" in message
+        assert "neither readable by your identity nor public, or it does not exist" in (
+            message
+        )
+        assert PUBLIC_URL in message
+        assert info.value.__cause__ is unsigned_error
+
+    @pytest.mark.parametrize(
+        "code,status", [("NoSuchKey", 404), ("InternalError", 500)]
+    )
+    def test_any_other_error_is_raised_as_is_with_no_retry(
+        self, monkeypatch, code, status
+    ):
+        from botocore.exceptions import ClientError
+
+        s3, _ = _stubbed_s3("us-east-1", error_code=code, status=status)
+        calls = self._unsigned(monkeypatch, b"public")
+        with pytest.raises(ClientError) as info:
+            tf.fetch_url(PUBLIC_URL, s3_factory=lambda r: s3)
+        assert info.value.response["Error"]["Code"] == code
+        assert calls == []
+
+    def test_the_sha256_is_checked_on_the_unsigned_bytes(self, monkeypatch):
+        s3, _ = _stubbed_s3("us-east-1", error_code="AccessDenied", status=403)
+        self._unsigned(monkeypatch, b"tampered")
+        expected = hashlib.sha256(b"genuine").hexdigest()
+        with pytest.raises(IDPConfigurationError, match="sha256"):
+            tf.load_module_zip(PUBLIC_URL, expected, s3_factory=lambda r: s3)
+
+    def test_the_unsigned_bytes_pass_a_matching_sha256(self, monkeypatch):
+        s3, _ = _stubbed_s3("us-east-1", error_code="AccessDenied", status=403)
+        self._unsigned(monkeypatch, b"genuine")
+        expected = hashlib.sha256(b"genuine").hexdigest()
+        data = tf.load_module_zip(PUBLIC_URL, expected, s3_factory=lambda r: s3)
+        assert data == b"genuine"
+
+    def test_the_unsigned_read_sends_no_signature(self, monkeypatch):
+        import boto3
+        from botocore import UNSIGNED
+
+        seen = {}
+        client = MagicMock()
+        client.get_object.return_value = {"Body": io.BytesIO(b"public")}
+
+        def fake_client(service, region_name=None, config=None):
+            seen.update(service=service, region=region_name, config=config)
+            return client
+
+        monkeypatch.setattr(boto3, "client", fake_client)
+        assert tf.unsigned_s3_read("eu-west-1", "b", "k/m.zip") == b"public"
+        assert seen["service"] == "s3" and seen["region"] == "eu-west-1"
+        assert seen["config"].signature_version is UNSIGNED
+        client.get_object.assert_called_once_with(Bucket="b", Key="k/m.zip")
+
+
+class TestLocalModuleSource:
+    """``terraform init`` reads the module the deploy checked, not a download."""
+
+    def _deploy(self, monkeypatch, tmp_path, data, module_url=MODULE_URL):
+        fetched = []
+
+        def fetch(url, s3_factory=None):
+            fetched.append(url)
+            return data
+
+        monkeypatch.setattr(tf, "fetch_url", fetch)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        calls = _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=module_url,
+            terraform_dir=str(tmp_path),
+        )
+        return fetched
+
+    def test_main_tf_sources_the_extracted_module_and_names_its_url(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        data = _module_zip()
+        fetched = self._deploy(monkeypatch, tmp_path, data)
+        main_tf = (tmp_path / "main.tf").read_text()
+        assert re.search(rf'source +=? *"{re.escape(tf.LOCAL_MODULE_SOURCE)}"', main_tf)
+        assert "s3::" not in main_tf
+        assert MODULE_URL in main_tf
+        # The zip is read once; Terraform has nothing to download.
+        assert fetched == [MODULE_URL]
+        installed = tmp_path / tf.LOCAL_MODULE_DIR
+        assert (installed / "main.tf").read_text() == "# module\n"
+        assert json.loads((installed / tf.MANIFEST_NAME).read_text()) == MANIFEST
+
+    def test_a_redeploy_replaces_the_extracted_module_whole(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(monkeypatch, tmp_path, _module_zip())
+        stale = tmp_path / tf.LOCAL_MODULE_DIR / "dropped.tf"
+        stale.write_text("# gone in the new module\n")
+        self._deploy(monkeypatch, tmp_path, _module_zip())
+        assert not stale.exists()
+        assert not (tmp_path / f"{tf.LOCAL_MODULE_DIR}.partial").exists()
+
+    def test_the_installed_module_is_what_read_manifest_from_dir_finds(self, tmp_path):
+        tf.install_module(tmp_path, _module_zip())
+        modules = tmp_path / ".terraform" / "modules"
+        modules.mkdir(parents=True)
+        # The modules.json shape terraform init writes for a local source,
+        # measured with Terraform 1.17.1 and OpenTofu 1.13.9.
+        (modules / "modules.json").write_text(
+            json.dumps(
+                {
+                    "Modules": [
+                        {"Key": "", "Source": "", "Dir": "."},
+                        {
+                            "Key": "idp",
+                            "Source": tf.LOCAL_MODULE_SOURCE,
+                            "Dir": tf.LOCAL_MODULE_DIR,
+                        },
+                    ]
+                }
+            )
+        )
+        assert tf.read_manifest_from_dir(tmp_path) == MANIFEST
+
+    def test_an_entry_outside_the_module_directory_is_refused(self, tmp_path):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("../escape.tf", "# no\n")
+        with pytest.raises(IDPConfigurationError, match="outside the module"):
+            tf.install_module(tmp_path, buf.getvalue())
+        assert not (tmp_path.parent / "escape.tf").exists()
+        assert not (tmp_path / tf.LOCAL_MODULE_DIR).exists()
+
+    @staticmethod
+    def _zip_of(files):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, text in files.items():
+                zf.writestr(name, text)
+        return buf.getvalue()
+
+    #: The steps of a swap, in order. The three renames are, in turn, the staging
+    #: directory to staged (stage_module), the live module aside and the staged
+    #: module in (activate_staged_module); each label below interrupts the rename
+    #: it names, by its position among the renames.
+    SWAP_STEPS = [
+        "extract",
+        "finish staging",
+        "move old aside",
+        "move new in",
+        "remove old",
+    ]
+
+    @pytest.mark.parametrize("step", SWAP_STEPS)
+    def test_a_swap_interrupted_at_any_step_leaves_a_whole_module_next_run(
+        self, monkeypatch, tmp_path, step
+    ):
+        old = self._zip_of({"main.tf": "# old\n", "old_only.tf": "# old\n"})
+        new = self._zip_of({"main.tf": "# new\n"})
+        tf.install_module(tmp_path, old)
+        target = tmp_path / tf.LOCAL_MODULE_DIR
+
+        class Interrupted(BaseException):
+            """Stands for a kill: no handler in install_module catches it."""
+
+        with monkeypatch.context() as m:
+            if step == "extract":
+                m.setattr(
+                    zipfile.ZipFile,
+                    "extractall",
+                    lambda self, path: (_ for _ in ()).throw(Interrupted()),
+                )
+            elif step == "remove old":
+                real_rmtree = tf.shutil.rmtree
+
+                def rmtree(path, *a, **kw):
+                    if Path(path).name.endswith(".previous"):
+                        raise Interrupted()
+                    return real_rmtree(path, *a, **kw)
+
+                m.setattr(tf.shutil, "rmtree", rmtree)
+            else:
+                nth = self.SWAP_STEPS.index(step)  # 1, 2 or 3: which rename
+                real_rename = Path.rename
+                count = {"n": 0}
+
+                def rename(self, dst):
+                    count["n"] += 1
+                    if count["n"] == nth:
+                        raise Interrupted()
+                    return real_rename(self, dst)
+
+                m.setattr(Path, "rename", rename)
+            with pytest.raises(Interrupted):
+                tf.install_module(tmp_path, new)
+
+        # Before the next run, recovery alone leaves a whole module, old or new.
+        tf.recover_module_dir(tmp_path)
+        assert (target / "main.tf").read_text() in ("# old\n", "# new\n")
+        if (target / "main.tf").read_text() == "# old\n":
+            assert (target / "old_only.tf").exists()
+        else:
+            assert not (target / "old_only.tf").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == [tf.LOCAL_MODULE_DIR]
+        # And the next install ends with the new module and nothing left over.
+        tf.install_module(tmp_path, new)
+        assert (target / "main.tf").read_text() == "# new\n"
+        assert not (target / "old_only.tf").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == [tf.LOCAL_MODULE_DIR]
+
+    def test_a_staging_directory_a_killed_extraction_left_is_removed(self, tmp_path):
+        tf.install_module(tmp_path, self._zip_of({"main.tf": "# old\n"}))
+        partial = tmp_path / f"{tf.LOCAL_MODULE_DIR}.partial"
+        partial.mkdir()
+        (partial / "main.tf").write_text("# half\n")
+        tf.install_module(tmp_path, self._zip_of({"main.tf": "# new\n"}))
+        assert not partial.exists()
+        assert (tmp_path / tf.LOCAL_MODULE_DIR / "main.tf").read_text() == "# new\n"
+
+    def test_render_main_tf_without_a_module_source_keeps_the_s3_getter(self):
+        text = tf.render_main_tf(REGION, MODULE_URL, {}, {})
+        source = re.escape(tf.terraform_module_source(MODULE_URL))
+        assert re.search(rf'source += "{source}"', text)
 
 
 def test_a_retained_buckets_settings_are_reported_with_the_bucket_not_as_other():

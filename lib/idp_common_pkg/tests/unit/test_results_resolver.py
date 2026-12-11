@@ -487,32 +487,29 @@ def test_batch_get_test_run_items_retries_unprocessed_keys():
     a throttled batch under load returns a shorter test-run list than the
     GSI actually contains.
     """
-    # Marshalling client returns unmarshalled responses (bare strings,
-    # not typed AttributeValue dicts) and its request keys are untyped
-    # too. Mock responses match that shape.
+    # ``ddb_list`` is the direct client: typed keys in, typed rows out, and
+    # the helper hands back plain values.
     responses = [
         {
-            "Responses": {"T": [{"PK": "testrun#a"}]},
-            "UnprocessedKeys": {"T": {"Keys": [{"PK": "testrun#b", "SK": "metadata"}]}},
+            "Responses": {"T": [{"PK": {"S": "testrun#a"}}]},
+            "UnprocessedKeys": {
+                "T": {"Keys": [{"PK": {"S": "testrun#b"}, "SK": {"S": "metadata"}}]}
+            },
         },
         {
-            "Responses": {"T": [{"PK": "testrun#b"}]},
+            "Responses": {"T": [{"PK": {"S": "testrun#b"}}]},
             "UnprocessedKeys": {},
         },
     ]
     fake_client = Mock()
     fake_client.batch_get_item.side_effect = responses
-    # ``_batch_get_test_run_items`` uses the MARSHALLING variant of the
-    # bounded client so untyped keys from ``table.query()`` and
-    # unmarshalled response reads (``item["TestRunId"]`` as a bare string)
-    # both work. Patching the marshalling client — the direct
-    # ``ddb_bounded`` is used by the other DDB path.
-    with patch.object(index, "ddb_bounded_marshalling", fake_client):
-        # Untyped keys — exactly what the caller passes in prod (from
-        # ``table.query()`` in ``_query_test_runs_from_gsi``).
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "sleep"),
+    ):
         keys = [
-            {"PK": "testrun#a", "SK": "metadata"},
-            {"PK": "testrun#b", "SK": "metadata"},
+            {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+            {"PK": {"S": "testrun#b"}, "SK": {"S": "metadata"}},
         ]
         items = index._batch_get_test_run_items(keys, "T")
     assert fake_client.batch_get_item.call_count == 2, (
@@ -522,47 +519,1092 @@ def test_batch_get_test_run_items_retries_unprocessed_keys():
 
 
 @pytest.mark.unit
-def test_get_test_runs_clamps_max_items():
-    """``getTestRuns`` accepts a caller-supplied ``maxItems`` and must
-    clamp it to the server-side hard ceiling. Passing a huge value must
-    not translate into 500-key BatchGetItem requests that reintroduce
-    the throttle-amplification we removed; passing 0 or negative must
-    become at least 1 (a zero-limit DDB Query is a no-op that still
-    burns an invocation).
+def test_batch_get_test_run_items_reads_only_the_list_fields():
+    """#2364: full rows, with their cached metrics and captured configuration,
+    came to 12-17 MB for 100 runs and took ``getTestRuns`` past the dispatcher's
+    20 s. Every BatchGetItem call, the retry of unprocessed keys included, must
+    ask for the list projection."""
+    fake_client = Mock()
+    fake_client.batch_get_item.side_effect = [
+        {
+            "Responses": {"T": [{"PK": {"S": "testrun#a"}}]},
+            # DynamoDB returns the projection with the keys; the fake does not, so
+            # the retry has to add it itself.
+            "UnprocessedKeys": {
+                "T": {"Keys": [{"PK": {"S": "testrun#b"}, "SK": {"S": "metadata"}}]}
+            },
+        },
+        {"Responses": {"T": [{"PK": {"S": "testrun#b"}}]}, "UnprocessedKeys": {}},
+    ]
+    keys = [
+        {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+        {"PK": {"S": "testrun#b"}, "SK": {"S": "metadata"}},
+    ]
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "sleep"),
+    ):
+        index._batch_get_test_run_items(keys, "T")
+
+    assert fake_client.batch_get_item.call_count == 2
+    for call in fake_client.batch_get_item.call_args_list:
+        request = call.kwargs["RequestItems"]["T"]
+        assert (
+            request["ProjectionExpression"]
+            == (index._TEST_RUN_LIST_PROJECTION["ProjectionExpression"])
+        )
+        assert (
+            request["ExpressionAttributeNames"]
+            == (index._TEST_RUN_LIST_PROJECTION["ExpressionAttributeNames"])
+        )
+
+
+class _RecordingRow(dict):
+    """A run row that records which attributes are read from it."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.read = set()
+
+    def get(self, key, default=None):
+        self.read.add(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.read.add(key)
+        return super().__getitem__(key)
+
+
+@pytest.mark.unit
+def test_test_run_list_projection_covers_every_field_the_list_reads():
+    """A field the list or the status badge reads must be in the projection, or
+    it reads as absent on every row (#2364)."""
+    # A status that reaches the ``testRunResult`` test, and no ``Purpose``, so
+    # both the ``Purpose`` and the ``Context`` reads happen.
+    status = sorted(trs.METRICS_ELIGIBLE_STATUSES)[0]
+    row = _RecordingRow(
+        TestRunId="run-1", Status=status, CreatedAt="2026-01-01T00:00:00Z"
+    )
+
+    index._build_test_run_list([row])
+
+    projected = set(index._TEST_RUN_LIST_FIELDS) | {"testRunResult"}
+    assert row.read <= projected, (
+        f"read but not projected: {sorted(row.read - projected)}"
+    )
+
+
+def _project(row, projection):
+    """``row`` as DynamoDB returns it under ``projection``.
+
+    A path returns its value only if every step exists, and a map holding none of
+    the projected keys is left out, as DynamoDB does. A NULL value is returned.
+    Also fails on what DynamoDB rejects, which ``_batch_get_test_run_items`` would
+    swallow into an empty list: a name that is not a placeholder, an undefined
+    placeholder, or a defined one the expression does not use.
     """
-    fake_table = Mock()
-    fake_table.table_name = "T"
-    fake_table.query.return_value = {"Items": []}
-    fake_table.scan.return_value = {"Items": []}
-    ceiling = index._GET_TEST_RUNS_ABSOLUTE_MAX
+    names = projection["ExpressionAttributeNames"]
+    paths = [
+        p.strip().split(".") for p in projection["ProjectionExpression"].split(",")
+    ]
+    used = {step for path in paths for step in path}
+    assert all(step.startswith("#") for step in used)
+    assert used == set(names), f"undefined or unused: {used ^ set(names)}"
+
+    out = {}
+    for path in paths:
+        steps = [names[step] for step in path]
+        value = row
+        for name in steps:
+            if not isinstance(value, dict) or name not in value:
+                break
+            value = value[name]
+        else:
+            target = out
+            for name in steps[:-1]:
+                target = target.setdefault(name, {})
+            target[steps[-1]] = value
+    return out
+
+
+def _cache_the_current_writer_stores():
+    """The ``testRunResult`` ``handle_cache_update_request`` stores for an
+    aggregation that found nothing, the emptiest cache it writes."""
+    mock_table = Mock()
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=mock_table),
+        patch.object(index, "_aggregate_test_run_metrics", return_value={}),
+    ):
+        index.handle_cache_update_request(
+            {"Records": [{"body": json.dumps({"testRunId": "run-1"})}]}, None
+        )
+    return mock_table.update_item.call_args.kwargs["ExpressionAttributeValues"][
+        ":metrics"
+    ]
+
+
+# Every other shape ``testRunResult`` has been stored in, by the commit that
+# introduced it. A run cached then and not opened since still holds it. Values are
+# what an aggregation that found nothing gave.
+_EARLIER_CACHES = {
+    # The first writer stored the whole getTestResults response.
+    "aac11f45c": {
+        "testRunId": "run-1",
+        "testSetName": "set",
+        "status": "COMPLETE",
+        "filesCount": 1,
+        "completedFiles": 1,
+        "failedFiles": 0,
+        "overallAccuracy": None,
+        "averageConfidence": None,
+        "totalCost": None,
+        "costBreakdown": "{}",
+        "usageBreakdown": "{}",
+        "createdAt": "2025-10-10T00:00:00Z",
+        "completedAt": None,
+    },
+    # The same, with similarity scores in place of accuracy and cost.
+    "f742b5615": {
+        "testRunId": "run-1",
+        "testSetName": "set",
+        "status": "COMPLETE",
+        "filesCount": 1,
+        "completedFiles": 1,
+        "failedFiles": 0,
+        "accuracySimilarity": None,
+        "confidenceSimilarity": None,
+        "baseline": {},
+        "test": {},
+        "createdAt": "2025-10-13T00:00:00Z",
+        "completedAt": None,
+    },
+    # The aggregated metrics only, as every writer since has stored.
+    "73cbed473": {
+        "overallAccuracy": None,
+        "averageConfidence": None,
+        "accuracyBreakdown": {},
+        "totalCost": 0,
+        "costBreakdown": {},
+        "usageBreakdown": {},
+    },
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("cache", "status"),
+    [
+        ("current", "COMPLETE"),
+        *[(name, "COMPLETE") for name in _EARLIER_CACHES],
+        ("empty", "EVALUATING"),
+        ("none", "EVALUATING"),
+    ],
+)
+def test_test_run_list_projection_lists_a_run_as_its_full_row_does(cache, status):
+    """The projected row lists exactly as the full row does (#2364).
+
+    ``testRunResult`` is projected down to a few small keys, so a cache holding
+    none of them reads as no cache, and its run would show EVALUATING forever.
+    """
+    row = {
+        "PK": "testrun#run-1",
+        "SK": "metadata",
+        "TestRunId": "run-1",
+        "TestSetId": "set-1",
+        "TestSetName": "set",
+        "Status": "COMPLETE",
+        "FilesCount": 1,
+        "CompletedFiles": 1,
+        "FailedFiles": 0,
+        "CreatedAt": "2026-01-01T00:00:00Z",
+        "CompletedAt": "2026-01-01T01:00:00Z",
+        "Context": "nightly",
+        "Purpose": "scoring",
+        "ConfigVersion": "default",
+        "ConfigRevision": 3,
+        "TestSetVersion": "v2",
+        "TestSetDraftVersion": 1,
+        "_config_storage": "compressed",
+        "_compressed_config": gzip.compress(b"{}"),
+    }
+    if cache == "current":
+        row["testRunResult"] = _cache_the_current_writer_stores()
+    elif cache == "empty":
+        row["testRunResult"] = {}
+    elif cache != "none":
+        row["testRunResult"] = _EARLIER_CACHES[cache]
+
+    projected = _project(row, index._TEST_RUN_LIST_PROJECTION)
+
+    assert "_compressed_config" not in projected
+    assert index._build_test_run_list([projected]) == index._build_test_run_list([row])
+    assert index._build_test_run_list([projected])[0]["status"] == status
+
+
+@pytest.mark.unit
+def test_get_test_runs_clamps_max_items():
+    """``getTestRuns`` accepts a caller-supplied ``maxItems`` and clamps it to
+    the server's ceiling, so a huge value cannot ask for more than a Lambda
+    response holds; 0 or negative becomes 1 (a zero-limit Query is a no-op that
+    still burns an invocation). Omitted, or not a number, it is the ceiling.
+    """
+    fake_client = Mock()
+    fake_client.query.return_value = {"Items": []}
+    fake_client.scan.return_value = {"Items": []}
+    ceiling = index._GET_TEST_RUNS_CEILING
+
+    def first_query_limit(max_items):
+        fake_client.query.reset_mock()
+        index.get_test_runs(
+            "2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z", max_items=max_items
+        )
+        return fake_client.query.call_args_list[0].kwargs["Limit"]
 
     with (
         patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
-        patch.object(index.dynamodb, "Table", return_value=fake_table),
+        patch.object(index, "ddb_list", fake_client),
     ):
-        index.get_test_runs(
-            "2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z", max_items=999
-        )
-        # First Query's Limit is the clamped value, not the raw 999.
-        assert fake_table.query.call_args.kwargs["Limit"] == ceiling
+        assert first_query_limit(ceiling * 10) == ceiling
+        assert first_query_limit(0) == 1
+        assert first_query_limit(-5) == 1
+        assert first_query_limit(None) == ceiling
+        assert first_query_limit("not-a-number") == ceiling
+        assert first_query_limit(250) == 250
 
-        fake_table.query.reset_mock()
-        index.get_test_runs("2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z", max_items=0)
-        assert fake_table.query.call_args.kwargs["Limit"] == 1
 
-        fake_table.query.reset_mock()
-        # None means "use the server default".
-        index.get_test_runs(
-            "2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z", max_items=None
-        )
-        assert fake_table.query.call_args.kwargs["Limit"] == ceiling
+@pytest.mark.unit
+def test_the_list_ceiling_is_five_thousand_runs():
+    """The product decision behind the number (#2364); the UI's notice and its own
+    copy of the value (``testRunsCeiling.ts``, pinned by a UI test) follow it."""
+    assert index._GET_TEST_RUNS_CEILING == 5000
 
-        fake_table.query.reset_mock()
-        # Malformed strings fall back to the ceiling (defensive).
-        index.get_test_runs(
-            "2026-01-01T00:00:00Z", "2026-01-08T00:00:00Z", max_items="not-a-number"
+
+_TRACKING = "tracking"
+_RUN_EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def _created_at(n):
+    return (_RUN_EPOCH + timedelta(minutes=n)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _run_row(n, *, indexed=True):
+    """Run ``n``, created ``n`` minutes after ``_RUN_EPOCH``, with a cached result
+    and a captured configuration the list must not read."""
+    created = _created_at(n)
+    row = {
+        "PK": f"testrun#run-{n:05d}",
+        "SK": "metadata",
+        "TestRunId": f"run-{n:05d}",
+        "TestSetName": "set",
+        "Status": "COMPLETE",
+        "FilesCount": 2,
+        "CreatedAt": created,
+        "testRunResult": {
+            "overallAccuracy": Decimal("0.9"),
+            "totalCost": Decimal("0.01"),
+            "accuracyBreakdown": {"field": "x" * 2000},
+        },
+        "_compressed_config": gzip.compress(b"{}"),
+    }
+    if indexed:
+        # What the test runner writes; a row stored before 0.5.1 has neither.
+        row["ItemType"] = "testrun"
+        row["InitialEventTime"] = created
+    return row
+
+
+class _Spy:
+    """``ddb_list`` for a moto table, with knobs a real stack provides.
+
+    ``page`` caps every Query page, as the 1 MB page limit does on a large
+    index. ``unprocessed`` hands back the second half of each BatchGetItem's keys
+    as unprocessed once, as throttling does. Records the calls, and how many
+    BatchGetItem calls ran at once.
+    """
+
+    def __init__(self, client, *, page=None, unprocessed=False, hold=0.0):
+        import threading
+
+        self._client = client
+        self._lock = threading.Lock()
+        self._throttled = set()
+        self.page = page
+        self.unprocessed = unprocessed
+        self.hold = hold
+        self.queries = []
+        self.scans = 0
+        self.batches = []
+        self.in_flight = 0
+        self.most_in_flight = 0
+
+    def query(self, **kwargs):
+        if self.page:
+            kwargs = {**kwargs, "Limit": min(kwargs.get("Limit", self.page), self.page)}
+        self.queries.append(kwargs)
+        return self._client.query(**kwargs)
+
+    def scan(self, **kwargs):
+        self.scans += 1
+        return self._client.scan(**kwargs)
+
+    def batch_get_item(self, RequestItems):
+        import time as _time
+
+        ((table, request),) = RequestItems.items()
+        keys = request["Keys"]
+        with self._lock:
+            self.batches.append(request)
+            self.in_flight += 1
+            self.most_in_flight = max(self.most_in_flight, self.in_flight)
+            # Each key is handed back at most once, so the retry is served.
+            throttle = self.unprocessed and not any(
+                key["PK"]["S"] in self._throttled for key in keys
+            )
+            served = keys[: len(keys) // 2] if throttle and len(keys) > 1 else keys
+            self._throttled.update(key["PK"]["S"] for key in keys[len(served) :])
+        try:
+            _time.sleep(self.hold)
+            response = self._client.batch_get_item(
+                RequestItems={table: {**request, "Keys": served}}
+            )
+            if len(served) < len(keys):
+                response["UnprocessedKeys"] = {table: {"Keys": keys[len(served) :]}}
+            return response
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+
+
+@pytest.fixture
+def tracking_table():
+    """A moto tracking table with ``TypeDateIndex``; yields a put function."""
+    import boto3
+    from moto import mock_aws
+
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(
+            TableName=_TRACKING,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[
+                {"AttributeName": name, "AttributeType": "S"}
+                for name in ("PK", "SK", "ItemType", "InitialEventTime")
+            ],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "TypeDateIndex",
+                    "KeySchema": [
+                        {"AttributeName": "ItemType", "KeyType": "HASH"},
+                        {"AttributeName": "InitialEventTime", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "KEYS_ONLY"},
+                }
+            ],
         )
-        assert fake_table.query.call_args.kwargs["Limit"] == ceiling
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table(_TRACKING)
+
+        def put(*rows):
+            with table.batch_writer() as writer:
+                for row in rows:
+                    writer.put_item(Item=row)
+
+        with (
+            patch.dict(os.environ, {"TRACKING_TABLE": _TRACKING}),
+            patch.object(index.time, "sleep"),
+        ):
+            put.client = client
+            yield put
+
+
+def _list(spy, start_minute, end_minute, max_items=None):
+    with patch.object(index, "ddb_list", spy):
+        return index.get_test_runs(
+            _created_at(start_minute), _created_at(end_minute), max_items=max_items
+        )
+
+
+@pytest.mark.unit
+def test_get_test_runs_lists_every_run_in_the_range(tracking_table):
+    """Past the old 100 cap: every run in the range, newest first, read in
+    concurrent chunks of 100 that each retry their unprocessed keys, with the
+    index read page by page (#2364). The clock is held still, because how much the
+    budget lets through is the deadline tests' subject, not this one's."""
+    tracking_table(*[_run_row(n) for n in range(330)])
+    spy = _Spy(tracking_table.client, page=70, unprocessed=True, hold=0.02)
+
+    with patch.object(index.time, "monotonic", lambda: 100.0):
+        runs = _list(spy, 10, 319)
+
+    assert [r["testRunId"] for r in runs] == [f"run-{n:05d}" for n in range(319, 9, -1)]
+    assert len(spy.queries) >= 310 // 70, "the index must be read past its first page"
+    assert all(len(b["Keys"]) <= 100 for b in spy.batches)
+    assert 1 < spy.most_in_flight <= index._HYDRATE_WORKERS
+    assert all(
+        b["ProjectionExpression"]
+        == index._TEST_RUN_LIST_PROJECTION["ProjectionExpression"]
+        for b in spy.batches
+    )
+    assert spy.scans == 0
+
+
+@pytest.mark.unit
+def test_get_test_runs_keeps_the_newest_at_the_ceiling(tracking_table):
+    """A range holding more runs than the ceiling lists the newest ones, and a
+    caller's smaller ``maxItems`` the newest that many. The clock is held still, so
+    the ceiling rather than the budget decides where the list ends."""
+    tracking_table(*[_run_row(n) for n in range(260)])
+    spy = _Spy(tracking_table.client, page=90)
+
+    with (
+        patch.object(index, "_GET_TEST_RUNS_CEILING", 150),
+        patch.object(index.time, "monotonic", lambda: 100.0),
+    ):
+        at_ceiling = _list(spy, 0, 259)
+        asked_for_seven = _list(spy, 0, 259, max_items=7)
+
+    assert [r["testRunId"] for r in at_ceiling] == [
+        f"run-{n:05d}" for n in range(259, 109, -1)
+    ]
+    assert [r["testRunId"] for r in asked_for_seven] == [
+        f"run-{n:05d}" for n in range(259, 252, -1)
+    ]
+
+
+@pytest.mark.unit
+def test_hydrate_returns_rows_newest_first_whatever_order_chunks_finish():
+    """BatchGetItem answers in no particular order and the chunks finish in any
+    order; the rows still come back in the order of the keys."""
+    import threading
+    import time as _time
+
+    keys = [
+        {"PK": {"S": f"testrun#run-{n:04d}"}, "SK": {"S": "metadata"}}
+        for n in range(950, 0, -1)
+    ]
+    first_chunk_done = threading.Event()
+    lock = threading.Lock()
+    calls = []
+
+    def batch_get_item(RequestItems):
+        ((table, request),) = RequestItems.items()
+        chunk = request["Keys"]
+        with lock:
+            calls.append(len(chunk))
+        if chunk[0] is keys[0]:
+            # The newest chunk finishes last.
+            first_chunk_done.wait(0.2)
+            _time.sleep(0.05)
+        rows = [{"PK": key["PK"], "SK": key["SK"]} for key in reversed(chunk)]
+        if chunk[-1] is keys[-1]:
+            first_chunk_done.set()
+        return {"Responses": {table: rows}, "UnprocessedKeys": {}}
+
+    fake_client = Mock()
+    # A plain function, not a Mock side effect: it is called from several threads.
+    fake_client.batch_get_item = batch_get_item
+    with patch.object(index, "ddb_list", fake_client):
+        rows = index._hydrate_test_runs(keys, "T")
+
+    assert [row["PK"] for row in rows] == [key["PK"]["S"] for key in keys]
+    assert sorted(calls) == [50] + [100] * 9
+
+
+@pytest.mark.unit
+def test_an_empty_range_on_an_indexed_stack_does_not_scan(tracking_table):
+    """The ordinary empty range: the index holds runs, none in this range. It
+    used to scan the whole table, full rows included."""
+    tracking_table(*[_run_row(n) for n in range(5)])
+    spy = _Spy(tracking_table.client)
+
+    assert _list(spy, 100, 200) == []
+    assert spy.scans == 0
+    assert len(spy.queries) == 2, "the range, then one probe of the partition"
+    assert spy.queries[1]["Limit"] == 1
+
+
+@pytest.mark.unit
+def test_runs_the_index_does_not_hold_yet_are_listed_by_a_scan(tracking_table):
+    """Right after an upgrade from before 0.5.1 the backfill may not have given
+    any run ``ItemType``; the index then holds none, and the scan lists them,
+    newest first, projected and held to the ceiling."""
+    tracking_table(*[_run_row(n, indexed=False) for n in range(6)])
+    spy = _Spy(tracking_table.client)
+
+    with patch.object(index, "_GET_TEST_RUNS_CEILING", 4):
+        runs = _list(spy, 1, 5)
+
+    assert [r["testRunId"] for r in runs] == [f"run-{n:05d}" for n in (5, 4, 3, 2)]
+    assert spy.scans == 1
+
+
+@pytest.mark.unit
+def test_the_fallback_scan_reads_only_the_list_fields():
+    fake_client = Mock()
+    fake_client.query.return_value = {"Items": []}
+    fake_client.scan.return_value = {"Items": []}
+    with patch.object(index, "ddb_list", fake_client):
+        index._query_test_runs_from_gsi("T", "a", "b", 10)
+
+    request = fake_client.scan.call_args.kwargs
+    projection = index._TEST_RUN_LIST_PROJECTION
+    assert request["ProjectionExpression"] == projection["ProjectionExpression"]
+    assert request["ExpressionAttributeNames"] == projection["ExpressionAttributeNames"]
+    # Every placeholder the filter names is one the projection defines.
+    used = set(re.findall(r"#\w+", request["FilterExpression"]))
+    assert used <= set(projection["ExpressionAttributeNames"])
+
+
+def _client_error(code, message):
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": message}}, "Query")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Cannot read from backfilling global secondary index: TypeDateIndex",
+        "The table does not have the specified index: TypeDateIndex",
+    ],
+)
+def test_an_index_still_being_built_is_listed_by_a_scan(message):
+    fake_client = Mock()
+    fake_client.query.side_effect = _client_error("ValidationException", message)
+    fake_client.scan.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "TestRunId": {"S": "a"}}]
+    }
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi("T", "a", "b", 10)
+
+    assert [item["TestRunId"] for item in items] == ["a"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "error",
+    [
+        _client_error("ValidationException", "Invalid KeyConditionExpression"),
+        _client_error("AccessDeniedException", "not authorized"),
+        ValueError("a bug, not DynamoDB"),
+    ],
+)
+def test_other_index_errors_are_not_hidden_behind_a_scan(error):
+    """A bad request is an error to report, not a reason to read the whole
+    table."""
+    fake_client = Mock()
+    fake_client.query.side_effect = error
+    with patch.object(index, "ddb_list", fake_client), pytest.raises(type(error)):
+        index._query_test_runs_from_gsi("T", "a", "b", 10)
+    fake_client.scan.assert_not_called()
+
+
+def _transient_errors():
+    from botocore.exceptions import EndpointConnectionError, ReadTimeoutError
+
+    return [
+        _client_error("ProvisionedThroughputExceededException", "Rate exceeded"),
+        _client_error("ThrottlingException", "Rate exceeded"),
+        _client_error("InternalServerError", "Internal server error"),
+        ReadTimeoutError(endpoint_url="https://dynamodb"),
+        EndpointConnectionError(endpoint_url="https://dynamodb"),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", _transient_errors())
+def test_a_transient_error_on_the_first_key_page_is_listed_by_a_scan(error):
+    """Before the key query had its own client, any failure fell through to the
+    scan; a throttle or a timeout on the first page must not fail the list,
+    which is #2364's symptom."""
+    fake_client = Mock()
+    fake_client.query.side_effect = error
+    fake_client.scan.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "TestRunId": {"S": "a"}}]
+    }
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi(
+            "T", "a", "b", 10, incomplete=incomplete
+        )
+    assert [item["TestRunId"] for item in items] == ["a"]
+    assert incomplete == [], "a scan that read the whole table is complete"
+
+
+@pytest.mark.unit
+def test_a_transient_error_with_no_time_left_to_scan_marks_the_list():
+    fake_client = Mock()
+    fake_client.query.side_effect = _client_error("ThrottlingException", "Rate")
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi("T", "a", "b", 10, 0, incomplete)
+    assert items == []
+    assert incomplete
+    fake_client.scan.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_scan_after_a_transient_error_that_runs_out_of_time_is_incomplete():
+    """The fallback spends the same deadline, and a list it cuts short says so."""
+    clock = {"now": 1000.0}
+
+    def scan(**_kwargs):
+        clock["now"] += index._GET_TEST_RUNS_BUDGET_SECONDS
+        return {
+            "Items": [
+                {
+                    "PK": {"S": "testrun#a"},
+                    "SK": {"S": "metadata"},
+                    "TestRunId": {"S": "a"},
+                }
+            ],
+            "LastEvaluatedKey": {"PK": {"S": "doc#x"}, "SK": {"S": "none"}},
+        }
+
+    fake_client = Mock()
+    fake_client.query.side_effect = _client_error("ThrottlingException", "Rate")
+    fake_client.scan = scan
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert [r["testRunId"] for r in runs] == ["a"]
+    assert runs[0]["listIncomplete"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", _transient_errors())
+def test_a_transient_error_probing_the_index_is_listed_by_a_scan(error):
+    """An empty range costs one probe of the index; a throttle or a timeout on
+    it must not fail the request, so the scan answers, and the list says it may
+    be partial."""
+    fake_client = Mock()
+    fake_client.query.side_effect = [{"Items": []}, error]
+    fake_client.scan.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "TestRunId": {"S": "a"}}]
+    }
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        items = index._query_test_runs_from_gsi(
+            "T", "a", "b", 10, incomplete=incomplete
+        )
+    assert [item["TestRunId"] for item in items] == ["a"]
+    assert fake_client.query.call_count == 2
+    assert incomplete
+
+
+@pytest.mark.unit
+def test_a_bad_request_probing_the_index_is_raised():
+    error = _client_error("ValidationException", "Invalid KeyConditionExpression")
+    fake_client = Mock()
+    fake_client.query.side_effect = [{"Items": []}, error]
+    with patch.object(index, "ddb_list", fake_client), pytest.raises(type(error)):
+        index._query_test_runs_from_gsi("T", "a", "b", 10)
+    fake_client.scan.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", _transient_errors())
+def test_a_transient_error_on_a_later_key_page_keeps_the_keys_found(error):
+    page = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    fake_client = Mock()
+    fake_client.query.side_effect = [page, error]
+    incomplete = []
+    with patch.object(index, "ddb_list", fake_client):
+        keys = index._query_test_run_keys("T", "a", "b", 10, incomplete=incomplete)
+    assert [key["PK"]["S"] for key in keys] == ["testrun#a"]
+    assert incomplete
+    fake_client.scan.assert_not_called()
+
+
+@pytest.mark.unit
+def test_the_fallback_scan_stops_at_its_time_budget():
+    """A scan of a large table must not outlive the dispatcher's 20 s and keep
+    reading after the caller has gone."""
+    clock = {"now": 100.0}
+
+    def scan(**_kwargs):
+        clock["now"] += 1.0
+        return {
+            "Items": [],
+            "LastEvaluatedKey": {"PK": {"S": "doc#x"}, "SK": {"S": "none"}},
+        }
+
+    fake_client = Mock()
+    fake_client.scan = scan
+    incomplete = []
+    deadline = 100.0 + index._LIST_CALL_SECONDS + 0.5
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        rows = index._scan_test_runs("T", "a", "b", 10, deadline, incomplete)
+    assert rows == []
+    assert clock["now"] == 101.0, "one page fitted before the deadline, not two"
+    assert incomplete, "a scan that stopped early must say so"
+
+
+@pytest.mark.unit
+def test_the_key_query_stops_paging_at_the_deadline():
+    """A slow index is read only until the deadline; the keys found by then are
+    listed rather than the whole request failing at the dispatcher."""
+    fake_client = Mock()
+    fake_client.query.return_value = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    with patch.object(index, "ddb_list", fake_client):
+        keys = index._query_test_run_keys("T", "a", "b", 10, deadline=0)
+    assert len(keys) == 1
+    assert fake_client.query.call_count == 1
+
+
+@pytest.mark.unit
+def test_the_key_query_leaves_the_hydrate_its_reserve():
+    """Paging stops ``_HYDRATE_RESERVE_SECONDS`` before the deadline, so the
+    rows of the keys found can still be read."""
+    page = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    fake_client = Mock()
+    fake_client.query.return_value = page
+    reserve = index._HYDRATE_RESERVE_SECONDS
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: 100.0 - reserve),
+    ):
+        keys = index._query_test_run_keys("T", "a", "b", 10, deadline=100.0)
+    assert len(keys) == 1
+    assert fake_client.query.call_count == 1
+
+
+@pytest.mark.unit
+def test_a_key_query_that_spent_the_budget_still_lists_its_runs():
+    """A key query that returns after the deadline must not leave the hydrate a
+    zero timeout: the runs it found are listed, not an empty list."""
+    import time as _time
+
+    keys = [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]
+
+    def batch_get_item(**_kwargs):
+        # Not instant, so a zero timeout would leave it out.
+        _time.sleep(0.2)
+        return {
+            "Responses": {"T": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]},
+            "UnprocessedKeys": {},
+        }
+
+    fake_client = Mock()
+    fake_client.batch_get_item = batch_get_item
+    with patch.object(index, "ddb_list", fake_client):
+        rows = index._hydrate_test_runs(keys, "T", deadline=0)
+    assert [row["PK"] for row in rows] == ["testrun#a"]
+
+
+@pytest.mark.unit
+def test_get_test_runs_spends_one_budget_across_its_steps():
+    """The hydrate gets what the key query left of the budget, not a fresh
+    allowance of its own, so a slow key query cannot push the list past the
+    dispatcher's 20 s."""
+    clock = {"now": 1000.0}
+    seen = {}
+
+    def slow_keys(table_name, start_iso, end_iso, max_items, deadline, incomplete):
+        seen["keys_deadline"] = deadline
+        clock["now"] += 9.0
+        return [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}]
+
+    def hydrate(keys, table_name, deadline, incomplete):
+        seen["hydrate_remaining"] = deadline - clock["now"]
+        return []
+
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+        patch.object(index, "_query_test_run_keys", slow_keys),
+        patch.object(index, "_hydrate_test_runs", hydrate),
+    ):
+        index.get_test_runs("a", "b")
+
+    budget = index._GET_TEST_RUNS_BUDGET_SECONDS
+    assert seen["keys_deadline"] == 1000.0 + budget
+    assert seen["hydrate_remaining"] == pytest.approx(budget - 9.0)
+    assert budget + index._HYDRATE_FLOOR_SECONDS < 20, (
+        "the budget and the hydrate's floor must sit under the dispatcher's 20 s"
+    )
+
+
+@pytest.mark.unit
+def test_get_test_runs_worst_case_fits_under_the_dispatcher():
+    """A DynamoDB call in flight is not interrupted, so the budget has to hold
+    with the slowest call ``ddb_list`` can make: every attempt at its connect and
+    read timeouts plus the backoff between them. The first key page is issued
+    regardless, the hydrate waits at least its floor after it, and every other
+    call is issued only when it returns by the deadline; what is left under the
+    dispatcher's 20 s starts the Lambda, scopes the caller and serialises the
+    list."""
+    dispatcher_seconds = 20
+    headroom_seconds = 5
+    call = index._LIST_CALL_SECONDS
+    assert (
+        call
+        == index._LIST_ATTEMPTS
+        * (index._LIST_CONNECT_TIMEOUT_SECONDS + index._LIST_READ_TIMEOUT_SECONDS)
+        + (index._LIST_ATTEMPTS - 1) * index._LIST_RETRY_BACKOFF_SECONDS
+    )
+    budget = index._GET_TEST_RUNS_BUDGET_SECONDS
+    worst = max(budget, call + index._HYDRATE_FLOOR_SECONDS)
+    assert worst + headroom_seconds <= dispatcher_seconds
+    # A second key page can still be issued in an ordinary request.
+    assert call < budget - index._HYDRATE_RESERVE_SECONDS
+
+
+@pytest.mark.unit
+def test_the_key_query_does_not_issue_a_page_that_cannot_return_in_time():
+    """A page is issued only if a whole call can still return before the
+    deadline: checking the clock only after a page came back would let one issued
+    just inside the reserve push the hydrate past the dispatcher's 20 s."""
+    page = {
+        "Items": [{"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}}],
+        "LastEvaluatedKey": {"PK": {"S": "testrun#a"}, "SK": {"S": "metadata"}},
+    }
+    fake_client = Mock()
+    fake_client.query.return_value = page
+    deadline = 100.0
+    # Before the reserve, but too late for a whole call to return before it.
+    now = deadline - index._HYDRATE_RESERVE_SECONDS - index._LIST_CALL_SECONDS + 0.5
+    incomplete = []
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: now),
+    ):
+        keys = index._query_test_run_keys("T", "a", "b", 10, deadline, incomplete)
+    assert len(keys) == 1
+    assert fake_client.query.call_count == 1
+    assert incomplete
+
+
+@pytest.mark.unit
+def test_the_index_is_not_probed_after_the_budget():
+    fake_client = Mock()
+    fake_client.query.return_value = {"Items": []}
+    clock = {"now": 100.0}
+
+    def query(**_kwargs):
+        clock["now"] += index._GET_TEST_RUNS_BUDGET_SECONDS
+        return {"Items": []}
+
+    fake_client.query = Mock(side_effect=query)
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        assert index._query_test_runs_from_gsi("T", "a", "b", 10, 100.0 + 12) == []
+    assert fake_client.query.call_count == 1
+    fake_client.scan.assert_not_called()
+
+
+def _key_page(*names, more=False):
+    page = {
+        "Items": [
+            {"PK": {"S": f"testrun#{name}"}, "SK": {"S": "metadata"}} for name in names
+        ]
+    }
+    if more:
+        page["LastEvaluatedKey"] = page["Items"][-1]
+    return page
+
+
+def _rows_for(request_items):
+    ((table, request),) = request_items.items()
+    rows = [
+        {
+            "PK": key["PK"],
+            "SK": key["SK"],
+            "TestRunId": {"S": key["PK"]["S"].split("#", 1)[1]},
+        }
+        for key in request["Keys"]
+    ]
+    return {"Responses": {table: rows}, "UnprocessedKeys": {}}
+
+
+@pytest.mark.unit
+def test_a_complete_list_says_it_is_complete():
+    fake_client = Mock()
+    fake_client.query.return_value = _key_page("a", "b")
+    fake_client.batch_get_item = lambda RequestItems: _rows_for(RequestItems)
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert [r["testRunId"] for r in runs] == ["a", "b"]
+    assert [r["listIncomplete"] for r in runs] == [False, False]
+
+
+@pytest.mark.unit
+def test_a_list_cut_short_by_the_budget_says_so():
+    """The key query stopped with older runs unread: the runs it did list
+    carry ``listIncomplete`` so the UI does not present them as the range."""
+    clock = {"now": 1000.0}
+
+    def query(**_kwargs):
+        clock["now"] += index._GET_TEST_RUNS_BUDGET_SECONDS
+        return _key_page("a", more=True)
+
+    fake_client = Mock()
+    fake_client.query = Mock(side_effect=query)
+    fake_client.batch_get_item = lambda RequestItems: _rows_for(RequestItems)
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "monotonic", lambda: clock["now"]),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert [r["testRunId"] for r in runs] == ["a"]
+    assert runs[0]["listIncomplete"] is True
+
+
+@pytest.mark.unit
+def test_a_list_missing_a_chunk_says_so():
+    """A chunk whose BatchGetItem failed leaves a slice out of the middle of the
+    range; the rest of the list says it is incomplete."""
+    keys = [f"run-{n:03d}" for n in range(150)]
+
+    def batch_get_item(RequestItems):
+        ((_, request),) = RequestItems.items()
+        if request["Keys"][0]["PK"]["S"] == "testrun#run-000":
+            raise RuntimeError("read timeout")
+        return _rows_for(RequestItems)
+
+    fake_client = Mock()
+    fake_client.query.return_value = _key_page(*keys)
+    fake_client.batch_get_item = batch_get_item
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "T"}),
+        patch.object(index, "ddb_list", fake_client),
+    ):
+        runs = index.get_test_runs("a", "b")
+    assert len(runs) == 50
+    assert all(r["listIncomplete"] is True for r in runs)
+
+
+@pytest.mark.unit
+def test_a_list_missing_unprocessed_keys_says_so():
+    def batch_get_item(RequestItems):
+        ((table, request),) = RequestItems.items()
+        return {
+            "Responses": {table: []},
+            "UnprocessedKeys": {table: {"Keys": request["Keys"]}},
+        }
+
+    fake_client = Mock()
+    fake_client.batch_get_item = batch_get_item
+    incomplete = []
+    keys = _key_page("a")["Items"]
+    with (
+        patch.object(index, "ddb_list", fake_client),
+        patch.object(index.time, "sleep", lambda _s: None),
+    ):
+        assert index._batch_get_test_run_items(keys, "T", incomplete) == []
+    assert incomplete
+
+
+@pytest.mark.unit
+def test_a_hydrate_that_runs_out_of_time_says_so():
+    import threading
+
+    release = threading.Event()
+
+    def batch_get_item(RequestItems):
+        release.wait(2)
+        return _rows_for(RequestItems)
+
+    fake_client = Mock()
+    fake_client.batch_get_item = batch_get_item
+    incomplete = []
+    try:
+        with (
+            patch.object(index, "ddb_list", fake_client),
+            patch.object(index, "_HYDRATE_FLOOR_SECONDS", 0.05),
+        ):
+            rows = index._hydrate_test_runs(
+                _key_page("a")["Items"], "T", deadline=0, incomplete=incomplete
+            )
+    finally:
+        release.set()
+    assert rows == []
+    assert incomplete
+
+
+# Lambda's limit on a synchronous response, which both hops of getTestRuns are:
+# the resolver's answer to the dispatcher, and the dispatcher's to API Gateway.
+_LAMBDA_RESPONSE_LIMIT = 6 * 1024 * 1024
+
+
+@pytest.mark.unit
+def test_get_test_runs_at_the_ceiling_fits_a_lambda_response():
+    """5,000 runs at the largest listed row stay well under 6 MB on both hops.
+
+    Every field at the longest the API accepts: a 500-character context (the
+    test runner's limit), test set and profile names of 50 (theirs), the run id
+    those make, five-digit counts and the longest status. The dispatcher's hop is
+    the larger, since it carries the list again as an escaped JSON string; it is
+    measured with the dispatcher's own response builder. Non-ASCII text is
+    escaped to six bytes a character, so 5,000 long non-Latin contexts in one
+    range would not fit; contexts are short labels in practice.
+    """
+    from idp_common.api_adapter import _http_response
+
+    name = "N" * 50
+    row = {
+        "PK": f"testrun#{name}-20261231-235959",
+        "SK": "metadata",
+        "TestRunId": f"{name}-20261231-235959",
+        "TestSetId": name.lower(),
+        "TestSetName": name,
+        "Status": "PARTIAL_COMPLETE",
+        "FilesCount": Decimal(99999),
+        "CompletedFiles": Decimal(99999),
+        "FailedFiles": Decimal(99999),
+        "CreatedAt": "2026-12-31T23:59:59.999999Z",
+        "CompletedAt": "2026-12-31T23:59:59.999999Z",
+        "Context": "c" * 500,
+        "Purpose": "scoring",
+        "ConfigVersion": "v" * 50,
+        "ConfigRevision": Decimal(99999),
+        "TestSetVersion": Decimal(99999),
+        "TestSetDraftVersion": Decimal(99999),
+        "testRunResult": {
+            "overallAccuracy": Decimal("0.123456789"),
+            "totalCost": Decimal("12345.6789"),
+            "accuracyBreakdown": {"field": "x" * 300_000},
+        },
+        "_compressed_config": gzip.compress(b"{}" * 1000),
+    }
+    projected = _project(row, index._TEST_RUN_LIST_PROJECTION)
+    runs = index._build_test_run_list([projected] * index._GET_TEST_RUNS_CEILING)
+
+    resolver_answer = len(json.dumps(runs, cls=index.DecimalEncoder).encode())
+    dispatcher_answer = len(json.dumps(_http_response(200, runs)).encode())
+
+    assert len(runs) == 5000
+    assert resolver_answer < dispatcher_answer
+    assert dispatcher_answer <= 0.95 * _LAMBDA_RESPONSE_LIMIT, (
+        f"{dispatcher_answer / 2**20:.2f} MiB at {len(runs)} runs; the limit is "
+        f"{_LAMBDA_RESPONSE_LIMIT / 2**20:.0f} MiB"
+    )
 
 
 @pytest.mark.unit
@@ -1037,6 +2079,11 @@ def test_athena_evaluation_metrics_accepts_name_with_spaces_and_parens():
     with (
         patch.dict(os.environ, {"ATHENA_DATABASE": "idp1-reporting-db"}),
         patch.object(index, "_execute_athena_query", side_effect=fake_execute),
+        patch.object(
+            index,
+            "_test_run_member_document_ids",
+            return_value=[f"{_UNSAFE_RUN_ID}/a.pdf"],
+        ),
     ):
         result = index._get_evaluation_metrics_from_athena(_UNSAFE_RUN_ID)
 
@@ -1044,8 +2091,9 @@ def test_athena_evaluation_metrics_accepts_name_with_spaces_and_parens():
     assert captured, "query should have been built and executed"
     # The name is interpolated verbatim (nothing to escape) and paired with the
     # ESCAPE clause that _sql_like_prefix's output requires.
-    assert f"LIKE '{_UNSAFE_RUN_ID}%'" in captured[0]
+    assert f"LIKE '{_UNSAFE_RUN_ID}/%'" in captured[0]
     assert "ESCAPE '\\'" in captured[0]
+    assert f"document_id IN ('{_UNSAFE_RUN_ID}/a.pdf')" in captured[0]
 
 
 @pytest.mark.unit
@@ -1061,6 +2109,11 @@ def test_athena_cost_query_accepts_name_with_spaces_and_parens():
             side_effect=lambda q, d: captured.append(q) or [],
         ),
         patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+        patch.object(
+            index,
+            "_test_run_member_document_ids",
+            return_value=[f"{_UNSAFE_RUN_ID}/a.pdf"],
+        ),
     ):
         result = index._get_cost_data_from_athena(_UNSAFE_RUN_ID)
 
@@ -2875,3 +3928,130 @@ def test_a_promoted_document_stops_counting_as_a_failed_file():
 
     assert result["failedFiles"] == 0
     assert promoted.metadata["Status"] == "COMPLETE"
+
+
+# ---------------------------------------------------------------------------
+# A run's reported figures come from its own documents only
+#
+# The usage and evaluation lake is keyed by document_id, and a document can be
+# stored under the run's folder by anyone who may upload. The run's documents are
+# the ones its own record lists, so the queries are bounded by that list rather
+# than by a key prefix.
+# ---------------------------------------------------------------------------
+
+
+class _RunRecordTable:
+    def __init__(self, files):
+        self.files = files
+        self.calls = []
+
+    def get_item(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.files is None:
+            return {}
+        return {"Item": {"Files": self.files}}
+
+
+@pytest.mark.unit
+def test_member_document_ids_come_from_the_runs_files_list():
+    table = _RunRecordTable(["b.pdf", "a.pdf", "a.pdf"])
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+    ):
+        ids = index._test_run_member_document_ids("run-1")
+    assert ids == ["run-1/a.pdf", "run-1/b.pdf"]
+    assert table.calls[0]["Key"] == {"PK": "testrun#run-1", "SK": "metadata"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("files", [None, []])
+def test_a_run_with_no_documents_queries_nothing(files):
+    table = _RunRecordTable(files)
+    with (
+        patch.dict(
+            os.environ,
+            {"ATHENA_DATABASE": "idp1-reporting-db", "TRACKING_TABLE": "tracking"},
+        ),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(index, "_execute_athena_query") as execute,
+        patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+    ):
+        cost = index._get_cost_data_from_athena("run-1")
+        evaluation = index._get_evaluation_metrics_from_athena("run-1")
+    execute.assert_not_called()
+    assert cost == {"total_cost": 0, "cost_breakdown": {}}
+    assert evaluation == {}
+
+
+@pytest.mark.unit
+def test_the_run_queries_name_only_the_runs_documents():
+    """Every statement carries the IN list of the run's own documents."""
+    captured = []
+    table = _RunRecordTable(["a.pdf"])
+    with (
+        patch.dict(
+            os.environ,
+            {"ATHENA_DATABASE": "idp1-reporting-db", "TRACKING_TABLE": "tracking"},
+        ),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(
+            index,
+            "_execute_athena_query",
+            side_effect=lambda q, d: (
+                captured.append(q)
+                or ([{"total_pages": 1}] if "document_evaluations" in q else [])
+            ),
+        ),
+        patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+    ):
+        index._get_cost_data_from_athena("run-1")
+        index._get_evaluation_metrics_from_athena("run-1")
+    # The cost query, the evaluation query and the confidence query.
+    assert len(captured) == 3
+    for query in captured:
+        assert "document_id IN ('run-1/a.pdf')" in query
+
+
+@pytest.mark.unit
+def test_member_ids_are_escaped_as_literals():
+    assert index._member_id_chunks(["run/it's.pdf"]) == ["'run/it''s.pdf'"]
+
+
+@pytest.mark.unit
+def test_a_long_member_list_is_split_and_the_partial_aggregates_combine(monkeypatch):
+    """Two chunks must report what one statement over both would: sums add, and
+    the unit-cost average is weighted by how many rows each chunk averaged."""
+    monkeypatch.setattr(index, "_MEMBER_ID_LIST_MAX_BYTES", 20)
+    ids = ["run-1/a.pdf", "run-1/b.pdf"]
+    assert len(index._member_id_chunks(ids)) == 2
+
+    def row(value, unit_cost_sum, unit_cost_count, cost):
+        return [
+            {
+                "context": "Extraction",
+                "service_api": "bedrock/m",
+                "unit": "tokens",
+                "total_value": value,
+                "unit_cost_sum": unit_cost_sum,
+                "unit_cost_count": unit_cost_count,
+                "total_estimated_cost": cost,
+            }
+        ]
+
+    rows = iter([row(10.0, 3.0, 3, 1.5), row(5.0, 5.0, 1, 0.5)])
+    with (
+        patch.dict(os.environ, {"ATHENA_DATABASE": "idp1-reporting-db"}),
+        patch.object(index, "_test_run_member_document_ids", return_value=ids),
+        patch.object(
+            index, "_execute_athena_query", side_effect=lambda q, d: next(rows)
+        ),
+        patch.object(index, "_lookup_test_run_completed_at", return_value=None),
+    ):
+        result = index._get_cost_data_from_athena("run-1")
+
+    entry = result["cost_breakdown"]["Extraction"]["bedrock/m_tokens"]
+    assert entry["value"] == 15.0
+    assert entry["unit_cost"] == 2.0  # (3.0 + 5.0) / (3 + 1)
+    assert entry["estimated_cost"] == 2.0
+    assert result["total_cost"] == 2.0

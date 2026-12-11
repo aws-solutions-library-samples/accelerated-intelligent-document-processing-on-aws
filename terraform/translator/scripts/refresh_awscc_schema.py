@@ -30,6 +30,15 @@ from idp_tf.cli import TEMPLATE_VARIANTS, cfn_types_in_tree  # noqa: E402
 
 OUT = HERE / "schemas" / "awscc.json"
 
+#: Types awscc supports that are left out of the subset on purpose, because the
+#: translator writes them with a hashicorp/aws mapper and must keep doing so. A type
+#: in the subset is emitted as awscc whenever the translator is not in hybrid mode, so
+#: vendoring one of these would silently move its resources to the other provider.
+#: ``AWS::WAFv2::LoggingConfiguration`` is mapped to
+#: ``aws_wafv2_web_acl_logging_configuration``, which is what lets the static scan see
+#: the web ACL's logging (CKV2_AWS_31); as awscc the scan reports the ACL unlogged.
+KEEP_ON_HASHICORP = frozenset({"awscc_wafv2_logging_configuration"})
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -45,7 +54,7 @@ def main() -> int:
             if cfn_type.count("::") != 2 or cfn_type.startswith("Custom::"):
                 continue
             name = awscc_type_name(cfn_type)
-            if name in resources:
+            if name in resources and name not in KEEP_ON_HASHICORP:
                 wanted.add(name)
 
     doc_keys = ("description", "description_kind", "deprecated")

@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
-import { Navigate, Routes, Route, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, Routes, Route, useParams, useSearchParams } from 'react-router';
 
 import TestStudioLayout from '../components/test-studio/TestStudioLayout';
 import TestSetDetail from '../components/test-studio/TestSetDetail';

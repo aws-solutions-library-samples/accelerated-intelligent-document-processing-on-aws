@@ -1,2 +1,2 @@
-# No idp_common dependency — this resolver is intentionally minimal.
+# idp_common (idp_common.chat_models) comes from the attached IDPCommonBaseLayer.
 # boto3 and botocore are provided by the Lambda runtime.

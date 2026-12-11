@@ -65,7 +65,10 @@ Dispatcher Lambda (idp_common.api_adapter)
 - **Same resolvers.** The dispatcher normalizes the API Gateway request into the
   AppSync resolver **event shape** (`{ arguments, identity, info: { fieldName } }`)
   via `idp_common.api_adapter`, then invokes the *same* resolver Lambda AppSync
-  used. Resolvers did not have to be rewritten.
+  used. Resolvers did not have to be rewritten. `identity` holds the verified
+  `claims` plus one field AppSync never sent, `idToken`: the raw ID token from the
+  request's `Authorization` header. A resolver that verifies its caller itself
+  (the Workflow API) reads that; the others ignore it.
 - **VTL resolvers ported to Python.** The handful of fields AppSync served with
   **VTL DynamoDB resolvers** (no Lambda) — `getDocument`, the date-sharded
   document lists, and discovery/agent job reads — are reimplemented in-process in
@@ -178,13 +181,13 @@ migration preserves parity as follows:
   transport had otherwise lost: under AppSync a field the caller's groups did not
   satisfy was rejected at the API layer, and a field with no directive was not
   reachable by a lower-privilege caller by accident.
-  - ⚠️ **Restored for group-scoped operations only.** 8 of the 189 declared
+  - ⚠️ **Restored for group-scoped operations only.** 8 of the 243 declared
     operations are declared `ANY`, where the dispatcher checks authentication but
     not group membership, so for those a forgotten resolver check is still
     reachable by any authenticated caller. They are the caller's own profile and
     chat session list, the published release number, the two fine-tuning job reads
     and the three feature-platform reads;
-    179 operations require a group, 28 of them via `ANY_GROUP`
+    233 operations require a group, 28 of them via `ANY_GROUP`
     ("any group the stack creates", so a self-registered caller in no group is
     refused). See [RBAC](./rbac.md) for the full breakdown.
     The `idp_common.api_adapter` passthrough for events that already carry their

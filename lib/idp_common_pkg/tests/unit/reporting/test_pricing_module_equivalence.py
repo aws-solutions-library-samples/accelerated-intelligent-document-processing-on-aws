@@ -166,9 +166,11 @@ def test_an_invalid_price_is_skipped_but_its_entry_is_kept():
             )
         ]
     )
-    assert pricing_map == {"bedrock/m": {"outputTokens": 0.5}}
+    # The invalid price is recorded as None, so the unit stays listed and unpriced
+    # rather than reading as an unlisted unit a declaration or a zero could free.
+    assert pricing_map == {"bedrock/m": {"inputTokens": None, "outputTokens": 0.5}}
     only_invalid = pricing.build_pricing_map([_Entry("bedrock/x", [_Unit("u", "-1")])])
-    assert only_invalid == {"bedrock/x": {}}
+    assert only_invalid == {"bedrock/x": {"u": None}}
     # The entry stays, so the unit is reported unpriced rather than priced elsewhere.
     assert pricing.unit_cost(only_invalid, "bedrock/x", "u", 3) is None
 
@@ -184,3 +186,31 @@ def test_no_pricing_section_and_a_malformed_one_give_an_empty_map(caplog):
 def test_a_key_without_context_is_its_own_service_api():
     rows = list(pricing.iter_metering_rows({"textract": {"pages": "2"}}))
     assert rows == [("", "textract", "pages", 2.0)]
+
+
+@pytest.mark.unit
+def test_a_repeated_name_combines_its_entries_the_later_row_winning():
+    """Same-named entries are one entry; a later invalid price unprices the unit.
+
+    The control-plane rollup and the web UI's ``toPricingLookup`` apply the same
+    rule (issue #1964); ``TestRepeatedPricingName`` compares the rollup to this.
+    """
+    combined = pricing.build_pricing_map(
+        [
+            _Entry(
+                "bedrock/m", [_Unit("inputTokens", "1.0"), _Unit("outputTokens", "9.0")]
+            ),
+            _Entry("bedrock/m", [_Unit("outputTokens", "2.0")]),
+        ]
+    )
+    assert combined == {"bedrock/m": {"inputTokens": 1.0, "outputTokens": 2.0}}
+    later_invalid = pricing.build_pricing_map(
+        [
+            _Entry(
+                "bedrock/m", [_Unit("inputTokens", "1.0"), _Unit("outputTokens", "2.0")]
+            ),
+            _Entry("bedrock/m", [_Unit("outputTokens", "0x10")]),
+        ]
+    )
+    assert pricing.unit_cost(later_invalid, "bedrock/m", "inputTokens", 3) == 1.0
+    assert pricing.unit_cost(later_invalid, "bedrock/m", "outputTokens", 3) is None

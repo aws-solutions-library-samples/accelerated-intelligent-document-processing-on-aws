@@ -11,13 +11,15 @@ them from the state. API shapes live in :mod:`.api_models`.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .keys import queue_partition
-from .statuses import ReviewStatus
+from ..workflows.ids import CASE_ID_PATTERN, ID_PATTERN
+from .keys import is_case_key, queue_partition
+from .statuses import ReviewResult, ReviewStatus
 
 #: The top-level key of a section result that holds its review record, written
 #: when a completed review is applied (``apply_review``).
@@ -190,11 +192,100 @@ class RoutedBy(_Record):
     policy_failure_count: int = 0
 
 
+class ReviewResultEntry(_Record):
+    """How one review ended: a review result (stored as a PascalCase map).
+
+    Every action that ends a review (and an Admin's Move) records one, in the
+    record's ``recorded_results``. Notes may hold personal data: they reach the
+    status object, the section record and single-document views only, never
+    events, Inbox messages, metrics, logs or S3 metadata.
+    """
+
+    #: A :class:`~.statuses.ReviewResult` value.
+    review_result: str
+    #: The reason's key in the queue's list for that result; ``None`` when the
+    #: list was empty (no reason asked) or the result takes none.
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    #: A reroute's target: another queue or a named external team.
+    review_target: Optional[str] = None
+    review_note: Optional[str] = Field(default=None, max_length=1000)
+    reviewed_by: Optional[str] = None
+    reviewed_at: str
+    #: The queue the review ended in (for ``moved``, the queue it left).
+    review_queue: Optional[str] = None
+
+    @property
+    def result(self) -> ReviewResult:
+        return ReviewResult(self.review_result)
+
+
+#: What an item is about: a document's review, or a step of a workflow case.
+Subject = Literal["document", "case"]
+
+
+class CaseDocument(_Record):
+    """A document a case item names."""
+
+    object_key: str = Field(min_length=1, max_length=1024)
+    label: Optional[str] = Field(default=None, max_length=200)
+
+
+class CaseSubject(_Record):
+    """The workflow case a case item is about, fixed when the item is created.
+
+    Stored as the map ``Case`` on the item. Times are ISO 8601 with an offset, and
+    are kept in UTC to the millisecond, so they compare as text.
+    """
+
+    #: A case id as the workflows stack makes one, so the item's key is a case key.
+    case_id: str = Field(pattern=CASE_ID_PATTERN)
+    workflow_id: str
+    #: The workflow's name; ``None`` when it has none.
+    workflow_name: Optional[str] = Field(default=None, max_length=200)
+    workflow_revision: int
+    #: The step that created the item, and the seq of its ``task_created`` event.
+    step_id: str = Field(pattern=ID_PATTERN)
+    #: What the step asks of the person: the step's title, else its task type's.
+    step_title: Optional[str] = Field(default=None, max_length=200)
+    seq: int
+    #: What the workflow knows the item by when its result comes back.
+    correlation_id: str = Field(min_length=1, max_length=256)
+    #: The case's title, made from its identifiers (``workflows.cases.case_title``)
+    #: when a workflow's step creates the item.
+    title: str = Field(min_length=1, max_length=200)
+    reason: Optional[str] = Field(default=None, max_length=2000)
+    due_at: Optional[str] = None
+    #: When the step times out: the item takes no ending after it.
+    timeout_at: Optional[str] = None
+    #: The documents the item names: none, one or several.
+    documents: list[CaseDocument] = Field(default_factory=list, max_length=50)
+    #: Set when a test case created the item.
+    test: bool = False
+
+    @field_validator("due_at", "timeout_at")
+    @classmethod
+    def _utc(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            raise ValueError("a time needs its offset")
+        utc = moment.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+        return utc.replace("+00:00", "Z")
+
+
 class ReviewItemRecord(_Record):
-    """The queue item of a document's current review cycle."""
+    """The queue item of a document's current review cycle, or of a case's step."""
 
     # Identity and placement
+    #: The document's key, or a case item's ``CASE#<caseId>#<stepId>``.
     doc_key: str
+    #: Set on a case item (``subject`` is ``case``).
+    case: Optional[CaseSubject] = None
+    #: A document's item, when a workflow case's step read the document: the case's
+    #: title (``routing.case_title_of``).
+    case_title: Optional[str] = Field(default=None, max_length=200)
     cycle_id: str
     profile: str
     config_revision: Optional[int] = None
@@ -232,19 +323,22 @@ class ReviewItemRecord(_Record):
     draft_updated_at: Optional[str] = None
     draft_updated_by: Optional[str] = None
     escalated: bool = False
-    escalated_at: Optional[str] = None
-    escalated_by: Optional[str] = None
-    escalation_note: Optional[str] = None
-    escalated_from_queue: Optional[str] = None
     # Disposition
     disposition: Optional[str] = None
     disposed_by: Optional[str] = None
     disposed_at: Optional[str] = None
     checklist: Optional[list[bool]] = None
     checklist_template: Optional[list[str]] = None
+    #: Written before review results; read only by review_results.legacy_result.
     complete_note: Optional[str] = None
+    #: Written before review results; read only by review_results.legacy_result.
     reject_reason: Optional[str] = None
+    #: Written before review results; read only by review_results.legacy_result.
     reject_note: Optional[str] = None
+    #: The review results of the document's current processing, oldest first and
+    #: the latest last, at most ``review_results.MAX_REVIEW_RESULTS``. Carried
+    #: into the next cycle by a reroute, a send-back or a routing hold.
+    recorded_results: list[ReviewResultEntry] = Field(default_factory=list)
     # Finalize
     finalize_token: Optional[str] = None
     finalize_execution_name: Optional[str] = None
@@ -290,6 +384,21 @@ class ReviewItemRecord(_Record):
     #: The sections that run extracts again, for an extraction start. Empty means
     #: every processed section.
     restart_sections: list[str] = Field(default_factory=list)
+    # Questionnaire and content, fixed when the item is queued (``presentation``)
+    #: The version of the queue's questionnaire the item answers; ``None`` when
+    #: the queue asked no questions when it was queued, and on an item written
+    #: before questionnaires existed or rewritten by a release that predates them.
+    questionnaire_version: Optional[int] = None
+    #: The queue whose questionnaire that version is, when it is not ``queue``: a
+    #: case item keeps its questions when it is moved. ``None`` reads as ``queue``.
+    questionnaire_queue: Optional[str] = None
+    #: ``edit``, ``view_only`` or ``hidden``; ``None`` reads as ``edit``.
+    extracted_data: Optional[str] = None
+    #: ``shown`` or ``not_shown``; ``None`` reads as ``shown``.
+    document_pages: Optional[str] = None
+    #: ``complete`` or ``rejected`` once the item's result is saved
+    #: (``RESULT#<cycleId>``); ``None`` when it has none.
+    result_outcome: Optional[str] = None
     # Other
     withdrawn_reason: Optional[str] = None
     withdrawn_at: Optional[str] = None
@@ -297,10 +406,55 @@ class ReviewItemRecord(_Record):
     history_count: int = 0
     history_truncated: bool = False
     expires_after: Optional[int] = None
+    #: The tracking row's ``ExpiresAfter`` when the item was placed: the TTL of the
+    #: cycle's history entries (``keys.history_ttl``), which must not take a HOLDING
+    #: item's provisional TTL. Activation fills it when it is missing.
+    history_expires_after: Optional[int] = None
 
     @property
     def ref(self) -> QueueRef:
         return QueueRef(profile=self.profile, queue=self.queue)
+
+    @property
+    def subject(self) -> Subject:
+        """``case`` for an item under a case key, else ``document``.
+
+        Read from the key, so an item in a case partition is never taken for a
+        document, even one whose ``Case`` map is missing.
+        """
+        return "case" if is_case_key(self.doc_key) else "document"
+
+    @property
+    def extracted_data_mode(self) -> str:
+        return self.extracted_data or "edit"
+
+    @property
+    def document_pages_mode(self) -> str:
+        return self.document_pages or "shown"
+
+    @property
+    def corrections_allowed(self) -> bool:
+        """Whether the item's extracted data may be corrected and regrouped."""
+        return self.extracted_data_mode == "edit"
+
+
+def presentation(queue: Any) -> dict[str, Any]:
+    """What an item of ``queue`` is fixed to when it is queued (or moved there).
+
+    The current questionnaire version when the queue asks questions, and the two
+    content settings. Read from a ``QueueDefinition``; anything without those
+    attributes reads as a queue with no questionnaire, in Edit mode.
+    """
+    questionnaire = getattr(queue, "questionnaire", None)
+    return {
+        "questionnaire_version": (
+            questionnaire.version
+            if questionnaire is not None and questionnaire.questions
+            else None
+        ),
+        "extracted_data": getattr(queue, "extracted_data", None) or "edit",
+        "document_pages": getattr(queue, "document_pages", None) or "shown",
+    }
 
 
 class DraftRecord(_Record):
@@ -391,12 +545,27 @@ class StatusRoutedBy(BaseModel):
     policy_failure_count: int = 0
 
 
+class StatusReviewResult(BaseModel):
+    """One review result, as a consumer sees it (``$defs.reviewResult``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    review_result: ReviewResult
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
+    review_note: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: str
+    review_queue: Optional[str] = None
+
+
 class StatusObject(BaseModel):
     """``<docKey>/review/status.json`` (schema ``status_object.schema.json``)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["1.1"] = "1.1"
+    schema_version: Literal["1.2"] = "1.2"
     document_key: str
     status: ReviewStatus
     sequence: int
@@ -410,12 +579,41 @@ class StatusObject(BaseModel):
     reason_count: int = 0
     sections_in_review: list[str] = Field(default_factory=list)
     escalated: bool = False
+    #: ``None`` for ``in_review`` and ``not_reviewed``.
     disposition: Optional[Literal["complete", "rejected"]] = None
     reviewer: Optional[str] = None
+    #: Set only when the latest result is ``rejected``.
     reject_reason: Optional[str] = None
     reject_note: Optional[str] = None
     routed_by: Optional[StatusRoutedBy] = None
+    # The latest review result, flat; ``None`` before any review ended.
+    review_result: Optional[ReviewResult] = None
+    review_reason: Optional[str] = None
+    review_reason_label: Optional[str] = None
+    review_target: Optional[str] = None
+    review_note: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    review_queue: Optional[str] = None
+    #: The earlier review results, oldest first (the latest is the flat fields).
+    review_results: list[StatusReviewResult] = Field(default_factory=list)
     timestamps: StatusTimestamps
+    #: The questionnaire results of the document's current processing, oldest
+    #: first, in the shape ``results.build_result`` gives them. Left out entirely
+    #: when there are none (``StatusObject.dump``).
+    results: Optional[list[dict[str, Any]]] = None
+
+    def model_dump(self, **kwargs: Any) -> dict[str, Any]:
+        """As pydantic dumps it, except that an object with no questionnaire
+        results has no ``results`` key at all, whoever dumps it."""
+        data = super().model_dump(**kwargs)
+        if self.results is None:
+            data.pop("results", None)
+        return data
+
+    def dump(self) -> dict[str, Any]:
+        """The object as written."""
+        return self.model_dump(mode="json")
 
 
 class TrackerReviewContext(BaseModel):

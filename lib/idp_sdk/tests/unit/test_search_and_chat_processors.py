@@ -564,7 +564,7 @@ class _FakeOrchestrator:
         self._events = events
         self.prompts: list[str] = []
         #: Set when the stream's ``finally`` runs, i.e. when the generator is
-        #: finalised. See ``test_a_stream_abandoned_at_the_result_event_is_never_closed``.
+        #: finalised. See ``test_a_stream_left_at_the_result_event_is_closed``.
         self.stream_finalised = False
 
     def stream_async(self, prompt: str):
@@ -580,6 +580,11 @@ class _FakeOrchestrator:
         return _stream()
 
 
+def _display_name(agent_id: str) -> str:
+    """The stand-in registry's ``agent_name`` for ``agent_id``: never the id itself."""
+    return agent_id.replace("-", " ")
+
+
 class _FakeAgentFactory:
     """Records how the orchestrator was composed."""
 
@@ -589,12 +594,25 @@ class _FakeAgentFactory:
         self.calls: list[dict] = []
 
     def list_available_agents(self) -> list[dict]:
+        """Entries in the shape ``IDPAgentFactory.list_available_agents`` returns.
+
+        Each ``agent_name`` differs from its ``agent_id`` (:func:`_display_name`),
+        so a test asserting names fails when the processor reads the wrong key and
+        falls back to the id.
+        """
         return [
-            {"agent_id": agent_id, "name": agent_id} for agent_id in self._agent_ids
+            {
+                "agent_id": agent_id,
+                "agent_name": _display_name(agent_id),
+                "agent_description": f"Stand-in for {agent_id}.",
+                "sample_queries": [],
+                "opt_in": OPT_IN_KINDS.get(agent_id),
+            }
+            for agent_id in self._agent_ids
         ]
 
     def create_conversational_orchestrator(
-        self, *, agent_ids, session_id, config, session, user_id
+        self, *, agent_ids, session_id, config, session, user_id, session_gate
     ):
         self.calls.append(
             {
@@ -603,6 +621,7 @@ class _FakeAgentFactory:
                 "config": config,
                 "session": session,
                 "user_id": user_id,
+                "session_gate": session_gate,
             }
         )
         return self._orchestrator
@@ -614,6 +633,20 @@ ALL_AGENT_IDS = [
     "Code-Intelligence-Agent",
 ]
 
+#: ``opt_in`` for the stand-in registry. ``registry.py`` sets it on the Code
+#: Intelligence Agent too; it is left out here on purpose, because the selection
+#: recognises that agent by id as well, and this keeps that path exercised.
+OPT_IN_KINDS = {"Remote-Tools-Agent": "external_mcp"}
+
+#: A registry holding every kind of agent the selection treats differently.
+REGISTRY_WITH_EVERY_KIND = [
+    "Analytics-Agent",
+    "Error-Analyzer-Agent",
+    "Code-Intelligence-Agent",
+    "Quick-Start-Agent",
+    "Remote-Tools-Agent",
+]
+
 CONFIG_SENTINEL = object()
 
 
@@ -623,7 +656,7 @@ def _agent_framework(
 ):
     """Install stand-ins for the two ``idp_common`` modules the processor imports.
 
-    Placed in ``sys.modules`` under the exact dotted names ``_ensure_orchestrator``
+    Placed in ``sys.modules`` under the exact dotted names the processor
     imports, which short-circuits the real import — including the Secrets Manager
     call the real ``factory`` package makes when it registers external MCP agents.
     Removed again by ``monkeypatch`` when the test ends.
@@ -777,7 +810,7 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch) as (factory, _):
             proc = _chat_processor()
 
-            proc._ensure_orchestrator()
+            proc.open_session()
 
             assert factory.calls[0]["agent_ids"] == [
                 "Analytics-Agent",
@@ -790,9 +823,90 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch) as (factory, _):
             proc = _chat_processor()
 
-            proc._ensure_orchestrator(enable_code_intelligence=True)
+            proc.open_session(enable_code_intelligence=True)
 
             assert factory.calls[0]["agent_ids"] == ALL_AGENT_IDS
+
+    @pytest.mark.parametrize(
+        ("code_intelligence", "external_mcp", "expected"),
+        [
+            (False, False, ["Analytics-Agent", "Error-Analyzer-Agent"]),
+            (
+                True,
+                False,
+                ["Analytics-Agent", "Error-Analyzer-Agent", "Code-Intelligence-Agent"],
+            ),
+            (
+                False,
+                True,
+                ["Analytics-Agent", "Error-Analyzer-Agent", "Remote-Tools-Agent"],
+            ),
+        ],
+    )
+    def test_the_agents_are_selected_as_on_the_agent_chat_routes(
+        self, aws_credentials, monkeypatch, code_intelligence, external_mcp, expected
+    ):
+        """Quick Start is never included, and each opt-in kind only when asked.
+
+        The same rule the Agent Chat processors apply through
+        ``idp_common.chat_session_agents.orchestrator_selection``.
+        """
+        with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND) as (factory, _):
+            proc = _chat_processor()
+
+            proc.open_session(
+                enable_code_intelligence=code_intelligence,
+                enable_external_mcp_agents=external_mcp,
+            )
+
+            assert factory.calls[0]["agent_ids"] == expected
+            assert proc.agent_ids == expected
+
+    def test_the_response_names_the_sessions_agents(self, aws_credentials, monkeypatch):
+        """``ChatResponse.agent_names`` is the orchestrator's agents, not the registry."""
+        with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND):
+            reply = _chat_processor().send_message("hi")
+
+            assert reply.agent_names == ["Analytics Agent", "Error Analyzer Agent"]
+
+    def test_the_processor_exposes_the_sessions_agent_names(
+        self, aws_credentials, monkeypatch
+    ):
+        """What ``idp-cli chat`` prints on its ``Agents:`` line."""
+        with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND):
+            proc = _chat_processor()
+            proc.open_session(enable_code_intelligence=True)
+
+            assert proc.agent_names == [
+                "Analytics Agent",
+                "Error Analyzer Agent",
+                "Code Intelligence Agent",
+            ]
+
+    def test_the_orchestrator_gets_the_session_gate(self, aws_credentials, monkeypatch):
+        """Once a data agent has returned a result, opt-in agents are refused.
+
+        The gate handed to the orchestrator is what its sub-agent tools consult
+        (``test_orchestrator_session_gate.py`` covers that half). Without it, an
+        opt-in agent the session was built with would run after Analytics in the
+        same conversation.
+        """
+        from idp_common.chat_session_agents import SessionAgentGate
+
+        with _agent_framework(monkeypatch, REGISTRY_WITH_EVERY_KIND) as (factory, _):
+            proc = _chat_processor()
+            proc.open_session(
+                enable_code_intelligence=True, enable_external_mcp_agents=True
+            )
+
+            gate = factory.calls[0]["session_gate"]
+            assert isinstance(gate, SessionAgentGate)
+            assert gate.allows("Code-Intelligence-Agent")
+            assert gate.allows("Remote-Tools-Agent")
+            gate.note_data_result("Analytics-Agent")
+            assert not gate.allows("Code-Intelligence-Agent")
+            assert not gate.allows("Remote-Tools-Agent")
+            assert gate.allows("Error-Analyzer-Agent")
 
     def test_a_generated_session_id_is_prefixed_and_short(
         self, aws_credentials, monkeypatch
@@ -807,7 +921,7 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch) as (factory, _):
             proc = _chat_processor()
 
-            proc._ensure_orchestrator()
+            proc.open_session()
 
             assert proc.session_id is not None
             assert proc.session_id.startswith("sdk-")
@@ -820,9 +934,9 @@ class TestOrchestratorComposition:
         """Shared ids would cross two callers' conversations in one memory row."""
         with _agent_framework(monkeypatch):
             first = _chat_processor()
-            first._ensure_orchestrator()
+            first.open_session()
             second = _chat_processor()
-            second._ensure_orchestrator()
+            second.open_session()
 
             assert first.session_id != second.session_id
 
@@ -832,7 +946,7 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch) as (factory, _):
             proc = _chat_processor()
 
-            proc._ensure_orchestrator(session_id="my-own-session")
+            proc.open_session(session_id="my-own-session")
 
             assert proc.session_id == "my-own-session"
             assert factory.calls[0]["session_id"] == "my-own-session"
@@ -848,7 +962,7 @@ class TestOrchestratorComposition:
         from idp_sdk._core import chat_processor
 
         with _agent_framework(monkeypatch) as (factory, _):
-            _chat_processor()._ensure_orchestrator(session_id="s")
+            _chat_processor().open_session(session_id="s")
 
             assert factory.calls[0]["user_id"] == chat_processor.SDK_MEMORY_OWNER
             assert chat_processor.SDK_MEMORY_OWNER
@@ -860,8 +974,8 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch) as (factory, _):
             proc = _chat_processor()
 
-            proc._ensure_orchestrator()
-            proc._ensure_orchestrator()
+            proc.open_session()
+            proc.open_session()
 
             assert len(factory.calls) == 1
 
@@ -877,19 +991,12 @@ class TestOrchestratorComposition:
         with _agent_framework(monkeypatch) as (factory, _):
             proc = _chat_processor(region="us-west-2")
 
-            proc._ensure_orchestrator()
+            proc.open_session()
 
             assert factory.calls[0]["session"].region_name == "us-west-2"
             assert factory.calls[0]["config"] is CONFIG_SENTINEL
 
 
-# The unfinalised-generator warning is emitted by the garbage collector, so it
-# surfaces against whichever test happens to be running when the collection
-# occurs rather than the one that caused it. It is suppressed for this class by
-# message — narrowly, so an unrelated RuntimeWarning is still reported — and the
-# behaviour it reflects is asserted deliberately in
-# `test_a_stream_abandoned_at_the_result_event_is_never_closed`.
-@pytest.mark.filterwarnings("ignore:coroutine method 'aclose':RuntimeWarning")
 class TestSendMessage:
     def test_the_streamed_data_events_are_concatenated_in_order(
         self, aws_credentials, monkeypatch
@@ -959,45 +1066,27 @@ class TestSendMessage:
 
             assert response.response == "The answer is 42."
 
-    @pytest.mark.filterwarnings("ignore::RuntimeWarning")
-    def test_a_stream_abandoned_at_the_result_event_is_never_closed(
+    def test_a_stream_left_at_the_result_event_is_closed(
         self, aws_credentials, monkeypatch
     ):
-        """DEFECT, pinned as-is: the orchestrator's stream is left unfinalised.
+        """The orchestrator's stream is closed when the turn stops reading it.
 
-        ``_collect_response`` leaves the ``async for`` with ``break`` on the
-        ``result`` event, which suspends the async generator rather than closing
-        it. Finalising a suspended async generator means awaiting ``aclose()`` on
-        the loop that created it — and ``run_async`` (``_core/async_utils.py``)
-        does ``loop.close()`` with no ``loop.shutdown_asyncgens()`` first. So the
-        generator's ``finally`` never runs: not at the ``break``, not when the
-        last reference goes, and not after an explicit ``gc.collect()`` (measured,
-        not inferred). Python reports it as ``RuntimeWarning: coroutine method
-        'aclose' ... was never awaited``, which this test suppresses because the
-        warning *is* the behaviour being pinned.
-
-        Observable consequence: any cleanup the orchestrator does in a ``finally``
-        — releasing the streaming Bedrock response, closing an MCP session — is
-        skipped on the **normal** path, since a ``result`` event ends every
-        successful turn. One abandoned stream per chat message, so it accumulates
-        over a long-running process rather than failing once and visibly.
-
-        The contrast is the point: a stream that runs to exhaustion (no ``result``
-        event) *is* finalised, so this is specifically the ``break``.
-
-        Pinned rather than fixed: the fix is in production code, either
-        ``shutdown_asyncgens()`` in ``run_async`` or draining the stream instead
-        of breaking.
+        ``_collect_response`` leaves the ``async for`` on the ``result`` event,
+        which suspends the async generator rather than finishing it, and
+        ``run_async`` closes its loop without ``shutdown_asyncgens()``, so nothing
+        else would ever finalise it. A suspended Strands stream keeps the agent's
+        invocation lock, so every later turn of the session would fail with
+        ``ConcurrencyException`` (``test_chat_opt_in_sessions.py`` drives a real
+        Strands agent through that). Both the stream that stopped early and one
+        that ran to its end are closed.
         """
         with _agent_framework(
             monkeypatch, events=[{"data": "answer"}, {"result": {}}, {"data": "x"}]
         ) as (_, orchestrator):
-            _chat_processor().send_message("q")
+            response = _chat_processor().send_message("q")
 
-            assert orchestrator.stream_finalised is False, (
-                "the stream is now finalised, so the leak is fixed — assert that "
-                "instead of relaxing this test"
-            )
+            assert response.response == "answer"
+            assert orchestrator.stream_finalised is True
 
         with _agent_framework(monkeypatch, events=[{"data": "answer"}]) as (
             _,
@@ -1005,9 +1094,7 @@ class TestSendMessage:
         ):
             _chat_processor().send_message("q")
 
-            assert drained.stream_finalised is True, (
-                "a stream that ends on its own must still be finalised"
-            )
+            assert drained.stream_finalised is True
 
     def test_events_that_are_neither_data_nor_result_are_ignored(
         self, aws_credentials, monkeypatch

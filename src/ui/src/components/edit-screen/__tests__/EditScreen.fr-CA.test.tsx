@@ -15,7 +15,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { I18n } from 'aws-amplify/utils';
 import { useIntl } from 'react-intl';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
@@ -146,7 +146,7 @@ const ready = (over: Partial<EditReady> = {}): EditModel => ({
     },
     board: null,
     history: { reviewActivity: [] },
-    skip: { header: 'Skip this item?', reasons: ['Other'], body: 'Why is it skipped?', run: vi.fn() },
+    release: { header: 'Release this item?', reasons: ['Other'], body: 'Why is it skipped?', run: vi.fn() },
     process: { run: vi.fn().mockResolvedValue(null) },
     refresh: vi.fn().mockResolvedValue(undefined),
     cancelTo: '/documents/in%2Fa.pdf',
@@ -270,7 +270,7 @@ describe('the edit page under fr-CA', () => {
         .map((b) => b.textContent),
     ).toEqual(['Modifier', 'Afficher']);
     view.setLocale('en');
-    await waitFor(() => expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Cancel', 'Save', 'Process Changes']));
+    await waitFor(() => expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Cancel', 'Save', 'Process Changes']));
     expect(menuNames()).toEqual(['Reports', 'More Actions']);
     expect(screen.getByRole('toolbar', { name: 'Edit the document or view its source' })).toBeInTheDocument();
   });
@@ -386,8 +386,8 @@ describe('the edit page under en', () => {
   it('reads today’s English in the bar, its hints, its menus and the Processing Report dialog', async () => {
     renderPage(ready());
     expect(await screen.findByText('Process Changes')).toBeInTheDocument();
-    expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Cancel', 'Save', 'Process Changes']);
-    expect(hintOf('Skip')).toBe('Give this item back to its queue, unassigned and not finished.');
+    expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Cancel', 'Save', 'Process Changes']);
+    expect(hintOf('Release')).toBe('Give this item back to its queue, unassigned and not finished.');
     expect(hintOf('Cancel')).toBe('Discard your unsaved changes and leave');
     expect(button('Cancel').getAttribute('aria-label')).toBe('Cancel and discard changes');
     const viewSwitch = screen.getByRole('toolbar', { name: 'Edit the document or view its source' });
@@ -423,8 +423,8 @@ describe('the edit page under en', () => {
     expect(modal().findHeader().getElement().textContent).toBe('Discard your unsaved changes?');
     expect(modalButtons()).toEqual(['Keep editing', 'Discard and leave']);
     act(() => modal().findFooter()!.findAllButtons()[0].click());
-    act(() => button('Skip').click());
-    expect(modalButtons()).toContain('Skip');
+    act(() => button('Release').click());
+    expect(modalButtons()).toContain('Release');
   });
 
   it('reads today’s English in History and the Field Edits table', async () => {

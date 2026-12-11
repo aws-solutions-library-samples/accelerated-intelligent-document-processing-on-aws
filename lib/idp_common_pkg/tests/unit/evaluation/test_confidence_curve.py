@@ -489,6 +489,248 @@ class TestEstimateForTarget:
         assert payload["calibration"]["reliable"] in (True, False)
 
 
+def _reference_walk(curve, confidences, fields_per_doc=cc.DEFAULT_FIELDS_PER_DOC):
+    """Residual error after every review depth, one entry per document: the
+    walk the estimator's figures must agree with, written out independently."""
+    ordered = sorted(-1.0 if c is None else float(c) for c in confidences)
+    errors = [
+        max(0.0, 1.0 - curve.accuracy_at(0.5 if c < 0 else c)) * fields_per_doc
+        for c in ordered
+    ]
+    total_fields = fields_per_doc * len(errors)
+    residuals, remaining = [], sum(errors)
+    for n in range(len(errors) + 1):
+        residuals.append(max(0.0, remaining) / total_fields)
+        if n < len(errors):
+            remaining -= errors[n]
+    return ordered, residuals
+
+
+class TestBurndownIsBounded:
+    """The burndown series has at most MAX_BURNDOWN_POINTS points whatever the set
+    size, keeps its endpoints and the target depth, and every total stays exact."""
+
+    CAP = cc.MAX_BURNDOWN_POINTS
+
+    def _check_points_against_reference(self, estimate, curve, confidences):
+        ordered, residuals = _reference_walk(curve, confidences)
+        for point in estimate.burndown:
+            n = point["docsReviewed"]
+            assert point["residualErrorPct"] == pytest.approx(
+                residuals[n] * 100.0, abs=2e-4
+            )
+            expected_cutoff = (
+                None if n == 0 or ordered[n - 1] < 0 else round(ordered[n - 1], 4)
+            )
+            assert point["cutoff"] == expected_cutoff
+        return residuals
+
+    def test_the_cap_is_500_points(self):
+        assert self.CAP == 500
+
+    @pytest.mark.parametrize("docs", [1, 120, CAP - 1])
+    def test_a_set_below_or_at_the_cap_keeps_every_depth(self, docs):
+        """CAP - 1 documents have CAP review depths (0..N), exactly the cap."""
+        curve = _calibrated_curve()
+        confidences = _doc_confidences(docs, seed=docs)
+        estimate = estimate_for_target(curve, 99.0, docs, confidences)
+
+        depths = [p["docsReviewed"] for p in estimate.burndown]
+        assert depths == list(range(docs + 1))
+        assert len(depths) <= self.CAP
+        self._check_points_against_reference(estimate, curve, confidences)
+
+    @pytest.mark.parametrize("docs", [CAP, CAP + 1, 5_000])
+    def test_a_set_past_the_cap_is_sampled_with_exact_endpoints(self, docs):
+        curve = _calibrated_curve()
+        confidences = _doc_confidences(docs, seed=docs)
+        estimate = estimate_for_target(curve, 99.0, docs, confidences)
+
+        depths = [p["docsReviewed"] for p in estimate.burndown]
+        assert len(depths) == self.CAP
+        assert depths == sorted(set(depths))
+        assert (depths[0], depths[-1]) == (0, docs)
+        # The target marker sits on a plotted point.
+        assert estimate.docs_to_review in depths
+        # Evenly spaced apart from the one point moved to the target depth.
+        gaps = {b - a for a, b in zip(depths, depths[1:])}
+        spacing = docs / (self.CAP - 1)
+        assert all(gap <= 2 * spacing + 1 for gap in gaps)
+
+        residuals = self._check_points_against_reference(estimate, curve, confidences)
+        # The endpoints are the whole-set baseline and zero.
+        assert estimate.burndown[0]["residualErrorPct"] == pytest.approx(
+            estimate.baseline_error * 100.0, abs=1e-4
+        )
+        assert estimate.burndown[-1]["residualErrorPct"] == 0.0
+        # Totals come from the whole ordering, not from the sampled points.
+        target = 0.01 + 1e-12
+        assert estimate.docs_to_review == next(
+            n for n, r in enumerate(residuals) if r <= target
+        )
+        assert estimate.residual_error == pytest.approx(
+            residuals[estimate.docs_to_review]
+        )
+        assert estimate.total_docs == docs
+
+    def test_a_set_far_past_the_cap_costs_the_same(self, monkeypatch):
+        """Ten million documents described by a 200-entry sample: the series is
+        still CAP points, and the curve is read once per distinct confidence, not
+        once per document."""
+        curve = _calibrated_curve()
+        sample = _doc_confidences(200, seed=3)
+        docs = 10_000_000
+        per_entry, extra = divmod(docs, len(sample))
+        counts = [per_entry + (1 if i < extra else 0) for i in range(len(sample))]
+
+        calls = []
+        real_accuracy_at = ConfidenceCurve.accuracy_at
+        monkeypatch.setattr(
+            ConfidenceCurve,
+            "accuracy_at",
+            lambda self, *a, **k: calls.append(1) or real_accuracy_at(self, *a, **k),
+        )
+        estimate = estimate_for_target(curve, 99.0, docs, sample, doc_counts=counts)
+        monkeypatch.setattr(ConfidenceCurve, "accuracy_at", real_accuracy_at)
+
+        assert len(calls) <= len(sample)
+        depths = [p["docsReviewed"] for p in estimate.burndown]
+        assert len(depths) == self.CAP
+        assert (depths[0], depths[-1]) == (0, docs)
+        assert estimate.docs_to_review in depths
+        assert estimate.burndown[-1]["residualErrorPct"] == 0.0
+        assert estimate.burndown[-1]["cutoff"] == round(max(sample), 4)
+        assert estimate.total_docs == docs
+
+        # Same distribution as 200 documents scaled up, so the same review share
+        # and baseline as the 200-document estimate within one document per 200.
+        small = estimate_for_target(curve, 99.0, len(sample), sample)
+        assert estimate.baseline_error == pytest.approx(small.baseline_error)
+        assert estimate.docs_to_review / docs == pytest.approx(
+            small.docs_to_review / len(sample), abs=1 / len(sample)
+        )
+
+    def test_counts_match_a_materialised_list(self):
+        """doc_counts is the same estimate as the list it stands for."""
+        curve = _calibrated_curve()
+        sample = _doc_confidences(40, seed=5) + [None, None]
+        docs = 450
+        per_entry, extra = divmod(docs, len(sample))
+        counts = [per_entry + (1 if i < extra else 0) for i in range(len(sample))]
+        repeated = (sample * (per_entry + 1))[:docs]
+
+        weighted = estimate_for_target(curve, 98.0, docs, sample, doc_counts=counts)
+        listed = estimate_for_target(curve, 98.0, docs, repeated)
+        assert weighted.to_dict() == listed.to_dict()
+
+    @staticmethod
+    def _expanded(runs):
+        return [value for value, count in runs for _ in range(count)]
+
+    def test_without_confidences_documents_spread_across_the_bins(self):
+        runs = cc._worst_first_runs(None, None, 23)
+        assert self._expanded(runs) == sorted(
+            cc.bin_midpoint(i % cc.BIN_COUNT) for i in range(23)
+        )
+        estimate = estimate_for_target(_calibrated_curve(), 99.0, 2_000, None)
+        assert len(estimate.burndown) == self.CAP
+        assert estimate.burndown[-1]["docsReviewed"] == 2_000
+
+    def test_a_short_sample_is_filled_quantile_preserving(self):
+        """Fewer confidences than documents and no counts: the measured values are
+        repeated over the remainder, the unscored ones are not."""
+        sample = [0.9, None, 0.3, 0.6, 0.3, 0.75, 0.1]
+        total = 31
+        ordered = sorted(-1.0 if c is None else c for c in sample)
+        measured = [c for c in ordered if c >= 0]
+        missing = total - len(ordered)
+        reference = sorted(
+            ordered
+            + [measured[int(i * len(measured) / missing)] for i in range(missing)]
+        )
+        assert self._expanded(cc._worst_first_runs(sample, None, total)) == reference
+
+    def test_a_sample_longer_than_the_set_keeps_its_worst_documents(self):
+        sample = [0.9, None, 0.3, 0.6, 0.3]
+        runs = cc._worst_first_runs(sample, None, 3)
+        assert self._expanded(runs) == [-1.0, 0.3, 0.3]
+
+    @staticmethod
+    def _interpolated(burndown, depth):
+        """The residual a chart drawing straight lines between points shows."""
+        for left, right in zip(burndown, burndown[1:]):
+            a, b = left["docsReviewed"], right["docsReviewed"]
+            if a <= depth <= b:
+                share = (depth - a) / (b - a)
+                return left["residualErrorPct"] + share * (
+                    right["residualErrorPct"] - left["residualErrorPct"]
+                )
+        raise AssertionError(f"depth {depth} is outside the series")
+
+    @pytest.mark.parametrize(
+        "sample, counts",
+        [
+            # Three low-confidence documents hold most of the expected error, then
+            # a long, almost error-free tail: the drop ends inside the even grid's
+            # first step (about four documents).
+            ([0.05, 0.99], [3, 1_997]),
+            # Two steep steps over twelve documents of a hundred thousand, where one
+            # grid step is about two hundred.
+            ([0.05, 0.15, 0.99], [7, 5, 99_988]),
+        ],
+    )
+    def test_a_sharp_early_drop_is_drawn_exactly(self, sample, counts):
+        """Past the cap, straight lines through the plotted points reproduce the
+        residual at every review depth, including inside a drop that spans fewer
+        documents than one step of the even grid."""
+        # Low confidence is always wrong and high confidence almost always right,
+        # so nearly all the expected error sits in the first few documents.
+        curve = ConfidenceCurve.from_observations(
+            [(0.99, True)] * 10_000 + [(0.05, False)] * 500 + [(0.15, False)] * 500
+        )
+        docs = sum(counts)
+        estimate = estimate_for_target(curve, 99.0, docs, sample, doc_counts=counts)
+
+        burndown = estimate.burndown
+        depths = [p["docsReviewed"] for p in burndown]
+        assert len(depths) == self.CAP
+        assert depths == sorted(set(depths))
+        assert (depths[0], depths[-1]) == (0, docs)
+        assert estimate.docs_to_review in depths
+        # Every place the per-document error changes is a plotted point.
+        boundary = 0
+        for count in counts[:-1]:
+            boundary += count
+            assert boundary in depths
+
+        repeated = [c for c, n in zip(sample, counts) for _ in range(n)]
+        _, residuals = _reference_walk(curve, repeated)
+        # The drop is sharp: the first few documents carry most of the error.
+        head = sum(counts[:-1])
+        assert residuals[head] < 0.5 * residuals[0]
+        for depth in range(docs + 1):
+            assert self._interpolated(burndown, depth) == pytest.approx(
+                residuals[depth] * 100.0, abs=5e-4
+            ), depth
+
+    def test_more_boundaries_than_the_cap_fall_back_to_the_even_grid(self):
+        curve = _calibrated_curve()
+        sample = [i / 2_000 for i in range(2_000)]
+        estimate = estimate_for_target(
+            curve, 99.0, 20_000, sample, doc_counts=[10] * 2_000
+        )
+        depths = [p["docsReviewed"] for p in estimate.burndown]
+        assert len(depths) == self.CAP
+        assert (depths[0], depths[-1]) == (0, 20_000)
+        assert estimate.docs_to_review in depths
+
+    def test_doc_counts_must_match_the_confidences(self):
+        with pytest.raises(ValueError):
+            estimate_for_target(
+                _calibrated_curve(), 99.0, 10, [0.5, 0.6], doc_counts=[5]
+            )
+
+
 class TestReliabilityTable:
     def test_exposes_observed_and_blended_accuracy_per_bin(self):
         curve = _calibrated_curve()

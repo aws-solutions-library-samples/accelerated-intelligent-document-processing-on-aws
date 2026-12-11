@@ -9,7 +9,7 @@ import react from '@vitejs/plugin-react';
  * IDP Feature UI — Vite config.
  *
  * Produces a single UMD bundle at `dist/ui-bundle.js`. React, ReactDOM,
- * Cloudscape, aws-amplify, and react-router-dom are ALL externalised so the
+ * Cloudscape, aws-amplify, and react-router-dom (and react-router) are ALL externalised so the
  * feature bundle is small and shares the host's library instances (avoiding
  * the classic "two copies of React" crashes).
  *
@@ -110,6 +110,10 @@ export default defineConfig({
         'react-dom',
         'react-dom/client',
         'react-router-dom',
+        // React Router 7 code may import the core package directly. Its exports are
+        // in the same host global, so it is not bundled as a second router copy.
+        'react-router',
+        'react-router/dom',
         // components + design-tokens resolve to host globals. collection-hooks
         // is NOT external — the host exposes no global for it, and it's a tiny
         // pure-logic package (React itself stays external), so it's bundled.
@@ -122,6 +126,8 @@ export default defineConfig({
           'react-dom': 'ReactDOM',
           'react-dom/client': 'ReactDOM',
           'react-router-dom': 'ReactRouterDOM',
+          'react-router': 'ReactRouterDOM',
+          'react-router/dom': 'ReactRouterDOM',
           'aws-amplify': 'awsAmplify',
           // `generateClient` lives in the aws-amplify/api subpath; the host
           // exposes it as its own `awsAmplifyApi` global (see

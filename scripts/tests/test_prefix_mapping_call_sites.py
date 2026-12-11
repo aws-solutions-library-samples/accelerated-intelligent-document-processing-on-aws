@@ -73,8 +73,9 @@ CALL_SITES = {
         "the dry run the upload panel shows the user before they upload"
     ),
     "lib/idp_common_pkg/idp_common/run_plan/reprocess.py": (
-        "re-resolves on a re-run, for the reprocess resolver and every other caller "
-        "of the reprocess service"
+        "re-resolves on a re-run that names a profile or is of a document with no "
+        "recorded profile, for the reprocess resolver and every other caller of the "
+        "reprocess service"
     ),
     "src/lambda/agentcore_mcp_handler/tools/batch_run.py": (
         "the MCP process tool's check, for a caller with a configuration scope, of "
@@ -137,6 +138,26 @@ def test_every_call_site_injects_every_seam(rel):
             f"{missing}. {CALL_SITES[rel]}, so a seam it omits is a question it "
             "answers differently from the ingest path. See this module's docstring "
             "for the two divergences that produced this gate."
+        )
+
+
+#: The document's attributes and the attribute mappings (#1851). Not seams, but the
+#: same argument applies: a call site that omits them answers a different question
+#: from ingest, and the one that matters most is the scope check, which covers an
+#: attribute-mapped profile only where the resolver is told about it.
+ATTRIBUTE_INPUTS = ("attributes", "attribute_mappings")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rel", sorted(CALL_SITES))
+def test_every_call_site_passes_the_attribute_inputs(rel):
+    for call in _resolve_calls(REPO_ROOT / rel):
+        supplied = {kw.arg for kw in call.keywords if kw.arg}
+        missing = [name for name in ATTRIBUTE_INPUTS if name not in supplied]
+        assert not missing, (
+            f"{rel}:{call.lineno} resolves a configuration assignment without "
+            f"{missing}, so an attribute mapping that ingest applies is invisible "
+            "to it — including to its scope check."
         )
 
 
