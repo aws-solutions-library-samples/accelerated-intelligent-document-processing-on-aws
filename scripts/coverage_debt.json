@@ -102,6 +102,7 @@
         "idp_common/assessment/service.py": 81.65,
         "idp_common/assessment/threshold_resolver.py": 95.6,
         "idp_common/attribute_lookup.py": 93.04,
+        "idp_common/aws_retry.py": 100.0,
         "idp_common/bda/__init__.py": 100.0,
         "idp_common/bda/bda_blueprint_creator.py": 90.57,
         "idp_common/bda/bda_blueprint_service.py": 99.9,

@@ -17,6 +17,7 @@ import logging
 from dataclasses import dataclass
 from boto3.dynamodb.types import Binary
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 from idp_common.ddb_numbers import coerce_int
 
 from .models import (
@@ -336,7 +337,9 @@ class ConfigurationManager:
             )
 
         self.region = region
-        self.dynamodb = boto3.resource("dynamodb", region_name=self.region)
+        self.dynamodb = boto3.resource(
+            "dynamodb", region_name=self.region, config=DYNAMODB_RETRY_CONFIG
+        )
         self.table = self.dynamodb.Table(table_name)  # pyright: ignore[reportAttributeAccessIssue]
         self.table_name = table_name
         # Revision history for Configuration Profiles. Disabled (no-op) when no

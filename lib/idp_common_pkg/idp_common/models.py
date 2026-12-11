@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
+from idp_common.aws_retry import S3_RETRY_CONFIG
+
 logger = logging.getLogger(__name__)
 
 
@@ -1575,7 +1577,7 @@ class Document:
         try:
             import boto3
 
-            s3_client = boto3.client("s3")
+            s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
             response = s3_client.head_object(Bucket=input_bucket, Key=input_key)
             metadata = response.get("Metadata", {})
             # Attribute VALUES are never logged: an account or claim number can be
@@ -1685,7 +1687,7 @@ class Document:
         from idp_common.utils.transient_errors import reraise_if_transient
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         # Create a basic document structure
         document = cls(
@@ -1847,7 +1849,7 @@ class Document:
         import boto3
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         # Generate unique S3 key with timestamp
         timestamp = str(int(time.time() * 1000))  # milliseconds for uniqueness
@@ -1922,7 +1924,7 @@ class Document:
         from idp_common.utils import parse_s3_uri
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         try:
             # Extract S3 key from URI

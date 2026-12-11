@@ -105,14 +105,6 @@ global_settings:
     # NOTE: rule_id here assumes ASH reports the advisory id verbatim. If a re-scan
     # still shows these, check the id ASH actually emits and adjust — do not widen
     # to a path-only entry, which would suppress every finding on the manifest.
-    - rule_id: 'GHSA-j6g5-3hh3-pgw8'
-      path: 'lib/idp_common_pkg/**'
-      reason: >-
-        bedrock-agentcore: not reachable. The advisory is in the SDK's
-        install_packages() helper, which this repo never calls (only
-        writeFiles/listFiles/executeCode). The fix (1.18.1) also requires
-        boto3>=1.43.31 against a deliberate boto3<1.43.0 pin. See the [agents]
-        extra in lib/idp_common_pkg/pyproject.toml.
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-

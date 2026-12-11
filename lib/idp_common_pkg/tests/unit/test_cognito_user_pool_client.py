@@ -68,12 +68,44 @@ def _sample(shape) -> Any:
     return "x" * max(1, int(shape.metadata.get("min", 1)))
 
 
+#: Fields ``UpdateUserPoolClient`` accepts that ``DescribeUserPoolClient`` never
+#: returns. The helper can send back only what describe returned, so it never sends
+#: these, and that is correct only while omitting one leaves the client unchanged.
+#: Each entry records where AWS says so; a new one fails
+#: ``test_every_update_only_field_is_known`` until someone has checked the same.
+UPDATE_ONLY_OMISSION_IS_UNCHANGED = {
+    # UpdateUserPoolClient docs: "If you omit this parameter, Amazon Cognito
+    # doesn't change how it manages the existing secret." Added in botocore 1.43.
+    "PublishSecretsInAWSSecretsManager",
+}
+
+
+def _describe_members(cognito) -> Dict[str, Any]:
+    output = cognito.meta.service_model.operation_model(
+        "DescribeUserPoolClient"
+    ).output_shape
+    return dict(output.members["UserPoolClient"].members)
+
+
+def _update_only_fields(cognito) -> set:
+    return set(updatable_client_fields(cognito)) - set(_describe_members(cognito))
+
+
 def _every_writable_field(cognito) -> Dict[str, Any]:
-    """A described client carrying every field the update accepts, plus read-only."""
-    input_shape = cognito.meta.service_model.operation_model(
-        "UpdateUserPoolClient"
-    ).input_shape
-    described = {name: _sample(member) for name, member in input_shape.members.items()}
+    """A described client carrying every field describe can return that the update
+    accepts, plus the read-only ones.
+
+    Sampled from the describe output shape, so the stubbed describe response is
+    itself validated against the real model. An update-only field cannot appear in
+    a describe response at all; those are covered by
+    ``test_every_update_only_field_is_known``.
+    """
+    accepted = updatable_client_fields(cognito)
+    described = {
+        name: _sample(member)
+        for name, member in _describe_members(cognito).items()
+        if name in accepted
+    }
     described.update(UserPoolId=POOL, ClientId=CLIENT, **READ_ONLY)
     return described
 
@@ -109,6 +141,21 @@ def test_every_writable_field_is_sent_back_and_read_only_ones_are_not():
             cognito, POOL, CLIENT, ExplicitAuthFlows=["ALLOW_USER_SRP_AUTH"]
         )
         stub.assert_no_pending_responses()
+
+
+def test_every_update_only_field_is_known():
+    """A field the update accepts but describe never returns is never preserved,
+    because the helper has nothing to send back. That is safe only if omitting it
+    leaves the client as it was, which is a property of the API documented per
+    field rather than anything the model states, so each one is listed by hand."""
+    unknown = _update_only_fields(_cognito()) - UPDATE_ONLY_OMISSION_IS_UNCHANGED
+    assert not unknown, (
+        f"UpdateUserPoolClient accepts {sorted(unknown)}, which describe never "
+        "returns, so update_user_pool_client_preserving never sends it. Check the "
+        "UpdateUserPoolClient documentation for what omitting it does; if it leaves "
+        "the client unchanged, add it to UPDATE_ONLY_OMISSION_IS_UNCHANGED with that "
+        "citation, and if it does not, the helper needs to handle it."
+    )
 
 
 def test_a_described_field_the_update_does_not_model_is_not_sent():

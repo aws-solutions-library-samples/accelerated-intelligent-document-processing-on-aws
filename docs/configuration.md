@@ -899,6 +899,8 @@ Calls through the `idp_common` Bedrock client (Converse and embeddings) and agen
 
 The solution tracks metrics for throttling events and successful retries, viewable in the CloudWatch dashboard.
 
+Tracking-table writes, configuration reads and document payloads retry inside the call before a step sees an error: 6 attempts for DynamoDB and 5 for S3, in botocore's `standard` retry mode. That covers the `idp_common` clients named in `idp_common/aws_retry.py`; every other client, in the library and in individual Lambda functions, keeps botocore's default. That is set by the solution rather than left to botocore's default, which since botocore 1.44.0 gives DynamoDB 4 attempts and rides out a 5-second throttle burst far less often. A call that still fails is reported as transient, so the step is retried as described below. See the [DynamoDB module README](../lib/idp_common_pkg/idp_common/dynamodb/README.md#retries).
+
 ### Step Functions Retry Configuration
 
 The state machine retries each processing task on **transient** failures only. Step
