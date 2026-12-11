@@ -3,7 +3,8 @@
 
 """A Step Functions client and histories for a failure inside a DISTRIBUTED Map.
 
-A document of more than 100 sections runs its section loop as
+A document of more sections than ``CheckSectionCount`` admits inline runs its
+section loop as
 ``ProcessSectionsDistributed``, whose iterations are child executions (#2498), and a
 section's shard Map is DISTRIBUTED on either route. The document's history then ends
 on the Map state's ``MapRunFailed`` and a ``Fail`` state, and the task that failed is

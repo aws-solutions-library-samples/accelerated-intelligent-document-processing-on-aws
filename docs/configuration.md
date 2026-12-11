@@ -1048,8 +1048,8 @@ sections and a Choice routes on the count:
 
 | Sections | Extraction and assessment | Policy rule validation |
 |---|---|---|
-| Up to 75, zero included | `ProcessSections` (INLINE) | `ValidatePolicyRulesBySection` (INLINE) |
-| More than 75 | `ProcessSectionsDistributed` (DISTRIBUTED) | `ValidatePolicyRulesBySectionDistributed` (DISTRIBUTED) |
+| Up to 40, zero included | `ProcessSections` (INLINE) | `ValidatePolicyRulesBySection` (INLINE) |
+| More than 40 | `ProcessSectionsDistributed` (DISTRIBUTED) | `ValidatePolicyRulesBySectionDistributed` (DISTRIBUTED) |
 
 **Why there is a gate.** An INLINE Map spends two limits of the document's own
 execution. Every iteration's events count toward its 25,000-event history, about 31
@@ -1065,14 +1065,27 @@ neither limit grows with the section count. One section's child execution writes
 most a few hundred events, even with every retrier exhausted, because the shards of a
 sharded section are child executions of a further Distributed Map (below).
 
-**Why 75.** It is the largest round count that keeps the INLINE branch inside both
-limits under the worst assumptions: every retrier of every section exhausted, every
-other state of the execution exhausted too, both loops in one execution, and section
-results sized for a 63-character bucket name and a 200-character object key with half
-the payload kept for the rest of the state. Those bounds come out at about 103
-sections for the history and about 76 for the payload.
-`patterns/unified/tests/test_workflow_map_scaling.py` recomputes them from the
-definition and fails if the threshold passes either.
+**Why 40.** It is the largest round count that keeps the INLINE branch inside both
+limits on the worst run the definition allows, and the bound covers exactly these
+assumptions:
+
+- **History:** every retrier on every section's longest path exhausted, about 180
+  events for an extraction section and 50 for a rule-validation section (about 31 and
+  9 with no retries), and every other state of the execution exhausted too, all of
+  its exclusive branches counted.
+- **Payload:** both result arrays at their largest at once. Every path out of a
+  section returns only `{section_id, document}`, and the largest `document` is the
+  reference the extraction and rule-validation skip branches return, which lists
+  every section id. It is sized for a 63-character bucket name, a 200-character
+  object key, a configuration mapping prefix as long as the key, the longest
+  configuration source and the longest configuration profile name, with half of the
+  256 KiB kept for the rest of the state.
+
+Those bounds come out at about 103 sections for the history and 45 for the payload.
+`patterns/unified/tests/test_workflow_map_scaling.py` recomputes both from the
+definition and fails if the threshold passes either. An object key longer than 200
+characters, or several of the assumptions above at once with a key near the S3
+maximum, is outside what the bound covers.
 
 An ordinary document therefore runs as it always has: one execution history, no Map
 Run, no S3 export. Both Maps of a pair run at most 10 sections at once, write their
@@ -1089,8 +1102,10 @@ Three things are particular to the DISTRIBUTED branch:
 - **Its states carry the word `Child`.** A state machine may not hold two states of
   one name, so the DISTRIBUTED processor is the INLINE one with every state renamed
   (`ExtractionStep` is `ChildExtractionStep`, `PostExtractionHook` is
-  `PostChildExtractionHook`). The two processors are otherwise identical, and the test
-  above fails if they drift: change one and make the same change to the other.
+  `PostChildExtractionHook`). A Fail state's error code is not renamed, so a shard
+  failure reports `ExtractionShardMapFailed` on both branches. The two processors are
+  otherwise identical, and the test above fails if they drift: change one and make the
+  same change to the other.
 - **Inside a child execution, `$$.Execution` is the child's.** Its `Id` is the child's
   ARN and its `Input` is the section's input, so `ProcessSectionsDistributed` passes
   the document execution's ARN and input in each section's input as `execution_arn` and

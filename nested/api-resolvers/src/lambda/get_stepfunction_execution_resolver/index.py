@@ -22,22 +22,21 @@ from idp_common.config_scope import (
 
 # The failure vocabulary is shared with the three other readers of an execution history,
 # because four private copies of it is how this class of defect kept reopening, and so
-# is the reading of a DISTRIBUTED Map's child executions. The module imports nothing
-# outside the standard library, so it is in Lambda Layer 1 (core) alongside
-# `config_scope` with no packaging change.
+# are the rules for which Map Run and which child execution a failure is in. The module
+# imports nothing outside the standard library, so it is in Lambda Layer 1 (core)
+# alongside `config_scope` with no packaging change.
 from idp_common.stepfunctions_history import (
     DEFAULT_CHILD_DEPTH,
     FAILED_CHILD_STATUSES,
     FAILURE_RECOVERY_EVENTS,
     MAP_RUN_STARTED,
-    STATE_ENTERED_SUFFIX,
     TASK_LEVEL_FAILURE_EVENTS,
     execution_events,
     failure_detail_key,
+    first_failed_child,
     list_map_run_children,
-    map_run_arns,
     terminal_failure,
-    to_chronological,
+    terminal_map_run_arn,
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -417,7 +416,9 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         # Process execution details
         parse_start_time = datetime.now()
         logger.info("Starting to parse execution history")
-        steps = _steps_with_child_executions(stepfunctions, all_events)
+        steps = _steps_with_child_executions(
+            stepfunctions, all_events, execution_response.get("status")
+        )
         parse_duration = (datetime.now() - parse_start_time).total_seconds()
         logger.info(
             f"Parsed execution history into {len(steps)} steps in {parse_duration:.2f} seconds"
@@ -719,8 +720,21 @@ def _error_with_cause(error: str, cause: str) -> str:
     return f"{error}: {json.dumps(cause_json, indent=2)}"
 
 
+#: The section loops' DISTRIBUTED Maps. A document of more sections than
+#: ``CheckSectionCount`` admits inline runs each section as a child execution of one of
+#: these (#2498), so theirs are the Map Runs listed on every call: the sections are not
+#: in the document's own history otherwise. The test suite checks the names against the
+#: workflow definition.
+SECTION_MAP_STATES = frozenset(
+    {"ProcessSectionsDistributed", "ValidatePolicyRulesBySectionDistributed"}
+)
+
+#: Execution statuses whose history holds no terminal failure to follow: the execution
+#: ended well, or is still running, where a shard Map's ``Retry`` may not have started
+#: the Map Run that replaces the one that failed.
+_NO_TERMINAL_FAILURE_STATUSES = frozenset({"RUNNING", "SUCCEEDED"})
+
 MAX_SAMPLED_CHILD_HISTORIES = 5
-MAX_LISTED_MAP_RUNS = 10
 _CHILD_STEP_STATUS = {"FAILED": "FAILED", "TIMED_OUT": "FAILED"}
 _SAMPLE_RANK = {"RUNNING": 0, "SUCCEEDED": 1}
 
@@ -754,47 +768,6 @@ def _history_detail(
     return None
 
 
-def _failing_map_run(events: List[Dict[str, Any]]) -> Optional[str]:
-    """The Map Run the execution's last task-level failure is, or ``None``.
-
-    ``None`` unless that failure is a ``MapRunFailed``. A Map Run the Map's ``Retry``
-    recovered is normally followed by the failure the execution did end on, so it is
-    not chosen; with no later task-level failure (an execution that timed out after
-    the recovery) it is, as :func:`terminal_failure` names its state. The Map Run is
-    found by walking ``previousEventId`` back to its ``MapRunStarted``, and failing
-    that, it is the latest Map Run started before the failure.
-    """
-    ordered = to_chronological(events)
-    failure = None
-    position = 0
-    for index, event in enumerate(ordered):
-        if event.get("type") in TASK_LEVEL_FAILURE_EVENTS:
-            failure, position = event, index
-    if not failure or failure.get("type") != "MapRunFailed":
-        return None
-    by_id = {e["id"]: e for e in ordered if isinstance(e.get("id"), int)}
-    current = failure
-    while isinstance(current.get("id"), int):
-        previous_id = current.get("previousEventId")
-        if (
-            not isinstance(previous_id, int)
-            or isinstance(previous_id, bool)
-            or previous_id >= current["id"]
-        ):
-            break
-        previous = by_id.get(previous_id)
-        if previous is None or previous.get("type", "").endswith(STATE_ENTERED_SUFFIX):
-            break
-        if previous.get("type") == MAP_RUN_STARTED:
-            found = map_run_arns([previous])
-            if found:
-                return found[0]
-            break
-        current = previous
-    earlier = map_run_arns(ordered[:position])
-    return earlier[-1] if earlier else None
-
-
 def _own_failure(events: List[Dict[str, Any]]) -> Optional[str]:
     """A child execution's terminal failure, naming the state it failed in."""
     failure = terminal_failure(events)
@@ -805,77 +778,50 @@ def _own_failure(events: List[Dict[str, Any]]) -> Optional[str]:
     return f"{state}: {text}" if state else text
 
 
-def _child_failure(
-    events: List[Dict[str, Any]], children: List[Dict[str, Any]]
-) -> Optional[str]:
-    """The failure of the child execution the failed Map Run in ``events`` names.
-
-    ``children`` are the child records of the Map Runs ``events`` records. Followed
-    down while each failure is itself a Map Run's, so a section that failed on its
-    shard Map reports the shard's step and error. Of several failed children the
-    first to stop is taken: the Map Runs here tolerate no failure, so that is the
-    one that failed the Map Run. ``None`` when ``events`` did not fail on a Map Run
-    or no failed child of it was read.
-    """
-    run = _failing_map_run(events)
-    failed = [
-        child
-        for child in children
-        if run
-        and child["mapRunArn"] == run
-        and child["status"] in FAILED_CHILD_STATUSES
-        and child["events"]
-    ]
-    if not failed:
-        return None
-    first = min(failed, key=lambda child: child["stopDate"] or "")
-    return _child_failure(first["events"], first["children"]) or _own_failure(
-        first["events"]
-    )
-
-
 def _steps_with_child_executions(
-    client: Any, events: List[Dict[str, Any]]
+    client: Any, events: List[Dict[str, Any]], status: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """The execution's steps, with those its DISTRIBUTED Maps ran in child executions.
 
-    A document of more sections than `CheckSectionCount` admits inline runs its section
-    Maps DISTRIBUTED (#2498),
-    and a section that shards its extraction runs the shard Map DISTRIBUTED at any
-    size. A DISTRIBUTED Map's iterations are child executions, so the history holds
-    the Map state and its ``MapRunStarted`` and none of the steps. This brings them
-    back in the shape an INLINE Map already has: the Map step carries
-    ``mapIterations`` and one ``mapIterationDetails`` entry per child, named
-    ``<Map> (Iteration n)`` in the children's start order, and the steps of every
-    child whose history is read join the list, under their INLINE names (see
-    :func:`_inline_state_name`). An INLINE Map also lists its iterations as steps of
-    their own; a DISTRIBUTED Map's do not, because a large document has hundreds and
-    the viewer already lists ``mapIterationDetails`` in its timeline.
+    A DISTRIBUTED Map's iterations are child executions, so the history holds the Map
+    state and its ``MapRunStarted`` and none of the steps. The children of two kinds of
+    Map Run are read back, and of no other:
 
-    A failure is attributed to the child's step: the Map step reads "Map state
-    failed: k of n iterations failed", as an INLINE Map does, each failed iteration
-    and the execution's own failure name the step the child failed in and its error,
-    and the child's failed step is in the list. Without this the execution's error
-    named the ``Fail`` state its Map Run's failure was caught into.
+    * the Map Runs of :data:`SECTION_MAP_STATES`, so a document too large to run its
+      sections INLINE still shows every section; and
+    * the Map Run the execution's terminal failure ended in, followed down to the child
+      the failure is in (see :func:`_failure_path`), so the error names the step that
+      failed rather than the ``Fail`` state its Map Run's failure was caught into.
+      ``status`` is the execution's; a ``RUNNING`` or ``SUCCEEDED`` one has no terminal
+      failure, and ``None`` leaves the question to the history.
 
-    **What one call costs.** A history that records no Map Run costs nothing beyond
-    its own. Otherwise:
+    Every sharded section starts a DISTRIBUTED shard Map Run, so a document whose
+    sections ran INLINE records one per sharded section. None of those is listed unless
+    the execution failed on it, so such a document costs its own history and no more on
+    every refresh of the viewer, and its steps are :func:`parse_execution_history`'s.
 
-    * ``ListExecutions``, every page, for each Map Run of a Map state that failed and
-      for at most :data:`MAX_LISTED_MAP_RUNS` other Map Runs, so every iteration's
-      status is shown and counted. The pages grow with the Map's item count. The
-      bound on the others is for a document of no more sections than `CheckSectionCount`
-      admits inline, which runs them
-      INLINE and whose every sharded section starts a Map Run in its history.
-    * ``GetExecutionHistory``, every page, for every ``FAILED`` and ``TIMED_OUT``
-      child listed, because that history is where the failure is.
+    A listed Map Run's Map step carries ``mapIterations`` and one ``mapIterationDetails``
+    entry per child, named ``<Map> (Iteration n)`` in the children's start order, as an
+    INLINE Map does, and the steps of every child whose history is read join the list
+    under their INLINE names (see :func:`_inline_state_name`). An INLINE Map also lists
+    its iterations as steps of their own; a DISTRIBUTED Map's do not, because a large
+    document has hundreds and the viewer already lists ``mapIterationDetails`` in its
+    timeline. The Map step of a failed Map Run reads "Map state failed: k of n
+    iterations failed", as an INLINE Map does, a failed iteration's error names the
+    step its child failed in, and the execution's own error names the step the terminal
+    failure is in.
+
+    **What one call costs**, beyond the history:
+
+    * ``ListExecutions``, every page, for each Map Run of a section Map and for the Map
+      Run on the failure path at each level, to the helper's depth.
+    * ``GetExecutionHistory``, every page, for every ``FAILED`` and ``TIMED_OUT`` child
+      of a section Map, and for the child on the failure path at each level.
     * ``GetExecutionHistory``, one page (1000 events, more than a section's history
-      holds), for at most :data:`MAX_SAMPLED_CHILD_HISTORIES` other children:
-      running ones first, then those that succeeded, then the rest (aborted,
-      awaiting redrive), in start order. A document of any size shows the steps of
-      a few sections rather than reading hundreds of histories.
-    * Map Runs recorded inside a child that was read, to the helper's depth (the
-      section child holds its shard Map Run), within the same two bounds.
+      holds), for at most :data:`MAX_SAMPLED_CHILD_HISTORIES` other section children:
+      running ones first, then those that succeeded, then the rest (aborted, awaiting
+      redrive), in start order. A document of any size shows the steps of a few
+      sections rather than reading hundreds of histories.
 
     The failed terms are bounded by the workflow rather than here: each of its
     DISTRIBUTED Maps tolerates no failed child and runs at most ``MaxConcurrency``
@@ -884,10 +830,20 @@ def _steps_with_child_executions(
     permission) is logged and the execution's own steps are returned.
     """
     steps = _parse_steps(events)
-    if not map_run_arns(events):
+    section_maps = [
+        step
+        for step in steps
+        if step["name"] in SECTION_MAP_STATES and step.get("mapRunArns")
+    ]
+    terminal_run = (
+        None
+        if status in _NO_TERMINAL_FAILURE_STATUSES
+        else terminal_map_run_arn(events)
+    )
+    if not section_maps and terminal_run is None:
         return _public_steps(steps)
     try:
-        _merge_child_executions(client, events, steps)
+        _merge_child_executions(client, steps, section_maps, terminal_run)
     except Exception as merge_error:
         logger.warning(
             f"Could not read the child executions of the Map Runs in this history; "
@@ -900,111 +856,173 @@ def _steps_with_child_executions(
 
 
 def _merge_child_executions(
-    client: Any, events: List[Dict[str, Any]], steps: List[Dict[str, Any]]
+    client: Any,
+    steps: List[Dict[str, Any]],
+    section_maps: List[Dict[str, Any]],
+    terminal_run: Optional[str],
 ) -> None:
-    """Add the child executions of the Map Runs in ``events`` to ``steps``, in place.
+    """Add the children of the section Maps and of the failure path to ``steps``.
 
-    Breadth first, so the bounds of :func:`_steps_with_child_executions` go to the
-    document's own Map Runs before any Map Run inside a child. An iteration's status
-    is its child's, except that ``TIMED_OUT`` reads ``FAILED``: the viewer's step
-    statuses have no ``TIMED_OUT``, and a step that timed out reads ``FAILED`` there.
+    In place. The section Maps go first, a failed one before the others, so the sample
+    of histories goes to the Map whose failure is being explained. ``terminal_run`` is
+    :func:`terminal_map_run_arn` of the execution's history, or ``None``.
     """
-    document_children: List[Dict[str, Any]] = []
-    level = [(step, 1, document_children) for step in steps if step.get("mapRunArns")]
-    failed_iterations = []
-    listed_runs = 0
+    listed: Dict[str, List[Dict[str, Any]]] = {}
     sampled = 0
-    while level:
-        level.sort(key=lambda item: item[0]["status"] != "FAILED")
-        next_level = []
-        for map_step, depth, siblings in level:
-            runs = map_step["mapRunArns"]
-            if map_step["status"] != "FAILED":
-                if listed_runs + len(runs) > MAX_LISTED_MAP_RUNS:
-                    continue
-                listed_runs += len(runs)
-            children = [
-                {
-                    "mapRunArn": run,
-                    "executionArn": child.get("executionArn", ""),
-                    "name": child.get("name", ""),
-                    "status": child.get("status", ""),
-                    "startDate": _iso(child.get("startDate")),
-                    "stopDate": _iso(child.get("stopDate")),
-                    "events": [],
-                    "children": [],
-                }
-                for run in runs
-                for child in list_map_run_children(client, run)
-            ]
-            children.sort(key=lambda child: (child["startDate"] or "", child["name"]))
-            siblings.extend(children)
+    for map_step in sorted(section_maps, key=lambda step: step["status"] != "FAILED"):
+        children = _list_children(client, map_step["mapRunArns"])
+        for run in map_step["mapRunArns"]:
+            listed[run] = [child for child in children if child["mapRunArn"] == run]
+        failed = [c for c in children if c["status"] in FAILED_CHILD_STATUSES]
+        others = sorted(
+            (c for c in children if c["status"] not in FAILED_CHILD_STATUSES),
+            key=lambda c: (_SAMPLE_RANK.get(c["status"], 2), c["startDate"] or ""),
+        )[: max(0, MAX_SAMPLED_CHILD_HISTORIES - sampled)]
+        sampled += len(others)
+        for child in failed:
+            child["events"] = execution_events(client, child["executionArn"])
+        for child in others:
+            child["events"] = execution_events(
+                client, child["executionArn"], max_pages=1
+            )
+        for child in children:
+            _add_child_steps(child, steps)
+        _show_iterations(map_step, children)
 
-            failed = [c for c in children if c["status"] in FAILED_CHILD_STATUSES]
-            others = sorted(
-                (c for c in children if c["status"] not in FAILED_CHILD_STATUSES),
-                key=lambda c: (_SAMPLE_RANK.get(c["status"], 2), c["startDate"] or ""),
-            )[: max(0, MAX_SAMPLED_CHILD_HISTORIES - sampled)]
-            sampled += len(others)
-            for child in failed:
-                child["events"] = execution_events(client, child["executionArn"])
-            for child in others:
-                child["events"] = execution_events(
-                    client, child["executionArn"], max_pages=1
-                )
+    path = _failure_path(client, terminal_run, steps, listed)
 
-            iterations = []
-            for number, child in enumerate(children, start=1):
-                iteration = {
-                    "name": f"{map_step['name']} (Iteration {number})",
-                    "type": "MapIteration",
-                    "status": _CHILD_STEP_STATUS.get(child["status"], child["status"]),
-                    "startDate": child["startDate"],
-                    "stopDate": child["stopDate"],
-                    "input": _history_detail(
-                        child["events"],
-                        "ExecutionStarted",
-                        "executionStartedEventDetails",
-                        "input",
-                    ),
-                    "output": _history_detail(
-                        child["events"],
-                        "ExecutionSucceeded",
-                        "executionSucceededEventDetails",
-                        "output",
-                    ),
-                    "error": None,
-                }
-                iterations.append(iteration)
-                if child["status"] in FAILED_CHILD_STATUSES:
-                    failed_iterations.append((iteration, child))
-                for child_step in _parse_steps(child["events"]):
-                    if child_step["type"] == "Execution":
-                        continue
-                    child_step["name"] = _inline_state_name(child_step["name"])
-                    steps.append(child_step)
-                    if child_step.get("mapRunArns") and depth < DEFAULT_CHILD_DEPTH:
-                        next_level.append((child_step, depth + 1, child["children"]))
+    for children in listed.values():
+        for child in children:
+            if child["iteration"] and child["status"] in FAILED_CHILD_STATUSES:
+                child["iteration"]["error"] = _own_failure(child["events"] or [])
+    if not path:
+        return
+    attribution = _own_failure(path[-1]["events"])
+    for child in path:
+        if child["iteration"]:
+            child["iteration"]["error"] = attribution
+    for step in steps:
+        if step["type"] == "Execution":
+            step["error"] = attribution
 
-            map_step["mapIterations"] = len(iterations)
-            map_step["mapIterationDetails"] = iterations
-            if failed and map_step["status"] == "FAILED":
-                map_step["error"] = (
-                    f"Map state failed: {len(failed)} of {len(children)} "
-                    "iterations failed"
-                )
-        level = next_level
 
-    for iteration, child in failed_iterations:
-        iteration["error"] = _child_failure(
-            child["events"], child["children"]
-        ) or _own_failure(child["events"])
+def _failure_path(
+    client: Any,
+    run: Optional[str],
+    steps: List[Dict[str, Any]],
+    listed: Dict[str, List[Dict[str, Any]]],
+) -> List[Dict[str, Any]]:
+    """The child executions the terminal failure is in, outermost first, or ``[]``.
 
-    document_failure = _child_failure(events, document_children)
-    if document_failure:
-        for step in steps:
-            if step["type"] == "Execution":
-                step["error"] = document_failure
+    ``run`` is :func:`terminal_map_run_arn` of the execution's history. At each level
+    the child is :func:`first_failed_child` of that Map Run's failed and timed-out
+    children, read in full, and the walk goes on into it while its own history ends on
+    a Map Run's failure, as a section that failed on its shard Map's does, to
+    ``DEFAULT_CHILD_DEPTH`` levels. Those are :func:`failed_child`'s rules, so the
+    viewer names the section and step the error analyzer, the monitoring timeline and
+    the deployment harness name. It is not :func:`failed_child` itself because a
+    section Map's Map Run has been listed in full, and its failed children read,
+    already. A Map Run not listed yet is listed in full here, so its Map step shows
+    every iteration, where :func:`failed_child` lists only the failed children; the two
+    choose the same child while a Map Run has at most ``MAX_FAILED_CHILDREN`` of them,
+    which the Maps' ``MaxConcurrency`` ensures.
+    """
+    path: List[Dict[str, Any]] = []
+    for _ in range(DEFAULT_CHILD_DEPTH):
+        if run is None:
+            break
+        listed_here = run not in listed
+        if listed_here:
+            listed[run] = _list_children(client, [run])
+        children = listed[run]
+        chosen = first_failed_child(
+            [c["row"] for c in children if c["status"] in FAILED_CHILD_STATUSES]
+        )
+        child = next((c for c in children if c["row"] is chosen), None)
+        if child is not None and child["events"] is None and child["executionArn"]:
+            child["events"] = execution_events(client, child["executionArn"])
+            _add_child_steps(child, steps)
+        if listed_here:
+            owner = next(
+                (step for step in steps if run in (step.get("mapRunArns") or [])),
+                None,
+            )
+            if owner is not None:
+                _show_iterations(owner, children)
+        if child is None or terminal_failure(child["events"] or []) is None:
+            break
+        path.append(child)
+        run = terminal_map_run_arn(child["events"])
+    return path
+
+
+def _list_children(client: Any, runs: List[str]) -> List[Dict[str, Any]]:
+    """The children of ``runs``, every page, in start order, none of them read yet.
+
+    ``row`` is the ``ListExecutions`` row itself, which :func:`first_failed_child`
+    reads; ``events`` is ``None`` until the child's history is read.
+    """
+    children = [
+        {
+            "mapRunArn": run,
+            "row": row,
+            "executionArn": row.get("executionArn", ""),
+            "name": row.get("name", ""),
+            "status": row.get("status", ""),
+            "startDate": _iso(row.get("startDate")),
+            "stopDate": _iso(row.get("stopDate")),
+            "events": None,
+            "iteration": None,
+        }
+        for run in runs
+        for row in list_map_run_children(client, run)
+    ]
+    children.sort(key=lambda child: (child["startDate"] or "", child["name"]))
+    return children
+
+
+def _add_child_steps(child: Dict[str, Any], steps: List[Dict[str, Any]]) -> None:
+    """Add the steps of a child whose history was read to ``steps``, INLINE-named."""
+    for child_step in _parse_steps(child["events"] or []):
+        if child_step["type"] == "Execution":
+            continue
+        child_step["name"] = _inline_state_name(child_step["name"])
+        steps.append(child_step)
+
+
+def _show_iterations(map_step: Dict[str, Any], children: List[Dict[str, Any]]) -> None:
+    """Give ``map_step`` one ``mapIterationDetails`` entry per child, in order.
+
+    An iteration's status is its child's, except that ``TIMED_OUT`` reads ``FAILED``:
+    the viewer's step statuses have no ``TIMED_OUT``, and a step that timed out reads
+    ``FAILED`` there. An iteration whose child's history was not read has no input or
+    output.
+    """
+    iterations = []
+    for number, child in enumerate(children, start=1):
+        events = child["events"] or []
+        child["iteration"] = {
+            "name": f"{map_step['name']} (Iteration {number})",
+            "type": "MapIteration",
+            "status": _CHILD_STEP_STATUS.get(child["status"], child["status"]),
+            "startDate": child["startDate"],
+            "stopDate": child["stopDate"],
+            "input": _history_detail(
+                events, "ExecutionStarted", "executionStartedEventDetails", "input"
+            ),
+            "output": _history_detail(
+                events, "ExecutionSucceeded", "executionSucceededEventDetails", "output"
+            ),
+            "error": None,
+        }
+        iterations.append(child["iteration"])
+    failed = [c for c in children if c["status"] in FAILED_CHILD_STATUSES]
+    map_step["mapIterations"] = len(iterations)
+    map_step["mapIterationDetails"] = iterations
+    if failed and map_step["status"] == "FAILED":
+        map_step["error"] = (
+            f"Map state failed: {len(failed)} of {len(children)} iterations failed"
+        )
 
 
 def parse_execution_history(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

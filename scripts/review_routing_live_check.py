@@ -296,9 +296,9 @@ BEFORE_EXTRACTION_STATES = frozenset({OCR_STATE, "ClassificationStep"})
 SKIP_POLICY_STATE = "SkipPolicyRuleValidation"
 POLICY_FIRST_STATE = "PolicyClassificationStep"
 #: The states that send a document's sections to one of the two section Maps by
-#: their number, and the two Maps: the INLINE ``ProcessSections`` up to 100
-#: sections, whose states are in the document's history, and the DISTRIBUTED
-#: ``ProcessSectionsDistributed`` above that, whose states are each in a section's
+#: their number, and the two Maps: the INLINE ``ProcessSections`` up to the
+#: threshold in ``CheckSectionCount``, whose states are in the document's history,
+#: and the DISTRIBUTED ``ProcessSectionsDistributed`` above it, whose states are each in a section's
 #: own child execution.
 SECTION_ROUTING_STATES = frozenset({"SetSectionCount", "CheckSectionCount"})
 SECTION_MAP_STATES = frozenset({"ProcessSections", "ProcessSectionsDistributed"})

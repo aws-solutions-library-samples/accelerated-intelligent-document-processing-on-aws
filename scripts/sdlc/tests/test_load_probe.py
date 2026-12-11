@@ -620,7 +620,6 @@ def test_a_map_run_that_did_not_end_the_document_is_not_searched():
     [
         "ProcessSectionsFailed",
         "ValidatePolicyRulesBySectionFailed",
-        "ChildExtractionShardMapFailed",
         "ExtractionShardMapFailed",
     ],
 )

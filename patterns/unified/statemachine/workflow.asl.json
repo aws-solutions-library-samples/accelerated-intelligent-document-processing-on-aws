@@ -652,11 +652,11 @@
     },
     "CheckSectionCount": {
       "Type": "Choice",
-      "Comment": "A document of more than 75 sections goes to ProcessSectionsDistributed, where each section is a child execution; any other, zero sections included, goes to the INLINE ProcessSections. Both write $.ExtractionResults and go on to Pipeline_AssembleDocumentStep. The threshold, and why it is 75, is in patterns/unified/tests/test_workflow_map_scaling.py.",
+      "Comment": "A document of more than 40 sections goes to ProcessSectionsDistributed, where each section is a child execution; any other, zero sections included, goes to the INLINE ProcessSections. Both write $.ExtractionResults and go on to Pipeline_AssembleDocumentStep. The threshold, and why it is 40, is in patterns/unified/tests/test_workflow_map_scaling.py.",
       "Choices": [
         {
           "Variable": "$.SectionCount.sections",
-          "NumericGreaterThan": 75,
+          "NumericGreaterThan": 40,
           "Next": "ProcessSectionsDistributed"
         }
       ],
@@ -664,7 +664,7 @@
     },
     "ProcessSections": {
       "Type": "Map",
-      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is. INLINE, and reached only for a document of at most 75 sections: CheckSectionCount sends a larger one to ProcessSectionsDistributed, whose processor is this one with every state name carrying Child and the execution context read from the child's input. patterns/unified/tests/test_workflow_map_scaling.py holds the two processors in step and derives the threshold. An INLINE Map adds every iteration's events to this execution's history, about 31 per section, and its result array to this execution's state, about 470 bytes per section; at 75 sections both stay inside the 25,000-event and 256 KiB limits even with every retrier of every section exhausted and the longest object keys a deployment uses, and the document keeps one execution history, no Map Run and no S3 export (#2498).",
+      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is. INLINE, and reached only for a document of at most 40 sections: CheckSectionCount sends a larger one to ProcessSectionsDistributed, whose processor is this one with every state name carrying Child and the execution context read from the child's input. patterns/unified/tests/test_workflow_map_scaling.py holds the two processors in step and derives the threshold. An INLINE Map adds every iteration's events to this execution's history and its result array to this execution's state, so the threshold is the largest round count that keeps both inside their limits on the worst run the definition allows: every retrier on every section's longest path exhausted (about 180 events for extraction and 50 for rule validation per section, against about 31 and 9 with no retries), every other state of the execution exhausted too, and both result arrays at their largest, each section result being {section_id, document} with a document reference that lists every section id (the extraction and rule-validation skip branches), a 63-character bucket name, a 200-character object key, a configuration mapping prefix as long as the key, the longest configuration source and the longest configuration profile name, with half of the 256 KiB kept for the rest of the state. Those bounds are about 103 sections for the history and 45 for the payload. A document at or under it keeps one execution history, no Map Run and no S3 export (#2498).",
       "ItemsPath": "$.SectionItems.ids",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1084,6 +1084,11 @@
           },
           "SectionComplete": {
             "Type": "Pass",
+            "Comment": "Each path out of a section ends here, and only the section id and its document go on, which is all Pipeline_AssembleDocumentStep reads of a section result. Without Parameters a Pass passes on its whole input, and on the path that skips assessment that input still holds $.HookResults, the full Lambda invoke envelope of the postExtraction dispatcher, about 2.8 KB a section against about 0.5 KB.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
             "End": true
           },
           "PostExtractionHookFailed": {
@@ -1099,7 +1104,7 @@
     },
     "ProcessSectionsDistributed": {
       "Type": "Map",
-      "Comment": "The DISTRIBUTED copy of ProcessSections, for a document of more than 75 sections (CheckSectionCount). Each section is a child execution with its own history, so the section count is not bounded by this execution's 25,000 history events, which an INLINE Map spends at about 31 per section (#2498). STANDARD, because a section runs Lambdas of up to 900 s with retry ladders and an EXPRESS child stops at 5 minutes. Its processor is ProcessSections' with two changes and no others (test_workflow_map_scaling.py): every state name carries Child, because a state machine may not hold two states of one name, and every read of $$.Execution goes through the child's input, because inside a child execution $$.Execution is the child's own. So this ItemSelector, which runs in the document's execution, carries that execution's ARN (execution_arn) and input (execution_input). ToleratedFailurePercentage 0: one failed section fails the Map, as one failed iteration fails ProcessSections. ResultWriter puts the section results in the working bucket instead of in the state, whose 256 KiB limit a result array of this size would pass; the Map's output is then the Map Run ARN and the manifest location, at the same ResultPath, and Pipeline_AssembleDocumentStep reads either shape through idp_common.s3.read_map_results. This Map Run stays open for the whole section stage, and each sharded section opens a ChildExtractionShardMap run of its own. An account holds at most 1,000 open Map Runs and a run beyond that waits to start, so a deployment running on the order of 1,000 large documents at once can hold every slot with section stages whose sharded sections are waiting for one.",
+      "Comment": "The DISTRIBUTED copy of ProcessSections, for a document of more than 40 sections (CheckSectionCount). Each section is a child execution with its own history, so the section count is not bounded by this execution's 25,000 history events, which an INLINE Map spends at about 31 per section (#2498). STANDARD, because a section runs Lambdas of up to 900 s with retry ladders and an EXPRESS child stops at 5 minutes. Its processor is ProcessSections' with two changes and no others (test_workflow_map_scaling.py): every state name carries Child, because a state machine may not hold two states of one name, and every read of $$.Execution goes through the child's input, because inside a child execution $$.Execution is the child's own. So this ItemSelector, which runs in the document's execution, carries that execution's ARN (execution_arn) and input (execution_input). ToleratedFailurePercentage 0: one failed section fails the Map, as one failed iteration fails ProcessSections. ResultWriter puts the section results in the working bucket instead of in the state, whose 256 KiB limit a result array of this size would pass; the Map's output is then the Map Run ARN and the manifest location, at the same ResultPath, and Pipeline_AssembleDocumentStep reads either shape through idp_common.s3.read_map_results. This Map Run stays open for the whole section stage, and each sharded section opens a ChildExtractionShardMap run of its own. An account holds at most 1,000 open Map Runs and a run beyond that waits to start, so a deployment running on the order of 1,000 large documents at once can hold every slot with section stages whose sharded sections are waiting for one.",
       "ItemsPath": "$.SectionItems.ids",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1293,7 +1298,7 @@
           "ChildExtractionShardMapFailed": {
             "Type": "Fail",
             "Comment": "Reached only from ChildExtractionShardMap's Catch, and only for States.ExceedToleratedFailureThreshold. CausePath reads $.ShardMapError and $.section_id, both of which that one catcher guarantees: ShardMapError is the error output it files there, and section_id comes from the enclosing section Map's ItemSelector. Neither is the optional $.Cause that PostStepHookFailed depends on, so the States.Runtime hazard documented on PreprocessingHookFailed does not apply here - but pointing a broader catcher at this state would reintroduce it, which patterns/unified/tests/test_workflow_hook_fatal_catch.py asserts against. States.JsonToString is used because $.ShardMapError is an object and States.Format takes only scalars.",
-            "Error": "ChildExtractionShardMapFailed",
+            "Error": "ExtractionShardMapFailed",
             "CausePath": "States.Format('Sharded extraction failed for section {} because at least one shard did not complete. ChildExtractionShardMap tolerates ZERO shard failures on purpose: finishing a document with shards missing is silent data loss, which is worse than the failure it would replace. The Map has already been retried once - per-shard results persist to S3, so that retry re-inferred only the shards still incomplete and kept the ones that had succeeded. Map error output: {}. For the failing shard and its own error, open the Map Run from the ChildExtractionShardMap event in this execution history: the per-iteration failure is recorded there, not on this event. A shard killed at its Lambda timeout reports Sandbox.Timedout, which is retried once and no more because a timeout is deterministic (#917); if that is what happened, the shard needed more time than one invocation allows and the read-timeout budget in idp_common.timeout_budget is where that arithmetic lives (#1014).', $.section_id, States.JsonToString($.ShardMapError))"
           },
           "ChildExtractionMergeStep": {
@@ -1523,6 +1528,11 @@
           },
           "ChildSectionComplete": {
             "Type": "Pass",
+            "Comment": "Each path out of a section ends here, and only the section id and its document go on, which is all Pipeline_AssembleDocumentStep reads of a section result. Without Parameters a Pass passes on its whole input, and on the path that skips assessment that input still holds $.HookResults, the full Lambda invoke envelope of the postExtraction dispatcher, about 2.8 KB a section against about 0.5 KB.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
             "End": true
           },
           "PostChildExtractionHookFailed": {
@@ -1557,7 +1567,7 @@
       "Type": "Fail",
       "Comment": "Reached only from ProcessSectionsDistributed's Catch, and only for States.ExceedToleratedFailureThreshold, which files the error output under $.SectionMapError. $.SectionItems holds the Map's ItemsPath, so it is present on every path into the Map. The section's own error is not on this event: each section is a child execution, so it is recorded on that child, which the Map Run lists. Every failure a section can end in still fails the document, as it does on ProcessSections, whose INLINE iterations fail the execution with the section's own error; this state gives the DISTRIBUTED failure a name and says where its cause is.",
       "Error": "ProcessSectionsFailed",
-      "CausePath": "States.Format('At least one of the {} sections did not complete extraction and assessment, and ProcessSectionsDistributed tolerates no section failures, so the document fails rather than finishing with a section missing. Map error output: {}. Each section runs as a child execution of a Distributed Map: open the Map Run from the ProcessSectionsDistributed event in this execution history, then the failed child execution, whose own history holds the failing step and its error (for example HookFatalError from a postExtraction hook at PostChildExtractionHookFailed, or ChildExtractionShardMapFailed with a Map Run of its own).', States.ArrayLength($.SectionItems.ids), States.JsonToString($.SectionMapError))"
+      "CausePath": "States.Format('At least one of the {} sections did not complete extraction and assessment, and ProcessSectionsDistributed tolerates no section failures, so the document fails rather than finishing with a section missing. Map error output: {}. Each section runs as a child execution of a Distributed Map: open the Map Run from the ProcessSectionsDistributed event in this execution history, then the failed child execution, whose own history holds the failing step and its error (for example HookFatalError from a postExtraction hook at PostChildExtractionHookFailed, or ExtractionShardMapFailed with a Map Run of its own).', States.ArrayLength($.SectionItems.ids), States.JsonToString($.SectionMapError))"
     },
     "Pipeline_AssembleDocumentStep": {
       "Type": "Task",
@@ -1812,11 +1822,11 @@
     },
     "CheckPolicyRuleSectionCount": {
       "Type": "Choice",
-      "Comment": "As CheckSectionCount: more than 75 sections goes to ValidatePolicyRulesBySectionDistributed, any other count to the INLINE ValidatePolicyRulesBySection. Both write $.RuleValidationResults and go on to PolicyRuleConsolidationStep.",
+      "Comment": "As CheckSectionCount: more than 40 sections goes to ValidatePolicyRulesBySectionDistributed, any other count to the INLINE ValidatePolicyRulesBySection. Both write $.RuleValidationResults and go on to PolicyRuleConsolidationStep.",
       "Choices": [
         {
           "Variable": "$.PolicyRuleSectionCount.sections",
-          "NumericGreaterThan": 75,
+          "NumericGreaterThan": 40,
           "Next": "ValidatePolicyRulesBySectionDistributed"
         }
       ],
@@ -1824,7 +1834,7 @@
     },
     "ValidatePolicyRulesBySection": {
       "Type": "Map",
-      "Comment": "One iteration per section, for policy rule validation. INLINE, and reached only for a document of at most 75 sections: CheckPolicyRuleSectionCount sends a larger one to ValidatePolicyRulesBySectionDistributed, whose processor is this one with every state name carrying Child (test_workflow_map_scaling.py). At that size the iterations' history events and result array stay far below this execution's limits, beside ProcessSections' (#2498).",
+      "Comment": "One iteration per section, for policy rule validation. INLINE, and reached only for a document of at most 40 sections: CheckPolicyRuleSectionCount sends a larger one to ValidatePolicyRulesBySectionDistributed, whose processor is this one with every state name carrying Child (test_workflow_map_scaling.py). At that size the iterations' history events and result array stay far below this execution's limits, beside ProcessSections' (#2498).",
       "ItemsPath": "$.PolicyClassificationResult.document.sections",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1883,6 +1893,11 @@
           },
           "PolicyRuleValidationSectionComplete": {
             "Type": "Pass",
+            "Comment": "Only the section id and its document go on, which is all PolicyRuleConsolidationStep reads of a section result, so the result's size does not depend on what PolicyRuleValidationStep returns beside them.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
             "End": true
           }
         }
@@ -1892,7 +1907,7 @@
     },
     "ValidatePolicyRulesBySectionDistributed": {
       "Type": "Map",
-      "Comment": "The DISTRIBUTED copy of ValidatePolicyRulesBySection, for a document of more than 75 sections, for the reasons given on ProcessSectionsDistributed: each section is a STANDARD child execution with its own history (#2498). Its processor is ValidatePolicyRulesBySection's with every state name carrying Child; nothing inside reads $$.Execution. The ItemSelector runs in the document's execution, so execution_arn is that execution's ARN. ToleratedFailurePercentage 0: one failed section fails the Map. ResultWriter keeps the section results out of the state, and PolicyRuleConsolidationStep reads either shape through idp_common.s3.read_map_results.",
+      "Comment": "The DISTRIBUTED copy of ValidatePolicyRulesBySection, for a document of more than 40 sections, for the reasons given on ProcessSectionsDistributed: each section is a STANDARD child execution with its own history (#2498). Its processor is ValidatePolicyRulesBySection's with every state name carrying Child; nothing inside reads $$.Execution. The ItemSelector runs in the document's execution, so execution_arn is that execution's ARN. ToleratedFailurePercentage 0: one failed section fails the Map. ResultWriter keeps the section results out of the state, and PolicyRuleConsolidationStep reads either shape through idp_common.s3.read_map_results.",
       "ItemsPath": "$.PolicyClassificationResult.document.sections",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1954,6 +1969,11 @@
           },
           "ChildPolicyRuleValidationSectionComplete": {
             "Type": "Pass",
+            "Comment": "Only the section id and its document go on, which is all PolicyRuleConsolidationStep reads of a section result, so the result's size does not depend on what ChildPolicyRuleValidationStep returns beside them.",
+            "Parameters": {
+              "section_id.$": "$.section_id",
+              "document.$": "$.document"
+            },
             "End": true
           }
         }
@@ -1968,7 +1988,7 @@
       "ResultPath": "$.RuleValidationResults",
       "Catch": [
         {
-          "Comment": "One concrete error, for the reasons given on ProcessSections' catcher. ResultPath keeps the Map input, which the Cause reads for the section count.",
+          "Comment": "One concrete error, for the reasons given on ProcessSectionsDistributed's catcher. ResultPath keeps the Map input, which the Cause reads for the section count.",
           "ErrorEquals": [
             "States.ExceedToleratedFailureThreshold"
           ],

@@ -71,6 +71,14 @@ PAIRS = {
 }
 TWINS = {inline: pair[0] for inline, pair in PAIRS.items()}
 
+#: The Map-level fields only the DISTRIBUTED twin carries.
+DISTRIBUTED_ONLY_FIELDS = {
+    "Catch",
+    "Label",
+    "ResultWriter",
+    "ToleratedFailurePercentage",
+}
+
 #: The handler that reads each section Map result, by the key the result lands at.
 EXPORT_READERS = {
     "ExtractionResults": "processresults_function/index.py",
@@ -152,8 +160,15 @@ def test_the_gate_counts_the_items_the_maps_iterate(inline):
 
 @pytest.mark.parametrize("inline", sorted(PAIRS))
 def test_the_twins_hand_on_the_same_result_to_the_same_state(inline):
-    """Downstream reads one path whichever twin ran."""
+    """Downstream reads one path whichever twin ran.
+
+    The twin's Map-level fields are exactly the INLINE Map's plus the ones only a
+    DISTRIBUTED Map carries, so a ``ResultSelector`` or ``OutputPath`` on one twin
+    alone, which would hand the next state a different shape, is a failure here.
+    """
     twin = TWINS[inline]
+    assert set(MAPS[twin]) == set(MAPS[inline]) | DISTRIBUTED_ONLY_FIELDS
+    assert not set(MAPS[inline]) & DISTRIBUTED_ONLY_FIELDS
     for field in ("ResultPath", "Next", "MaxConcurrency"):
         assert MAPS[twin][field] == MAPS[inline][field], field
 
@@ -333,46 +348,114 @@ def _rest_of_the_execution() -> int:
     )
 
 
-def _section_result(section_id: str, key: str, bucket: str) -> dict:
-    """One section's Map result, as a section step returns it."""
+#: The object key and bucket name the payload bound is sized for: near the longest a
+#: deployment uses, a bucket name at its 63-character maximum.
+SIZED_KEY_LENGTH = 200
+SIZED_BUCKET_LENGTH = 63
+
+#: What every path out of a section iteration returns, and all the step after the
+#: Map reads of a section result.
+SECTION_RESULT_PARAMETERS = {"section_id.$": "$.section_id", "document.$": "$.document"}
+
+
+def _ends(processor: dict) -> dict:
+    """{name: state} for every state a pass through ``processor`` can end on."""
+    return {
+        name: state
+        for name, state in processor["States"].items()
+        if state.get("End") or state["Type"] == "Fail"
+    }
+
+
+@pytest.mark.parametrize("name", sorted(set(PAIRS) | set(TWINS.values())))
+def test_every_path_out_of_a_section_returns_only_its_id_and_document(name):
+    """A section result is bounded by what a section step returns, on every path.
+
+    A Pass state passes on its whole input unless it says otherwise, and on the path
+    that skips assessment that input still holds ``$.HookResults``, the postExtraction
+    dispatcher's full Lambda invoke envelope, about 2.8 KB a section. So every
+    successful end selects the two fields the assembly and consolidation steps read.
+    """
+    for end, state in _ends(_processor(MAPS[name])).items():
+        if state["Type"] == "Fail":
+            continue
+        assert state["Type"] == "Pass", f"{name}.{end}"
+        assert state.get("Parameters") == SECTION_RESULT_PARAMETERS, f"{name}.{end}"
+
+
+def _largest_section_result(sections: int) -> int:
+    """The largest result one section can return, in a document of ``sections``.
+
+    Every path returns ``{section_id, document}`` (the test above), and the
+    ``document`` is the compressed reference a section step writes. The largest is the
+    one that lists every section id: the extraction step's skip branch and the rule
+    validation step's skip branch both return the whole document. It is sized with the
+    longest object key and bucket name above, a configuration mapping prefix as long as
+    the key (a prefix of it), the longest configuration source and the longest
+    configuration profile name the configuration accepts.
+    """
+    from idp_common.config import prefix_mappings
     from idp_common.models import Document, Section, Status
 
+    key = "k" * SIZED_KEY_LENGTH
+    bucket = "b" * SIZED_BUCKET_LENGTH
+    sources = [
+        value
+        for attribute, value in vars(prefix_mappings).items()
+        if attribute.startswith("SOURCE_") and isinstance(value, str)
+    ]
     document = Document(
         id=key,
         input_bucket=bucket,
         input_key=key,
         output_bucket=bucket,
-        status=Status.ASSESSING,
+        status=Status.RULE_VALIDATION_ORCHESTRATOR,
         num_pages=9999,
-        config_version="a-configuration-version-name",
+        config_version="v" * prefix_mappings._MAX_PROFILE_LEN,
         config_revision=9999,
-        sections=[Section(section_id=section_id, classification="c", page_ids=["1"])],
+        config_source=max(sources, key=len),
+        config_mapping_prefix=key,
+        sections=[
+            Section(section_id=str(i), classification="c", page_ids=[str(i)])
+            for i in range(1, sections + 1)
+        ],
     )
     with patch("boto3.client", return_value=MagicMock()):
-        wrapper = document.compress(bucket, f"rule_validation_skip_{section_id}")
-    return {"document": wrapper, "section_id": section_id}
+        wrapper = document.compress(bucket, f"rule_validation_skip_{sections}")
+    return len(json.dumps({"section_id": str(sections), "document": wrapper}))
+
+
+def _payload_bound() -> int:
+    """The most sections whose two result arrays fit in half the payload limit."""
+    sections = 1
+    while 2 * (sections + 1) * _largest_section_result(sections + 1) <= (
+        PAYLOAD_LIMIT // 2
+    ):
+        sections += 1
+    return sections
 
 
 def test_the_threshold_keeps_the_inline_branch_inside_both_limits():
     """The derivation of the threshold, from the two limits an INLINE Map spends.
 
-    **History.** One INLINE iteration writes its start and end plus its longest
-    path, and every retrier on that path is taken to be exhausted: about 180 events
-    for an extraction section and about 50 for a rule-validation section, against
-    about 31 and 9 when nothing retries. Both Maps run in one execution, beside every
-    other state of it, which is also counted with every retrier exhausted and every
-    exclusive branch included. So the bound holds even for the run in which every
-    section of a document at the threshold retries as long as it may.
+    **History.** One INLINE iteration writes its start and end plus its longest path,
+    and every retrier on that path is taken to be exhausted: about 180 events for an
+    extraction section and about 50 for a rule-validation section, against about 31
+    and 9 when nothing retries. Both Maps run in one execution, beside every other
+    state of it, which is also counted with every retrier exhausted and every
+    exclusive branch included.
 
-    **Payload.** A section result is the compressed document reference a section
-    step returns, sized with a 63-character bucket name and a 200-character object
-    key, near the longest a deployment uses, and both arrays are held when rule
-    validation runs. Half of the 256 KiB is reserved for the rest of the state: the
-    document references every earlier step leaves there, each carrying the
-    section-id list.
+    **Payload.** Every section result is the largest one
+    (:func:`_largest_section_result`), in both arrays at once, as on a rerun whose
+    sections all take the extraction and rule-validation skip branches. Half of the
+    256 KiB is reserved for the rest of the state: the document references every
+    earlier step leaves there, each carrying the section-id list, and the hook
+    dispatchers' invoke envelopes.
 
     The threshold is a round count both bounds admit.
     """
+    for name in sorted(set(PAIRS) | set(TWINS.values())):
+        test_every_path_out_of_a_section_returns_only_its_id_and_document(name)
     threshold = _threshold("ProcessSections")
     assert _threshold("ValidatePolicyRulesBySection") == threshold
 
@@ -380,19 +463,18 @@ def test_the_threshold_keeps_the_inline_branch_inside_both_limits():
         "ValidatePolicyRulesBySection"
     )
     history_bound = (HISTORY_LIMIT - _rest_of_the_execution()) // per_section_events
-
-    one_result = len(json.dumps(_section_result("9999", "k" * 200, "b" * 63)))
-    payload_bound = (PAYLOAD_LIMIT // 2) // (2 * one_result)
+    payload_bound = _payload_bound()
 
     assert threshold <= history_bound, (
         f"{threshold} sections can write {threshold * per_section_events} events in "
         f"the section Maps alone; the history admits {history_bound}"
     )
     assert threshold <= payload_bound, (
-        f"{threshold} sections hold {threshold * 2 * one_result} bytes of results; "
+        f"{threshold} sections can hold "
+        f"{2 * threshold * _largest_section_result(threshold)} bytes of results; "
         f"half the payload limit admits {payload_bound}"
     )
-    assert threshold >= 50, "a threshold this low sends ordinary documents to a Map Run"
+    assert threshold >= 25, "a threshold this low sends ordinary documents to a Map Run"
 
 
 def test_one_sections_child_history_stays_far_below_the_limit():
@@ -482,3 +564,82 @@ def test_the_role_may_use_the_bucket_key_only_through_s3():
     assert grant["Condition"] == {
         "StringLike": {"kms:ViaService": {"Sub": "s3.${AWS::Region}.${AWS::URLSuffix}"}}
     }
+
+
+def test_every_map_label_fits_and_is_unique():
+    """Step Functions refuses a Label over 40 characters or used twice."""
+    labels = [state["Label"] for state in MAPS.values() if "Label" in state]
+    assert labels, "no Map carries a Label"
+    assert all(len(label) <= 40 for label in labels), labels
+    assert len(labels) == len(set(labels)), labels
+
+
+#: Every runtime role that reads a Map Run's child executions through
+#: ``idp_common.stepfunctions_history``, by template and function.
+CHILD_READING_ROLES = [
+    ("nested/api-resolvers/template.yaml", "GetStepFunctionExecutionResolverFunction"),
+    ("template.yaml", "AgentChatProcessorFunction"),
+    ("template.yaml", "ChatStreamProcessorFunction"),
+    ("template.yaml", "AgentProcessorFunction"),
+]
+
+
+def _function_statements(template_path: str, function: str) -> list[dict]:
+    text = (PATTERN_ROOT.parents[1] / template_path).read_text(encoding="utf-8")
+    template = yaml.load(text, Loader=_CfnLoader)  # nosec B506 - SafeLoader subclass
+    properties = template["Resources"][function]["Properties"]
+    statements = []
+    for policy in properties.get("Policies") or []:
+        if isinstance(policy, dict) and "Statement" in policy:
+            body = policy["Statement"]
+            statements += body if isinstance(body, list) else [body]
+    return [s for s in statements if isinstance(s, dict)]
+
+
+def _is_map_run_arn(resource) -> bool:
+    sub = resource.get("Sub") if isinstance(resource, dict) else None
+    pattern = sub[0] if isinstance(sub, list) else sub
+    return isinstance(pattern, str) and (
+        pattern.startswith("arn:${AWS::Partition}:states:")
+        and ":mapRun:" in pattern
+        and pattern.endswith("/*")
+    )
+
+
+def _is_state_machine_arn(resource) -> bool:
+    if resource in ({"Ref": "StateMachineArn"},):
+        return True
+    return resource == {"GetAtt": "PATTERNSTACK.Outputs.StateMachineArn"}
+
+
+@pytest.mark.parametrize("template_path, function", CHILD_READING_ROLES)
+def test_every_child_reading_role_may_list_a_map_runs_children(template_path, function):
+    """``ListExecutions`` on the Map Runs and on the state machine, and nothing wider.
+
+    The service authorization reference lists both the mapRun and the stateMachine
+    resource types for ``ListExecutions`` without saying which a ``mapRunArn`` request
+    is checked against, so both are granted until a live run shows which is used.
+    """
+    grants = [
+        s
+        for s in _function_statements(template_path, function)
+        if "states:ListExecutions" in _actions(s)
+    ]
+    assert grants, f"{function} cannot list a Map Run's children"
+    resources = [r for s in grants for r in _resources(s)]
+    assert all(s["Effect"] == "Allow" for s in grants)
+    assert "*" not in resources
+    assert any(_is_map_run_arn(r) for r in resources), resources
+    assert any(_is_state_machine_arn(r) for r in resources), resources
+    reads = [
+        r
+        for s in _function_statements(template_path, function)
+        if "states:GetExecutionHistory" in _actions(s)
+        for r in _resources(s)
+    ]
+    assert any(
+        isinstance(r, dict)
+        and isinstance(r.get("Sub"), str)
+        and re.search(r":execution:\$\{[A-Za-z:]+\}[-*]*\*", r["Sub"])
+        for r in reads
+    ), f"{function} cannot read a child execution's history: {reads}"

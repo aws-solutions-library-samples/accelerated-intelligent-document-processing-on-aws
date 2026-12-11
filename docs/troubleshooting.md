@@ -52,7 +52,7 @@ For issues not covered by the Error Analyzer, use the manual troubleshooting ste
 | **Extraction missing fields**      | Review attribute descriptions and prompt engineering. Check if fields are present but in an unusual format or location.              |
 
 **The execution fails with `ProcessSectionsFailed` or
-`ValidatePolicyRulesBySectionFailed`.** A section of a document of more than 75
+`ValidatePolicyRulesBySectionFailed`.** A section of a document of more than 40
 sections failed. A document that large runs its section loops as Distributed Maps,
 each section a child execution, so the section's own error is recorded on that child
 rather than on the document's execution. The web UI's flow view and the Error Analyzer
@@ -65,13 +65,14 @@ console:
 2. Open the failed child execution from the Map Run's execution list. Its history
    holds the failing step and its error; the step names there carry the word `Child`
    (`ChildExtractionStep`, `PostChildExtractionHook`). A `HookFatalError` is a
-   `postExtraction` hook with `onError: fail`; `ChildExtractionShardMapFailed` is the
-   shard case below.
+   `postExtraction` hook with `onError: fail`; `ExtractionShardMapFailed` (raised at
+   the `ChildExtractionShardMapFailed` state) is the shard case below.
 
 **The execution fails with `ExtractionShardMapFailed` (or, before 0.6.10, a bare
 `States.ExceedToleratedFailureThreshold`) and the document has zero rows extracted.**
-For a document of more than 75 sections it is the section's child execution that fails,
-with `ChildExtractionShardMapFailed`, and the document fails with
+For a document of more than 40 sections it is the section's child execution that fails,
+with the same `ExtractionShardMapFailed` error at its `ChildExtractionShardMapFailed`
+state, and the document fails with
 `ProcessSectionsFailed` (above).
 That comes from `ExtractionShardMap`, the Distributed Map that runs advanced (agentic)
 extraction one shard per Lambda invocation. It tolerates no shard failures by design,

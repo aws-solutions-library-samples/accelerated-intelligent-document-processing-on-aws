@@ -19,8 +19,10 @@ from idp_common.stepfunctions_history import (
     child_executions,
     execution_events,
     failed_child,
+    first_failed_child,
     list_map_run_children,
     map_run_arns,
+    terminal_map_run_arn,
 )
 
 pytestmark = pytest.mark.unit
@@ -219,3 +221,94 @@ def test_children_are_listed_a_thousand_to_a_page():
     client = FakeStepFunctions({RUN: [_child("a", "SUCCEEDED")]}, {})
     list_map_run_children(client, RUN)
     assert client.max_results == [1000]
+
+
+def _timed_out_after_a_retried_shard_map() -> List[Dict[str, Any]]:
+    """The shard Map failed, its retry succeeded, and the execution timed out later."""
+    return [
+        _event(1, "ExecutionStarted"),
+        _event(2, "MapStateEntered", name="ProcessSections"),
+        _event(3, "MapIterationStarted", name="ProcessSections", index=0),
+        _event(4, "MapStateEntered", name="ExtractionShardMap"),
+        _map_run(5, SHARD_RUN),
+        _event(6, "MapRunFailed", error="States.ExceedToleratedFailureThreshold"),
+        _map_run(7, RUN),
+        _event(8, "MapRunSucceeded"),
+        _event(9, "MapStateExited", name="ExtractionShardMap"),
+        _event(10, "TaskStateEntered", name="AssessmentStep"),
+        _event(11, "LambdaFunctionScheduled"),
+        _event(12, "LambdaFunctionStarted"),
+        _event(13, "ExecutionTimedOut", error="States.Timeout", cause="timed out"),
+    ]
+
+
+def test_a_map_run_the_retry_replaced_is_not_where_a_timeout_ended():
+    """The reviewer's case: a recovered shard Map Run, then ExecutionTimedOut."""
+    events = _timed_out_after_a_retried_shard_map()
+    assert terminal_map_run_arn(events) is None
+    client = FakeStepFunctions(
+        {SHARD_RUN: [_child("s-1", "FAILED")]},
+        {child_arn("s-1"): _failed_section_history()},
+    )
+    assert failed_child(client, events) is None
+    assert client.calls == []
+
+
+def test_a_sibling_maps_later_run_does_not_count_as_a_retry():
+    """Concurrent shard Maps share an INLINE history; only the causal chain counts."""
+    events = [
+        _event(1, "ExecutionStarted"),
+        {**_map_run(2, SHARD_RUN), "previousEventId": 1},
+        {**_event(3, "MapRunFailed", error="X"), "previousEventId": 2},
+        {
+            **_event(4, "MapStateEntered", name="ExtractionShardMap"),
+            "previousEventId": 1,
+        },
+        {**_map_run(5, RUN), "previousEventId": 4},
+        {**_event(6, "ExecutionFailed", error="X"), "previousEventId": 3},
+    ]
+    assert terminal_map_run_arn(events) == SHARD_RUN
+
+
+def test_without_event_links_any_later_map_run_counts_as_a_retry():
+    events = [
+        {
+            "id": 1,
+            "type": "MapRunStarted",
+            "mapRunStartedEventDetails": {"mapRunArn": RUN},
+        },
+        {"id": 2, "type": "MapRunFailed", "mapRunFailedEventDetails": {"error": "X"}},
+        {
+            "id": 3,
+            "type": "MapRunStarted",
+            "mapRunStartedEventDetails": {"mapRunArn": SHARD_RUN},
+        },
+    ]
+    assert terminal_map_run_arn(events) is None
+
+
+def test_the_earliest_stopped_of_several_failed_children_is_named():
+    rows = [
+        {**_child("late", "FAILED"), "stopDate": "2026-12-01T00:00:09Z"},
+        {**_child("first", "TIMED_OUT"), "stopDate": "2026-12-01T00:00:02Z"},
+        {**_child("tie-b", "FAILED"), "stopDate": "2026-12-01T00:00:05Z"},
+    ]
+    assert first_failed_child(rows)["name"] == "first"
+    assert first_failed_child([]) is None
+    histories = {child_arn(r["name"]): _failed_section_history() for r in rows}
+    client = FakeStepFunctions({RUN: rows}, histories)
+    document = [
+        _map_run(1, RUN),
+        _event(2, "MapRunFailed", error="States.ExceedToleratedFailureThreshold"),
+    ]
+    assert failed_child(client, document)["name"] == "first"
+
+
+def test_a_tie_on_stop_time_goes_to_the_earlier_start_then_the_arn():
+    rows = [
+        {**_child("b", "FAILED"), "stopDate": "t1", "startDate": "s1"},
+        {**_child("a", "FAILED"), "stopDate": "t1", "startDate": "s1"},
+        {**_child("c", "FAILED"), "stopDate": "t1", "startDate": "s0"},
+    ]
+    assert first_failed_child(rows)["name"] == "c"
+    assert first_failed_child(rows[:2])["name"] == "a"

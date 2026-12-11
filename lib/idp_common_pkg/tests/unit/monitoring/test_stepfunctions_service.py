@@ -1031,7 +1031,9 @@ class TestFailedChildExecution:
         )
         assert client.history_reads(children.SECTION_ARN) == 3
 
-    def test_one_child_is_listed_and_read_per_map_run(self):
+    def test_every_failed_child_is_listed_and_only_the_chosen_one_read(self):
+        """The failed children are all listed, so ``first_failed_child`` can choose the
+        earliest to stop; only that one's history is read."""
         client = children.FakeStepFunctions(
             {
                 children.SECTION_ARN: children.section_failed_in_extraction(),
@@ -1046,9 +1048,21 @@ class TestFailedChildExecution:
             },
             list_page=1,
         )
-        failed_child_execution(client, children.document_failed_in_section_map())
-        assert len(client.list_calls()) == 1
-        assert client.history_reads(children.OTHER_SECTION_ARN) == 0
+        found = failed_child_execution(
+            client, children.document_failed_in_section_map()
+        )
+        listed = {call[1] for call in client.list_calls()}
+        assert listed == {children.SECTION_RUN}
+        reads = [
+            arn
+            for arn in (
+                children.SECTION_ARN,
+                children.OTHER_SECTION_ARN,
+                f"{children.SECTION_ARN}-3",
+            )
+            if client.history_reads(arn)
+        ]
+        assert reads == [found["executionArn"]]
 
     def test_a_history_that_did_not_fail_in_a_map_run_makes_no_call(self):
         client = children.FakeStepFunctions({})
@@ -1148,3 +1162,56 @@ class TestTheTimelineFollowsAFailedChild:
         assert timeline["failed_state"] == "ProcessSectionsDistributed"
         assert timeline["failure_details"]["error"] == "ProcessSectionsFailed"
         assert "failed_child_execution" not in timeline
+
+
+def _timed_out_after_a_retried_shard_map():
+    """The review's case: a shard Map Run failed, its retry succeeded, and the
+    execution then timed out in assessment with no later task-level failure."""
+    return children.history(
+        ("ExecutionStarted", {"input": "{}"}),
+        ("MapStateEntered", {"name": "ProcessSections"}),
+        ("MapIterationStarted", {"name": "ProcessSections", "index": 0}),
+        ("MapStateEntered", {"name": "ExtractionShardMap"}),
+        ("MapRunStarted", {"mapRunArn": children.INLINE_SHARD_RUN}),
+        (
+            "MapRunFailed",
+            {"error": "States.ExceedToleratedFailureThreshold", "cause": "1 failed"},
+        ),
+        ("MapRunStarted", {"mapRunArn": children.RETRIED_SHARD_RUN}),
+        ("MapRunSucceeded",),
+        ("MapStateExited", {"name": "ExtractionShardMap"}),
+        ("TaskStateEntered", {"name": "AssessmentStep", "input": "{}"}),
+        ("ExecutionTimedOut", {"error": "States.Timeout", "cause": "timed out"}),
+    )
+
+
+@pytest.mark.unit
+class TestATimeoutAfterARetriedMapRunKeepsTheDocumentsReading:
+    """A Map Run the retry replaced is not where a timed-out execution ended."""
+
+    def _client(self):
+        failed_shard = f"{children.PARTITION_PREFIX}:execution:sm/shard:s-1"
+        return children.FakeStepFunctions(
+            {
+                children.DOCUMENT_ARN: _timed_out_after_a_retried_shard_map(),
+                failed_shard: children.shard_failed_in_task(),
+            },
+            {
+                children.INLINE_SHARD_RUN: [
+                    {"executionArn": failed_shard, "name": "s-1", "status": "FAILED"}
+                ]
+            },
+            statuses={children.DOCUMENT_ARN: "TIMED_OUT"},
+        )
+
+    def test_no_child_replaces_the_documents_failure(self):
+        client = self._client()
+        timeline = _child_timeline(client)
+        assert "failed_child_execution" not in timeline
+        assert timeline["failure_details"]["error"] == "States.Timeout"
+        assert not [call for call in client.calls if call[0] == "list"]
+
+    def test_failed_child_execution_follows_nothing(self):
+        client = self._client()
+        events = _timed_out_after_a_retried_shard_map()
+        assert failed_child_execution(client, events) is None

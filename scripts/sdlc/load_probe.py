@@ -125,12 +125,17 @@ SFN_TRANSIENT_ERRORS = frozenset(
 #: Errors that say only that a child failed, so the cause is not visible here: a
 #: Map Run's own errors, and the Fail states the workflow catches a failed Map Run
 #: into, each named by its ``Error``.
+#: How many child executions of one Map Run the probe reads, and how many history
+#: pages of each. The probe's documents are a few hundred sections at most, so the
+#: bound is above every Map Run it starts, and exists for a run against a larger one.
+CHILD_LIMIT = 1000
+CHILD_HISTORY_MAX_PAGES = 5
+
 OPAQUE_ERRORS = frozenset(
     {
         "states.exceedtoleratedfailurethreshold",
         "states.itemreaderfailed",
         "extractionshardmapfailed",
-        "childextractionshardmapfailed",
         "processsectionsfailed",
         "validatepolicyrulesbysectionfailed",
     }
@@ -520,11 +525,23 @@ class AwsBackend:
         return events
 
     def children(self, events: list[dict]) -> list[dict]:
-        """Every child execution the DISTRIBUTED Maps in ``events`` started, in
-        every status, each with its history; ``[]`` without a call when none ran."""
+        """The child executions the DISTRIBUTED Maps in ``events`` started, in every
+        status, each with its history; ``[]`` without a call when none ran.
+
+        Bounded per Map Run (``CHILD_LIMIT`` children) and per history
+        (``CHILD_HISTORY_MAX_PAGES`` pages): a document of thousands of sections must
+        not turn one probe into thousands of history reads. Past the bound, the retry
+        counts cover only the children read.
+        """
         from idp_common.stepfunctions_history import child_executions
 
-        return child_executions(self.sfn, events, statuses=None)
+        return child_executions(
+            self.sfn,
+            events,
+            statuses=None,
+            limit=CHILD_LIMIT,
+            max_pages=CHILD_HISTORY_MAX_PAGES,
+        )
 
     def failed_child(self, events: list[dict]) -> Optional[dict]:
         """The failed child execution the failure in ``events`` is in, or ``None``."""

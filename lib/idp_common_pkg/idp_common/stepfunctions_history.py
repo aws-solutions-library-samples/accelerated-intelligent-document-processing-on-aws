@@ -61,6 +61,7 @@ module still builds none.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -574,6 +575,83 @@ def child_executions(
     return found
 
 
+#: The outcome events a retried Map writes after the ``MapRunFailed`` it retried.
+MAP_RUN_RECOVERY_EVENTS = frozenset({MAP_RUN_STARTED, "MapRunSucceeded"})
+
+#: How many ``previousEventId`` links :func:`map_run_was_retried` follows from a
+#: later Map Run event back towards the ``MapRunFailed`` it may have retried.
+MAX_RETRY_HOPS = 8
+
+#: How many failed or timed-out children of one Map Run :func:`failed_child` lists
+#: to choose among. A Map that tolerates no failure stops at its first, so the
+#: children that fail with it are at most its concurrency.
+MAX_FAILED_CHILDREN = 50
+
+
+def map_run_was_retried(
+    ordered: List[Dict[str, Any]],
+    failure: Dict[str, Any],
+    by_id: Optional[Dict[Any, Dict[str, Any]]] = None,
+) -> bool:
+    """Did the Map whose Map Run ``failure`` failed go on to start another one?
+
+    ``ordered`` is the history oldest first and ``failure`` its ``MapRunFailed``. A
+    retried Map writes a ``MapRunStarted`` and then, if the retry worked, a
+    ``MapRunSucceeded`` that follow the failure causally: their ``previousEventId``
+    chain reaches it. Such a failure is recovered, so it is not where the execution
+    ended, even when nothing task-level failed after it and the execution timed out.
+    The chain is what separates a retry from a sibling Map's run in the same
+    history, as the shard Maps of an INLINE section loop are. A history whose events
+    carry no ``previousEventId`` cannot tell the two apart, so any later Map Run
+    event counts as a retry there: the failure is then not followed, which costs an
+    answer rather than giving a wrong one.
+    """
+    by_id = by_id or {
+        event["id"]: event for event in ordered if isinstance(event.get("id"), int)
+    }
+    later = ordered[ordered.index(failure) + 1 :]
+    for event in later:
+        if event.get("type") not in MAP_RUN_RECOVERY_EVENTS:
+            continue
+        if "previousEventId" not in event:
+            return True
+        current = event
+        for _ in range(MAX_RETRY_HOPS):
+            previous = current.get("previousEventId")
+            if previous == failure.get("id"):
+                return True
+            if not previous or previous not in by_id:
+                break
+            current = by_id[previous]
+    return False
+
+
+def _sort_time(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    return str(value) if value else "~"
+
+
+def first_failed_child(children: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The child execution to name when several of one Map Run failed: the earliest.
+
+    ``children`` are ``ListExecutions`` rows. The earliest to stop is the failure
+    that tripped the Map Run's zero tolerance; the others failed while it was
+    stopping. Ties go to the earlier start, then to the ARN, so every reader that
+    asks names the same section. ``None`` for no children.
+    """
+    if not children:
+        return None
+    return min(
+        children,
+        key=lambda child: (
+            _sort_time(child.get("stopDate")),
+            _sort_time(child.get("startDate")),
+            str(child.get("executionArn", "")),
+        ),
+    )
+
+
 def terminal_map_run_arn(events: List[Dict[str, Any]]) -> Optional[str]:
     """The Map Run the failure ``events`` ended on happened in, or ``None``.
 
@@ -604,6 +682,8 @@ def terminal_map_run_arn(events: List[Dict[str, Any]]) -> Optional[str]:
     by_id = {
         event["id"]: event for event in ordered if isinstance(event.get("id"), int)
     }
+    if map_run_was_retried(ordered, failure, by_id):
+        return None
     current = failure
     for _ in range(MAX_MAP_RUN_HOPS):
         previous = current.get("previousEventId")
@@ -659,10 +739,17 @@ def failed_child(
         map_run = terminal_map_run_arn(history)
         if map_run is None:
             break
-        listed = list_map_run_children(
-            client, map_run, statuses=FAILED_CHILD_STATUSES, limit=1
+        child = (
+            first_failed_child(
+                list_map_run_children(
+                    client,
+                    map_run,
+                    statuses=FAILED_CHILD_STATUSES,
+                    limit=MAX_FAILED_CHILDREN,
+                )
+            )
+            or {}
         )
-        child = listed[0] if listed else {}
         arn = child.get("executionArn", "")
         if not arn:
             break

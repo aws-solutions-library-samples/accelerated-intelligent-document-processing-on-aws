@@ -1634,7 +1634,7 @@ def _analyse_with(client, cap: int = 50, pages: int | None = None):
 
 @pytest.mark.unit
 class TestAFailureInADistributedMapIsReadFromTheChild:
-    """#2498: a document of more than 100 sections runs them as child executions.
+    """#2498: a document past the inline section threshold runs them as children.
 
     The document's own history then ends on `ProcessSectionsDistributed`'s
     `MapRunFailed` and the `ProcessSectionsFailed` Fail state, and holds no event of

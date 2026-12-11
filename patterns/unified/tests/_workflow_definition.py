@@ -119,7 +119,9 @@ def distributed_processor(processor: dict[str, Any]) -> dict[str, Any]:
 
     Two changes, and nothing else. Every state name, and every mention of one, gains
     ``CHILD_WORD``, because Step Functions refuses two states of one name anywhere in
-    a state machine (``DUPLICATE_STATE_NAME``). Every read of ``$$.Execution.Id`` or
+    a state machine (``DUPLICATE_STATE_NAME``). A Fail state's ``Error`` code is not a
+    mention: it is what a reader matches on, so ``ExtractionShardMapFailed`` is the
+    error of both copies. Every read of ``$$.Execution.Id`` or
     ``$$.Execution.Input`` becomes a read of ``execution_arn`` or ``execution_input``
     in the child's input, because in an INLINE iteration ``$$.Execution`` is the
     document's execution and in a child execution it is the child's own. The
@@ -143,7 +145,12 @@ def distributed_processor(processor: dict[str, Any]) -> dict[str, Any]:
 
     def convert(node: Any) -> Any:
         if isinstance(node, dict):
-            return {text(key): convert(value) for key, value in node.items()}
+            return {
+                text(key): value
+                if key == "Error" and isinstance(value, str)
+                else convert(value)
+                for key, value in node.items()
+            }
         if isinstance(node, list):
             return [convert(value) for value in node]
         if isinstance(node, str):

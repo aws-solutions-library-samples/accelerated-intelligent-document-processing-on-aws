@@ -546,8 +546,11 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:idp-*:*'
               # The child executions of a DISTRIBUTED Map, which the failure
               # snapshot (get_workflow_failure_details) and the load probe read to
-              # name a failed section's state and error. ListExecutions with a
-              # mapRunArn is authorized against the Map Run's ARN, which neither ARN
+              # name a failed section's state and error. The service authorization
+              # reference lists both the mapRun and the stateMachine resource types
+              # for ListExecutions without saying which a mapRunArn request is
+              # checked against, so both are covered: the state machine by
+              # stateMachine:idp-* above, and its Map Runs here, which neither ARN
               # above matches. A child's own ARN is
               # execution:<state machine>/<label>:<id>, so GetExecutionHistory on
               # it is already granted by execution:idp-*:* above.

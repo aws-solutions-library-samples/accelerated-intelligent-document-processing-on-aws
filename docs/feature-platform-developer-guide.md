@@ -491,7 +491,7 @@ because the dispatcher is deliberately packaged boto3-only and cannot import
 catches that error name **before** its `States.ALL` catcher and routes to a
 terminal Fail state — `PreprocessingHookFailed`, `PostStepHookFailed`, or, inside
 the section Map, `PostExtractionHookFailed`. The execution ends FAILED and no later
-step runs. A document of more than 75 sections runs its sections as child executions
+step runs. A document of more than 40 sections runs its sections as child executions
 of `ProcessSectionsDistributed`, where the same hook state is `PostChildExtractionHook`
 and its Fail state `PostChildExtractionHookFailed`; the section's child execution
 fails there, and the document's execution then fails as `ProcessSectionsFailed`. Any other dispatcher fault (timeout, throttle, bug) still
@@ -556,7 +556,7 @@ post-step points, `PostStepHookFailed` and `PostExtractionHookFailed` build thei
 `cause` with `CausePath`/`States.Format` from the dispatcher's own message, which
 is `Pipeline hook <featureId> at <point> failed and onError=fail: <error>`, so
 the `ExecutionFailed` event names the hook directly. For `postExtraction` in a
-document of more than 75 sections that event is on the section's child execution:
+document of more than 40 sections that event is on the section's child execution:
 the document's own `ExecutionFailed` event reports `ProcessSectionsFailed`, and the
 child is reached through the Map Run on the `ProcessSectionsDistributed` entry of its
 history. The web UI's flow view and the Error Analyzer read that child for you. `PreprocessingHookFailed`
