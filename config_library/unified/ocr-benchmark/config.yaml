@@ -314,17 +314,17 @@ classes:
             type: integer
             x-aws-idp-evaluation-method: NUMERIC_EXACT
             x-aws-idp-confidence-threshold: '0.8'
-            description: Running total/balance after this transaction. Negative values indicate debits.
+            description: The transaction's signed amount as an integer, not the running balance. Positive for a deposit, negative for a withdrawal.
             data_type: number
           deposit:
             type: integer
             x-aws-idp-evaluation-method: NUMERIC_EXACT
             x-aws-idp-confidence-threshold: '0.8'
-            description: Deposit amount as an integer. Use 0 (not null) when there is no deposit for this transaction.
+            description: Deposit amount as an integer. Leave it null when the transaction has no deposit.
             data_type: number
           withdrawal:
             type: integer
-            description: Withdrawal amount as an integer. Use 0 (not null) when there is no withdrawal for this transaction.
+            description: Withdrawal amount as an integer. Leave it null when the transaction has no withdrawal.
             data_type: number
             x-aws-idp-evaluation-method: NUMERIC_EXACT
             x-aws-idp-confidence-threshold: '0.8'
@@ -588,8 +588,10 @@ classes:
                   - functional
                   - needsService
                   - defective
+                  - pass
+                  - fail
                   - na
-                  description: 'Inspection status. Must be exactly one of: "functional", "needsService", "defective", "na". Use lowercase. Map "Not Applicable" to "na", "Needs Service" to "needsService".'
+                  description: 'Inspection status, using the vocabulary the form prints. On a pass/fail form use "pass" or "fail"; on a condition form use "functional", "needsService" or "defective". Use "na" for Not Applicable on either. Lowercase, except "needsService".'
                   x-aws-idp-evaluation-method: EXACT
                   x-aws-idp-confidence-threshold: '0.8'
                 checkpoint:
