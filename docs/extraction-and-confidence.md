@@ -1886,8 +1886,20 @@ hallucinate). A field with no OCR match simply has no geometry (geometry is
 advisory).
 
 **Repeated values are disambiguated by row order** — when the same value appears
-on multiple rows (e.g. a repeated amount in a table), the i-th assessed list item
-maps to the i-th occurrence in reading order.
+on several rows (e.g. a repeated amount in a table), the first list item carrying
+it maps to the first line printing it in reading order, the second to the second,
+and so on. Rows that do not carry the value are not counted, so in a column
+reading `F`, `M`, `M` the second row gets the first `M`. A value counts as carried
+in whichever field holds it (a debit above a credit of the same amount), and a row
+holding it in two fields, such as a unit price equal to the line total, gets one
+line per field when OCR prints each cell on its own line and shares one line when
+it prints the row as one. A line counts towards a row only when it also carries
+that row's other values, so a header, a note or a summary line above the table
+that prints the same value is passed over. That needs the row to have other
+values on the page: in a list whose items hold only the repeated value, such a
+line still shifts the rows below it. Two fields of one row holding the same value
+are matched to its lines in the order the schema lists them, so a page printing
+them in the other order swaps their boxes.
 
 **A line resembling the whole value beats a fragment of it.** Matching is tiered,
 and a line that is only a short *piece* of the value — one word of a sentence, one

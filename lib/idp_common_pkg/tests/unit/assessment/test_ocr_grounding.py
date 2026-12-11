@@ -3700,3 +3700,410 @@ class TestTheOccurrenceReadIsOnePass:
             assert g._best_occurrence(needle, hay) == want, (needle, hay)
         assert cases > 1000
         assert g._best_occurrence("x", "abc") is None
+
+
+def _ground_list(rows, lines_by_page, fields=None):
+    """Ground ``rows`` (a list of records) in ``ocr_only`` and return each leaf's
+    box as ``(page, left, top)``, or None, keyed ``[row][field]``."""
+    fields = fields or list(rows[0])
+    assessment = {"T": [{f: {"confidence": 0.9} for f in fields} for _ in rows]}
+    pd = {p: _page(ls) for p, ls in lines_by_page.items()}
+    out = g.ground_assessment_geometry(
+        assessment, {"T": rows}, pd, geometry_mode="ocr_only"
+    )
+    return [
+        {
+            f: _box(leaf[f]["geometry"][0]) if "geometry" in leaf[f] else None
+            for f in fields
+        }
+        for leaf in out["T"]
+    ]
+
+
+class TestARepeatedValueMapsByItsRankAmongTheRowsCarryingIt:
+    """Row order hands the i-th line printing a value to the i-th list item
+    carrying it. The index used to be the item's position in the list, which is
+    that rank only when every row carries the value: in rows ``X, A, A`` the
+    second row is the first ``A`` but position 1, so it took the third row's box
+    and the third clamped onto the same one."""
+
+    def _column(self, values):
+        lines = [_line(v, 0.5, 0.1 + 0.1 * i) for i, v in enumerate(values)]
+        boxes = _ground_list([{"Sex": v} for v in values], {1: lines})
+        return [b["Sex"][2] for b in boxes]
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            ["F", "M", "M"],
+            ["M", "F", "M", "M"],
+            ["F", "F", "M", "F", "M", "M"],
+        ],
+    )
+    def test_each_row_gets_its_own_line(self, values):
+        assert self._column(values) == [
+            pytest.approx(0.1 + 0.1 * i) for i in range(len(values))
+        ]
+
+    def test_a_value_in_another_field_counts_as_carried(self):
+        # A debit above a credit of the same amount: the credit is the second line
+        # holding 100.00, whichever column the first one sat in. Every row also
+        # prints 0.00, so the row's other value cannot tell its lines apart.
+        rows = [
+            {"Debit": "0.00", "Credit": "7.00"},
+            {"Debit": "100.00", "Credit": "0.00"},
+            {"Debit": "0.00", "Credit": "100.00"},
+            {"Debit": "100.00", "Credit": "0.00"},
+        ]
+        lines = []
+        for i, r in enumerate(rows):
+            lines += [
+                _line(r["Debit"], 0.5, 0.1 + 0.1 * i),
+                _line(r["Credit"], 0.7, 0.1 + 0.1 * i),
+            ]
+        boxes = _ground_list(rows, {1: lines})
+        assert boxes[2]["Credit"] == (1, 0.7, pytest.approx(0.3))
+        assert boxes[3]["Debit"] == (1, 0.5, pytest.approx(0.4))
+
+    def test_numbers_are_one_value_however_they_are_written(self):
+        # "100" and "100.00" find the same lines, so the row extracted as "100"
+        # carries the value the later "100.00" row is ranked against.
+        rows = [{"Amount": "5.00"}, {"Amount": "100"}, {"Amount": "100.00"}]
+        lines = [
+            _line("5.00", 0.5, 0.1),
+            _line("100.00", 0.5, 0.2),
+            _line("100.00", 0.5, 0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [b["Amount"][2] for b in boxes] == [
+            pytest.approx(0.1),
+            pytest.approx(0.2),
+            pytest.approx(0.3),
+        ]
+
+    def test_ranks_cross_pages(self):
+        rows = [{"S": "Open"}, {"S": "Hold"}, {"S": "Open"}, {"S": "Open"}]
+        pages = {
+            1: [_line("Open", 0.5, 0.1), _line("Hold", 0.5, 0.2)],
+            2: [_line("Open", 0.5, 0.1), _line("Open", 0.5, 0.2)],
+        }
+        boxes = _ground_list(rows, pages)
+        assert [(b["S"][0], round(b["S"][2], 2)) for b in boxes] == [
+            (1, 0.1),
+            (1, 0.2),
+            (2, 0.1),
+            (2, 0.2),
+        ]
+
+    def test_a_value_on_fewer_lines_than_rows_clamps_to_the_last(self):
+        # The second row's "A" was not printed: the third row is ranked past the
+        # last line and is given it, as an out-of-range index always was.
+        rows = [{"V": "A"}, {"V": "A"}, {"V": "A"}]
+        boxes = _ground_list(rows, {1: [_line("A", 0.5, 0.1), _line("A", 0.5, 0.3)]})
+        assert [b["V"][2] for b in boxes] == [
+            pytest.approx(0.1),
+            pytest.approx(0.3),
+            pytest.approx(0.3),
+        ]
+
+    def test_a_shorter_extraction_list_does_not_stop_the_walk(self):
+        # Three assessed rows against two extracted ones, then a scalar: the third
+        # row has no value to rank, and the scalar after the list is still grounded.
+        assessment = {
+            "T": [{"V": {"confidence": 0.9}} for _ in range(3)],
+            "Vendor": {"confidence": 0.9},
+        }
+        extraction = {"T": [{"V": "A"}, {"V": "A"}], "Vendor": "ACME"}
+        pd = {
+            1: _page(
+                [_line("A", 0.5, 0.1), _line("A", 0.5, 0.2), _line("ACME", 0.1, 0.5)]
+            )
+        }
+        out = g.ground_assessment_geometry(assessment, extraction, pd, "ocr_only")
+        assert out["Vendor"]["geometry"][0]["boundingBox"]["top"] == pytest.approx(0.5)
+        assert "geometry" not in out["T"][2]["V"]
+
+
+class TestAValueTwiceInOneRow:
+    """A row holding the value in two fields (a unit price equal to its total) is
+    one line printing it when OCR reads the row as one line, and two when it reads
+    each cell as its own; the earlier rows' share is counted on the page."""
+
+    ROWS = [
+        {"Price": "5.00", "Total": "5.00"},
+        {"Price": "2.00", "Total": "4.00"},
+        {"Price": "5.00", "Total": "5.00"},
+        {"Price": "5.00", "Total": "10.00"},
+    ]
+
+    def test_cell_per_line(self):
+        lines = []
+        for i, r in enumerate(self.ROWS):
+            top = 0.1 + 0.1 * i
+            lines += [_line(r["Price"], 0.5, top), _line(r["Total"], 0.7, top)]
+        boxes = _ground_list(self.ROWS, {1: lines})
+        for i, r in enumerate(self.ROWS):
+            top = pytest.approx(0.1 + 0.1 * i)
+            assert boxes[i] == {"Price": (1, 0.5, top), "Total": (1, 0.7, top)}, i
+
+    def test_row_per_line(self):
+        lines = [
+            _line(f"Item {r['Price']} {r['Total']}", 0.1, 0.1 + 0.1 * i, width=0.6)
+            for i, r in enumerate(self.ROWS)
+        ]
+        boxes = _ground_list(self.ROWS, {1: lines})
+        for i in range(len(self.ROWS)):
+            for field in ("Price", "Total"):
+                assert boxes[i][field][2] == pytest.approx(0.1 + 0.1 * i), (i, field)
+
+    def test_the_last_row_printed_as_one_line(self):
+        # The last row holds the value twice and is one line: the walk reaches the
+        # end of the lines while looking for its second.
+        rows = [{"Price": "5.00", "Total": "6.00"}, {"Price": "5.00", "Total": "5.00"}]
+        lines = [
+            _line(f"Item {r['Price']} {r['Total']}", 0.1, 0.1 + 0.1 * i, width=0.6)
+            for i, r in enumerate(rows)
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [boxes[1][f][2] for f in ("Price", "Total")] == [
+            pytest.approx(0.2),
+            pytest.approx(0.2),
+        ]
+
+    def test_a_row_offering_more_lines_than_fields(self):
+        # A third, unextracted cell printing the value at the right of the row: the
+        # row still offers a line for each of its two fields, in order.
+        rows = [{"Price": "5.00", "Total": "5.00"}]
+        lines = [
+            _line("5.00", 0.5, 0.1),
+            _line("5.00", 0.7, 0.1),
+            _line("5.00", 0.9, 0.1),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert boxes[0] == {
+            "Price": (1, 0.5, pytest.approx(0.1)),
+            "Total": (1, 0.7, pytest.approx(0.1)),
+        }
+
+
+class TestRowOrderOverMixedRenderings:
+    """The verbatim preference stays off under a row mapping (#1520), so rows
+    whose value is printed in another format keep their own lines."""
+
+    def test_not_when_the_verbatim_lines_are_fewer_than_the_rows(self):
+        # One row printed as extracted, two only through a variant, and a header
+        # printing a variant too: dropping the variants would leave one line for
+        # three rows. Nothing is dropped, so the rows keep three distinct lines.
+        rows = [{"D": "06/30/14"}, {"D": "06/30/14"}, {"D": "06/30/14"}]
+        lines = [
+            _line("06/30/14", 0.5, 0.1),
+            _line("06/30/2014", 0.5, 0.2),
+            _line("06/30/2014", 0.5, 0.3),
+            _line("06/30/2014", 0.5, 0.9),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [b["D"][2] for b in boxes] == [
+            pytest.approx(0.1),
+            pytest.approx(0.2),
+            pytest.approx(0.3),
+        ]
+
+
+class TestOccurrenceRanks:
+    """The bookkeeping :class:`_OccurrenceRanks` does for the walk."""
+
+    def test_groups_count_and_nested_lists_do_not(self):
+        items = [
+            {"Name": "A", "Addr": {"City": "Rome"}},
+            {"Name": "B", "Addr": {"City": "Oslo"}, "Sub": ["Rome"]},
+            {"Name": "C", "Addr": {"City": "Rome"}},
+        ]
+        ranks = g._OccurrenceRanks(items, None)
+        rank, occ = ranks.rank(2, ("Addr", "City"), "Rome", None)
+        assert rank == 1
+        assert occ[:3] == ((1,), 1, 0)
+        assert occ.others == (("A",), ("C",))
+
+    def test_a_second_field_holding_the_value_is_the_second_within_the_row(self):
+        items = [{"P": "5", "T": "5.00"}, {"P": "5.0", "Q": "x", "T": "5"}]
+        ranks = g._OccurrenceRanks(items, None)
+        rank, occ = ranks.rank(1, ("T",), "5", None)
+        assert (rank, occ[:3]) == (1, ((2,), 2, 1))
+        assert occ.others == ((), ("x",))
+        assert ranks.rank(1, ("P",), "5.0", None)[1].within == 0
+
+    def test_a_fragment_is_ranked_by_the_strings_holding_it(self):
+        items = [{"A": "Acme 1 Main St"}, {"A": "Zed 9 Oak Rd"}, {"A": "Acme 2 Elm"}]
+        ranks = g._OccurrenceRanks(items, None)
+        assert ranks.rank(2, ("A", "Acme"), "Acme", None) == (1, None)
+        assert ranks.rank(1, ("A", "Zed"), "Zed", None) == (0, None)
+
+    def test_a_fragment_equal_to_a_field_is_still_a_fragment(self):
+        # Which leaf is being ranked is decided by its path, not by its value.
+        items = [{"N": "Acme", "A": "Acme 1 Main"}, {"N": "Acme", "A": "Acme 2 Elm"}]
+        ranks = g._OccurrenceRanks(items, None)
+        assert ranks.rank(1, ("A", "Acme"), "Acme", None) == (1, None)
+        assert ranks.rank(1, ("N",), "Acme", None)[1] is not None
+
+    @pytest.mark.parametrize(
+        "a, b, same",
+        [
+            ("100", "100.00", True),
+            ("$1,000", "1000", True),
+            ("2024-01-02", "01/02/2024", True),
+            ("ACME", "acme", True),
+            ("100", "101", False),
+            ("Open", "Opened", False),
+        ],
+    )
+    def test_occurrence_key(self, a, b, same):
+        assert (g._occurrence_key(a, None) == g._occurrence_key(b, None)) is same
+
+    @pytest.mark.parametrize("value", [None, "", "   ", "$"])
+    def test_no_key_for_a_value_that_is_never_grounded(self, value):
+        assert g._occurrence_key(value, None) is None
+
+
+class TestADecomposedFragmentIsRankedAmongTheRowsHoldingIt:
+    def test_each_row_gets_its_own_line(self):
+        rows = ["Zed 9 Oak Rd", "Acme 1 Main St", "Acme 2 Elm St"]
+        assessment = {"T": [{"A": {"Acme": {"confidence": 0.9}}} for _ in rows]}
+        assessment["T"][0]["A"] = {"Zed": {"confidence": 0.9}}
+        pd = {1: _page([_line(t, 0.1, 0.1 + 0.1 * i) for i, t in enumerate(rows)])}
+        out = g.ground_assessment_geometry(
+            assessment, {"T": [{"A": r} for r in rows]}, pd, "ocr_only"
+        )
+        tops = [
+            next(iter(r["A"].values()))["geometry"][0]["boundingBox"]["top"]
+            for r in out["T"]
+        ]
+        assert tops == [pytest.approx(0.1), pytest.approx(0.2), pytest.approx(0.3)]
+
+
+class TestVisualRowNumbers:
+    """Which candidates :func:`_align_row_occurrence` reads as one visual row."""
+
+    @staticmethod
+    def _cand(page, top, height=0.02):
+        box = {"left": 0.1, "top": top, "width": 0.1, "height": height}
+        return (g._TIER_EXACT, {"page": page, "boundingBox": box}, "ocr", 99.0)
+
+    def test_the_same_height_on_another_page_is_another_row(self):
+        assert g._visual_row_numbers([self._cand(1, 0.5), self._cand(2, 0.5)]) == [
+            0,
+            1,
+        ]
+
+    def test_a_taller_line_holding_the_rows_centre_joins_it(self):
+        # The second line's centre (0.53) is outside the first (0.50-0.52), but
+        # the first line's centre (0.51) is inside the second (0.50-0.56).
+        ordered = [self._cand(1, 0.50), self._cand(1, 0.50, height=0.06)]
+        assert g._visual_row_numbers(ordered) == [0, 0]
+
+    def test_a_line_below_is_another_row(self):
+        assert g._visual_row_numbers([self._cand(1, 0.5), self._cand(1, 0.6)]) == [
+            0,
+            1,
+        ]
+
+
+class TestRowOrderCountsOnlyLinesThatAreTheItemsRows:
+    """A line printing the value counts towards an item only when its visual row
+    also carries the item's other values, so a header, a note or another row
+    printing the value in a different column is passed over."""
+
+    def test_a_note_above_the_table_is_passed_over(self):
+        rows = [{"N": "Ann", "S": "Open"}, {"N": "Bea", "S": "Open"}]
+        lines = [
+            _line("Status: Open", 0.1, 0.05, width=0.3),
+            _line("Ann Open", 0.1, 0.2, width=0.3),
+            _line("Bea Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert [b["S"][2] for b in boxes] == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_a_line_carrying_all_the_values_beats_one_carrying_some(self):
+        rows = [{"N": "Ann", "C": "Rome", "S": "Open"}]
+        lines = [
+            _line("Ann Open", 0.1, 0.05, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.2, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert boxes[0]["S"][2] == pytest.approx(0.2)
+
+    def test_an_earlier_item_also_waits_for_a_line_carrying_all(self):
+        # The note carries the name and status but not the city: the first row must
+        # not take it, or the second row is handed the first row's line.
+        rows = [{"N": "Ann", "C": "Rome", "S": "Open"}] * 2
+        lines = [
+            _line("Ann Open", 0.1, 0.05, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.2, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list([dict(r) for r in rows], {1: lines}, fields=["S"])
+        assert [b["S"][2] for b in boxes] == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_partial_evidence_is_used_when_no_line_carries_all(self):
+        # The city was not printed as extracted: the line carrying the name still
+        # beats a header carrying none of the row's values.
+        rows = [{"N": "Ann", "C": "Roma", "S": "Open"}]
+        lines = [
+            _line("Status Open", 0.1, 0.05, width=0.3),
+            _line("Ann Rome Open", 0.1, 0.2, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert boxes[0]["S"][2] == pytest.approx(0.2)
+
+    def test_a_row_printing_the_value_in_another_form_gives_way(self):
+        # The first line reads "10kg" as the 10 of 10.00 and carries the row's
+        # other values too; the next line printing 10.00 as extracted is the row's.
+        rows = [
+            {"N": "Ann", "A": "25.00", "W": "kg"},
+            {"N": "Ann", "A": "10.00", "W": "kg"},
+        ]
+        lines = [
+            _line("Ann 25.00 10kg", 0.1, 0.1, width=0.5),
+            _line("Ann 10.00 2kg", 0.1, 0.2, width=0.5),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["A"])
+        assert boxes[1]["A"][2] == pytest.approx(0.2)
+
+    def test_a_bridged_line_is_kept_when_nothing_later_prints_it_as_extracted(self):
+        rows = [{"N": "Ann", "A": "10.00"}]
+        lines = [
+            _line("Total 10", 0.1, 0.05, width=0.5),
+            _line("Ann 10", 0.1, 0.1, width=0.5),
+            _line("Bea 10", 0.1, 0.2, width=0.5),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["A"])
+        assert boxes[0]["A"][2] == pytest.approx(0.1)
+
+    def test_the_first_of_two_bridged_lines_carrying_the_row(self):
+        rows = [{"N": "Ann", "A": "10.00"}]
+        lines = [
+            _line("Ann 10", 0.1, 0.1, width=0.5),
+            _line("Ann 10", 0.1, 0.2, width=0.5),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["A"])
+        assert boxes[0]["A"][2] == pytest.approx(0.1)
+
+    def test_an_earlier_identical_row_passes_over_the_note_too(self):
+        # Without it the first row takes the note and the second row the first's.
+        rows = [{"N": "Ann", "S": "Open"}, {"N": "Ann", "S": "Open"}]
+        lines = [
+            _line("Status: Open", 0.1, 0.05, width=0.3),
+            _line("Ann Open", 0.1, 0.2, width=0.3),
+            _line("Ann Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert [b["S"][2] for b in boxes] == [pytest.approx(0.2), pytest.approx(0.3)]
+
+    def test_the_line_printing_the_value_as_extracted_on_the_items_row(self):
+        # A bare "31" sorts before the fourth "$ 31.00" on its visual row.
+        rows = [{"Amount": "31.00", "N": f"n{i}"} for i in range(4)]
+        lines = [_line("$ 31.00", 0.75, 0.1 + 0.1 * i) for i in range(4)]
+        lines.append(_line("31", 0.05, 0.4))
+        boxes = _ground_list(rows, {1: lines}, fields=["Amount"])
+        assert [b["Amount"][1:] for b in boxes] == [
+            (0.75, pytest.approx(0.1 + 0.1 * i)) for i in range(4)
+        ]
