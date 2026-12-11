@@ -746,13 +746,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs)
-and the other two in
-`security-checks.yml` (two), so the thirteen shared gates produce
-eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs),
+the SRT scan in `security-checks.yml` (one), and the dependency audit in
+`dep-audit.yml`, which is path-filtered and so can never be required (see
+[Security Scanning](#security-scanning)). The thirteen shared gates therefore produce
+seven requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
 than it looks** — the test suites and the Terraform gate are their own contexts now, so all
-eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-eight so that
+seven have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+seven so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -939,9 +940,20 @@ make dep-audit        # audit every pinned Python + Node dep against OSV (fails 
 make dep-audit-fast   # reuse existing dist/manifests instead of regenerating
 ```
 
-Gated in CI by the `dep_audit` job — GitLab (`fast_checks`, every push and MR)
-and GitHub (`.github/workflows/security-checks.yml`, every pull request). No AWS
-needed either side. Triage unreachable advisories in
+Gated in CI by the `dep_audit` job — GitLab (`fast_checks`) and GitHub
+(`.github/workflows/dep-audit.yml`), on the same triggers on both: nightly on
+`develop` (GitLab's nightly schedule only, not the weekly ones; a `schedule` cron on
+GitHub), on a merge request, pull request or GitLab branch push that touches
+something that can change its verdict, and on demand (`workflow_dispatch` on GitHub).
+That path list — every `requirements*.txt`, `pyproject.toml`, `uv.lock`,
+`package.json`, `package-lock.json`, `.npmrc` and `uv.toml`, the allowlist, the audit's two
+scripts and its own CI definition — is a `changes:` list on GitLab and a `paths:`
+list on GitHub, and `scripts/tests/test_ci_gate_parity.py` asserts that the two
+match and cover every file the manifest generator reads. ⚠️ The trade: a newly
+published advisory no longer turns unrelated pull requests red, so it is reported by
+the nightly run within a day, or by the next change that touches a manifest. Being
+path-filtered, the GitHub context can never be a required check. No AWS needed
+either side. Triage unreachable advisories in
 `scripts/security/dep_audit_allowlist.json` with a justification — the same
 pattern `scripts/srt/issues.json` uses for SRT. See
 `.claude/skills/srt-security-scan/SKILL.md`.
