@@ -62,6 +62,16 @@ extraction:
     # an error. Keep true in production; set false only to measure how often
     # forcing is actually honored.
     fallback_to_prompt: true
+  # Constrain the reply with Bedrock structured outputs instead (#1785): the class
+  # schema goes on the request as a JSON Schema and constrained decoding
+  # guarantees the reply matches it. Claude models only, and schemas within its
+  # limits. OFF by default: it constrains the SHAPE, not the values, and on long
+  # invoices it lost line items unless the list's description asked for every row.
+  # Where it applies it replaces the forced tool; where it cannot apply the section
+  # runs as it would with this off, and the reason is recorded in the section's
+  # metadata.structured_output.
+  structured_output:
+    enabled: false
   # Detect a section that holds SEVERAL records of the same class when the
   # model returned only one of them (GitHub #753 / #565). One extra integer is
   # requested in the same inference and stripped from the result; when the answer

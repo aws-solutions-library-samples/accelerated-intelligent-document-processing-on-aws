@@ -146,14 +146,15 @@ def test_the_job_requires_the_name_the_template_renders(
 @pytest.mark.unit
 def test_the_review_job_is_the_only_job_naming_the_review_role() -> None:
     """The UX jobs stay on the integration-test role, which keeps its own Bedrock
-    grant for them; only the two read-only reviewers move: ``ai_mr_review`` and
-    the nightly ``edge_sweep``, which runs the same reviewer's session."""
+    grant for them; only the read-only reviewers move: ``ai_mr_review``, the
+    nightly ``edge_sweep``, which runs the same reviewer's session, and
+    ``ai_review_gate``, which runs ``ai_mr_review``'s review when a head has none."""
     jobs = yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
     naming = sorted(
         name
         for name, job in jobs.items()
         if isinstance(job, dict) and "AI_REVIEW_GITLAB_ROLE_ARN" in str(job)
     )
-    assert naming == ["ai_mr_review", "edge_sweep"]
+    assert naming == ["ai_mr_review", "ai_review_gate", "edge_sweep"]
     for name in naming:
         assert jobs[name]["variables"]["REVIEW_ROLE_NAME"] == "idp-sdlc-GitLabReview"

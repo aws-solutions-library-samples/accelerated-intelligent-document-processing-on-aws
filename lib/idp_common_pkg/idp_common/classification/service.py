@@ -104,6 +104,13 @@ logger = logging.getLogger(__name__)
 UNCLASSIFIED_FAILED = "failed"
 UNCLASSIFIED_NO_CONTENT = "no_content"
 
+# The ``metadata["error"]`` of a page that OCR read as blank, classified with
+# ``modality.images`` off: the one wording every path that finds such a page uses.
+NO_CONTENT_IMAGES_OFF_MESSAGE = (
+    "No content available for classification: the page has no OCR text and page "
+    "images are not sent (modality.images is off)"
+)
+
 # ``metadata`` key on a page classification pinned to a document-name regex
 # class: the class the page had before the pin (see ``_pin_page_class``).
 CLASS_BEFORE_PIN_KEY = "class_before_pin"
@@ -607,6 +614,11 @@ class ClassificationService:
     GRANULARITY_PAGE = "page"
     GRANULARITY_PACKET = "packet"
 
+    # What a packet call does when no page has text; see _packet_text_verdict.
+    PACKET_TEXT_SEND = "send"
+    PACKET_TEXT_BLANK = "blank"
+    PACKET_TEXT_REFUSE = "refuse"
+
     # ⚠️ `classification_method` is removed, and it refuses rather than
     # disappearing. Reading a removed attribute raises on its own; **assigning
     # one does not** — Python creates an instance attribute and nothing reads it,
@@ -922,12 +934,24 @@ class ClassificationService:
                 return doc_type.type_name
         return None
 
-    def _limit_pages_for_classification(self, document: Document) -> Document:
+    def _limit_pages_for_classification(
+        self, document: Document, blank_pages: Optional[Dict[str, bool]] = None
+    ) -> Document:
         """
         Limit the number of pages used for classification based on maxPagesForClassification setting.
 
+        Where a page whose OCR text is blank has nothing any call can see (see
+        :meth:`_blank_text_is_no_content`), such a page does not count toward the
+        limit: the sample runs from the first page until it holds N pages with
+        text. A blank page is labelled ``unclassified`` and cannot vote under
+        ``sectionSplitting: disabled``, so a sample of only blank pages gave every
+        page of the document ``unclassified``, pages with text included. Blank
+        pages inside the sample are classified as they are with no limit.
+
         Args:
             document: Original document
+            blank_pages: When given, filled with page id -> whether its text is
+                blank, for every page read to choose the sample.
 
         Returns:
             Document with limited pages for classification
@@ -956,7 +980,9 @@ class ClassificationService:
                 document.pages.keys(),
                 key=lambda x: int(x) if x.isdigit() else float("inf"),
             )
-            limited_page_ids = sorted_page_ids[:max_pages]
+            limited_page_ids = self._sample_page_ids(
+                document, sorted_page_ids, max_pages, blank_pages
+            )
 
             # Create limited document
             limited_pages = {pid: document.pages[pid] for pid in limited_page_ids}
@@ -969,7 +995,9 @@ class ClassificationService:
             )
 
             logger.info(
-                f"Limited classification to first {max_pages} pages out of {len(document.pages)} total pages"
+                f"Limited classification to the first {len(limited_page_ids)} "
+                f"pages (limit {max_pages}) out of "
+                f"{len(document.pages)} total pages"
             )
             return limited_document
 
@@ -978,6 +1006,84 @@ class ClassificationService:
                 f"Invalid maxPagesForClassification value: {self.max_pages_for_classification}, using ALL pages"
             )
             return document
+
+    def _blank_text_is_no_content(self) -> bool:
+        """Whether a page whose OCR text is blank has nothing any call can see.
+
+        True on the Bedrock backend with a real OCR backend when no call is sent
+        page images: the reading call (combined, or the splitting call) and,
+        under split-then-classify, section classification. ``ocr.backend:
+        none`` writes blank text for every page by design, so there blank text
+        says nothing about the page.
+        """
+        if self.backend != "bedrock":
+            return False
+        if str(self.config.ocr.backend or "").strip().lower() == "none":
+            return False
+        if self._resolve_modality()[1]:
+            return False
+        return not (
+            self.strategy == self.STRATEGY_SPLIT_THEN_CLASSIFY
+            and self._resolve_modality(stage=self.STAGE_SECTION_CLASSIFICATION)[1]
+        )
+
+    def _page_text_is_blank(self, page_id: str, text_uri: Optional[str]) -> bool:
+        """True only when the page's OCR text was read and is blank.
+
+        A page with no text URI, or whose read fails, is not known to be blank.
+        """
+        if not text_uri:
+            return False
+        try:
+            text = s3.get_text_content(text_uri)
+        except Exception as e:
+            logger.warning(
+                "Page %s: could not read its text (%s) to check it for "
+                "content; not treated as empty.",
+                page_id,
+                e,
+            )
+            return False
+        return not (text and text.strip())
+
+    def _sample_page_ids(
+        self,
+        document: Document,
+        page_ids: List[str],
+        max_pages: int,
+        blank_pages: Optional[Dict[str, bool]],
+    ) -> List[str]:
+        """The leading pages of ``page_ids`` that hold ``max_pages`` with text.
+
+        Every page when fewer than ``max_pages`` have text. Reads in rounds: the
+        first reads exactly the pages a sample with no blank page needs, so such
+        a document reads nothing beyond its sample; later rounds read up to
+        ``max_workers`` pages at once and may read past the last page chosen.
+        """
+        if not self._blank_text_is_no_content():
+            return page_ids[:max_pages]
+        with_text = 0
+        end = 0
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            while with_text < max_pages and end < len(page_ids):
+                size = max_pages - with_text
+                if end:
+                    size = max(size, self.max_workers)
+                chunk = page_ids[end : end + size]
+                verdicts = executor.map(
+                    lambda pid: self._page_text_is_blank(
+                        pid, document.pages[pid].parsed_text_uri
+                    ),
+                    chunk,
+                )
+                for page_id, blank in zip(chunk, verdicts):
+                    if with_text == max_pages:
+                        break
+                    end += 1
+                    with_text += not blank
+                    if blank_pages is not None:
+                        blank_pages[page_id] = blank
+        return page_ids[:end]
 
     def _apply_limited_classification_to_all_pages(
         self, original_document: Document, classified_document: Document
@@ -2930,11 +3036,7 @@ class ClassificationService:
             # has, because the page may well have content nobody looked at.
             page_is_empty = bool(text_uri) and not send_images and not load_errors
             if page_is_empty:
-                error_message = (
-                    "No content available for classification: the page has no "
-                    "OCR text and page images are not sent (modality.images is "
-                    "off)"
-                )
+                error_message = NO_CONTENT_IMAGES_OFF_MESSAGE
             elif load_errors:
                 error_message = "No content available for classification: " + (
                     "; ".join(load_errors)
@@ -5260,37 +5362,25 @@ class ClassificationService:
         if send_images:
             return {}
 
-        def is_blank(page_id: str, text_uri: Optional[str]) -> bool:
-            if not text_uri:
-                return False
-            try:
-                text = s3.get_text_content(text_uri)
-            except Exception as e:
-                logger.warning(
-                    "Page %s: could not read its text (%s) to check it for "
-                    "content; not reported as empty.",
-                    page_id,
-                    e,
-                )
-                return False
-            return not (text and text.strip())
-
         # Under ``maxPagesForClassification`` the model path classifies only the
-        # first N pages and extrapolates, so only those are read and reported.
-        pages = list(self._limit_pages_for_classification(document).pages.items())
+        # sample and extrapolates, so only the sample is read and reported; a
+        # page read to choose it is not read again.
+        read: Dict[str, bool] = {}
+        pages = list(self._limit_pages_for_classification(document, read).pages.items())
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             blank = list(
                 executor.map(
-                    lambda item: is_blank(item[0], item[1].parsed_text_uri), pages
+                    lambda item: (
+                        read[item[0]]
+                        if item[0] in read
+                        else self._page_text_is_blank(item[0], item[1].parsed_text_uri)
+                    ),
+                    pages,
                 )
             )
         return {
             page_id: {
-                "error": (
-                    "No content available for classification: the page has no "
-                    "OCR text and page images are not sent (modality.images is "
-                    "off)"
-                ),
+                "error": NO_CONTENT_IMAGES_OFF_MESSAGE,
                 "unclassified_reason": UNCLASSIFIED_NO_CONTENT,
                 "page_empty": True,
                 CLASS_BEFORE_PIN_KEY: UNCLASSIFIED_CLASS,
@@ -5550,6 +5640,17 @@ class ClassificationService:
     ) -> tuple[Dict[str, str], int]:
         """Format document pages as text, and report how many carry real text.
 
+        See :meth:`_read_page_text_coverage`, which this returns the first two
+        values of.
+        """
+        pages_content, pages_with_text, _ = self._read_page_text_coverage(document)
+        return pages_content, pages_with_text
+
+    def _read_page_text_coverage(
+        self, document: Document
+    ) -> tuple[Dict[str, str], int, int]:
+        """Format document pages as text, and count which carry real text.
+
         The count is what distinguishes "this packet has a few image-only pages"
         from "this packet has no text at all", and only the caller can decide
         which matters. Packet classification needs the distinction because a
@@ -5559,14 +5660,18 @@ class ClassificationService:
         backend set to ``none`` EVERY page is that placeholder, so a text-only
         packet call used to classify the whole packet from nothing at all and
         return a confident, meaningless answer. See the guard in
-        :meth:`_assert_packet_text_available`.
+        :meth:`_packet_text_verdict`.
 
         Returns:
-            ``(pages_content, pages_with_text)`` where ``pages_with_text``
-            counts pages whose text was actually loaded and non-empty.
+            ``(pages_content, pages_with_text, pages_unread)`` where
+            ``pages_with_text`` counts pages whose text was actually loaded and
+            non-empty, and ``pages_unread`` counts pages whose text could not be
+            looked at — no text URI, or a read that failed. A page in neither
+            count was read and is blank.
         """
         pages_content = {}
         pages_with_text = 0
+        pages_unread = 0
 
         for page_id, page in document.pages.items():
             # Fetch page text content from S3 if available
@@ -5579,6 +5684,7 @@ class ClassificationService:
                     )
                     # Continue with empty content
                     pages_content[page_id] = f"[Error loading page {page_id} content]"
+                    pages_unread += 1
                 else:
                     pages_content[page_id] = text
                     if text and text.strip():
@@ -5586,8 +5692,9 @@ class ClassificationService:
             else:
                 # Page has no text content
                 pages_content[page_id] = f"[No text content for page {page_id}]"
+                pages_unread += 1
 
-        return pages_content, pages_with_text
+        return pages_content, pages_with_text, pages_unread
 
     def _parse_model_segments(
         self,
@@ -5739,42 +5846,112 @@ class ClassificationService:
 
         return parsed
 
-    def _packet_text_unavailable_error(
-        self, document: Document, pages_with_text: int
-    ) -> Optional[str]:
-        """Message to fail a packet call that would be sent with no text at all.
+    def _packet_text_verdict(self, document: Document) -> tuple[str, Optional[str]]:
+        """Decide whether a packet call has text to send, before it is sent.
 
-        Packet classification sends text. When no page has any — the shape an
-        OCR backend of ``none`` produces — every page is substituted with
-        ``[No text content for page N]`` and the request still goes out, so the
-        model returns segments and classes derived from nothing. The result is a
-        document that completes green with fabricated boundaries, which is worse
-        than a failure because nothing downstream can tell it apart from a real
-        one.
+        Packet classification sends text. When no page has any, every page is
+        substituted with ``[No text content for page N]`` and the request would
+        still go out, so the model would return segments and classes derived from
+        nothing — a document that completes green with fabricated boundaries,
+        which nothing downstream can tell apart from a real one. So a text-only
+        packet with no text is never sent, and what happens instead depends on
+        why there is no text:
 
-        Returns ``None`` when the call can legitimately proceed: at least one
-        page has text, or (from Phase 2 onwards) images are being sent and the
-        packet call therefore has real content to look at even with no OCR.
+        - :data:`PACKET_TEXT_SEND` — at least one page has text, or images are
+          sent and the call has real content to look at even with no OCR text.
+        - :data:`PACKET_TEXT_BLANK` — a real OCR backend ran, every page's text
+          was read, and every page is blank: a blank fax, a white sheet. That is
+          a legitimate result, not a fault, and it is handled exactly as
+          page granularity handles a blank page with images off (see
+          ``classify_page_bedrock``): every page ``unclassified`` with a
+          no-content reason, and a ``classification_page_no_content`` warning
+          on the section. See :meth:`_blank_packet_document`.
+        - :data:`PACKET_TEXT_REFUSE`, with a message — ``ocr.backend`` is
+          ``none``, which produces no text by design, so this is a configuration
+          that cannot work; or some page's text could not be read at all (no
+          text URI, or a failed read), and a page nobody could read is not
+          known to be blank. Both fail the document, as before.
+
+        ``ocr.backend: none`` with ``modality.images: false`` stated explicitly is
+        refused earlier, at configuration load
+        (``IDPConfig.refuse_classification_with_no_content``); this is the
+        residual where ``images`` is inferred from the prompt.
         """
-        if pages_with_text > 0:
-            return None
         if not document.pages:
-            return None
+            return self.PACKET_TEXT_SEND, None
+        _, pages_with_text, pages_unread = self._read_page_text_coverage(document)
+        if pages_with_text > 0:
+            return self.PACKET_TEXT_SEND, None
 
         _, send_images = self._resolve_modality()
         if send_images:
             # Images carry the content; a packet call with images and no OCR
             # text is a legitimate image-only configuration.
-            return None
+            return self.PACKET_TEXT_SEND, None
 
-        return (
-            f"Packet classification has no text to classify: none of the "
-            f"{len(document.pages)} pages has OCR text, and the classification "
-            f"prompt is text-only. This is what an OCR backend of 'none' "
-            f"produces. Either set the OCR backend to a real engine "
-            f"(Textract/Bedrock), or enable Classification > Modality > images "
-            f"so the page images are sent instead."
+        backend = str(self.config.ocr.backend or "").strip().lower()
+        if backend == "none":
+            return self.PACKET_TEXT_REFUSE, (
+                f"Packet classification has no text to classify: none of the "
+                f"{len(document.pages)} pages has OCR text, and the classification "
+                f"prompt is text-only. This is what an OCR backend of 'none' "
+                f"produces. Either set the OCR backend to a real engine "
+                f"(Textract/Bedrock), or enable Classification > Modality > images "
+                f"so the page images are sent instead."
+            )
+        if pages_unread:
+            return self.PACKET_TEXT_REFUSE, (
+                f"Packet classification has no text to classify: none of the "
+                f"{len(document.pages)} pages has OCR text, and the text of "
+                f"{pages_unread} of them could not be read (no OCR text output, or "
+                f"the read failed), so they are not known to be blank. The "
+                f"classification prompt is text-only. Check the OCR step's output "
+                f"for this document, or enable Classification > Modality > images "
+                f"so the page images are sent instead."
+            )
+        return self.PACKET_TEXT_BLANK, None
+
+    def _blank_packet_document(
+        self, document: Document, forced_class: Optional[str] = None
+    ) -> Document:
+        """Classify a packet whose every page OCR read as blank, without a model call.
+
+        The outcome page granularity gives the same pages, reached the same way:
+        each page gets ``_create_unclassified_result`` with the no-content reason
+        and ``page_empty`` set, a document-name class pin is applied as
+        ``_pin_page_class`` applies it, sections come from the shared
+        ``_apply_section_splitting_strategy``, and
+        ``_record_unclassified_page_issues`` records the warning-severity
+        ``classification_page_no_content`` issue on each section. Nothing is
+        added to ``document.errors``, so the document completes rather than
+        failing; the issue is what says why it holds no data.
+        """
+        logger.warning(
+            "Packet classification: OCR (backend '%s') read all %d page(s) as "
+            "blank and page images are not sent, so there is nothing to classify. "
+            "Labelling the page(s) '%s' without a model call; a "
+            "classification_page_no_content issue is recorded on the section.",
+            self.config.ocr.backend,
+            len(document.pages),
+            forced_class or UNCLASSIFIED_CLASS,
         )
+        page_results = []
+        for page_id, page in document.pages.items():
+            result = self._create_unclassified_result(
+                page_id=page_id,
+                image_uri=page.image_uri,
+                text_uri=page.parsed_text_uri,
+                raw_text_uri=page.raw_text_uri,
+                error_message=NO_CONTENT_IMAGES_OFF_MESSAGE,
+                reason=UNCLASSIFIED_NO_CONTENT,
+            )
+            result.classification.metadata["page_empty"] = True
+            if forced_class:
+                result = self._pin_page_class(result, forced_class)
+            page_results.append(result)
+        document = self._apply_section_splitting_strategy(document, page_results)
+        self._record_unclassified_page_issues(document, page_results)
+        return self._update_document_status(document)
 
     def _packet_windows(self, sorted_page_ids: List[str]) -> List[List[str]]:
         """Split a packet's pages into the windows each packet call will see.
@@ -5858,9 +6035,29 @@ class ClassificationService:
         it now holds for an unwindowed one too. A model can return segments that
         share pages — a 1-5 segment followed by 2-2, 3-3, … — and each one used
         to become a section, so a page was extracted once per section it landed
-        in. One rule for both paths: a page belongs to exactly one segment, and
-        which one does not depend on whether the packet happened to be windowed.
+        in. One rule for both paths: a page belongs to exactly one segment.
+
+        **Except that a segment nested inside another of the same call keeps
+        the pages they share.** A reply can list a wide segment and, after it, the documents
+        inside it (1-6 then 2-6, 3-6, ...; or 1-9 then 2-2, 3-3, ...). Walked in
+        reply order the wide segment took every page, the nested ones kept none,
+        and the boundaries they reported were dropped, so the documents became
+        one section, while the same segments listed the other way round were
+        split. See :meth:`_page_owners`, which decides each page on its own.
+        Across windows the earlier window still wins.
+
+        **A segment with no pages is dropped, with a warning.** It holds nothing
+        to classify or extract, and the page-order sort below reads each
+        segment's first page.
         """
+        empty = sum(not s.page_ids for segments in window_segments for s in segments)
+        if empty:
+            logger.warning(
+                "Skipping %d segment(s) that cover no page of the document", empty
+            )
+            window_segments = [
+                [s for s in segments if s.page_ids] for segments in window_segments
+            ]
         if len(window_segments) == 1:
             overlapping = self._pages_claimed_twice(window_segments[0])
             if not overlapping:
@@ -5880,7 +6077,8 @@ class ClassificationService:
                 )
             logger.warning(
                 "The model returned overlapping segments: %d page(s) appear in "
-                "more than one segment (%s). Each page is kept in the first "
+                "more than one segment (%s). A segment lying wholly inside another "
+                "keeps its pages; otherwise each page is kept in the first "
                 "segment that reported it.",
                 len(overlapping),
                 overlapping[:20],
@@ -5890,19 +6088,23 @@ class ClassificationService:
         claimed_by: Dict[str, int] = {}
         source: Dict[str, Segment] = {}
         for window_index, segments in enumerate(window_segments):
-            for segment in segments:
+            owners = self._page_owners(segments)
+            for segment_index, segment in enumerate(segments):
                 # Whether the next page this segment keeps opens a document.
                 # True for its first page, as always. After a page lost to an
                 # EARLIER WINDOW it is False: that is the leading overlap, and
                 # the pages after it continue the document the earlier window
-                # already opened. After a page lost to an earlier segment of the
+                # already opened. After a page lost to another segment of the
                 # SAME call it is True again: the model reported a boundary
                 # here, and dropping it would fold two documents of one class
                 # into one section without any signal.
                 opens_document = True
                 for page_id in segment.page_ids:
-                    if page_id in verdicts:
-                        opens_document = claimed_by[page_id] == window_index
+                    if page_id in verdicts and claimed_by[page_id] != window_index:
+                        opens_document = False
+                        continue
+                    if page_id in verdicts or owners[page_id] != segment_index:
+                        opens_document = True
                         continue
                     claimed_by[page_id] = window_index
                     source[page_id] = segment
@@ -5974,6 +6176,39 @@ class ClassificationService:
         cap = max(1, (mid - 1) // 2) if mid >= 2 else 0
         overlap = max(0, min(packet_cfg.overlap_pages, cap))
         return window_page_ids[:mid], window_page_ids[mid - overlap :]
+
+    @staticmethod
+    def _page_owners(segments: List[Segment]) -> Dict[str, int]:
+        """Which of one call's segments keeps each page, by index into ``segments``.
+
+        Among the segments covering a page, one that strictly encloses another
+        of them is set aside: the segment inside it is the finer verdict about
+        that page. Of those left, the one reported first keeps the page. So a
+        reply listing a whole-packet segment with the documents inside it keeps
+        those documents wherever it listed them, and two segments that only
+        share some pages, or cover the same pages, still give a shared page to
+        the one reported first, unless that one also encloses another segment
+        covering the page.
+
+        Decided per page because no order of whole segments satisfies both rules
+        at once: in 1-5, 5-7, 4-5 the third must claim before the first, the
+        first was reported before the second, and the second before the third.
+        """
+        page_sets = [frozenset(segment.page_ids) for segment in segments]
+        covering: Dict[str, List[int]] = {}
+        for index, segment in enumerate(segments):
+            for page_id in segment.page_ids:
+                indices = covering.setdefault(page_id, [])
+                if not indices or indices[-1] != index:
+                    indices.append(index)
+        owners: Dict[str, int] = {}
+        for page_id, indices in covering.items():
+            owners[page_id] = next(
+                index
+                for index in indices
+                if not any(page_sets[other] < page_sets[index] for other in indices)
+            )
+        return owners
 
     @staticmethod
     def _pages_claimed_twice(segments: List[Segment]) -> List[str]:
@@ -6719,14 +6954,14 @@ class ClassificationService:
         )
 
         try:
-            no_text_error = self._packet_text_unavailable_error(
-                document, self._format_pages_with_coverage(document)[1]
-            )
-            if no_text_error:
+            verdict, no_text_error = self._packet_text_verdict(document)
+            if verdict == self.PACKET_TEXT_REFUSE:
                 logger.error(no_text_error)
                 return self._update_document_status(
                     document, success=False, error_message=no_text_error
                 )
+            if verdict == self.PACKET_TEXT_BLANK:
+                return self._blank_packet_document(document, forced_class)
 
             merged, metering, errors = self._packet_segments(
                 document,
@@ -7217,7 +7452,40 @@ class ClassificationService:
                 )
                 segments, metering, errors = known, {}, []
             else:
-                segments, metering, errors = self._detect_boundaries(document)
+                verdict, no_text_error = (
+                    self._packet_text_verdict(document)
+                    if self.granularity == self.GRANULARITY_PACKET
+                    else (self.PACKET_TEXT_SEND, None)
+                )
+                if verdict == self.PACKET_TEXT_BLANK:
+                    _, section_images = self._resolve_modality(
+                        stage=self.STAGE_SECTION_CLASSIFICATION
+                    )
+                    if not section_images:
+                        return self._blank_packet_document(document, forced_class)
+                    # Section classification would look at the page images, so
+                    # labelling the pages without it would discard evidence the
+                    # configuration asks for; but it needs segments, and the
+                    # text-only splitting call has nothing to find them from.
+                    verdict, no_text_error = (
+                        self.PACKET_TEXT_REFUSE,
+                        (
+                            f"Packet classification has no text to classify: OCR "
+                            f"(backend '{self.config.ocr.backend}') read all "
+                            f"{len(document.pages)} pages as blank, and the splitting "
+                            f"call is text-only, so it has nothing to find document "
+                            f"boundaries from. Section classification sends page "
+                            f"images, so the pages are not labelled without it. "
+                            f"Enable images for the splitting call "
+                            f"(classification.split_then_classify.splitting.llm."
+                            f"modality.images), or turn them off for section "
+                            f"classification to label blank pages 'unclassified'."
+                        ),
+                    )
+                if verdict == self.PACKET_TEXT_REFUSE:
+                    segments, metering, errors = [], {}, [str(no_text_error)]
+                else:
+                    segments, metering, errors = self._detect_boundaries(document)
             splitting_metering = metering
             document.metering = utils.merge_metering_data(document.metering, metering)
             document.errors.extend(errors)
@@ -7368,11 +7636,8 @@ class ClassificationService:
         cost at that granularity.
         """
         if self.granularity == self.GRANULARITY_PACKET:
-            no_text_error = self._packet_text_unavailable_error(
-                document, self._format_pages_with_coverage(document)[1]
-            )
-            if no_text_error:
-                return [], {}, [no_text_error]
+            # The caller has already asked _packet_text_verdict whether there is
+            # text to send, and does not get here when there is none.
             return self._packet_segments(document, stage=self.STAGE_SPLITTING)
         return self._detect_page_boundaries(document)
 

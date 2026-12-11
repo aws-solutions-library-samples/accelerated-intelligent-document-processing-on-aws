@@ -11,6 +11,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import {
   Alert,
   AppLayout,
@@ -71,6 +72,15 @@ import type { Locale } from '../../i18n/locales';
 
 const client = generateClient();
 const logger = new ConsoleLogger('TestSetDetail');
+
+const messages = defineMessages<{ generateWritersOnly: NoMessageValues }>({
+  generateWritersOnly: {
+    id: 'testStudio.testSetDetail.generateWritersOnly',
+    defaultMessage: 'Admins and Authors only',
+    description:
+      "Reason shown on the disabled Generate synthetic documents item of a test set's Add documents menu, for a user who is not an Admin or Author.",
+  },
+});
 
 const PAGE_SIZE = 50;
 
@@ -467,6 +477,7 @@ const TestSetDetail = (): React.JSX.Element => {
   // declared for in scripts/api_rbac_expectations.yaml. The server is the
   // authority; this only stops offering a control that would come back 403.
   const { isAdmin, canWrite } = useUserRole();
+  const intl = useIntl();
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   /**
@@ -1203,8 +1214,10 @@ const TestSetDetail = (): React.JSX.Element => {
                           {
                             id: 'add-generate',
                             text: 'Generate synthetic documents',
-                            disabled: !generatorAvailable,
-                            disabledReason: 'Install the Test Set Generator extension to generate documents.',
+                            disabled: !generatorAvailable || !canWrite,
+                            disabledReason: !generatorAvailable
+                              ? 'Install the Test Set Generator extension to generate documents.'
+                              : intl.formatMessage(messages.generateWritersOnly),
                           },
                         ]}
                         onItemClick={({ detail }) => {

@@ -1359,10 +1359,13 @@ class AssessmentService:
                         e,
                     )
             else:
+                # The output is model text about the document, so it is logged at
+                # DEBUG only; the error line says why it failed and how long it was.
                 logger.error(
-                    f"Error parsing assessment LLM output - invalid JSON?: "
-                    f"{assessment_text} - {e}"
+                    f"Error parsing assessment LLM output - invalid JSON? "
+                    f"({len(assessment_text)} chars): {e}"
                 )
+                logger.debug(f"Unparsed assessment output: {assessment_text}")
 
             if salvaged:
                 # Keep the recovered rows; reconciliation downstream pads the
@@ -1882,6 +1885,14 @@ class AssessmentService:
                 # Just pass the values directly - prepare_image handles empty strings/None
                 image_content = image.prepare_image(
                     image_uri, target_width, target_height
+                )
+                # Fit here rather than only at attachment, so a page padded to the
+                # aspect ratio limit (#2435) is named in the warning; the fit at
+                # attachment is then a pass-through. Without the padding, a page
+                # Amazon Nova rejects for its shape fails the assessment of the
+                # section holding it on every attempt.
+                image_content, _fit = image.fit_image_to_bedrock_limit(
+                    image_content, image_label=f"page {page_id}"
                 )
                 page_images.append(image_content)
 

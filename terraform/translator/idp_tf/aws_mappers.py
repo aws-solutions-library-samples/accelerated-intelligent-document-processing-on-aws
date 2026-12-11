@@ -337,7 +337,16 @@ class IamRoleMapper:
             if not isinstance(body, dict) or "PolicyName" not in body:
                 raise TranslationError(f"{plan.logical_id}: policy without PolicyName")
             label = inline_policy_label(plan.name, plan.logical_id, body["PolicyName"])
-            if label in names or label == f"{plan.name}_tf_directory":
+            if label == f"{plan.name}_tf_directory":
+                # The label of the resource-directory read grant the translator
+                # adds to a role (Translator._inject_directory_readers).
+                raise TranslationError(
+                    f"{plan.logical_id}: inline policy {body['PolicyName']!r} "
+                    f"becomes aws_iam_role_policy.{label}, the label of the "
+                    "resource-directory read policy the translator adds to the "
+                    "role; rename it"
+                )
+            if label in names:
                 raise TranslationError(
                     f"{plan.logical_id}: inline policies {names.get(label)!r} and "
                     f"{body['PolicyName']!r} both become aws_iam_role_policy.{label}; "

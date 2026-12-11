@@ -7,8 +7,9 @@
 features couple, the contract between them, each side's paths, and the docs, tests,
 stories and flows that cover the edge. ``scripts/tests/test_feature_edges.py`` keeps
 that map current. This script uses it to look for drift between merges, one model
-review per edge, and writes a report. It is advisory: it files nothing, posts
-nothing and gates nothing.
+review per edge, and writes a report. It is advisory: it files nothing and gates
+nothing. On the scheduled ``develop`` pipeline :mod:`edge_sweep_slack` posts the
+night's summary to Slack.
 
 Selection (deterministic)
 -------------------------
@@ -90,8 +91,10 @@ Bounds
 ``--max-edges`` and ``--max-usd`` (``--full-max-edges`` and ``--full-max-usd`` for
 the full sweep), ``--timeout`` per review, and ``--deadline-minutes`` for the run: a
 review starts only while the budget is unspent and one more full ``--timeout`` fits
-before the deadline, so the job's own timeout is never the bound that fires. A
-review that reports no cost stops the run, because the budget can no longer be
+before the deadline, so the job's own timeout is never the bound that fires. Up to
+``--concurrency`` reviews run at once, and a bound stops new ones from starting while
+those already running finish and count, so the dollar cap can be passed by up to
+``--concurrency`` reviews. A review that reports no cost stops the run, because the budget can no longer be
 kept, and so does one that times out, whose spend is unknown. Every edge not
 reviewed is named in the report with the reason.
 
@@ -118,6 +121,7 @@ Environment
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import difflib
 import json
@@ -136,10 +140,15 @@ from typing import Any
 import yaml
 
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1]
-for _entry in (str(_SCRIPTS_DIR), str(_SCRIPTS_DIR / "tests")):
+for _entry in (
+    str(_SCRIPTS_DIR),
+    str(_SCRIPTS_DIR / "tests"),
+    str(_SCRIPTS_DIR / "sdlc"),
+):
     if _entry not in sys.path:
         sys.path.append(_entry)
 
+import edge_sweep_slack as slack  # noqa: E402
 import gate_premises  # noqa: E402
 import test_feature_edges as edge_gate  # noqa: E402
 from ux_runner import gitlab_api  # noqa: E402
@@ -1132,73 +1141,116 @@ def review_edges(
     model: str,
     bounds: Bounds,
     max_diff_bytes: int,
+    concurrency: int = 1,
     clock: Callable[[], float] = time.monotonic,
 ) -> list[Outcome]:
-    """Review each planned edge in order until a bound stops the run."""
-    outcomes: list[Outcome] = []
+    """Review the planned edges, up to ``concurrency`` at a time, until a bound stops
+    the run.
+
+    Only the ``claude`` processes run on the pool. This thread checks the bounds,
+    renews the review role's session, takes the environment the next review runs in
+    and writes its inputs before that review starts, and settles each result as it
+    finishes, so the run's state has one writer and no review reads the credentials
+    halfway through a renewal. A run stops starting reviews once a bound fires; the
+    reviews already in flight finish and count, so with ``concurrency`` in flight the
+    dollar budget can be passed by up to that many reviews rather than one. The
+    outcomes are in the plan's order, whatever order the reviews finished in.
+    """
+    width = max(1, concurrency)
+    order = {name: index for index, name in enumerate(plan.order)}
+    results: dict[str, Outcome] = {}
+    pending = list(plan.order)
+    running: dict[concurrent.futures.Future[tuple[str, float | None]], str] = {}
     started = clock()
     spent: float | None = 0.0
     stopped = ""
-    for name in plan.order:
-        reason = stopped or stop_reason(spent, clock() - started, bounds)
-        if reason:
-            outcomes.append(Outcome(name, "not run", reason))
-            continue
-        try:
-            review.renew_review_role(bounds.review_seconds)
-        except review.Failure as error:
-            stopped = f"the review role's session could not be renewed: {error}"
-            print(f"STOPPED: {stopped}")
-            outcomes.append(Outcome(name, "failed", stopped))
-            continue
-        print(f"\n=== {name}", flush=True)
-        relative = f"{INPUTS_DIR}/{name}"
-        touch = plan.touches.get(name)
-        try:
-            truncated = write_inputs(
-                worktree / relative,
-                name,
-                edges[name],
-                edge_map,
-                touch,
-                base=base,
-                head=head,
-                how=how,
-                scope=plan.scope,
-                max_diff_bytes=max_diff_bytes,
+    with concurrent.futures.ThreadPoolExecutor(max_workers=width) as pool:
+        while True:
+            while pending and len(running) < width and not stopped:
+                if stop_reason(spent, clock() - started, bounds):
+                    break
+                name = pending.pop(0)
+                try:
+                    review.renew_review_role(bounds.review_seconds)
+                except review.Failure as error:
+                    stopped = f"the review role's session could not be renewed: {error}"
+                    print(f"STOPPED: {stopped}")
+                    results[name] = Outcome(name, "failed", stopped)
+                    break
+                print(f"\n=== {name}", flush=True)
+                relative = f"{INPUTS_DIR}/{name}"
+                touch = plan.touches.get(name)
+                try:
+                    truncated = write_inputs(
+                        worktree / relative,
+                        name,
+                        edges[name],
+                        edge_map,
+                        touch,
+                        base=base,
+                        head=head,
+                        how=how,
+                        scope=plan.scope,
+                        max_diff_bytes=max_diff_bytes,
+                    )
+                except (review.Failure, OSError) as error:
+                    print(f"FAILED: {name}: {error}")
+                    results[name] = Outcome(name, "failed", str(error))
+                    continue
+                future = pool.submit(
+                    review.run_claude,
+                    build_prompt(name, relative, touch is not None, truncated),
+                    worktree,
+                    model,
+                    bounds.review_seconds,
+                    review.child_env(model),
+                )
+                running[future] = name
+            if not running:
+                break
+            done, _ = concurrent.futures.wait(
+                running, return_when=concurrent.futures.FIRST_COMPLETED
             )
-            text, cost = review.run_claude(
-                build_prompt(name, relative, touch is not None, truncated),
-                worktree,
-                model,
-                bounds.review_seconds,
-            )
-        except review.Skip as skip:
-            stopped = str(skip)
-            print(f"SKIPPED: {skip}")
-            outcomes.append(Outcome(name, "not run", stopped))
-            continue
-        except subprocess.TimeoutExpired as error:
-            print(f"FAILED: {error}")
-            outcomes.append(Outcome(name, "failed", f"timed out: {error}"))
-            stopped = (
-                f"{name} ran past the {bounds.review_seconds:g}s review timeout, so "
-                "its cost is unknown and the budget could no longer be kept"
-            )
-            continue
-        except (review.Failure, OSError) as error:
-            print(f"FAILED: {error}")
-            outcomes.append(Outcome(name, "failed", str(error)))
-            continue
-        kept, refusals = kept_text(text)
-        status = "withheld" if refusals else "reviewed"
-        spent = None if cost is None or spent is None else spent + cost
-        detail = (
-            f"withheld: the text contained {', '.join(refusals)}" if refusals else ""
+            for future in sorted(done, key=lambda f: order[running[f]]):
+                name = running.pop(future)
+                outcome, spent, stop = _settle(name, future, spent, bounds)
+                results[name] = outcome
+                stopped = stopped or stop
+    reason = stopped or stop_reason(spent, clock() - started, bounds) or ""
+    for name in pending:
+        results[name] = Outcome(name, "not run", reason)
+    return [results[name] for name in plan.order if name in results]
+
+
+def _settle(
+    name: str,
+    future: concurrent.futures.Future[tuple[str, float | None]],
+    spent: float | None,
+    bounds: Bounds,
+) -> tuple[Outcome, float | None, str]:
+    """One finished review's outcome, the run's spend after it, and why the run
+    should start no more reviews, or ``""``."""
+    try:
+        text, cost = future.result()
+    except review.Skip as skip:
+        print(f"SKIPPED: {name}: {skip}")
+        return Outcome(name, "not run", str(skip)), spent, str(skip)
+    except subprocess.TimeoutExpired as error:
+        print(f"FAILED: {name}: {error}")
+        stop = (
+            f"{name} ran past the {bounds.review_seconds:g}s review timeout, so "
+            "its cost is unknown and the budget could no longer be kept"
         )
-        outcomes.append(Outcome(name, status, detail, cost, kept))
-        print(f"{status}{f' ${cost:.2f}' if cost is not None else ''}")
-    return outcomes
+        return Outcome(name, "failed", f"timed out: {error}"), spent, stop
+    except (review.Failure, OSError) as error:
+        print(f"FAILED: {name}: {error}")
+        return Outcome(name, "failed", str(error)), spent, ""
+    kept, refusals = kept_text(text)
+    status = "withheld" if refusals else "reviewed"
+    spent = None if cost is None or spent is None else spent + cost
+    detail = f"withheld: the text contained {', '.join(refusals)}" if refusals else ""
+    print(f"{name}: {status}{f' ${cost:.2f}' if cost is not None else ''}")
+    return Outcome(name, status, detail, cost, kept), spent, ""
 
 
 # ---------------------------------------------------------------------------
@@ -1298,8 +1350,8 @@ def compose_report(
         f"Model `{model}`.",
         "",
         "Advisory. One model review per edge of `scripts/tests/feature_edges.yaml`, "
-        f"following `{SKILL_PATH}`. It files nothing, posts nothing and gates "
-        "nothing.",
+        f"following `{SKILL_PATH}`. It files nothing and gates nothing; on the "
+        "nightly schedule a summary of it is posted to Slack.",
         "",
     ]
     lines += [f"- {note}" for note in notes]
@@ -1494,6 +1546,16 @@ def plan_document(base: str, head: str, how: str, plan: Plan) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from error
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is below 1")
+    return number
+
+
 def _weekday_arg(value: str) -> str:
     try:
         return weekday(value)
@@ -1545,6 +1607,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=float,
         default=150.0,
         help="no review starts that could end after this (default: 150)",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=_positive_int,
+        default=3,
+        help="reviews run at once (default: 3)",
     )
     parser.add_argument("--max-diff-bytes", type=int, default=200_000)
     parser.add_argument(
@@ -1634,8 +1702,10 @@ def main(
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
     global REPO_ROOT
+    started = clock()
     args = parse_args(argv)
     environ = os.environ if environ is None else environ
+    webhook = slack.take_webhook(environ)
     now = now or datetime.datetime.now(datetime.timezone.utc)
     if args.checkout is not None:
         REPO_ROOT = args.checkout.resolve()
@@ -1702,6 +1772,24 @@ def main(
             memory_note=memory_note,
         )
         print(f"\n{line}")
+        slack.post_summary(
+            webhook,
+            environ,
+            slack.Night(
+                base=base,
+                head=head,
+                plan=plan,
+                outcomes=tuple(outcomes),
+                memory=memory,
+                edge_map=edge_map,
+                max_usd=bounds.max_usd,
+                minutes=(clock() - started) / 60,
+                covered=covered_through(head, base, plan, outcomes) == head,
+                gap=gap,
+                memory_note=memory_note,
+            ),
+            read=lambda rel: read_blob(head, rel),
+        )
         return line
 
     if not plan.order:
@@ -1748,6 +1836,7 @@ def main(
             model=args.model,
             bounds=bounds,
             max_diff_bytes=args.max_diff_bytes,
+            concurrency=args.concurrency,
             clock=clock,
         )
     finally:

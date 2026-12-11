@@ -197,6 +197,8 @@ client.publish.print_deployment_urls(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
+client.chat.start_session(...)
+client.chat.stream_message(...)
 
 # Testing operations
 client.testing.load_test(...)
@@ -1564,7 +1566,7 @@ print(f"Status: {result.status}")
 
 Deploy or destroy the accelerator with Terraform or OpenTofu, from a module published by `publish.build(terraform=True)`. These are what `idp-cli deploy --terraform` and `idp-cli delete --terraform` call; see [Terraform deployments](./idp-cli.md#terraform-deployments-1) for the behaviour.
 
-- `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state="local", module_version=None)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs). With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger.
+- `deploy_terraform(stack_name=None, admin_email=None, parameters=None, *, module_url=None, pointer_url=None, terraform_dir=None, terraform_bin="terraform", assume_role_arn=None, allow_replace_stateful=False, allow_replace_retained=False, tags=None, terraform_state="local", module_version=None)` returns a `StackDeploymentResult` (`status="APPLY_COMPLETE"`, the label stack's outputs). With no `module_url`, `pointer_url` names an `idp-terraform-latest.json`, and `module_version` (for example `"0.6.15"`) deploys that version from the `idp-terraform-versions.json` index beside the pointer instead of the latest, checking the zip's sha256 against the index entry before anything is written (see [Pinning a version](./terraform.md#pinning-a-version)); `default_terraform_pointer_url(template_url, variant=None)` derives it from a default template URL, for the standard module or the `headless`/`govcloud` one. It applies a saved plan after checking it, and raises `IDPStackError` without applying anything when the plan deletes or replaces a resource that holds data or that CloudFormation would retain (the module's `statefulAddresses` and `retainedAddresses`), unless `allow_replace_stateful=True` (`allow_replace_retained` is the earlier name). A parameter not in `parameters` keeps the value the deployment has, read from its label stack (`NoEcho` ones from the directory's `idp-cli-parameters.json`), and one new in the module takes its default; the kept values and the new parameters' defaults are logged at `INFO`, and a warning naming each changed default at `WARNING` when no label stack can be read, on the `idp_sdk.operations.stack` logger. After an upgrade from a module before 0.6.16 onto 0.6.16 or later it plans once more and, if that plan would create an `aws_iam_role_policy`, logs a `WARNING` on the `idp_sdk._core.terraform_deploy` logger naming each one and saying to deploy again; it never applies that plan, and a follow-up plan that fails is logged as a warning rather than raised. An update whose previous module version cannot be read from the directory's `.terraform/` or `.idp-module/` logs a warning that the check did not run. `init` runs with `-upgrade` only when the sha256 of the module zip differs from the one the directory was last initialised with.
 - `tags` (`deploy_terraform`) is a dict of tags for every taggable resource, as CloudFormation stack tags are: `main.tf` passes it to the module's `tags` variable, which the module merges into each `awscc` resource, and to the `aws` provider's `default_tags`. It replaces the deployment's tags; `None` keeps the tags the directory's `terraform.tfvars` holds from the previous deploy. `{}` stops passing tags: the `aws` resources lose them, but an `awscc` resource whose template sets no tags is then given `null`, which the provider may treat as keeping the tags it has, so do not rely on `{}` to remove them there. More than 10 tags, or tags for a module whose `idp-terraform.json` has no `tagsVariable`, raise `IDPConfigurationError`.
 - `terraform_state` (`deploy_terraform`) is `"local"` (the default; the state is `terraform.tfstate` in `terraform_dir`, as before the option existed) or `"s3"`: before `init` the SDK creates, or reuses, the S3 bucket `idp-tf-<stack_name>-<account>-<region>` (public access block, versioning, SSE-S3 default encryption, a policy denying non-TLS requests) and the DynamoDB lock table `idp-tf-lock-<stack_name>`, and writes `backend.tf` naming both with `encrypt = true`. Neither is deleted by `delete_terraform`. `IDPConfigurationError` is raised for a bucket of that name owned by another account, for `"s3"` on a directory that already holds a local state (moving it is not supported yet), for `"local"` on a directory whose `backend.tf` the SDK wrote, and for `"s3"` on a directory with a `backend.tf` the SDK did not write. See [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3).
 - `assume_role_arn` (both) is an IAM role the `aws` and `awscc` providers assume: `deploy_terraform` writes it into `main.tf`, and `delete_terraform` rewrites the provider blocks of an idp-cli `main.tf` with it before `init`, keeping the region the deploy recorded there and refusing a client in another region.
@@ -2844,25 +2846,90 @@ for finding in report.findings:
 
 ## Chat Operations
 
+The [Agent Companion Chat](./agent-companion-chat.md) from Python, with the operator's own AWS credentials. `idp-cli chat` is built on `start_session` and `stream_message`.
+
+A session always includes the Analytics and Error Analyzer agents and never the Quick Start agent. The Code Intelligence Agent and the External MCP agents are included only in a session started with `enable_code_intelligence=True` or `enable_external_mcp_agents=True`. Both send their question to a service outside the deployment, so they are off unless you ask for them.
+
+The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+
+### Sessions with the Code Intelligence Agent or External MCP agents
+
+An opt-in agent must never see the results of Analytics or Error Analyzer turns that ran before it was added to a conversation (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)). The web UI keeps a record of that per session for each signed-in user. The SDK runs with no signed-in user and keeps no such record, so it enforces the rule by refusing any request it cannot prove safe.
+
+What the opt-ins allow:
+
+- **A new session with the opt-in agents.** Call `start_session`, or call `send_message` or `stream_message` without a `session_id`. The session ID is generated, so the session starts with no memory.
+- **Continuing that session in the same process, through the same client, with the same opt-ins.** Every turn reaches the same orchestrator, and the session is never rebuilt from memory. Switching to another session and back is allowed.
+- **Within that session, the same rule as the web UI.** Once the Analytics or Error Analyzer agent has returned a result, the opt-in agents answer that they are not available for the rest of the session. Start a new session to use them again.
+
+What they do not allow, each raising `ChatSessionRefusedError` before anything is sent to any agent:
+
+- **Continuing a session this client did not start, with either opt-in.** That covers a session started by another process, by an earlier run of your program, by `idp-cli chat`, by the web UI, or by another `IDPClient` in the same process. The SDK cannot tell whether such a session's earlier turns hold Analytics or Error Analyzer results.
+- **Continuing a session with opt-ins other than the ones it was started with.** That covers adding an opt-in, removing one and switching between them. A session keeps the agents it was started with.
+
+A request with neither opt-in still continues any session by its ID, including one started elsewhere, as before. An opt-in session can never be resumed after the process that started it exits.
+
 ### chat.send_message()
 
-Send one message to the [Agent Companion Chat](./agent-companion-chat.md) — the operation behind `idp-cli chat`.
+Send one message and return the whole reply.
 
 **Parameters:**
 - `prompt` (str, required): Natural-language message
-- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response
+- `session_id` (str, optional): Session ID for a multi-turn conversation; reuse the `session_id` of a previous response. When omitted, the message continues this client's current session if that session was started with the same opt-ins, and starts a new session otherwise
 - `stack_name` (str, optional): Stack name override
+- `enable_code_intelligence` (bool, keyword-only, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, keyword-only, default `False`): Include the External MCP agents configured for the stack
 
-**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with). Raises `IDPProcessingError` if the request fails.
+**Returns:** `ChatResponse` with `response` (the reply text), `session_id` and `agent_names` (the names of the agents the session's orchestrator was built with).
 
-The session is built with the Analytics and Error Analyzer agents only: the Quick Start agent is never included, and the Code Intelligence Agent and External MCP agents are reachable only through `idp-cli chat --enable-code-intelligence` and `--enable-external-mcp-agents` (see [Opt-in agents and conversations that hold your data](./agent-companion-chat.md#opt-in-agents-and-conversations-that-hold-your-data)).
-
-The agents' tools run with your own AWS credentials, so they apply no per-user limit: the Analytics agent's queries and the Error Analyzer's reads are not limited to a Cognito user's configuration scope, as they are in the web UI.
+**Raises:** `ChatSessionRefusedError` when the request may not continue `session_id` (see above); `IDPProcessingError` if the request fails.
 
 ```python
 reply = client.chat.send_message("How many documents failed today?")
 follow_up = client.chat.send_message("Which classes?", session_id=reply.session_id)
 print(follow_up.response)
+
+# A session with the External MCP agents, continued with the same opt-in
+first = client.chat.send_message(
+    "What does the ticketing tool know about this error?",
+    enable_external_mcp_agents=True,
+)
+more = client.chat.send_message(
+    "And the one before it?",
+    session_id=first.session_id,
+    enable_external_mcp_agents=True,
+)
+```
+
+### chat.start_session()
+
+Start a new session and make it the client's current one, building its agents before any message is sent.
+
+**Parameters (all keyword-only):**
+- `enable_code_intelligence` (bool, default `False`): Include the Code Intelligence Agent
+- `enable_external_mcp_agents` (bool, default `False`): Include the External MCP agents
+- `session_prefix` (str, default `"sdk"`): The session ID is generated as `<session_prefix>-<12 hex characters>`; `idp-cli chat` uses `cli`
+- `stack_name` (str, optional): Stack name override
+
+**Returns:** `ChatSession` with `session_id` and `agent_names`. Raises `IDPProcessingError` if the agents cannot be built.
+
+### chat.stream_message()
+
+Send one message and stream the orchestrator's events as they arrive. It chooses the session and refuses exactly as `send_message` does, and takes the same parameters. It returns an async iterator: an event with `"data"` carries reply text (which can include the agents' `<thinking>` blocks), one with `"current_tool_use"` names the agent being called, and `"result"` ends the turn. A refusal is raised when you call it, before iteration begins. An error raised while iterating comes from the orchestrator and is not wrapped. Start the session with `start_session` first if you need its ID.
+
+```python
+import asyncio
+
+session = client.chat.start_session(enable_code_intelligence=True)
+
+async def ask(prompt):
+    async for event in client.chat.stream_message(
+        prompt, session_id=session.session_id, enable_code_intelligence=True
+    ):
+        if "data" in event:
+            print(event["data"], end="")
+
+asyncio.run(ask("How is the extraction prompt assembled?"))
 ```
 
 ## Manifest Operations
@@ -3147,6 +3214,7 @@ from idp_sdk import (
     IDPResourceNotFoundError,
     IDPValidationError,
     IDPTimeoutError,
+    ChatSessionRefusedError,
 )
 ```
 

@@ -473,7 +473,7 @@ queued, from `beginning`.
 | `status` | Meaning | `reason` |
 |---|---|---|
 | `QUEUED` | The document was queued. `start_step` is the step the run starts at | |
-| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code |
+| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code, or `PROFILE_NOT_FOUND` when a reprocess from the beginning that names no profile would keep the document on a profile that no longer exists |
 | `FAILED` | Storing or sending failed, or the document's file is not in the input bucket | The error's class name |
 
 A refused or failed document does not stop the others. The service works in this
@@ -486,8 +486,11 @@ order:
 3. **Configuration.** For every accepted document, the profile and revision the
    run is pinned to (below). A prefix mapping set to refuse a conflicting profile
    raises `ValueError`, and a mapped profile outside the caller's scope raises
-   `PermissionError`. Steps 1 to 3 finish for the whole request before anything
-   is queued, so a call that raises has changed nothing.
+   `PermissionError`. A reprocess from the beginning that names no profile keeps
+   each document's own profile; when that profile no longer exists, only that
+   document is refused (`PROFILE_NOT_FOUND`) and the others continue. Steps 1 to 3
+   finish for the whole request before anything is queued, so a call that raises
+   has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
    bucket; read the tracking row's review record (`read_review_record`) when the
    row is recreated or the run supersedes a finished review; withdraw a live
@@ -511,7 +514,7 @@ order:
 
 | Run | Profile | Revision |
 |---|---|---|
-| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for a caller with a configuration scope; the profile a prefix mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
+| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for every caller; for a document with no recorded profile, the profile a prefix or attribute mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
 | Reprocess from a later step | The document's own. Naming another is refused (`OTHER_PROFILE_BEGINNING_ONLY`), and prefix mappings are not consulted | The named revision, else the profile's published revision, else the pinned one |
 | Send-back, restart of a failed run | The document's own | The pinned one. `version` and `revision` are ignored |
 

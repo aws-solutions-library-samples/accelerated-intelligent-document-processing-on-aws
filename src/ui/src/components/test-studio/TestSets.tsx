@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { defineMessages, useIntl } from 'react-intl';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { useCollection } from '@cloudscape-design/collection-hooks';
 import type { SelectProps } from '@cloudscape-design/components';
 import {
@@ -61,6 +61,59 @@ const deleteMessages = defineMessages<{
     id: 'testStudio.testSets.delete.notDeleted',
     defaultMessage: 'Failed to delete test sets: {reason}',
     description: 'Error shown on the Test Sets page when none of the selected test sets was deleted. {reason} is the server’s message.',
+  },
+});
+
+const generationMessages = defineMessages<{
+  generating: NoMessageValues;
+  starting: NoMessageValues;
+  started: { readonly label: string };
+  completed: { readonly name: string };
+  failed: { readonly name: string; readonly reason: string };
+  unknownError: NoMessageValues;
+  unnamedJob: NoMessageValues;
+}>({
+  generating: {
+    id: 'testStudio.testSets.generation.generating',
+    defaultMessage: 'Generating…',
+    description:
+      'Status of a test set row on the Test Sets page while synthetic documents are being generated for it and the generator has not yet reported its progress.',
+  },
+  starting: {
+    id: 'testStudio.testSets.generation.starting',
+    defaultMessage: 'Starting generation',
+    description:
+      'Status of a test set row on the Test Sets page in the moment after a synthetic-document generation job is submitted, before the generator reports its progress.',
+  },
+  started: {
+    id: 'testStudio.testSets.generation.started',
+    defaultMessage: 'Synthetic data generation started for "{label}". The test set is listed with its progress until generation completes.',
+    description:
+      'Success message on the Test Sets page after a synthetic-document generation job is submitted. {label} is the test set name or generation label the user chose. The set is listed straight away with a Generating status.',
+  },
+  completed: {
+    id: 'testStudio.testSets.generation.completed',
+    defaultMessage: 'Synthetic data generation complete: "{name}".',
+    description:
+      'Success message on the Test Sets page when a synthetic-document generation job finishes. {name} is the test set name or generation label the job runs under.',
+  },
+  failed: {
+    id: 'testStudio.testSets.generation.failed',
+    defaultMessage: 'Synthetic data generation failed for "{name}": {reason}',
+    description:
+      'Error shown on the Test Sets page when a synthetic-document generation job fails. {name} is the test set name or generation label the job runs under; {reason} is the generator’s error message, untranslated, or the unknown-error text when it gave none.',
+  },
+  unknownError: {
+    id: 'testStudio.testSets.generation.unknownError',
+    defaultMessage: 'unknown error',
+    description:
+      'The reason given, in lower case after a colon, in the Test Sets page’s generation-failed message when the generator reported no error message.',
+  },
+  unnamedJob: {
+    id: 'testStudio.testSets.generation.unnamedJob',
+    defaultMessage: 'Synthetic documents',
+    description:
+      'Name a test set row on the Test Sets page is listed under while a synthetic-document generation job started elsewhere (for example from Quick Start) runs without a test set name or configuration version.',
   },
 });
 
@@ -128,7 +181,7 @@ const TestSets = (): React.JSX.Element => {
   const [testSets, setTestSets] = useState<TestSetItem[]>([]);
   const [selectedItems, setSelectedItems] = useState<TestSetItem[]>([]);
   // Importing by file pattern searches a whole bucket, so it is Admin-only.
-  const { isAdmin } = useUserRole();
+  const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
   const { formatDate } = useFormatters();
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -159,6 +212,14 @@ const TestSets = (): React.JSX.Element => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [editDescription, setEditDescription] = useState('');
   const [editDocumentClassType, setEditDocumentClassType] = useState(DOCUMENT_CLASS_TYPE_OPTIONS[0]);
+
+  /**
+   * The name a generation job is shown under. A job adopted without a set id or a
+   * configuration version is stored with an empty name and named here, when it is
+   * shown, so the name follows the language in force rather than the one that was
+   * loaded when the job was adopted (the catalog arrives after the first render).
+   */
+  const genJobName = (name?: string): string => name || intl.formatMessage(generationMessages.unnamedJob);
 
   /**
    * Quality tier per test set, fetched lazily. The tier is derived from the
@@ -376,14 +437,23 @@ const TestSets = (): React.JSX.Element => {
             const { [jobId]: _done, ...rest } = prev;
             return rest;
           });
-          setSuccessMessage(`Synthetic data generation complete: "${genJobs[jobId]?.name}".`);
+          setSuccessMessage(
+            intl.formatMessage(generationMessages.completed, {
+              name: genJobs[jobId]?.name || intl.formatMessage(generationMessages.unnamedJob),
+            }),
+          );
           loadTestSets();
         } else if (job.status === 'FAILED') {
           setGenJobs((prev) => {
             const { [jobId]: _failed, ...rest } = prev;
             return rest;
           });
-          setError(`Synthetic data generation failed for "${genJobs[jobId]?.name}": ${job.errorMessage || 'unknown error'}`);
+          setError(
+            intl.formatMessage(generationMessages.failed, {
+              name: genJobs[jobId]?.name || intl.formatMessage(generationMessages.unnamedJob),
+              reason: job.errorMessage || intl.formatMessage(generationMessages.unknownError),
+            }),
+          );
         } else {
           setGenJobs((prev) =>
             prev[jobId]
@@ -394,7 +464,7 @@ const TestSets = (): React.JSX.Element => {
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [genJobs, getJobStatus]);
+  }, [genJobs, getJobStatus, intl]);
 
   // Adopt in-flight generation jobs the page did not itself start (e.g. started
   // from Quick Start) so they show as GENERATING rows here too.
@@ -409,9 +479,9 @@ const TestSets = (): React.JSX.Element => {
         for (const job of jobs) {
           if (!next[job.jobId]) {
             next[job.jobId] = {
-              name: job.testSetId || job.configVersion || 'Synthetic documents',
+              name: job.testSetId || job.configVersion || '',
               status: job.status,
-              message: job.statusMessage || 'Generating…',
+              message: job.statusMessage || '',
               testSetId: job.testSetId,
             };
           }
@@ -430,17 +500,20 @@ const TestSets = (): React.JSX.Element => {
   // Open the generate modal pre-filled when deep-linked (e.g. from the Schema
   // Builder "Generate test set for this class" button): ?generate=1&version=&className=
   React.useEffect(() => {
+    if (roleLoading) return;
     const params = new URLSearchParams(location.search);
     if (params.get('generate') !== '1') return;
-    const version = params.get('version') || undefined;
-    const className = params.get('className') || undefined;
-    setGenInitial({ tab: version ? 'config' : 'prompt', version, className });
-    setShowGenerateModal(true);
+    if (canWrite) {
+      const version = params.get('version') || undefined;
+      const className = params.get('className') || undefined;
+      setGenInitial({ tab: version ? 'config' : 'prompt', version, className });
+      setShowGenerateModal(true);
+    }
     params.delete('generate');
     params.delete('version');
     params.delete('className');
     navigate({ search: params.toString() }, { replace: true });
-  }, [location.search]);
+  }, [location.search, canWrite, roleLoading]);
 
   // Separate discovery polling for new test sets (less frequent)
   React.useEffect(() => {
@@ -576,13 +649,27 @@ const TestSets = (): React.JSX.Element => {
     .filter(([, j]) => !realTestSetIds.has(j.testSetId || j.name))
     .map(([jobId, j]) => ({
       id: `gen:${jobId}`,
-      name: j.name,
-      description: j.message,
+      name: genJobName(j.name),
       status: 'GENERATING',
       createdAt: new Date().toISOString(),
     }));
 
   const filteredTestSets = [...generatingRows, ...testSets].filter((item) => item != null);
+
+  /**
+   * The caption of a GENERATING row: the progress its generation job last reported.
+   *
+   * Never the set's description. The generator reserves the set's record when the
+   * job is submitted and writes a fixed provenance description into it, and a set
+   * receiving generated documents keeps its own description — neither says how far
+   * the job has got. A row is matched to its job by the optimistic `gen:<jobId>` id
+   * or by the job's test set id.
+   * When several jobs target one set, the first one found captions it.
+   */
+  const generationCaption = (item: TestSetItem): string => {
+    const job = Object.entries(genJobs).find(([jobId, j]) => item.id === `gen:${jobId}` || item.id === (j.testSetId || j.name))?.[1];
+    return job?.message || intl.formatMessage(generationMessages.generating);
+  };
 
   /**
    * Sorting state for the table. The newest-first order the list has always
@@ -717,7 +804,7 @@ const TestSets = (): React.JSX.Element => {
         const status = item.status || '-';
 
         if (status === 'GENERATING') {
-          return <StatusIndicator type="in-progress">{item.description || 'Generating…'}</StatusIndicator>;
+          return <StatusIndicator type="in-progress">{generationCaption(item)}</StatusIndicator>;
         }
 
         if (status === 'UPDATING') {
@@ -870,10 +957,10 @@ const TestSets = (): React.JSX.Element => {
         generatorAvailable={generatorAvailable}
         onGenerationStarted={(jobId, label, testSetId) => {
           setShowCreateWizard(false);
-          setSuccessMessage(`Synthetic data generation started for "${label}". It will appear in the list when it completes.`);
+          setSuccessMessage(intl.formatMessage(generationMessages.started, { label }));
           setGenJobs((prev) => ({
             ...prev,
-            [jobId]: { name: label, status: 'GENERATING', message: 'Starting generation', testSetId },
+            [jobId]: { name: label, status: 'GENERATING', message: intl.formatMessage(generationMessages.starting), testSetId },
           }));
         }}
       />
@@ -1012,8 +1099,11 @@ const TestSets = (): React.JSX.Element => {
         onStarted={(jobId, label, testSetId) => {
           setShowGenerateModal(false);
           setGenInitial({});
-          setSuccessMessage(`Synthetic data generation started for "${label}". It will appear in the list when it completes.`);
-          setGenJobs((prev) => ({ ...prev, [jobId]: { name: label, status: 'GENERATING', message: 'Starting generation', testSetId } }));
+          setSuccessMessage(intl.formatMessage(generationMessages.started, { label }));
+          setGenJobs((prev) => ({
+            ...prev,
+            [jobId]: { name: label, status: 'GENERATING', message: intl.formatMessage(generationMessages.starting), testSetId },
+          }));
         }}
       />
     </Container>

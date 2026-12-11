@@ -176,7 +176,10 @@ class TestChatOperationSendMessage:
         assert result.response == "42 documents"
         assert result.session_id == "sdk-abc123"
         mock_processor.send_message.assert_called_once_with(
-            prompt="how many documents?", session_id=None
+            prompt="how many documents?",
+            session_id=None,
+            enable_code_intelligence=False,
+            enable_external_mcp_agents=False,
         )
 
     @patch("idp_sdk._core.chat_processor.ChatProcessor")
@@ -195,7 +198,10 @@ class TestChatOperationSendMessage:
 
         assert result.response == "by type: W2=20, 1099=22"
         mock_processor.send_message.assert_called_once_with(
-            prompt="break down by type", session_id="sdk-abc123"
+            prompt="break down by type",
+            session_id="sdk-abc123",
+            enable_code_intelligence=False,
+            enable_external_mcp_agents=False,
         )
 
     @patch("idp_sdk._core.chat_processor.ChatProcessor")
@@ -211,3 +217,49 @@ class TestChatOperationSendMessage:
 
         with pytest.raises(IDPProcessingError, match="Chat request failed"):
             client.chat.send_message("test")
+
+
+@pytest.mark.unit
+class TestChatOperationSessionErrors:
+    """start_session and stream_message wrap a processor failure, and a refusal
+    reaches the caller unwrapped, before anything is streamed."""
+
+    @staticmethod
+    def _client_with(processor):
+        client = IDPClient(stack_name="test-stack")
+        client.chat._processor = processor
+        return client
+
+    def test_start_session_wraps_a_processor_failure(self):
+        from idp_sdk.exceptions import IDPProcessingError
+
+        processor = MagicMock()
+        processor.open_session.side_effect = RuntimeError("no orchestrator")
+        client = self._client_with(processor)
+
+        with pytest.raises(IDPProcessingError, match="Chat session could not start"):
+            client.chat.start_session()
+
+    def test_stream_message_wraps_a_processor_failure(self):
+        from idp_sdk.exceptions import IDPProcessingError
+
+        processor = MagicMock()
+        processor.open_session.side_effect = RuntimeError("no orchestrator")
+        client = self._client_with(processor)
+
+        with pytest.raises(IDPProcessingError, match="Chat request failed"):
+            client.chat.stream_message("test", session_id="sdk-abc123")
+        processor.stream_events.assert_not_called()
+
+    def test_stream_message_passes_a_refusal_through_unwrapped(self):
+        from idp_sdk.exceptions import ChatSessionRefusedError
+
+        processor = MagicMock()
+        processor.open_session.side_effect = ChatSessionRefusedError("not ours")
+        client = self._client_with(processor)
+
+        with pytest.raises(ChatSessionRefusedError):
+            client.chat.stream_message(
+                "test", session_id="foreign-1", enable_external_mcp_agents=True
+            )
+        processor.stream_events.assert_not_called()

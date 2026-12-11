@@ -37,7 +37,7 @@ Related module docs (developer tier):
 | 3 | `metering_docs_hourly` | hour × config_version | Same rollup Lambda, `INSERT INTO` from raw `metering` via a MAX-per-doc subquery |
 | 4 | `metering_docs_daily` | date × config_version | Same rollup Lambda, `INSERT INTO` from `metering_docs_hourly` |
 | 5 | `control_plane_hourly` | hour × function_name × component × bedrock_model | Same rollup Lambda, writes Parquet directly from CloudWatch data |
-| 6 | `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, writes Parquet from CloudWatch `AWS/Lambda` Duration/Invocations for `idp:plane=data` Lambdas (Lambda compute cost only — Bedrock/Textract API costs are already in `metering_hourly` per-doc, so they are omitted here to avoid double-count) |
+| 6 | `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, writes Parquet from CloudWatch `AWS/Lambda` Duration/Invocations for `idp:plane=data` Lambdas (Lambda compute cost only — Bedrock/Textract API costs are in `metering_hourly` per doc and are not repeated here; the same Lambdas' compute is *also* metered per doc, see below) |
 
 **Column split — cost vs docs (Phase 1 change).** Cost columns
 (`sum_value`, `sum_cost`) live on `metering_hourly` / `metering_daily`
@@ -50,6 +50,46 @@ of (service_api, unit) combinations a doc touched (e.g. a 10-page doc
 touching 6 service rows would report 60 pages). The `metering_docs_*`
 tables aggregate via a `MAX(number_of_pages) GROUP BY document_id`
 subquery to collapse the fan-out.
+
+**`metering` holds Lambda compute rows as well as API cost.** Besides the
+Bedrock, Textract and BDA rows, the pipeline's processing Lambdas record their own
+invocation on the document they processed, under the metering keys
+`<context>/lambda/requests` (unit `requests`) and `<context>/lambda/duration`
+(unit `gb_seconds`) — `OCR/lambda/duration`, `Extraction/lambda/requests` and
+so on. A key is split at its first `/` when it is written, so in the tables
+`service_api` is `lambda/requests` or `lambda/duration`, the step is the separate
+`context` column of raw `metering`, and `metering_hourly` and `metering_daily` do
+not carry `context` at all. Those rows are priced from the `lambda/requests` and
+`lambda/duration` entries in `config_library/pricing.yaml`. The functions that
+do are the ones calling `idp_common.utils.lambda_metering.calculate_lambda_metering`
+(`git grep -l calculate_lambda_metering -- patterns/` lists them). Other
+`idp:plane=data` Lambdas do not: in the pattern stack the BDA-branch Lambdas, the
+results-processing Lambda and the pipeline-hooks dispatcher, and every data-plane
+Lambda in the main stack (the queue sender and processor, the workflow and job
+trackers, the batch pre-processor, the decompressor, the reporting-data saver and
+the section-review completer).
+So `metering`, `metering_hourly` and `metering_daily` carry *part* of the
+data-plane Lambda cost per document, and `data_plane_lambda_hourly` carries all
+of it, measured from CloudWatch. Do not add the two together. For an all-in
+total that adds `control_plane_hourly` and `data_plane_lambda_hourly` to the
+metering cost, leave the Lambda rows out of the metering side:
+
+```sql
+SELECT SUM(COALESCE(sum_cost, 0)) AS api_cost,
+       COUNT_IF(sum_cost IS NULL) AS unpriced_groups
+FROM metering_hourly
+WHERE "date" >= date_format(current_date - interval '7' day, '%Y-%m-%d')
+  AND service_api NOT LIKE 'lambda/%'
+```
+
+`sum_cost` is NULL for a group with no pricing entry, so a bare `SUM(sum_cost)`
+understates the total without saying so; `unpriced_groups` says how many groups the
+figure leaves out.
+
+The same predicate applies to raw `metering` and to `metering_daily`. It does not
+exclude LambdaHook OCR rows (`service_api` `lambda_hook/<function>`, whose seventh
+character is `_` rather than `/`), which are the cost of an external OCR provider
+rather than of the pipeline's own compute.
 
 **Columns on `metering_hourly` / `metering_daily`** (cost per service/unit):
 `hour_ts` (or `day`), `config_version`, `service_api`, `unit`,
@@ -308,6 +348,17 @@ No column double-counts, so `SUM()` never over-reports. Reading a
 *single* row's `invocations` is still wrong: a zero means "counted on a
 sibling row", not "idle".
 
+`est_bedrock_cost` is `NULL` when the row used Bedrock tokens the pricing
+cannot price: the model has no pricing entry, or its entry has no usable
+input or output token price (the unit is not listed, or its price is not
+valid). That is the same unpriced-versus-free distinction the `metering`
+table draws, and the rollup logs an ERROR naming the entry. `SUM()` skips the
+`NULL`, so a total is the priced part only (and `NULL` when no row in it
+is priced, which `COALESCE(SUM(...), 0)` turns back into 0); find the gap with
+`WHERE est_bedrock_cost IS NULL AND bedrock_tokens_in + bedrock_tokens_out > 0`.
+Hours written before this behaviour shipped store `0.0` for such a row, and
+partitions are not rewritten.
+
 ⚠️ **One grouping under-reports, and it is the obvious one to reach for.**
 Because `Duration` and `Invocations` are AWS/Lambda metrics with no
 custom dimensions (§10.5), a function's whole compute cost sits on its
@@ -421,7 +472,7 @@ Every hour, for the sealed hour N-1:
 | `policy-discovery` | Policy Discovery API + async processor | Admin action |
 | `finetuning` | Fine-tuning job management | Admin action |
 | `user-mgmt` | Cognito user CRUD + directory sync | Admin action |
-| `api-dispatch` | Main HTTP API dispatcher + document status lookup | Every UI page load |
+| `api-dispatch` | Main REST API dispatcher + document status lookup | Every UI page load |
 | `agent-core` | AgentCore MCP handler + gateway manager | Agent runtime invocation |
 | `blueprint-optimization` | LLM-driven blueprint (schema) optimizer | Admin action |
 | `circuit-breaker` | Bedrock throttle backpressure manager | Throttle event |

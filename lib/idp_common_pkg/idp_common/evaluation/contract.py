@@ -806,4 +806,24 @@ def compare_with_flags() -> Dict[str, Any]:
 #         field, which now matches. Re-scoring 3,075 documents with no such
 #         amounts gave identical results on 1.0.1 and 1.0.2. A bump would
 #         again only make the aggregation Lambda warn on every 3.1 blob.
+#         Stickler 1.1.0 also keeps 3.1: the golden fixtures, including the
+#         raw comparison blob, regenerate byte-identical, and the result key
+#         set is unchanged under the ``compare_with`` flags used here. It does
+#         change scores without changing the blob's shape: a list of objects
+#         that sets ``x-aws-idp-evaluation-clip-under-threshold`` now scores an
+#         item below its match threshold as 0; a ``threshold`` in
+#         ``x-aws-idp-evaluation-method-config`` now sets the field's match
+#         threshold on every method except LLM and HUNGARIAN; and a ``SEMANTIC`` field is scored by embedding
+#         similarity where scipy is absent (the deployed Lambda), instead of
+#         falling back to string equality. ECARB changes value, not key: a
+#         confidence tie split by the budget cutoff now counts its errors by
+#         their expected share, so ``errors_found`` can be a float. Keeping
+#         3.1 reads the rule above as being about which keys appear and what
+#         they mean. The per-section blob holds no ECARB; the aggregation
+#         Lambda computes ECARB@30 itself and stores the whole result, and the
+#         UI reads ``pct_errors_caught`` and ``gain``, floats on both versions.
+#         Nothing reads ``errors_found``.
+#         Re-scoring every class of every bundled preset, plus synthetic
+#         cases for each evaluation key, on 1.0.2 and 1.1.0 found no other
+#         score or verdict change.
 STICKLER_RESULT_VERSION = "3.1"

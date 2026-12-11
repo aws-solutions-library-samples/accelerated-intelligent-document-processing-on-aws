@@ -43,6 +43,7 @@ from idp_common.evaluation.stickler_backend import (
     DocSplitClassificationMetrics,
     SticklerConfigMapper,
     attach_page_confidence,
+    cache_evaluation_embeddings,
     collect_evaluation_metering,
     compute_boundary_and_label_accuracy,
     compute_graded_packet_metrics,
@@ -119,6 +120,7 @@ def _normalize_comparator_name(comparator: str) -> str:
         "NumericComparator": "NumericExact",
         "LevenshteinComparator": "Levenshtein",
         "SemanticComparator": "Semantic",
+        "IDPSemanticComparator": "Semantic",
         "DateComparator": "Date",
         "LLMComparator": "LLM",
     }
@@ -1137,9 +1139,13 @@ class EvaluationService:
                             else int(float(value))
                         )
                     except ValueError:
+                        # The value is an extracted one, so only its length is
+                        # logged above DEBUG.
                         logger.warning(
-                            f"Could not convert '{value}' to {expected_type} for field {field_name}"
+                            f"Could not convert a {len(value)}-character string to "
+                            f"{expected_type} for field {field_name}"
                         )
+                        logger.debug(f"Unconvertible value for {field_name}: {value!r}")
                         # Return None instead of original string to prevent Pydantic crash
                         # The field will be treated as missing/empty during comparison
                         return None
@@ -1189,9 +1195,13 @@ class EvaluationService:
                 return value
 
         except Exception as e:
+            # The exception text can quote the value, so only its type is logged
+            # above DEBUG.
             logger.warning(
-                f"Error coercing value for field {field_name}: {str(e)}. Returning original value."
+                f"Error coercing value for field {field_name}: {type(e).__name__}. "
+                "Returning original value."
             )
+            logger.debug(f"Coercion error for {field_name}: {e}")
             return value
 
     def _drop_field_at_path(
@@ -1458,11 +1468,13 @@ class EvaluationService:
                 and len(cleaned_actual) == 1
             ):
                 raw_output_preview = str(cleaned_actual.get("raw_output", ""))[:500]
+                # The raw output is model output about the document, so its preview
+                # is logged at DEBUG only.
                 logger.error(
                     f"Section {section.section_id}: Extraction produced unparsed raw_output. "
-                    f"This indicates the LLM output could not be parsed as valid JSON. "
-                    f"Raw output preview: {raw_output_preview}..."
+                    f"This indicates the LLM output could not be parsed as valid JSON."
                 )
+                logger.debug(f"Raw output preview: {raw_output_preview}...")
 
                 failure_reason = (
                     f"Extraction parsing failed for section {section.section_id}. "
@@ -1870,7 +1882,9 @@ class EvaluationService:
         """
         Evaluate extraction results for an entire document using Stickler.
 
-        The Bedrock usage of the evaluation's LLM comparisons is added to
+        Each distinct value a ``SEMANTIC`` field compares is embedded once for
+        the document (``cache_evaluation_embeddings``), and the Bedrock usage of
+        the evaluation's LLM comparisons and embeddings is added to
         ``actual_document.metering`` under the ``Evaluation`` context, on every
         exit including a failed evaluation, because those calls were billed
         either way.
@@ -1886,7 +1900,7 @@ class EvaluationService:
         Returns:
             Updated actual document with evaluation results
         """
-        with collect_evaluation_metering() as collector:
+        with collect_evaluation_metering() as collector, cache_evaluation_embeddings():
             try:
                 return self._evaluate_document(
                     actual_document, expected_document, store_results

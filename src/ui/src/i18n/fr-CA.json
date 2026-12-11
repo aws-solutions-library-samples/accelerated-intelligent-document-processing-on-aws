@@ -591,6 +591,10 @@
     "message": "Pas de requête",
     "sourceHash": "b8d8e06bb55fb7a5"
   },
+  "agents.queryInput.optInAgentsHint": {
+    "message": "Les agents Code Intelligence et MCP externes cessent de répondre dans une requête dès qu’Analytics ou Error Analyzer a fourni des résultats. Pour les utiliser, posez-leur votre question dans une requête distincte.",
+    "sourceHash": "888b890abdda2af1"
+  },
   "agents.queryInput.placeholder": {
     "message": "Entrez votre question ici…",
     "sourceHash": "a78265496c4ab0de"
@@ -1647,6 +1651,178 @@
     "message": "le modèle",
     "sourceHash": "36cc7e3d6f620075"
   },
+  "common.propertyFilter.addFilterActions": {
+    "message": "Actions d’ajout de filtre",
+    "sourceHash": "3b0918770e0b8434"
+  },
+  "common.propertyFilter.addNewFilter": {
+    "message": "Ajouter un nouveau filtre",
+    "sourceHash": "3af398aec212b1aa"
+  },
+  "common.propertyFilter.addTokenToGroup": {
+    "message": "Ajouter le filtre {token} au groupe",
+    "sourceHash": "c9d8c7489c53fc6c"
+  },
+  "common.propertyFilter.allProperties": {
+    "message": "Toutes les propriétés",
+    "sourceHash": "5f2edc49e0f6c944"
+  },
+  "common.propertyFilter.and": {
+    "message": "et",
+    "sourceHash": "6201111b83a0cb5b"
+  },
+  "common.propertyFilter.apply": {
+    "message": "Appliquer",
+    "sourceHash": "31e392d1c0378bec"
+  },
+  "common.propertyFilter.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "common.propertyFilter.clear": {
+    "message": "Effacer",
+    "sourceHash": "83b12c2216efb4fd"
+  },
+  "common.propertyFilter.clearFilters": {
+    "message": "Effacer les filtres",
+    "sourceHash": "7179ea0035fca783"
+  },
+  "common.propertyFilter.contains": {
+    "message": "Contient",
+    "sourceHash": "2eaecb3d0cf1282f"
+  },
+  "common.propertyFilter.date": {
+    "message": "Date",
+    "sourceHash": "99c40ab405926cb5"
+  },
+  "common.propertyFilter.dismiss": {
+    "message": "Fermer",
+    "sourceHash": "48845bff334a50a5"
+  },
+  "common.propertyFilter.doesNotContain": {
+    "message": "Ne contient pas",
+    "sourceHash": "56fe07f0e32e03ee"
+  },
+  "common.propertyFilter.doesNotEqual": {
+    "message": "N’est pas égal à",
+    "sourceHash": "e47c3280f3bfbdfc"
+  },
+  "common.propertyFilter.doesNotStartWith": {
+    "message": "Ne commence pas par",
+    "sourceHash": "17e74d5ad40be315"
+  },
+  "common.propertyFilter.editFilter": {
+    "message": "Modifier le filtre",
+    "sourceHash": "4e9d30860c7ab45f"
+  },
+  "common.propertyFilter.editGroup": {
+    "message": "Modifier le groupe de filtres {tokens}",
+    "sourceHash": "71077e4ce7ae8cb2"
+  },
+  "common.propertyFilter.equals": {
+    "message": "Égal à",
+    "sourceHash": "f939ae3d30c69e33"
+  },
+  "common.propertyFilter.formatToken": {
+    "message": "{operator, select, equals {{property} est égal à {value}} not_equals {{property} n’est pas égal à {value}} greater_than {{property} est supérieur à {value}} greater_than_equal {{property} est supérieur ou égal à {value}} less_than {{property} est inférieur à {value}} less_than_equal {{property} est inférieur ou égal à {value}} contains {{property} contient {value}} not_contains {{property} ne contient pas {value}} starts_with {{property} commence par {value}} not_starts_with {{property} ne commence pas par {value}} other {{property} {value}}}",
+    "sourceHash": "c1ddcb78f5c618b2"
+  },
+  "common.propertyFilter.greaterThan": {
+    "message": "Supérieur à",
+    "sourceHash": "1fbcaddaa36260ff"
+  },
+  "common.propertyFilter.greaterThanOrEqual": {
+    "message": "Supérieur ou égal à",
+    "sourceHash": "4df4f066c9c1a5ad"
+  },
+  "common.propertyFilter.lessThan": {
+    "message": "Inférieur à",
+    "sourceHash": "23105bdfc3d62ed1"
+  },
+  "common.propertyFilter.lessThanOrEqual": {
+    "message": "Inférieur ou égal à",
+    "sourceHash": "ee8df42e168765da"
+  },
+  "common.propertyFilter.nextMonth": {
+    "message": "Mois suivant",
+    "sourceHash": "74e53211fef4b4d4"
+  },
+  "common.propertyFilter.operation": {
+    "message": "Opérateur booléen",
+    "sourceHash": "dae9df812fe59eb1"
+  },
+  "common.propertyFilter.operator": {
+    "message": "Opérateur",
+    "sourceHash": "291101a07fe980e9"
+  },
+  "common.propertyFilter.operators": {
+    "message": "Opérateurs",
+    "sourceHash": "2cd413f0fb473386"
+  },
+  "common.propertyFilter.or": {
+    "message": "ou",
+    "sourceHash": "7175517a370b5cd2"
+  },
+  "common.propertyFilter.previousMonth": {
+    "message": "Mois précédent",
+    "sourceHash": "6a2769502a5dda78"
+  },
+  "common.propertyFilter.properties": {
+    "message": "Propriétés",
+    "sourceHash": "ae43692b2a310b8e"
+  },
+  "common.propertyFilter.property": {
+    "message": "Propriété",
+    "sourceHash": "40040cb181f7f0ee"
+  },
+  "common.propertyFilter.removeFilter": {
+    "message": "Supprimer le filtre",
+    "sourceHash": "23c5cdc6269ef451"
+  },
+  "common.propertyFilter.removeFilterFromGroup": {
+    "message": "Retirer le filtre du groupe",
+    "sourceHash": "4585d378f457e856"
+  },
+  "common.propertyFilter.removeToken": {
+    "message": "Supprimer le filtre, {token}",
+    "sourceHash": "5946a927e4540c51"
+  },
+  "common.propertyFilter.showFewer": {
+    "message": "Afficher moins",
+    "sourceHash": "255beb6510e7827d"
+  },
+  "common.propertyFilter.showMore": {
+    "message": "Afficher plus",
+    "sourceHash": "f5c9bd131486e793"
+  },
+  "common.propertyFilter.startsWith": {
+    "message": "Commence par",
+    "sourceHash": "03277ef8ef2700bf"
+  },
+  "common.propertyFilter.today": {
+    "message": "Aujourd’hui",
+    "sourceHash": "2b065c7c9ce466e5"
+  },
+  "common.propertyFilter.tokenActions": {
+    "message": "Actions du filtre, {token}",
+    "sourceHash": "f0a7384e36f7d077"
+  },
+  "common.propertyFilter.useText": {
+    "message": "Utiliser : « {text} »",
+    "sourceHash": "3284b5b5834b0ed5"
+  },
+  "common.propertyFilter.value": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "common.propertyFilter.values": {
+    "message": "Valeurs",
+    "sourceHash": "53b09e104f608daa"
+  },
+  "common.propertyFilter.valuesOf": {
+    "message": "Valeurs de {property}",
+    "sourceHash": "5a52b4f5028e2a7a"
+  },
   "common.reasonListEditor.add": {
     "message": "Ajouter un motif",
     "sourceHash": "b239cd9917416b5d"
@@ -2255,6 +2431,10 @@
     "message": "Synchroniser avec BDA",
     "sourceHash": "bca9acd39bf9963e"
   },
+  "configuration.builder.generateWritersOnly": {
+    "message": "La génération d’un jeu de tests est réservée aux administrateurs et aux auteurs.",
+    "sourceHash": "ee70cdace3b66300"
+  },
   "configuration.builder.routingTab": {
     "message": "Règles d’acheminement",
     "sourceHash": "2cf589794a6f8d04"
@@ -2291,9 +2471,21 @@
     "message": "Configuration : {profile}",
     "sourceHash": "3db87faf4115ea44"
   },
+  "configuration.layout.syncAction": {
+    "message": "synchroniser ce profil avec BDA",
+    "sourceHash": "2115867b350cf835"
+  },
   "configuration.layout.unsavedChanges": {
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
     "sourceHash": "1d028d4716694c1d"
+  },
+  "configuration.profiles.activateAction": {
+    "message": "rendre ce profil de configuration actif",
+    "sourceHash": "1372e66e224e14da"
+  },
+  "configuration.profiles.activateErrorHeader": {
+    "message": "Profil non activé",
+    "sourceHash": "79b261f2102382c7"
   },
   "configuration.profiles.cancel": {
     "message": "Annuler",
@@ -2322,6 +2514,14 @@
   "configuration.profiles.created": {
     "message": "Profil de configuration « {profile} » créé.",
     "sourceHash": "26b82a076288fccf"
+  },
+  "configuration.profiles.deleteAction": {
+    "message": "supprimer des profils de configuration",
+    "sourceHash": "95224392bfb04c81"
+  },
+  "configuration.profiles.deleteErrorHeader": {
+    "message": "Profils non supprimés",
+    "sourceHash": "39980752fc4ce85a"
   },
   "configuration.profiles.descriptionLabel": {
     "message": "Description (facultative)",
@@ -2507,13 +2707,13 @@
     "message": "La valeur de découpage en sections sera refusée",
     "sourceHash": "caac75677dca32c1"
   },
+  "configuration.profiles.syncAction": {
+    "message": "synchroniser ce profil vers BDA",
+    "sourceHash": "cb737f8d4e29cde9"
+  },
   "configuration.profiles.syncErrorHeader": {
     "message": "Erreur de synchronisation BDA/IDP",
     "sourceHash": "f836086ad018c780"
-  },
-  "configuration.profiles.syncFailed": {
-    "message": "Échec de la synchronisation : {message}",
-    "sourceHash": "ba347d2dd1ea14db"
   },
   "configuration.profiles.syncFailedGeneric": {
     "message": "L’opération de synchronisation a échoué",
@@ -2730,6 +2930,10 @@
   "configuration.promptPreview.stat.coversAdvancedRestated": {
     "message": "Comprend l’invite de tâche et le schéma répété dans l’invite système. Exclut l’invite système intégrée de l’agent et le schéma de son outil d’extraction, que la requête transmet aussi, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
     "sourceHash": "dce4a6a77caa1ff0"
+  },
+  "configuration.promptPreview.stat.coversStructuredOutput": {
+    "message": "Comprend l’invite système et l’invite de tâche. Exclut le schéma de la classe, que les sorties structurées envoient avec la requête comme format de la réponse, le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
+    "sourceHash": "f9dc9983b050ec2a"
   },
   "configuration.promptPreview.stat.coversTool": {
     "message": "Comprend l’invite système, l’invite de tâche et le schéma d’outil. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
@@ -3542,6 +3746,10 @@
   "documentHistory.event.reuploaded": {
     "message": "Téléversé de nouveau",
     "sourceHash": "4b95fc6e1fde0eeb"
+  },
+  "documentHistory.event.reviewHistoryElided": {
+    "message": "Plus anciens dossiers de révision retirés pour respecter la taille maximale",
+    "sourceHash": "30d34db4bc3a4696"
   },
   "documentHistory.event.runFinished": {
     "message": "Exécution de traitement terminée",
@@ -14783,6 +14991,14 @@
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
   },
+  "schemaBuilder.ruleJson.generateAction": {
+    "message": "générer le RuleJSON",
+    "sourceHash": "eec4493271f1ff77"
+  },
+  "schemaBuilder.ruleJson.notConfigured": {
+    "message": "Aucun RuleJSON n’est configuré pour cette règle.",
+    "sourceHash": "0dbea273459577c8"
+  },
   "tenantSelection.gate.applying": {
     "message": "Application de votre locataire…",
     "sourceHash": "73f48eba27385e09"
@@ -14910,6 +15126,10 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
+  },
+  "testStudio.createTestSetWizard.generateWritersOnly": {
+    "message": "La génération de documents synthétiques est réservée aux administrateurs et aux auteurs.",
+    "sourceHash": "31b38ac72157df0c"
   },
   "testStudio.createTestSetWizard.noConfiguration": {
     "message": "Pas encore de configuration? <link>Découverte</link> déduit des classes et des champs à partir d’exemples de documents.",
@@ -15175,6 +15395,118 @@
     "message": "{sections,plural,one{# section plus ancienne non notée} other{# sections plus anciennes non notées}}",
     "sourceHash": "0ddaeae14d5da194"
   },
+  "testStudio.resultsList.ceilingReached": {
+    "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",
+    "sourceHash": "e62c00198c1f7a80"
+  },
+  "testStudio.resultsList.column.completedAt": {
+    "message": "Date de fin",
+    "sourceHash": "3e10363f8e4bfec9"
+  },
+  "testStudio.resultsList.column.configVersion": {
+    "message": "Profil de config.",
+    "sourceHash": "859267e4ed792732"
+  },
+  "testStudio.resultsList.column.context": {
+    "message": "Contexte",
+    "sourceHash": "a6e600a10fede40f"
+  },
+  "testStudio.resultsList.column.createdAt": {
+    "message": "Date de création",
+    "sourceHash": "3d44337010bfbdf7"
+  },
+  "testStudio.resultsList.column.filesCount": {
+    "message": "Nombre de fichiers",
+    "sourceHash": "cbc474473708d937"
+  },
+  "testStudio.resultsList.column.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "testStudio.resultsList.column.testRunId": {
+    "message": "ID d’exécution de test",
+    "sourceHash": "21d991ebbe35a3a3"
+  },
+  "testStudio.resultsList.column.testSetName": {
+    "message": "Nom du jeu de tests",
+    "sourceHash": "465d6e56e0e45367"
+  },
+  "testStudio.resultsList.counter": {
+    "message": "({count, number})",
+    "sourceHash": "129bbf4d20671ba7"
+  },
+  "testStudio.resultsList.deleteSelected": {
+    "message": "Supprimer les exécutions de test sélectionnées",
+    "sourceHash": "65f84bde7c4b99c0"
+  },
+  "testStudio.resultsList.download": {
+    "message": "Télécharger les exécutions de test au format CSV",
+    "sourceHash": "344f2461f19cc4d1"
+  },
+  "testStudio.resultsList.emptyBody": {
+    "message": "Aucune exécution de test pour la période sélectionnée.",
+    "sourceHash": "8d335ad418d88875"
+  },
+  "testStudio.resultsList.emptyTitle": {
+    "message": "Aucune exécution de test trouvée",
+    "sourceHash": "2bd323a56f49b915"
+  },
+  "testStudio.resultsList.filterAriaLabel": {
+    "message": "Filtrer les exécutions de test",
+    "sourceHash": "dda2f594e6edc09a"
+  },
+  "testStudio.resultsList.filterConstraint": {
+    "message": "Dans le texte, le caractère « * » correspond à n’importe quelle suite de caractères et le caractère « ? » à un seul caractère, par exemple ID d’exécution de test = invoices-2026*.",
+    "sourceHash": "1924ee23a46ab8b5"
+  },
+  "testStudio.resultsList.filterPlaceholder": {
+    "message": "Trouver des exécutions de test",
+    "sourceHash": "fcd4ae3039bfa290"
+  },
+  "testStudio.resultsList.listIncomplete": {
+    "message": "Certaines exécutions de test de cette plage de dates n’ont pas pu être lues et ne figurent donc pas dans cette liste. Actualisez la liste ou réduisez la plage de dates.",
+    "sourceHash": "6cbfedc7d5b92466"
+  },
+  "testStudio.resultsList.matchCount": {
+    "message": "{shown, number} sur {total, plural, one {# exécution} other {# exécutions}}",
+    "sourceHash": "e8bb68f2c05c06ab"
+  },
+  "testStudio.resultsList.refresh": {
+    "message": "Actualiser les exécutions de test",
+    "sourceHash": "69917de498c3765a"
+  },
+  "testStudio.resultsList.title": {
+    "message": "Résultats des tests",
+    "sourceHash": "b07e5da9b64b9449"
+  },
+  "testStudio.selectedRuns.count": {
+    "message": "{count, plural, one {# sélectionnée} other {# sélectionnées}}",
+    "sourceHash": "5f13640072cd510d"
+  },
+  "testStudio.selectedRuns.deselect": {
+    "message": "Désélectionner {runId}",
+    "sourceHash": "38cb5f55d702abe3"
+  },
+  "testStudio.selectedRuns.notInRange": {
+    "message": "Hors de la plage de dates actuelle",
+    "sourceHash": "51e58d919fd0f70d"
+  },
+  "testStudio.selectedRuns.outsideRange": {
+    "message": "{count, plural, one {# exécution sélectionnée est hors de la plage de dates actuelle} other {# exécutions sélectionnées sont hors de la plage de dates actuelle}}",
+    "sourceHash": "45f213d92285d813"
+  },
+  "testStudio.selectedRuns.region": {
+    "message": "Exécutions de test sélectionnées",
+    "sourceHash": "1988d2e79c39644f"
+  },
+  "testStudio.selectedRuns.showOnlySelected": {
+    "message": "Afficher uniquement la sélection",
+    "sourceHash": "92849c6735455b0f"
+  },
+  "testStudio.testSetDetail.generateWritersOnly": {
+    "message": "Administrateurs et auteurs seulement",
+    "sourceHash": "e54c2630a26f7dc6"
+  },
   "testStudio.testSets.delete.notDeleted": {
     "message": "Échec de la suppression des jeux de tests : {reason}",
     "sourceHash": "17835617d250d8f3"
@@ -15186,6 +15518,34 @@
   "testStudio.testSets.delete.partlyDeleted": {
     "message": "Suppression de {deleted} sur {total, plural, one {# jeu de tests} other {# jeux de tests}}. {reason}",
     "sourceHash": "29b94ac1d12a0d5d"
+  },
+  "testStudio.testSets.generation.completed": {
+    "message": "La génération de données synthétiques est terminée : « {name} ».",
+    "sourceHash": "d0dcec50d9b3e7eb"
+  },
+  "testStudio.testSets.generation.failed": {
+    "message": "La génération de données synthétiques a échoué pour « {name} » : {reason}",
+    "sourceHash": "be9fdfd92f250c22"
+  },
+  "testStudio.testSets.generation.generating": {
+    "message": "Génération en cours…",
+    "sourceHash": "d20a4476a0a85978"
+  },
+  "testStudio.testSets.generation.started": {
+    "message": "La génération de données synthétiques a commencé pour « {label} ». Le jeu de tests figure dans la liste avec sa progression jusqu’à la fin de la génération.",
+    "sourceHash": "17a828c2e2877cc3"
+  },
+  "testStudio.testSets.generation.starting": {
+    "message": "Démarrage de la génération",
+    "sourceHash": "aedb625a1afa7c5b"
+  },
+  "testStudio.testSets.generation.unknownError": {
+    "message": "erreur inconnue",
+    "sourceHash": "3e4443e52275a9a0"
+  },
+  "testStudio.testSets.generation.unnamedJob": {
+    "message": "Documents synthétiques",
+    "sourceHash": "88f5e4f85d58533c"
   },
   "topNavigation.feedback.ariaLabel": {
     "message": "Commentaires et signalement des problèmes",

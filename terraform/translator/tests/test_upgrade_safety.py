@@ -12,6 +12,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from idp_tf import completeness, create_only, moved, safety, translate
@@ -19,6 +20,20 @@ from idp_tf.awscc_schema import AwsccSchema, awscc_type_name
 from idp_tf.cli import VENDORED_SCHEMA, main, render_tree, tree_checks, tree_resources
 from idp_tf.hcl import norm
 from idp_tf.translate import Translator
+
+#: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
+#: both CIs) once the gate has filled the cache. There a missing binary or provider
+#: is a failure, not a skip: a skip would let these tests stop running unnoticed,
+#: which is how they came to run in neither CI.
+REQUIRE_TERRAFORM_CACHE = os.environ.get("IDP_REQUIRE_TERRAFORM_CACHE") == "1"
+
+
+def _no_terraform(reason: str) -> NoReturn:
+    """Skip for want of the binary cache, or fail where it is required."""
+    if REQUIRE_TERRAFORM_CACHE:
+        pytest.fail(f"IDP_REQUIRE_TERRAFORM_CACHE=1, but {reason}")
+    pytest.skip(reason)
+
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -465,17 +480,23 @@ def _cached_terraform():
     cache = Path(
         os.environ.get("TERRAFORM_CHECK_CACHE", "~/.cache/idp-terraform-check")
     ).expanduser()
-    found = sorted(cache.glob("bin/terraform/*/*/terraform"))
+    # The oldest cached release, by version number (a string sort puts 1.7.5
+    # after 1.17.1): the floor `required_version` admits, which is the release
+    # the deployments still to be upgraded are most likely to be running.
+    found = sorted(
+        cache.glob("bin/terraform/*/*/terraform"),
+        key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
+    )
     plugins = cache / "plugins"
     if not found or not (plugins / "registry.terraform.io").is_dir():
         return None
-    return found[-1], plugins
+    return found[0], plugins
 
 
 def _validate(root: Path) -> dict:
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe, plugins = cached
@@ -507,7 +528,9 @@ def _validate(root: Path) -> dict:
         check=False,
     )
     if init.returncode != 0:
-        pytest.skip(f"offline init failed (provider cache incomplete?): {init.stderr}")
+        _no_terraform(
+            f"offline init failed (provider cache incomplete?): {init.stderr}"
+        )
     out = subprocess.run(  # nosec B603 - fixed argv, no shell
         [str(exe), "validate", "-json", "-no-color"],
         cwd=root,
@@ -1398,7 +1421,7 @@ def test_moves_are_applied_inside_a_count_called_module(tmp_path):
     so the plan after them is empty."""
     cached = _cached_terraform()
     if cached is None:
-        pytest.skip(
+        _no_terraform(
             "no cached terraform binary and providers; run `make terraform-check`"
         )
     exe = cached[0]
@@ -1453,4 +1476,757 @@ def test_moves_are_applied_inside_a_count_called_module(tmp_path):
     )
     assert "module.child[0].terraform_data.q has moved to terraform_data.q" in (
         plan.stdout
+    )
+
+
+def test_a_policy_named_like_the_directory_read_grant_names_it(schema):
+    """A policy whose label is the translator's own resource-directory read
+    grant is refused with a message saying so (there is no second template
+    policy to name)."""
+    t = _role_template([_policy("SmRoleTfDirectory", "a:A")])
+    with pytest.raises(translate.TranslationError) as raised:
+        translated(t, schema)
+    message = str(raised.value)
+    assert "'SmRoleTfDirectory'" in message
+    assert "resource-directory read policy" in message
+    assert "None" not in message
+
+
+# --------------------------- the previous module's count calls key the source
+def _write_tree(root: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+
+
+#: A previous release calling a stack ``old`` with ``count`` and nesting ``inner``
+#: (no count) in it.
+PREVIOUS_CALLS_TREE = {
+    "main.tf": 'module "old" {\n  count  = local.c ? 1 : 0\n  source = "./x"\n}\n',
+    "modules/old/main.tf": (
+        'module "inner" {\n  source = "./y"\n  limits = {\n    count = 3\n  }\n}\n'
+    ),
+}
+
+
+def test_module_calls_read_count_from_a_directory_and_a_zip(tmp_path):
+    root = tmp_path / "prev"
+    _write_tree(root, PREVIOUS_CALLS_TREE)
+    calls = moved.module_calls(root)
+    assert calls == {("old",): True, ("old", "inner"): False}
+    zipped = tmp_path / "prev.zip"
+    with zipfile.ZipFile(zipped, "w") as zf:
+        for rel in PREVIOUS_CALLS_TREE:
+            zf.write(root / rel, rel)
+    assert moved.module_calls(zipped) == calls
+
+
+def test_a_move_out_of_a_stack_the_previous_release_counted_is_keyed_by_it():
+    """The current tree no longer calls ``old`` with ``count`` (here: has no
+    ``old`` at all). Its resources are still at ``module.old[0]`` in the state,
+    so the root block must say so; keyed by the current calls it names nothing
+    and Terraform ignores it."""
+    move = ("module.old.aws_x.q", "aws_x.q")
+    previous_calls = {("old",): True}
+    placed = moved.place_moves([move], set(), previous_calls)
+    assert placed == {(): [("module.old[0].aws_x.q", "aws_x.q")]}
+    # Without the previous module both ends follow the current calls.
+    assert moved.place_moves([move], set()) == {(): [move]}
+    # The destination is in the current tree, so the current calls key it even
+    # where the previous module had the same call without count.
+    placed = moved.place_moves(
+        [("aws_x.q", "module.new.aws_x.q")], {("new",)}, {("new",): False}
+    )
+    assert placed == {(): [("aws_x.q", "module.new[0].aws_x.q")]}
+
+
+def test_a_renamed_stack_moves_as_a_call_when_both_releases_count_it_alike():
+    """A renamed stack is one move of the whole call, ``module.old`` to
+    ``module.new``, which Terraform applies to every instance (measured on
+    Terraform 1.7.5 with both called with ``count``: the plan is empty), so
+    long as the two releases call it alike, or the previous calls are unknown."""
+    move = ("module.old", "module.new")
+    for previous_calls in (None, {("old",): True}):
+        placed = moved.place_moves([move], {("new",)}, previous_calls, {("new",)})
+        assert placed == {(): [move]}
+    placed = moved.place_moves([move], set(), {("old",): False}, {("new",)})
+    assert placed == {(): [move]}
+
+
+def test_a_renamed_stack_whose_count_changes_is_keyed_at_both_ends():
+    """The whole-call move keeps the instance key, so a rename that also adds
+    or removes ``count`` lands on an instance the new call does not have, and
+    the stack is replaced (measured outside the suite on Terraform 1.7.5 and
+    1.17.1 and OpenTofu 1.7.10 and 1.13.9); keyed ends are
+    applied and the plan is empty (test_count_changes_are_applied below)."""
+    move = ("module.old", "module.new")
+    placed = moved.place_moves([move], {("new",)}, {("old",): False}, {("new",)})
+    assert placed == {(): [("module.old", "module.new[0]")]}
+    placed = moved.place_moves([move], set(), {("old",): True}, {("new",)})
+    assert placed == {(): [("module.old[0]", "module.new")]}
+    # Inside a parent stack, written in the parent's moved.tf.
+    move = ("module.p.module.old", "module.p.module.new")
+    placed = moved.place_moves(
+        [move], set(), {("p",): False, ("p", "old"): True}, {("p",), ("p", "new")}
+    )
+    assert placed == {("p",): [("module.old[0]", "module.new")]}
+
+
+def test_a_stack_that_gains_or_loses_its_condition_moves_its_call():
+    """Same identity and address on both sides, so no move is planned, but the
+    call moves between ``module.x`` and ``module.x[0]``; Terraform infers that
+    for a resource and not for a module call."""
+    called = {("x",), ("y",), ("p",), ("p", "c")}
+    previous = {("x",): False, ("y",): True, ("p",): True, ("p", "c"): False}
+    placed = moved.place_moves([], {("x",), ("p",), ("p", "c")}, previous, called)
+    assert placed == {
+        (): [("module.x", "module.x[0]"), ("module.y[0]", "module.y")],
+        ("p",): [("module.c", "module.c[0]")],
+    }
+    # Unchanged calls, a call the previous release did not have, or no
+    # previous module: nothing.
+    assert moved.place_moves([], {("y",)}, previous, {("y",), ("new",)}) == {}
+    assert moved.place_moves([], {("x",)}, None, called) == {}
+
+
+def test_a_count_change_under_a_renamed_stack_is_found_through_the_rename():
+    """The parent was renamed and its child gained ``count``: the child's
+    previous call is found through the parent's move, and its block goes in
+    the renamed parent's moved.tf, where Terraform applies it after the
+    parent's (test_count_changes_are_applied below)."""
+    moves = [("module.old", "module.new")]
+    previous = {("old",): False, ("old", "c"): False}
+    placed = moved.place_moves(
+        moves, {("new", "c")}, previous, {("new",), ("new", "c")}
+    )
+    assert placed == {
+        (): [("module.old", "module.new")],
+        ("new",): [("module.c", "module.c[0]")],
+    }
+    # A call a move of this release lands on is keyed by that move alone.
+    placed = moved.place_moves(moves, {("new",)}, {("old",): False}, {("new",)})
+    assert placed == {(): [("module.old", "module.new[0]")]}
+
+
+def test_an_earlier_releases_rename_does_not_hide_a_count_change():
+    """``old`` -> ``new`` was an earlier release's move, kept for deployments
+    that skip releases; the previous release already called ``new`` and the
+    current one adds ``count``. The earlier move cannot key the call (its
+    source is not in the previous release), so the count change gets its own
+    block, which Terraform chains after it."""
+    moves = [("module.old", "module.new")]
+    placed = moved.place_moves(moves, {("new",)}, {("new",): False}, {("new",)})
+    assert placed == {
+        (): [("module.old", "module.new"), ("module.new", "module.new[0]")]
+    }
+
+
+def test_a_stack_inside_a_renamed_stack_moves_with_it():
+    """Renaming a stack moves every stack inside it. A second block naming the
+    inner stack by its previous address overlaps the first, and Terraform
+    refuses the pair as a cycle; so the inner stack gets a block only if it was
+    renamed too, from where the outer move puts it."""
+    old = [
+        entry("", "OLD", "AWS::CloudFormation::Stack", ["module.old"]),
+        entry("OLD", "C", "AWS::CloudFormation::Stack", ["module.old.module.c"]),
+        entry("OLD/C", "T", "AWS::DynamoDB::Table", ["module.old.module.c.aws_x.t"]),
+    ]
+    new = [
+        entry("", "NEW", "AWS::CloudFormation::Stack", ["module.new"]),
+        entry("NEW", "C", "AWS::CloudFormation::Stack", ["module.new.module.c"]),
+        entry("NEW/C", "T", "AWS::DynamoDB::Table", ["module.new.module.c.aws_x.t"]),
+    ]
+    renames = {"OLD": {"from": "OLD", "to": "NEW", "reason": "r"}}
+    result = moved.plan_moves({"resources": old}, new, renames)
+    assert result.moves == [("module.old", "module.new")]
+    new[1] = entry("NEW", "D", "AWS::CloudFormation::Stack", ["module.new.module.d"])
+    new[2] = entry(
+        "NEW/D", "T", "AWS::DynamoDB::Table", ["module.new.module.d.aws_x.t"]
+    )
+    renames["OLD/C"] = {"from": "OLD/C", "to": "NEW/D", "reason": "r"}
+    result = moved.plan_moves({"resources": old}, new, renames)
+    assert result.moves == [
+        ("module.old", "module.new"),
+        ("module.new.module.c", "module.new.module.d"),
+    ]
+    placed = moved.place_moves(result.moves, set(), {("old",): False}, None)
+    assert placed == {
+        (): [("module.old", "module.new")],
+        ("new",): [("module.c", "module.d")],
+    }
+
+
+def test_a_chain_through_an_earlier_address_is_keyed_one_way_at_both_ends():
+    """A destination that is the source of a later move is not in the current
+    tree; both blocks must spell it alike, as the previous release keyed it."""
+    moves = [("aws_x.a", "module.old.aws_x.b"), ("module.old.aws_x.b", "aws_x.c")]
+    placed = moved.place_moves(moves, set(), {("old",): True})
+    assert placed == {
+        (): [
+            ("aws_x.a", "module.old[0].aws_x.b"),
+            ("module.old[0].aws_x.b", "aws_x.c"),
+        ]
+    }
+
+
+def test_a_move_out_of_a_previously_counted_stack_is_applied(tmp_path):
+    """Planned by Terraform: the previous release called ``old`` with ``count``
+    and the current one moves its resource to the root and no longer calls
+    ``old``. Keyed from the previous module's calls the move applies and the
+    plan is empty; keyed from the current calls, as before, Terraform ignored
+    the block and planned a destroy and a create."""
+    cached = _cached_terraform()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    exe = cached[0]
+    prev = tmp_path / "prev"
+    _write_tree(
+        prev,
+        {
+            "main.tf": 'module "old" {\n  source = "./modules/old"\n  count  = 1\n}\n',
+            "modules/old/main.tf": 'resource "terraform_data" "q" {\n  input = "b"\n}\n',
+        },
+    )
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+
+    def tf(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), *argv, "-input=false", "-no-color"],
+            cwd=prev,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert tf("init").returncode == 0
+    assert tf("apply", "-auto-approve").returncode == 0
+    previous_calls = moved.module_calls(prev)
+    assert previous_calls == {("old",): True}
+    shutil.rmtree(prev / "modules")
+    (prev / "main.tf").write_text('resource "terraform_data" "q" {\n  input = "b"\n}\n')
+    placed = moved.place_moves(
+        [("module.old.terraform_data.q", "terraform_data.q")], set(), previous_calls
+    )
+    (prev / "moved.tf").write_text(moved.moved_tf(placed[()]))
+    plan = tf("plan")
+    assert plan.returncode == 0, plan.stderr
+    assert "Plan: 0 to add, 0 to change, 0 to destroy." in plan.stdout, plan.stdout
+    assert "module.old[0].terraform_data.q has moved to terraform_data.q" in (
+        plan.stdout
+    )
+
+
+# --------------------------- an unreadable previous release is an input error
+@pytest.fixture
+def role_template_file(tmp_path) -> Path:
+    path = tmp_path / "template.json"
+    path.write_text(json.dumps(_role_template([_policy("SmRolePolicy0", "a:A")])))
+    return path
+
+
+def _not_a_zip(tmp_path: Path) -> Path:
+    path = tmp_path / "module.zip"
+    path.write_bytes(b"this is not a zip")
+    return path
+
+
+def _not_utf8_member(tmp_path: Path) -> Path:
+    path = tmp_path / "module.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("main.tf", b"\xff\xfe not utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("flag", "make", "says"),
+    [
+        ("--previous-module", lambda t: t / "absent.zip", "cannot be read"),
+        ("--previous-module", _not_a_zip, "cannot be read"),
+        ("--previous-module", _not_utf8_member, "cannot be read"),
+        ("--previous-manifest", lambda t: t / "absent.json", "cannot be read"),
+        (
+            "--previous-manifest",
+            lambda t: (t / "m.json").write_text("{not json") and t / "m.json",
+            "cannot be read",
+        ),
+        (
+            "--previous-manifest",
+            lambda t: (t / "m.json").write_text("[]") and t / "m.json",
+            "a JSON list",
+        ),
+    ],
+    ids=[
+        "module-missing",
+        "module-not-a-zip",
+        "module-not-utf8",
+        "manifest-missing",
+        "manifest-not-json",
+        "manifest-not-an-object",
+    ],
+)
+def test_an_unreadable_previous_release_is_a_translation_failure(
+    flag, make, says, role_template_file, tmp_path, capsys
+):
+    """It ends in the translator's ``translation failed:`` line naming the
+    option, not a traceback."""
+    source = make(tmp_path)
+    rc = main(
+        [str(role_template_file), "--out", str(tmp_path / "out"), flag, str(source)]
+    )
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.startswith(f"translation failed: {flag} {source}: "), err
+    assert says in err
+
+
+def test_the_cli_keys_a_move_by_the_previous_modules_calls(
+    role_template_file, tmp_path
+):
+    """End to end: the previous release had the role in a stack it called with
+    ``count``; the current template has it at the root. The root ``moved.tf``
+    names the state's ``[0]`` instance, read from ``--previous-module``."""
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps(
+            {
+                "resources": [
+                    entry(
+                        "OLDSTACK",
+                        "SmRole",
+                        "AWS::IAM::Role",
+                        ["module.oldstack.aws_iam_role.sm_role"],
+                    )
+                ]
+            }
+        )
+    )
+    prev_module = tmp_path / "prev"
+    _write_tree(
+        prev_module,
+        {"main.tf": 'module "oldstack" {\n  count  = 1\n  source = "./x"\n}\n'},
+    )
+    out = tmp_path / "out"
+    argv = [str(role_template_file), "--out", str(out)]
+    argv += [
+        "--previous-manifest",
+        str(previous),
+        "--previous-module",
+        str(prev_module),
+    ]
+    assert main(argv) == 0
+    assert _MOVED.findall((out / "moved.tf").read_text()) == [
+        ("module.oldstack[0].aws_iam_role.sm_role", "aws_iam_role.sm_role")
+    ]
+
+
+def _calls_tree(calls: dict[tuple[str, ...], bool], extra: dict[str, str]) -> dict:
+    """A module tree calling ``calls`` (``{path: with count}``), each module
+    holding one ``terraform_data``, laid out as the translator lays one out."""
+    files: dict[str, str] = dict(extra)
+    for path, counted in calls.items():
+        parent = "".join(f"modules/{n}/" for n in path[:-1])
+        count = "  count  = 1\n" if counted else ""
+        files[f"{parent}calls.tf"] = files.get(f"{parent}calls.tf", "") + (
+            f'module "{path[-1]}" {{\n  source = "./modules/{path[-1]}"\n{count}}}\n'
+        )
+        files[f"{parent}modules/{path[-1]}/data.tf"] = (
+            'resource "terraform_data" "q" {\n  input = "b"\n}\n'
+        )
+    return files
+
+
+#: Previous release's calls -> current release's, for every count change and
+#: rename shape place_moves handles. ``x`` and ``y`` change count; ``old`` and
+#: ``o2`` are renamed with a count change; ``q`` is renamed and its child ``d``
+#: loses count; ``p`` keeps its call and its child ``c`` gains count; ``same``
+#: is renamed to ``kept`` with count on both sides.
+COUNT_CHANGE_PREVIOUS = {
+    ("x",): False,
+    ("y",): True,
+    ("old",): True,
+    ("o2",): False,
+    ("q",): False,
+    ("q", "d"): True,
+    ("p",): True,
+    ("p", "c"): False,
+    ("same",): True,
+}
+COUNT_CHANGE_CURRENT = {
+    ("x",): True,
+    ("y",): False,
+    ("new",): False,
+    ("n2",): True,
+    ("r",): False,
+    ("r", "d"): False,
+    ("p",): True,
+    ("p", "c"): True,
+    ("kept",): True,
+}
+COUNT_CHANGE_MOVES = [
+    ("module.old", "module.new"),
+    ("module.o2", "module.n2"),
+    ("module.q", "module.r"),
+    ("module.same", "module.kept"),
+    # A resource leaving a stack that gains count, keyed by the previous calls.
+    ("module.x.terraform_data.out", "terraform_data.out"),
+]
+
+
+def test_count_changes_are_applied(tmp_path):
+    """Planned by Terraform: every count-change and rename shape above, with
+    the blocks place_moves writes, gives an empty plan. Without them (the
+    whole-call rename and no call move, as before) the plan replaced the
+    stacks; this test then fails on the plan line."""
+    cached = _cached_terraform()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    exe = cached[0]
+    root = tmp_path / "m"
+    out_r = 'resource "terraform_data" "out" {\n  input = "o"\n}\n'
+    _write_tree(root, _calls_tree(COUNT_CHANGE_PREVIOUS, {"modules/x/out.tf": out_r}))
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+
+    def tf(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), *argv, "-input=false", "-no-color"],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert tf("init").returncode == 0
+    applied = tf("apply", "-auto-approve")
+    assert applied.returncode == 0, applied.stderr
+    previous_calls = moved.module_calls(root)
+    assert previous_calls == COUNT_CHANGE_PREVIOUS
+    shutil.rmtree(root / "modules")
+    for f in root.glob("*.tf"):
+        f.unlink()
+    _write_tree(root, _calls_tree(COUNT_CHANGE_CURRENT, {"out.tf": out_r}))
+    current = moved.module_calls(root)
+    assert current == COUNT_CHANGE_CURRENT
+    placed = moved.place_moves(
+        COUNT_CHANGE_MOVES,
+        {p for p, c in current.items() if c},
+        previous_calls,
+        set(current),
+    )
+    for path, block in placed.items():
+        where = root.joinpath(*[x for n in path for x in ("modules", n)])
+        (where / "moved.tf").write_text(moved.moved_tf(block))
+    assert tf("init").returncode == 0
+    plan = tf("plan")
+    assert plan.returncode == 0, plan.stderr
+    assert "Plan: 0 to add, 0 to change, 0 to destroy." in plan.stdout, plan.stdout
+    for line in (
+        "module.x.terraform_data.q has moved to module.x[0].terraform_data.q",
+        "module.y[0].terraform_data.q has moved to module.y.terraform_data.q",
+        "module.old[0].terraform_data.q has moved to module.new.terraform_data.q",
+        "module.o2.terraform_data.q has moved to module.n2[0].terraform_data.q",
+        "module.q.module.d[0].terraform_data.q has moved to "
+        "module.r.module.d.terraform_data.q",
+        "module.p[0].module.c.terraform_data.q has moved to "
+        "module.p[0].module.c[0].terraform_data.q",
+        "module.same[0].terraform_data.q has moved to module.kept[0].terraform_data.q",
+        "module.x.terraform_data.out has moved to terraform_data.out",
+    ):
+        assert line in plan.stdout, (line, plan.stdout)
+
+
+def test_the_cli_moves_a_stack_that_gains_its_condition(standard, tmp_path):
+    """End to end over the standard template: a previous module that called the
+    knowledge-base stack without ``count`` gets a root block moving the call to
+    its ``[0]`` instance, and the module still validates."""
+    previous_calls = moved.module_calls(standard)
+    assert previous_calls[("documentkb",)] is True
+    prev = tmp_path / "prev"
+    _write_tree(
+        prev,
+        {
+            "main.tf": "".join(
+                f'module "{p[0]}" {{\n  source = "./x"\n'
+                + ("  count  = 1\n" if c and p != ("documentkb",) else "")
+                + "}\n"
+                for p, c in previous_calls.items()
+                if len(p) == 1
+            )
+        },
+    )
+    out = tmp_path / "m"
+    args = [str(REPO / "template.yaml"), "--offline", "--out", str(out)]
+    assert main([*args, "--previous-module", str(prev)]) == 0
+    assert _MOVED.findall((out / "moved.tf").read_text()) == [
+        ("module.documentkb", "module.documentkb[0]")
+    ]
+    report = _validate(out)
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert report["valid"] and not errors, errors[:5]
+
+
+def test_no_stack_changes_count_on_the_upgrade_from_0616(standard):
+    """The published 0.6.16 module's calls (every module path its manifest's
+    addresses are under, and the ones it called with ``count``) against the
+    current template's: no call changes count, so that upgrade needs no call
+    move."""
+    fx = json.loads(FIXTURE_0616.read_text())
+    counted_0616 = {tuple(p) for p in fx["countedModules"]}
+    paths = {moved._container(a)[0] for e in fx["resources"] for a in e["addresses"]}
+    previous_calls = {
+        p[:n]: p[:n] in counted_0616 for p in paths for n in range(1, len(p) + 1)
+    }
+    assert counted_0616 and set(previous_calls) > counted_0616
+    current = moved.module_calls(standard)
+    assert set(current) & set(previous_calls), "the two releases share no stack"
+    counted = {p for p, c in current.items() if c}
+    assert moved.place_moves([], counted, previous_calls, set(current)) == {}
+
+
+# ------------------------- a previous manifest of the wrong shape is refused
+def test_the_manifests_the_translator_reads_have_the_shape_it_checks(standard):
+    """The published 0.6.16 manifest's resources and the one this translator
+    writes, moves included, pass the shape check."""
+    fx = json.loads(FIXTURE_0616.read_text())
+    assert fx["resources"]
+    assert moved.manifest_errors({"resources": fx["resources"]}) == []
+    own = json.loads((standard / "idp-terraform.json").read_text())
+    own["moves"] = [{"from": "aws_x.a", "to": "module.b.aws_x.a"}]
+    assert own["resources"] and moved.manifest_errors(own) == []
+    assert moved.manifest_errors({}) == []
+    assert moved.manifest_errors({"resources": None, "moves": None}) == []
+
+
+_GOOD_RESOURCE = entry("", "SmRole", "AWS::IAM::Role", ["aws_iam_role.sm_role"])
+
+
+@pytest.mark.parametrize(
+    ("manifest", "says"),
+    [
+        ({"resources": {}}, "resources is a dict, not a list"),
+        ({"resources": ["x"]}, "resources[0] is a str, not an object"),
+        ({"resources": [{**_GOOD_RESOURCE, "stack": None}]}, "resources[0].stack"),
+        (
+            {
+                "resources": [
+                    {k: v for k, v in _GOOD_RESOURCE.items() if k != "cfnType"}
+                ]
+            },
+            "resources[0].cfnType is None, not a string",
+        ),
+        (
+            {"resources": [{**_GOOD_RESOURCE, "address": "sm_role"}]},
+            "resources[0].address is 'sm_role', not a Terraform address",
+        ),
+        (
+            {"resources": [{**_GOOD_RESOURCE, "addresses": "aws_iam_role.sm_role"}]},
+            "resources[0].addresses is 'aws_iam_role.sm_role', not a list",
+        ),
+        (
+            {"resources": [{**_GOOD_RESOURCE, "addresses": [3]}]},
+            "resources[0].addresses[0] is 3, not a Terraform address",
+        ),
+        (
+            {"resources": [{**_GOOD_RESOURCE, "inlinePolicies": []}]},
+            "resources[0].inlinePolicies is [], not an object",
+        ),
+        (
+            {"resources": [{**_GOOD_RESOURCE, "inlinePolicies": {"x": "n"}}]},
+            "resources[0].inlinePolicies key is 'x', not a Terraform address",
+        ),
+        (
+            {
+                "resources": [
+                    {**_GOOD_RESOURCE, "inlinePolicies": {"aws_iam_role_policy.p": 1}}
+                ]
+            },
+            "inlinePolicies['aws_iam_role_policy.p'] is 1, not a string",
+        ),
+        ({"moves": {"from": "a.b"}}, "moves is a dict, not a list"),
+        ({"moves": [{"from": "aws_x.a"}]}, "moves[0].to is None"),
+        (
+            {"moves": [{"from": "aws_x.a", "to": "aws_x.b\n}\nresource"}]},
+            "moves[0].to is 'aws_x.b\\n}\\nresource', not a Terraform address",
+        ),
+    ],
+    ids=[
+        "resources-not-a-list",
+        "resource-not-an-object",
+        "stack-null",
+        "cfn-type-missing",
+        "address-not-an-address",
+        "addresses-not-a-list",
+        "addresses-member-not-a-string",
+        "policies-not-an-object",
+        "policy-key-not-an-address",
+        "policy-name-not-a-string",
+        "moves-not-a-list",
+        "move-end-missing",
+        "move-end-not-an-address",
+    ],
+)
+def test_a_previous_manifest_of_the_wrong_shape_is_refused(
+    manifest, says, role_template_file, tmp_path, capsys
+):
+    """Valid JSON whose contents the move generation cannot read ends in the
+    translator's ``translation failed:`` line naming the value, not a
+    traceback, and writes no module."""
+    path = tmp_path / "previous.json"
+    path.write_text(json.dumps(manifest))
+    out = tmp_path / "out"
+    rc = main(
+        [str(role_template_file), "--out", str(out), "--previous-manifest", str(path)]
+    )
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.startswith(
+        f"translation failed: --previous-manifest {path}: not an idp-terraform.json: "
+    ), err
+    assert says in err, err
+    assert not out.exists()
+
+
+def test_a_call_moved_between_modules_is_keyed_by_that_move_alone():
+    """The cross-module move of a call keys both its ends itself, so the call
+    it lands on gets no second block."""
+    placed = moved.place_moves(
+        [("module.a.module.x", "module.x")],
+        set(),
+        {("a",): False, ("a", "x"): True},
+        {("a",), ("x",)},
+    )
+    assert placed == {(): [("module.a.module.x[0]", "module.x")]}
+
+
+def test_called_modules_lists_every_nested_call():
+    """Every module path at every depth, counted or not, which is what
+    place_moves needs to find a nested call whose count changed."""
+    from types import SimpleNamespace
+
+    from idp_tf.cli import called_modules, counted_modules
+
+    def tree(calls: dict):
+        plans, children = {}, {}
+        for name, (condition, sub) in calls.items():
+            plans[name] = SimpleNamespace(kind="module", name=name, condition=condition)
+            children[name] = tree(sub)
+        plans["r"] = SimpleNamespace(kind="resource", name="r", condition=None)
+        return SimpleNamespace(plans=plans, children=children)
+
+    tr = tree({"a": (None, {"b": ("C", {"c": (None, {})})}), "d": ("C", {})})
+    assert called_modules(tr) == {("a",), ("a", "b"), ("a", "b", "c"), ("d",)}
+    assert counted_modules(tr) == {("a", "b"), ("d",)}
+
+
+def _stack_entries(calls: dict[tuple[str, ...], bool]) -> list[dict]:
+    """Manifest entries for the trees ``_calls_tree`` writes: one stack entry
+    per call and its ``terraform_data`` (logical id ``Q``)."""
+    out = []
+    for path in calls:
+        address = moved._call_address(path)
+        stacks = [n.upper() for n in path]
+        out.append(
+            entry(
+                "/".join(stacks[:-1]),
+                stacks[-1],
+                "AWS::CloudFormation::Stack",
+                [address],
+            )
+        )
+        out.append(
+            entry(
+                "/".join(stacks),
+                "Q",
+                "AWS::SSM::Parameter",
+                [f"{address}.terraform_data.q"],
+            )
+        )
+    return out
+
+
+@pytest.mark.parametrize(
+    ("previous", "current", "renames"),
+    [
+        # A stack inside a renamed stack, moving with it, its child gaining count.
+        (
+            {("old",): False, ("old", "c"): False, ("old", "c", "e"): False},
+            {("new",): False, ("new", "c"): False, ("new", "c", "e"): True},
+            {"OLD": "NEW"},
+        ),
+        # Renamed inside a renamed stack, its child gaining or losing count.
+        (
+            {("old",): False, ("old", "c"): False, ("old", "c", "e"): False},
+            {("new",): False, ("new", "d"): False, ("new", "d", "e"): True},
+            {"OLD": "NEW", "OLD/C": "NEW/D"},
+        ),
+        (
+            {("old",): True, ("old", "c"): False, ("old", "c", "e"): True},
+            {("new",): True, ("new", "d"): True, ("new", "d", "e"): False},
+            {"OLD": "NEW", "OLD/C": "NEW/D"},
+        ),
+    ],
+    ids=["moves-with-parent", "renamed-in-renamed-gains", "renamed-in-renamed-loses"],
+)
+def test_nested_renames_with_count_changes_are_applied(
+    previous, current, renames, tmp_path
+):
+    """Planned by Terraform from the manifests through the written blocks, as
+    the CLI does it (plan_moves, carry_history, place_moves): stacks renamed
+    inside renamed stacks, and count changes below them, give an empty plan."""
+    cached = _cached_terraform()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    exe = cached[0]
+    root = tmp_path / "m"
+    _write_tree(root, _calls_tree(previous, {}))
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+
+    def tf(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), *argv, "-input=false", "-no-color"],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert tf("init").returncode == 0
+    applied = tf("apply", "-auto-approve")
+    assert applied.returncode == 0, applied.stderr
+    previous_calls = moved.module_calls(root)
+    assert previous_calls == previous
+    shutil.rmtree(root / "modules")
+    for f in root.glob("*.tf"):
+        f.unlink()
+    _write_tree(root, _calls_tree(current, {}))
+    table = {k: {"from": k, "to": v, "reason": "r"} for k, v in renames.items()}
+    resources = _stack_entries(current)
+    plan = moved.plan_moves({"resources": _stack_entries(previous)}, resources, table)
+    assert not plan.errors and not plan.warnings, (plan.errors, plan.warnings)
+    live = {a for e in resources for a in e["addresses"]}
+    moves, dropped = moved.carry_history({}, plan.moves, live)
+    assert not dropped
+    placed = moved.place_moves(
+        moves, {p for p, c in current.items() if c}, previous_calls, set(current)
+    )
+    for path, block in placed.items():
+        where = root.joinpath(*[x for n in path for x in ("modules", n)])
+        (where / "moved.tf").write_text(moved.moved_tf(block))
+    assert tf("init").returncode == 0
+    result = tf("plan")
+    assert result.returncode == 0, result.stderr
+    assert "Plan: 0 to add, 0 to change, 0 to destroy." in result.stdout, (
+        placed,
+        result.stdout,
     )

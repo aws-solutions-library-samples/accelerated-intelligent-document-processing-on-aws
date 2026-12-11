@@ -124,14 +124,18 @@ ends the conversation.
 
    It asks one plain question only when it can't tell, such as *"Does each file
    hold one invoice, or can one file hold several documents?"* Simple extraction
-   reads a document in one pass and can stop partway through a long list of rows;
-   the advanced engine keeps every row, and takes longer and costs more per
-   document, which is why it's used only where tables run long. If processed
-   documents come out split wrongly or with rows missing, or you change your mind
-   about summaries, tell Quick Start and it changes the setting; then process the
-   documents again. Other extraction settings, such as models and prompts, are not
-   something Quick Start changes: they're under **Extraction** on the Configuration
-   page.
+   reads a document in one pass and can stop partway through a long list of rows.
+   In the [v0.6.16 benchmarks](benchmarking/config-guidance.md#3-scaling-limits-by-document-size),
+   advanced extraction kept every row through the largest tested table of 3,200
+   rows, and was the cheaper mode from about 100 rows. Those figures were
+   measured with Claude Sonnet 4.6, the benchmark's control model, not the
+   shipped default. On short documents advanced extraction is slower and costs
+   more, so Quick Start uses simple extraction for short documents and forms.
+   If processed documents come out split wrongly or with rows missing, or you
+   change your mind about summaries, tell Quick Start and it changes the setting.
+   Then process the documents again. Other extraction settings, such as models
+   and prompts, are not something Quick Start changes: they're under
+   **Extraction** on the Configuration page.
 6. **Activate.** The agent then **activates** the new profile and confirms it's
    ready. As with attached documents, it
    activates straight away only on a stack with no profile of its own yet;

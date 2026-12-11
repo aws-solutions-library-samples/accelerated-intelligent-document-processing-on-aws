@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -255,6 +256,17 @@ def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
     return out
 
 
+def called_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
+    """Every module path the tree calls, with ``count`` or without."""
+    out: set[tuple] = set()
+    for plan in tr.plans.values():
+        if plan.kind == "module":
+            child = (*path, plan.name)
+            out.add(child)
+            out |= called_modules(tr.children[plan.name], child)
+    return out
+
+
 def render_tree(tr: Translator) -> None:
     """Render every nested module (the root is rendered by the caller)."""
     for child in tr.children.values():
@@ -317,13 +329,53 @@ def tree_checks(tr: Translator) -> tuple[list[str], list[str], list[safety.Edge]
 
 
 def load_manifest(source: str) -> dict:
-    """A previous release's idp-terraform.json, from a path or an HTTPS URL."""
-    if source.startswith("https://"):
-        import urllib.request
+    """A previous release's idp-terraform.json, from a path or an HTTPS URL.
 
-        with urllib.request.urlopen(source, timeout=60) as resp:  # nosec B310 - https only
-            return json.loads(resp.read())
-    return json.loads(Path(source).read_text())
+    One that cannot be read, is not a JSON object, or holds a value the move
+    generation cannot read (:func:`moved.manifest_errors`) is a
+    :class:`TranslationError`."""
+    try:
+        if source.startswith("https://"):
+            import urllib.request
+
+            with urllib.request.urlopen(source, timeout=60) as resp:  # nosec B310 - https only
+                data = json.loads(resp.read())
+        else:
+            data = json.loads(Path(source).read_text())
+    except (OSError, ValueError) as exc:
+        # OSError covers a missing file and urllib's URLError; ValueError a
+        # file that is not JSON (JSONDecodeError) or not UTF-8.
+        raise TranslationError(
+            f"--previous-manifest {source}: cannot be read: {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise TranslationError(
+            f"--previous-manifest {source}: not an idp-terraform.json (a JSON "
+            f"object), but a JSON {type(data).__name__}"
+        )
+    errors = moved.manifest_errors(data)
+    if errors:
+        raise TranslationError(
+            f"--previous-manifest {source}: not an idp-terraform.json: "
+            + "; ".join(errors)
+        )
+    return data
+
+
+def read_previous_module(
+    source: Path,
+) -> tuple[dict[str, str], dict[tuple[str, ...], bool]]:
+    """The previous module's inline policy names and module calls
+    (:func:`moved.module_policy_names`, :func:`moved.module_calls`). One that
+    cannot be read as a module tree is a :class:`TranslationError`."""
+    try:
+        return moved.module_policy_names(source), moved.module_calls(source)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        # ValueError covers a .tf member that is not UTF-8 (UnicodeDecodeError).
+        raise TranslationError(
+            f"--previous-module {source}: cannot be read as a module directory "
+            f"or zip: {exc}"
+        ) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -437,11 +489,12 @@ def main(argv: list[str] | None = None) -> int:
         previous = (
             load_manifest(args.previous_manifest) if args.previous_manifest else {}
         )
-        previous_policy_names = (
-            moved.module_policy_names(args.previous_module)
-            if args.previous_module
-            else None
-        )
+        previous_policy_names = None
+        previous_calls = None
+        if args.previous_module:
+            previous_policy_names, previous_calls = read_previous_module(
+                args.previous_module
+            )
         move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
         moves, dropped = moved.carry_history(previous, move.moves, live)
@@ -456,7 +509,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if errors else 0
         if errors:
             raise TranslationError("\n".join(errors))
-        placed = moved.place_moves(moves, counted_modules(tr))
+        placed = moved.place_moves(
+            moves, counted_modules(tr), previous_calls, called_modules(tr)
+        )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])
         if args.label_template:

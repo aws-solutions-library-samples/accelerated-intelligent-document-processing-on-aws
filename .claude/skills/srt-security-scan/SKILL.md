@@ -56,15 +56,27 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   reports and OSV cannot. Confirm each one by hand before acting. "not checked"
   means no GitHub token was available. Do not allowlist an unmapped advisory: with
   no OSV finding to suppress, the entry would fail the audit as stale.
+- **The dependency steward usually gets there first.** The daily
+  `.github/workflows/dep-steward.yml` runs `scripts/security/dep_steward.py` over
+  the audit report, unmapped advisories included: it merges transitive npm bumps
+  within the current major once their checks pass, opens direct-dependency bumps
+  for review, and posts the rest to Slack. It never writes the allowlist; an entry
+  it proposes there is yours to judge. Read its open `dep-steward/*` pull requests
+  before bumping by hand. It does nothing until its one-time setup is done (a
+  GitHub App and three secrets in the `dep-steward` environment, listed at the top
+  of the workflow); until then its publish job prints `SKIPPED`, so no
+  `dep-steward/*` pull request means nothing has run, not that nothing needed
+  fixing.
 - Two gotchas worth knowing before you chase a finding:
   - An advisory with **no `fixed` event** and an open-ended range matches *every*
     version. Check the reported `last known affected range` — the fix may have
     shipped outside the registry (SheetJS/`xlsx` publishes patches to
     `cdn.sheetjs.com`, which OSV cannot model).
-  - Bumping a pin can be blocked downstream: `bedrock-agentcore`'s fix needs
-    `boto3>=1.43.31` against a deliberate `boto3<1.43.0` pin, and a Pillow bump
-    can break SAM's arm64 build (see `feature-platform/pii-anonymizer/hook/Makefile`
-    for the multi-`--platform` workaround).
+  - Bumping a pin can be blocked downstream: a fix release may raise its own
+    floor on a package another manifest caps (check `requires_dist` on PyPI
+    before planning the bump), and a Pillow bump can break SAM's arm64 build
+    (see `feature-platform/pii-anonymizer/hook/Makefile` for the
+    multi-`--platform` workaround).
 
 ## Suppressing a finding so it stays suppressed (SRT *and* ASH)
 

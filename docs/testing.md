@@ -329,7 +329,7 @@ running basedpyright, not by inspecting the JSON.
 
 `make terraform-check` is a static gate that is not part of `make lint`, because it
 needs network access and about two gigabytes of cache. Each CI runs it as its own job,
-`terraform_checks`. It works in five steps:
+`terraform_checks`. It works in these steps:
 
 1. It translates `template.yaml`, with the nested templates read from source, into a
    temporary directory using `terraform/translator` in `--offline` mode. No AWS call
@@ -343,13 +343,18 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
    binary. Provider versions are pinned exactly through an override file: `aws` and
    `time` from the lock file, and `awscc` to the vendored schema's version. Errors
    fail the gate. Warnings are counted and printed but do not fail it.
-4. It runs `make terraform-scan-diff`: a pinned `checkov` (`CHECKOV_VERSION` in the
+4. It runs `make terraform-binary-tests`: the translator and SDK tests that run a real
+   Terraform binary offline, over the cache the previous steps filled. Elsewhere those
+   tests skip when there is no cache; here `IDP_REQUIRE_TERRAFORM_CACHE=1` makes a
+   missing binary or provider a failure, so this job is where they are guaranteed to
+   run.
+5. It runs `make terraform-scan-diff`: a pinned `checkov` (`CHECKOV_VERSION` in the
    `Makefile`) over the CloudFormation templates and over the generated module,
    failing on a Terraform finding the CloudFormation side does not have unless
    `scripts/terraform_scan_baseline.json` explains it. Findings on checks with no
    CloudFormation counterpart are pinned per check and resource type in
    `scripts/terraform_scan_tf_only_baseline.json`, so a new one fails too.
-5. It runs `make terraform-replay-releases`: the current translator, offline, over the
+6. It runs `make terraform-replay-releases`: the current translator, offline, over the
    template tree of every release listed in `terraform/tools/replay_releases.json`,
    each read with `git archive` from the commit recorded there. Any translation
    failure, a template the translator cannot read, or a recorded commit missing from
@@ -359,8 +364,8 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
 
 The gate proves that the generated HCL parses, that its references resolve, and that
 every resource and attribute type-checks against the pinned provider schemas, on the
-oldest and newest releases the module claims to support. It does **not** plan or
-deploy anything, so a value AWS would reject at apply time, an IAM policy grammar
+oldest and newest releases the module claims to support. Nothing it runs reaches
+AWS: the generated module is never planned or applied, and its binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS, so a value AWS would reject at apply time, an IAM policy grammar
 error, or an ordering problem between resources is outside what it can see. The
 release replay shows that the current translator still translates the templates of
 older releases; it does not show that a deployment of one of them upgrades to the
@@ -490,9 +495,12 @@ with a pinned package's name and a range that includes the pinned version. It is
 list to review, not a gate: it is read from prose, and it never changes the exit
 code. It needs a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN` or a `gh` login), and
 says "not checked" without one; `make dep-audit DEP_AUDIT_ARGS=--no-unmapped`
-skips it. GitLab's `dep_audit` job runs it. GitHub's passes `--no-unmapped`,
-because the Actions token's hourly request limit is shared by every job in the
-repository and one run of this report uses about a third of it.
+skips it. GitLab's `dep_audit` job runs it. GitHub's pull-request `dep_audit`
+passes `--no-unmapped`, because the Actions token's hourly request limit is shared
+by every job in the repository and one run of this report uses about a third of
+it. The one GitHub workflow that does run it is the daily dependency steward
+(`.github/workflows/dep-steward.yml`), which acts on these advisories before they
+are mapped; that is one run a day against the same shared budget.
 
 An advisory in that list is not allowlisted: there is no OSV finding for the entry
 to suppress, so it would fail the audit as stale. Once reviewed it needs no
@@ -502,6 +510,13 @@ package, at which point OSV reports it normally.
 Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),
 produced by `make security-results`.
+
+GitHub also scans the repository through settings rather than anything in this
+tree: CodeQL code scanning (its `Analyze (…)` checks on pull requests and pushes to
+`develop`, plus a weekly run), secret scanning with push protection, and Dependabot
+security updates. None of them is a gate. For when every security test runs (per
+pull request, nightly, weekly or at release validation), see
+[When each security test runs](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/security/README.md#when-each-security-test-runs).
 
 ## 5. Integration smoke suite (CI only)
 
@@ -695,7 +710,7 @@ write one:
 | Record | What it holds |
 |---|---|
 | [Release Validation Records](./release-validation/README.md) | one file per release, never overwritten: every tier that needs a live stack, its verdict, and what it found |
-| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST and RBAC static + dynamic |
+| [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results) | redacted per-test snapshots of SRT, ZAP DAST, RBAC static + dynamic and, when it was run for that release, the AWS Continuum penetration test |
 | [Release Benchmark Audit Trail](./benchmarking/releases/README.md) | the release-vs-release A/B, with `n` and spread on every claim |
 
 Everything else — raw logs, probe output, UX recordings — stays in gitignored

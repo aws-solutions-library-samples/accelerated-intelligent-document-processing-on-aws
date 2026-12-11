@@ -73,16 +73,18 @@ The validator needs PyYAML and jsonschema.
 
 | File | What it holds |
 |---|---|
-| `solution-profile.yaml` | The manifest: the release it describes (`version`), the release a person last reviewed it against (`reviewed_for_version`), a summary, the signals that suggest a need it serves or does not, the licence and the support model |
+| `solution-profile.yaml` | The manifest: the release it describes (`version`), the release a person last reviewed it against (`reviewed_for_version`), a summary, the signals that suggest a need it serves or does not, the licence, the support model, its maturity and the kinds of customer data it can process, depending on the customer's documents (`data_classes`) |
 | `capabilities.yaml` | What the accelerator does, with the processing mode (`pipeline` or `bda`) and status (`ga`, `preview`, `experimental`) of each capability |
 | `extension-points.yaml` | Each documented way to change its behaviour, with a gap category, effort, upgrade risk, constraints and modes |
 | `limitations.yaml` | Where it stops, with numbers and their conditions, how much each limit matters, the questions that detect it and what mitigates it |
 | `discovery-questions.yaml` | The questions that decide fit and configuration, and what each answer implies |
 | `sizing.yaml` | The inputs that size a deployment, and the accelerator's own estimators (the Capacity Planning page and the cost calculator) |
-| `deployment.yaml` | The deployment options, where each deploys, and the prerequisites |
-| `delivery.yaml` | Day one, a walking skeleton and typical work items, with effort |
-| `changes.yaml` | What each recent release changed, and what an upgrade requires someone to act on |
+| `deployment.yaml` | The deployment options, where each deploys, the prerequisites, `aws_services` (every AWS service a deployment uses, whether it is always used or only for a feature, and what to do if an account blocks it), and `live_commands` and `offline_commands`: which CLI and starter commands call AWS, for a guard that asks a person first |
+| `delivery.yaml` | The design decisions every delivery makes (processing mode, starting configuration, configuration repository or fork, Region, web UI hosting) with their options; day one, a walking skeleton and typical work items, with effort, a `kind` and checkable acceptance criteria |
+| `evaluation.yaml` | The metrics a delivery measures (accuracy, latency, throughput, cost, review rate) and how the accelerator measures each |
+| `changes.yaml` | What each recent release changed, and its upgrade notes, each marked as an action, an expectation or a recovery step and with the condition under which it applies (`always` for a standard update) |
 | `skills/idp-solution-fit/SKILL.md` | An Agent Skill that tells an assistant how to read the profile, ask the questions and classify each gap |
+| `skills/idp-build/SKILL.md` | An Agent Skill for the build: a configuration repository from a preset, offline validation, and the live steps that need a person's approval. Its `starter/` is a minimal configuration repository whose `make check` runs offline |
 
 Every item has `evidence`: a repository path at the release commit, or a URL. Items
 are cited as `<kind>:<id>`, for example `limitation:simple-extraction-row-limit`, and
@@ -98,7 +100,8 @@ also tell a reader exactly what the release covers:
 | `hook-point:<point>` | an extension point | The pipeline hook point the item describes, one item per point |
 | `preset:<name>` | a capability | A configuration preset in `config_library/unified/<name>` |
 | `format:<ext>` | a capability, or a limitation | A file extension the OCR step routes: on a capability when it is processed, on a limitation when it is routed and then refused |
-| `model:<id>` | a capability | A model the deployment templates offer, without its Region prefix or variant suffix |
+| `model:<id>` | a capability, or the `bedrock-model-access` prerequisite | On a capability, a model the deployment templates offer; on the prerequisite, a model the shipped system defaults call, or one a template offers. Either way without its Region prefix or variant suffix |
+| `context-variant:<id>` | the `bedrock-model-access` prerequisite | A context-window variant the shipped defaults call, such as `anthropic.claude-sonnet-5:1m` |
 
 ### Measure fit on sample documents
 
@@ -136,10 +139,11 @@ The profile's contract is vendored, unchanged and hash-pinned, in
 2. It cross-checks the profile against the code, and fails, naming the missing item
    and where it belongs, when the code has something the profile does not cover. It
    checks every pipeline hook point and the modes that reach it, every configuration
-   preset, every routed file extension, every selectable model, the Regions the
-   release publishes to, and that each of the latest releases in `CHANGELOG.md` has a
-   `changes.yaml` entry with its action items. A tag for something the code no longer
-   has fails as well.
+   preset, every routed file extension, every selectable model, every model the
+   shipped defaults call, the Regions the release publishes to, and that each of the
+   latest releases in `CHANGELOG.md` has a `changes.yaml` entry with its action items,
+   each with a `kind` and an `applies_if`. A tag for something the code no longer has
+   fails as well.
 
 At release time the contract's **release rules** apply as well:
 `reviewed_for_version` must equal `version`, and `changes.yaml` must have an entry for

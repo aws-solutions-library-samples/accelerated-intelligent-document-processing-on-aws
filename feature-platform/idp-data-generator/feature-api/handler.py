@@ -11,6 +11,11 @@ contracts/generation-job.schema.json specifies.
 
 Routes
 ------
+Every route requires a group before it reads its body: /generate,
+/generate-from-config, /estimate-cost and /suggest-scenario admit Admin and Author;
+/jobs, /jobs/{jobId} and /config admit Admin, Author and Annotator, the groups that
+can open Test Studio. Any other caller gets 403.
+
 POST /generate
     Body (one of):
       - { prompt: str, className?: str, scenario?: str, docCount?: int,
@@ -70,17 +75,17 @@ _TRACKING_TABLE = os.environ.get("BOOTSTRAP_TRACKING_TABLE", "")
 _HOST_TRACKING_TABLE = os.environ.get("HOST_TRACKING_TABLE", "")
 _CONFIG_TABLE = os.environ.get("CONFIGURATION_TABLE_NAME", "")
 _FEATURE_VERSION = os.environ.get("FEATURE_VERSION", "")
-#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Haiku
-#: 4.5. ``template.yaml`` always sets it from the ``GeneratorModelId`` parameter, so
-#: in a deployed stack this runs only when that parameter is left empty; the
-#: parameter's own default is a ``us.`` model and is not translated here. A ``us.``
-#: profile cannot be invoked from an EU Region, so the Region family's own profile
-#: is used there. This function cannot import ``idp_common``, so the row is
-#: a copy of ``idp_common.regional_models``' for the same id, held equal to it by
+#: The suggestion model when ``SUGGEST_MODEL_ID`` is unset or empty: Claude Sonnet
+#: 4.6, the model the generator itself falls back to. ``template.yaml`` sets it from
+#: the ``GeneratorModelId`` parameter, whose default is empty, so a deployed stack
+#: reaches this unless an operator names a model. A ``us.`` profile cannot be
+#: invoked from an EU Region, so the Region family's own profile is used there.
+#: This function cannot import ``idp_common``, so the row is a copy of
+#: ``idp_common.regional_models``' for the same id, held equal to it by
 #: ``lib/idp_common_pkg/tests/unit/test_geographic_fallbacks.py``. Canada keeps the
 #: ``us.`` profile, which is callable there.
-_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-haiku-4-5-20251001-v1:0"}
+_DEFAULT_SUGGEST_MODEL_ID = "us.anthropic.claude-sonnet-4-6"
+_REGIONAL_SUGGEST_MODEL_IDS = {"eu-": "eu.anthropic.claude-sonnet-4-6"}
 
 
 def _regional_suggest_model_id() -> str:
@@ -126,6 +131,7 @@ class _Forbidden(Exception):
 
 
 _WRITE_GROUPS = ("Admin", "Author")
+_TEST_STUDIO_GROUPS = ("Admin", "Author", "Annotator")
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
@@ -142,8 +148,21 @@ def _caller_groups(event: Dict[str, Any]) -> list:
 
 
 def _require_write_group(event: Dict[str, Any]) -> None:
+    """Generation and the generate form's helpers: the groups that can create a set."""
     if not any(g in _WRITE_GROUPS for g in _caller_groups(event)):
         raise _Forbidden("generating test sets requires the Admin or Author group")
+
+
+def _require_test_studio_group(event: Dict[str, Any]) -> None:
+    """Job progress and the feature's own details: the groups Test Studio serves.
+
+    The same groups as the host's ``TEST_STUDIO_GROUPS``, since Test Studio's lists are
+    what poll these routes.
+    """
+    if not any(g in _TEST_STUDIO_GROUPS for g in _caller_groups(event)):
+        raise _Forbidden(
+            "reading generation jobs requires the Admin, Author or Annotator group"
+        )
 
 
 def _int_field(body: Dict[str, Any], name: str, default: int, lo: int, hi: int) -> int:
@@ -580,14 +599,19 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             _require_write_group(event)
             return _handle_generate_from_config(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/estimate-cost"):
+            _require_write_group(event)
             return _handle_estimate_cost(json.loads(event.get("body") or "{}"))
         if method == "POST" and path.endswith("/suggest-scenario"):
+            _require_write_group(event)
             return _handle_suggest_scenario(json.loads(event.get("body") or "{}"))
         if method == "GET" and "/jobs/" in path:
+            _require_test_studio_group(event)
             return _handle_get_job(path.rsplit("/jobs/", 1)[-1])
         if method == "GET" and path.endswith("/jobs"):
+            _require_test_studio_group(event)
             return _handle_list_active_jobs()
         if method == "GET" and path.endswith("/config"):
+            _require_test_studio_group(event)
             return _resp(
                 200, {"featureId": "idp-data-generator", "version": _FEATURE_VERSION}
             )

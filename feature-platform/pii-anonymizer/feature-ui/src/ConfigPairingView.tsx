@@ -10,8 +10,8 @@
  *       a copy of the base + a `preprocessing` block (mode, model, redaction,
  *       companion pointer) and this feature's preprocessing.preHook entry.
  *   - companion profile   (<base>__pii_target):
- *       a copy of the base with NO preprocessing block/hook — the redacted copy
- *       is processed under this profile.
+ *       a copy of the base with its `preprocessing` section switched off — the
+ *       redacted copy is processed under this profile.
  *
  * Both are written NON-ACTIVE via the host updateConfiguration mutation. The
  * admin then activates the initiating profile (optionally in one click here).
@@ -43,6 +43,8 @@ import {
   saveConfigVersion,
   type ConfigVersion,
 } from './hostGraphql';
+import { companionConfig } from './companionConfig';
+
 const HOOK_FEATURE_ID = 'pii-anonymizer';
 
 const MODE_OPTIONS = [
@@ -59,6 +61,31 @@ const MODE_OPTIONS = [
       'Write the de-identified copy AND keep processing the original as a separate document. Scope each to different users via allowedConfigVersions RBAC.',
   },
 ];
+
+// The shipped options are US inference profiles, which an EU Region rejects.
+// Region-name prefix -> {US id: the id callable from that Region}, a copy of
+// `_REGIONAL_MODEL_IDS` in ../../ui-deployer/handler.py, held equal to it (and it
+// to the host's deploy-time swap) by ui-deployer/tests/test_regional_models.py.
+const REGIONAL_MODEL_IDS: Record<string, Record<string, string>> = {
+  'eu-': {
+    'us.anthropic.claude-haiku-4-5-20251001-v1:0': 'eu.anthropic.claude-haiku-4-5-20251001-v1:0',
+    'us.anthropic.claude-sonnet-5': 'eu.anthropic.claude-sonnet-5',
+    'us.amazon.nova-lite-v1:0': 'eu.amazon.nova-lite-v1:0',
+  },
+  'ca-': {
+    'us.amazon.nova-lite-v1:0': 'ca.amazon.nova-lite-v1:0',
+  },
+};
+
+function regionalModelId(modelId: string, region: string | null | undefined): string {
+  if (!region) return modelId;
+  for (const [prefix, row] of Object.entries(REGIONAL_MODEL_IDS)) {
+    if (region.startsWith(prefix)) {
+      return Object.prototype.hasOwnProperty.call(row, modelId) ? row[modelId] : modelId;
+    }
+  }
+  return modelId;
+}
 
 const MODEL_OPTIONS = [
   { value: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5 (recommended — large output, strong recall)' },
@@ -77,22 +104,33 @@ interface Opt {
   description?: string;
 }
 
-const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | null }> = ({
-  enabled,
-  hookFunctionArn,
-}) => {
+const ConfigPairingView: React.FC<{
+  enabled: boolean;
+  hookFunctionArn: string | null;
+  region?: string | null;
+}> = ({ enabled, hookFunctionArn, region }) => {
+  const modelOptions = React.useMemo(
+    () => MODEL_OPTIONS.map((o) => ({ ...o, value: regionalModelId(o.value, region) })),
+    [region],
+  );
   const [versions, setVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [base, setBase] = useState<Opt | null>(null);
   const [mode, setMode] = useState<Opt>(MODE_OPTIONS[0]);
-  const [model, setModel] = useState<Opt>(MODEL_OPTIONS[0]);
+  const [model, setModel] = useState<Opt>(modelOptions[0]);
+  // The Region arrives after the first render; move the selection with it.
+  useEffect(() => {
+    setModel((current) => modelOptions.find((o) => o.label === current.label) ?? modelOptions[0]);
+  }, [modelOptions]);
   const [redaction, setRedaction] = useState<Opt>(REDACTION_OPTIONS[0]);
   const [storeMapping, setStoreMapping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ initiating: string; companion: string } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{
+    initiating: string;
+    companion: string;
+    warnings: string[];
+  } | null>(null);
 
   const refresh = React.useCallback(() => {
     if (!enabled) return;
@@ -132,14 +170,11 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
       // Fetch the base config once; both derived versions start from it.
       const baseConfig = await getConfig(base.value);
 
-      // Companion: base minus any preprocessing block/hook (redacted copy is
-      // processed normally under this version).
-      const companion = { ...baseConfig };
-      delete (companion as Record<string, unknown>).preprocessing;
-      await saveConfigVersion(
+      const companion = companionConfig(baseConfig);
+      const companionWarnings = await saveConfigVersion(
         companionName,
         companion,
-        `PII companion of ${base.value} — processes the redacted copy (no preprocessing hook).`,
+        `PII companion of ${base.value} — processes the redacted copy (preprocessing off).`,
       );
 
       // Initiating: base + a GENERIC preprocessing hook (single, flat: arn/args
@@ -168,13 +203,19 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
           args,
         },
       };
-      await saveConfigVersion(
+      const initiatingWarnings = await saveConfigVersion(
         initiatingName,
         initiating,
         `PII ${mode.label} of ${base.value} — redacts before processing.`,
       );
 
-      setResult({ initiating: initiatingName, companion: companionName });
+      setResult({
+        initiating: initiatingName,
+        companion: companionName,
+        // Both profiles are cloned from one base, so a warning about the base's
+        // settings comes back from both saves; show it once.
+        warnings: [...new Set([...companionWarnings, ...initiatingWarnings])],
+      });
       refresh();
     } catch (e) {
       setError(graphqlErrorMessage(e));
@@ -272,7 +313,7 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
               <Select
                 selectedOption={model}
                 onChange={({ detail }) => setModel(detail.selectedOption as Opt)}
-                options={MODEL_OPTIONS}
+                options={modelOptions}
               />
             </FormField>
 
@@ -321,10 +362,21 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
                     <StatusIndicator type="success" /> Companion:{' '}
                     <b>{result.companion}</b>
                   </div>
+                  {result.warnings.length > 0 && (
+                    <Alert type="warning" header="Saved, with warnings">
+                      <ul>
+                        {result.warnings.map((w) => (
+                          <li key={w}>{w}</li>
+                        ))}
+                      </ul>
+                    </Alert>
+                  )}
                   <Box>
                     Activate the initiating profile to start redacting. Documents
                     uploaded under it are redacted first; the redacted copy is
-                    processed under the companion profile.
+                    processed under the companion profile. A document that upload
+                    metadata, a prefix mapping or an attribute mapping routes to
+                    another profile is not redacted.
                   </Box>
                   <Button onClick={activate} loading={busy}>
                     Activate {result.initiating}

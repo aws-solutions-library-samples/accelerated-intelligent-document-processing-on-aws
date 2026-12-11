@@ -20,13 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import (
-    ClientError,
-    ConnectionClosedError,
-    ConnectTimeoutError,
-    EndpointConnectionError,
-    ReadTimeoutError,
-)
+from botocore.exceptions import ClientError
 from urllib3.exceptions import ReadTimeoutError as Urllib3ReadTimeoutError
 
 # Releasing a failed attempt before the next one begins. A standard-library-only leaf
@@ -75,11 +69,13 @@ from .guardrail import (  # noqa: F401 - re-exported for existing importers
     guardrail_invoke_model_params,
 )
 from .model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     LONG_CONTEXT_SUFFIX,
     REGION_PREFIXES,
     THROTTLED_HTTP_STATUS,
     get_model_max_output_tokens,
     http_server_error_status,
+    is_deterministic_transport_failure,
     metering_model_id,
     parse_max_tokens_limit_from_error,
     parse_model_id,
@@ -143,6 +139,16 @@ except ImportError:
     # Fallback if requests is not available - use dummy exception classes
     RequestsReadTimeout = _RequestsReadTimeout  # type: ignore[misc,assignment]
     RequestsConnectTimeout = _RequestsConnectTimeout  # type: ignore[misc,assignment]
+
+#: What both ladders below retry as a transport failure: botocore's transient
+#: transport bases, plus the urllib3 and requests timeouts that can reach a caller
+#: without botocore's rewrap.
+_TRANSPORT_RETRYABLE_ERRORS: Tuple[type[Exception], ...] = (
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    Urllib3ReadTimeoutError,
+    RequestsReadTimeout,
+    RequestsConnectTimeout,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -842,12 +848,15 @@ CACHEPOINT_SUPPORTED_MODELS = [
 # and emits ``toolUse`` under a forced ``toolChoice`` (verified live), so it is
 # tool-capable even though its GPT-5.x stablemates on the Responses API are not.
 #
-# NOTE: a forced ``toolChoice`` is the strongest schema enforcement this client
-# uses. Bedrock now offers structured outputs (constrained decoding to a JSON
-# Schema, via Converse ``outputConfig.textFormat`` / InvokeModel
-# ``output_config.format``) for Claude models, and the accelerator deliberately
-# does not use it yet. Why, and what would change that, is recorded in the module
-# docstring of ``idp_common.extraction.forced_tool``.
+# NOTE: a forced ``toolChoice`` constrains the response shape on a best-effort
+# basis only. The guarantee this client uses is Bedrock structured outputs on
+# Converse: a JSON Schema output format in ``outputConfig.textFormat``, enforced by
+# constrained decoding and verified live on the models in
+# STRUCTURED_OUTPUT_BASE_NAMES below; see ``invoke_model(output_config=...)``.
+# ``toolSpec.strict`` and an InvokeModel ``output_config.format`` are not used
+# by this repository; both were rejected with "Extra inputs are not
+# permitted" on bedrock-runtime when last measured, and neither has been
+# re-measured.
 TOOL_CONFIG_UNSUPPORTED_ROUTES: Dict[str, str] = {
     "LambdaHook": (
         "the LambdaHook route posts a Converse-shaped payload to a customer-owned "
@@ -905,13 +914,12 @@ def supports_tool_config(model_id: str) -> bool:
 #     "tool" and "any" are not supported for this model.'
 #   * ``toolChoice: {"tool": {"name": ...}}`` -> the same ValidationException.
 #
-# This matters beyond the error message because a forced ``toolChoice`` is the
-# strongest schema enforcement the accelerator uses (Bedrock structured outputs is
-# not used; see ``idp_common.extraction.forced_tool``). So on this model the
-# extraction forced-tool path has no equivalent and must fall back to the prose
-# schema — which
+# This matters beyond the error message because the extraction forced-tool path
+# cannot run on such a model and must fall back to the prose schema — which
 # ``forced_tool.should_force_tool`` already knows how to do, recording the reason in
-# the section's audit metadata rather than skipping silently.
+# the section's audit metadata rather than skipping silently. Structured outputs
+# (``outputConfig.textFormat``) needs no ``toolChoice`` at all, so both of these
+# models can still constrain an extraction that way.
 # Claude Sonnet 5.5 is the second entry, and the one that shows this is not an
 # Opus-only quirk. Verified live on Bedrock Converse
 # (us.anthropic.claude-sonnet-5-5, us-east-1, 2026-10-14) with the same three
@@ -956,6 +964,99 @@ def supports_forced_tool_choice(model_id: str) -> bool:
     :func:`supports_tool_config` is True.
     """
     return forced_tool_choice_unsupported_reason(model_id) is None
+
+
+# Bedrock structured outputs (constrained decoding to a JSON Schema) capability
+# gate, for the Converse ``outputConfig.textFormat`` carrier.
+#
+# Support is per model and is published on each Bedrock model card's
+# "Capabilities and Features" table. Every Claude model this solution offers lists
+# "Structured outputs" as supported there (read 2026-11-10); none of the other
+# Converse families here is claimed, so they are refused rather than sent a field
+# their card does not promise. An allowlist, not a denylist, because an
+# unsupported model answers with a 400 that arrives after the retry ladder, and a
+# new model should have to be checked against its card before it is offered.
+#
+# Keyed on base names and matched by prefix, like _CLAUDE_EFFORT_BASE_NAMES, so
+# dated foundation ids (``...-20251001-v1:0``) resolve. Each model is listed even
+# where a shorter entry already matches it, to record that it was checked. Prefix
+# matching still means a future model that extends a listed stem (a
+# ``claude-sonnet-5-7`` under ``claude-sonnet-5``) inherits that entry's answer;
+# if its card doesn't list the capability, Bedrock's rejection falls back to the
+# prompt path, so the cost is one rejected request, not a failed document.
+STRUCTURED_OUTPUT_BASE_NAMES = (
+    "anthropic.claude-haiku-4-5",
+    "anthropic.claude-haiku-5-5",
+    "anthropic.claude-sonnet-4-5",
+    "anthropic.claude-sonnet-4-6",
+    "anthropic.claude-sonnet-5",
+    "anthropic.claude-sonnet-5-5",
+    "anthropic.claude-opus-4-5",
+    "anthropic.claude-opus-4-6",
+    "anthropic.claude-opus-4-7",
+    "anthropic.claude-opus-4-8",
+    "anthropic.claude-opus-5",
+    "anthropic.claude-opus-5-5",
+)
+
+
+def _botocore_supports_output_config() -> bool:
+    """True if the installed botocore knows Converse's ``outputConfig`` member.
+
+    An older botocore refuses the parameter client-side (``ParamValidationError:
+    Unknown parameter in input``) before any request is made, so the capability
+    is a property of this runtime as well as of the model. Read from botocore's own
+    service model rather than from a version number.
+    """
+    global _OUTPUT_CONFIG_IN_BOTOCORE
+    if _OUTPUT_CONFIG_IN_BOTOCORE is None:
+        try:
+            import botocore.session
+
+            shape = (
+                botocore.session.get_session()
+                .get_service_model("bedrock-runtime")
+                .operation_model("Converse")
+                .input_shape
+            )
+            _OUTPUT_CONFIG_IN_BOTOCORE = "outputConfig" in shape.members
+        except Exception:  # noqa: BLE001 - a capability probe must not raise
+            _OUTPUT_CONFIG_IN_BOTOCORE = False
+    return _OUTPUT_CONFIG_IN_BOTOCORE
+
+
+_OUTPUT_CONFIG_IN_BOTOCORE: Optional[bool] = None
+
+
+def structured_output_unsupported_reason(model_id: str) -> Optional[str]:
+    """Explain why ``model_id`` cannot take a Converse ``outputConfig.textFormat``.
+
+    Returns None when Bedrock structured outputs can be requested.
+    """
+    route = tool_config_unsupported_reason(model_id)
+    if route:
+        return route
+    if not model_id:
+        return "no model id was given"
+    base = _strip_region_and_1m(resolve_model_id_from_arn(model_id))
+    if not any(base.startswith(name) for name in STRUCTURED_OUTPUT_BASE_NAMES):
+        return (
+            f"model '{model_id}' is not listed as supporting Bedrock structured "
+            f"outputs (only Claude models whose model card lists the capability "
+            f"are; an application-inference-profile ARN cannot be resolved "
+            f"offline)"
+        )
+    if not _botocore_supports_output_config():
+        return (
+            "the installed botocore does not know the Converse 'outputConfig' "
+            "parameter; upgrade boto3/botocore"
+        )
+    return None
+
+
+def supports_structured_output(model_id: str) -> bool:
+    """True if ``model_id`` can be sent a Converse JSON Schema output format."""
+    return structured_output_unsupported_reason(model_id) is None
 
 
 # Build set of base model names (without region/tier prefixes) for inference profile resolution.
@@ -1226,6 +1327,7 @@ class BedrockClient:
         reasoning_effort: Optional[str] = None,
         tool_config: Optional[Dict[str, Any]] = None,
         tool_choice: Optional[Dict[str, Any]] = None,
+        output_config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Make the instance callable with the same signature as the original function.
@@ -1244,6 +1346,7 @@ class BedrockClient:
             service_tier: Optional service tier (priority, standard, flex)
             tool_config: Optional Converse toolConfig (see invoke_model)
             tool_choice: Optional Converse toolChoice (see invoke_model)
+            output_config: Optional Converse outputConfig (see invoke_model)
 
         Returns:
             Bedrock response object with metering information
@@ -1268,6 +1371,7 @@ class BedrockClient:
             reasoning_effort=reasoning_effort,
             tool_config=tool_config,
             tool_choice=tool_choice,
+            output_config=output_config,
         )
 
     def _preprocess_content_for_cachepoint(
@@ -1516,6 +1620,47 @@ class BedrockClient:
         merged["toolChoice"] = tool_choice
         return merged
 
+    @staticmethod
+    def _resolve_output_config(
+        model_id: str, output_config: Optional[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        """Validate a Converse ``outputConfig`` before anything is sent.
+
+        Returns None when none was supplied, so the request is unchanged.
+
+        Raises:
+            ValueError: if the model cannot take structured outputs (a non-Converse
+                route, a model whose card does not list the capability, or a
+                botocore too old to know the parameter), or if the dict is not a
+                ``textFormat`` JSON Schema format. Refused locally rather than left
+                to Bedrock, because an unsupported request is a 400 that arrives
+                after the retry ladder, and a dropped format would return
+                unconstrained text that looks like a constrained answer.
+        """
+        if output_config is None:
+            return None
+        reason = structured_output_unsupported_reason(model_id)
+        if reason:
+            raise ValueError(
+                f"output_config (structured outputs) is not supported for model "
+                f"'{model_id}': {reason}. Check supports_structured_output("
+                f"model_id) first and use a prompt-described schema for this model."
+            )
+        text_format = (
+            output_config.get("textFormat") if isinstance(output_config, dict) else None
+        )
+        schema = (
+            ((text_format or {}).get("structure") or {}).get("jsonSchema") or {}
+        ).get("schema")
+        if not isinstance(schema, str):
+            raise ValueError(
+                "output_config must be a Converse outputConfig of the form "
+                "{'textFormat': {'type': 'json_schema', 'structure': {'jsonSchema': "
+                "{'schema': '<JSON string>', 'name': ...}}}}; build it with "
+                "idp_common.bedrock.structured_output.converse_output_config()."
+            )
+        return output_config
+
     def invoke_model(
         self,
         model_id: str,
@@ -1532,6 +1677,7 @@ class BedrockClient:
         reasoning_effort: Optional[str] = None,
         tool_config: Optional[Dict[str, Any]] = None,
         tool_choice: Optional[Dict[str, Any]] = None,
+        output_config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Invoke a Bedrock model or custom Lambda hook with retry logic.
@@ -1575,6 +1721,12 @@ class BedrockClient:
                 logged. Requires ``tool_config``: passing ``tool_choice`` alone
                 raises ValueError, because Converse rejects a ``toolChoice``
                 with no tools.
+            output_config: Optional Converse ``outputConfig`` dict requesting
+                Bedrock structured outputs — constrained decoding that
+                guarantees the reply is JSON matching a JSON Schema. Build it
+                with ``structured_output.converse_output_config()`` from a schema
+                that has been through ``structured_output.prepare_schema()``.
+                Omitted from the request when None (the default).
 
         Returns:
             Response object with metering information (same format for both Bedrock and Lambda)
@@ -1585,17 +1737,24 @@ class BedrockClient:
                 sentinel or an OpenAI GPT-5.x Responses model. The schema is
                 never silently dropped; use ``supports_tool_config(model_id)``
                 to branch beforehand if you need a text fallback.
+            ValueError: If ``output_config`` is passed for a model that cannot
+                take structured outputs (see
+                ``structured_output_unsupported_reason``).
 
         Tool-use notes (read before adding a caller):
             * **Response may still be text.** Even with a forced ``toolChoice``,
               treat a text answer as possible: use
               ``extract_tool_use_from_response()`` and fall back to
               ``extract_text_from_response()`` when it returns None.
-            * **A forced tool is best effort, not a grammar guarantee.** A
-              forced ``toolChoice`` constrains the shape but does not guarantee
-              it, so validate the result. Bedrock structured outputs (which does
-              guarantee the shape, for Claude models) is not used by this
-              client; see ``idp_common.extraction.forced_tool`` for why.
+            * **A forced ``toolChoice`` is best effort, not a guarantee.** It
+              constrains the shape a model is steered toward and the result must
+              still be validated. The guarantee is Bedrock structured outputs:
+              ``output_config`` here (Converse ``outputConfig.textFormat``),
+              with a schema that fits the subset and limits that
+              ``structured_output.prepare_schema`` enforces. ``"strict": true``
+              on a ``toolSpec`` is not a substitute: it was rejected
+              (``Extra inputs are not permitted``) when last measured, and
+              nothing here sends it.
             * **Property names must be sanitized by the caller.** Converse
               rejects *top-level* ``inputSchema.json.properties`` keys that do
               not match ``^[a-zA-Z0-9_.-]{1,64}$`` — so a key like
@@ -1616,6 +1775,9 @@ class BedrockClient:
         # getting a plausible-looking free-text answer with no schema applied.
         effective_tool_config = self._resolve_tool_config(
             model_id=model_id, tool_config=tool_config, tool_choice=tool_choice
+        )
+        effective_output_config = self._resolve_output_config(
+            model_id=model_id, output_config=output_config
         )
 
         # Route to Lambda hook if model_id is LambdaHook
@@ -1990,6 +2152,11 @@ class BedrockClient:
         if effective_tool_config is not None:
             converse_params["toolConfig"] = effective_tool_config
 
+        # Structured outputs (constrained decoding to a JSON Schema). Absent unless
+        # supplied, so every other request is unchanged.
+        if effective_output_config is not None:
+            converse_params["outputConfig"] = effective_output_config
+
         # Add service tier if specified
         if normalized_service_tier:
             converse_params["serviceTier"] = {"type": normalized_service_tier}
@@ -2125,27 +2292,39 @@ class BedrockClient:
         # Whatever the CALLER was handling when it called in. Not ours to touch.
         caller_exception = sys.exc_info()[1]
         try:
-            # Create a copy of the messages to sanitize for logging
-            sanitized_params = copy.deepcopy(converse_params)
-            if "messages" in sanitized_params:
-                sanitized_params["messages"] = self._sanitize_messages_for_logging(
-                    sanitized_params["messages"]
-                )
-
-            # Log detailed request parameters
+            # Log detailed request parameters. The system prompt, the messages and
+            # the tool configuration carry document content (OCR text, extracted
+            # values), so they are logged at DEBUG only; INFO keeps the model and
+            # inference settings.
             logger.info(f"Bedrock request attempt {retry_count + 1}/{max_retries}:")
             logger.info(f"  - model: {converse_params['modelId']}")
             logger.info(f"  - inferenceConfig: {converse_params['inferenceConfig']}")
-            logger.info(f"  - system: {converse_params['system']}")
-            logger.info(f"  - messages: {sanitized_params['messages']}")
             logger.info(
                 f"  - additionalModelRequestFields: {converse_params['additionalModelRequestFields']}"
             )
-
-            # Log the tool configuration when tool use is in play. Only emitted
-            # for tool-enabled calls, so existing log output is unchanged.
-            if "toolConfig" in converse_params:
-                logger.info(f"  - toolConfig: {converse_params['toolConfig']}")
+            if logger.isEnabledFor(logging.DEBUG):
+                # Copy the messages to sanitize them for logging; skipped entirely
+                # when nothing would be logged.
+                sanitized_params = copy.deepcopy(converse_params)
+                if "messages" in sanitized_params:
+                    sanitized_params["messages"] = self._sanitize_messages_for_logging(
+                        sanitized_params["messages"]
+                    )
+                logger.debug(f"  - system: {converse_params['system']}")
+                logger.debug(f"  - messages: {sanitized_params['messages']}")
+                if "toolConfig" in converse_params:
+                    logger.debug(f"  - toolConfig: {converse_params['toolConfig']}")
+            # The schema's name only: the schema itself is logged with the rest of
+            # the request at DEBUG.
+            if "outputConfig" in converse_params:
+                logger.info(
+                    "  - outputConfig: json_schema %s",
+                    converse_params["outputConfig"]
+                    .get("textFormat", {})
+                    .get("structure", {})
+                    .get("jsonSchema", {})
+                    .get("name"),
+                )
 
             # Log guardrail usage if configured
             if "guardrailConfig" in converse_params:
@@ -2341,25 +2520,27 @@ class BedrockClient:
                     self._put_metric("BedrockNonRetryableErrors", 1)
                     raise
 
-        except (
-            ReadTimeoutError,
-            ConnectTimeoutError,
-            EndpointConnectionError,
-            ConnectionClosedError,
-            Urllib3ReadTimeoutError,
-            RequestsReadTimeout,
-            RequestsConnectTimeout,
-        ) as e:
-            # Handle timeout and connection errors (these are retryable).
-            # ``ConnectionClosedError`` is botocore's rewrap of urllib3's
-            # ``ProtocolError``: the connection dropped before a response arrived,
-            # which is as transient as a read timeout. It is NOT a subclass of any
-            # other class here (it derives from ``HTTPClientError``), so without its
-            # own entry it fell to ``except Exception`` below and failed the call on
-            # the first attempt. botocore's own retry handler would have retried it,
-            # but this client pins botocore to one attempt so that this ladder is the
-            # only one (#1706).
+        except _TRANSPORT_RETRYABLE_ERRORS as e:
+            # Handle timeout and connection errors (these are retryable): every
+            # transport failure botocore's own retry handler would have retried,
+            # which this client pins to one attempt so that this ladder is the only
+            # one (#1706). Caught by botocore's base classes, not by a list of their
+            # subclasses — a list let ``ConnectionClosedError`` and then ``SSLError``
+            # fall to ``except Exception`` below and fail the call on its first
+            # attempt (#2386). See ``BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``.
             error_message = str(e)
+
+            # What arrives under those bases and fails identically every time: a
+            # certificate that failed verification, a refused TLS negotiation, a
+            # missing CA bundle, a request botocore could not build.
+            if is_deterministic_transport_failure(e):
+                logger.error(
+                    f"Non-retryable Bedrock error for model {model_id}: "
+                    f"deterministic transport failure - {error_message}"
+                )
+                self._put_metric("BedrockRequestsFailed", 1)
+                self._put_metric("BedrockNonRetryableErrors", 1)
+                raise
 
             self._put_metric("BedrockTimeouts", 1)
 
@@ -2452,7 +2633,8 @@ class BedrockClient:
         Supports multiple embedding models:
         - Amazon Titan Embed Text (text only)
         - Amazon Titan Multimodal Embedding (text + image)
-        - Cohere Embed v3/v4 (text + image, multimodal)
+        - Cohere Embed v3/v4 (a text or an image per call, never both: a
+          Cohere call given both raises ``ValueError``)
 
         Args:
             text: The text to generate embeddings for (optional if image_bytes provided)
@@ -2461,6 +2643,8 @@ class BedrockClient:
             image_bytes: Optional image bytes for multimodal embedding models
             input_type: Input type for Cohere models (search_document, search_query,
                        classification, clustering). Defaults to search_document.
+                       Cohere v3 embeds an image only as ``image``, which is sent
+                       for a v3 image whatever is given here.
             usage: Optional dict to receive the call's billed usage. On success
                    ``inputTokens`` is set from Bedrock's
                    ``x-amzn-bedrock-input-token-count`` response header (absent
@@ -2515,7 +2699,8 @@ class BedrockClient:
         """
         Generate embeddings for a batch of items with concurrency control.
 
-        Each item in the batch can contain text, image_bytes, or both.
+        Each item in the batch can contain text, image_bytes, or both. A Cohere
+        model embeds one or the other, so an item with both comes back as None.
 
         Args:
             items: List of dicts with optional 'text' and 'image_bytes' keys
@@ -2581,7 +2766,7 @@ class BedrockClient:
         Supports:
         - Amazon Titan Embed Text v1/v2: text-only via inputText
         - Amazon Titan Multimodal Embedding: text + image via inputText/inputImage
-        - Cohere Embed v3/v4: text + image via texts/images arrays
+        - Cohere Embed v3/v4: a text via ``texts`` or an image via ``images``
 
         Args:
             model_id: The embedding model ID
@@ -2597,12 +2782,17 @@ class BedrockClient:
         model_lower = model_id.lower()
 
         if "cohere" in model_lower:
-            # Cohere Embed v3/v4 format
+            # Cohere Embed v3/v4 format. Bedrock rejects a request carrying both
+            # ``texts`` and ``images`` for v3 and v4 alike, so one is sent.
+            if text and image_bytes is not None:
+                raise ValueError(
+                    f"{model_id} embeds a text or an image in one request, not both"
+                )
+            # Detect v4 models (embed-v4) vs v3 (embed-english-v3, embed-multilingual-v3)
+            is_v4 = "embed-v4" in model_lower
             body: Dict[str, Any] = {
                 "input_type": input_type or "search_document",
             }
-            # Detect v4 models (embed-v4) vs v3 (embed-english-v3, embed-multilingual-v3)
-            is_v4 = "embed-v4" in model_lower
             if is_v4:
                 # Cohere v4 requires explicit embedding type and supports output_dimension
                 body["embedding_types"] = ["float"]
@@ -2611,12 +2801,13 @@ class BedrockClient:
                 body["texts"] = [text]
             if image_bytes is not None:
                 img_b64 = base64.b64encode(image_bytes).decode("utf-8")
-                if is_v4:
-                    # Cohere v4 requires data URI format for images
-                    body["images"] = [f"data:image/png;base64,{img_b64}"]
-                else:
-                    # Cohere v3 uses raw base64
-                    body["images"] = [img_b64]
+                # Both versions take a data URI; Bedrock reads the format from
+                # the bytes, not from the label.
+                body["images"] = [f"data:image/png;base64,{img_b64}"]
+                if not is_v4:
+                    # v3 accepts an image only with input_type "image"; any other
+                    # value is refused as a request missing ``texts``.
+                    body["input_type"] = "image"
             return json.dumps(body)
 
         elif "titan-embed-image" in model_lower or (
@@ -2641,6 +2832,26 @@ class BedrockClient:
             if text:
                 body["text"] = text
             return json.dumps(body)
+
+    @staticmethod
+    def _cohere_embedding_from_response(response_body: Dict[str, Any]) -> List[float]:
+        """The first vector of a Cohere Embed v3 or v4 response.
+
+        Both versions answer under ``embeddings`` (plural), never ``embedding``.
+        Its shape depends on the request, not on the version:
+
+        - without ``embedding_types`` (how v3 is called here) it is a list of
+          vectors, ``{"embeddings": [[...]], "response_type": "embeddings_floats"}``;
+        - with ``embedding_types: ["float"]`` (how v4 is called here) it is keyed
+          by type, ``{"embeddings": {"float": [[...]]},
+          "response_type": "embeddings_by_type"}``.
+
+        One text or one image is sent per request, so the first vector is the one.
+        """
+        embeddings_obj = response_body.get("embeddings") or []
+        if isinstance(embeddings_obj, dict):
+            embeddings_obj = embeddings_obj.get("float") or []
+        return embeddings_obj[0] if embeddings_obj else []
 
     def _generate_embedding_with_retry(
         self,
@@ -2697,19 +2908,10 @@ class BedrockClient:
             response_body = json.loads(response["body"].read())
 
             # Handle different response formats based on the model
-            if "amazon.titan-embed" in model_id:
-                embedding = response_body.get("embedding", [])
-            elif "cohere" in model_id.lower() and "embed-v4" in model_id.lower():
-                # Cohere Embed v4 returns {"embeddings": {"float": [[...]]}}
-                embeddings_obj = response_body.get("embeddings", {})
-                if isinstance(embeddings_obj, dict):
-                    float_embeddings = embeddings_obj.get("float", [])
-                    embedding = float_embeddings[0] if float_embeddings else []
-                else:
-                    # Fallback for unexpected format
-                    embedding = embeddings_obj[0] if embeddings_obj else []
+            if "cohere" in model_id.lower():
+                embedding = self._cohere_embedding_from_response(response_body)
             else:
-                # Default extraction format (Cohere v3 and others)
+                # Amazon Titan (text and multimodal) and the default format
                 embedding = response_body.get("embedding", [])
 
             # Track successful requests and latency
@@ -2813,6 +3015,49 @@ class BedrockClient:
                 self._put_metric("BedrockEmbeddingRequestsFailed", 1)
                 self._put_metric("BedrockEmbeddingNonRetryableErrors", 1)
                 raise
+
+        except _TRANSPORT_RETRYABLE_ERRORS as e:
+            # A timeout, a connection that could not be opened or secured, or one
+            # dropped before the reply arrived. This client pins botocore to one
+            # attempt (#1706), so without this branch every one of them fell to
+            # ``except Exception`` below and failed on its first attempt (#2386).
+            error_message = str(e)
+            # Not one that fails identically every time (see the converse ladder).
+            if is_deterministic_transport_failure(e):
+                logger.error(
+                    f"Non-retryable Bedrock error for embedding model {model_id}: "
+                    f"deterministic transport failure - {error_message}"
+                )
+                self._put_metric("BedrockEmbeddingRequestsFailed", 1)
+                self._put_metric("BedrockEmbeddingNonRetryableErrors", 1)
+                raise
+            self._put_metric("BedrockEmbeddingTimeouts", 1)
+
+            if retry_count >= max_retries:
+                logger.error(
+                    f"Max retries ({max_retries}) exceeded for embedding. "
+                    f"Last transport error: {error_message}"
+                )
+                self._put_metric("BedrockEmbeddingRequestsFailed", 1)
+                self._put_metric("BedrockEmbeddingMaxRetriesExceeded", 1)
+                raise
+
+            backoff = self._backoff_within_invocation(retry_count)
+            worst = max(worst_attempt_seconds, time.time() - attempt_start_time)
+            if attempt_cannot_finish(worst + backoff, "Bedrock embedding"):
+                self._put_metric("BedrockEmbeddingRequestsFailed", 1)
+                self._put_metric("BedrockEmbeddingRetryAbandonedOutOfTime", 1)
+                raise
+
+            logger.warning(
+                f"Bedrock embedding transport error (attempt {retry_count + 1}/"
+                f"{max_retries}). Error: {error_message}. "
+                f"Backing off for {backoff:.2f}s"
+            )
+            time.sleep(backoff)
+
+            _drop_failed_attempt(e, stop_at=caller_exception)
+            retry = (retry_count + 1, worst)
 
         except Exception as e:
             logger.error(
@@ -3669,6 +3914,7 @@ Args:
     context: Context prefix for metering key (default: "Unspecified")
     tool_config: Optional Converse toolConfig dict (see BedrockClient.invoke_model)
     tool_choice: Optional Converse toolChoice dict (see BedrockClient.invoke_model)
+    output_config: Optional Converse outputConfig dict (see BedrockClient.invoke_model)
 
 Returns:
     Bedrock response object with metering information

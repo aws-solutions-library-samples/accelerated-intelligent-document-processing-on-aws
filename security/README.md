@@ -65,6 +65,64 @@ seller-side evidence.
 > a clean 403 wall and prove nothing about the parser. The payload-robustness
 > corpus covers that goal directly instead.
 
+## When each security test runs
+
+The tests above are described by what they check. This section says when each one
+runs: on every pull request or merge request, on a schedule, at release validation,
+or only when someone runs it. Three things make the answer less obvious than it
+looks:
+
+- **GitHub and GitLab run the same per-change gates** (asserted by
+  `scripts/tests/test_ci_gate_parity.py`). GitLab also runs them on every branch
+  push, while GitHub runs them on pull requests only.
+- **Everything that needs a deployed stack runs on GitLab only**, because only
+  GitLab holds AWS credentials. A GitHub pull request is therefore covered by none
+  of the live tests.
+- **No check blocks a merge on GitHub**, because neither `develop` nor `main` has
+  branch protection. A red security gate is visible, not enforced. See "Visible is
+  not blocking" in [`CLAUDE.md`](../CLAUDE.md) and `make check-branch-protection`.
+
+| Test | Every PR / MR | Scheduled | Release validation | Otherwise |
+|------|---------------|-----------|--------------------|-----------|
+| **SRT** (SAST, dependency inventory, security matrix) | Yes, both CIs: GitHub `security-checks.yml` → `SRT Security Review`, GitLab `srt_security_review` (GitLab also runs it on every branch push) | Inside every scheduled GitLab pipeline on `develop`, as part of the same job set | Tier A (offline gates) and tier B (curated into the snapshot) | `make srt-scan` |
+| **Dependency audit** (SCA against OSV) | Yes, both CIs: GitHub `Dependency Audit (SCA)`, GitLab `dep_audit` | Daily on `develop` through `.github/workflows/dep-steward.yml`, which runs the audit and opens version bumps for what it finds | Tier A | `make dep-audit` |
+| **RBAC static** (offline authorization scan) | Yes, both CIs, inside `make api-test-static` in the static-checks job | Inside every scheduled GitLab pipeline | Tier B | `make api-test-static` |
+| **RBAC dynamic** (live authorization matrix) | No. On a GitLab MR to `develop` it runs only when someone presses the manual `integration_tests` button, where it is step 12 | Nightly, as step 12 of GitLab `integration_tests` | Tier B | `make api-test STACK_NAME=…` |
+| **ZAP DAST** (dynamic API scan) | No | Weekly, on the GitLab variant-probe schedule (`IDP_RUN_PROBES=true`), only while that schedule is active in the GitLab project | Tier B | `make stacktest-zap STACK_NAME=…` |
+| **Tenant isolation** (`TenantIsolationMode=Strict`) | No | Weekly, on the same variant-probe schedule, while it is active | A live-stack tier the release validation runs | `make stacktest-tenancy` |
+| **AWS Continuum penetration test** | No | None | Tier L, once per release; findings are triaged, there is no pass or fail | `make stacktest-continuum` |
+| **Cognito authorization behaviour** | No | None | — | `make live-auth-checks`, `make verify-idp-federation`, when changing the pre-token trigger, `getStepFunctionExecution` or client attribute permissions |
+| **Static guards** (committed account ids, threat-model currency and evidence) | Yes, both CIs: `check-account-ids` and `check-threat-model-currency` in `make lint-cicd`, `test_threat_model_evidence.py` in `make test-packages-cicd` | — | Tier A | `make lint` |
+| **Seller Entitlement Service**: template security and payload fuzz | Yes, both CIs, in `make test-packages-cicd` | — | — | `make test-packages-cicd` |
+| **Seller Entitlement Service**: live activation | No | None | — | Manual; needs a deployed seller stack (see above) |
+| **CodeQL** (GitHub code scanning) | Yes, on GitHub pull requests and pushes to `develop`: the `Analyze (python)`, `Analyze (javascript-typescript)` and `Analyze (actions)` checks | Weekly, on GitHub's own schedule | — | — |
+| **GitHub secret scanning with push protection** | Every push to GitHub: a push carrying a recognised provider secret is refused | Continuous over the repository | — | — |
+| **Dependabot security updates** | — | GitHub opens a pull request when an advisory affects a dependency | — | Triaged with the [`dependabot-prs`](../.claude/skills/dependabot-prs/SKILL.md) skill |
+
+The release-validation tier letters refer to
+[`release-validation`](../.claude/skills/release-validation/SKILL.md). Tier B runs
+`make security-results`, which writes the snapshot under
+[`test-results/<version>/`](./test-results/). The per-release verdicts are in the
+[Release Validation Records](../docs/release-validation/README.md).
+
+The last three rows are **GitHub repository settings, not files in this tree**.
+CodeQL uses GitHub's *default setup*, so there is no workflow file for it in
+`.github/workflows/`. Its alerts and the secret-scanning alerts are visible only to
+maintainers, in the repository's Security tab, and are not curated into
+`test-results/`. Neither is a gate: nothing in either CI reads their results. Since
+this file cannot keep a setting in sync, read the live state rather than trusting
+this table:
+
+```bash
+gh api repos/<owner>/<repo>/code-scanning/default-setup   # CodeQL languages, suite, schedule
+gh api repos/<owner>/<repo> --jq .security_and_analysis    # secret scanning, push protection, Dependabot
+```
+
+The schedules are GitLab project settings (**Build › Pipeline schedules**), so a
+scheduled row runs only while its schedule exists and is active. What each schedule
+runs is in [`docs/testing.md`](../docs/testing.md) (sections 5 and 6) and
+[`scripts/sdlc/docs/CI_TEST_COVERAGE.md`](../scripts/sdlc/docs/CI_TEST_COVERAGE.md).
+
 ### How the tests relate to the threat model
 
 The RBAC suites map to specific threat IDs in

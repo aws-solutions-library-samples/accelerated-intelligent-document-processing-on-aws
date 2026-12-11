@@ -21,6 +21,12 @@ Residual: a field the service has but the installed botocore model does not know
 is invisible to both calls, so it is neither read nor preserved, and the update
 clears it. Only a newer botocore closes that gap.
 
+A field the update accepts but describe never returns
+(``PublishSecretsInAWSSecretsManager``) is never sent either, because there is
+no described value to send back. That is safe only where Cognito documents that
+omitting the field leaves the client unchanged, which it does for that one; the
+unit tests list each such field and fail on a new one.
+
 The module imports nothing beyond the standard library; the caller passes the
 ``cognito-idp`` client.
 """

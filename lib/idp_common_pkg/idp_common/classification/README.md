@@ -153,7 +153,18 @@ tie-break under `sectionSplitting: disabled` (earliest segment) reads that order
 too. **Within one call the segment reported first wins**, which is the
 order the per-page claim already walks for a windowed packet, so a single call whose
 segments share pages goes through the same claim and fold and every page lands in
-exactly one segment (#1654). A segment that lost pages to an earlier segment of the
+exactly one segment (#1654). **A segment nested inside another of the same call
+keeps the pages they share** (`_page_owners`, decided per page): of the segments
+covering a page, any that strictly encloses another of them is set aside, and the
+first reported of the rest keeps it. So a reply listing a whole-packet segment with
+the documents inside it (1-6 then 2-6, 3-6, …, or 1-4 then 2-2, 3-3, 4-4) keeps
+those documents rather than folding them into one section, wherever it listed them
+(#2389), and segments that only share some pages, or cover the same pages, still
+give a shared page to the one reported first unless that one also encloses another
+segment covering the page. It is per page because no order of
+whole segments gives both rules (1-5, 5-7, 4-5: the third must beat the first, the
+first was reported before the second, the second before the third). Nesting is judged within one
+call, never across windows. A segment that lost pages to another segment of the
 **same call** opens a new document at the next page it keeps, so two same-class
 documents that share a page stay two sections; a page lost to an **earlier window**
 is the leading overlap, and the pages after it continue that window's document. The
@@ -683,7 +694,21 @@ class *and* confidence, so silence does not count as disagreement.
 `document_shape.maxPagesForClassification` applies only under `disabled`. There,
 `_limit_pages_for_classification` classifies the first N pages and the whole document
 takes the class that vote returns; a document at or under the limit is classified in
-full. `_apply_limited_classification_to_all_pages` then rebuilds the one section
+full. Where `_blank_text_is_no_content` holds (Bedrock backend, a real OCR backend,
+and no call sent page images, including section classification under
+split-then-classify), a page whose OCR text is blank does not count toward N: the
+sample runs from page 1 until it holds N pages with text (`_sample_page_ids`), or is
+every page when fewer have text. Its first round of reads is exactly the first N
+pages, so a document whose first N pages have text reads nothing else; later rounds
+read up to `max_workers` pages at once. On the model path the sampled pages are read
+again to classify them. On a mostly blank document the limit therefore does not cap
+the pages read or, at packet granularity, the pages sent in the one call. A blank page is
+`unclassified` and cannot vote, so a sample of only blank pages, such as a blank
+cover sheet under a limit of 1, used to give every page of the document
+`unclassified` with an issue naming only the sampled page. Blank pages inside the
+sample are classified as they are with no limit. With images on, or a page whose
+text could not be read, the sample is the first N pages as before.
+`_apply_limited_classification_to_all_pages` then rebuilds the one section
 over every page and carries the sample's `errors`, metering, metadata and the
 processing issues on the sample's section onto it, so a warning recorded on the
 sample (an out-of-vocabulary class coerced to the fallback, a page with nothing to
@@ -1106,6 +1131,7 @@ document-level issue would raise that count and then have no text to show for it
 | `error` | `no_content`, `page_empty` true or absent | `classification_page_no_content` | warning | `classify_page_bedrock` |
 | `error` | `no_content`, `page_empty` false | `classification_failed` | error | `classify_page_bedrock` (a read failed or an artifact is missing) |
 | `error` | `failed` (the default) | `classification_failed` | error | `classify_page_sagemaker` |
+| `error` | `no_content`, `page_empty` true | `classification_page_no_content` | warning | `_blank_packet_document`, for a text-only packet whose every page OCR read as blank |
 | `error` (a content-filter block) | `failed` | `classification_failed` | error | `_classify_pages_multimodal`, for a page whose Bedrock reply a content filter withheld (`_content_filtered_page_result`) |
 | `validation_error` | — | `classification_invalid_class_fallback` | warning | `classify_page_bedrock` |
 
@@ -1130,11 +1156,31 @@ regex match, or a single-class configuration, under a `sectionSplitting` that ne
 no boundary signal goes to `_create_single_class_sections` and calls no model. There
 `_short_circuit_empty_pages` reads each page's text, but only where
 `classify_page_bedrock` would have reported the page (Bedrock backend, combined
-strategy, page granularity, images resolved off; under `maxPagesForClassification`, only the sample `_limit_pages_for_classification` picks), and gives a blank page the same
+strategy, page granularity, images resolved off; under `maxPagesForClassification`, only the sample `_limit_pages_for_classification` picks, reusing the reads it made to pick it), and gives a blank page the same
 `no_content` metadata with `class_before_pin` set to `unclassified`, so the
 recorder words it as a page given the asserted class. A failed read or a missing
 text URI is logged and not reported, and does not fail the document. Everywhere
 else the short-circuits still read nothing.
+
+**A text-only packet that OCR read as entirely blank completes the same way.** A
+packet call is never sent when no page has text and images are off, because every
+page would be the placeholder `[No text content for page N]`. `_packet_text_verdict`
+decides what happens instead, for the combined call and for the split-then-classify
+splitting call alike. With `ocr.backend: none`, or when any page's text could not be
+read (no `parsed_text_uri`, or the read failed), the document fails, with a message
+naming the cause. Otherwise a real OCR backend read every page and found nothing,
+which is what a blank fax looks like: `_blank_packet_document` gives each page the
+result `classify_page_bedrock` gives a blank page (`_create_unclassified_result` with
+`no_content` and `page_empty` true, pinned by `_pin_page_class` under a document-name
+regex match), builds sections through `_apply_section_splitting_strategy`, and lets
+this recorder put the warning on them, with no model call and nothing in
+`document.errors`. The backend is the only signal: OCR with `ocr.backend: none` and
+Textract on a blank page both write `{"text": ""}`. Under split-then-classify the
+shortcut also skips section classification, so it is taken only when that call sends
+no images either. When section classification does send images, labelling the pages
+without it would discard evidence the configuration asks for, and the text-only
+splitting call cannot give it segments, so the document fails with a message naming
+the splitting call's `modality.images`.
 
 `_create_unclassified_result` sets `unclassified_reason`, defaulting to `failed` so
 a call site added later is loud rather than quiet by omission.

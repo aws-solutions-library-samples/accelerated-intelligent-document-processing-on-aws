@@ -61,6 +61,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common.aws_retry import S3_RETRY_CONFIG
 from idp_common.ddb_numbers import coerce_int
 
 logger = logging.getLogger(__name__)
@@ -243,7 +244,9 @@ class ConfigRevisionStore:
     @property
     def s3(self) -> Any:
         if self._s3 is None:
-            self._s3 = boto3.client("s3", region_name=self.region)
+            self._s3 = boto3.client(
+                "s3", region_name=self.region, config=S3_RETRY_CONFIG
+            )
         return self._s3
 
     @staticmethod

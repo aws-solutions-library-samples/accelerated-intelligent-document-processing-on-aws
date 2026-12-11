@@ -23,11 +23,13 @@ classes:
   type: object
   properties:
     checks:
+      description: 'One entry per check on the page. A page can show several checks; extract each one separately, in the order they appear.'
       type: array
       items:
         type: object
         properties:
           bankInfo:
+            description: 'The bank whose name or logo is printed on the check.'
             type: object
             properties:
               bank:
@@ -37,9 +39,11 @@ classes:
                 x-aws-idp-evaluation-method: EXACT
                 x-aws-idp-confidence-threshold: '0.8'
           checkInfo:
+            description: 'The payment details on the check, including the date, payee, amounts, memo and the MICR line.'
             type: object
             properties:
               date:
+                description: 'The date written on the check, in YYYY-MM-DD format.'
                 type: string
                 x-aws-idp-evaluation-method: DATE
                 x-aws-idp-evaluation-threshold: '0.7'
@@ -53,35 +57,42 @@ classes:
                 data_type: string
                 description: The memo line text on the check. Return null if the memo line is blank or absent.
               micr:
+                description: 'The magnetic-ink (MICR) line along the bottom of the check. It prints the routing number, the account number and the check number, in that order.'
                 type: object
                 properties:
                   checkNumber:
+                    description: 'The check number, which is the last group of digits in the MICR line, as an integer.'
                     type: integer
                     x-aws-idp-evaluation-method: NUMERIC_EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                     data_type: number
                   accountNumber:
+                    description: 'The payer''s account number, which is the middle group of digits in the MICR line, as an integer.'
                     type: integer
                     x-aws-idp-evaluation-method: NUMERIC_EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                     data_type: number
                   routingNumber:
+                    description: 'The bank routing number, which is the first group of digits in the MICR line, as an integer.'
                     type: integer
                     x-aws-idp-evaluation-method: NUMERIC_EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                     data_type: number
               payee:
+                description: 'The name written on the PAY TO THE ORDER OF line.'
                 type: string
                 x-aws-idp-evaluation-method: LEVENSHTEIN
                 x-aws-idp-evaluation-threshold: '0.7'
                 x-aws-idp-confidence-threshold: '0.8'
                 data_type: string
               amount:
+                description: 'The amount written in the amount box, as a number without the $ sign or thousands separators. For example, $18,539.51 is 18539.51.'
                 type: number
                 x-aws-idp-evaluation-method: NUMERIC_EXACT
                 x-aws-idp-confidence-threshold: '0.8'
                 data_type: number
               amountInWords:
+                description: 'The amount written out in words on the line ending in DOLLARS, including the cents fraction such as 51/100. Keep the wording and capitalization as written.'
                 type: string
                 x-aws-idp-evaluation-method: LEVENSHTEIN
                 x-aws-idp-evaluation-threshold: '0.7'
@@ -91,34 +102,40 @@ classes:
             type: object
             properties:
               zip:
+                description: 'The ZIP code in the check writer''s address block, as printed, including the four-digit extension when there is one (for example 01204-1201).'
                 type: string
                 data_type: string
                 x-aws-idp-evaluation-method: EXACT
                 x-aws-idp-confidence-threshold: '0.8'
               city:
+                description: 'The city in the check writer''s address block.'
                 type: string
                 x-aws-idp-evaluation-method: LEVENSHTEIN
                 x-aws-idp-evaluation-threshold: '0.7'
                 x-aws-idp-confidence-threshold: '0.8'
                 data_type: string
               state:
+                description: 'The state in the check writer''s address block, as printed (a full state name such as Kansas).'
                 type: string
                 data_type: string
                 x-aws-idp-evaluation-method: EXACT
                 x-aws-idp-confidence-threshold: '0.8'
               address:
+                description: 'The street line of the check writer''s address block (house number and street), without the city, state or ZIP code.'
                 type: string
                 x-aws-idp-evaluation-method: LEVENSHTEIN
                 x-aws-idp-evaluation-threshold: '0.7'
                 x-aws-idp-confidence-threshold: '0.8'
                 data_type: string
               lastName:
+                description: 'The check writer''s last name, from the name printed above the address block.'
                 type: string
                 x-aws-idp-evaluation-method: LEVENSHTEIN
                 x-aws-idp-evaluation-threshold: '0.7'
                 x-aws-idp-confidence-threshold: '0.8'
                 data_type: string
               firstName:
+                description: 'The check writer''s first name, from the name printed above the address block.'
                 type: string
                 x-aws-idp-evaluation-method: LEVENSHTEIN
                 x-aws-idp-evaluation-threshold: '0.7'
@@ -139,27 +156,33 @@ classes:
       description: The agreement date in YYYY-MM-DD format.
       data_type: string
     rent:
+      description: 'The payment terms in the BASE RENT section.'
       type: object
       properties:
         monthlyAmount:
+          description: 'The net monthly payment in dollars, as an integer without the $ sign or commas.'
           type: integer
           x-aws-idp-evaluation-method: NUMERIC_EXACT
           x-aws-idp-confidence-threshold: '0.8'
           data_type: number
         securityDeposit:
+          description: 'The security deposit in dollars, as an integer without the $ sign or commas.'
           type: integer
           x-aws-idp-evaluation-method: NUMERIC_EXACT
           x-aws-idp-confidence-threshold: '0.8'
           data_type: number
     lease:
+      description: 'The term of the lease from the TERM OF LEASE section.'
       type: object
       properties:
         years:
+          description: 'The number written in the year(s) blank of the lease term, as an integer.'
           type: integer
           x-aws-idp-evaluation-method: NUMERIC_EXACT
           x-aws-idp-confidence-threshold: '0.8'
           data_type: number
         months:
+          description: 'The number written in the month(s) blank of the lease term, as an integer.'
           type: integer
           x-aws-idp-evaluation-method: NUMERIC_EXACT
           x-aws-idp-confidence-threshold: '0.8'
@@ -179,60 +202,72 @@ classes:
           description: Lease start date in YYYY-MM-DD format.
           data_type: string
     lessee:
+      description: 'The lessee (tenant) named in the opening paragraph of the agreement.'
       type: object
       properties:
         name:
+          description: 'The name written in the [name of lessee] blank.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         state:
+          description: 'The state written in the State of blank after the lessee''s street address.'
           type: string
           data_type: string
           x-aws-idp-evaluation-method: EXACT
           x-aws-idp-confidence-threshold: '0.8'
         streetAddress:
+          description: 'The street address written in the [street address] blank after the lessee''s name.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
     lessor:
+      description: 'The lessor (landlord) named in the opening paragraph of the agreement.'
       type: object
       properties:
         name:
+          description: 'The name written in the [name of lessor] blank.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         state:
+          description: 'The state written in the State of blank after the lessor''s street address.'
           type: string
           data_type: string
           x-aws-idp-evaluation-method: EXACT
           x-aws-idp-confidence-threshold: '0.8'
         streetAddress:
+          description: 'The street address written in the [street address] blank after the lessor''s name.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
     premises:
+      description: 'The leased premises described in the DESCRIPTION OF LEASED PREMISES section.'
       type: object
       properties:
         spaceType:
+          description: 'The kind of space written in the blank after square feet (SF) of, for example Warehouse or Office Space.'
           type: string
           data_type: string
           x-aws-idp-evaluation-method: EXACT
           x-aws-idp-confidence-threshold: '0.8'
         squareFeet:
+          description: 'The number written in the blank before square feet (SF), digits only.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         streetAddress:
+          description: 'The street address of the premises, written in the blank after located at.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
@@ -245,6 +280,7 @@ classes:
   type: object
   properties:
     period:
+      description: 'The statement period printed at the top of the page, such as August 1, 2019 through October 31, 2019.'
       type: object
       properties:
         end:
@@ -262,6 +298,7 @@ classes:
           description: Statement period start date in "Month Day, Year" format, e.g. "September 1, 2016".
           data_type: string
     transactions:
+      description: 'One entry per row of the activity table, in the order printed.'
       type: array
       items:
         type: object
@@ -299,6 +336,7 @@ classes:
             description: Full transaction description text exactly as it appears in the document.
             data_type: string
     accountNumber:
+      description: 'The account number printed at the top of the page, digits only.'
       type: string
       data_type: string
       x-aws-idp-evaluation-method: EXACT
@@ -310,173 +348,209 @@ classes:
   type: object
   properties:
     items:
+      description: 'One entry per row of the item table, in the order printed.'
       type: array
       items:
         type: object
         properties:
           sn:
+            description: 'The row number from the SN column.'
             type: integer
             x-aws-idp-evaluation-method: NUMERIC_EXACT
             x-aws-idp-confidence-threshold: '0.8'
             data_type: number
           type:
+            description: 'The product type from the TYPE column, for example Junction Box.'
             type: string
             data_type: string
             x-aws-idp-evaluation-method: EXACT
             x-aws-idp-confidence-threshold: '0.8'
           unit:
+            description: 'The unit of measure from the UNIT column, as printed, for example unit, pcs or set.'
             type: string
             data_type: string
             x-aws-idp-evaluation-method: EXACT
             x-aws-idp-confidence-threshold: '0.8'
           brand:
+            description: 'The brand from the BRAND column.'
             type: string
             data_type: string
             x-aws-idp-evaluation-method: EXACT
             x-aws-idp-confidence-threshold: '0.8'
           quantity:
+            description: 'The quantity from the QTY column.'
             type: integer
             x-aws-idp-evaluation-method: NUMERIC_EXACT
             x-aws-idp-confidence-threshold: '0.8'
             data_type: number
           reference:
+            description: 'The product reference code from the REFERENCE column.'
             type: string
             data_type: string
             x-aws-idp-evaluation-method: EXACT
             x-aws-idp-confidence-threshold: '0.8'
           productSpecsJson:
+            description: 'Specifications read from the row''s DESCRIPTION text.'
             type: object
             properties:
               power:
+                description: 'Power specifications from the row''s DESCRIPTION text.'
                 type: object
                 properties:
                   watts:
+                    description: 'The power rating in watts, as an integer without the W, for example 75 for "power rating 75W" or 368 for "rated for 368W".'
                     type: integer
                     x-aws-idp-evaluation-method: NUMERIC_EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                     data_type: number
                   efficiency:
+                    description: 'The efficiency rating as an integer percentage without the % sign, for example 94 for "efficiency rating 94%". Null when the description gives no efficiency rating.'
                     type: integer
                     x-aws-idp-evaluation-method: NUMERIC_EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                     data_type: number
                   inputVoltage:
+                    description: 'The voltage range as printed in the description, for example 100-277v.'
                     type: string
                     data_type: string
                     x-aws-idp-evaluation-method: EXACT
                     x-aws-idp-confidence-threshold: '0.8'
               ratings:
+                description: 'Ratings from the row''s DESCRIPTION text.'
                 type: object
                 properties:
                   protection:
+                    description: 'The IP protection class from the description, in lowercase, for example ip65 for IP65.'
                     type: string
                     data_type: string
                     x-aws-idp-evaluation-method: EXACT
                     x-aws-idp-confidence-threshold: '0.8'
               physical:
+                description: 'Physical specifications from the row''s DESCRIPTION text.'
                 type: object
                 properties:
                   weight:
+                    description: 'The weight in kilograms, as a number without the unit, for example 1.6 for 1.6kg.'
                     type: number
                     x-aws-idp-evaluation-method: NUMERIC_EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                     data_type: number
                   material:
+                    description: 'The construction material named in the description, in lowercase, for example steel, plastic or aluminum.'
                     type: string
                     data_type: string
                     x-aws-idp-evaluation-method: EXACT
                     x-aws-idp-confidence-threshold: '0.8'
                   mountingType:
+                    description: 'The mounting or installation type named in the description, in lowercase, for example recessed, track or surface.'
                     type: string
                     data_type: string
                     x-aws-idp-evaluation-method: EXACT
                     x-aws-idp-confidence-threshold: '0.8'
     header:
+      description: 'The sender, recipient, date and project details above the item table.'
       type: object
       properties:
         to:
+          description: 'The recipient details in the To block.'
           type: object
           properties:
             tel:
+              description: 'The recipient''s telephone number from the Tel line, exactly as printed, including any extension.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             email:
+              description: 'The recipient''s email address from the Email line.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             location:
+              description: 'The recipient''s address from the Address line.'
               type: string
               x-aws-idp-evaluation-method: LEVENSHTEIN
               x-aws-idp-evaluation-threshold: '0.7'
               x-aws-idp-confidence-threshold: '0.8'
               data_type: string
             attention:
+              description: 'The person named on the recipient''s Attention line.'
               type: string
               x-aws-idp-evaluation-method: LEVENSHTEIN
               x-aws-idp-evaluation-threshold: '0.7'
               x-aws-idp-confidence-threshold: '0.8'
               data_type: string
             reference:
+              description: 'The recipient''s reference from the Ref line, as printed, for example PO-ATK7JH1B.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             vatNumber:
+              description: 'The recipient''s VAT number from the VAT line, as printed, including the VAT- prefix.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             companyName:
+              description: 'The recipient''s company name from the Company line.'
               type: string
               x-aws-idp-evaluation-method: LEVENSHTEIN
               x-aws-idp-evaluation-threshold: '0.7'
               x-aws-idp-confidence-threshold: '0.8'
               data_type: string
         date:
+          description: 'The delivery note date printed next to Date, in YYYY-MM-DD format.'
           type: string
           x-aws-idp-evaluation-method: DATE
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         from:
+          description: 'The sender details in the From block.'
           type: object
           properties:
             tel:
+              description: 'The sender''s telephone number from the Tel line, exactly as printed, including any extension.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             email:
+              description: 'The sender''s email address from the Email line.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             location:
+              description: 'The sender''s address from the Address line.'
               type: string
               x-aws-idp-evaluation-method: LEVENSHTEIN
               x-aws-idp-evaluation-threshold: '0.7'
               x-aws-idp-confidence-threshold: '0.8'
               data_type: string
             reference:
+              description: 'The sender''s reference from the Ref line, as printed, for example DN-AAA58LLE.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             vatNumber:
+              description: 'The sender''s VAT number from the VAT line, as printed, including the VAT- prefix.'
               type: string
               data_type: string
               x-aws-idp-evaluation-method: EXACT
               x-aws-idp-confidence-threshold: '0.8'
             companyName:
+              description: 'The sender''s company name from the Company line.'
               type: string
               x-aws-idp-evaluation-method: LEVENSHTEIN
               x-aws-idp-evaluation-threshold: '0.7'
               x-aws-idp-confidence-threshold: '0.8'
               data_type: string
         projectName:
+          description: 'The project name printed next to Project.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
@@ -489,16 +563,19 @@ classes:
   type: object
   properties:
     checkpoints:
+      description: 'One entry per checkpoint table, in the order printed. Each table sits under a section heading.'
       type: array
       items:
         type: object
         properties:
           items:
+            description: 'One entry per row of this section''s checkpoint table, in the order printed.'
             type: array
             items:
               type: object
               properties:
                 notes:
+                  description: 'The text in the row''s Notes column, exactly as written. Null when the Notes cell is empty.'
                   type: string
                   x-aws-idp-evaluation-method: LEVENSHTEIN
                   x-aws-idp-evaluation-threshold: '0.7'
@@ -516,33 +593,39 @@ classes:
                   x-aws-idp-evaluation-method: EXACT
                   x-aws-idp-confidence-threshold: '0.8'
                 checkpoint:
+                  description: 'The checkpoint name from the row''s Checkpoint column.'
                   type: string
                   x-aws-idp-evaluation-method: LEVENSHTEIN
                   x-aws-idp-evaluation-threshold: '0.7'
                   x-aws-idp-confidence-threshold: '0.8'
                   data_type: string
           category:
+            description: 'The section heading above the checkpoint table, for example Physical Condition.'
             type: string
             x-aws-idp-evaluation-method: LEVENSHTEIN
             x-aws-idp-evaluation-threshold: '0.7'
             x-aws-idp-confidence-threshold: '0.8'
             data_type: string
     equipmentInfo:
+      description: 'The equipment details listed at the top of the checklist.'
       type: object
       properties:
         model:
+          description: 'The value printed after Model.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         department:
+          description: 'The value printed after Department.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         equipmentId:
+          description: 'The value printed after Equipment ID, exactly as printed.'
           type: string
           data_type: string
           x-aws-idp-evaluation-method: EXACT
@@ -555,6 +638,7 @@ classes:
           description: inspectionDate in YYYY-MM-DD format.
           data_type: string
     overallStatus:
+      description: 'The result in the Overall Status section at the bottom of the checklist.'
       type: object
       properties:
         passedInspection:
@@ -577,27 +661,32 @@ classes:
   type: object
   properties:
     title:
+      description: 'The glossary title at the top of the page, for example Financial Glossary.'
       type: string
       x-aws-idp-evaluation-method: LEVENSHTEIN
       x-aws-idp-evaluation-threshold: '0.7'
       x-aws-idp-confidence-threshold: '0.8'
       data_type: string
     pageNumber:
+      description: 'The current page number from the page footer, as an integer, for example 4 for "Page 4 of 5".'
       type: integer
       x-aws-idp-evaluation-method: NUMERIC_EXACT
       x-aws-idp-confidence-threshold: '0.8'
       data_type: number
     glossarySections:
+      description: 'One entry per section heading on the page, in reading order. Each heading starts a group of terms.'
       type: array
       items:
         type: object
         properties:
           terms:
+            description: 'The terms listed under this section''s heading, in the order printed.'
             type: array
             items:
               type: object
               properties:
                 term:
+                  description: 'The term being defined, exactly as printed, without its definition.'
                   type: string
                   x-aws-idp-evaluation-method: LEVENSHTEIN
                   x-aws-idp-evaluation-threshold: '0.7'
@@ -616,97 +705,115 @@ classes:
   type: object
   properties:
     header:
+      description: 'The petition title and the county, state and election date in the opening lines.'
       type: object
       properties:
         state:
+          description: 'The state named after STATE OF at the top of the petition.'
           type: string
           data_type: string
           x-aws-idp-evaluation-method: EXACT
           x-aws-idp-confidence-threshold: '0.8'
         title:
+          description: 'The petition title at the top of the page.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         county:
+          description: 'The county named after COUNTY OF at the top of the petition, as printed.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         electionDate:
+          description: 'The date of the primary election in the opening paragraph (the date after "to be held on"), in YYYY-MM-DD format.'
           type: string
           x-aws-idp-evaluation-method: DATE
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
     witness:
+      description: 'The details in the STATEMENT OF WITNESS at the bottom of the sheet.'
       type: object
       properties:
         date:
+          description: 'The date written next to Date in the statement of witness, in YYYY-MM-DD format.'
           type: string
           x-aws-idp-evaluation-method: DATE
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         name:
+          description: 'The witness''s name written after "(print name)" in the statement of witness, including any title such as Dr.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         residence:
+          description: 'The address written after "now reside at" in the statement of witness.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
     candidate:
+      description: 'The candidate row of the table below the opening paragraph.'
       type: object
       properties:
         name:
+          description: 'The name in the NAME OF CANDIDATE column.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         position:
+          description: 'The office in the PUBLIC OFFICE OR PARTY POSITION column.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
         residence:
+          description: 'The full address in the PLACE OF RESIDENCE column, including the town, state and ZIP code.'
           type: string
           x-aws-idp-evaluation-method: LEVENSHTEIN
           x-aws-idp-evaluation-threshold: '0.7'
           x-aws-idp-confidence-threshold: '0.8'
           data_type: string
     signatures:
+      description: 'One entry per filled-in row of the signature table, in the order printed. Skip blank rows.'
       type: array
       items:
         type: object
         properties:
           date:
+            description: 'The row''s DATE column, in YYYY-MM-DD format.'
             type: string
             x-aws-idp-evaluation-method: DATE
             x-aws-idp-evaluation-threshold: '0.7'
             x-aws-idp-confidence-threshold: '0.8'
             data_type: string
           town:
+            description: 'The row''s TOWN OR CITY column.'
             type: string
             x-aws-idp-evaluation-method: LEVENSHTEIN
             x-aws-idp-evaluation-threshold: '0.7'
             x-aws-idp-confidence-threshold: '0.8'
             data_type: string
           printName:
+            description: 'The row''s PRINTED NAME OF ELECTOR column, not the signature.'
             type: string
             x-aws-idp-evaluation-method: LEVENSHTEIN
             x-aws-idp-evaluation-threshold: '0.7'
             x-aws-idp-confidence-threshold: '0.8'
             data_type: string
           residence:
+            description: 'The row''s RESIDENCE column, which holds the street address only.'
             type: string
             x-aws-idp-evaluation-method: LEVENSHTEIN
             x-aws-idp-evaluation-threshold: '0.7'

@@ -447,7 +447,7 @@ class TestBackendTf:
 def _zip(manifest) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(tf.MANIFEST_NAME, json.dumps(manifest))
+        zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(manifest))
     return buf.getvalue()
 
 
@@ -565,3 +565,205 @@ class TestDeployOperation:
         )
         assert s3.get_object(Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate")
         assert (tmp_path / "backend.tf").exists()
+
+
+# --------------------------------------------------------------------------------------
+# `delete --terraform` repeats deploy's owner check before Terraform reads the state
+# --------------------------------------------------------------------------------------
+
+#: The account a foreign bucket belongs to in these tests.
+FOREIGN = "210987654321"
+
+
+def _owned_by(monkeypatch, owner):
+    """Every S3 client made from here on answers ``HeadBucket`` as S3 does for
+    a bucket of ``owner``: 403 when ``ExpectedBucketOwner`` names another
+    account. moto ignores ``ExpectedBucketOwner``, so it is applied here.
+    Returns the ``(operation, params)`` of every S3 call made."""
+    real_client = boto3.client
+    calls = []
+
+    def record(model, params, **_):
+        calls.append((model.name, dict(params)))
+
+    def answer(model, params, **_):
+        expected = params["headers"].get("x-amz-expected-bucket-owner")
+        if model.name == "HeadBucket" and expected and expected != owner:
+            return (
+                None,
+                {
+                    "Error": {"Code": "403", "Message": "Forbidden"},
+                    "ResponseMetadata": {"HTTPStatusCode": 403},
+                },
+            )
+        return None
+
+    def client(service, *a, **kw):
+        made = real_client(service, *a, **kw)
+        if service == "s3":
+            made.meta.events.register("before-parameter-build.s3.*", record)
+            made.meta.events.register("before-call.s3.*", answer)
+        return made
+
+    monkeypatch.setattr(boto3, "client", client)
+    return calls
+
+
+def _deployed_s3(monkeypatch, directory):
+    """A directory an s3 deploy wrote, its module installed, with the binary
+    replaced; returns the list the Terraform commands are recorded in."""
+    _deploy(monkeypatch, directory, terraform_state="s3")
+    boto3.client("s3", region_name=REGION).put_object(
+        Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate", Body=b"{}"
+    )
+    mod = directory / ".terraform" / "modules" / "idp"
+    (mod / tf.MANIFEST_NAME).write_text(json.dumps(MODULE))
+    commands = []
+
+    def run(cmd, **_):
+        commands.append(cmd[1:])
+        out = "{}" if cmd[1] == "show" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(tf.subprocess, "run", run)
+    return commands
+
+
+def _delete(directory, **kw):
+    return IDPClient(stack_name=STACK, region=REGION).stack.delete_terraform(
+        terraform_dir=str(directory), **kw
+    )
+
+
+class TestDeleteChecksTheStateBucket:
+    def test_a_bucket_of_another_account_is_refused_before_terraform_runs(
+        self, monkeypatch, tmp_path, aws
+    ):
+        commands = _deployed_s3(monkeypatch, tmp_path)
+        before = _root_files(tmp_path)
+        calls = _owned_by(monkeypatch, FOREIGN)
+        with pytest.raises(IDPConfigurationError, match="another account"):
+            _delete(tmp_path, assume_role_arn=f"arn:aws:iam::{ACCOUNT}:role/r")
+        assert commands == []  # no init, no destroy
+        assert _root_files(tmp_path) == before  # main.tf not rewritten for the role
+        assert calls == [
+            ("HeadBucket", {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT})
+        ]
+
+    def test_a_missing_bucket_is_refused_before_terraform_runs(
+        self, monkeypatch, tmp_path, aws
+    ):
+        commands = _deployed_s3(monkeypatch, tmp_path)
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.delete_object(Bucket=BUCKET, Key=f"{STACK}/terraform.tfstate")
+        s3.delete_bucket_policy(Bucket=BUCKET)
+        # Versioned: remove every version so the bucket can go.
+        for v in s3.list_object_versions(Bucket=BUCKET).get("DeleteMarkers", []) + (
+            s3.list_object_versions(Bucket=BUCKET).get("Versions", [])
+        ):
+            s3.delete_object(Bucket=BUCKET, Key=v["Key"], VersionId=v["VersionId"])
+        s3.delete_bucket(Bucket=BUCKET)
+        with pytest.raises(IDPConfigurationError, match="does not exist in account"):
+            _delete(tmp_path)
+        assert commands == []
+
+    def test_the_callers_own_bucket_is_checked_then_used(
+        self, monkeypatch, tmp_path, aws
+    ):
+        commands = _deployed_s3(monkeypatch, tmp_path)
+        calls = _owned_by(monkeypatch, ACCOUNT)
+        assert tf.verify_state_backend(tmp_path, REGION) == BUCKET
+        calls.clear()
+        result = _delete(tmp_path)
+        assert result.status == "DESTROY_COMPLETE"
+        assert calls[0] == (
+            "HeadBucket",
+            {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
+        )
+        assert commands[0][0] == "init"
+        assert ["destroy", "-auto-approve", "-input=false"] in commands
+
+    def test_the_bucket_is_read_from_backend_tf_not_recomputed(self, tmp_path):
+        # A directory deployed under one stack name and account keeps naming
+        # its own bucket; that bucket is the one Terraform would read.
+        tmp_path.joinpath(tf.BACKEND_FILE).write_text(
+            tf.render_backend_tf(
+                {
+                    "bucket": "idp-tf-other-111122223333-eu-west-1",
+                    "key": "other/terraform.tfstate",
+                    "region": "eu-west-1",
+                    "dynamodb_table": "idp-tf-lock-other",
+                }
+            )
+        )
+        s3 = MagicMock()
+        s3.head_bucket.side_effect = ClientError(
+            {"Error": {"Code": "403", "Message": "Forbidden"}}, "HeadBucket"
+        )
+        sts = MagicMock()
+        sts.get_caller_identity.return_value = {"Account": ACCOUNT}
+        with pytest.raises(IDPConfigurationError, match="another account"):
+            tf.verify_state_backend(tmp_path, REGION, s3=s3, sts=sts)
+        s3.head_bucket.assert_called_once_with(
+            Bucket="idp-tf-other-111122223333-eu-west-1", ExpectedBucketOwner=ACCOUNT
+        )
+
+    @pytest.mark.parametrize(
+        "backend",
+        [None, 'terraform {\n  backend "s3" {\n    bucket = "mine"\n  }\n}\n'],
+        ids=["local-state", "user-written-backend"],
+    )
+    def test_no_idp_cli_backend_makes_no_aws_call(self, tmp_path, backend):
+        if backend is not None:
+            tmp_path.joinpath(tf.BACKEND_FILE).write_text(backend)
+        s3, sts = MagicMock(), MagicMock()
+        assert tf.verify_state_backend(tmp_path, REGION, s3=s3, sts=sts) is None
+        assert s3.method_calls == [] and sts.method_calls == []
+
+    def test_an_idp_cli_backend_naming_no_bucket_is_refused(self, tmp_path):
+        tmp_path.joinpath(tf.BACKEND_FILE).write_text(
+            f'{tf.ROOT_MARKER}\nterraform {{\n  backend "s3" {{\n  }}\n}}\n'
+        )
+        s3, sts = MagicMock(), MagicMock()
+        with pytest.raises(IDPConfigurationError, match="names no state bucket"):
+            tf.verify_state_backend(tmp_path, REGION, s3=s3, sts=sts)
+        assert s3.method_calls == []
+
+    def test_the_first_bucket_line_wins_as_it_does_for_terraform(self, tmp_path):
+        # Terraform's init keeps the first of two `bucket` attributes.
+        text = tf.render_backend_tf(
+            {
+                "bucket": "first-bucket",
+                "key": "k",
+                "region": REGION,
+                "dynamodb_table": "t",
+            }
+        )
+        text = text.replace(
+            "    key ", '    bucket         = "second-bucket"\n    key ', 1
+        )
+        tmp_path.joinpath(tf.BACKEND_FILE).write_text(text)
+        assert tf.read_managed_backend(tmp_path)["bucket"] == "first-bucket"
+
+    def test_the_s3_client_uses_the_backends_region(self, monkeypatch, tmp_path):
+        tmp_path.joinpath(tf.BACKEND_FILE).write_text(
+            tf.render_backend_tf(
+                {
+                    "bucket": "b-eu",
+                    "key": "k",
+                    "region": "eu-west-1",
+                    "dynamodb_table": "t",
+                }
+            )
+        )
+        made = []
+
+        def client(service, region_name=None, **_):
+            made.append((service, region_name))
+            m = MagicMock()
+            m.get_caller_identity.return_value = {"Account": ACCOUNT}
+            return m
+
+        monkeypatch.setattr(boto3, "client", client)
+        assert tf.verify_state_backend(tmp_path, REGION) == "b-eu"
+        assert ("s3", "eu-west-1") in made and ("sts", REGION) in made

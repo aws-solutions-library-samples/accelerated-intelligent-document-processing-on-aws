@@ -261,6 +261,8 @@ CSV_COLS = [
     "forced_tool_attempted",
     "forced_tool_honored",
     "forced_tool_honored_rate",
+    "structured_output_requested",
+    "structured_output_applied_rate",
     "validation_valid_rate",
     "validation_errors",
     "coercions",

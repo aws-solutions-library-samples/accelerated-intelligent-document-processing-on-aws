@@ -177,7 +177,7 @@ yet. The authoritative enumeration is the `system_defaults/` directory itself:
 | `base.yaml` | top-level keys shared by every pattern |
 | `base-ocr.yaml` | OCR backends and image handling |
 | `base-classification.yaml` | classification: strategy, the combined and split-then-classify calls, `document_shape`; its default prompts are files under `prompts/classification/` ([Default prompts](./classification.md#default-prompts)) |
-| `base-extraction.yaml` | extraction, `agentic.*`, `forced_tool.*`, `multi_instance_detection.*` |
+| `base-extraction.yaml` | extraction, `agentic.*`, `forced_tool.*`, `structured_output.*`, `multi_instance_detection.*` |
 | `base-confidence.yaml` | assessment / confidence |
 | `base-routing.yaml` | Review Routing: the routing table and its built-in routing rules (see [Review Routing](./review-routing.md)) |
 | `base-evaluation.yaml`, `base-summarization.yaml`, `base-discovery.yaml`, `base-agents.yaml`, `base-chat.yaml`, `base-geometry.yaml`, `base-rule-validation.yaml`, `base-rule-discovery.yaml`, `base-classes.yaml`, `base-notes.yaml` | the remaining stages |
@@ -899,6 +899,8 @@ Calls through the `idp_common` Bedrock client (Converse and embeddings) and agen
 
 The solution tracks metrics for throttling events and successful retries, viewable in the CloudWatch dashboard.
 
+Tracking-table writes, configuration reads and document payloads retry inside the call before a step sees an error: 6 attempts for DynamoDB and 5 for S3, in botocore's `standard` retry mode. That covers the `idp_common` clients named in `idp_common/aws_retry.py`; every other client, in the library and in individual Lambda functions, keeps botocore's default. That is set by the solution rather than left to botocore's default, which since botocore 1.44.0 gives DynamoDB 4 attempts and rides out a 5-second throttle burst far less often. A call that still fails is reported as transient, so the step is retried as described below. See the [DynamoDB module README](../lib/idp_common_pkg/idp_common/dynamodb/README.md#retries).
+
 ### Step Functions Retry Configuration
 
 The state machine retries each processing task on **transient** failures only. Step
@@ -915,7 +917,14 @@ states (`ExtractionStep`, `ExtractionPlanStep`, `ShardExtractionStep`,
 definition, search `patterns/unified/statemachine/workflow.asl.json` for the
 retriers that name `TransientError`. That is the one name their handlers re-raise a
 transient cause under when it arrives as an ordinary Python exception (a botocore
-read or connect timeout, a dropped connection, a Strands wrapper around one). This
+read or connect timeout, a dropped connection, a TLS session that broke, a Strands
+wrapper around one). The transport failures it recognises are the ones the Bedrock
+client's own retries catch, so one that outlasts those retries is retried by the
+task as well. A failure that repeats on every attempt is not retried by the task:
+a TLS certificate that fails verification, a TLS connection the server refuses to
+negotiate (such as an `https` endpoint that serves plain HTTP), a CA bundle path that
+names no file, or a request that cannot be sent as built (an invalid header value or
+proxy URL). This
 includes a failure the service records instead of raising: an OCR page whose
 Textract or Bedrock call failed transiently, and a summarization section whose
 model call did, now fail their step with `TransientError` and are retried, where
@@ -1088,12 +1097,19 @@ Inside one shard, several durations draw on the same invocation:
 | Lambda `Timeout` | 900 s | The whole invocation — Lambda's maximum, so it cannot be widened |
 
 With botocore held to one attempt, `BedrockClient`'s own ladder is what retries a
-transient network failure on the non-streamed `converse`: a read or connect timeout, a
-failed connection, and a connection dropped before the response arrived
+transient network failure on the non-streamed `converse` and on an embedding request:
+every transport failure botocore's own retries treat as transient. That is a read or
+connect timeout, a failed connection, a proxy failure, a TLS session that broke (an
+`SSLError` such as an unexpected EOF), and a connection dropped before the response arrived
 (`ConnectionClosedError`), including a connection reset or cut short while the
-response body is being read, which botocore reports the same way. The last of these
-used to fail the call on its first attempt.
-The retry ladder around the agentic extraction call retries the same four failures
+response body is being read, which botocore reports the same way. What fails the same
+way every time is not retried, and fails the call on its first attempt: a TLS
+certificate that fails verification, a TLS connection the server refuses to negotiate,
+a CA bundle path that names no file, or a request that cannot be sent as built. These
+are the failures the processing step does not retry either (see
+[Step Functions retry configuration](#step-functions-retry-configuration)), and every
+Bedrock retry ladder, including the agentic one below, applies the same rule.
+The retry ladder around the agentic extraction call retries the same failures
 when they happen before the response arrives, including when the Strands agent reports
 one wrapped in its own exception, which it does for every model call after the first
 tool use. Before, that ladder did not retry a dropped or failed connection at all, and
@@ -1236,9 +1252,10 @@ Document class schemas support evaluation-specific extensions for fine-grained c
 ### Available Extensions
 
 - `x-aws-idp-evaluation-method`: Comparison method (EXACT, FUZZY, LEVENSHTEIN, NUMERIC_EXACT, SEMANTIC, DATE, LLM, HUNGARIAN)
-- `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`)
+- `x-aws-idp-evaluation-method-config`: Optional comparator config (used by DATE: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except LLM and HUNGARIAN, and must be a number from 0.0-1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on NUMERIC_EXACT, where it is the numeric tolerance
 - `x-aws-idp-evaluation-threshold`: Minimum score to consider a match. The scale is 0.0-1.0, so `0.9` means 90% similarity
 - `x-aws-idp-evaluation-weight`: Field importance for weighted scoring (default: 1.0, higher values = more important)
+- `x-aws-idp-evaluation-clip-under-threshold`: When `true`, a field that scores below its threshold scores 0, and on a list of objects an item below its match threshold scores 0. On a list of objects it applies only when set to `true`
 
 ⚠️ **The 0.0-1.0 range is not enforced, so write the fraction and not the
 percentage.** Nothing validates the value — `idp-cli config-validate` accepts `50`
@@ -2224,6 +2241,47 @@ extraction — records the reduction per page under the section's
 is auditable. To avoid the downscale (and the warning) on every request, set
 `target_width` / `target_height` so pages render inside the budget. See
 [#778](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/778).
+
+### A page more than 20 times as long as it is wide is padded
+
+A model can also reject an image for its shape. Amazon Nova refuses an image whose
+long side is more than **20 times** its short side, with `ValidationException: The
+aspect ratio of the provided image must be a maximum of 20:1`. Resizing keeps the
+aspect ratio, so downscaling cannot fix it: such a page, a long stitched scan or a
+continuous strip printout, failed on every attempt. In confidence assessment that
+meant the assessment of the section holding the page failed.
+
+The pipeline now **pads the short side of such a page with white**, before any
+other fit, and logs a `WARNING` naming the page (in extraction and assessment) and
+its ratio. A page beyond 20:1 is padded to 19:1, a margin that the rounding of a
+later downscale (which shortens the short side by up to a pixel) cannot use up, and
+a page that a downscale takes past 19:1, including one that started at or just
+under 20:1, is topped up to 19:1 in the same step. A page within 20:1 that needs no
+downscale is sent unchanged. Nothing is cropped or removed. The padding goes on the right of a tall page and the bottom of a wide one.
+A page longer than the 8,000 px per-side cap is downscaled to the cap first and
+padded at that size; that is the downscale it would have had anyway, because the
+long side is the side every downscale is measured on, so padding does not lower the
+resolution the model gets. Extraction records the change in the section's
+`metadata.image_downscale`, with a `reason` that names the padding.
+
+It applies to every model, because a page that far from an ordinary page's shape is
+never an ordinary page, and to every step that prepares page images through the
+shared image fit: classification, extraction (both modes), assessment, OCR with a
+Bedrock model, few-shot examples, and class and rule discovery prompts. The
+discovery agent and the embedding-based classifier prepare their images separately
+and are not covered.
+
+Two things to know:
+
+- ⚠️ **Coordinates on a padded page refer to the padded image.** With
+  `extraction.geometry.mode` set to `llm` or `llm_grounded`, the model returns
+  bounding boxes relative to the image it saw, so a box on a padded page is
+  offset along the padded side. The default `ocr_only` takes its boxes from OCR
+  and is not affected.
+- **The 20:1 figure comes from Amazon Nova's error message.** The Converse API
+  reference does not list it, and it has not been measured against a live
+  endpoint. It is the constant `BEDROCK_IMAGE_MAX_ASPECT_RATIO` in
+  `idp_common.image`.
 
 ### A request with more than 20 page images caps every image at 2,000 px
 
