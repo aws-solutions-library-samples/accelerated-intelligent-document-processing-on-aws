@@ -153,7 +153,7 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
+| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
@@ -1096,10 +1096,24 @@ same job on its own account: it runs the recorder's cursor-overlay JavaScript un
 ### The GitHub side runs the same two security gates
 
 The repo is mirrored to GitHub and PRs are merged there, so a GitLab-only gate is
-not a gate. `.github/workflows/security-checks.yml` runs `srt_security_review` and
-`dep_audit` on every pull request with the same commands as their GitLab
-counterparts; `.github/workflows/developer-tests.yml` covers lint, typecheck and
-the unit suites.
+not a gate. `.github/workflows/security-checks.yml` runs `srt_security_review` on
+every pull request, and `.github/workflows/dep-audit.yml` runs `dep_audit`, both with
+the same commands as their GitLab counterparts; `.github/workflows/developer-tests.yml`
+covers lint, typecheck and the unit suites.
+
+`dep_audit` runs on the same triggers on both platforms: nightly on `develop` (on
+GitLab, the nightly schedule only, not the weekly variant-probe, region, Terraform
+or load-probe ones), on a pull request, merge request or GitLab branch push that
+touches a file that can change its verdict, and on demand. That file list — every
+`requirements*.txt`, `pyproject.toml`, `uv.lock`, `package.json`,
+`package-lock.json`, `.npmrc` and `uv.toml`, the allowlist, the audit's two scripts and its
+own CI definition — is a `changes:` list on GitLab and a `paths:` list on GitHub;
+`scripts/tests/test_ci_gate_parity.py` asserts the two lists agree and match every
+dependency file the manifest generator reads. The audit's verdict also depends on
+OSV's advisory database, which changes without a commit, so the trade is
+deliberate: a newly published advisory no longer turns unrelated pull requests
+red, and it is reported by the nightly run within a day, or by the next change that
+touches a dependency file.
 
 This was added after twelve HIGH SRT findings reached `develop` through a GitHub
 merge with every visible check green — the SRT and `dep_audit` gates simply never
@@ -1119,9 +1133,11 @@ gate).
 
 GitHub can only require job-level contexts — never individual steps — so the
 mapping from gates to contexts is decided by how the jobs are arranged.
-Eleven of the thirteen shared gates live in `developer-tests.yml` (six jobs) and the other two in
-`security-checks.yml` (two jobs), which is how thirteen gates produce
-eight requireable contexts.
+Eleven of the thirteen shared gates live in `developer-tests.yml` (six jobs), the
+SRT scan in `security-checks.yml` (one job), and the dependency audit in the
+path-filtered `dep-audit.yml`, whose context can never be required. That is how
+thirteen gates produce seven
+requireable contexts.
 
 Splitting `developer-tests.yml` into parallel jobs **improved** this. It used
 to be one job holding most of the shared gates, which collapsed them
@@ -1131,9 +1147,9 @@ mark names the part of the work that broke.
 
 ⚠️ **One consequence to act on if branch protection is ever enabled:** requiring
 only the lint context is now strictly weaker than requiring the old single job was,
-because the test suites are no longer inside it. All eight contexts below have to be
+because the test suites are no longer inside it. All seven contexts below have to be
 required. `scripts/tests/test_check_branch_protection.py`'s `MUST_BE_REQUIRED`
-names all eight for that reason.
+names all seven for that reason.
 
 | Check context | Workflow / job | Covers |
 |---|---|---|
@@ -1143,12 +1159,12 @@ names all eight for that reason.
 | `Scripts Coverage (gate suites)` | `developer-tests.yml` / `scripts_coverage` | `coverage-all-cicd --only scripts`, then `check-coverage-debt --require-tree scripts` |
 | `UI Unit Tests` | `developer-tests.yml` / `ui_tests` | `npx vitest run` |
 | `SRT Security Review` | `security-checks.yml` / `srt_security_review` | `srt-setup`, `srt-scan` |
-| `Dependency Audit (SCA)` | `security-checks.yml` / `dep_audit` | `scripts/security/dep_audit.py` |
 
-Three further contexts must **not** be required, because none of them reports on
+Four further contexts must **not** be required, because none of them reports on
 every pull request and a required check that does not report sits pending forever
-and blocks every merge: `build` (`build-docs.yml`) and `Generate Dependency
-Manifests` (`generate-dep-manifest.yml`) have path-filtered `pull_request`
+and blocks every merge: `build` (`build-docs.yml`), `Generate Dependency
+Manifests` (`generate-dep-manifest.yml`) and `Dependency Audit (SCA)`
+(`dep-audit.yml`) have path-filtered `pull_request`
 triggers, and `Test Results` is a check run the
 `publish-unit-test-result-action` step creates via `check_name:` behind an `if:`.
 That last one is not a job at all, so job-level YAML parsing cannot see it; the
@@ -2138,9 +2154,11 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 | `EDGE_SWEEP_SLACK_WEBHOOK_URL` | `edge_sweep`, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `edge-sweep`, which only `edge_sweep` declares, and protect that environment where `develop` is a protected branch. The job also runs the model, so the script removes the variable from its own environment before any review starts and no review session inherits it. It is neither `SLACK_WEBHOOK_URL`, which reaches every job and whose workflow names the integration deploy, nor the stories' webhook, which is scoped to the digest |
 
 Notes:
-- **Every push runs fast_checks** (all eight jobs), so lint/typecheck/unit and
-  security feedback is immediate on any branch — **including doc-only commits**
-  (fast_checks has no changes: filter). GitLab emails the committer on failure.
+- **Every push runs fast_checks** (all eight jobs but `dep_audit`), so
+  lint/typecheck/unit and SRT feedback is immediate on any branch — **including
+  doc-only commits** (those jobs have no changes: filter). `dep_audit` alone has
+  one: it runs when the push touches a dependency file, the allowlist, the audit's
+  scripts or `.gitlab-ci.yml`, and nightly. GitLab emails the committer on failure.
 - The **~1h integration deploy runs on the nightly schedule**, plus a manual play
   button on any MR targeting `develop` and on a `develop` pipeline. See ¹ for what
   that means for merge safety.
