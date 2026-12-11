@@ -569,7 +569,9 @@ def unproven_offers(results: Mapping[str, Any]) -> set[str]:
     That is a flow judged ``offered`` on which every attempt judged ``offered`` was a
     ``commit_point`` story reported done: nothing was pressed, so no attempt saw the
     control offered. One attempt that reported it offered, by ``offered_a_control``,
-    proves the offer, and the flow is not in the set.
+    proves the offer, and the flow is not in the set. So does a re-run that
+    disagreed: that flow is ``mixed``, and the digest and the Slack summary both list
+    it as unstable.
     """
     attempts = _attempts(results)
     keys: set[str] = set()
@@ -581,6 +583,7 @@ def unproven_offers(results: Mapping[str, Any]) -> set[str]:
         ]
         if (
             confirmation.verdict == "offered"
+            and confirmation.state != "mixed"
             and offered
             and all("unproven" in attempt.flags for attempt in offered)
         ):
@@ -615,9 +618,9 @@ def regressions(
     """
     found: list[Regression] = []
     for flow in sorted(tonight.flows, key=lambda item: item.key):
-        unconfirmed = flow.state == "unconfirmed" and flow.key in rerun_did_not_fit
         if flow.key in unproven:
             continue
+        unconfirmed = flow.state == "unconfirmed" and flow.key in rerun_did_not_fit
         if not _tonight_counts(tonight, flow) or not (
             flow.state == "confirmed" or unconfirmed
         ):

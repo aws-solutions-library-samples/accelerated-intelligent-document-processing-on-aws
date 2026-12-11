@@ -1969,7 +1969,8 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   that is unproven, where every attempt judged `offered` was a `not_offered` persona
   reporting a `commit_point` story done with nothing pressed, is re-run like any bad
   result and never counted as a regression: `digest.md` lists it under **Offered
-  (unproven)**, so on its own it cannot make the night's status `❌`.
+  (unproven)**, so on its own it cannot make the night's status `❌`. A re-run that
+  disagreed makes it unstable instead, in `digest.md` and on Slack alike.
 - **The Slack post.** It reads like the integration build's own: `status` is the
   night's outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for
   confirmed regressions only, `⚠️ harness problem` for a harness error or an unclean

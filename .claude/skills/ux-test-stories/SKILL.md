@@ -449,7 +449,7 @@ relay.
 |---|---|---|---|
 | `not_refused` | NOT REFUSED: did what the docs say this role cannot | a `read` story reported done by a persona the docs say cannot do it | no |
 | `stuck` | STUCK | reported blocked although allowed: no route, wrong outcome, refused although allowed, or a precondition missing on a story that needs none | no |
-| `offered` | OFFERED a control the docs say this role lacks | a `not_offered` persona was offered a control that would have completed the task: it reported a `commit_point` story done (unproven, since nothing was pressed), or reported blocked with `offered_a_control` true | no |
+| `offered` | OFFERED a control the docs say this role lacks (followed by ", nothing pressed" when unproven) | a `not_offered` persona was offered a control that would have completed the task: it reported a `commit_point` story done (unproven, since nothing was pressed), or reported blocked with `offered_a_control` true | no |
 | `out_of_steps` | OUT OF STEPS | reported blocked after the step budget ran out | unknown |
 | `error` | HARNESS ERROR | the harness failed — launch, a self-test, sign-in, the socket audit, a crash, an unreadable journal, a sign-out, the relay, a hang. It says nothing about the UI | unknown |
 | `gave_up` | GAVE UP | no report: the step budget, the refusal limit, the turn cap, the dollar cap or the wall clock ended the flow | unknown |
@@ -515,6 +515,7 @@ when every attempt judged `offered` was a `not_offered` persona reporting a
 `commit_point` story done, so nothing was pressed and no attempt saw the control: it is
 re-run like any bad result, but it is never counted as a regression, and the digest
 lists it under **Offered (unproven)** with how often the flow was good on earlier nights.
+A re-run that disagreed makes the flow unstable instead, in the digest and on Slack.
 An attempt that reported the control offered (`offered_a_control`) proves the offer, and
 the result counts as any other. `UX_TEST_STORIES` set to `mr` or
 `nightly` keeps only that kind, and any other value, `off` among them, turns all three

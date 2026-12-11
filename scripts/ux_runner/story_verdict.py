@@ -1988,6 +1988,8 @@ def verdict_label(result: FlowResult, confirmation: Confirmation) -> str:
                 label += ", stopped before saving"
             if "done_after_budget" in result.flags:
                 label += ", after the step budget"
+        elif verdict == "offered" and "unproven" in result.flags:
+            label += ", nothing pressed"
         elif verdict == "stuck" and result.sub_kind in _STUCK_SUFFIXES:
             label += _STUCK_SUFFIXES[result.sub_kind]
         elif verdict in ("gave_up", "not_run", "error") and result.sub_kind:

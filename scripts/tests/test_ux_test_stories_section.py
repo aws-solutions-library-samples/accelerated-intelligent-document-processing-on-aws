@@ -66,7 +66,7 @@ Chosen from this MR's CHANGELOG lines:
 
 | Story | As | Expected | Verdict | Steps | Hesitations |
 |---|---|---|---|---|---|
-| {TITLE} | new analyst | not offered | ❌ OFFERED a control the docs say this role lacks (2 of 2) | 9 of 50 | 0 |
+| {TITLE} | new analyst | not offered | ❌ OFFERED a control the docs say this role lacks, nothing pressed (2 of 2) | 9 of 50 | 0 |
 | {TITLE} | platform admin | allowed | ✅ DONE, stopped before saving | 14 of 50 | 1 |
 
 **Where a first-time user hesitated**
