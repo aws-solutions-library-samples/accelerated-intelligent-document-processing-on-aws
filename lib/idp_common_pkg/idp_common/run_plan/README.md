@@ -100,7 +100,7 @@ declares them, each with the run step it comes right before:
 from idp_common.run_plan.models import RunKind, RunPlan, encode, decode
 
 plan = RunPlan(kind=RunKind.REPROCESS, start="summarization", skip=["evaluation"])
-attribute = encode(plan)     # '{"cycle_id":"","kind":"reprocess",...,"v":1}'
+attribute = encode(plan)  # '{"cycle_id":"","kind":"reprocess",...,"v":1}'
 decode(attribute) == plan
 ```
 
@@ -244,14 +244,16 @@ from idp_common.run_plan.models import RunKind
 from idp_common.run_plan.planned import planned_run
 
 run = planned_run(
-    "extraction", "pipeline",
+    "extraction",
+    "pipeline",
     kind=RunKind.REVIEW_COMPLETED,
     enabled=step_enabled(config),
-    sections=["2", "4"], causes={"2": "pages_changed", "4": "added"},
+    sections=["2", "4"],
+    causes={"2": "pages_changed", "4": "added"},
 )
-run.start_step                              # "extraction"
-[(s.id, s.state) for s in run.steps]        # every step of the mode, in display order
-run.model_dump(by_alias=True)               # the API shape: startStep, steps, sections
+run.start_step  # "extraction"
+[(s.id, s.state) for s in run.steps]  # every step of the mode, in display order
+run.model_dump(by_alias=True)  # the API shape: startStep, steps, sections
 ```
 
 `planned_steps(start, mode, *, kind, skip=(), enabled={}, has_sections=False)`
@@ -404,11 +406,12 @@ from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.sender import EVENT_DOCUMENT_REPROCESSED, send_run
 
 message_id = send_run(
-    sqs_client, queue_url,
+    sqs_client,
+    queue_url,
     document=document,
     plan=RunPlan(kind=RunKind.REPROCESS, start="summarization"),
     event_type=EVENT_DOCUMENT_REPROCESSED,
-    working_bucket=working_bucket,   # optional
+    working_bucket=working_bucket,  # optional
     prefix="reprocess",
 )
 ```
@@ -453,14 +456,20 @@ with a `ReprocessOrigin`.
 from idp_common.run_plan.reprocess import ReprocessOrigin, ReprocessService
 
 service = ReprocessService(
-    document_service=document_service, sqs_client=sqs, queue_url=queue_url,
-    s3=s3, input_bucket=input_bucket, output_bucket=output_bucket,
+    document_service=document_service,
+    sqs_client=sqs,
+    queue_url=queue_url,
+    s3=s3,
+    input_bucket=input_bucket,
+    output_bucket=output_bucket,
     working_bucket=working_bucket,
-    config_manager_factory=lambda: manager,       # or one that returns None
+    config_manager_factory=lambda: manager,  # or one that returns None
     review_service_factory=lambda: review_queues,  # or None
-    metrics=publish,                               # publish(name, dimensions)
+    metrics=publish,  # publish(name, dimensions)
 )
-outcomes = service.reprocess(["a.pdf", "b.pdf"], start="extraction", skip=["evaluation"])
+outcomes = service.reprocess(
+    ["a.pdf", "b.pdf"], start="extraction", skip=["evaluation"]
+)
 ```
 
 `reprocess(object_keys, *, start="beginning", skip=(), version=None,

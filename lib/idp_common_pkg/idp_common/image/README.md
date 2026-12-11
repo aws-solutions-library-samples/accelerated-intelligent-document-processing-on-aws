@@ -38,7 +38,7 @@ resized_bytes = resize_image(
     image_data=original_bytes,
     target_width=1200,
     target_height=1600,
-    allow_upscale=False  # Only downscale
+    allow_upscale=False,  # Only downscale
 )
 ```
 
@@ -49,9 +49,7 @@ from idp_common.image import prepare_image
 
 # Load from S3 URI and resize
 image_bytes = prepare_image(
-    image_source="s3://bucket/pages/1/image.jpg",
-    target_width=1200,
-    target_height=1600
+    image_source="s3://bucket/pages/1/image.jpg", target_width=1200, target_height=1600
 )
 ```
 
@@ -83,8 +81,10 @@ themselves and persist the returned `ImageFit`; extraction does this per page in
 from idp_common.image import fit_image_to_bedrock_limit
 
 fitted, fit = fit_image_to_bedrock_limit(page_bytes)
-if fit is not None:          # None = already within budget, bytes returned unchanged
-    audit.append(fit.to_dict())   # original/final bytes, encoded bytes, size, format, passes, reason
+if fit is not None:  # None = already within budget, bytes returned unchanged
+    audit.append(
+        fit.to_dict()
+    )  # original/final bytes, encoded bytes, size, format, passes, reason
 ```
 
 The fit shrinks proportionally (LANCZOS, always from the original pixels at the
@@ -291,7 +291,7 @@ import pypdfium2 as pdfium
 from idp_common.image.pdf_pages import load_page_for_render
 
 pdf = pdfium.PdfDocument(pdf_bytes)
-pdf.init_forms()               # must precede loading any page
+pdf.init_forms()  # must precede loading any page
 for i in range(len(pdf)):
     page = load_page_for_render(pdf, i)
     image = page.render(scale=150 / 72).to_pil()

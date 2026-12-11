@@ -151,7 +151,7 @@ eval_service = EvaluationService(region="us-east-1", config=config)
 result_doc = eval_service.evaluate_document(
     actual_document=actual_doc,
     expected_document=expected_doc,
-    store_results=True  # Generates both JSON and Markdown
+    store_results=True,  # Generates both JSON and Markdown
 )
 
 # Access detailed comparisons programmatically
@@ -161,9 +161,9 @@ for section in result_doc.evaluation_result.section_results:
             print(f"Attribute: {attr.name}")
             print(f"Aggregate Score: {attr.score}")
             print(f"Nested Comparisons: {len(attr.field_comparison_details)}")
-            
+
             for detail in attr.field_comparison_details:
-                if not detail['match']:
+                if not detail["match"]:
                     print(f"  Mismatch: {detail['expected_key']}")
                     print(f"    Expected: {detail['expected_value']}")
                     print(f"    Actual: {detail['actual_value']}")
@@ -185,7 +185,7 @@ notebook:
 ```python
 from IPython.display import Markdown, display
 
-with open('evaluation/report.md', 'r') as f:
+with open("evaluation/report.md", "r") as f:
     display(Markdown(f.read()))
 ```
 
@@ -242,14 +242,14 @@ class AttributeEvaluationResult:
 Each comparison in `field_comparison_details`:
 ```python
 {
-    "expected_key": "path.to.field",      # Dot/bracket notation
+    "expected_key": "path.to.field",  # Dot/bracket notation
     "expected_value": "actual value",
     "actual_key": "path.to.field",
     "actual_value": "actual value",
-    "match": true,                        # Boolean match result
-    "score": 0.95,                        # Similarity score (0.0-1.0)
-    "weighted_score": 1.9,                # score * field_weight
-    "reason": "explanation"               # Human-readable reason
+    "match": true,  # Boolean match result
+    "score": 0.95,  # Similarity score (0.0-1.0)
+    "weighted_score": 1.9,  # score * field_weight
+    "reason": "explanation",  # Human-readable reason
 }
 ```
 

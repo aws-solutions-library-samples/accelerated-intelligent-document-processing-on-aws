@@ -111,16 +111,15 @@ processor = DocumentProcessor(
     token_url="https://your-cognito-domain/oauth2/token",
     username="your-username",
     password="your-password",
-    user_pool_id="your-user-pool-id"
+    user_pool_id="your-user-pool-id",
 )
 
 # Authenticate
 if processor.authenticate():
     # Call tools
-    result = processor.call_tool("process", {
-        "content": base64_pdf,
-        "name": "document.pdf"
-    })
+    result = processor.call_tool(
+        "process", {"content": base64_pdf, "name": "document.pdf"}
+    )
 ```
 
 **Key Methods:**
@@ -150,7 +149,7 @@ processor = DocumentProcessor(
     token_url="https://your-token-url",
     username="your-username",
     password="your-password",
-    user_pool_id="your-pool-id"
+    user_pool_id="your-pool-id",
 )
 
 # Authenticate
@@ -158,10 +157,7 @@ if not processor.authenticate():
     raise Exception("Authentication failed")
 
 # Process document
-result = processor.call_tool("process", {
-    "content": base64_pdf,
-    "name": "doc.pdf"
-})
+result = processor.call_tool("process", {"content": base64_pdf, "name": "doc.pdf"})
 
 # Extract result
 data = extract_response_data(result)
@@ -188,7 +184,7 @@ processor = DocumentProcessor(
     token_url=config["mcp_token_url"],
     username=config["mcp_username"],
     password=config["mcp_password"],
-    user_pool_id=config["mcp_user_pool_id"]
+    user_pool_id=config["mcp_user_pool_id"],
 )
 ```
 
@@ -261,8 +257,9 @@ See `requirements.txt` for dependencies:
 2. **Use AWS Secrets Manager:**
    ```python
    import boto3
-   secrets = boto3.client('secretsmanager')
-   secret = secrets.get_secret_value(SecretId='mcp-credentials')
+
+   secrets = boto3.client("secretsmanager")
+   secret = secrets.get_secret_value(SecretId="mcp-credentials")
    ```
 
 3. **Rotate credentials regularly**

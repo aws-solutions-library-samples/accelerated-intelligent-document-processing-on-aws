@@ -110,11 +110,11 @@ schema = {
                 "type": "object",
                 "properties": {
                     "description": {"type": "string"},
-                    "amount": {"type": "number"}
-                }
-            }
-        }
-    }
+                    "amount": {"type": "number"},
+                },
+            },
+        },
+    },
 }
 
 # Generate model
@@ -122,7 +122,7 @@ Model = create_pydantic_model_from_json_schema(
     schema=schema,
     class_label="Invoice",
     clean_schema=True,
-    enable_json_schema_validation=True
+    enable_json_schema_validation=True,
 )
 
 # Use the model to validate data
@@ -138,9 +138,7 @@ schema_with_extensions = {
     "type": "object",
     "x-aws-idp-document-type": "Invoice",
     "x-aws-idp-examples": [...],
-    "properties": {
-        "name": {"type": "string", "x-aws-idp-custom": "value"}
-    }
+    "properties": {"name": {"type": "string", "x-aws-idp-custom": "value"}},
 }
 
 cleaned = clean_schema_for_generation(schema_with_extensions)

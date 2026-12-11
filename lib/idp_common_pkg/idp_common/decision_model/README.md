@@ -25,12 +25,15 @@ the decider's releases, and it is the only thing this repository depends on.
 
 ```python
 from idp_common.decision_model import (
-    ChoiceQuestion, NoulQuestion, SystemOneRequest, client_from_config,
+    ChoiceQuestion,
+    NoulQuestion,
+    SystemOneRequest,
+    client_from_config,
 )
 
 request = SystemOneRequest(
-    state="<the section's text>",           # or structured data
-    images=[...],                           # optional: base64, at most 4
+    state="<the section's text>",  # or structured data
+    images=[...],  # optional: base64, at most 4
     questions={
         "doc_class": ChoiceQuestion(
             instructions="Which type of document is this?",
@@ -40,10 +43,10 @@ request = SystemOneRequest(
     },
 )
 result = client_from_config(cfg.decision_model).decide(request, "SectionClassification")
-result.response.answers["doc_class"].choice          # "invoice"
-result.response.answers["doc_class"].probabilities   # {"invoice": 0.91, ...}
-result.response.answers["legible"].noul              # P(true)
-result.metering   # {"SectionClassification/decision_model/<fn>": {...}}
+result.response.answers["doc_class"].choice  # "invoice"
+result.response.answers["doc_class"].probabilities  # {"invoice": 0.91, ...}
+result.response.answers["legible"].noul  # P(true)
+result.metering  # {"SectionClassification/decision_model/<fn>": {...}}
 ```
 
 | Type | Criteria | Answer |

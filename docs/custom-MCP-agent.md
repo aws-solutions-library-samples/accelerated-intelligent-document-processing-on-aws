@@ -102,11 +102,12 @@ import boto3
 import jwt
 from jwt import PyJWKSClient
 
+
 def validate_cognito_token(token, user_pool_id, region):
     """Validate Cognito access token"""
     jwks_url = f"https://cognito-idp.{region}.amazonaws.com/{user_pool_id}/.well-known/jwks.json"
     jwks_client = PyJWKSClient(jwks_url)
-    
+
     try:
         signing_key = jwks_client.get_signing_key_from_jwt(token)
         decoded_token = jwt.decode(
@@ -114,24 +115,25 @@ def validate_cognito_token(token, user_pool_id, region):
             signing_key.key,
             algorithms=["RS256"],
             audience=None,  # Cognito access tokens don't have audience
-            options={"verify_aud": False}
+            options={"verify_aud": False},
         )
         return decoded_token
     except jwt.InvalidTokenError:
         return None
 
+
 # In your MCP server request handler:
 def handle_mcp_request(request):
-    auth_header = request.headers.get('Authorization', '')
-    if not auth_header.startswith('Bearer '):
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
         return {"error": "Missing or invalid authorization header"}
-    
+
     token = auth_header[7:]  # Remove 'Bearer ' prefix
     user_info = validate_cognito_token(token, USER_POOL_ID, REGION)
-    
+
     if not user_info:
         return {"error": "Invalid token"}
-    
+
     # Process MCP request...
 ```
 
@@ -204,7 +206,7 @@ from idp_common.agents.factory import agent_factory
 agents = agent_factory.list_available_agents()
 for agent in agents:
     print(f"- {agent['agent_id']}: {agent['agent_name']}")
-    if agent['agent_id'] == 'external-mcp-agent-0':
+    if agent["agent_id"] == "external-mcp-agent-0":
         print(f"  Description: {agent['agent_description']}")
 ```
 
@@ -284,17 +286,14 @@ The authentication process works as follows:
 2. **Test Cognito Authentication**:
    ```python
    import boto3
-   
-   client = boto3.client('cognito-idp')
+
+   client = boto3.client("cognito-idp")
    response = client.initiate_auth(
-       ClientId='your-client-id',
-       AuthFlow='USER_PASSWORD_AUTH',
-       AuthParameters={
-           'USERNAME': 'mcp-service-user',
-           'PASSWORD': 'SecurePassword123!'
-       }
+       ClientId="your-client-id",
+       AuthFlow="USER_PASSWORD_AUTH",
+       AuthParameters={"USERNAME": "mcp-service-user", "PASSWORD": "SecurePassword123!"},
    )
-   print(response['AuthenticationResult']['AccessToken'])
+   print(response["AuthenticationResult"]["AccessToken"])
    ```
 
 3. **Test MCP Server Directly**:

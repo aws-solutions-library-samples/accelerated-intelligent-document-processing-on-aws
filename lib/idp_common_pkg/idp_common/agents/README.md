@@ -116,7 +116,7 @@ memory_provider = DynamoDBMemoryHookProvider(
     session_id="user-session-123",
     user_id="<cognito sub of the signed-in user>",
     region_name="us-east-2",
-    max_history_turns=20
+    max_history_turns=20,
 )
 
 # Add to agent
@@ -140,7 +140,7 @@ conversation_manager = DropAndSlideConversationManager(
     tools_to_drop=("read_multiple_files",),
     keep_call_stub=True,
     window_size=20,
-    should_truncate_results=True
+    should_truncate_results=True,
 )
 
 # Add to agent
@@ -722,14 +722,16 @@ carry it still validate; see
 ```python
 # Send a message
 response = lambda_client.invoke(
-    FunctionName='AgentChatResolverFunction',
-    Payload=json.dumps({
-        "arguments": {
-            "prompt": "What agents are available?",
-            "sessionId": "user-session-123",
-            "method": "chat"
+    FunctionName="AgentChatResolverFunction",
+    Payload=json.dumps(
+        {
+            "arguments": {
+                "prompt": "What agents are available?",
+                "sessionId": "user-session-123",
+                "method": "chat",
+            }
         }
-    })
+    ),
 )
 
 # The processor will:
@@ -890,7 +892,7 @@ agent_factory.register_agent(
     agent_name="My Agent",
     agent_description="Does something useful",
     creator_func=create_my_agent,
-    sample_queries=["example query"]
+    sample_queries=["example query"],
 )
 ```
 
@@ -902,11 +904,7 @@ agent_factory.register_agent(
 # Unit test
 from idp_common.agents.factory import agent_factory
 
-agent = agent_factory.create_agent(
-    agent_id="my-agent",
-    config=config,
-    session=session
-)
+agent = agent_factory.create_agent(agent_id="my-agent", config=config, session=session)
 
 response = agent("test query")
 ```

@@ -47,14 +47,15 @@ The `DocumentSummarizationResult` class contains the comprehensive summarization
 @dataclass
 class DocumentSummarizationResult:
     """Comprehensive summarization result for a document."""
+
     document_id: str
     summary: DocumentSummary
     execution_time: float = 0.0
     output_uri: Optional[str] = None
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary representation."""
-        
+
     def to_markdown(self) -> str:
         """Convert summarization results to markdown format."""
 ```
@@ -148,8 +149,8 @@ for key in summary.keys():
     print(f"{key}: {summary[key]}")
 
 # Or using get() with optional default value
-overview = summary.get('overview', 'No overview available')
-key_points = summary.get('key_points', [])
+overview = summary.get("overview", "No overview available")
+key_points = summary.get("key_points", [])
 
 # Summarize text with extraction results
 extraction_data = {
@@ -158,8 +159,8 @@ extraction_data = {
     "vendor_name": "ACME Corp",
     "line_items": [
         {"description": "Product A", "amount": 500.00},
-        {"description": "Product B", "amount": 1000.00}
-    ]
+        {"description": "Product B", "amount": 1000.00},
+    ],
 }
 summary = summarization_service.process_text(text, extraction_results=extraction_data)
 
@@ -187,18 +188,19 @@ document = summarization_service.process_document_section(document, section_id)
 # Find the processed section
 section = next((s for s in document.sections if s.section_id == section_id), None)
 
-if section and section.attributes and 'summary_uri' in section.attributes:
+if section and section.attributes and "summary_uri" in section.attributes:
     # Access the summary from S3
     from idp_common import s3
-    summary_uri = section.attributes['summary_uri']
+
+    summary_uri = section.attributes["summary_uri"]
     summary_content = s3.get_json_content(summary_uri)
-    
+
     # Print the summary content
     print(f"Summary for section {section_id} ({section.classification}):")
     print(json.dumps(summary_content, indent=2))
-    
+
     # Access the markdown version
-    markdown_uri = section.attributes['summary_md_uri']
+    markdown_uri = section.attributes["summary_md_uri"]
     markdown_content = s3.get_text_content(markdown_uri)
     print(f"\nMarkdown Summary:\n{markdown_content[:500]}...")
 else:
@@ -358,10 +360,10 @@ document = summarization_service.process_document_section(document, section_id)
 
 # The summary will incorporate extraction results if available
 section = next(s for s in document.sections if s.section_id == section_id)
-summary_content = s3.get_json_content(section.attributes['summary_uri'])
+summary_content = s3.get_json_content(section.attributes["summary_uri"])
 
 # Summary might include validation notes
-print(summary_content.get('validation_notes'))
+print(summary_content.get("validation_notes"))
 # Output: "Extracted invoice total of $1,500.00 matches the total shown in the document text."
 ```
 
@@ -374,13 +376,13 @@ extraction_results = {
     "vendor_name": "ACME Corp",
     "invoice_total": 1500.00,
     "invoice_number": "INV-12345",
-    "due_date": "2024-12-31"
+    "due_date": "2024-12-31",
 }
 
 summary = summarization_service.process_text(text, extraction_results)
 
 # Summary can now reference both text and structured data
-print(summary.get('overview'))
+print(summary.get("overview"))
 # Output: "This invoice from ACME Corp (INV-12345) totals $1,500.00 and is due on 2024-12-31."
 ```
 
@@ -396,7 +398,7 @@ document = summarization_service.process_document(document)
 
 # Summary incorporates all extracted data
 summary = document.summarization_result.summary
-print(summary.get('extracted_data_summary'))
+print(summary.get("extracted_data_summary"))
 ```
 
 ### Extraction Results Format
@@ -408,7 +410,7 @@ The extraction results should be provided as a dictionary with any structure. Co
 extraction_results = {
     "invoice_number": "INV-12345",
     "total_amount": 1500.00,
-    "vendor_name": "ACME Corp"
+    "vendor_name": "ACME Corp",
 }
 
 # Nested structure with line items
@@ -416,17 +418,23 @@ extraction_results = {
     "header": {
         "invoice_number": "INV-12345",
         "invoice_date": "2024-01-15",
-        "vendor": "ACME Corp"
+        "vendor": "ACME Corp",
     },
     "line_items": [
-        {"description": "Product A", "quantity": 2, "unit_price": 250.00, "total": 500.00},
-        {"description": "Product B", "quantity": 1, "unit_price": 1000.00, "total": 1000.00}
+        {
+            "description": "Product A",
+            "quantity": 2,
+            "unit_price": 250.00,
+            "total": 500.00,
+        },
+        {
+            "description": "Product B",
+            "quantity": 1,
+            "unit_price": 1000.00,
+            "total": 1000.00,
+        },
     ],
-    "totals": {
-        "subtotal": 1500.00,
-        "tax": 120.00,
-        "total": 1620.00
-    }
+    "totals": {"subtotal": 1500.00, "tax": 120.00, "total": 1620.00},
 }
 ```
 
@@ -553,8 +561,10 @@ print(f"Summary Report URI: {document.summary_report_uri}")
 
 # Access individual section summaries
 for section in document.sections:
-    if section.attributes and 'summary_uri' in section.attributes:
-        print(f"Section {section.section_id} summary: {section.attributes['summary_uri']}")
+    if section.attributes and "summary_uri" in section.attributes:
+        print(
+            f"Section {section.section_id} summary: {section.attributes['summary_uri']}"
+        )
 ```
 
 This approach:
@@ -691,8 +701,7 @@ You can process multiple sections sequentially:
 # Process all sections in a document
 for section in document.sections:
     document = summarization_service.process_document_section(
-        document=document,
-        section_id=section.section_id
+        document=document, section_id=section.section_id
     )
 ```
 
@@ -701,24 +710,29 @@ Or process them in parallel for better performance:
 ```python
 from concurrent.futures import ThreadPoolExecutor
 
+
 def process_section(section_id):
     return summarization_service.process_document_section(
         document=document.copy(),  # Create a copy to avoid concurrency issues
-        section_id=section_id
+        section_id=section_id,
     )
+
 
 # Process sections in parallel
 with ThreadPoolExecutor(max_workers=4) as executor:
     section_ids = [section.section_id for section in document.sections]
     results = list(executor.map(process_section, section_ids))
-    
+
     # Merge results if needed
     # (This is a simplified example - you would need to merge the results properly)
     for result_doc in results:
         # Update the original document with section results
         for section in result_doc.sections:
             # Find matching section in original document
-            orig_section = next((s for s in document.sections if s.section_id == section.section_id), None)
+            orig_section = next(
+                (s for s in document.sections if s.section_id == section.section_id),
+                None,
+            )
             if orig_section and section.attributes:
                 if orig_section.attributes is None:
                     orig_section.attributes = {}

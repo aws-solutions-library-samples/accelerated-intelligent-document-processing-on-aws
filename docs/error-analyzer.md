@@ -1170,12 +1170,12 @@ patterns = ["ERROR", "Exception", "ValidationException", "Failed", "Timeout"]
 **Table Schema** (relevant fields):
 ```python
 {
-  "ObjectKey": "uploads/document.pdf",    # Partition key
-  "ObjectStatus": "FAILED",               # Document status
-  "ExecutionArn": "arn:aws:states:...",  # Step Functions ARN
-  "CompletionTime": "2025-01-03T15:30:00Z",
-  "ErrorMessage": "Processing failed...", # Optional error
-  "LastModified": "2025-01-03T15:30:00Z"
+    "ObjectKey": "uploads/document.pdf",  # Partition key
+    "ObjectStatus": "FAILED",  # Document status
+    "ExecutionArn": "arn:aws:states:...",  # Step Functions ARN
+    "CompletionTime": "2025-01-03T15:30:00Z",
+    "ErrorMessage": "Processing failed...",  # Optional error
+    "LastModified": "2025-01-03T15:30:00Z",
 }
 ```
 
@@ -1187,10 +1187,7 @@ response = table.get_item(Key={"ObjectKey": document_id})
 # Scan for recent failures
 response = table.scan(
     FilterExpression="ObjectStatus = :status AND CompletionTime > :time",
-    ExpressionAttributeValues={
-        ":status": "FAILED",
-        ":time": threshold_timestamp
-    }
+    ExpressionAttributeValues={":status": "FAILED", ":time": threshold_timestamp},
 )
 ```
 
@@ -1274,12 +1271,12 @@ to its configured model ID.
 **Cost Optimization**:
 ```python
 # Efficient queries
-max_log_events = 5           # Minimal context window usage
-time_range_hours = 1         # Recent errors only
+max_log_events = 5  # Minimal context window usage
+time_range_hours = 1  # Recent errors only
 
 # Expensive queries (use sparingly)
-max_log_events = 50          # Large context window
-time_range_hours = 168       # Full week scan
+max_log_events = 50  # Large context window
+time_range_hours = 168  # Full week scan
 ```
 
 **Token Usage**:

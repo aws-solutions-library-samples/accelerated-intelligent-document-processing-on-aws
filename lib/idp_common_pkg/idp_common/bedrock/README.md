@@ -20,7 +20,7 @@ response = invoke_model(
     system_prompt="You are a helpful assistant.",
     content=[{"text": "What are the main features of AWS Bedrock?"}],
     temperature=0.0,
-    top_k=5
+    top_k=5,
 )
 
 # Process the response
@@ -41,7 +41,7 @@ client = BedrockClient(
     max_retries=5,
     initial_backoff=1.5,
     max_backoff=300,
-    metrics_enabled=True
+    metrics_enabled=True,
 )
 
 # Invoke a model
@@ -49,7 +49,7 @@ response = client.invoke_model(
     model_id="anthropic.claude-3-sonnet-20240229-v1:0",
     system_prompt="You are a helpful assistant.",
     content=[{"text": "How does document processing work?"}],
-    temperature=0.0
+    temperature=0.0,
 )
 
 # Extract text using the helper method
@@ -105,7 +105,7 @@ from idp_common.bedrock.client import BedrockClient
 client = BedrockClient()
 embedding = client.generate_embedding(
     text="This document contains information about loan applications.",
-    model_id="amazon.titan-embed-text-v1"
+    model_id="amazon.titan-embed-text-v1",
 )
 
 # Use embedding for vector search, clustering, etc.
@@ -184,7 +184,7 @@ response = client.invoke_model(
     model_id="anthropic.claude-3-sonnet-20240229-v1:0",
     system_prompt="You are a helpful assistant.",
     content=content,
-    temperature=0.0
+    temperature=0.0,
 )
 ```
 
@@ -245,7 +245,9 @@ You can use multiple cachepoints in a single prompt and combine them with other 
 content = [
     {"text": "Static instructions for document processing<<CACHEPOINT>>"},
     {"image": {"url": "s3://bucket/document.png"}},
-    {"text": "Static analysis guidelines<<CACHEPOINT>>Dynamic query about the document"}
+    {
+        "text": "Static analysis guidelines<<CACHEPOINT>>Dynamic query about the document"
+    },
 ]
 ```
 
@@ -263,7 +265,8 @@ The Bedrock client includes detailed debug logging for cachepoint processing:
 
 ```python
 import logging
-logging.getLogger('idp_common.bedrock.client').setLevel(logging.DEBUG)
+
+logging.getLogger("idp_common.bedrock.client").setLevel(logging.DEBUG)
 
 # Now invoke_model calls will log detailed cachepoint processing information
 # including word counts and split points in the content
@@ -294,7 +297,7 @@ response = invoke_model(
     system_prompt="You are a helpful assistant.",
     content=[{"text": "Summarize this document."}],
     max_tokens=4000,
-    reasoning_effort="medium",   # OpenAI-only: minimal | low | medium | high
+    reasoning_effort="medium",  # OpenAI-only: minimal | low | medium | high
 )
 text = response["response"]["output"]["message"]["content"][0]["text"]
 ```
@@ -352,7 +355,7 @@ result = invoke_responses_api(
     max_tokens=4000,
     max_retries=3,
     context="Extraction",
-    output_schema=class_schema,        # opt-in; None = unchanged behaviour
+    output_schema=class_schema,  # opt-in; None = unchanged behaviour
     output_schema_name="Invoice",
 )
 ```
@@ -416,7 +419,7 @@ for item in stream_responses_api(
     reasoning_effort="low",
 ):
     if isinstance(item, str):
-        print(item, end="")        # incremental token delta
+        print(item, end="")  # incremental token delta
     else:
         metering = item["metering"]  # final usage record
 ```
@@ -426,7 +429,7 @@ for item in stream_responses_api(
 ```python
 from idp_common.bedrock import is_openai_responses_model
 
-is_openai_responses_model("openai.gpt-5.4")          # True
+is_openai_responses_model("openai.gpt-5.4")  # True
 is_openai_responses_model("us.anthropic.claude-...")  # False
 ```
 
@@ -457,7 +460,7 @@ Extract the following fields: {FIELDS}
 substitutions = {
     "DOCUMENT_TYPE": "invoice",
     "CONTENT": "Invoice #12345\nDate: 2023-05-15\nAmount: $1,250.00",
-    "FIELDS": "invoice_number, date, amount"
+    "FIELDS": "invoice_number, date, amount",
 }
 
 formatted_prompt = client.format_prompt(template, substitutions)
@@ -516,11 +519,15 @@ clean, name_map = sanitize_tool_schema(class_schema)
 prepared = prepare_schema(clean)
 if supports_structured_output(model_id) and prepared.fits:
     out = client.invoke_model(
-        model_id=model_id, system_prompt=system, content=content,
+        model_id=model_id,
+        system_prompt=system,
+        content=content,
         output_config=converse_output_config(prepared.schema, "extracted_fields"),
     )
     if out["response"]["stopReason"] == "end_turn":
-        fields = restore_names(json.loads(client.extract_text_from_response(out)), name_map)
+        fields = restore_names(
+            json.loads(client.extract_text_from_response(out)), name_map
+        )
 ```
 
 | Piece | What it does |
@@ -558,7 +565,7 @@ wire as a Converse tool, which is the strongest output-shape enforcement
 available on `bedrock-runtime`:
 
 ```python
-TOOL_CONFIG = {                      # build this ONCE per document class
+TOOL_CONFIG = {  # build this ONCE per document class
     "tools": [
         {
             "toolSpec": {
@@ -575,13 +582,15 @@ response = client.invoke_model(
     system_prompt="You extract fields from documents.",
     content=[{"text": document_text}],
     tool_config=TOOL_CONFIG,
-    tool_choice={"tool": {"name": "extract_fields"}},   # force the tool
+    tool_choice={"tool": {"name": "extract_fields"}},  # force the tool
 )
 
-data = client.extract_tool_use_from_response(response)   # dict, or None
+data = client.extract_tool_use_from_response(response)  # dict, or None
 if data is None:
     # A model can accept a toolConfig and still answer in prose.
-    data = json.loads(extract_json_from_text(client.extract_text_from_response(response)))
+    data = json.loads(
+        extract_json_from_text(client.extract_text_from_response(response))
+    )
 ```
 
 When both parameters are omitted (the default) the request is identical to one
@@ -635,9 +644,11 @@ renaming every field of every extraction. Do both halves yourself:
 ```python
 from idp_common.bedrock.tool_schema import restore_names, sanitize_tool_schema
 
-clean, name_map = sanitize_tool_schema(class_schema)   # "Account Number" -> "Account_Number"
+clean, name_map = sanitize_tool_schema(
+    class_schema
+)  # "Account Number" -> "Account_Number"
 response = client.invoke_model(..., tool_config=tool_config_for(clean))
-fields = restore_names(model_output, name_map)          # and back again
+fields = restore_names(model_output, name_map)  # and back again
 ```
 
 `sanitize_tool_schema` leaves an already-valid name **byte-identical** (so a
@@ -746,7 +757,10 @@ Passing `tool_config`/`tool_choice` for either route raises `ValueError` — the
 schema is never silently dropped. Branch beforehand if you need a text fallback:
 
 ```python
-from idp_common.bedrock.client import supports_tool_config, tool_config_unsupported_reason
+from idp_common.bedrock.client import (
+    supports_tool_config,
+    tool_config_unsupported_reason,
+)
 
 if supports_tool_config(model_id):
     ...  # tool-based path
@@ -843,7 +857,7 @@ response = invoke_model(
     model_id="anthropic.claude-3-sonnet-20240229-v1:0",
     system_prompt="You are a helpful assistant.",
     content=[{"text": "Tell me about security best practices."}],
-    temperature=0.0
+    temperature=0.0,
 )
 ```
 

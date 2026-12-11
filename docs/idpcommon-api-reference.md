@@ -41,7 +41,7 @@ document = Document(
     id="doc-123",
     input_bucket="my-bucket",
     input_key="documents/sample.pdf",
-    output_bucket="output-bucket"
+    output_bucket="output-bucket",
 )
 ```
 
@@ -211,7 +211,10 @@ document = service.evaluate_document(actual_document, expected_document)
 Validates extracted data against business rules using a two-step LLM approach.
 
 ```python
-from idp_common.rule_validation import RuleValidationService, RuleValidationOrchestratorService
+from idp_common.rule_validation import (
+    RuleValidationService,
+    RuleValidationOrchestratorService,
+)
 
 # Step 1: Fact extraction per section
 service = RuleValidationService(region="us-east-1", config=config)
@@ -219,7 +222,9 @@ document = service.validate_document(document)
 
 # Step 2: Orchestrated consolidation
 orchestrator = RuleValidationOrchestratorService(config=config)
-document = orchestrator.consolidate_and_save(document, config=config, multiple_sections=True)
+document = orchestrator.consolidate_and_save(
+    document, config=config, multiple_sections=True
+)
 ```
 
 **Features:** Concurrent rule processing, page-aware chunking, customizable recommendation options, JSON and Markdown output.
@@ -243,7 +248,9 @@ Analyzes a single document to identify its type and generate a JSON Schema.
 ```python
 from idp_common.discovery.classes_discovery import ClassesDiscovery
 
-discovery = ClassesDiscovery(input_bucket="bucket", input_prefix="doc.pdf", region="us-east-1")
+discovery = ClassesDiscovery(
+    input_bucket="bucket", input_prefix="doc.pdf", region="us-east-1"
+)
 result = discovery.discovery_classes_with_document(
     input_bucket="bucket", input_prefix="doc.pdf", save_to_config=False
 )
@@ -269,14 +276,14 @@ from idp_common.discovery.multi_document_discovery import MultiDocumentDiscovery
 discovery = MultiDocumentDiscovery(
     region="us-east-1",
     config={
-        "embedding_model_id": "us.cohere.embed-v4:0",        # Bedrock embedding model
+        "embedding_model_id": "us.cohere.embed-v4:0",  # Bedrock embedding model
         "analysis_model_id": "us.anthropic.claude-sonnet-4-6",  # Strands agent model
-        "max_documents": 500,                                  # Safety limit
-        "min_cluster_size": 2,                                 # Minimum docs per cluster
-        "num_sample_documents": 3,                             # Samples per cluster for analysis
-        "max_concurrent_embeddings": 5,                        # Parallel embedding calls
-        "max_concurrent_clusters": 3,                          # Parallel cluster analysis
-        "max_sample_size": 5,                                  # Max images sent to agent
+        "max_documents": 500,  # Safety limit
+        "min_cluster_size": 2,  # Minimum docs per cluster
+        "num_sample_documents": 3,  # Samples per cluster for analysis
+        "max_concurrent_embeddings": 5,  # Parallel embedding calls
+        "max_concurrent_clusters": 3,  # Parallel cluster analysis
+        "max_sample_size": 5,  # Max images sent to agent
     },
 )
 ```
@@ -305,10 +312,10 @@ The local pipeline processes documents from the local filesystem — no AWS infr
 
 ```python
 result = discovery.run_local_pipeline(
-    document_dir="/path/to/documents/",   # Scan directory recursively
+    document_dir="/path/to/documents/",  # Scan directory recursively
     # document_paths=["/path/a.pdf", "/path/b.png"],  # OR explicit file list
-    config_version="lending",             # Optional: profile to save results to
-    progress_callback=my_callback,        # Optional: callable(step_name, step_data)
+    config_version="lending",  # Optional: profile to save results to
+    progress_callback=my_callback,  # Optional: callable(step_name, step_data)
 )
 
 print(f"Found {result.num_clusters} clusters from {result.total_documents} documents")
@@ -340,7 +347,7 @@ for cls in result.discovered_classes:
 ```python
 paths = discovery.list_local_documents(
     document_dir="/path/to/documents/",  # Recursive scan
-    max_documents=500,                   # Safety limit
+    max_documents=500,  # Safety limit
 )
 # Returns: ["/abs/path/invoice1.pdf", "/abs/path/w2.png", ...]
 ```
@@ -378,8 +385,8 @@ The S3 pipeline processes documents stored in Amazon S3. Designed for use with S
 result = discovery.run_full_pipeline(
     bucket="my-bucket",
     prefix="documents/batch-001/",
-    config_version="lending",             # Optional: profile to save results to
-    progress_callback=my_callback,        # Optional
+    config_version="lending",  # Optional: profile to save results to
+    progress_callback=my_callback,  # Optional
 )
 ```
 
@@ -394,7 +401,9 @@ result = discovery.run_full_pipeline(
 
 ```python
 # Step 1: List documents in S3
-s3_keys = discovery.list_documents(bucket="my-bucket", prefix="docs/", max_documents=500)
+s3_keys = discovery.list_documents(
+    bucket="my-bucket", prefix="docs/", max_documents=500
+)
 
 # Step 2: Generate embeddings
 embedding_result = discovery.generate_embeddings(
@@ -405,7 +414,9 @@ embedding_result = discovery.generate_embeddings(
 cluster_result = discovery.cluster_documents(embedding_result)
 
 # Step 4: Load images for analysis
-images = discovery._load_images_for_analysis(bucket="my-bucket", s3_keys=embedding_result.valid_keys)
+images = discovery._load_images_for_analysis(
+    bucket="my-bucket", s3_keys=embedding_result.valid_keys
+)
 
 # Step 5: Analyze each cluster (suitable for Step Functions Map iteration)
 for cluster_id in range(cluster_result.num_clusters):
@@ -415,8 +426,12 @@ for cluster_id in range(cluster_result.num_clusters):
 report = discovery.reflect(discovered_classes)
 
 # Step 7: Save to config (optional)
-saved = discovery.save_to_config(discovered_classes, config_version="lending",
-                                  input_bucket="my-bucket", input_prefix="docs/")
+saved = discovery.save_to_config(
+    discovered_classes,
+    config_version="lending",
+    input_bucket="my-bucket",
+    input_prefix="docs/",
+)
 ```
 
 | Method | Description |
@@ -506,7 +521,9 @@ Dynamic Pydantic v2 model generation from JSON Schema definitions.
 ```python
 from idp_common.schema import create_pydantic_model_from_json_schema
 
-Model = create_pydantic_model_from_json_schema(schema=schema_dict, class_label="Invoice")
+Model = create_pydantic_model_from_json_schema(
+    schema=schema_dict, class_label="Invoice"
+)
 validated = Model(**extracted_data)
 ```
 

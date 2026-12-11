@@ -352,7 +352,7 @@ config = {
             "temperature": 0.0,
             "top_k": 5,
             "system_prompt": "You are an evaluator that helps determine if the predicted and expected values match...",
-            "task_prompt": "I need to evaluate attribute extraction for a document of class: {DOCUMENT_CLASS}..."
+            "task_prompt": "I need to evaluate attribute extraction for a document of class: {DOCUMENT_CLASS}...",
         }
     },
     # Classes are JSON Schema documents with x-aws-idp-* extensions. The class
@@ -376,31 +376,31 @@ config = {
                             "type": "string",
                             "description": "House or building number",
                             "x-aws-idp-evaluation-method": "FUZZY",
-                            "x-aws-idp-evaluation-threshold": "0.9"
+                            "x-aws-idp-evaluation-threshold": "0.9",
                         },
                         "Street Name": {
                             "type": "string",
                             "description": "Name of the street",
                             "x-aws-idp-evaluation-method": "FUZZY",
-                            "x-aws-idp-evaluation-threshold": "0.8"
+                            "x-aws-idp-evaluation-threshold": "0.8",
                         },
                         "City": {
                             "type": "string",
                             "description": "City name",
                             "x-aws-idp-evaluation-method": "FUZZY",
-                            "x-aws-idp-evaluation-threshold": "0.9"
+                            "x-aws-idp-evaluation-threshold": "0.9",
                         },
                         "State": {
                             "type": "string",
                             "description": "State abbreviation",
-                            "x-aws-idp-evaluation-method": "EXACT"
+                            "x-aws-idp-evaluation-method": "EXACT",
                         },
                         "ZIP Code": {
                             "type": "string",
                             "description": "Postal code",
-                            "x-aws-idp-evaluation-method": "EXACT"
-                        }
-                    }
+                            "x-aws-idp-evaluation-method": "EXACT",
+                        },
+                    },
                 },
                 # Repeated item structure, referenced from a list property
                 "Transaction": {
@@ -410,50 +410,50 @@ config = {
                             "type": "string",
                             "description": "Transaction date",
                             "x-aws-idp-evaluation-method": "FUZZY",
-                            "x-aws-idp-evaluation-threshold": "0.9"
+                            "x-aws-idp-evaluation-threshold": "0.9",
                         },
                         "Description": {
                             "type": "string",
                             "description": "Transaction description or merchant name",
                             "x-aws-idp-evaluation-method": "SEMANTIC",
-                            "x-aws-idp-evaluation-threshold": "0.7"
+                            "x-aws-idp-evaluation-threshold": "0.7",
                         },
                         "Amount": {
                             "type": "number",
                             "description": "Transaction amount",
-                            "x-aws-idp-evaluation-method": "NUMERIC_EXACT"
-                        }
-                    }
-                }
+                            "x-aws-idp-evaluation-method": "NUMERIC_EXACT",
+                        },
+                    },
+                },
             },
             "properties": {
                 # Scalar fields
                 "Account Number": {
                     "type": "string",
                     "description": "Primary account identifier",
-                    "x-aws-idp-evaluation-method": "EXACT"
+                    "x-aws-idp-evaluation-method": "EXACT",
                 },
                 "Statement Period": {
                     "type": "string",
                     "description": "Statement period (e.g., January 2024)",
                     "x-aws-idp-evaluation-method": "FUZZY",
-                    "x-aws-idp-evaluation-threshold": "0.8"
+                    "x-aws-idp-evaluation-threshold": "0.8",
                 },
                 # Nested object
                 "Account Holder Address": {
                     "description": "Complete address information for the account holder",
-                    "$ref": "#/$defs/Account Holder Address"
+                    "$ref": "#/$defs/Account Holder Address",
                 },
                 # List of items with a consistent structure
                 "Transactions": {
                     "type": "array",
                     "description": "List of all transactions in the statement period",
                     "x-aws-idp-list-item-description": "Individual transaction record",
-                    "items": {"$ref": "#/$defs/Transaction"}
-                }
-            }
+                    "items": {"$ref": "#/$defs/Transaction"},
+                },
+            },
         }
-    ]
+    ],
 }
 
 # Create evaluation service
@@ -461,8 +461,7 @@ evaluation_service = evaluation.EvaluationService(config=config)
 
 # Evaluate documents (stores results in S3 by default)
 result_document = evaluation_service.evaluate_document(
-    actual_document=processed_document,
-    expected_document=expected_document
+    actual_document=processed_document, expected_document=expected_document
 )
 
 # Access evaluation report URI
@@ -477,7 +476,7 @@ section_results = evaluation_result.section_results
 memory_only_document = evaluation_service.evaluate_document(
     actual_document=processed_document,
     expected_document=expected_document,
-    store_results=False
+    store_results=False,
 )
 ```
 
@@ -878,17 +877,17 @@ The EvaluationService can automatically discover and evaluate attributes that ex
 ```python
 # Sample extracted data may have more attributes than configured
 actual_results = {
-    "invoice_number": "INV-12345",          # In configuration
-    "amount_due": 1250.00,                  # In configuration
-    "issue_date": "2023-01-15",             # Not in configuration
-    "due_date": "2023-02-15"                # Not in configuration
+    "invoice_number": "INV-12345",  # In configuration
+    "amount_due": 1250.00,  # In configuration
+    "issue_date": "2023-01-15",  # Not in configuration
+    "due_date": "2023-02-15",  # Not in configuration
 }
 
 expected_results = {
-    "invoice_number": "INV-12345",          # In configuration
-    "amount_due": "$1,250.00",              # In configuration 
-    "issue_date": "01/15/2023",             # Not in configuration
-    "reference_number": "REF-98765"         # Not in configuration, missing in actual
+    "invoice_number": "INV-12345",  # In configuration
+    "amount_due": "$1,250.00",  # In configuration
+    "issue_date": "01/15/2023",  # Not in configuration
+    "reference_number": "REF-98765",  # Not in configuration, missing in actual
 }
 
 # The service will:
@@ -966,11 +965,7 @@ Basic single-value extractions that are evaluated directly:
 
 ```python
 # Configuration
-{
-    "name": "Account Number",
-    "attributeType": "simple",
-    "evaluation_method": "EXACT"
-}
+{"name": "Account Number", "attributeType": "simple", "evaluation_method": "EXACT"}
 
 # Flattened attribute name: "Account Number"
 # Evaluation: Direct comparison using EXACT method
@@ -988,14 +983,10 @@ Nested object structures where each sub-attribute is evaluated individually:
         {
             "name": "Street Number",
             "evaluation_method": "FUZZY",
-            "evaluation_threshold": 0.9
+            "evaluation_threshold": 0.9,
         },
-        {
-            "name": "City",
-            "evaluation_method": "FUZZY", 
-            "evaluation_threshold": 0.9
-        }
-    ]
+        {"name": "City", "evaluation_method": "FUZZY", "evaluation_threshold": 0.9},
+    ],
 }
 
 # Flattened attribute names:
@@ -1013,17 +1004,10 @@ Arrays of items where each item's attributes are evaluated individually:
     "attributeType": "list",
     "listItemTemplate": {
         "itemAttributes": [
-            {
-                "name": "Date",
-                "evaluation_method": "FUZZY",
-                "evaluation_threshold": 0.9
-            },
-            {
-                "name": "Amount",
-                "evaluation_method": "NUMERIC_EXACT"
-            }
+            {"name": "Date", "evaluation_method": "FUZZY", "evaluation_threshold": 0.9},
+            {"name": "Amount", "evaluation_method": "NUMERIC_EXACT"},
         ]
-    }
+    },
 }
 
 # Flattened attribute names for each transaction:
@@ -1228,16 +1212,16 @@ page_level = {
             "ground_truth_class": "Invoice",
             "predicted_class": "Invoice",
             "correct": True,
-            "predicted_confidence": 0.91
+            "predicted_confidence": 0.91,
         },
         {
             "page_index": 5,
             "ground_truth_class": "W2",
             "predicted_class": "Receipt",
             "correct": False,
-            "predicted_confidence": 0.48
-        }
-    ]
+            "predicted_confidence": 0.48,
+        },
+    ],
 }
 ```
 
@@ -1275,9 +1259,9 @@ split_no_order = {
             "ground_truth_pages": [0, 1, 2],
             "matched": True,
             "predicted_class": "Invoice",
-            "predicted_pages": [2, 0, 1]  # Different order, but same pages
+            "predicted_pages": [2, 0, 1],  # Different order, but same pages
         }
-    ]
+    ],
 }
 ```
 
@@ -1308,7 +1292,7 @@ split_with_order = {
             "matched": True,
             "order_matched": True,
             "predicted_class": "Invoice",
-            "predicted_pages": [0, 1, 2]  # Exact match including order
+            "predicted_pages": [0, 1, 2],  # Exact match including order
         },
         {
             "section_id": "section_2",
@@ -1317,9 +1301,9 @@ split_with_order = {
             "matched": False,
             "order_matched": False,
             "predicted_class": "W2",
-            "predicted_pages": [4, 3]  # Wrong order
-        }
-    ]
+            "predicted_pages": [4, 3],  # Wrong order
+        },
+    ],
 }
 ```
 
@@ -1337,8 +1321,7 @@ Document split classification metrics are automatically calculated during docume
 ```python
 # Automatic integration during evaluation
 result_document = evaluation_service.evaluate_document(
-    actual_document=processed_document,
-    expected_document=expected_document
+    actual_document=processed_document, expected_document=expected_document
 )
 
 # Split classification results are included in evaluation output

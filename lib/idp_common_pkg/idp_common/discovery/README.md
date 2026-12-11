@@ -26,16 +26,14 @@ from idp_common.discovery.classes_discovery import ClassesDiscovery
 
 # Initialize with S3 document location
 discovery = ClassesDiscovery(
-    input_bucket="my-bucket",
-    input_prefix="documents/sample.pdf",
-    region="us-east-1"
+    input_bucket="my-bucket", input_prefix="documents/sample.pdf", region="us-east-1"
 )
 
 # Discover document classes and generate schema
 result = discovery.discovery_classes_with_document(
     input_bucket="my-bucket",
     input_prefix="documents/sample.pdf",
-    save_to_config=False  # Don't save to DynamoDB
+    save_to_config=False,  # Don't save to DynamoDB
 )
 
 schema = result["schema"]  # JSON Schema dict
@@ -52,7 +50,7 @@ result = discovery.discovery_classes_with_document(
     input_bucket="local",
     input_prefix="sample.pdf",
     file_bytes=file_bytes,
-    save_to_config=False
+    save_to_config=False,
 )
 ```
 
@@ -64,7 +62,7 @@ result = discovery.discovery_classes_with_document(
     input_bucket="my-bucket",
     input_prefix="documents/packet.pdf",
     page_range="3-5",  # Only pages 3-5
-    save_to_config=False
+    save_to_config=False,
 )
 ```
 
@@ -75,7 +73,7 @@ result = discovery.discovery_classes_with_document(
     input_bucket="my-bucket",
     input_prefix="documents/sample.pdf",
     ground_truth_attributes={"invoice_number": "INV-001", "date": "2024-01-15"},
-    save_to_config=False
+    save_to_config=False,
 )
 ```
 
@@ -85,8 +83,7 @@ For packets, auto-detect section boundaries:
 
 ```python
 sections = discovery.auto_detect_sections(
-    input_bucket="my-bucket",
-    input_prefix="documents/packet.pdf"
+    input_bucket="my-bucket", input_prefix="documents/packet.pdf"
 )
 # Returns: [{"start": 1, "end": 3, "type": "W2 Form"}, {"start": 4, "end": 6, "type": "Invoice"}]
 ```
@@ -100,7 +97,7 @@ result = discovery.discovery_classes_with_document(
     input_bucket="my-bucket",
     input_prefix="documents/w2.pdf",
     class_name_hint="W2 Tax Form",
-    save_to_config=False
+    save_to_config=False,
 )
 ```
 
@@ -452,10 +449,7 @@ The discovery module is also accessible through the IDP SDK:
 from idp_sdk import IDPClient
 
 client = IDPClient(stack_name="my-stack")
-result = client.discovery.run(
-    file="sample.pdf",
-    class_name_hint="Invoice"
-)
+result = client.discovery.run(file="sample.pdf", class_name_hint="Invoice")
 ```
 
 ## Related Documentation

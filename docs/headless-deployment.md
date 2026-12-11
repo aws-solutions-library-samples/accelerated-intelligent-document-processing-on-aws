@@ -261,7 +261,7 @@ print("Headless template URL:", result.headless_template_url)
 transform_result = client.publish.transform_template_headless(
     source_template="./.aws-sam/idp-main.yaml",
     output_path="./.aws-sam/idp-headless.yaml",
-    update_govcloud_config=False,   # set True for GovCloud defaults
+    update_govcloud_config=False,  # set True for GovCloud defaults
 )
 print("Headless template written to:", transform_result.output_path)
 ```

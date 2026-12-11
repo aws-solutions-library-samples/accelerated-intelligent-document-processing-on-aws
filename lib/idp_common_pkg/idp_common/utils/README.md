@@ -43,7 +43,7 @@ from idp_common.utils import merge_metering_data
 # Merge token usage from multiple LLM calls
 combined = merge_metering_data(
     existing={"inputTokens": 100, "outputTokens": 50, "requests": 1},
-    new={"inputTokens": 200, "outputTokens": 75, "requests": 1}
+    new={"inputTokens": 200, "outputTokens": 75, "requests": 1},
 )
 # Returns: {"inputTokens": 300, "outputTokens": 125, "requests": 2}
 ```

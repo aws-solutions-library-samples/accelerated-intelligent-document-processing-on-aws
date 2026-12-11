@@ -2675,8 +2675,12 @@ working bucket:
 ```python
 # build the exact zip the step would upload
 import importlib.util, sys
-spec = importlib.util.spec_from_file_location("cb", "scripts/sdlc/codebuild_deployment.py")
-cb = importlib.util.module_from_spec(spec); spec.loader.exec_module(cb)
+
+spec = importlib.util.spec_from_file_location(
+    "cb", "scripts/sdlc/codebuild_deployment.py"
+)
+cb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cb)
 cb._build_hook_zip("/tmp/hook.zip")
 ```
 

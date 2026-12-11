@@ -87,7 +87,9 @@ notify(
 )
 
 # Several users
-notify(type_id="...", title="...", source="...", users=["a@example.com", "b@example.com"])
+notify(
+    type_id="...", title="...", source="...", users=["a@example.com", "b@example.com"]
+)
 
 # A Cognito group, expanded to its current members at write time
 notify(type_id="...", title="...", source="...", groups=["Admin"], severity="warning")

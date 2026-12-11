@@ -62,16 +62,17 @@ class Document:
     """
     Core document type that is passed through the processing pipeline.
     Each processing step enriches this object.
-    
+
     The Document class provides comprehensive support for handling large documents
     in Step Functions workflows through automatic compression and decompression.
     """
+
     # Core identifiers
-    id: Optional[str] = None            # Generated document ID
+    id: Optional[str] = None  # Generated document ID
     input_bucket: Optional[str] = None  # S3 bucket containing the input document
-    input_key: Optional[str] = None     # S3 key of the input document
-    output_bucket: Optional[str] = None # S3 bucket for processing outputs
-    
+    input_key: Optional[str] = None  # S3 key of the input document
+    output_bucket: Optional[str] = None  # S3 bucket for processing outputs
+
     # Processing state and timing
     status: Status = Status.QUEUED
     initial_event_time: Optional[str] = None
@@ -79,13 +80,13 @@ class Document:
     start_time: Optional[str] = None
     completion_time: Optional[str] = None
     workflow_execution_arn: Optional[str] = None
-    
+
     # Document content details
     num_pages: int = 0
     pages: Dict[str, Page] = field(default_factory=dict)
     sections: List[Section] = field(default_factory=list)
     summary_report_uri: Optional[str] = None
-    
+
     # Processing metadata
     metering: Dict[str, Any] = field(default_factory=dict)
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -98,7 +99,7 @@ class Document:
     evaluation_result: Any = None
     summarization_result: Any = None
     errors: List[str] = field(default_factory=list)
-    
+
     # HITL metadata
     hitl_metadata: List[HitlMetadata] = field(default_factory=list)
     hitl_status: Optional[str] = None
@@ -107,7 +108,7 @@ class Document:
     # See "The two review lists are Optional on purpose" below.
     hitl_sections_pending: Optional[List[str]] = None
     hitl_sections_completed: Optional[List[str]] = None
-    
+
     # Confidence alerts
     confidence_alert_count: int = 0
     # Required fields left absent, summed over sections
@@ -177,6 +178,7 @@ The `Page` class represents individual pages within a document:
 @dataclass
 class Page:
     """Represents a single page in a document."""
+
     page_id: str
     image_uri: Optional[str] = None
     raw_text_uri: Optional[str] = None
@@ -202,6 +204,7 @@ The `Section` class represents a logical section of the document (typically with
 @dataclass
 class Section:
     """Represents a section of pages with the same classification."""
+
     section_id: str
     classification: str
     confidence: float = 1.0
@@ -219,9 +222,14 @@ The document processing status is represented by the `Status` enum:
 ```python
 class Status(Enum):
     """Document processing status."""
+
     PENDING_UPLOAD = "PENDING_UPLOAD"  # Jobs API: a job before its files arrive (never a document status)
-    IN_PROGRESS = "IN_PROGRESS"  # Jobs API: a job file being processed (never a document status)
-    MALWARE_SCANNING = "MALWARE_SCANNING"  # Held at the ingest gate awaiting a GuardDuty verdict
+    IN_PROGRESS = (
+        "IN_PROGRESS"  # Jobs API: a job file being processed (never a document status)
+    )
+    MALWARE_SCANNING = (
+        "MALWARE_SCANNING"  # Held at the ingest gate awaiting a GuardDuty verdict
+    )
     QUEUED = "QUEUED"  # Initial state
     RUNNING = "RUNNING"  # Workflow started
     PREPROCESSING = "PREPROCESSING"  # Preprocessing hook running (e.g. PII redaction)
@@ -232,17 +240,25 @@ class Status(Enum):
     POSTPROCESSING = "POSTPROCESSING"  # Post-processing
     HITL_IN_PROGRESS = "HITL_IN_PROGRESS"  # Held in a review queue
     SUMMARIZING = "SUMMARIZING"  # Document summarization
-    RULE_VALIDATION_POLICY_CLASSIFICATION = "RULE_VALIDATION_POLICY_CLASSIFICATION"  # Policy classification
+    RULE_VALIDATION_POLICY_CLASSIFICATION = (
+        "RULE_VALIDATION_POLICY_CLASSIFICATION"  # Policy classification
+    )
     RULE_VALIDATION = "RULE_VALIDATION"  # Policy rule validation
-    RULE_VALIDATION_ORCHESTRATOR = "RULE_VALIDATION_ORCHESTRATOR"  # Policy rule consolidation
+    RULE_VALIDATION_ORCHESTRATOR = (
+        "RULE_VALIDATION_ORCHESTRATOR"  # Policy rule consolidation
+    )
     EVALUATING = "EVALUATING"  # Evaluation
     COMPLETED = "COMPLETED"  # All processing completed
     FAILED = "FAILED"  # Processing failed
     ABORTED = "ABORTED"  # User cancelled
-    REDACTED_SUPERSEDED = "REDACTED_SUPERSEDED"  # Original superseded by its redacted copy
+    REDACTED_SUPERSEDED = (
+        "REDACTED_SUPERSEDED"  # Original superseded by its redacted copy
+    )
     REJECTED = "REJECTED"  # A reviewer rejected the document (terminal, not success)
     QUARANTINED = "QUARANTINED"  # Malware found at the ingest gate; never processed
-    MALWARE_SCAN_FAILED = "MALWARE_SCAN_FAILED"  # No malware verdict obtainable; refused (fail-closed)
+    MALWARE_SCAN_FAILED = (
+        "MALWARE_SCAN_FAILED"  # No malware verdict obtainable; refused (fail-closed)
+    )
 ```
 
 `PENDING_UPLOAD` and `IN_PROGRESS` are members, but they are Jobs API
@@ -293,17 +309,15 @@ document = Document.from_compressed_or_dict(data, working_bucket)
 ```python
 # Handle input - automatically detects and decompresses if needed
 document = Document.load_document(
-    event_data=event["document"], 
-    working_bucket=working_bucket, 
-    logger=logger
+    event_data=event["document"], working_bucket=working_bucket, logger=logger
 )
 
 # Prepare output - automatically compresses if document is large
 response_data = document.serialize_document(
-    working_bucket=working_bucket, 
-    step_name="classification", 
+    working_bucket=working_bucket,
+    step_name="classification",
     logger=logger,
-    size_threshold_kb=200  # Optional: custom threshold
+    size_threshold_kb=200,  # Optional: custom threshold
 )
 ```
 
@@ -325,7 +339,7 @@ document = Document(
     id="doc-123",
     input_bucket="my-input-bucket",
     input_key="documents/sample.pdf",
-    output_bucket="my-output-bucket"
+    output_bucket="my-output-bucket",
 )
 
 # Create from an S3 event
@@ -369,17 +383,15 @@ section = document.sections[0]
 pages = [document.pages[page_id] for page_id in section.page_ids]
 
 # Add a new section
-document.sections.append(Section(
-    section_id="new-section",
-    classification="invoice",
-    page_ids=["1", "2", "3"]
-))
+document.sections.append(
+    Section(
+        section_id="new-section", classification="invoice", page_ids=["1", "2", "3"]
+    )
+)
 
 # Add a new page
 document.pages["new-page"] = Page(
-    page_id="new-page",
-    image_uri="s3://bucket/image.jpg",
-    classification="form"
+    page_id="new-page", image_uri="s3://bucket/image.jpg", classification="form"
 )
 ```
 
@@ -394,7 +406,7 @@ document = Document(
     input_bucket="input-bucket",
     input_key="invoices/invoice-123.pdf",
     output_bucket="output-bucket",
-    status=Status.RUNNING
+    status=Status.RUNNING,
 )
 
 # Add pages
@@ -404,7 +416,7 @@ document.pages["1"] = Page(
     raw_text_uri="s3://output-bucket/invoices/invoice-123.pdf/pages/1/rawText.json",
     parsed_text_uri="s3://output-bucket/invoices/invoice-123.pdf/pages/1/result.json",
     classification="invoice",
-    confidence=0.98
+    confidence=0.98,
 )
 
 document.pages["2"] = Page(
@@ -413,20 +425,22 @@ document.pages["2"] = Page(
     raw_text_uri="s3://output-bucket/invoices/invoice-123.pdf/pages/2/rawText.json",
     parsed_text_uri="s3://output-bucket/invoices/invoice-123.pdf/pages/2/result.json",
     classification="invoice",
-    confidence=0.97
+    confidence=0.97,
 )
 
 # Update number of pages
 document.num_pages = len(document.pages)
 
 # Add a section
-document.sections.append(Section(
-    section_id="1",
-    classification="invoice",
-    confidence=0.98,
-    page_ids=["1", "2"],
-    extraction_result_uri="s3://output-bucket/invoices/invoice-123.pdf/sections/1/result.json"
-))
+document.sections.append(
+    Section(
+        section_id="1",
+        classification="invoice",
+        confidence=0.98,
+        page_ids=["1", "2"],
+        extraction_result_uri="s3://output-bucket/invoices/invoice-123.pdf/sections/1/result.json",
+    )
+)
 ```
 
 ## 📊 Loading a Document for Evaluation Example
@@ -439,8 +453,7 @@ actual_document = Document.from_dict(processed_result["document"])
 
 # Load expected document from baseline files
 expected_document = Document.from_s3(
-    bucket="baseline-bucket",
-    input_key=actual_document.input_key
+    bucket="baseline-bucket", input_key=actual_document.input_key
 )
 
 # Now both documents can be compared for evaluation
@@ -472,7 +485,9 @@ document = rule_validation_service.validate_document(document)
 
 # Rule Validation Orchestration
 orchestrator = rule_validation.RuleValidationOrchestratorService(config=config)
-document = orchestrator.consolidate_and_save(document, config=config, multiple_sections=True)
+document = orchestrator.consolidate_and_save(
+    document, config=config, multiple_sections=True
+)
 
 # Document Evaluation
 evaluation_service = evaluation.EvaluationService(config=config)
@@ -480,11 +495,16 @@ document = evaluation_service.evaluate_document(document, expected_document)
 
 # Document Class Discovery (generates JSON Schema for new document types)
 from idp_common.discovery.classes_discovery import ClassesDiscovery
-discovery = ClassesDiscovery(input_bucket="bucket", input_prefix="doc.pdf", region="us-west-2")
+
+discovery = ClassesDiscovery(
+    input_bucket="bucket", input_prefix="doc.pdf", region="us-west-2"
+)
 # With local file bytes (no S3 read):
 result = discovery.discovery_classes_with_document(
-    input_bucket="local", input_prefix="doc.pdf",
-    file_bytes=open("doc.pdf", "rb").read(), save_to_config=False
+    input_bucket="local",
+    input_prefix="doc.pdf",
+    file_bytes=open("doc.pdf", "rb").read(),
+    save_to_config=False,
 )
 schema = result["schema"]  # JSON Schema dict
 
@@ -504,15 +524,19 @@ opportunity there is.
 
 ```python
 from idp_common.document_failure import (
-    RULE_VALIDATION_FAILED_CODE, RULE_VALIDATION_FAILED_MESSAGE,
-    RULE_VALIDATION_STAGE, SectionDiagnosis,
-    persist_failed_section, persist_failed_document, summarize_errors,
+    RULE_VALIDATION_FAILED_CODE,
+    RULE_VALIDATION_FAILED_MESSAGE,
+    RULE_VALIDATION_STAGE,
+    SectionDiagnosis,
+    persist_failed_section,
+    persist_failed_document,
+    summarize_errors,
 )
 
 try:
     document = service.do_work(document)
 except Exception as error:
-    persist_failed_section(            # one section, atomic — use inside a Map
+    persist_failed_section(  # one section, atomic — use inside a Map
         document_service=document_service,
         document=document,
         error=error,
@@ -520,13 +544,15 @@ except Exception as error:
             section_id=section_id,
             stage=RULE_VALIDATION_STAGE,
             code=RULE_VALIDATION_FAILED_CODE,
-            message=RULE_VALIDATION_FAILED_MESSAGE,        # fixed template
-            root_cause=summarize_errors(document.errors,   # variable text
-                                        fallback=f"{type(error).__name__}: {error}"),
+            message=RULE_VALIDATION_FAILED_MESSAGE,  # fixed template
+            root_cause=summarize_errors(
+                document.errors,  # variable text
+                fallback=f"{type(error).__name__}: {error}",
+            ),
         ),
         section_index=section_index,
     )
-    raise                              # unchanged: same type, message, traceback
+    raise  # unchanged: same type, message, traceback
 ```
 
 Pick the writer by what the handler owns. `persist_failed_section` issues
@@ -646,8 +672,8 @@ four callers answered it separately and each got it wrong in its own way.
 ```python
 from idp_common.stepfunctions_history import failing_state, terminal_failure
 
-state = failing_state(events)          # events in either direction; None if unknowable
-failure = terminal_failure(events)     # + the error text; None if nothing failed
+state = failing_state(events)  # events in either direction; None if unknowable
+failure = terminal_failure(events)  # + the error text; None if nothing failed
 ```
 
 The four are the error-analyzer agent tool, the CodeBuild deployment harness, the

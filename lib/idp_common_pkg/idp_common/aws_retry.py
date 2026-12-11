@@ -34,9 +34,13 @@ under ``legacy``, usually ends in one sooner now, and in about 0.2% of such call
 ends in the dispatcher's timeout instead. ``test_aws_retry`` computes the bound from
 botocore's own backoff so it cannot drift from this text. The mode is stated rather
 than inherited, so a later botocore default cannot change it unnoticed. The settings
-travel with ``idp_common``, so they apply wherever its clients are built: in the
+apply to exactly these clients: ``DynamoDBClient`` (the tracking table, and the
+review, history and notification stores built on it), ``ConfigurationManager``'s
+table, ``s3.get_s3_client()``, the S3 clients ``Document`` builds, and
+``ConfigRevisionStore``. They travel with ``idp_common``, so they hold in the
 container images, which bundle botocore 1.44, and on the shared layers, which use the
-Lambda runtime's botocore.
+Lambda runtime's botocore. Every other client, in ``idp_common`` and in the Lambda
+handlers, takes botocore's default.
 
 ``standard`` mode also keeps a per-client retry quota: under sustained failure a
 long-lived client stops retrying after a run of failed calls and starts again as

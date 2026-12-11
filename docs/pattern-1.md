@@ -153,15 +153,15 @@ Implements exponential backoff with retry handling for transient errors:
 ```python
 MAX_RETRIES = 7
 INITIAL_BACKOFF = 2  # seconds
-MAX_BACKOFF = 300   # 5 minutes
+MAX_BACKOFF = 300  # 5 minutes
 
 # Retryable error codes
 retryable_errors = [
-    'ThrottlingException',
-    'ServiceQuotaExceededException',
-    'RequestLimitExceeded',
-    'TooManyRequestsException',
-    'InternalServerException'
+    "ThrottlingException",
+    "ServiceQuotaExceededException",
+    "RequestLimitExceeded",
+    "TooManyRequestsException",
+    "InternalServerException",
 ]
 ```
 
@@ -178,22 +178,16 @@ retryable_errors = [
 ```python
 # Example BDA invocation payload
 payload = {
-    "inputConfiguration": {
-        "s3Uri": input_s3_uri
-    },
-    "outputConfiguration": {
-        "s3Uri": output_s3_uri
-    },
+    "inputConfiguration": {"s3Uri": input_s3_uri},
+    "outputConfiguration": {"s3Uri": output_s3_uri},
     "dataAutomationConfiguration": {
         "dataAutomationProjectArn": data_project_arn,
-        "stage": "LIVE"
+        "stage": "LIVE",
     },
     "dataAutomationProfileArn": f"arn:aws:bedrock:{region}:{account_id}:data-automation-profile/us.data-automation-v1",
     "notificationConfiguration": {
-        "eventBridgeConfiguration": {
-            "eventBridgeEnabled": True
-        }
-    }
+        "eventBridgeConfiguration": {"eventBridgeEnabled": True}
+    },
 }
 ```
 

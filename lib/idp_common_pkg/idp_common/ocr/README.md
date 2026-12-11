@@ -167,14 +167,14 @@ document = Document(
     id="doc-123",
     input_bucket="input-bucket",
     input_key="document.pdf",
-    output_bucket="output-bucket"
+    output_bucket="output-bucket",
 )
 
 # Initialize OCR service with config dictionary
 ocr_service = ocr.OcrService(
-    region='us-east-1',
+    region="us-east-1",
     config=config,  # Pass entire config dictionary
-    backend='textract'  # Optional: override backend from config
+    backend="textract",  # Optional: override backend from config
 )
 
 # Process document - this will automatically get the PDF from S3
@@ -231,12 +231,12 @@ unreadable one are logged differently); it is not processed again.
 ```python
 # The old pattern with individual parameters is still supported but deprecated
 ocr_service = ocr.OcrService(
-    region='us-east-1',
+    region="us-east-1",
     max_workers=20,
     enhanced_features=False,  # or ["TABLES", "FORMS"]
     dpi=300,  # the shipped default since #729; 150 loses faint characters
     resize_config={"target_width": 2600, "target_height": 3600},
-    backend='textract'
+    backend="textract",
 )
 ```
 
@@ -338,36 +338,33 @@ To migrate from the old pattern to the new pattern:
 1. **In Lambda functions:**
    ```python
    # Old pattern
-   features = [feature['name'] for feature in ocr_config.get("features", [])]
+   features = [feature["name"] for feature in ocr_config.get("features", [])]
    service = ocr.OcrService(
        region=region,
        max_workers=MAX_WORKERS,
        enhanced_features=features,
        resize_config=resize_config,
-       backend=backend
+       backend=backend,
    )
-   
+
    # New pattern
    config = get_config()
    service = ocr.OcrService(
        region=region,
        config=config,
-       backend=config.get("ocr", {}).get("backend", "textract")
+       backend=config.get("ocr", {}).get("backend", "textract"),
    )
    ```
 
 2. **In notebooks:**
    ```python
    # Old pattern
-   ocr_service = ocr.OcrService(
-       region=region,
-       enhanced_features=features
-   )
-   
+   ocr_service = ocr.OcrService(region=region, enhanced_features=features)
+
    # New pattern
    ocr_service = ocr.OcrService(
        region=region,
-       config=CONFIG  # Where CONFIG is your loaded configuration
+       config=CONFIG,  # Where CONFIG is your loaded configuration
    )
    ```
 
@@ -626,27 +623,26 @@ from idp_common import ocr
 from idp_common.models import Document
 
 # Initialize settings
-region = os.environ['AWS_REGION']
-MAX_WORKERS = int(os.environ.get('MAX_WORKERS', 20))
+region = os.environ["AWS_REGION"]
+MAX_WORKERS = int(os.environ.get("MAX_WORKERS", 20))
 
-def handler(event, context): 
+
+def handler(event, context):
     # Get document from event
     document = Document.from_dict(event["document"])
-    
+
     # Initialize the OCR service
     service = ocr.OcrService(
         region=region,
         max_workers=MAX_WORKERS,
-        enhanced_features=False  # Use basic OCR (or specify features as a list)
+        enhanced_features=False,  # Use basic OCR (or specify features as a list)
     )
-    
+
     # Process the document - the service will read the PDF content directly
     document = service.process_document(document)
-    
+
     # Return the document as a dict - it will be passed to the next function
-    return {
-        "document": document.to_dict()
-    }
+    return {"document": document.to_dict()}
 ```
 
 ## Roadmap

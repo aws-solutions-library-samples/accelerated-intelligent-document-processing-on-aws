@@ -19,15 +19,11 @@ config = {
     "model_finetuning": {
         "base_models": {
             "nova_lite": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-lite-v1:0:300k",
-            "nova_micro": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0:128k"
+            "nova_micro": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0:128k",
         },
         "hyperparameters": {
-            "default": {
-                "epochCount": "2",
-                "learningRate": "0.00001",
-                "batchSize": "1"
-            }
-        }
+            "default": {"epochCount": "2", "learningRate": "0.00001", "batchSize": "1"}
+        },
     }
 }
 service = ModelFinetuningService(region="us-east-1", config=config)
@@ -56,13 +52,9 @@ job_config = FinetuningJobConfig(
     role_arn="arn:aws:iam::123456789012:role/BedrockFinetuningRole",
     job_name="my-finetuning-job",
     model_name="my-finetuned-model",
-    hyperparameters={
-        "epochCount": "2",
-        "learningRate": "0.00001",
-        "batchSize": "1"
-    },
+    hyperparameters={"epochCount": "2", "learningRate": "0.00001", "batchSize": "1"},
     validation_split=0.2,  # Used if validation_data_uri not provided
-    model_type="nova"
+    model_type="nova",
 )
 
 # Create the job
@@ -102,7 +94,7 @@ final_status = service.wait_for_job_completion(
     job_arn,
     model_type="nova",
     polling_interval=60,  # Check every 60 seconds
-    max_wait_time=3600   # Maximum 1 hour
+    max_wait_time=3600,  # Maximum 1 hour
 )
 print(f"Final status: {final_status.status.value}")
 ```
@@ -130,7 +122,7 @@ throughput_config = ProvisionedThroughputConfig(
     model_id="arn:aws:bedrock:us-east-1:123456789012:custom-model/...",
     provisioned_model_name="my-provisioned-model",
     model_units=1,
-    model_type="nova"
+    model_type="nova",
 )
 
 # Create provisioned throughput
@@ -149,7 +141,9 @@ print(f"Provisioned Model ARN: {result.provisioned_model_arn}")
 Gets the status of provisioned throughput.
 
 ```python
-status = service.get_provisioned_throughput_status(provisioned_model_id, model_type="nova")
+status = service.get_provisioned_throughput_status(
+    provisioned_model_id, model_type="nova"
+)
 print(f"Status: {status.status}")
 ```
 
@@ -166,10 +160,7 @@ Waits for provisioned throughput to be ready.
 
 ```python
 final_status = service.wait_for_provisioning_completion(
-    provisioned_model_id,
-    model_type="nova",
-    polling_interval=60,
-    max_wait_time=1800
+    provisioned_model_id, model_type="nova", polling_interval=60, max_wait_time=1800
 )
 ```
 
@@ -187,7 +178,9 @@ final_status = service.wait_for_provisioning_completion(
 Deletes provisioned throughput to avoid ongoing costs.
 
 ```python
-response = service.delete_provisioned_throughput(provisioned_model_id, model_type="nova")
+response = service.delete_provisioned_throughput(
+    provisioned_model_id, model_type="nova"
+)
 ```
 
 **Parameters:**
@@ -206,20 +199,12 @@ config = {
     "model_finetuning": {
         "base_models": {
             "nova_lite": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-lite-v1:0:300k",
-            "nova_micro": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0:128k"
+            "nova_micro": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0:128k",
         },
         "hyperparameters": {
-            "default": {
-                "epochCount": "2",
-                "learningRate": "0.00001", 
-                "batchSize": "1"
-            },
-            "custom": {
-                "epochCount": "3",
-                "learningRate": "0.0001",
-                "batchSize": "1"
-            }
-        }
+            "default": {"epochCount": "2", "learningRate": "0.00001", "batchSize": "1"},
+            "custom": {"epochCount": "3", "learningRate": "0.0001", "batchSize": "1"},
+        },
     }
 }
 ```
@@ -262,12 +247,12 @@ from botocore.exceptions import ClientError
 try:
     result = service.create_finetuning_job(job_config)
 except ClientError as e:
-    error_code = e.response['Error']['Code']
-    if error_code == 'ValidationException':
+    error_code = e.response["Error"]["Code"]
+    if error_code == "ValidationException":
         print("Invalid request parameters")
-    elif error_code == 'ResourceNotFoundException':
+    elif error_code == "ResourceNotFoundException":
         print("Specified resource not found")
-    elif error_code == 'ThrottlingException':
+    elif error_code == "ThrottlingException":
         print("Request was throttled")
 ```
 
@@ -314,9 +299,9 @@ bucket, key = service._parse_s3_uri("s3://my-bucket/path/to/file.jsonl")
 
 ```python
 from idp_common.model_finetuning import (
-    ModelFinetuningService, 
+    ModelFinetuningService,
     FinetuningJobConfig,
-    ProvisionedThroughputConfig
+    ProvisionedThroughputConfig,
 )
 
 # Initialize service
@@ -329,7 +314,7 @@ job_config = FinetuningJobConfig(
     output_uri="s3://my-bucket/output/",
     role_arn="arn:aws:iam::123456789012:role/BedrockRole",
     job_name="document-classifier",
-    model_type="nova"
+    model_type="nova",
 )
 
 # Create and monitor job
@@ -342,9 +327,9 @@ if final_result.model_id:
         model_id=final_result.model_id,
         provisioned_model_name="my-classifier-provisioned",
         model_units=1,
-        model_type="nova"
+        model_type="nova",
     )
-    
+
     throughput_result = service.create_provisioned_throughput(throughput_config)
     service.wait_for_provisioning_completion(throughput_result.provisioned_model_arn)
 ```
@@ -355,17 +340,17 @@ if final_result.model_id:
 # Load configuration from external source
 import yaml
 
-with open('finetuning_config.yaml', 'r') as f:
+with open("finetuning_config.yaml", "r") as f:
     config = yaml.safe_load(f)
 
 service = ModelFinetuningService(config=config)
 
 # Use default hyperparameters from config
 job_config = FinetuningJobConfig(
-    base_model=config['model_finetuning']['base_models']['nova_lite'],
+    base_model=config["model_finetuning"]["base_models"]["nova_lite"],
     training_data_uri="s3://my-bucket/train.jsonl",
     # hyperparameters will use defaults from config
-    model_type="nova"
+    model_type="nova",
 )
 ```
 

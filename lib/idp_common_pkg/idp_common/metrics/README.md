@@ -24,7 +24,7 @@ publish_metric(
     metric_name="DocumentsProcessed",
     value=1,
     unit="Count",
-    dimensions={"DocumentType": "invoice"}
+    dimensions={"DocumentType": "invoice"},
 )
 ```
 
@@ -39,7 +39,7 @@ start = time.time()
 record_duration(
     metric_name="ExtractionDuration",
     start_time=start,
-    dimensions={"Step": "extraction"}
+    dimensions={"Step": "extraction"},
 )
 ```
 
