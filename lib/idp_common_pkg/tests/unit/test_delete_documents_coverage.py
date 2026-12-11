@@ -2517,8 +2517,9 @@ class TestAThrottleIsRetriedBeforeItBecomesAFailure:
     def test_the_backoff_grows_and_is_capped(self, monkeypatch, recorded_sleeps):
         """Bounded on purpose: this ladder sits *above* the client's own.
 
-        A bare `boto3.resource("dynamodb")` runs botocore's `legacy` retry mode, whose
-        DynamoDB entry allows 10 attempts, so the two layers multiply. The cap is what
+        A bare `boto3.resource("dynamodb")` retries beneath it in botocore's default
+        mode (`legacy`, 10 DynamoDB attempts, before botocore 1.44.0; `standard`, 4,
+        from 1.44.0), so the two layers multiply. The cap is what
         keeps the worst case this one adds a number that can be stated.
         """
         monkeypatch.setattr("idp_common.delete_documents.RETRY_MAX_ATTEMPTS", 8)
@@ -2542,8 +2543,8 @@ class TestAThrottleIsRetriedBeforeItBecomesAFailure:
     def test_the_ladder_stops_once_its_seconds_budget_is_spent(self, monkeypatch):
         """The limit that binds when each attempt is slow, which is the real case.
 
-        One attempt here is a whole *client* call, and a client in botocore's default
-        `legacy` mode spends up to 25.5s of its own retries inside one of them for
+        One attempt here is a whole *client* call, and a client in botocore's `legacy`
+        mode (the default before 1.44.0) spends up to 25.5s of its own retries inside one of them for
         DynamoDB — so four attempts of this ladder is up to 103s, past the 60s timeout on
         the delete resolver and the 29s on its dispatcher. A ladder that outlives its
         caller reports nothing at all.

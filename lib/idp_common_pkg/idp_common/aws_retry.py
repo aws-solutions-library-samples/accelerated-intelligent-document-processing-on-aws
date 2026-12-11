@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Retry settings for the AWS clients on the per-document path.
+"""Retry settings for the AWS clients ``idp_common`` builds for document records,
+configuration and document payloads.
 
 A boto3 client built with no ``retries`` setting takes botocore's default, and
 botocore 1.44.0 changed that default from ``legacy`` to ``standard``. For the calls a
@@ -17,13 +18,21 @@ DynamoDB client                3 s burst   5 s burst   10 s burst   all attempts
 =============================  ==========  ==========  ===========  ======================
 ``legacy`` (before 1.44.0)     100%        100%        100%         25.5 s
 ``standard`` default (4)       58%         14%         0%           3.5 s median, 6.7 max
-``standard``, 6 attempts       100%        98%         86%          15 s median, 27 max
+``standard``, 6 attempts       100%        98%         86%          15 s median, 31 bound
 =============================  ==========  ==========  ===========  ======================
 
-So the per-document clients use ``standard`` mode with six attempts for DynamoDB,
-whose worst case (about 27 s) matches the 25.5 s ``legacy`` spent, so no Lambda
-timeout sized against today's behaviour gets tighter; and five for S3, the attempt
-count ``legacy`` gave every service other than DynamoDB. The mode is stated rather
+So these clients use ``standard`` mode with six attempts for DynamoDB and five for
+S3, the attempt count ``legacy`` gave every service other than DynamoDB.
+
+``standard`` sleeps ``rand(0, 1) * min(2 ** i, 20)`` seconds before retry ``i`` of a
+throttle, so six attempts sleep 15.5 s on average and at most 31 s (1 + 2 + 4 + 8 +
+16), where ``legacy`` always slept 25.5 s. Sampled, 3% of calls throttled throughout
+pass 25 s and 0.2% pass 28 s. For a processing step that is well inside its Lambda
+timeout. ``DynamoDBClient`` also serves the API resolvers, whose dispatcher stops
+waiting at 29 s: there a call throttled throughout ended in an error after 25.5 s
+under ``legacy``, usually ends in one sooner now, and in about 0.2% of such calls
+ends in the dispatcher's timeout instead. ``test_aws_retry`` computes the bound from
+botocore's own backoff so it cannot drift from this text. The mode is stated rather
 than inherited, so a later botocore default cannot change it unnoticed. The settings
 travel with ``idp_common``, so they apply wherever its clients are built: in the
 container images, which bundle botocore 1.44, and on the shared layers, which use the

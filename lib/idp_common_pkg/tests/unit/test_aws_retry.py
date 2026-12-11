@@ -205,3 +205,26 @@ def test_every_s3_client_models_py_builds_uses_the_s3_settings():
 def test_a_real_client_built_with_the_settings_reports_standard_mode():
     client = boto3.client("dynamodb", config=DYNAMODB_RETRY_CONFIG, **_KEY)
     assert client.meta.config.retries["mode"] == "standard"
+
+
+def test_the_throttle_backoff_bound_is_the_one_aws_retry_states():
+    """``aws_retry`` states 31 s as the most six DynamoDB attempts can sleep on a
+    throttle. Computed here from botocore's own ``ExponentialBackoff`` with the jitter
+    pinned at its maximum, so a botocore that changes the base, the cap or the formula
+    fails this test rather than leaving the stated bound wrong."""
+    from botocore.retries.standard import ExponentialBackoff, RetryContext
+
+    class _Throttled:
+        def is_throttling_error_from_context(self, _context):
+            return True
+
+    backoff = ExponentialBackoff(
+        random=lambda: 1.0, service_name="dynamodb", throttling_detector=_Throttled()
+    )
+    total = sum(
+        backoff.delay_amount(RetryContext(attempt_number=n))
+        for n in range(1, DDB_ATTEMPTS)
+    )
+    assert total == 31.0, (
+        f"six attempts can sleep {total}s, not the 31 s aws_retry states"
+    )
