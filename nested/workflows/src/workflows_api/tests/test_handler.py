@@ -127,7 +127,7 @@ def _id_token(sub="u-1", groups=("Author",), key=SIGNING_KEY, **overrides):
         "cognito:groups": list(groups),
         "aud": CLIENT_ID,
         "iss": ISSUER,
-        "token_use": "id",
+        "token_use": "id",  # nosec B105 - the ID-token claim name, not a credential
         "iat": now,
         "exp": now + 3600,
     }
@@ -302,7 +302,11 @@ def _refused(handler, caplog, **identity):
         pytest.param({"idToken": _id_token(aud="another-client")}, id="wrong-audience"),
         pytest.param({"idToken": _id_token(exp=int(time.time()) - 10)}, id="expired"),
         pytest.param(
-            {"idToken": _id_token(aud=None, token_use="access", client_id=CLIENT_ID)},
+            {
+                "idToken": _id_token(  # nosec B106 - token_use is a claim name
+                    aud=None, token_use="access", client_id=CLIENT_ID
+                )
+            },
             id="access-token",
         ),
     ],
