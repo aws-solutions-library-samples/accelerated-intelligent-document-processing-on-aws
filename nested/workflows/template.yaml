@@ -29,6 +29,20 @@ Parameters:
     Type: Number
     Default: 365
     Description: Retention for this stack's log groups
+  EngineArtifactBucketName:
+    Type: String
+    Description: >-
+      The main stack's EngineArtifactBucket, where built engine jars are kept, one
+      per source hash. The main stack declares it so that CloudFormation names it
+      after the main stack, as it does every other bucket of the deployment
+  EngineArtifactBucketArn:
+    Type: String
+    Description: The ARN of EngineArtifactBucketName
+  AlertsTopicArn:
+    Type: String
+    Description: >-
+      The main stack's AlertsTopic, which the DMN engine function's error and throttle
+      alarms notify, as the main stack's own alarms do
   ArtifactBucket:
     Type: String
     Description: The bucket holding the published artifacts, including the engine source zip
@@ -162,61 +176,6 @@ Conditions:
 
 Resources:
   ###########################################################################
-  # Where built engine jars are kept, one per source hash.
-  ###########################################################################
-  EngineArtifactBucket:
-    Type: AWS::S3::Bucket
-    # checkov:skip=CKV_AWS_18: "Holds only build output this stack writes and reads; no data"
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W35
-            reason: "Holds only build output this stack writes and reads; no data"
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Delete
-    Properties:
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !Ref CustomerManagedEncryptionKeyArn
-            BucketKeyEnabled: true
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      # Jars are written once and removed by the build custom resource when the
-      # version that used them is replaced; this only clears failed uploads.
-      LifecycleConfiguration:
-        Rules:
-          - Id: AbortIncompleteUploads
-            Status: Enabled
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 1
-
-  EngineArtifactBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref EngineArtifactBucket
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: EnforceTLS
-            Effect: Deny
-            Principal: "*"
-            Action: "s3:*"
-            Resource:
-              - !GetAtt EngineArtifactBucket.Arn
-              - !Sub "${EngineArtifactBucket.Arn}/*"
-            Condition:
-              Bool:
-                aws:SecureTransport: "false"
-
-  ###########################################################################
   # CodeBuild: compile the engine with Maven and JDK 21, run its JUnit suite,
   # and store the jar under its source hash.
   ###########################################################################
@@ -260,7 +219,7 @@ Resources:
                 Resource: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}"
               - Effect: Allow
                 Action: s3:PutObject
-                Resource: !Sub "${EngineArtifactBucket.Arn}/dmn-engine/*"
+                Resource: !Sub "${EngineArtifactBucketArn}/dmn-engine/*"
               - Effect: Allow
                 Action:
                   - kms:Decrypt
@@ -318,7 +277,7 @@ Resources:
         Type: LINUX_CONTAINER
         EnvironmentVariables:
           - Name: ENGINE_BUCKET
-            Value: !Ref EngineArtifactBucket
+            Value: !Ref EngineArtifactBucketName
       # Under the custom resource's hour, so a slow build fails with CodeBuild's
       # own reason rather than CloudFormation's timeout.
       TimeoutInMinutes: 30
@@ -361,10 +320,10 @@ Resources:
                 Action:
                   - s3:GetObject
                   - s3:DeleteObject
-                Resource: !Sub "${EngineArtifactBucket.Arn}/dmn-engine/*"
+                Resource: !Sub "${EngineArtifactBucketArn}/dmn-engine/*"
               - Effect: Allow
                 Action: s3:ListBucket
-                Resource: !GetAtt EngineArtifactBucket.Arn
+                Resource: !Ref EngineArtifactBucketArn
               - Effect: Allow
                 Action:
                   - kms:Decrypt
@@ -435,7 +394,7 @@ Resources:
     Properties:
       ServiceToken: !GetAtt EngineBuildFunction.Arn
       ProjectName: !Ref EngineBuildProject
-      BucketName: !Ref EngineArtifactBucket
+      BucketName: !Ref EngineArtifactBucketName
       BuildHash: !Ref DmnEngineBuildHash
 
   ###########################################################################
@@ -461,7 +420,10 @@ Resources:
             Principal:
               Service: !Sub "lambda.${AWS::URLSuffix}"
             Action: sts:AssumeRole
-      # The engine reads no file and calls no service: its only grant is its logs.
+      # The engine reads no file and calls no service: its only grants are its logs
+      # and its X-Ray trace segments.
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
       Policies:
         - PolicyName: Logs
           PolicyDocument:
@@ -489,20 +451,23 @@ Resources:
       Timeout: 30
       Role: !GetAtt DmnEngineFunctionRole.Arn
       Code:
-        S3Bucket: !Ref EngineArtifactBucket
+        S3Bucket: !Ref EngineArtifactBucketName
         S3Key: !GetAtt DmnEngineBuild.JarKey
       SnapStart:
         ApplyOn: PublishedVersions
+      TracingConfig:
+        Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
       LoggingConfig:
         LogGroup: !Ref DmnEngineFunctionLogGroup
 
-  # A new version, with a new SnapStart snapshot, whenever the jar changes: the
-  # description carries the source hash, so a changed hash replaces the version.
+  # A new version, with a new SnapStart snapshot, whenever the jar or the tracing
+  # setting changes: the description carries both, so changing either replaces the
+  # version (a version keeps the tracing mode it was published with).
   DmnEngineFunctionVersion:
     Type: AWS::Lambda::Version
     Properties:
       FunctionName: !Ref DmnEngineFunction
-      Description: !Sub "dmn-engine ${DmnEngineBuildHash}"
+      Description: !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}"
 
   DmnEngineFunctionAlias:
     Type: AWS::Lambda::Alias
@@ -510,6 +475,47 @@ Resources:
       FunctionName: !Ref DmnEngineFunction
       FunctionVersion: !GetAtt DmnEngineFunctionVersion.Version
       Name: live
+
+  # The engine answers a refused or invalid model in its response body, so a Lambda
+  # error is an exception it did not handle, a timeout or running out of memory,
+  # and fails the step that called it. Throttles mean the account's concurrency
+  # could not hold another 2,048 MB environment. Both notify the main stack's
+  # AlertsTopic, as its own alarms do.
+  DmnEngineFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "The ${StackName} workflows DMN engine function failed an invocation (an unhandled error, a timeout or out of memory), which fails the workflow step that called it. Check the function's log group /${StackName}/lambda/DmnEngineFunction."
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DmnEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+
+  DmnEngineFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "The ${StackName} workflows DMN engine function was throttled, so a workflow step's decision could not be evaluated. Check the account's Lambda concurrency."
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DmnEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
 
   ###########################################################################
   # Definitions and cases (docs/workflows-design.md). Both hold customer data:
@@ -1646,6 +1652,18 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
 
+  # API Gateway writes the stage's execution logs to a group it names itself and
+  # creates, unencrypted and kept forever, unless one exists first. As the host's
+  # HttpApiExecutionLogGroup: declared here with the stack's key and retention, and
+  # tied to the stage by the stage's ExecutionLogGroup tag.
+  WorkflowsIamApiExecutionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: EnableApiAccessLogs
+    Properties:
+      LogGroupName: !Sub "API-Gateway-Execution-Logs_${WorkflowsIamApi}/v1"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
   WorkflowsIamApiDeployment:
     Type: AWS::ApiGateway::Deployment
     DependsOn:
@@ -1666,11 +1684,22 @@ Resources:
         - DestinationArn: !GetAtt WorkflowsIamApiAccessLogGroup.Arn
           Format: '{"requestId":"$context.requestId","caller":"$context.identity.userArn","resourcePath":"$context.resourcePath","field":"$context.path","status":"$context.status","latencyMs":"$context.responseLatency"}'
         - !Ref AWS::NoValue
+      # Execution logs at ERROR only, as the host REST API: INFO would echo request
+      # and response payloads, which access logs never carry, and DataTraceEnabled
+      # stays false for the same reason. Under the access logs' condition, because
+      # both need the Region's API Gateway CloudWatch role.
       MethodSettings:
         - ResourcePath: "/*"
           HttpMethod: "*"
           ThrottlingBurstLimit: 50
           ThrottlingRateLimit: 25
+          LoggingLevel: !If [EnableApiAccessLogs, ERROR, "OFF"]
+          DataTraceEnabled: false
+      # API Gateway finds the execution log group by name, so nothing above makes
+      # the stage wait for it; this reference does (as the host's HttpApiStage).
+      Tags:
+        - Key: ExecutionLogGroup
+          Value: !If [EnableApiAccessLogs, !Ref WorkflowsIamApiExecutionLogGroup, "disabled"]
 
 Outputs:
   WorkflowsApiFunctionArn:

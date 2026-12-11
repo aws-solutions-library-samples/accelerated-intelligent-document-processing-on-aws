@@ -92,6 +92,20 @@ rather than an image because SnapStart does not support container images. Locall
 -C nested/workflows dmn-engine` runs Maven and the engine's JUnit suite in a
 `maven:3-amazoncorretto-21` container, so a developer needs Docker but no JDK.
 
+**Operations.** The bucket holding the jars, `EngineArtifactBucket`, is declared in the
+main stack under `EnableWorkflows` and passed to the workflows stack by name and ARN,
+so CloudFormation names it after the main stack as it does every other bucket of the
+deployment. It writes its S3 server access logs to the main stack's `LoggingBucket`,
+under `workflows-engine-artifact-bucket-logs/`, as the main stack's own buckets do. The engine function is traced with X-Ray when
+`EnableXRayTracing` is `true` (the default), and the published version records the
+tracing setting, so changing it publishes a new version. Two alarms, on the function's
+Lambda `Errors` and `Throttles`, notify the main stack's `AlertsTopic`. The engine
+answers a refused or invalid model in its response, so a Lambda error means an
+unhandled exception, a timeout or running out of memory. The workflows IAM API's stage
+writes execution logs at `ERROR` to `API-Gateway-Execution-Logs_<api id>/v1`, which the
+stack creates with its key and retention, under the same condition as its access logs
+(`LogLevel` `INFO` or `DEBUG`).
+
 **Numbers.** On the wire between Python and the engine, amounts are JSON numbers written
 as plain decimal text. Python reads and writes them as `Decimal` (`dumps_exact` and
 `loads_exact`, which refuse a `float`), and Java reads them as `BigDecimal`. FEEL numbers
@@ -1622,7 +1636,7 @@ compile and at activation), not by CloudFormation, so deleting the stack does no
 | A-29 | KIE cold start with SnapStart and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
 | A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
 | — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
-| — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
+| — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs and X-Ray trace segments, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
 | — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at compile |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |

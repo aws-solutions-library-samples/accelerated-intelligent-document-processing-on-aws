@@ -347,9 +347,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # Workflows nested stack — gated on EnableWorkflows=true. Its people reach
         # it through the UI REST API (APIRESOLVERSTACK) and it reads that stack's
         # HttpApiEndpoint output, which headless mode removes, so it goes with it;
-        # EnableWorkflows defaults to 'false' in _remove_parameters.
+        # EnableWorkflows defaults to 'false' in _remove_parameters. The engine's
+        # jar bucket and its policy exist only for that stack, so they go too.
         self.workflows_resources: Set[str] = {
             "WORKFLOWSSTACK",
+            "EngineArtifactBucket",
+            "EngineArtifactBucketPolicy",
         }
 
         self.discovery_resources: Set[str] = {

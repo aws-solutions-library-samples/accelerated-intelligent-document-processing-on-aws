@@ -79,7 +79,7 @@ logger = logging.getLogger(__name__)
 KEY_PREFIX = "workflows/"
 DOCWAIT_PREFIX = "DOCWAIT#"
 DOCWAIT_SK = "DOCWAIT"
-TOKEN_PREFIX = "TOKEN#"
+TOKEN_PREFIX = "TOKEN#"  # nosec B105 - a sort-key prefix, not a credential
 #: The host's own upload limit (the Jobs API's ``MAX_FILE_SIZE_BYTES`` default), which
 #: is also the largest object one CopyObject call can copy.
 MAX_SOURCE_BYTES = 5 * 1024**3

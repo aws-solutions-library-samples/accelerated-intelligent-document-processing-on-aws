@@ -288,7 +288,7 @@ def schema_issue(document: Any, error: Mapping[str, Any], message: str) -> Issue
             # The discriminator tag pydantic inserts: not a member of the document.
             index += 1
             continue
-        if token == "[key]":
+        if token == "[key]":  # nosec B105 - a location segment, not a credential
             # A dict key that fails its pattern: the member whose key it is.
             index += 1
             continue

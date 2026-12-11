@@ -47,7 +47,7 @@ from .cases import CaseError, _dynamo, _plain, now_iso
 logger = logging.getLogger(__name__)
 
 TASK_PREFIX = "TASK#"
-TOKEN_PREFIX = "TASKTOKEN#"
+TOKEN_PREFIX = "TASKTOKEN#"  # nosec B105 - a sort-key prefix, not a credential
 TASK_INDEX = "Tasks"
 TASK_STATUSES = ("open", "claimed", "answered", "expired")
 #: The statuses ``listTasks`` reads when it is given none: the tasks a person can work.
