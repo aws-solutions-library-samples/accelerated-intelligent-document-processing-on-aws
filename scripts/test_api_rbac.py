@@ -2562,10 +2562,12 @@ def run_group_matrix(ops, ctx, tokens, results, skip_fields=frozenset()):
                 )
                 print(f"  {field:28s} SKIP (circuit breaker disabled)")
                 continue
-        if cond in ("feature_platform", "mcp"):
+        if cond in ("feature_platform", "mcp", "workflows"):
             st, et, *_ = call(ctx["api_base"], field, o["args"], tokens["Admin"])
             if _is_feature_absent_404(st, et):
-                what = "feature platform" if cond == "feature_platform" else "MCP"
+                what = {"feature_platform": "feature platform", "mcp": "MCP"}.get(
+                    cond, "workflows"
+                )
                 _record(
                     results,
                     field,

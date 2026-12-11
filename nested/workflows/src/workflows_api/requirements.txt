@@ -1,0 +1,9 @@
+# idp_common, boto3, pydantic and jsonschema come from the IDP common base layer.
+#
+# PyJWT and cryptography are not in that layer, and idp_common.cognito_id_token needs
+# them: the Cognito route verifies the caller's ID token itself. Pinned to the
+# versions lib/idp_common_pkg/uv.lock resolves for PyJWT[crypto]>=2.10.1 (the
+# idp_common `workflows` and `agents` extras); both publish manylinux2014 x86_64
+# wheels, which is what SAM builds this x86_64 function from.
+PyJWT[crypto]==2.15.0
+cryptography==50.0.0

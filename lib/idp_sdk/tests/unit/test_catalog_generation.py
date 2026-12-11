@@ -500,3 +500,65 @@ def test_oss_entries_carry_license_mode_none(publisher_in_tmp):
     )
     (entry,) = catalog["features"]
     assert entry["licenseMode"] == "none"
+
+
+# ---------------------------------------------------------------------------
+# workflowServiceRoles — the Workflow API service roles an extension declares,
+# which the host's registerFeature reads from its catalog entry.
+# ---------------------------------------------------------------------------
+
+
+def test_marketplace_workflow_service_roles_are_carried_sorted(publisher_in_tmp):
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path,
+        """
+schemaVersion: "1.1"
+features:
+  - featureId: designer-ext
+    displayName: "Designer"
+    workflowServiceRoles: [policy-librarian, designer]
+  - featureId: plain-ext
+    displayName: "Plain"
+""",
+    )
+    catalog = pub.write_catalog_file([])
+    by_id = {f["featureId"]: f for f in catalog["features"]}
+    assert by_id["designer-ext"]["workflowServiceRoles"] == [
+        "designer",
+        "policy-librarian",
+    ]
+    assert "workflowServiceRoles" not in by_id["plain-ext"]
+
+
+@pytest.mark.parametrize(
+    "roles", ["[approver]", "[designer, designer]", "designer", "[1]"]
+)
+def test_an_invalid_marketplace_service_role_list_is_fatal(publisher_in_tmp, roles):
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path,
+        f"""
+schemaVersion: "1.1"
+features:
+  - featureId: designer-ext
+    displayName: "Designer"
+    workflowServiceRoles: {roles}
+""",
+    )
+    with pytest.raises(SystemExit):
+        pub.write_catalog_file([])
+
+
+def test_oss_workflow_service_roles_come_from_the_manifest():
+    from types import SimpleNamespace
+
+    assert IDPPublisher._oss_workflow_service_roles(
+        SimpleNamespace(workflowServiceRoles=["verdict-confirmer", "case-starter"])
+    ) == {"workflowServiceRoles": ["case-starter", "verdict-confirmer"]}
+    assert (
+        IDPPublisher._oss_workflow_service_roles(
+            SimpleNamespace(workflowServiceRoles=[])
+        )
+        == {}
+    )

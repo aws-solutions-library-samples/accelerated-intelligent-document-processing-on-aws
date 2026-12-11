@@ -7803,6 +7803,42 @@
     "defaultMessage": "Edit the document or view its source",
     "description": "Screen-reader name of the Edit | View switch, first in the edit page's action bar."
   },
+  "editScreen.caseItem.action.reject": {
+    "defaultMessage": "reject the item",
+    "description": "Infinitive verb phrase placed inside the shared error sentence (\"Failed to {action}: {error}\", or the permission sentence) when Reject failed on a case item's page."
+  },
+  "editScreen.caseItem.due": {
+    "defaultMessage": "Due",
+    "description": "Label, in a case item's Review information panel, of when the item is due: a date and time, or a dash when none is set."
+  },
+  "editScreen.caseItem.primaryHint": {
+    "defaultMessage": "Finish the review: submit your answers to the workflow.",
+    "description": "Hint of Submit in the action bar of a case item's page. Submit opens a dialog that asks for a reason and a note."
+  },
+  "editScreen.caseItem.rejectBody": {
+    "defaultMessage": "The review ends and the item is rejected. The workflow gets the rejection, with the answers you gave.",
+    "description": "Text of the dialog that Reject opens on a case item's page: what rejecting the item does."
+  },
+  "editScreen.caseItem.rejectHeader": {
+    "defaultMessage": "Reject this item",
+    "description": "Title of the dialog that Reject opens on a case item's page, which asks why the item is rejected."
+  },
+  "editScreen.caseItem.rejectHint": {
+    "defaultMessage": "End the review and reject this item. A reason is asked for first.",
+    "description": "Hover text of Reject in the action bar of a case item's page while it is available."
+  },
+  "editScreen.caseItem.step": {
+    "defaultMessage": "Step",
+    "description": "Label, in a case item's Review information panel, of the title of the workflow step that put the item in review (its id on an item created before titles were kept)."
+  },
+  "editScreen.caseItem.submitted": {
+    "defaultMessage": "{name} was submitted.",
+    "description": "Notice shown as a case item's page closes after Submit ended the review. {name} is the item's title."
+  },
+  "editScreen.caseItem.workflow": {
+    "defaultMessage": "Workflow",
+    "description": "Label, in a case item's Review information panel, of the name of the workflow its case runs (its id on an item created before names were kept). A case item is a review item about a step of a workflow case, such as an insurance claim."
+  },
   "editScreen.directEdit.baselineCopying": {
     "defaultMessage": "Copying {name} to the evaluation baseline. Its evaluation status shows when the copy is done.",
     "description": "Notice after Use As Evaluation Baseline on a document's edit page started copying the document to the evaluation baseline. {name} is the document's file name."
@@ -8782,6 +8818,14 @@
   "editScreen.toolsPanel.title": {
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
+  },
+  "featurePage.landing.update": {
+    "defaultMessage": "Update",
+    "description": "Link-style button after the Update available notice on the home-page extension, for Admin users only; opens the stack update in a new tab."
+  },
+  "featurePage.landing.updateAvailable": {
+    "defaultMessage": "Update available: v{version}",
+    "description": "One-line notice above the extension that is the home page of the application, shown only when a newer version of the extension is published. {version} is that version number, such as 1.2.0."
   },
   "guidedTour.i18n.closeAnnotation": {
     "defaultMessage": "Close annotation",
@@ -10539,6 +10583,10 @@
     "defaultMessage": "{count, plural, one {assigned} other {assigned}}",
     "description": "Read by screen readers after the count badge of the Tasks link, as in \"3 assigned\". {count} is the number of review items assigned to the user; the badge itself shows the number."
   },
+  "navigation.landing.documentProcessing": {
+    "defaultMessage": "Document processing",
+    "description": "Collapsed group of the side navigation shown to business users whose home page is an extension: it holds the usual sections of the application (Home, Documents, Configuration and so on). Sentence case."
+  },
   "navigation.quickStart.button": {
     "defaultMessage": "Quick Start",
     "description": "Button above the side navigation that opens the Quick Start guide of the application."
@@ -12027,6 +12075,10 @@
     "defaultMessage": "Complete the review",
     "description": "Review outcome option: the review is finished with the corrections made."
   },
+  "reviewQueues.completionModal.completeCaseDescription": {
+    "defaultMessage": "Your answers go back to the workflow, which continues with them.",
+    "description": "Help under the Complete the review option for a case item, a review item about a step of a workflow case: completing it returns the answers to the workflow."
+  },
   "reviewQueues.completionModal.completeDescription": {
     "defaultMessage": "Your corrections are kept and processing continues with them.",
     "description": "Help under the Complete the review option."
@@ -12110,6 +12162,98 @@
   "reviewQueues.completionModal.sendBackDescription": {
     "defaultMessage": "The document is processed again without this review. It can return to a review queue afterwards.",
     "description": "Help under the Send back for reprocessing option."
+  },
+  "reviewQueues.contentParts.amount": {
+    "defaultMessage": "Amount",
+    "description": "Column header of the amounts in a table of line items."
+  },
+  "reviewQueues.contentParts.check": {
+    "defaultMessage": "Check",
+    "description": "Column header of what was checked, in a table of rule checks."
+  },
+  "reviewQueues.contentParts.checks": {
+    "defaultMessage": "Checks",
+    "description": "Heading of a table of rule checks, passed or not, shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.citation": {
+    "defaultMessage": "Quote",
+    "description": "Heading of a quote from a source document shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.document": {
+    "defaultMessage": "Document",
+    "description": "Heading of a document whose pages open beside a case item's questions, when the workflow gave it no label."
+  },
+  "reviewQueues.contentParts.draft": {
+    "defaultMessage": "Draft",
+    "description": "Heading of a drafted text (such as a letter) shown beside a case item's questions, when the workflow gave it no label."
+  },
+  "reviewQueues.contentParts.draftHint": {
+    "defaultMessage": "You can edit this text. Your version goes to the workflow with your answers.",
+    "description": "Under the heading of a drafted text (such as a letter) that the person working a case item may edit before submitting."
+  },
+  "reviewQueues.contentParts.facts": {
+    "defaultMessage": "Facts",
+    "description": "Heading of a table of labelled values shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.item": {
+    "defaultMessage": "Item",
+    "description": "Column header of what a line is, in a table of line items, or what an earlier result was about, in a table of earlier results."
+  },
+  "reviewQueues.contentParts.limit": {
+    "defaultMessage": "Limit",
+    "description": "Column header of the most that can be used, in a table of totals."
+  },
+  "reviewQueues.contentParts.lineItems": {
+    "defaultMessage": "Line items",
+    "description": "Heading of a table of line items (such as the lines of a bill) shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.name": {
+    "defaultMessage": "Name",
+    "description": "Column header, in the tables beside a case item’s questions, of what a value or a total is."
+  },
+  "reviewQueues.contentParts.note": {
+    "defaultMessage": "Note",
+    "description": "Column header of the notes in a table of line items or of earlier results."
+  },
+  "reviewQueues.contentParts.outcome": {
+    "defaultMessage": "Outcome",
+    "description": "Column header of how an earlier review ended, in a table of earlier results."
+  },
+  "reviewQueues.contentParts.page": {
+    "defaultMessage": "Page {page}",
+    "description": "Where a quote beside a case item’s questions is from: the page of its document. {page} is the page number."
+  },
+  "reviewQueues.contentParts.passed": {
+    "defaultMessage": "Passed",
+    "description": "Column header, in a table of rule checks, of whether a check passed: Yes or No."
+  },
+  "reviewQueues.contentParts.priorResults": {
+    "defaultMessage": "Earlier results",
+    "description": "Heading of a table of earlier review results shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.reason": {
+    "defaultMessage": "Reason",
+    "description": "Column header of why a check passed or not, in a table of rule checks."
+  },
+  "reviewQueues.contentParts.section": {
+    "defaultMessage": "Section {section}",
+    "description": "Where a quote beside a case item’s questions is from: the section of its document. {section} is its number or name."
+  },
+  "reviewQueues.contentParts.status": {
+    "defaultMessage": "Status",
+    "description": "Column header of the statuses in a table of line items."
+  },
+  "reviewQueues.contentParts.totals": {
+    "defaultMessage": "Totals",
+    "description": "Heading of a table of amounts used and their limits shown beside a case item's questions, when the workflow gave it no heading."
+  },
+  "reviewQueues.contentParts.used": {
+    "defaultMessage": "Used",
+    "description": "Column header of the amount used so far, in a table of totals."
+  },
+  "reviewQueues.contentParts.value": {
+    "defaultMessage": "Value",
+    "description": "Column header of the values in a table of facts."
   },
   "reviewQueues.myQueues.column.items": {
     "defaultMessage": "Items",
@@ -12287,6 +12431,10 @@
     "defaultMessage": "Assign to…",
     "description": "Button above an Admin's view of a review queue's Documents table that assigns the selected items to an Annotator (opens a dialog). The count of assignable items is appended in parentheses."
   },
+  "reviewQueues.queuePage.casesTitle": {
+    "defaultMessage": "Cases",
+    "description": "Title of a review queue's table of items, on the queue's page, when every item is about a workflow case: one business process a workflow runs, such as a loan application."
+  },
   "reviewQueues.queuePage.claim": {
     "defaultMessage": "Claim",
     "description": "Button above an Annotator's view of a review queue's Documents table, and item of a row's menu, that assigns the items to the Annotator. The count of selected items waiting for review is appended to the button in parentheses."
@@ -12343,9 +12491,13 @@
     "defaultMessage": "Production review queue.",
     "description": "Description under a production review queue's name on its page, when the queue has no description of its own."
   },
+  "reviewQueues.queuePage.documentsAndCasesTitle": {
+    "defaultMessage": "Documents and cases",
+    "description": "Title of a review queue's table of items, on the queue's page, when it lists documents and workflow cases."
+  },
   "reviewQueues.queuePage.documentsTitle": {
     "defaultMessage": "Documents",
-    "description": "Title of a review queue's table of documents, on the queue's page."
+    "description": "Title of a review queue's table of documents, on the queue's page, while it lists documents only (or nothing)."
   },
   "reviewQueues.queuePage.keyMetrics": {
     "defaultMessage": "Key Metrics",
@@ -13235,6 +13387,10 @@
     "defaultMessage": "Completed",
     "description": "Event in a review item's history: the review was completed."
   },
+  "reviewQueues.reviewHistory.event.created": {
+    "defaultMessage": "Created by a workflow",
+    "description": "Event in a review item's history: a workflow created the item, asking a person to review a step of a case."
+  },
   "reviewQueues.reviewHistory.event.draftSaved": {
     "defaultMessage": "Edits saved",
     "description": "Event in a review item's history: the reviewer saved their edits as a draft."
@@ -13731,9 +13887,17 @@
     "defaultMessage": "Age",
     "description": "Column header of a review work table, and the name of that column in the table's settings: how long ago the item entered its queue or was assigned."
   },
+  "reviewQueues.workItemsTable.column.case": {
+    "defaultMessage": "Case",
+    "description": "Column header of a review work table (Home › Tasks, a queue page) whose items are all about workflow cases, and the name of that column in the table's settings: the case's title, as a link to its item's page. A workflow case is one business process a workflow runs, such as a loan application."
+  },
   "reviewQueues.workItemsTable.column.document": {
     "defaultMessage": "Document",
     "description": "Column header of a review work table (Home › Tasks, a queue page), and the name of that column in the table's settings: the document, as a link to its edit page."
+  },
+  "reviewQueues.workItemsTable.column.documentOrCase": {
+    "defaultMessage": "Document or case",
+    "description": "Column header of a review work table (Home › Tasks, a queue page) that lists documents and workflow cases, and the name of that column in the table's settings: the document or the case's title, as a link to its page."
   },
   "reviewQueues.workItemsTable.column.owner": {
     "defaultMessage": "Annotator",
@@ -13777,7 +13941,7 @@
   },
   "reviewQueues.workItemsTable.openDocument": {
     "defaultMessage": "Open {objectKey}",
-    "description": "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name."
+    "description": "Screen-reader label of a review work table's document link, which opens its edit page. {objectKey} is the document's full name, or a workflow case's title."
   },
   "reviewQueues.workItemsTable.preferences.cancel": {
     "defaultMessage": "Cancel",

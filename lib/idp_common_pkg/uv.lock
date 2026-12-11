@@ -842,7 +842,7 @@ wheels = [
 
 [[package]]
 name = "idp-common"
-version = "0.6.17.dev1"
+version = "0.6.18.dev1"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -1013,6 +1013,10 @@ test = [
     { name = "xlrd" },
     { name = "z3-solver" },
 ]
+workflows = [
+    { name = "defusedxml" },
+    { name = "pyjwt", extra = ["crypto"] },
+]
 
 [package.dev-dependencies]
 first-party-siblings = [
@@ -1042,6 +1046,7 @@ requires-dist = [
     { name = "deepdiff", marker = "extra == 'test'", specifier = ">=6.0.0" },
     { name = "defusedxml", marker = "extra == 'all'", specifier = "==0.7.1" },
     { name = "defusedxml", marker = "extra == 'dmn'", specifier = "==0.7.1" },
+    { name = "defusedxml", marker = "extra == 'workflows'", specifier = "==0.7.1" },
     { name = "email-validator", marker = "extra == 'agentic-extraction'", specifier = ">=2.3.0" },
     { name = "genson", marker = "extra == 'all'", specifier = "==1.3.0" },
     { name = "genson", marker = "extra == 'evaluation'", specifier = "==1.3.0" },
@@ -1093,6 +1098,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.12.0" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'agents'", specifier = ">=2.10.1" },
     { name = "pyjwt", extras = ["crypto"], marker = "extra == 'all'", specifier = ">=2.10.1" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'workflows'", specifier = ">=2.10.1" },
     { name = "pypdfium2", marker = "extra == 'agentic-extraction'", specifier = ">=5.5.0" },
     { name = "pypdfium2", marker = "extra == 'all'", specifier = ">=5.5.0" },
     { name = "pypdfium2", marker = "extra == 'image'", specifier = ">=5.5.0" },
@@ -1144,7 +1150,7 @@ requires-dist = [
     { name = "z3-solver", marker = "extra == 'rule-validation'", specifier = "==4.15.4.0" },
     { name = "z3-solver", marker = "extra == 'test'", specifier = "==4.15.4.0" },
 ]
-provides-extras = ["core", "notifications", "review-queues", "decision-model", "run-plan", "decision-tables", "document-history", "dmn", "dev", "image", "ocr", "classification", "extraction", "assessment", "evaluation", "rule-validation", "reporting", "appsync", "agents", "multi-document-discovery", "synthesis", "code-intel", "docs-service", "test", "all", "agentic-extraction"]
+provides-extras = ["core", "notifications", "review-queues", "decision-model", "run-plan", "decision-tables", "document-history", "workflows", "dmn", "dev", "image", "ocr", "classification", "extraction", "assessment", "evaluation", "rule-validation", "reporting", "appsync", "agents", "multi-document-discovery", "synthesis", "code-intel", "docs-service", "test", "all", "agentic-extraction"]
 
 [package.metadata.requires-dev]
 first-party-siblings = [

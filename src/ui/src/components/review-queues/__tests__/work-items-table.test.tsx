@@ -4,13 +4,14 @@
 /**
  * The HITL work table's Document column: rows whose keys share a file name show
  * different text (the distinguishing trailing path), long names are cut in the
- * middle, and the full object key is the hover title. The Queue column shows the
- * queue's name, and its id when the API reports no name; the filter finds a row by
- * either. The Reason column shows the reason of the routing rule when the item has one,
- * else its first alert, else the routing rule; a long reason is cut, with the whole of
- * it in a popover that opens from the keyboard. The table shows the columns its page
- * names, offers the others in its settings, and keeps the choice in the browser under
- * the page's key.
+ * middle, and the full object key is the hover title. A case item shows its case's
+ * title whole, and the column is named for what the table lists. The Queue column
+ * shows the queue's name, and its id when the API reports no name; the filter finds a
+ * row by either. The Reason column shows the reason of the routing rule when the item
+ * has one, else its first alert, else the routing rule; a long reason is cut, with the
+ * whole of it in a popover that opens from the keyboard. The table shows the columns
+ * its page names, offers the others in its settings, and keeps the choice in the
+ * browser under the page's key.
  */
 
 import React from 'react';
@@ -19,7 +20,9 @@ import { IntlProvider } from 'react-intl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import type { ReviewItem } from '../../../graphql/generated/operation-types';
 import WorkItemsTable, { REASON_CELL_CHARS, WORK_ITEM_COLUMNS, columnDisplayOf } from '../WorkItemsTable';
+import { fromReviewItem } from '../work-items';
 import type { WorkItem, WorkItemReason } from '../work-items';
 
 const KEY = 'test-work-items-preferences';
@@ -94,6 +97,100 @@ describe('WorkItemsTable document names', () => {
     expect(first).toBe('q3-customer-onboardi…g_package_final.pdf');
     expect(second.startsWith('q4-')).toBe(true);
     expect(cells[0].getAttribute('title')).toBe(keys[0]);
+  });
+});
+
+/** A production row about a workflow case, as a queue's list builds it. */
+const caseItemRow = (caseId: string, title: string): WorkItem =>
+  fromReviewItem('review')({
+    objectKey: `CASE#${caseId}#review`,
+    queue: 'adjusters',
+    state: 'OPEN',
+    reasons: [],
+    reasonCount: 0,
+    isMine: false,
+    subject: 'case',
+    case: { title },
+  } as unknown as ReviewItem);
+
+describe('WorkItemsTable case items', () => {
+  it('shows a case title whole, so titles that start alike stay apart', () => {
+    const titles = [
+      'Order number 1042 · Region west · Customer number 88-1203',
+      'Order number 1042 · Region west · Customer number 88-1207',
+    ];
+    const { container } = render(
+      <WorkItemsTable items={titles.map((t, i) => caseItemRow(`c-${i}`, t))} title="Items" columns={['document']} preferencesKey={KEY} />,
+    );
+    const links = createWrapper(container)
+      .findTable()!
+      .findRows()
+      .map((r) => r.findLink()!.getElement());
+    expect(links.map((l) => l.textContent)).toEqual(titles);
+    expect(links.map((l) => l.getAttribute('aria-label'))).toEqual(titles.map((t) => `Open ${t}`));
+  });
+
+  it.each([
+    ['documents', [row('in/a.pdf')], 'Document'],
+    ['cases', [caseItemRow('c-1', 'Order number 1042')], 'Case'],
+    ['documents and cases', [row('in/a.pdf'), caseItemRow('c-1', 'Order number 1042')], 'Document or case'],
+    ['nothing', [], 'Document'],
+  ])('names its first column for what it lists: %s', (_what, items, header) => {
+    const { container } = render(<WorkItemsTable items={items} title="Items" columns={['document']} preferencesKey={KEY} />);
+    const table = createWrapper(container).findTable()!;
+    expect(table.findColumnHeaders()[0].getElement().textContent).toBe(header);
+  });
+
+  it('shows a case item by its title and its case reason beside a document, linking to its case page', () => {
+    const caseRow = fromReviewItem('review')({
+      objectKey: 'CASE#C-1042#review_dental',
+      queue: 'adjusters',
+      state: 'OPEN',
+      reasons: [],
+      reasonCount: 0,
+      isMine: false,
+      subject: 'case',
+      case: { title: 'Pet claim C-1042: dental line', reason: 'No rule covers it' },
+    } as unknown as ReviewItem);
+    const { container } = render(
+      <WorkItemsTable items={[caseRow, row('in/a.pdf')]} title="Items" columns={['document', 'reason']} preferencesKey={KEY} />,
+    );
+    const link = (i: number) => createWrapper(container).findTable()!.findBodyCell(i, 1)!.findLink()!.getElement();
+    expect(link(1).textContent).toBe('Pet claim C-1042: dental line');
+    expect(link(1).getAttribute('href')).toBe('#/review-queues/cases/CASE%23C-1042%23review_dental?from=review');
+    expect(createWrapper(container).findTable()!.findBodyCell(1, 2)!.getElement().textContent).toBe('No rule covers it');
+    expect(link(2).textContent).toBe('a.pdf');
+  });
+
+  it("shows a document a workflow case read by its file name with the case's title under it, and finds it by that title", () => {
+    const read = (caseId: string, caseTitle: string) =>
+      fromReviewItem('review')({
+        objectKey: `workflows/${caseId}/read/packet.pdf`,
+        queue: 'default',
+        state: 'OPEN',
+        reasons: [],
+        reasonCount: 0,
+        isMine: false,
+        subject: 'document',
+        caseTitle,
+      } as unknown as ReviewItem);
+    const items = [read('c-1', 'Order number 1042 · Region west'), read('c-2', 'Order number 1043 · Region west'), row('in/packet.pdf')];
+    const { container } = render(<WorkItemsTable items={items} title="Items" columns={['document']} preferencesKey={KEY} />);
+    const table = createWrapper(container).findTable()!;
+    const cell = (i: number) => table.findBodyCell(i, 1)!;
+    // The case's title tells the two packets apart, so neither is named by its path.
+    expect([1, 2, 3].map((i) => cell(i).findLink()!.getElement().textContent)).toEqual(['packet.pdf', 'packet.pdf', 'packet.pdf']);
+    expect([1, 2, 3].map((i) => cell(i).getElement().textContent)).toEqual([
+      'packet.pdfOrder number 1042 · Region west',
+      'packet.pdfOrder number 1043 · Region west',
+      'packet.pdf',
+    ]);
+    // The list holds documents only: a document a case read is still a document.
+    expect(table.findColumnHeaders()[0].getElement().textContent).toBe('Document');
+
+    act(() => table.findTextFilter()!.findInput().setInputValue('1043'));
+    expect(table.findRows()).toHaveLength(1);
+    expect(cell(1).getElement().textContent).toBe('packet.pdfOrder number 1043 · Region west');
   });
 });
 

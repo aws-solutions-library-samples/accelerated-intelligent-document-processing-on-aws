@@ -1194,6 +1194,16 @@ Parameters:
       straight to the Install prompt. Set to 'false' to remove the platform
       entirely (no platform resources are created).
 
+  EnableWorkflows:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to create the workflows stack (nested/workflows): case-level
+      workflows that run documents, DMN decisions and people as one case, and the
+      DMN decision engine they use. 'false' (default) creates none of it and leaves
+      the rest of the stack unchanged. See docs/workflows-design.md.
+
   FeaturePlatformSimulatorEndpoint:
     Type: String
     Default: ''
@@ -1250,6 +1260,19 @@ Parameters:
       /features/<id> instead of /documents on first navigation. Empty
       string preserves the standard /documents landing. Surfaced to the
       UI via the SSM Settings parameter — no UI rebuild required to change.
+
+  LandingFeatureGroups:
+    Type: String
+    Default: ''
+    Description: >-
+      (Optional) Comma-separated Cognito group names whose members use the
+      DefaultFeatureId feature as their home. A user all of whose groups are
+      listed here, and who is not an Admin, sees a reduced side navigation:
+      the default feature's own entries first, then a collapsed "Document
+      processing" group holding the usual items. Navigation only — it changes
+      no route or API permission. Has no effect while DefaultFeatureId is
+      empty. Surfaced to the UI via the SSM Settings parameter — no UI
+      rebuild required to change.
 
   ConsoleTitle:
     Type: String
@@ -1598,6 +1621,7 @@ Conditions:
 
   # Feature Platform
   IsFeaturePlatformEnabled: !Equals [ !Ref EnableFeaturePlatform, 'true' ]
+  IsWorkflowsEnabled: !Equals [ !Ref EnableWorkflows, 'true' ]
   # NB: there is deliberately no "IsAutoSubscribeMode" condition inferring the
   # subscription mode from whether FeaturePlatformSimulatorEndpoint is set.
   # Inferring it coupled two independent choices — WHICH API to call and WHERE
@@ -1766,7 +1790,12 @@ Metadata:
           - FeaturePlatformSubscriptionMode
           - FeaturePlatformDefaultCustomerIdentifier
           - DefaultFeatureId
+          - LandingFeatureGroups
           - ConsoleTitle
+      - Label:
+          default: "Workflows (optional)"
+        Parameters:
+          - EnableWorkflows
       - Label:
           default: "General Configuration"
         Parameters:
@@ -1783,6 +1812,8 @@ Metadata:
           - ManageApiGatewayAccountSettings
 
     ParameterLabels:
+      EnableWorkflows:
+        default: "Enable Workflows"
       # --- Feature Platform ---
       EnableFeaturePlatform:
         default: "Enable Feature Platform"
@@ -1794,6 +1825,8 @@ Metadata:
         default: "Marketplace Customer Identifier (optional)"
       DefaultFeatureId:
         default: "Default Feature Landing Page (optional)"
+      LandingFeatureGroups:
+        default: "Landing Feature Groups (optional)"
       ConsoleTitle:
         default: "Console Title (optional)"
       AdminEmail:
@@ -3896,6 +3929,15 @@ Resources:
         UnsubscribeFeatureFunctionArn: !If
           - IsFeaturePlatformEnabled
           - !GetAtt FeaturePlatformStack.Outputs.UnsubscribeFeatureFunctionArn
+          - ""
+        # Workflow API Lambda (EnableWorkflows). Empty when workflows are off,
+        # which leaves the workflow operations unroutable (404 NotFound). Built
+        # from the function's fixed name rather than WORKFLOWSSTACK's output, so
+        # this stack does not depend on WORKFLOWSSTACK: WORKFLOWSSTACK depends on
+        # this one, which sets the Region's API Gateway logging role first.
+        WorkflowsApiFunctionArn: !If
+          - IsWorkflowsEnabled
+          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflows-api"
           - ""
 
   ##########################################################################
@@ -9001,6 +9043,10 @@ Resources:
         # Vertical-product packs: redirects post-login navigation to
         # /features/<id> instead of /documents when set. Read by AuthRoutes.
         DefaultFeatureId: !Ref DefaultFeatureId
+        # Cognito groups whose members get the reduced landing navigation
+        # (navigation only; routes and API authorization are unchanged).
+        # Read by the side navigation.
+        LandingFeatureGroups: !Ref LandingFeatureGroups
         # Vertical-product packs: customise the top-navigation banner.
         # Read by GenAIIDPTopNavigation; defaults to "IDP Accelerator Console".
         ConsoleTitle: !Ref ConsoleTitle
@@ -9195,6 +9241,15 @@ Resources:
           # Needed to tell a verdict for THIS stack's bucket from one for a
           # neighbouring plan in the same account.
           INPUT_BUCKET: !Ref InputBucket
+          # Workflow intake root: with workflows on, an upload under it starts a
+          # workflow case (WORKFLOWSSTACK's WorkflowIntakeRule) and is not
+          # processed here; the case's run_profile step submits it under
+          # workflows/. Empty with workflows off, so every key is processed.
+          WORKFLOW_INTAKE_PREFIX: !If [IsWorkflowsEnabled, "workflow-intake/", ""]
+          # Workflow records root: with workflows on, an object under it is a JSON
+          # record that a workflow lookup step reads, not a document, so it is not
+          # processed here. Empty with workflows off, so every key is processed.
+          WORKFLOW_RECORDS_PREFIX: !If [IsWorkflowsEnabled, "workflow-records/", ""]
           ALERTS_TOPIC_ARN: !Ref AlertsTopic
           # A refusal that is the LAST file in a /Jobs batch to go terminal has
           # to produce results.zip, and this function cannot: it is 128 MB with
@@ -11650,6 +11705,11 @@ Resources:
               Action:
                 - s3:DeleteObject
               Resource: !Sub "${OutputBucket.Arn}/*/review/status.json"
+            # A case item's result, published again when its first put failed.
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "${OutputBucket.Arn}/cases/*/review/result-*.json"
             # Inbox producer grants (lease notices go to one user; no Cognito).
             - Effect: Allow
               Action:
@@ -16701,6 +16761,121 @@ Resources:
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
+  # Where the workflows stack's engine build keeps its jars, one per source hash.
+  # Declared here rather than in the nested stack so that, like every bucket of
+  # this stack, CloudFormation names it after this stack. The nested stack's build
+  # custom resource removes a jar when the version that used it is replaced, and
+  # deletes the rest before the bucket goes (the nested stack is deleted first,
+  # since it reads this bucket's name).
+  EngineArtifactBucket:
+    Type: AWS::S3::Bucket
+    Condition: IsWorkflowsEnabled
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LoggingConfiguration:
+        DestinationBucketName: !Ref LoggingBucket
+        LogFilePrefix: workflows-engine-artifact-bucket-logs/
+      # Jars are written once and removed by the build custom resource; this
+      # only clears failed uploads.
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  EngineArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: IsWorkflowsEnabled
+    Properties:
+      Bucket: !Ref EngineArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceTLS
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt EngineArtifactBucket.Arn
+              - !Sub "${EngineArtifactBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # --- Nested stack for workflows (EnableWorkflows=true only) ---
+  # The DMN decision engine, built from source by the nested stack's own
+  # CodeBuild project. See docs/workflows-design.md.
+  WORKFLOWSSTACK:
+    Type: AWS::CloudFormation::Stack
+    Condition: IsWorkflowsEnabled
+    # It also deploys after APIRESOLVERSTACK, which sets the Region's API Gateway
+    # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
+    DependsOn:
+      - IsStacknameLengthOK
+    Properties:
+      TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
+      Parameters:
+        StackName: !Ref AWS::StackName
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
+        # The engine's jar bucket (declared above), and where the stack's alarms
+        # notify, as this stack's own alarms do.
+        EngineArtifactBucketName: !Ref EngineArtifactBucket
+        EngineArtifactBucketArn: !GetAtt EngineArtifactBucket.Arn
+        AlertsTopicArn: !Ref AlertsTopic
+        ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
+        ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
+        DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
+        DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
+        LambdaArchitecture: !Ref LambdaArchitecture
+        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
+        EnableXRayTracing: !Ref EnableXRayTracing
+        # Where extensions' service-role registrations live. Empty with the
+        # feature platform off, leaving only Admin-registered principals.
+        InstalledFeaturesTableName: !If
+          - IsFeaturePlatformEnabled
+          - !GetAtt FeaturePlatformStack.Outputs.InstalledFeaturesTableName
+          - ""
+        # What run_profile steps submit documents to and read their results from.
+        InputBucketName: !Ref InputBucket
+        OutputBucketName: !Ref OutputBucket
+        # Where calibration cases' source documents may be read from.
+        TestSetBucketName: !Ref TestSetBucket
+        TrackingTableName: !Ref TrackingTable
+        ConfigurationTableName: !Ref ConfigurationTable
+        # Where human_task steps put their review items, kept as long as the
+        # stack keeps its data.
+        HITLTableName: !Ref HITLTable
+        HITLTableArn: !GetAtt HITLTable.Arn
+        DataRetentionInDays: !Ref DataRetentionInDays
+        # The host REST API, exported by the workflows stack as WorkflowsApiUrl.
+        HostApiUrl: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
+        # The Workflow API verifies the ID token the dispatcher forwards against
+        # this pool and client, as the chat stream processor does.
+        CognitoIssuer: !Sub "https://${UserPool.ProviderName}"
+        UserPoolClientId: !Ref UserPoolClient
+        # Applied to agent steps' model calls, as to the pipeline's.
+        BedrockGuardrailId: !Ref BedrockGuardrailId
+        BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
+
   # --- Step Functions State Machine ---
 
   MultiDocDiscoveryStateMachineRole:
@@ -18526,6 +18701,12 @@ Resources:
 
 
 Outputs:
+  DmnEngineFunctionArn:
+    Condition: IsWorkflowsEnabled
+    Description: >-
+      The workflows DMN engine's live alias (EnableWorkflows=true only). Set it as
+      IDP_DMN_ENGINE_FUNCTION for a caller of idp_common.decision_tables' kie engine.
+    Value: !GetAtt WORKFLOWSSTACK.Outputs.DmnEngineFunctionArn
   CustomerManagedEncryptionKeyArn:
     Description: ARN of the customer-managed KMS encryption key used for S3 buckets. Needed when deploying Lambda Hook functions that read from the working bucket.
     Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]

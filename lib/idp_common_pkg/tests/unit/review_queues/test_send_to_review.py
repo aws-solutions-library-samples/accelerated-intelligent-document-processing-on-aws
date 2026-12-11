@@ -39,6 +39,14 @@ SCOPED = ReviewCaller(
 )
 
 
+#: The attributes a workflow's run_profile step submits its document with.
+READ_ATTRIBUTES = {
+    "case_id": "c-0193a5b2c4d5",
+    "step_id": "read",
+    "order_number": "1042",
+}
+
+
 def _document(key):
     return SimpleNamespace(
         input_key=key,
@@ -50,6 +58,7 @@ def _document(key):
         ],
         metering=dict(USAGE),
         metering_baseline={},
+        attributes=dict(READ_ATTRIBUTES) if key.startswith("workflows/") else {},
     )
 
 
@@ -132,6 +141,27 @@ class TestSend:
             SENT_EVENT
         ]
         env.s3.write_content.assert_called()
+
+    def test_a_document_a_workflow_read_names_its_case(self, env):
+        read = "workflows/c-0193a5b2c4d5/read/packet.pdf"
+        for key in (read, "b.pdf"):
+            _row(env, key)
+        _send(env, read, "b.pdf")
+        assert env.store.get_item(read).case_title == "Order number 1042"
+        assert env.store.get_item("b.pdf").case_title is None
+
+    def test_a_document_no_workflow_read_gets_no_case_title(self, env):
+        # The attributes a workflow sets, on documents no workflow submitted.
+        keys = ("in/packet.pdf", "workflows/c-other/read/packet.pdf")
+        env.sender.get_document = lambda key: SimpleNamespace(
+            **{**vars(_document(key)), "attributes": dict(READ_ATTRIBUTES)}
+        )
+        for key in keys:
+            _row(env, key)
+        _send(env, *keys)
+        for key in keys:
+            assert env.store.get_item(key).state == "OPEN"
+            assert env.store.get_item(key).case_title is None
 
     def test_the_view_carries_the_send_reason(self, env):
         from idp_common.review_queues.service import item_view

@@ -34,7 +34,7 @@ exclude = [
 
 [project]
 name = "idp_common"
-version = "0.6.17.dev1"
+version = "0.6.18.dev1"
 description = "Common utilities for GenAI IDP Accelerator patterns"
 authors = [{ name = "AWS", email = "noreply@amazon.com" }]
 requires-python = ">=3.12,<3.14"
@@ -91,6 +91,14 @@ decision_tables = []
 # Document history (idp_common.document_history): server-written history entries
 # beside the tracking row. pydantic and boto3 are base dependencies.
 document_history = []
+
+# Workflows (idp_common.workflows): definition and rule-set formats, the DMN model
+# guard and decision-step semantics. The guard parses DMN with defusedxml; decisions
+# are evaluated by the workflows stack's KIE engine Lambda, reached through boto3.
+workflows = [
+  "defusedxml==0.7.1",
+  "PyJWT[crypto]>=2.10.1",  # idp_common.cognito_id_token (the Workflow API verifies the caller's ID token)
+]
 
 # DMN XML import and export (idp_common.decision_tables.dmn). defusedxml parses
 # the uploaded file with DTDs and entities refused.

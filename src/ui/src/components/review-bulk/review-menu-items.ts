@@ -155,7 +155,10 @@ export const buildReviewMenuItems = ({
 
 /**
  * Whether bulk Skip All Reviews counts a production queue item: an OPEN item, or a
- * CLAIMED one the caller holds (an Admin, any claim). The server decides each item.
+ * CLAIMED one the caller holds (an Admin, any claim). Never a case item, which has no
+ * machine results to finish with. The server decides each item.
  */
-export const isSkippableQueueItem = (item: { state: string; isMine?: boolean | null }, isAdmin: boolean): boolean =>
-  item.state === 'OPEN' || (item.state === 'CLAIMED' && (isAdmin || !!item.isMine));
+export const isSkippableQueueItem = (
+  item: { state: string; isMine?: boolean | null; subject?: string | null },
+  isAdmin: boolean,
+): boolean => item.subject !== 'case' && (item.state === 'OPEN' || (item.state === 'CLAIMED' && (isAdmin || !!item.isMine)));

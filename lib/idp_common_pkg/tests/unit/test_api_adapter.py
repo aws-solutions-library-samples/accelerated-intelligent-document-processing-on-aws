@@ -507,3 +507,41 @@ def test_decorator_rbac_depends_on_where_the_groups_came_from():
     # Self-asserted Admin on a direct invocation -> refused before the handler runs.
     with pytest.raises(CallerIdentityRefused):
         handler(_asserted(field="x", groups=("Admin",)), None)
+
+
+# --------------------------------------------------------------------------- #
+# identity.idToken — the token the authorizer validated, for resolvers that
+# verify the caller themselves (the Workflow API)
+# --------------------------------------------------------------------------- #
+# Opaque to the adapter, which neither parses nor verifies it.
+_PRESENTED = ".".join(("header", "payload", "signature"))
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        pytest.param({"Authorization": _PRESENTED}, _PRESENTED, id="bare-rest"),
+        pytest.param(
+            {"authorization": _PRESENTED}, _PRESENTED, id="lower-case-http-api"
+        ),
+        pytest.param(
+            {"Authorization": f"Bearer {_PRESENTED}"}, _PRESENTED, id="bearer"
+        ),
+        pytest.param({"Content-Type": "application/json"}, "", id="no-header"),
+        pytest.param(None, "", id="no-headers"),
+    ],
+)
+def test_the_presented_id_token_is_carried_as_identity_id_token(headers, expected):
+    event = _rest_event("listWorkflows", "Author")
+    if headers is not None:
+        event["headers"] = headers
+    assert normalize_event(event)["identity"]["idToken"] == expected
+
+
+def test_no_token_is_carried_without_verified_claims():
+    """A gateway-shaped event no authorizer verified carries no token, even if it
+    has an Authorization header."""
+    event = _rest_event("listWorkflows", "Author")
+    del event["requestContext"]["authorizer"]
+    event["headers"] = {"Authorization": _PRESENTED}
+    assert normalize_event(event)["identity"]["idToken"] == ""

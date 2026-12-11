@@ -5,7 +5,9 @@
 
 ``evaluate`` is the one entry point. A table names its engine; ``ENGINES`` maps the
 name to an implementation, so another engine can be added without changing a
-caller. One engine exists: ``builtin``, pure Python, deterministic, no I/O.
+caller. Two engines exist: ``builtin``, pure Python, deterministic, no I/O, and ``kie``
+(``kie.py``), Apache KIE Drools DMN in the workflows stack's engine Lambda, which evaluates
+every hit policy and full FEEL. Review routing uses ``builtin`` only.
 """
 
 from __future__ import annotations
@@ -119,8 +121,31 @@ class BuiltinEngine:
         )
 
 
+KIE = "kie"
+
+
+class _KieOnFirstUse:
+    """``kie``, imported when a table first names it.
+
+    Routing evaluates with ``builtin`` and must not load the KIE client (or, through it,
+    an AWS SDK) to do so, so the module is imported on the first evaluation instead.
+    """
+
+    def __init__(self) -> None:
+        self._engine: Engine | None = None
+
+    def evaluate(
+        self, table: DecisionTable, context: Mapping[str, Any]
+    ) -> DecisionResult:
+        if self._engine is None:
+            from .kie import KieEngine
+
+            self._engine = KieEngine()
+        return self._engine.evaluate(table, context)
+
+
 #: Engine name to implementation. A table's ``engine`` field selects one.
-ENGINES: dict[str, Engine] = {BUILTIN: BuiltinEngine()}
+ENGINES: dict[str, Engine] = {BUILTIN: BuiltinEngine(), KIE: _KieOnFirstUse()}
 
 
 def evaluate(

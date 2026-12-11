@@ -425,6 +425,33 @@ def _verified_claims(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _presented_id_token(event: Dict[str, Any]) -> str:
+    """The raw ID token the request presented in its ``Authorization`` header.
+
+    The REST API's Cognito authorizer reads this header
+    (``IdentitySource: method.request.header.Authorization``) and validates the token
+    before the dispatcher runs; the web UI and the SDK send the token bare, and a
+    ``Bearer`` prefix is accepted as well. Header names are matched without regard
+    to case, because a REST API passes them as the client spelled them and an HTTP
+    API lower-cases them. ``""`` when there is no such header.
+
+    The value is a credential: it is put in the resolver event as
+    ``identity.idToken`` (see :func:`normalize_event`) and must never be logged.
+    """
+    headers = event.get("headers") if isinstance(event, dict) else None
+    if not isinstance(headers, dict):
+        return ""
+    for name, value in headers.items():
+        if isinstance(name, str) and name.lower() == "authorization":
+            if not isinstance(value, str):
+                return ""
+            value = value.strip()
+            if value[:7].lower() == "bearer ":
+                value = value[7:].strip()
+            return value
+    return ""
+
+
 def _principal_names(claims: Dict[str, Any]) -> List[str]:
     """Every identifier a claim set offers for the principal it describes.
 
@@ -548,6 +575,14 @@ def normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
     "identity", "info"}`` with ``identity`` built from the **verified** claims and
     ``identity.claims['cognito:groups']`` restored to a list.
 
+    ``identity.idToken`` is the raw ID token from the request's ``Authorization``
+    header, which the gateway's authorizer validated (``""`` when the event carries
+    no verified claims). Most resolvers ignore it; one that must not trust
+    ``identity.claims`` from its invoker — because ``lambda:InvokeFunction`` on it is
+    enough to write them — verifies this token itself with
+    :func:`idp_common.cognito_id_token.verify_id_token` and reads the caller from the
+    verified claims. It is a credential and must never be logged.
+
     An event that carries its own ``identity`` is handled by the rule in this
     module's docstring, and only these three things can happen to it:
 
@@ -618,6 +653,14 @@ def normalize_event(event: Dict[str, Any]) -> Dict[str, Any]:
             "username": email,  # AppSync uses email as identity.username
             "sub": jwt_claims.get("sub", ""),
             "sourceIp": (rc.get("http") or {}).get("sourceIp"),
+            # The raw ID token the authorizer validated, for a resolver that
+            # verifies the caller itself rather than trusting ``claims`` (the
+            # Workflow API does: a direct invoke can write any ``claims``, but not
+            # a token the user pool signed). Only when the gateway verified the
+            # request; ``""`` otherwise. A credential: never log it. Resolvers
+            # that log their event use ``sanitize_event_for_logging``, which
+            # redacts the whole ``identity`` subtree.
+            "idToken": _presented_id_token(event) if verified is not None else "",
         },
         "info": {"fieldName": field},
         # Preserve the original event for handlers that need raw HTTP context.

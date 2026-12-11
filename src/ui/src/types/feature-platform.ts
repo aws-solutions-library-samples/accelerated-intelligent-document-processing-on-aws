@@ -152,6 +152,36 @@ export interface FeatureRegistration {
   version: string;
   /** Human-readable display name (should match the registered row). */
   displayName: string;
+  /**
+   * Optional entries for the host's side navigation. When present and non-empty,
+   * the host shows a section titled with the feature's display name, first in the
+   * navigation and expanded, whose links open `/features/<featureId>/<subPath>`.
+   * The host reads it once the bundle has registered, so it appears after the
+   * feature's page has been opened in the session; the stack's landing feature
+   * (`DefaultFeatureId`) is loaded by the navigation itself, so its section is
+   * there from sign-in. Navigation only: it grants nothing.
+   */
+  nav?: FeatureNavItem[];
+}
+
+/**
+ * One entry of `FeatureRegistration.nav`.
+ */
+export interface FeatureNavItem {
+  /** Link text, shown as given (the extension translates it, if it wants to). */
+  label: string;
+  /**
+   * Where the link goes, below `/features/<featureId>/`: `''` is the feature's
+   * root, `'claims'` opens `#/features/<featureId>/claims`. Leading and trailing
+   * slashes are ignored. The link is highlighted while the current sub-path is
+   * this one or below it, the longest match winning.
+   */
+  subPath: string;
+  /**
+   * A Cloudscape icon name (`'folder'`, `'search'`, ...). The side navigation has
+   * no leading-icon slot, so the host shows it after the label.
+   */
+  icon?: string;
 }
 
 /**
@@ -210,7 +240,40 @@ export interface FeatureContext {
    * optional (`locale?: string`): hosts older than this field do not pass it.
    */
   locale: Locale;
+  /**
+   * The part of the URL below `/features/<featureId>/`, without a leading or
+   * trailing slash: `''` at the feature's root, `'claims/1234'` at
+   * `#/features/<featureId>/claims/1234`. It excludes the query string. A change
+   * of sub-path re-renders the feature's component with the new value; it does
+   * not remount it. Extensions declare it optional: older hosts do not pass it.
+   */
+  subPath: string;
+  /**
+   * Moves the browser to `/features/<featureId>/<subPath>`, which is a URL a user
+   * can bookmark and the host routes straight back to this feature. `''` is the
+   * feature's root. The value is used as given, so encode each path segment you
+   * build from data (`encodeURIComponent(caseId)`); a query string is allowed.
+   * `replace: true` replaces the current history entry instead of adding one.
+   */
+  navigate: (subPath: string, options?: { replace?: boolean }) => void;
+  /**
+   * Supplies the content of the host's right-hand tools (help) panel while this
+   * feature's page is shown, in place of the host's Extensions panel. Pass `null`
+   * to give the panel back to the host. The host clears it when the feature's page
+   * unmounts or the user moves to another feature. Call it from an effect or an
+   * event handler, never during render; to change the content, call it again.
+   */
+  setToolsContent: (content: React.ReactNode | null) => void;
+  /** Opens the host's tools panel, showing whatever `setToolsContent` last supplied. */
+  openTools: () => void;
 }
+
+/**
+ * The part of FeatureContext that FeaturePage builds. FeatureLoader adds the
+ * tools-panel functions, because it is the component whose lifetime bounds the
+ * feature's ownership of the panel.
+ */
+export type FeatureHostContext = Omit<FeatureContext, 'setToolsContent' | 'openTools'>;
 
 declare global {
   interface Window {
