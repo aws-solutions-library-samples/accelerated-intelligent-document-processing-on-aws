@@ -644,6 +644,19 @@ All Reviews** (**Review skipped (Skip All Reviews)**), with who did it, when, th
 reason and note, the bulk job it ran in, and whether the document was resubmitted for
 downstream processing.
 
+**A document reviewed many times keeps a bounded review record.** Each of those
+entries is also appended to the document's tracking record, which DynamoDB limits to
+400 KB, so a document with many sections reviewed many times could fill it, and the
+next review failed to save. The record's review entries are now stored compressed
+once they pass about 32 KB. When even the compressed entries pass about 24 KB, which
+takes roughly 420 to 600 reviews depending on how varied the entries are, the oldest
+are removed from the record and replaced by one marker that counts them. Entries the
+History recorded an entry of its own for are removed first, so they stay listed. If
+any removed entry had none, for example because it predates the History, the History
+lists **Older review records removed to fit the size limit** where they were. A review
+that the record had no room for is saved after the record is shortened, rather than
+lost.
+
 **Reprocessing a document whose review has finished is recorded.** It is allowed:
 an Admin or Author may reprocess a document after its review was completed,
 skipped or rejected, from the web UI, the SDK, the CLI or the MCP server. When the

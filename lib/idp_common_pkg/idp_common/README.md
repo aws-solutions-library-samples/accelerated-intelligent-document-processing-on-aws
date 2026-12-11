@@ -810,15 +810,17 @@ the document list, with nothing anywhere saying so.
   spent, and the final attempt's exception raised unchanged so a caller can still read
   the error code. Read that budget precisely: it gates attempt *starts*, so what the
   ladder adds is the budget **plus at most one more attempt** — and under sustained
-  throttling with a bare client, whose own legacy ladder spends 25 s inside the first
-  attempt, this layer contributes one attempt and no sleeps. Its value there is that it
+  throttling with a bare client in botocore's `legacy` mode, whose own ladder spends 25 s
+  inside the first attempt, this layer contributes one attempt and no sleeps. Its value there is that it
   stops rather than multiplies. Which faults are worth another attempt comes from botocore's own
   `ThrottledRetryableChecker` and `TransientRetryableChecker` rather than a list written
   here — throttles, 5xx and connection failures are retried; `ValidationException`,
   `AccessDeniedException` and `ResourceNotFoundException` are not.
 - ⚠️ **The retry is deliberately small, because it is not the only one.** A client built
-  as `boto3.resource("dynamodb")` with no `Config` runs botocore's `legacy` retry mode,
-  whose DynamoDB entry allows 10 attempts — so the two layers multiply. This one lives in
+  as `boto3.resource("dynamodb")` with no `Config` runs botocore's default retry mode,
+  which is `legacy` (10 DynamoDB attempts, 25.5 s of backoff) before botocore 1.44.0 and
+  `standard` (4 attempts, plus a per-client retry quota) from 1.44.0 — so the two layers
+  multiply either way. This one lives in
   the module rather than at each caller's client construction for one reason: the module
   is handed a `Table` and cannot configure the client underneath it, and a ladder here
   cannot be bypassed by a new caller that forgets to pass a `Config`.

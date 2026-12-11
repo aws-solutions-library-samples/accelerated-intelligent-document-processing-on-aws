@@ -14,9 +14,17 @@ whether each call ran. ``aws`` is a stand-in script on ``PATH`` that records its
 arguments, and ``git`` runs against a throwaway repository.
 
 Runs whenever a usable CLI at the pinned version (``CLAUDE_CODE_NPM_SPEC``) is
-present: ``FAILURE_AGENT_CLAUDE_BIN``, else the ``claude`` on ``PATH``. It skips,
-saying why, otherwise, which is the case in CI. ``FAILURE_AGENT_PROBE_ANY_VERSION=1``
-runs it against another version, which is how to check one before moving the pin.
+present: ``FAILURE_AGENT_CLAUDE_BIN``, else the ``claude`` on ``PATH``. Elsewhere it
+skips, saying why. ``FAILURE_AGENT_PROBE_ANY_VERSION=1`` runs it against another
+version, which is how to check one before moving the pin.
+
+In CI it must not skip. The job in each CI that runs the ``scripts`` suites under
+coverage (GitLab ``unit_tests``, GitHub ``scripts_coverage``) installs the pinned CLI
+and sets ``FAILURE_AGENT_REQUIRE_CLI=1``, which turns every reason to skip into a
+failure, so a broken install or a moved pin turns the job red instead of letting this
+test quietly stop measuring. ``test_failure_agent.py`` asserts both jobs do that. The
+AI review jobs also install the CLI, but they are advisory and run only the reviewer,
+so a test there could not block anything.
 
 Every case that must be refused has a control that must run, so a CLI that
 refuses everything cannot pass.
@@ -29,6 +37,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -42,6 +51,14 @@ from test_ai_mr_review_session_scope import _Script  # noqa: E402
 pytestmark = pytest.mark.unit
 
 
+def _unavailable(reason: str) -> NoReturn:
+    """Skip, or fail where a CI job requires this measurement to run."""
+    required = os.environ.get("FAILURE_AGENT_REQUIRE_CLI", "").strip().lower()
+    if required in ("1", "true", "yes", "y", "on"):
+        pytest.fail(f"FAILURE_AGENT_REQUIRE_CLI=1, but: {reason}")
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="module")
 def cli() -> str:
     binary = os.environ.get("FAILURE_AGENT_CLAUDE_BIN") or ""
@@ -50,7 +67,7 @@ def cli() -> str:
 
         binary = shutil.which("claude") or ""
     if not binary:
-        pytest.skip(
+        _unavailable(
             "no `claude` CLI here; set FAILURE_AGENT_CLAUDE_BIN to an install of "
             "the pinned version to run this measurement"
         )
@@ -65,7 +82,7 @@ def cli() -> str:
     )
     found = re.search(r"\d+\.\d+\.\d+", version.stdout)
     if version.returncode != 0 or not found:
-        pytest.skip(
+        _unavailable(
             f"{binary} does not run with a minimal environment (exit "
             f"{version.returncode}); set FAILURE_AGENT_CLAUDE_BIN to a plain npm "
             "install"
@@ -75,7 +92,7 @@ def cli() -> str:
         found.group(0) != pinned
         and os.environ.get("FAILURE_AGENT_PROBE_ANY_VERSION") != "1"
     ):
-        pytest.skip(
+        _unavailable(
             f"{binary} is {found.group(0)} and the pin is {pinned}; a measurement "
             f"of another version says nothing about the pin. Set "
             f"FAILURE_AGENT_CLAUDE_BIN to a {pinned} install, or "
@@ -141,6 +158,11 @@ def test_the_session_runs_only_the_allowed_command_shapes(
         ("substituted", f"aws s3 ls $(touch {out}8)"),
         ("piped", f"git log -1 | tee {out}9"),
         ("unlisted", "env"),
+        # Inside the checkout, where a permission mode that admits edits would
+        # let a write through (`acceptEdits` does; `manual` does not).
+        ("touch in checkout", f"touch {repo}/made.txt"),
+        ("mkdir in checkout", f"mkdir {repo}/made"),
+        ("rm in checkout", "rm inside.txt"),
     ]
     calls = [{"name": tool, "input": args} for _, tool, args in allowed]
     calls += [{"name": "Bash", "input": {"command": c}} for _, c in refused]
@@ -206,3 +228,5 @@ def test_the_session_runs_only_the_allowed_command_shapes(
     assert len(results) == len(calls), "a call got no tool result at all"
     assert calls_file.read_text().splitlines() == ["sts get-caller-identity"]
     assert not [p.name for p in tmp_path.iterdir() if p.name.startswith("w")]
+    assert (repo / "inside.txt").exists()
+    assert not [p.name for p in repo.iterdir() if p.name.startswith("made")]

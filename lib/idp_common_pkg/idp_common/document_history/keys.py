@@ -51,6 +51,7 @@ FORBIDDEN_ATTRIBUTES = frozenset(
         "SubmissionSource",
         "HITLStatus",
         "HITLReviewHistory",
+        "HITLReviewHistoryCompressed",
         "HITLTriggered",
         "HITLCompleted",
         "HITLPending",

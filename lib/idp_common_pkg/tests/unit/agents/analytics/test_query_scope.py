@@ -730,15 +730,14 @@ class TestTheRunListIsReadOnlyWhenComplete:
 
 
 #: Exactly the code that records the operator as a turn's caller (the test asserts
-#: equality, so this is the expected set, not a carve-out): the two chat
-#: front ends and the manual agent scripts, all of which run in the operator's own
+#: equality, so this is the expected set, not a carve-out): the SDK's chat, which
+#: `idp-cli chat` is built on, and the manual agent scripts, all of which run in the operator's own
 #: process with the operator's own AWS credentials. Each reason is that file's own.
 OPERATOR_SCOPE_CALLERS = {
-    # IDPClient.chat.send_message: the SDK's chat, run with the caller's boto3
-    # credentials.
+    # IDPClient.chat: the SDK's chat, run with the caller's boto3 credentials.
+    # `idp-cli chat` streams through it (`client.chat.stream_message`), so it
+    # records nothing itself.
     "lib/idp_sdk/idp_sdk/_core/chat_processor.py",
-    # idp-cli chat: streams the same orchestrator itself, in the operator's shell.
-    "lib/idp_cli_pkg/idp_cli/chat.py",
     # A developer's script that builds the Analytics agent and asks it one question
     # from the command line, with the developer's own credentials.
     "lib/idp_common_pkg/manual_tests/agents/test_analytics.py",

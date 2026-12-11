@@ -414,7 +414,7 @@ opts in to its kind, and how a request opts in depends on the route:
 |---|---|---|
 | Agent Chat processors (`agent_chat_processor`, `chat_stream_processor`) | `enableCodeIntelligence`, `enableExternalMcpAgents` (literal `true`, off by default) | one turn; the session flag below carries it to later turns |
 | `submitAgentQuery` processor (`agent_processor`) | naming the agent in `agentIds` (`requested_agents`) | one job, which has no memory; a job naming one agent runs it directly with no gate |
-| SDK/CLI chat (`idp_sdk._core.chat_processor`) | `idp-cli chat --enable-code-intelligence`, `--enable-external-mcp-agents` | the orchestrator, which is one session in one process |
+| SDK/CLI chat (`idp_sdk._core.chat_processor`) | `client.chat` `enable_code_intelligence`, `enable_external_mcp_agents`; `idp-cli chat --enable-code-intelligence`, `--enable-external-mcp-agents` | the orchestrator, which is one session in one process; an opt-in orchestrator is built only for a newly generated session and never rebuilt, and any other request naming that session raises `ChatSessionRefusedError` (`ChatProcessor.open_session`) |
 
 The data agents (`DATA_AGENT_IDS`: Analytics, Error Analyzer) read the deployment's
 own data, and their results reach later turns through memory. The two never share a
@@ -542,11 +542,12 @@ applies that user's limits itself. `agents/common/caller_context.py` holds them:
 
 Two callers are recorded differently. The MCP `search` tool records the caller the
 gateway interceptor verified with `caller_scope(claims, config_scope=...)`, passing
-the scope the interceptor resolved and signed. The SDK's chat and `idp-cli chat` record
-`operator_scope()`: they run with the operator's own AWS credentials, which can read
-everything the tools read, so no per-user limit applies. Nothing that serves a
+the scope the interceptor resolved and signed. The SDK's chat records
+`operator_scope()` around each step of the orchestrator's stream, and `idp-cli chat`
+streams through the SDK: both run with the operator's own AWS credentials, which can
+read everything the tools read, so no per-user limit applies. Nothing that serves a
 signed-in user uses `operator_scope`, and `test_query_scope.py` fails if anything
-other than the SDK's chat and `idp-cli chat` does.
+other than the SDK's chat and the manual agent scripts does.
 
 Each raises `PermissionError` with the standard `Unauthorized` refusal, and with no
 caller recorded each refuses. The Error Analyzer's tools call them before any AWS

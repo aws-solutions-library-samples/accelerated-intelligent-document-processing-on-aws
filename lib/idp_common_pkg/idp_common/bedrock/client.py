@@ -2633,7 +2633,8 @@ class BedrockClient:
         Supports multiple embedding models:
         - Amazon Titan Embed Text (text only)
         - Amazon Titan Multimodal Embedding (text + image)
-        - Cohere Embed v3/v4 (text + image, multimodal)
+        - Cohere Embed v3/v4 (a text or an image per call, never both: a
+          Cohere call given both raises ``ValueError``)
 
         Args:
             text: The text to generate embeddings for (optional if image_bytes provided)
@@ -2642,6 +2643,8 @@ class BedrockClient:
             image_bytes: Optional image bytes for multimodal embedding models
             input_type: Input type for Cohere models (search_document, search_query,
                        classification, clustering). Defaults to search_document.
+                       Cohere v3 embeds an image only as ``image``, which is sent
+                       for a v3 image whatever is given here.
             usage: Optional dict to receive the call's billed usage. On success
                    ``inputTokens`` is set from Bedrock's
                    ``x-amzn-bedrock-input-token-count`` response header (absent
@@ -2696,7 +2699,8 @@ class BedrockClient:
         """
         Generate embeddings for a batch of items with concurrency control.
 
-        Each item in the batch can contain text, image_bytes, or both.
+        Each item in the batch can contain text, image_bytes, or both. A Cohere
+        model embeds one or the other, so an item with both comes back as None.
 
         Args:
             items: List of dicts with optional 'text' and 'image_bytes' keys
@@ -2762,7 +2766,7 @@ class BedrockClient:
         Supports:
         - Amazon Titan Embed Text v1/v2: text-only via inputText
         - Amazon Titan Multimodal Embedding: text + image via inputText/inputImage
-        - Cohere Embed v3/v4: text + image via texts/images arrays
+        - Cohere Embed v3/v4: a text via ``texts`` or an image via ``images``
 
         Args:
             model_id: The embedding model ID
@@ -2778,12 +2782,17 @@ class BedrockClient:
         model_lower = model_id.lower()
 
         if "cohere" in model_lower:
-            # Cohere Embed v3/v4 format
+            # Cohere Embed v3/v4 format. Bedrock rejects a request carrying both
+            # ``texts`` and ``images`` for v3 and v4 alike, so one is sent.
+            if text and image_bytes is not None:
+                raise ValueError(
+                    f"{model_id} embeds a text or an image in one request, not both"
+                )
+            # Detect v4 models (embed-v4) vs v3 (embed-english-v3, embed-multilingual-v3)
+            is_v4 = "embed-v4" in model_lower
             body: Dict[str, Any] = {
                 "input_type": input_type or "search_document",
             }
-            # Detect v4 models (embed-v4) vs v3 (embed-english-v3, embed-multilingual-v3)
-            is_v4 = "embed-v4" in model_lower
             if is_v4:
                 # Cohere v4 requires explicit embedding type and supports output_dimension
                 body["embedding_types"] = ["float"]
@@ -2792,12 +2801,13 @@ class BedrockClient:
                 body["texts"] = [text]
             if image_bytes is not None:
                 img_b64 = base64.b64encode(image_bytes).decode("utf-8")
-                if is_v4:
-                    # Cohere v4 requires data URI format for images
-                    body["images"] = [f"data:image/png;base64,{img_b64}"]
-                else:
-                    # Cohere v3 uses raw base64
-                    body["images"] = [img_b64]
+                # Both versions take a data URI; Bedrock reads the format from
+                # the bytes, not from the label.
+                body["images"] = [f"data:image/png;base64,{img_b64}"]
+                if not is_v4:
+                    # v3 accepts an image only with input_type "image"; any other
+                    # value is refused as a request missing ``texts``.
+                    body["input_type"] = "image"
             return json.dumps(body)
 
         elif "titan-embed-image" in model_lower or (
@@ -2822,6 +2832,26 @@ class BedrockClient:
             if text:
                 body["text"] = text
             return json.dumps(body)
+
+    @staticmethod
+    def _cohere_embedding_from_response(response_body: Dict[str, Any]) -> List[float]:
+        """The first vector of a Cohere Embed v3 or v4 response.
+
+        Both versions answer under ``embeddings`` (plural), never ``embedding``.
+        Its shape depends on the request, not on the version:
+
+        - without ``embedding_types`` (how v3 is called here) it is a list of
+          vectors, ``{"embeddings": [[...]], "response_type": "embeddings_floats"}``;
+        - with ``embedding_types: ["float"]`` (how v4 is called here) it is keyed
+          by type, ``{"embeddings": {"float": [[...]]},
+          "response_type": "embeddings_by_type"}``.
+
+        One text or one image is sent per request, so the first vector is the one.
+        """
+        embeddings_obj = response_body.get("embeddings") or []
+        if isinstance(embeddings_obj, dict):
+            embeddings_obj = embeddings_obj.get("float") or []
+        return embeddings_obj[0] if embeddings_obj else []
 
     def _generate_embedding_with_retry(
         self,
@@ -2878,19 +2908,10 @@ class BedrockClient:
             response_body = json.loads(response["body"].read())
 
             # Handle different response formats based on the model
-            if "amazon.titan-embed" in model_id:
-                embedding = response_body.get("embedding", [])
-            elif "cohere" in model_id.lower() and "embed-v4" in model_id.lower():
-                # Cohere Embed v4 returns {"embeddings": {"float": [[...]]}}
-                embeddings_obj = response_body.get("embeddings", {})
-                if isinstance(embeddings_obj, dict):
-                    float_embeddings = embeddings_obj.get("float", [])
-                    embedding = float_embeddings[0] if float_embeddings else []
-                else:
-                    # Fallback for unexpected format
-                    embedding = embeddings_obj[0] if embeddings_obj else []
+            if "cohere" in model_id.lower():
+                embedding = self._cohere_embedding_from_response(response_body)
             else:
-                # Default extraction format (Cohere v3 and others)
+                # Amazon Titan (text and multimodal) and the default format
                 embedding = response_body.get("embedding", [])
 
             # Track successful requests and latency

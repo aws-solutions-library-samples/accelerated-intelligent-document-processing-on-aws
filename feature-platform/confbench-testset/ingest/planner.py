@@ -35,7 +35,17 @@ os.environ.setdefault("HUGGINGFACE_HUB_CACHE", "/tmp/huggingface/hub")  # nosec 
 
 import pyarrow.parquet as pq  # noqa: E402 - must follow the HF_HOME setup above
 from huggingface_hub import hf_hub_download  # noqa: E402
-from variants import HF_PARQUET_PATH, HF_REPO_ID, totals  # noqa: E402
+from variants import (  # noqa: E402
+    CLAIM_REFUSED_STATUSES,
+    DATASET_SOURCE,
+    HF_PARQUET_PATH,
+    HF_REPO_ID,
+    INGEST_CLOSED_ATTRIBUTE,
+    INGEST_JOB_ATTRIBUTE,
+    TEST_SET_STATUS_UPDATING,
+    busy_test_set_message,
+    totals,
+)
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -88,7 +98,13 @@ def plan_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # fixed, so a user can already have a set by that name in Test Studio, and
     # this ingest must stop rather than replace that set's record and add files to
     # its folder. Raising sends the job to MarkFailed.
-    _register_test_set(test_set_id, "IN_PROGRESS", file_count=None)
+    #
+    # UPDATING is the host's own in-progress status, so Test Studio refuses to
+    # delete the set while this job writes it, and the host reaps it to FAILED if
+    # the job dies (each worker pass refreshes statusUpdatedAt; see index.py).
+    # The claim also refuses a set another writer holds in progress, such as Test
+    # Studio adding documents to it.
+    _claim_test_set(test_set_id, job_id)
 
     os.makedirs(_CACHE_DIR, exist_ok=True)
     logger.info("Downloading ConfBench parquet metadata from %s", HF_REPO_ID)
@@ -178,34 +194,66 @@ def plan_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Host test-set registration
 # ---------------------------------------------------------------------------
-#: The ``source`` this extension stamps on its host test-set record. A record with
-#: any other source is a set somebody else created under the same id.
-DATASET_SOURCE = f"huggingface:{HF_REPO_ID}"
-
-
 class TestSetIdInUse(RuntimeError):
     """The host already has a test set with this id that ConfBench did not create."""
 
 
-def _register_test_set(
-    test_set_id: str,
-    status: str,
-    file_count: int | None,
-    description: str | None = None,
-) -> None:
-    """Create/refresh the host's test-set record without clobbering metadata.
+class TestSetBusy(RuntimeError):
+    """Another writer holds ConfBench's test set in one of the host's busy statuses.
+
+    Test Studio's add-documents copier moves a COMPLETED ConfBench set to UPDATING
+    without changing its ``source``; an ingest started then would write the same
+    folder at the same time, and its Finalize would mark the set COMPLETED while
+    the copier is still running.
+    """
+
+
+#: The condition every write after the claim carries: the record is ConfBench's,
+#: still UPDATING, and held by this job.
+_HELD_BY_THIS_JOB = "#source = :source AND #status = :updating AND #job = :job"
+
+
+def _refused_record(exc: ClientError) -> Dict[str, str]:
+    """``status``, ``source`` and closing job of the record a write refused.
+
+    From ``ReturnValuesOnConditionCheckFailure=ALL_OLD``, in the low-level
+    attribute-value shape; empty when there was no record.
+    """
+    item = exc.response.get("Item") or {}
+    return {
+        name: str((item.get(name) or {}).get("S") or "")
+        for name in ("status", "source", INGEST_CLOSED_ATTRIBUTE)
+    }
+
+
+def _condition_failed(exc: ClientError) -> bool:
+    return (
+        exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
+    )
+
+
+def _claim_test_set(test_set_id: str, job_id: str) -> None:
+    """Create or take over the host's test-set record as UPDATING for this job.
 
     Test Studio lists ItemType='testset' rows. if_not_exists on the descriptive
     fields means a re-ingest (e.g. adding variants to an existing set) updates
-    status and counts while preserving anything an admin edited.
+    status while preserving anything an admin edited. ``statusUpdatedAt`` is
+    stamped, as the host's own status writers do: the host ages an in-progress
+    status by it. ``confbenchJobId`` records which job holds the set; every later
+    write this job makes requires it.
 
-    Conditional on the record being absent or ConfBench's own, as the host's
-    dataset deployers do: Test Studio creates sets with
-    ``attribute_not_exists(PK)``, so a record either side wrote first is kept.
-    Raises ``TestSetIdInUse`` for someone else's record; any other failure is
-    logged and swallowed, as before.
+    Conditional, in one write so the check cannot be separated from the claim:
+    the record must be absent, or ConfBench's own and not in one of the host's
+    busy statuses unless this job is the one holding it (a retried Plan). Test
+    Studio creates sets with ``attribute_not_exists(PK)``, so a record either side
+    wrote first is kept. Raises ``TestSetIdInUse`` for someone else's record and
+    ``TestSetBusy`` for one another writer holds; either sends the job to
+    MarkFailed. Any other failure propagates too: without the claim nothing this
+    job writes later can register the set, so it must not run on unclaimed.
     """
     now = _now()
+    busy = sorted(CLAIM_REFUSED_STATUSES)
+    busy_names = [f":busy{i}" for i in range(len(busy))]
     names = {
         "#status": "status",
         "#itemType": "ItemType",
@@ -215,23 +263,29 @@ def _register_test_set(
         "#iet": "InitialEventTime",
         "#description": "description",
         "#source": "source",
+        "#statusUpdatedAt": "statusUpdatedAt",
+        "#job": INGEST_JOB_ATTRIBUTE,
+        "#closed": INGEST_CLOSED_ATTRIBUTE,
     }
     values: Dict[str, Any] = {
-        ":status": status,
+        ":status": TEST_SET_STATUS_UPDATING,
+        ":now": now,
         ":itemType": "testset",
         ":id": test_set_id,
         ":name": _display_name(test_set_id),
         ":createdAt": now,
-        ":description": description
-        or (
+        ":description": (
             "ConfBench — FCC invoices with Augraphy noise degradation, for "
             "confidence calibration and OCR robustness evaluation. Deployed by "
             "the Test Set - ConfBench extension."
         ),
         ":source": DATASET_SOURCE,
+        ":job": job_id,
+        **dict(zip(busy_names, busy)),
     }
     sets = [
         "#status = :status",
+        "#statusUpdatedAt = :now",
         "#itemType = :itemType",
         "#id = :id",
         "#name = if_not_exists(#name, :name)",
@@ -239,11 +293,8 @@ def _register_test_set(
         "#iet = if_not_exists(#iet, :createdAt)",
         "#description = if_not_exists(#description, :description)",
         "#source = :source",
+        "#job = :job",
     ]
-    if file_count is not None:
-        names["#fileCount"] = "fileCount"
-        values[":fileCount"] = file_count
-        sets.append("#fileCount = :fileCount")
     # Declare the configuration profile Test Studio should preselect for this
     # test set. Without it the UI falls back to matching a profile whose name
     # equals the test set id — which never matches here, because the Feature
@@ -256,27 +307,93 @@ def _register_test_set(
         names["#configVersion"] = "configVersion"
         values[":configVersion"] = CONFIG_VERSION_NAME
         sets.append("#configVersion = if_not_exists(#configVersion, :configVersion)")
+    condition = (
+        "attribute_not_exists(PK) OR (#source = :source AND "
+        f"(#job = :job OR NOT #status IN ({', '.join(busy_names)})))"
+    )
     try:
         _ddb.Table(HOST_TRACKING_TABLE).update_item(
             Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
-            UpdateExpression="SET " + ", ".join(sets),
-            ConditionExpression="attribute_not_exists(PK) OR #source = :source",
+            UpdateExpression="SET " + ", ".join(sets) + " REMOVE #closed",
+            ConditionExpression=condition,
             ExpressionAttributeNames=names,
             ExpressionAttributeValues=values,
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
         )
-        logger.info("Registered test set %s as %s", test_set_id, status)
     except ClientError as exc:
-        if (
-            exc.response.get("Error", {}).get("Code")
-            == "ConditionalCheckFailedException"
-        ):
+        if not _condition_failed(exc):
+            raise
+        refused = _refused_record(exc)
+        if refused["source"] != DATASET_SOURCE:
             raise TestSetIdInUse(
                 f"Test set '{test_set_id}' already exists in Test Studio and was not "
                 "created by ConfBench; it was left unchanged"
             ) from None
-        logger.warning("Could not register test set %s: %s", test_set_id, exc)
-    except Exception as exc:  # noqa: BLE001 - never fail a job on bookkeeping
-        logger.warning("Could not register test set %s: %s", test_set_id, exc)
+        raise TestSetBusy(
+            busy_test_set_message(test_set_id, refused["status"])
+        ) from None
+    logger.info("Claimed test set %s as %s", test_set_id, TEST_SET_STATUS_UPDATING)
+
+
+def _complete_test_set(
+    test_set_id: str, job_id: str, status: str, file_count: int
+) -> Dict[str, str] | None:
+    """Close this job's UPDATING record as ``status`` with its file count.
+
+    Conditional on the record still being ConfBench's, still UPDATING and still
+    held by this job. Otherwise the host reaped it, a user deleted it (and perhaps
+    created another set under the id), or another writer has taken it, and
+    writing COMPLETED would re-register a set nobody is ingesting. Never creates a
+    record.
+
+    Closing removes the job token and records this job as the closer, so a
+    later Finalize retry or MarkFailed of this job cannot write over a set the
+    host's copier has since taken, and the retry still recognises its own close.
+
+    Returns None when the record was closed, by this call or by an earlier
+    attempt of this job, and the refused record's ``status`` and ``source``
+    (empty strings for no record) when it was not. Any other failure propagates,
+    so the state machine retries Finalize and then fails the job, rather than
+    reporting COMPLETED on a set left UPDATING.
+    """
+    try:
+        _ddb.Table(HOST_TRACKING_TABLE).update_item(
+            Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            UpdateExpression=(
+                "SET #status = :status, #statusUpdatedAt = :now, "
+                "#fileCount = :fileCount, #closed = :job REMOVE #job"
+            ),
+            ConditionExpression=_HELD_BY_THIS_JOB,
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#statusUpdatedAt": "statusUpdatedAt",
+                "#fileCount": "fileCount",
+                "#source": "source",
+                "#job": INGEST_JOB_ATTRIBUTE,
+                "#closed": INGEST_CLOSED_ATTRIBUTE,
+            },
+            ExpressionAttributeValues={
+                ":status": status,
+                ":now": _now(),
+                ":fileCount": file_count,
+                ":source": DATASET_SOURCE,
+                ":updating": TEST_SET_STATUS_UPDATING,
+                ":job": job_id,
+            },
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
+        )
+    except ClientError as exc:
+        if not _condition_failed(exc):
+            raise
+        refused = _refused_record(exc)
+        if refused[INGEST_CLOSED_ATTRIBUTE] == job_id:
+            # A retried Finalize: the earlier attempt closed the set and then
+            # failed. What the host did with the set since is its own business.
+            logger.info("Test set %s was already closed by this job", test_set_id)
+            return None
+        return refused
+    logger.info("Registered test set %s as %s", test_set_id, status)
+    return None
 
 
 def _display_name(test_set_id: str) -> str:
@@ -373,25 +490,44 @@ def finalize_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # with a recorded failure count (matching the accelerator's other test-set
     # deployers, which degrade gracefully rather than block).
     status = "COMPLETED" if actual > 0 else "FAILED"
-    try:
-        _register_test_set(test_set_id, status, file_count=actual)
-    except TestSetIdInUse as exc:
-        # Somebody else took the id after the plan claimed it (the ConfBench set
-        # was deleted in Test Studio and a new one created): theirs stays.
-        logger.warning("%s", exc)
+    job_values: Dict[str, Any] = {
+        ":s": status,
+        ":t": _now(),
+        ":a": actual,
+        ":rk": report_key,
+    }
+    job_sets = (
+        "SET jobStatus = :s, completedAt = :t, updatedAt = :t, "
+        "filesInBucket = :a, reportKey = :rk"
+    )
+    refused = _complete_test_set(test_set_id, job_id, status, file_count=actual)
+    if refused is not None:
+        # The set is no longer this job's: the host reaped it after the job went
+        # quiet for its window, a user deleted it (and perhaps created another set
+        # under the id), or another writer has taken it. Its record is left as it
+        # is, and the job is FAILED with the reason, rather than COMPLETED on a set
+        # Test Studio does not show as complete.
+        status = "FAILED"
+        held = (
+            f"is now {refused['status']} and is no longer held by this ingest"
+            if refused["status"]
+            else "no longer exists"
+        )
+        error = (
+            f"The ingest finished, but test set '{test_set_id}' {held}, so it was "
+            "not registered. "
+            f"{actual} file(s) are in its folder; start the ingest again to register "
+            "the set."
+        )
+        job_values[":s"] = status
+        job_values[":e"] = error
+        job_sets += ", lastError = :e"
+        logger.warning("job=%s: %s", job_id, error)
 
     _ddb.Table(JOB_TABLE).update_item(
         Key={"jobId": job_id},
-        UpdateExpression=(
-            "SET jobStatus = :s, completedAt = :t, updatedAt = :t, "
-            "filesInBucket = :a, reportKey = :rk"
-        ),
-        ExpressionAttributeValues={
-            ":s": status,
-            ":t": _now(),
-            ":a": actual,
-            ":rk": report_key,
-        },
+        UpdateExpression=job_sets,
+        ExpressionAttributeValues=job_values,
     )
 
     # Drop the row index — it is the largest artifact of the job and useless
@@ -424,6 +560,55 @@ def finalize_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     }
 
 
+def _fail_test_set(test_set_id: str, job_id: str) -> None:
+    """Move this job's host record from UPDATING to FAILED, and nothing else.
+
+    Conditional on the record being ConfBench's, still UPDATING and held by this
+    job. A record somebody else owns or holds (the plan was refused for that
+    reason, so the UPDATING may be Test Studio's own copier) is left as it is, and
+    so is one Finalize already closed out: Finalize can fail after writing
+    COMPLETED, and the files it counted are there. Closing removes the job token
+    and records this job as the closer, as Finalize does. Never creates a record.
+    """
+    try:
+        _ddb.Table(HOST_TRACKING_TABLE).update_item(
+            Key={"PK": f"testset#{test_set_id}", "SK": "metadata"},
+            UpdateExpression=(
+                "SET #status = :failed, #statusUpdatedAt = :now, #closed = :job "
+                "REMOVE #job"
+            ),
+            ConditionExpression=_HELD_BY_THIS_JOB,
+            ExpressionAttributeNames={
+                "#status": "status",
+                "#statusUpdatedAt": "statusUpdatedAt",
+                "#source": "source",
+                "#job": INGEST_JOB_ATTRIBUTE,
+                "#closed": INGEST_CLOSED_ATTRIBUTE,
+            },
+            ExpressionAttributeValues={
+                ":failed": "FAILED",
+                ":now": _now(),
+                ":source": DATASET_SOURCE,
+                ":updating": TEST_SET_STATUS_UPDATING,
+                ":job": job_id,
+            },
+        )
+        logger.info("Marked test set %s FAILED", test_set_id)
+    except ClientError as exc:
+        if (
+            exc.response.get("Error", {}).get("Code")
+            == "ConditionalCheckFailedException"
+        ):
+            logger.info(
+                "Test set %s is not this ingest's UPDATING record; left as it is",
+                test_set_id,
+            )
+            return
+        logger.warning("Could not mark test set %s failed: %s", test_set_id, exc)
+    except Exception as exc:  # noqa: BLE001 - never mask the original failure
+        logger.warning("Could not mark test set %s failed: %s", test_set_id, exc)
+
+
 def fail_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     """Mark a job FAILED when the state machine's catch-all fires."""
     job_id = event.get("jobId", "unknown")
@@ -440,10 +625,6 @@ def fail_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not mark job %s failed: %s", job_id, exc)
     if test_set_id:
-        try:
-            _register_test_set(test_set_id, "FAILED", file_count=None)
-        except TestSetIdInUse as exc:
-            # The plan was refused for this reason; the other set stays as it is.
-            logger.warning("%s", exc)
+        _fail_test_set(test_set_id, job_id)
     logger.error("job=%s failed: %s", job_id, error)
     return {"jobId": job_id, "status": "FAILED", "error": error}

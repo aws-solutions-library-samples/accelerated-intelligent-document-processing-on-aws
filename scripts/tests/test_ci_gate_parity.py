@@ -76,6 +76,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GITLAB = REPO_ROOT / ".gitlab-ci.yml"
 GITHUB_TESTS = REPO_ROOT / ".github/workflows/developer-tests.yml"
 GITHUB_SECURITY = REPO_ROOT / ".github/workflows/security-checks.yml"
+#: The dependency audit's own workflow: path-filtered and scheduled, which GitHub
+#: can only express per workflow. See test_dep_audit_runs_on_the_same_triggers_in_both_cis.
+GITHUB_DEP_AUDIT = REPO_ROOT / ".github/workflows/dep-audit.yml"
 #: Composite actions are part of the CI configuration — see :func:`_github_ci_text`.
 GITHUB_ACTIONS_DIR = REPO_ROOT / ".github/actions"
 MAKEFILE = REPO_ROOT / "Makefile"
@@ -425,7 +428,11 @@ def _github_ci_text() -> str:
     Globbed rather than listed so a second composite action is covered the day it
     is added.
     """
-    parts = [GITHUB_TESTS.read_text(), GITHUB_SECURITY.read_text()]
+    parts = [
+        GITHUB_TESTS.read_text(),
+        GITHUB_SECURITY.read_text(),
+        GITHUB_DEP_AUDIT.read_text(),
+    ]
     parts += [p.read_text() for p in sorted(GITHUB_ACTIONS_DIR.glob("*/action.yml"))]
     return "".join(parts)
 
@@ -443,6 +450,10 @@ def _pinned_tool_sources() -> list[tuple[str, str]]:
     ]
 
 
+#: A YAML path-filter key line; see :func:`_uncommented`.
+_PATH_FILTER_KEY = re.compile(r"^\s*(?:changes|paths|paths-ignore):(?:\s|$)")
+
+
 def _uncommented(text: str) -> str:
     """Drop whole-line comments and lines that only ``echo`` something.
 
@@ -452,9 +463,25 @@ def _uncommented(text: str) -> str:
     which a plain substring search reported as ``lint-cicd`` invoking the tree-
     mutating ``ruff-lint``. The CI configs likewise discuss gates in comments,
     including gates that have been removed.
+
+    A **path filter** is the third such place: GitLab's ``changes:`` and GitHub's
+    ``paths:``/``paths-ignore:`` lists name the dependency audit's scripts as
+    *inputs* to watch, not commands to run. Read as text they would satisfy every
+    "both CIs run this script" check with the run step deleted, so each such key
+    and the list under it is dropped too.
     """
     kept = []
+    filter_indent: int | None = None
     for line in text.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if filter_indent is not None:
+            if line.strip() and (indent <= filter_indent):
+                filter_indent = None
+            else:
+                continue
+        if _PATH_FILTER_KEY.match(line):
+            filter_indent = indent
+            continue
         stripped = line.lstrip().lstrip("-").lstrip()
         if stripped.startswith(("#", "@#")):
             continue
@@ -1562,7 +1589,7 @@ def test_every_ci_install_is_constrained_to_the_lock() -> None:
         later += [
             (f"{GITLAB.name}:{name}", line) for line in lines if line not in setup
         ]
-    for workflow in (GITHUB_TESTS, GITHUB_SECURITY):
+    for workflow in (GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT):
         for name, steps in _github_job_steps(workflow).items():
             later += [(f"{workflow.name}:{name}", step) for step in steps]
     reinstalls = [
@@ -1807,7 +1834,7 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
     # is how an absence check quietly stops checking anything.
     assert workflows, "no GitHub workflow discovered"
     assert buildspecs, "no buildspec discovered"
-    for named in (GITHUB_TESTS, GITHUB_SECURITY):
+    for named in (GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT):
         assert named in workflows, (
             f"{named.name} is not in the discovered workflow set, so discovery "
             "has stopped reaching the files this suite reads elsewhere"
@@ -2265,7 +2292,7 @@ def test_the_github_ui_deps_input_actually_installs_the_dependencies() -> None:
 
 
 @pytest.mark.parametrize(
-    "workflow", [GITHUB_TESTS, GITHUB_SECURITY], ids=lambda p: p.name
+    "workflow", [GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT], ids=lambda p: p.name
 )
 def test_github_gate_workflows_cancel_superseded_runs(workflow: Path) -> None:
     """GitHub's spelling of GitLab's ``interruptible: true`` on the gate jobs.
@@ -2345,3 +2372,256 @@ def test_a_terraform_check_step_is_invoked_by_terraform_check(target: str) -> No
     trusted: dropping the step from that recipe would take it out of both CIs
     with every gate green, because the exemption would still read as true."""
     assert f"$(MAKE) --no-print-directory {target}" in _recipe("terraform-check")
+
+
+# --------------------------------------------------------------------------- #
+# The dependency audit runs on a schedule and on a dependency change, in both CIs
+#
+# Its verdict depends on the tree AND on OSV's advisory database, which changes
+# without a commit. Run on every pipeline, a newly published advisory turned
+# unrelated pull requests red, so both CIs run it nightly and on a change that
+# can move the verdict. Two ways that goes wrong silently: a dependency file the
+# audit reads is missing from a path list (a vulnerable pin merges with no audit
+# run), or the two platforms' lists drift apart. Both are measured below.
+# --------------------------------------------------------------------------- #
+
+DEP_MANIFEST_SCRIPT = REPO_ROOT / "scripts" / "generate-dep-manifest.sh"
+DEP_AUDIT_SCRIPT = REPO_ROOT / "scripts" / "security" / "dep_audit.py"
+
+#: Configuration the generator's ``uv pip compile`` reads without naming it. Not
+#: tracked today, so discovery cannot find it; listed so adding one runs the audit.
+DEP_AUDIT_IMPLICIT_CONFIG = ("uv.toml",)
+
+#: Each platform's path list names its own CI definition of the audit, which is
+#: the one entry that differs between them by construction.
+DEP_AUDIT_SELF = {
+    "gitlab": ".gitlab-ci.yml",
+    "github": ".github/workflows/dep-audit.yml",
+}
+
+
+def _gitlab_dep_audit_rules() -> list[dict]:
+    rules = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))["dep_audit"]["rules"]
+    assert isinstance(rules, list) and rules, "dep_audit has no rules: list"
+    return rules
+
+
+def _github_dep_audit_triggers() -> dict:
+    loaded = yaml.safe_load(GITHUB_DEP_AUDIT.read_text(encoding="utf-8"))
+    # `on:` is a YAML 1.1 boolean, so safe_load keys it as True.
+    triggers = loaded.get(True, loaded.get("on"))
+    assert isinstance(triggers, dict), f"{GITHUB_DEP_AUDIT.name} has no on: mapping"
+    return triggers
+
+
+def _dep_audit_path_lists() -> dict[str, list[str]]:
+    """``{platform: path list}``. GitLab's MR and branch rules must carry one list."""
+    changes = [r["changes"] for r in _gitlab_dep_audit_rules() if "changes" in r]
+    assert len(changes) == 2, (
+        f"expected the MR rule and the branch rule to carry `changes:`, found "
+        f"{len(changes)}"
+    )
+    assert changes[0] == changes[1], "the MR and branch rules filter on different lists"
+    github = _github_dep_audit_triggers()["pull_request"]["paths"]
+    return {"gitlab": list(changes[0]), "github": list(github)}
+
+
+def _path_filter_matches(pattern: str, path: str) -> bool:
+    """Does ``pattern`` match ``path`` under the STRICTEST reading of both platforms?
+
+    GitLab matches `changes:` with Ruby's ``File.fnmatch`` and GitHub with its own
+    filter-pattern syntax. The two agree on ``*`` (one path segment) and on
+    ``**/`` spanning directories; they are documented less clearly on whether
+    ``**/`` matches zero directories and whether a wildcard reaches into a
+    dot-directory. This matcher answers "no" to both, so a file it accepts is
+    matched on either platform. That is why the lists name each file bare as well
+    as under ``**/``.
+    """
+    p_parts, s_parts = pattern.split("/"), path.split("/")
+
+    def match(i: int, j: int) -> bool:
+        if i == len(p_parts):
+            return j == len(s_parts)
+        if p_parts[i] == "**":
+            # One or more directories, none of them hidden, never zero.
+            return any(
+                match(i + 1, k)
+                for k in range(j + 1, len(s_parts))
+                if not any(seg.startswith(".") for seg in s_parts[j:k])
+            )
+        if j == len(s_parts):
+            return False
+        seg, pat = s_parts[j], p_parts[i]
+        if seg.startswith(".") and not pat.startswith("."):
+            return False
+        regex = "".join("[^/]*" if c == "*" else re.escape(c) for c in pat)
+        return re.fullmatch(regex, seg) is not None and match(i + 1, j + 1)
+
+    return match(0, 0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("pattern", "path", "expected"),
+    [
+        ("requirements*.txt", "requirements.txt", True),
+        ("requirements*.txt", "a/requirements.txt", False),
+        ("**/requirements*.txt", "a/b/requirements-dev.txt", True),
+        ("**/requirements*.txt", "requirements.txt", False),
+        ("**/requirements*.txt", ".hidden/requirements.txt", False),
+        ("**/.npmrc", "src/ui/.npmrc", True),
+        ("**/uv.lock", "lib/x/uv.lockfile", False),
+        ("scripts/security/dep_audit.py", "scripts/security/dep_audit.py", True),
+    ],
+)
+def test_the_strict_path_matcher(pattern: str, path: str, expected: bool) -> None:
+    """The matcher the coverage test relies on, pinned in both directions."""
+    assert _path_filter_matches(pattern, path) is expected
+
+
+def _files_the_dep_audit_reads() -> list[str]:
+    """Every tracked file the manifest generator or the audit reads, by discovery.
+
+    The patterns are read out of generate-dep-manifest.sh rather than restated:
+    ``repo_files("<pattern>")`` and the shell's ``':(glob)**/<pattern>'`` (any
+    depth, through ``git ls-files``) and ``repo_root.glob("<pattern>")`` (rooted).
+    Each discovery spelling is counted, so a lockfile found some fourth way fails
+    here instead of being missed.
+    """
+    text = DEP_MANIFEST_SCRIPT.read_text(encoding="utf-8")
+    any_depth = re.findall(r'repo_files\("([^"]+)"\)', text)
+    any_depth += re.findall(r"':\(glob\)\*\*/([^']+)'", text)
+    rooted = re.findall(r'repo_root\.glob\("([^"]+)"\)', text)
+    assert len(re.findall(r"repo_files\(", text)) == 1 + len(
+        re.findall(r'repo_files\("', text)
+    ), "repo_files() is called with something other than a string literal"
+    # One pathspec inside repo_files(), one in the shell's Node half.
+    assert text.count(":(glob)") == 1 + len(re.findall(r"':\(glob\)", text)), (
+        "generate-dep-manifest.sh has a git pathspec this discovery does not read; "
+        "extend _files_the_dep_audit_reads"
+    )
+    assert not re.search(r"\brglob\(|\bfind\s+\S", text), (
+        "generate-dep-manifest.sh discovers files with rglob or find; extend "
+        "_files_the_dep_audit_reads"
+    )
+    assert {"uv.lock", "requirements*.txt", "package-lock.json"} <= set(any_depth)
+    assert "lib/*/pyproject.toml" in rooted
+
+    specs = [f":(glob)**/{p}" for p in any_depth] + [f":(glob){p}" for p in rooted]
+    listed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", *specs],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    files = sorted({f for f in listed if f})
+    files += [
+        str(DEP_MANIFEST_SCRIPT.relative_to(REPO_ROOT)),
+        str(DEP_AUDIT_SCRIPT.relative_to(REPO_ROOT)),
+        str(_dep_audit_module().ALLOWLIST.relative_to(REPO_ROOT)),
+    ]
+    return files
+
+
+def _dep_audit_module():
+    spec = importlib.util.spec_from_file_location("_parity_dep_audit", DEP_AUDIT_SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.unit
+def test_dep_audit_path_lists_cover_every_file_the_audit_reads() -> None:
+    """A file the audit reads that neither list matches can change with no run."""
+    files = _files_the_dep_audit_reads()
+    # Non-vacuity: the tree holds lockfiles and requirements files in many places.
+    assert len(files) > 20, f"discovery found only {files}"
+    for platform, paths in _dep_audit_path_lists().items():
+        unmatched = [
+            f for f in files if not any(_path_filter_matches(p, f) for p in paths)
+        ]
+        assert not unmatched, (
+            f"the {platform} dep_audit path list matches none of {unmatched}, so a "
+            "change to them would merge without the audit running"
+        )
+        # Read implicitly rather than discovered: `uv pip compile` takes its
+        # configuration from the directory it runs in, the repository root.
+        implicit = [
+            f
+            for f in DEP_AUDIT_IMPLICIT_CONFIG
+            if not any(_path_filter_matches(p, f) for p in paths)
+        ]
+        assert not implicit, (
+            f"the {platform} dep_audit path list does not match {implicit}, which "
+            "can change the versions the audit resolves"
+        )
+        assert DEP_AUDIT_SELF[platform] in paths, (
+            f"the {platform} path list does not name its own CI definition "
+            f"({DEP_AUDIT_SELF[platform]}), so a change to the job runs no audit"
+        )
+
+
+@pytest.mark.unit
+def test_dep_audit_path_lists_are_the_same_on_both_platforms() -> None:
+    lists = _dep_audit_path_lists()
+    gitlab = set(lists["gitlab"]) - {DEP_AUDIT_SELF["gitlab"]}
+    github = set(lists["github"]) - {DEP_AUDIT_SELF["github"]}
+    assert gitlab == github, (
+        f"only on GitLab: {sorted(gitlab - github)}; only on GitHub: "
+        f"{sorted(github - gitlab)}"
+    )
+
+
+@pytest.mark.unit
+def test_dep_audit_runs_on_the_same_triggers_in_both_cis() -> None:
+    """Nightly, on a dependency change, and on demand; on GitLab, one schedule a day."""
+    triggers = _github_dep_audit_triggers()
+    assert set(triggers) == {"pull_request", "schedule", "workflow_dispatch"}, (
+        f"{GITHUB_DEP_AUDIT.name} triggers on {sorted(triggers)}"
+    )
+    assert [entry.get("cron") for entry in triggers["schedule"]], "no cron schedule"
+    assert triggers["pull_request"].get("branches") == ["**"], (
+        "the pull_request trigger must select every base branch, as the other gate "
+        "workflows do"
+    )
+
+    rules = _gitlab_dep_audit_rules()
+    # The scheduled run: develop only, unconditional.
+    nightly = [
+        r
+        for r in rules
+        if r.get("if")
+        == '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"'
+    ]
+    assert len(nightly) == 1 and "changes" not in nightly[0], nightly
+    assert nightly[0].get("when", "on_success") != "never"
+    # The weekly schedules are excluded the way the nightly ux stories are, and
+    # before the nightly rule and the branch rule (a schedule also sets
+    # CI_COMMIT_BRANCH and evaluates `changes:` as true). The selector set is read
+    # from the ux stories' rules, so a new weekly schedule excluded there must be
+    # excluded here too.
+    ux_rules = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))[
+        "ai_ux_test_stories_nightly"
+    ]["rules"]
+    weekly = [
+        r["if"]
+        for r in ux_rules
+        if r.get("when") == "never"
+        and str(r.get("if", "")).startswith('$CI_PIPELINE_SOURCE == "schedule" &&')
+    ]
+    assert len(weekly) >= 5, f"read only {weekly} from the ux stories' rules"
+    first_run_rule = rules.index(nightly[0])
+    excluded = [r["if"] for r in rules[:first_run_rule] if r.get("when") == "never"]
+    missing = sorted(set(weekly) - set(excluded))
+    assert not missing, f"dep_audit runs on these schedules too: {missing}"
+    # Any other schedule (another branch) is refused before the `changes:` rules.
+    catch_all = {"if": '$CI_PIPELINE_SOURCE == "schedule"', "when": "never"}
+    assert catch_all in rules, "a schedule on another branch would run the audit"
+    filtered = [i for i, r in enumerate(rules) if "changes" in r]
+    assert rules.index(catch_all) < min(filtered)
+    # No compare_to: on a push to develop it would compare develop with itself.
+    for rule in rules:
+        assert not isinstance(rule.get("changes"), dict), (
+            "dep_audit's changes: uses a mapping (compare_to); see the job's comment"
+        )

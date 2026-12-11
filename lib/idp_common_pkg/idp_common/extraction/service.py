@@ -1929,9 +1929,14 @@ class ExtractionService:
             # a stored page image over 3.75 MiB fails the whole request (#778).
             # Fit it here — where the reduction can be recorded per page — rather
             # than at the attach choke point, whose fit is then a pass-through.
-            # ``max_dimension`` additionally applies the many-image pixel cap.
+            # ``max_dimension`` additionally applies the many-image pixel cap, and
+            # a page beyond the aspect ratio limit is padded to it (#2435). This
+            # pool is also what the agentic (Strands) path sends, which does not
+            # go through the Bedrock client, so it has to be fitted here.
             image_content, fit = image.fit_image_to_bedrock_limit(
-                image_content, max_dimension=max_dimension
+                image_content,
+                max_dimension=max_dimension,
+                image_label=f"page {page_id}",
             )
             if fit is not None:
                 if self._pending_image_fit_metadata is None:

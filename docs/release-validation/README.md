@@ -71,7 +71,7 @@ targets a pull request runs.
 
 Two companion records hold the detail this one summarises:
 
-- **Security** — the redacted per-test snapshots (SRT, ZAP, RBAC static + dynamic) live in
+- **Security** — the redacted per-test snapshots (SRT, ZAP, RBAC static + dynamic, and AWS Continuum when it was run) live in
   [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results).
 - **Benchmarks** — the release-vs-release A/B lives in the
   [Release Benchmark Audit Trail](../benchmarking/releases/README.md).

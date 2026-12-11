@@ -24,80 +24,137 @@ classes:
       balances, and transactions over a specific time period.
     $defs:
       Address:
+        description: >-
+          The complete address of the account holder, including street address,
+          city, state, and postal code information.
         type: object
         properties:
           City:
+            description: >-
+              The city portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line1:
+            description: >-
+              The primary street address line of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           State:
+            description: >-
+              The state or province portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           ZipCode:
+            description: >-
+              The postal code portion of the account holder's address.
             type: string
             x-aws-idp-evaluation-method: EXACT
           Line2:
+            description: >-
+              The secondary address line of the account holder's address, such
+              as an apartment or unit number.
             type: string
             x-aws-idp-evaluation-method: EXACT
       account_summaryItem:
         type: object
         properties:
           summary_desc:
+            description: >-
+              Description of the account summary item, such as opening balance
+              or closing balance.
             type: string
             x-aws-idp-evaluation-method: EXACT
           summary_amount:
+            description: >-
+              The monetary amount associated with this summary item.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
       transaction_detail:
         type: object
         properties:
           date:
+            description: >-
+              The date when the transaction occurred.
             type: string
             x-aws-idp-evaluation-method: DATE
           description:
+            description: >-
+              Description of the transaction or merchant information.
             type: string
             x-aws-idp-evaluation-method: EXACT
           balance:
+            description: >-
+              The account balance after this transaction.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           deposits:
+            description: >-
+              Amount deposited or credited to the account.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
           withdrawals:
+            description: >-
+              Amount withdrawn or debited from the account.
             type: string
             x-aws-idp-evaluation-method: NUMERIC_EXACT
     properties:
       bank_name:
+        description: >-
+          The name of the financial institution issuing the statement,
+          typically displayed  prominently at the top of the document.
         type: string
         x-aws-idp-evaluation-method: EXACT
       account_holder_name:
+        description: >-
+          The name of the person or entity who owns the bank account, as
+          registered  with the financial institution.
         type: string
         x-aws-idp-evaluation-method: EXACT
       account_holder_address:
         $ref: "#/$defs/Address"
         x-aws-idp-evaluation-method: EXACT
       account_number:
+        description: >-
+          The unique identifier for the bank account, often partially masked
+          for security  purposes on the statement.
         type: string
         x-aws-idp-evaluation-method: EXACT
       account_type:
+        description: >-
+          The category of bank account such as checking, savings, money market,
+          etc.,  indicating the type of banking service.
         type: string
         x-aws-idp-evaluation-method: EXACT
       statement_start_date:
+        description: >-
+          The beginning date of the statement period, in ISO-8601 format
+          (YYYY-MM-DD) to match this field's `format: date`, indicating when
+          the reporting period began.
         format: date
         type: string
         x-aws-idp-evaluation-method: DATE
       statement_end_date:
+        description: >-
+          The ending date of the statement period, in ISO-8601 format
+          (YYYY-MM-DD) to match this field's `format: date`, indicating when
+          the reporting period concluded.
         format: date
         type: string
         x-aws-idp-evaluation-method: DATE
       account_summary:
+        description: >-
+          Summary of key account information including opening balance, closing
+          balance,  and other important account totals for the statement
+          period.
         type: array
         items:
           $ref: "#/$defs/account_summaryItem"
         x-aws-idp-evaluation-method: LLM
       transaction_details:
+        description: >-
+          Detailed listing of all transactions that occurred during the
+          statement period,  including deposits, withdrawals, and resulting
+          account balances.
         type: array
         items:
           $ref: "#/$defs/transaction_detail"

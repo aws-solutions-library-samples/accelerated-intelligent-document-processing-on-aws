@@ -2399,3 +2399,64 @@ class TestProcessorModelChoice:
         )
         assert result == {"ok": True, "turnId": "t-1"}
         assert bedrock.converse_stream.call_args.kwargs["modelId"] == "custom.model-v1"
+
+
+class TestDefaultSystemPrompt:
+    """The fallback prompt used when the configuration holds none.
+
+    The handler sends the chat model one user message holding the document text
+    and the current question, so the fallback must not tell it to use earlier
+    turns.
+    The vendored-copy drift test only proves the two Lambda copies agree; this
+    pins the text itself and ties it to the shipped default in ``base-chat.yaml``.
+    """
+
+    EXPECTED = (
+        "You are an assistant that answers questions about the attached document "
+        "text. If you don't know the answer, say so. Do not invent information. "
+        "Respond in plain text, not JSON."
+    )
+
+    @staticmethod
+    def _shipped_default_prompt() -> str:
+        """Read ``chat.system_prompt`` (a ``>-`` folded scalar) from the shipped YAML."""
+        path = (
+            Path(__file__).resolve().parents[4]
+            / "lib/idp_common_pkg/idp_common/config/system_defaults/base-chat.yaml"
+        )
+        match = re.search(
+            r"^  system_prompt: >-\n((?:    \S.*\n?)+)",
+            path.read_text(),
+            re.MULTILINE,
+        )
+        assert match, f"chat.system_prompt folded block not found in {path}"
+        return " ".join(line.strip() for line in match.group(1).splitlines())
+
+    def test_fallback_prompt_text_is_pinned(self):
+        import index
+
+        assert index.DEFAULT_SYSTEM_PROMPT == self.EXPECTED
+        assert "history" not in index.DEFAULT_SYSTEM_PROMPT.lower()
+
+    def test_fallback_prompt_matches_the_shipped_default(self):
+        import index
+
+        assert index.DEFAULT_SYSTEM_PROMPT == self._shipped_default_prompt()
+
+    def test_empty_configuration_uses_the_fallback_prompt(self):
+        import index
+
+        with patch.object(index, "get_config", return_value={}):
+            settings = index._resolve_chat_settings("v1")
+        assert settings["system_prompt"] == self.EXPECTED
+
+    def test_configured_prompt_replaces_the_fallback(self):
+        import index
+
+        config = {
+            "chat": {"system_prompt": "Answer from the attached transcript."},
+            "summarization": {"system_prompt": "Summarize the document."},
+        }
+        with patch.object(index, "get_config", return_value=config):
+            settings = index._resolve_chat_settings("v1")
+        assert settings["system_prompt"] == "Answer from the attached transcript."

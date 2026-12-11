@@ -5527,6 +5527,8 @@ _HITL_ATTRS = (
     "HITLStatus",
     "HITLCompleted",
     "HITLReviewHistory",
+    # A long review history is folded here (idp_common.stored_pages).
+    "HITLReviewHistoryCompressed",
     "HITLSectionsCompleted",
     "HITLSectionsPending",
     "HITLSectionsSkipped",

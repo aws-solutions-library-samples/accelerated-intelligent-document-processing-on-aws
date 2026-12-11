@@ -404,38 +404,40 @@ classes:
       Address:
         type: object
         description: >-
-          The complete business address of the employing company, including
-          street address,  city, state, and postal code information.
+          The complete address of the license holder, including street address,
+          city, state, and postal code information.
         properties:
           City:
             type: string
-            description: The city portion of the company's business address.
+            description: >-
+              The city portion of the license holder's address.
             x-aws-idp-evaluation-method: EXACT
           Line1:
             type: string
             description: >-
-              The primary street address line of the company's business
-              location.
+              The primary street address line of the license holder's address.
             x-aws-idp-evaluation-method: EXACT
           State:
             type: string
-            description: The state or province portion of the company's business address.
+            description: >-
+              The state or province portion of the license holder's address.
             x-aws-idp-evaluation-method: EXACT
           ZipCode:
             type: string
-            description: The postal code portion of the company's business address.
+            description: >-
+              The postal code portion of the license holder's address.
             x-aws-idp-evaluation-method: EXACT
           Line2:
             type: string
             description: >-
-              The secondary address line for the company, such as suite or floor
-              number.
+              The secondary address line of the license holder's address, such
+              as an apartment or unit number.
             x-aws-idp-evaluation-method: EXACT
       EmployeeName:
         type: object
         description: >-
-          The complete name information of the employee, including first name,
-          middle name,  last name, and any suffix.
+          The complete name of the license holder, including first name, middle
+          name, last name, and any suffix.
         properties:
           SuffixName:
             type: string
@@ -443,15 +445,18 @@ classes:
             x-aws-idp-evaluation-method: EXACT
           LastName:
             type: string
-            description: The family name or surname of the employee.
+            description: >-
+              The family name or surname of the license holder.
             x-aws-idp-evaluation-method: EXACT
           MiddleName:
             type: string
-            description: The middle name or initial of the employee.
+            description: >-
+              The middle name or initial of the license holder.
             x-aws-idp-evaluation-method: EXACT
           FirstName:
             type: string
-            description: The given name of the employee.
+            description: >-
+              The given name of the license holder.
             x-aws-idp-evaluation-method: EXACT
       PERSONAL_DETAILS:
         type: object
@@ -469,8 +474,8 @@ classes:
           HEIGHT:
             type: string
             description: >-
-              The physical height of the license holder, often in feet-inches
-              format like '5-10'.
+              The physical height of the license holder, in feet and inches as
+              printed on the license, for example 5'11".
             x-aws-idp-evaluation-method: EXACT
           WEIGHT:
             type: string
@@ -669,32 +674,34 @@ classes:
       Address:
         type: object
         description: >-
-          The complete business address of the employing company, including
-          street address,  city, state, and postal code information.
+          The complete address of the account holder, including street address,
+          city, state, and postal code information.
         properties:
           City:
             type: string
-            description: The city portion of the company's business address.
+            description: >-
+              The city portion of the account holder's address.
             x-aws-idp-evaluation-method: EXACT
           Line1:
             type: string
             description: >-
-              The primary street address line of the company's business
-              location.
+              The primary street address line of the account holder's address.
             x-aws-idp-evaluation-method: EXACT
           State:
             type: string
-            description: The state or province portion of the company's business address.
+            description: >-
+              The state or province portion of the account holder's address.
             x-aws-idp-evaluation-method: EXACT
           ZipCode:
             type: string
-            description: The postal code portion of the company's business address.
+            description: >-
+              The postal code portion of the account holder's address.
             x-aws-idp-evaluation-method: EXACT
           Line2:
             type: string
             description: >-
-              The secondary address line for the company, such as suite or floor
-              number.
+              The secondary address line of the account holder's address, such
+              as an apartment or unit number.
             x-aws-idp-evaluation-method: EXACT
       account_summaryItem:
         type: object
