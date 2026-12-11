@@ -1947,7 +1947,7 @@ deploy_result = client.stack.deploy(
 print("Deployed:", deploy_result.stack_name, deploy_result.status)
 ```
 
-For GovCloud, use `region="us-gov-west-1"` with either `govcloud=True` (full Web UI, CloudFront removed) or `headless=True` (no UI). See the [GovCloud Deployment Guide](./govcloud-deployment.md).
+For GovCloud, use the supported region, `region="us-gov-west-1"`, with either `govcloud=True` (full Web UI, CloudFront removed) or `headless=True` (no UI). See the [GovCloud Deployment Guide](./govcloud-deployment.md).
 
 ---
 

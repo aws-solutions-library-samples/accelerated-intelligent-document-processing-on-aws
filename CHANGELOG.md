@@ -64,6 +64,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Changed
 
+- **GovCloud support covers AWS GovCloud (US-West) (`us-gov-west-1`).** Deployments to AWS GovCloud (US-East) (`us-gov-east-1`) may work and are outside official support. See [GovCloud Deployment](docs/govcloud-deployment.md).
+
 - **The default `lending-package-sample` preset now describes its extraction fields.** It, `review-routing-showcase` and `rule-validation` take the field descriptions the `lending-package-sample-govcloud` preset already carried for the same fields, so extraction and confidence prompts name what each field means rather than only its name. On a repeated live A/B over `samples/lending_package.pdf` the change made no measurable difference to extraction accuracy or cost. Fields the GovCloud preset does not describe are still undescribed.
 - **The `ocr-benchmark` preset now describes its extraction fields**, except on `SHIFT_SCHEDULE`. Each description says where the value is printed and in what form the preset's test set records it, for example the order of the MICR line on a check and the lowercase IP rating on a delivery note. On a repeated live A/B over a stratified subset of the deployed OmniAI test set, cell-level extraction accuracy rose slightly, mostly on checks and delivery notes, and cost did not change measurably. `SHIFT_SCHEDULE` is left as it was, because every description tried for it lowered that class's accuracy with the preset's extraction model. Three existing descriptions that contradicted the test set are corrected, without a separate measurement:
   - `EQUIPMENT_INSPECTION` `status` also accepts `pass` and `fail` for pass/fail forms.

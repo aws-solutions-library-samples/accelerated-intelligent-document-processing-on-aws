@@ -3,7 +3,7 @@ SPDX-License-Identifier: MIT-0
 
 # Default-Lending Configuration (GovCloud)
 
-This directory contains the default-lending GovCloud configuration for the GenAI IDP Accelerator. This configuration is specifically designed for processing lending and financial document packages commonly used in loan applications, underwriting, and financial verification processes in AWS GovCloud regions.
+This directory contains the default-lending GovCloud configuration for the GenAI IDP Accelerator in its supported GovCloud region, `us-gov-west-1`. The preset processes lending and financial document packages used in loan applications, underwriting, and financial verification.
 
 ## Processing Mode
 

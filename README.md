@@ -209,7 +209,7 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Hands-on Workshops](./docs/workshops.md) - The instructor-led GenAI IDP Workshop on AWS Workshop Studio, and the self-guided Amazon Quick integration workshop
 - [Deployment](./docs/deployment.md) - Build, publish, deploy, and test instructions
 - [Headless Deployment](./docs/headless-deployment.md) - Backend-only deployment (no Web UI, no UI REST API, no Cognito, no WAF) for API-only use cases
-- [GovCloud Deployment](./docs/govcloud-deployment.md) - Deploy to GovCloud with the full Web UI (`--govcloud`) or headless (`--headless`)
+- [GovCloud Deployment](./docs/govcloud-deployment.md) - Deploy to AWS GovCloud (US-West) (`us-gov-west-1`) with the full Web UI (`--govcloud`) or headless (`--headless`)
 - [IDP CLI](./docs/idp-cli.md) - Command line interface for batch processing, evaluation workflows, and interactive Agent Chat
 - [Web UI](./docs/web-ui.md) - Web interface features and usage
 - [Document Versions](./docs/document-versions.md) - Retain, view, compare, and manage every processing run of a document

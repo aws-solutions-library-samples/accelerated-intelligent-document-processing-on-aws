@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT-0
 
 This document describes the architectural differences between the standard
 (commercial AWS) deployment and the two GovCloud deployment variants of the
-GenAI IDP Accelerator.
+GenAI IDP Accelerator in the supported region, `us-gov-west-1`.
 
 For deployment instructions and how to choose between the variants, see the
 [GovCloud Deployment Guide](./govcloud-deployment.md).
