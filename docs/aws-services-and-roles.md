@@ -206,10 +206,12 @@ The solution creates various IAM roles to run different components of the system
   * `cloudwatch:PutMetricData` (restricted by an `IAM` condition to the stack's own metric namespace — publishes the concurrency-counter drift the `ConcurrencyCounterDriftAlarm` watches)
   * `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`
 
-* **Step Functions Execution Role**:
-  * `lambda:InvokeFunction`
-  * `states:*`
-  * `events:PutEvents`
+* **Step Functions Execution Role** (the document processing state machine, `DocumentProcessingStateMachine` in `patterns/unified/template.yaml`):
+  * `lambda:InvokeFunction` on each function a task state invokes
+  * `states:StartExecution`, `states:DescribeExecution`, `states:StopExecution` on this state machine (its bare and labelled ARNs) and its child executions: the section Maps and the shard Map are Distributed Maps whose iterations are child executions of the same state machine, started and stopped by their Map Runs as this role
+  * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` on the working bucket, and `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload` on its `map_results/*` prefix, where the section Maps' `ResultWriter` exports their results with a multipart upload
+  * `kms:GenerateDataKey`, `kms:Encrypt`, `kms:Decrypt` on the customer-managed key, conditioned on `kms:ViaService` being S3, because the working bucket's default encryption is that key and S3 calls KMS as the uploader of that export
+  * CloudWatch Logs delivery for the state machine's log group (`CloudWatchLogsFullAccess`)
 
 * **OCR Processing Role**:
   * `textract:AnalyzeDocument`, `textract:DetectDocumentText`

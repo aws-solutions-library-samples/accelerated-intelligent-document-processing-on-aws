@@ -1040,6 +1040,51 @@ If a future state genuinely must not retry — an idempotency hazard, for instan
 it to a named, commented exemption set in that test file rather than deleting the
 assertion.
 
+#### The section Maps: one child execution per section
+
+The two Maps that iterate a document's sections, `ProcessSections` (extraction and
+assessment) and `ValidatePolicyRulesBySection` (policy rule validation), are
+Distributed Maps. Each section runs as a **child execution** with its own execution
+history, so the number of sections in a document has no ceiling from the Step
+Functions history limit. That limit is 25,000 events per execution, and when these
+Maps were inline every section's events counted in the document's own execution, about
+31 per section: a document of about 800 sections failed with `States.Runtime: The
+execution reached the maximum number of history events (25000)`
+([#2498](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2498)).
+One section's child execution writes at most a few hundred events, even with every
+retrier exhausted, because the shards of a sharded section are themselves child
+executions of a further Distributed Map (below).
+
+What carries over from the inline Maps unchanged: at most 10 sections run at once per
+document, a failed section fails the document (`ToleratedFailurePercentage` is `0`),
+and neither Map retries as a whole. Four things differ:
+
+- **The results go to S3.** Each Map writes its results to the working bucket under
+  `map_results/` (`ResultWriter`) and returns the Map Run ARN and the manifest
+  location, which the next step reads through `idp_common.s3.read_map_results`. A
+  result array held in the execution state would pass the 256 KiB payload limit at
+  around 500 sections.
+- **A failed section is named on its child, not on the document's execution.** The
+  document's execution fails with `ProcessSectionsFailed` or
+  `ValidatePolicyRulesBySectionFailed`, whose cause gives the section count and the
+  Map's error. The failing step and its own error, such as `HookFatalError` from a
+  `postExtraction` hook, are in the section's child execution: open the **Map Run**
+  from the Map's entry in the document's execution history, then the failed child
+  execution.
+- **Inside a child execution, `$$.Execution` is the child's.** Its `Id` is the
+  child's ARN and its `Input` is the section's input, so `ProcessSections` passes the
+  document execution's ARN and input in each section's input as `execution_arn` and
+  `execution_input`, and the states inside read `$$.Execution.Input.execution_arn`
+  and `$$.Execution.Input.execution_input.runPlan`. A state added inside the Map
+  that reads `$$.Execution.Id` or `$$.Execution.Input.runPlan` gets the section's
+  values, not the document's; `patterns/unified/tests/test_workflow_map_scaling.py`
+  fails on that, and on any Map that is not Distributed with `STANDARD` children.
+- **Open Map Runs are a per-account quota.** An account holds at most 1,000 open Map
+  Runs; a Map Run past that waits to start. A document holds one for its section
+  stage, and each sharded section opens one more for its shards, so a deployment
+  that runs on the order of 1,000 documents at once with sharded extraction can fill
+  the quota with section stages whose shards are waiting to start.
+
 #### Sharded extraction: the shard Map, and the budget inside one shard
 
 Advanced (agentic) extraction splits a section into shards and runs each in its own
@@ -1074,12 +1119,13 @@ deterministic shard failure multiplies whole ladders rather than attempts.
 same single-attempt rule as the Lambda task states.
 
 **A failed Map names the section and the cause.** The `Catch` on
-`ExtractionShardMap` routes to a `Fail` state, so the execution reports
+`ExtractionShardMap` routes to a `Fail` state, so the section's child execution reports
 `ExtractionShardMapFailed` with a cause carrying the section id and the Map's error
-output rather than a bare `States.ExceedToleratedFailureThreshold`. The failing shard's
-individual error lives in the **Map Run**, reachable from the `ExtractionShardMap`
-entry in the execution history — a Distributed Map records per-iteration failures there
-rather than on the parent execution. The catcher names that one error rather than
+output rather than a bare `States.ExceedToleratedFailureThreshold`, and the document's
+execution then fails with `ProcessSectionsFailed`. The failing shard's individual error
+lives in the shard Map's **Map Run**, reachable from the `ExtractionShardMap` entry in
+the section's child execution history — a Distributed Map records per-iteration
+failures there rather than on the execution that holds it. The catcher names that one error rather than
 `States.ALL`, because the Map's other failure modes (`States.DataLimitExceeded`,
 `States.Runtime`) already report a specific and differently-actionable condition.
 

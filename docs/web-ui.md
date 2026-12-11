@@ -747,7 +747,7 @@ _The Document Process Flow visualization showing the execution steps, status, an
 - **Error Diagnostics**: Clear visualization of failed steps with detailed error messages for troubleshooting
 - **Timeline View**: Chronological view of all processing steps with duration information
 - **Auto-Refresh**: Option to automatically refresh the flow data for active executions
-- **Map State Support**: Visualization of Map state iterations for parallel processing workflows
+- **Map State Support**: Visualization of Map state iterations for parallel processing workflows. The per-section Maps (`ProcessSections`, `ValidatePolicyRulesBySection`) are Distributed Maps whose sections run as child executions with histories of their own, so the flow shows each as one step; a section's own steps are in its child execution, reached through the Map Run in the Step Functions console
 - **Skipped Steps**: A run that started at a later step (a reprocess from Extraction, a run after a completed review) or left out an optional step shows each step it did not do as one greyed **Skipped** entry, in step order, with a note of where the run started
 
 ### How to Use

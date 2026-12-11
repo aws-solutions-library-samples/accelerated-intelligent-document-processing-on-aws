@@ -420,10 +420,11 @@ def _attribute_attempt(
     """Follow ``previousEventId`` back to whatever identifies this attempt.
 
     Causal, not positional. Taking "the nearest preceding scheduling event" instead
-    would misattribute inside a concurrent ``Map``: ``ProcessSections`` runs at
-    ``MaxConcurrency`` 10 and the shard ``Map`` at 5, iterations share one history,
-    so the event physically before a failure routinely belongs to a different
-    iteration and a different function.
+    would misattribute wherever concurrent work shares one history: the iterations of
+    an INLINE ``Map`` interleave there, so the event physically before a failure can
+    belong to a different iteration and a different function. The unified workflow's
+    ``Map`` states are DISTRIBUTED, so their iterations write child-execution
+    histories of their own, and the walk does not depend on that.
 
     The walk stops at the **first** thing that identifies something, and which of the
     four it reaches decides the answer:

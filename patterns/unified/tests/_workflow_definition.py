@@ -27,6 +27,18 @@ EXECUTION_INPUT_KEYS = frozenset({"document", "review", "runPlan"})
 #: The execution-input prefix every run-plan read starts with.
 PLAN_PATH_PREFIX = "$$.Execution.Input.runPlan."
 
+#: Where a state inside a section's child execution finds the document execution's
+#: input. Each iteration of a DISTRIBUTED Map is a child execution whose
+#: ``$$.Execution`` is its own, so ``ProcessSections``' ItemSelector carries the
+#: document execution's input in the child's input under ``execution_input``.
+CHILD_EXECUTION_INPUT = "$$.Execution.Input.execution_input"
+
+#: The run-plan prefix as a state inside a section's child execution reads it.
+CHILD_PLAN_PATH_PREFIX = f"{CHILD_EXECUTION_INPUT}.runPlan."
+
+#: Both spellings of a run-plan read, for ``str.startswith``.
+PLAN_PATH_PREFIXES = (PLAN_PATH_PREFIX, CHILD_PLAN_PATH_PREFIX)
+
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -60,6 +72,52 @@ def all_states(definition: dict[str, Any]) -> dict[str, dict[str, Any]]:
     ``ProcessSections.ExtractionShardMap.ShardExtractionStep``.
     """
     return dict(GEN.walk_states(definition["States"]))
+
+
+def is_distributed(state: dict[str, Any]) -> bool:
+    """A Map whose iterations run as child executions."""
+    processor = state.get("ItemProcessor") or {}
+    return (processor.get("ProcessorConfig") or {}).get("Mode") == "DISTRIBUTED"
+
+
+def child_scoped(definition: dict[str, Any]) -> dict[str, str]:
+    """{qualified name: qualified name of its Map} for every state in a child execution.
+
+    A state belongs to the nearest DISTRIBUTED Map that contains it, because that
+    Map's child execution is the one whose ``$$.Execution`` it sees. A state outside
+    every DISTRIBUTED Map is absent: it runs in the document's execution.
+    """
+    scoped: dict[str, str] = {}
+
+    def visit(states: dict[str, Any], prefix: str, owner: str | None) -> None:
+        for name, state in states.items():
+            qualified = f"{prefix}{name}"
+            if owner is not None:
+                scoped[qualified] = owner
+            for key in ("Iterator", "ItemProcessor"):
+                if key in state:
+                    inner = qualified if is_distributed(state) else owner
+                    visit(state[key]["States"], f"{qualified}.", inner)
+            for branch in state.get("Branches") or []:
+                visit(branch["States"], f"{qualified}.", owner)
+
+    visit(definition["States"], "", None)
+    return scoped
+
+
+def execution_input_path(definition: dict[str, Any], qualified: str) -> str | None:
+    """Where the state named ``qualified`` reads the document execution's input.
+
+    ``$$.Execution.Input`` in the document's execution, and ``CHILD_EXECUTION_INPUT``
+    in a child execution whose Map carries that input in its ItemSelector. ``None``
+    in a child execution whose Map does not: the document execution's input cannot
+    be read there.
+    """
+    owner = child_scoped(definition).get(qualified)
+    if owner is None:
+        return "$$.Execution.Input"
+    selector = all_states(definition)[owner].get("ItemSelector") or {}
+    return CHILD_EXECUTION_INPUT if "execution_input.$" in selector else None
 
 
 def bare(qualified: str) -> str:

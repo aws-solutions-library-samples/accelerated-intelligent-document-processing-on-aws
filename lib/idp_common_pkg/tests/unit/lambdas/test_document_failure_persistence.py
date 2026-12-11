@@ -859,7 +859,7 @@ def _section_map_result(section_id: str, uri: str | None) -> dict:
     return {"section_id": section_id, "document": document.to_dict()}
 
 
-def _orch_capture_consolidate_kwargs(map_results: list[dict]) -> dict:
+def _orch_capture_consolidate_kwargs(map_results: list[dict] | dict) -> dict:
     """Invoke the handler and return the kwargs it passed to consolidation."""
     consolidator = MagicMock()
     consolidator.consolidate_and_save.side_effect = lambda document, **kw: document
@@ -918,6 +918,74 @@ def test_orchestration_passes_this_runs_section_uris_to_consolidation():
 
 
 @pytest.mark.unit
+def test_orchestration_reads_the_section_maps_s3_export_in_document_order(monkeypatch):
+    """The same URIs, in the same order, when the Map exports its results (#2498).
+
+    ``ValidatePolicyRulesBySection`` is a Distributed Map with a ``ResultWriter``, so
+    the consolidation state receives the Map Run ARN and a manifest location instead
+    of the result array. The export does not promise the item order, and the order of
+    ``section_uris`` is the order consolidation reads the sections in, so the handler
+    puts them back in the document's order. The results are written here in reverse.
+    """
+    import boto3
+    from moto import mock_aws
+
+    import idp_common.s3 as s3_module
+
+    uris = {
+        sid: f"s3://out/doc/rule_validation/sections/section_{sid}_responses.json"
+        for sid in ("1", "2")
+    }
+    entries = [
+        {
+            "ExecutionArn": f"child-{sid}",
+            "Output": json.dumps(_section_map_result(sid, uris[sid])),
+            "OutputDetails": {"Included": True},
+            "Status": "SUCCEEDED",
+        }
+        for sid in ("2", "1")
+    ]
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(name, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        monkeypatch.setattr(s3_module, "_s3_client", None)
+        client = boto3.client("s3", region_name="us-east-1")
+        client.create_bucket(Bucket="working")
+        client.put_object(
+            Bucket="working",
+            Key="map_results/rule_validation/run/SUCCEEDED_0.json",
+            Body=json.dumps(entries),
+        )
+        client.put_object(
+            Bucket="working",
+            Key="map_results/rule_validation/run/manifest.json",
+            Body=json.dumps(
+                {
+                    "DestinationBucket": "working",
+                    "ResultFiles": {
+                        "FAILED": [],
+                        "PENDING": [],
+                        "SUCCEEDED": [
+                            {"Key": "map_results/rule_validation/run/SUCCEEDED_0.json"}
+                        ],
+                    },
+                }
+            ),
+        )
+        kwargs = _orch_capture_consolidate_kwargs(
+            {
+                "MapRunArn": "map-run",
+                "ResultWriterDetails": {
+                    "Bucket": "working",
+                    "Key": "map_results/rule_validation/run/manifest.json",
+                },
+            }
+        )
+    assert kwargs["section_uris"] == [uris["1"], uris["2"]]
+
+
+@pytest.mark.unit
 def test_orchestration_passes_an_empty_list_not_none_when_no_section_wrote_output():
     """``[]`` and ``None`` mean different things downstream, so this must be ``[]``.
 
@@ -926,9 +994,10 @@ def test_orchestration_passes_an_empty_list_not_none_when_no_section_wrote_outpu
     full — the worst case of #1143 rather than an edge of it.
 
     The reachable shape is a Map over **zero** sections, not a run whose sections all
-    failed: ``ValidatePolicyRulesBySection`` carries no ``Catch`` and no
-    tolerated-failure setting, and neither does ``PolicyRuleValidationStep`` inside it, so
-    one failed iteration fails the Map and ``PolicyRuleConsolidationStep`` never runs.
+    failed: ``ValidatePolicyRulesBySection`` tolerates zero failures and its only
+    ``Catch`` ends the run at a ``Fail`` state, and ``PolicyRuleValidationStep`` inside it
+    has no ``Catch``, so one failed iteration fails the Map and
+    ``PolicyRuleConsolidationStep`` never runs.
     This test drives the handler directly, which is why it can present a shape the
     workflow itself would not produce.
     """

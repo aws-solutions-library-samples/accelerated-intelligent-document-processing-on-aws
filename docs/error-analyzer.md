@@ -155,6 +155,12 @@ dispatching router tool between the model and the tools.
 7. **analyze_workflow_execution** (Step Functions)
    - Retrieves execution history, analyzes state transitions and identifies
      the failure point in the workflow
+   - Reads the document's own execution only. A section's extraction, assessment
+     and policy rule validation run in child executions of the section Maps, so a
+     failure there is reported as `ProcessSectionsFailed` or
+     `ValidatePolicyRulesBySectionFailed`, and the failing step is in the child,
+     reached through the Map Run (see
+     [Troubleshooting](troubleshooting.md#common-issues-and-resolutions))
    - Argument: `document_id`
 
 8. **analyze_document_trace** (X-Ray)

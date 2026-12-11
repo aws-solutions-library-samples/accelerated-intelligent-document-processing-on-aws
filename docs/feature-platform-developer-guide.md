@@ -490,8 +490,9 @@ because the dispatcher is deliberately packaged boto3-only and cannot import
 `idp_common`). Every hook state in `patterns/unified/statemachine/workflow.asl.json`
 catches that error name **before** its `States.ALL` catcher and routes to a
 terminal Fail state — `PreprocessingHookFailed`, `PostStepHookFailed`, or, inside
-the `ProcessSections` Map, `PostExtractionHookFailed`. The execution ends FAILED
-and no later step runs. Any other dispatcher fault (timeout, throttle, bug) still
+the `ProcessSections` Map, `PostExtractionHookFailed`, which ends the section's
+child execution and so fails the document's execution as `ProcessSectionsFailed`.
+The execution ends FAILED and no later step runs. Any other dispatcher fault (timeout, throttle, bug) still
 falls to `States.ALL`, which at the post-step points routes forward on purpose so
 a non-gating hook fault cannot discard an otherwise-good document.
 
@@ -552,7 +553,11 @@ The failing hook's `featureId` and the underlying error are on the
 post-step points, `PostStepHookFailed` and `PostExtractionHookFailed` build their
 `cause` with `CausePath`/`States.Format` from the dispatcher's own message, which
 is `Pipeline hook <featureId> at <point> failed and onError=fail: <error>`, so
-the `ExecutionFailed` event names the hook directly. `PreprocessingHookFailed`
+the `ExecutionFailed` event names the hook directly. For `postExtraction` that
+event is on the section's child execution, because each section runs as a child
+execution of the `ProcessSections` Distributed Map: the document's own
+`ExecutionFailed` event reports `ProcessSectionsFailed`, and the child is reached
+through the Map Run on the `ProcessSections` entry of its history. `PreprocessingHookFailed`
 keeps a static `cause`: it is reached by a `States.ALL` catcher, whose error
 output is not guaranteed to carry a `Cause` to interpolate, and `preprocessing`
 holds exactly one hook so the identity is never ambiguous. For that point, read

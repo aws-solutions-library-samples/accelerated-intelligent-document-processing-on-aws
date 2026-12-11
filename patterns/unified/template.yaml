@@ -8405,9 +8405,15 @@ Resources:
         - LambdaInvokePolicy:
             FunctionName: !Ref PipelineHooksDispatcherFunction
         - CloudWatchLogsFullAccess
-        # Nested Distributed Map (Phase 3 sharded extraction): the state machine
-        # starts/manages its own child executions for the inline Distributed Map
-        # and reads/writes map item batches in the working bucket.
+        # Distributed Maps over this state machine's own child workflows:
+        # ProcessSections and ValidatePolicyRulesBySection run one child
+        # execution per section, and ExtractionShardMap runs one per shard
+        # inside a section's child. The Map Runs start, describe and stop those
+        # executions as this role. A child execution reports the labelled state
+        # machine ARN (`stateMachine:<name>/<label>`), so a Map Run started
+        # inside a child (ExtractionShardMap) may be authorized against that
+        # form; the `/*` form is granted beside the bare one for it. Both name
+        # this one state machine and nothing else.
         - Statement:
             - Effect: Allow
               Action:
@@ -8416,6 +8422,7 @@ Resources:
                 - states:StopExecution
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-DocumentProcessingWorkflow"
+                - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-DocumentProcessingWorkflow/*"
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}-DocumentProcessingWorkflow/*"
             - Effect: Allow
               Action:
@@ -8425,6 +8432,27 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${WorkingBucket}"
                 - !Sub "arn:${AWS::Partition}:s3:::${WorkingBucket}/*"
+            # ResultWriter on the two section Maps exports their results to
+            # map_results/ in the working bucket with a multipart upload, which
+            # needs the two multipart actions beside PutObject and GetObject.
+            - Effect: Allow
+              Action:
+                - s3:ListMultipartUploadParts
+                - s3:AbortMultipartUpload
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${WorkingBucket}/map_results/*"
+            # The working bucket's default encryption is this key, and S3 calls
+            # KMS as the uploader when the export is written and its parts are
+            # assembled. Scoped to calls S3 makes, as the malware-scan role in
+            # the main template is.
+            - Effect: Allow
+              Action:
+                - kms:GenerateDataKey
+                - kms:Encrypt
+                - kms:Decrypt
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+              Condition:
+                StringLike:
+                  "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
 
   StateMachineLogGroup:
     Type: AWS::Logs::LogGroup

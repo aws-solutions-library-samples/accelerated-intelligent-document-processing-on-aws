@@ -12,6 +12,7 @@ import time
 # Import the RuleValidationOrchestratorService from idp_common
 from idp_common import get_config, rule_validation
 from idp_common.models import Document, Status
+from idp_common.s3 import read_map_results
 from idp_common.docs_service import create_document_service
 from idp_common.document_failure import (
     RULE_VALIDATION_NOT_CONSOLIDATED_CODE,
@@ -91,7 +92,10 @@ def handler(event, context):
             return response
         
         # Get rule validation results from Map state
-        rule_validation_results = event.get("RuleValidationResults", [])
+        rule_validation_results = read_map_results(
+            event.get("RuleValidationResults"),
+            order=[section.section_id for section in document.sections],
+        )
         logger.info(f"Received {len(rule_validation_results)} rule validation results")
         
         # Collect section URIs and check for chunking
@@ -158,9 +162,9 @@ def handler(event, context):
         # to reading the prefix.
         #
         # An empty list is reachable as a Map over ZERO sections. It is not reachable
-        # as a run whose sections all failed: the Map carries no `Catch` and no
-        # tolerated-failure setting, and neither does the task inside it, so one
-        # failed iteration fails the Map and this state never runs.
+        # as a run whose sections all failed: the Map tolerates zero failures and its
+        # only `Catch` ends the run at a `Fail` state, so one failed iteration fails
+        # the Map and this state never runs.
         section_uris = [r["section_uri"] for r in section_results]
         logger.info(f"Consolidating rule validation results for {len(document.sections)} section(s)")
         updated_document = summarization_service.consolidate_and_save(

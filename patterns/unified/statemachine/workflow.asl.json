@@ -643,16 +643,23 @@
     },
     "ProcessSections": {
       "Type": "Map",
-      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is.",
+      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is. DISTRIBUTED, so each section is a child execution with its own history: an inline Map adds every iteration's events to this execution's history, about 31 per section, and a document of about 800 sections exhausted the 25,000-event limit (#2498). STANDARD, because a section runs Lambdas of up to 900 s with retry ladders and an EXPRESS child stops at 5 minutes. Inside a child execution $$.Execution is the CHILD's: its Id is the child's ARN and its Input is this ItemSelector's output. So the ItemSelector, which runs here in the document's execution, carries the document execution's ARN (execution_arn) and input (execution_input), and the states inside read them from $$.Execution.Input. ToleratedFailurePercentage 0: one failed section fails the Map, as one failed iteration failed the inline Map. ResultWriter puts the section results in the working bucket instead of in the state, because a result array of about 470 bytes per section passes the 256 KiB payload limit at around 500 sections; the Map's output is then the Map Run ARN and the manifest location, which Pipeline_AssembleDocumentStep reads through idp_common.s3.read_map_results. This Map Run stays open for the whole section stage, and each sharded section opens an ExtractionShardMap run of its own. An account holds at most 1,000 open Map Runs and a run beyond that waits to start, so a deployment running on the order of 1,000 documents at once can hold every slot with section stages whose sharded sections are waiting for one.",
       "ItemsPath": "$.SectionItems.ids",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
+        "execution_input.$": "$$.Execution.Input",
         "document.$": "$.ClassificationResult.document",
         "section_id.$": "$$.Map.Item.Value",
         "section_start.$": "$.SectionItems.start"
       },
       "MaxConcurrency": 10,
-      "Iterator": {
+      "ToleratedFailurePercentage": 0,
+      "Label": "ProcessSections",
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "DISTRIBUTED",
+          "ExecutionType": "STANDARD"
+        },
         "StartAt": "CheckSectionStart",
         "States": {
           "CheckSectionStart": {
@@ -935,8 +942,8 @@
               "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
               "Payload": {
                 "hookPoint": "postExtraction",
-                "executionArn.$": "$$.Execution.Id",
-                "executionInput.$": "$$.Execution.Input",
+                "executionArn.$": "$$.Execution.Input.execution_arn",
+                "executionInput.$": "$$.Execution.Input.execution_input",
                 "document.$": "$.document",
                 "section.$": "$"
               }
@@ -989,16 +996,16 @@
           },
           "CheckAssessmentSkipped": {
             "Type": "Choice",
-            "Comment": "A run plan can skip assessment: the section then completes with its extraction result and no confidence pass. $$.Execution.Input is the run's input inside this Map too. The rule tests that the path is present before reading it, because a run without a plan is valid.",
+            "Comment": "A run plan can skip assessment: the section then completes with its extraction result and no confidence pass. Inside this child execution $$.Execution.Input is the section's input, which carries the document execution's input as execution_input (see ProcessSections). The rule tests that the path is present before reading it, because a run without a plan is valid.",
             "Choices": [
               {
                 "And": [
                   {
-                    "Variable": "$$.Execution.Input.runPlan.skipAssessment",
+                    "Variable": "$$.Execution.Input.execution_input.runPlan.skipAssessment",
                     "IsPresent": true
                   },
                   {
-                    "Variable": "$$.Execution.Input.runPlan.skipAssessment",
+                    "Variable": "$$.Execution.Input.execution_input.runPlan.skipAssessment",
                     "BooleanEquals": true
                   }
                 ],
@@ -1011,10 +1018,10 @@
             "Type": "Task",
             "Resource": "${AssessmentFunctionArn}",
             "Parameters": {
-              "execution_arn.$": "$$.Execution.Id",
+              "execution_arn.$": "$$.Execution.Input.execution_arn",
               "document.$": "$.document",
               "section_id.$": "$.section_id",
-              "execution_input.$": "$$.Execution.Input"
+              "execution_input.$": "$$.Execution.Input.execution_input"
             },
             "ResultPath": "$",
             "Retry": [
@@ -1066,12 +1073,35 @@
             "Type": "Fail",
             "Comment": "CausePath rather than a static Cause, for the reason spelled out on PostStepHookFailed: the static string replaced the dispatcher message that names the failing hook. Reached only by a HookFatalError catcher, so $.Cause is always present.",
             "Error": "HookFatalError",
-            "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. This Map has no Catch, so the failure propagates out and fails the execution - which is what onError:fail asks for.', $.Cause)"
+            "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. The section child execution fails here, which fails ProcessSections, and its Catch then fails the document execution as ProcessSectionsFailed - which is what onError:fail asks for.', $.Cause)"
           }
         }
       },
+      "ResultWriter": {
+        "Resource": "arn:${Partition}:states:::s3:putObject",
+        "Parameters": {
+          "Bucket": "${WorkingBucket}",
+          "Prefix": "map_results/sections"
+        }
+      },
       "ResultPath": "$.ExtractionResults",
+      "Catch": [
+        {
+          "Comment": "One concrete error, as on ExtractionShardMap and for the same reasons: without this a failed section surfaces on the ExecutionFailed event as a bare States.ExceedToleratedFailureThreshold, and States.ALL would also take States.DataLimitExceeded, States.Runtime and States.ResultWriterFailed, each of which reports a specific condition already. ResultPath keeps the Map input, which the Cause reads for the section count.",
+          "ErrorEquals": [
+            "States.ExceedToleratedFailureThreshold"
+          ],
+          "ResultPath": "$.SectionMapError",
+          "Next": "ProcessSectionsFailed"
+        }
+      ],
       "Next": "Pipeline_AssembleDocumentStep"
+    },
+    "ProcessSectionsFailed": {
+      "Type": "Fail",
+      "Comment": "Reached only from ProcessSections' Catch, and only for States.ExceedToleratedFailureThreshold, which files the error output under $.SectionMapError. $.SectionItems holds the Map's ItemsPath, so it is present on every path into the Map. The section's own error is not on this event: each section is a child execution, so it is recorded on that child, which the Map Run lists. Every failure a section can end in still fails the document, as it did when the Map was inline; this state gives that failure a name and says where its cause is.",
+      "Error": "ProcessSectionsFailed",
+      "CausePath": "States.Format('At least one of the {} sections did not complete extraction and assessment, and ProcessSections tolerates no section failures, so the document fails rather than finishing with a section missing. Map error output: {}. Each section runs as a child execution of a Distributed Map: open the Map Run from the ProcessSections event in this execution history, then the failed child execution, whose own history holds the failing step and its error (for example HookFatalError from a postExtraction hook, or ExtractionShardMapFailed with a Map Run of its own).', States.ArrayLength($.SectionItems.ids), States.JsonToString($.SectionMapError))"
     },
     "Pipeline_AssembleDocumentStep": {
       "Type": "Task",
@@ -1317,6 +1347,7 @@
     },
     "ValidatePolicyRulesBySection": {
       "Type": "Map",
+      "Comment": "One iteration per section, for policy rule validation. DISTRIBUTED and STANDARD for the reasons given on ProcessSections: the item count grows with the document, so inline iterations would spend this execution's 25,000-event history, and each runs a Lambda of up to 900 s with a retry ladder (#2498). The ItemSelector runs in the document's execution, so execution_arn is that execution's ARN; nothing inside reads $$.Execution. ToleratedFailurePercentage 0: one failed section fails the Map. ResultWriter keeps the section results out of the state, and PolicyRuleConsolidationStep reads them through idp_common.s3.read_map_results.",
       "ItemsPath": "$.PolicyClassificationResult.document.sections",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1324,7 +1355,13 @@
         "section_id.$": "$$.Map.Item.Value"
       },
       "MaxConcurrency": 10,
-      "Iterator": {
+      "ToleratedFailurePercentage": 0,
+      "Label": "ValidatePolicyRulesBySection",
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "DISTRIBUTED",
+          "ExecutionType": "STANDARD"
+        },
         "StartAt": "PolicyRuleValidationStep",
         "States": {
           "PolicyRuleValidationStep": {
@@ -1376,8 +1413,31 @@
           }
         }
       },
+      "ResultWriter": {
+        "Resource": "arn:${Partition}:states:::s3:putObject",
+        "Parameters": {
+          "Bucket": "${WorkingBucket}",
+          "Prefix": "map_results/rule_validation"
+        }
+      },
       "ResultPath": "$.RuleValidationResults",
+      "Catch": [
+        {
+          "Comment": "One concrete error, for the reasons given on ProcessSections' catcher. ResultPath keeps the Map input, which the Cause reads for the section count.",
+          "ErrorEquals": [
+            "States.ExceedToleratedFailureThreshold"
+          ],
+          "ResultPath": "$.RuleValidationMapError",
+          "Next": "ValidatePolicyRulesBySectionFailed"
+        }
+      ],
       "Next": "PolicyRuleConsolidationStep"
+    },
+    "ValidatePolicyRulesBySectionFailed": {
+      "Type": "Fail",
+      "Comment": "Reached only from ValidatePolicyRulesBySection's Catch, and only for States.ExceedToleratedFailureThreshold, which files the error output under $.RuleValidationMapError. $.PolicyClassificationResult.document.sections is the Map's ItemsPath, so it resolved before the Map started. The section's own error is recorded on its child execution, which the Map Run lists.",
+      "Error": "ValidatePolicyRulesBySectionFailed",
+      "CausePath": "States.Format('Policy rule validation did not complete for at least one of the {} sections, and ValidatePolicyRulesBySection tolerates no section failures. Map error output: {}. Each section runs as a child execution of a Distributed Map: open the Map Run from the ValidatePolicyRulesBySection event in this execution history, then the failed child execution, whose own history holds the PolicyRuleValidationStep error.', States.ArrayLength($.PolicyClassificationResult.document.sections), States.JsonToString($.RuleValidationMapError))"
     },
     "PolicyRuleConsolidationStep": {
       "Type": "Task",

@@ -1052,14 +1052,14 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
        pattern is one of the sites it covers.
     2. **States nest, and `Next` resolves within its own state map.** A Map's
        `ItemProcessor.States` and a Parallel's `Branches[].States` each hold a separate
-       namespace, so a top-level-only walk sees 41 of 55 states, and a *global* name
-       lookup reports `ExtractionShardMapFailed` missing because it exists only inside
-       `ProcessSections`' iterator.
+       namespace, so a top-level-only walk misses every state inside a Map, and a
+       *global* name lookup reports `ExtractionShardMapFailed` missing because it
+       exists only inside `ProcessSections`' iterator.
 
     What the measurement then shows is that the population is keyed on the catch's
     **target being a `Fail` state**, not on the breadth of its `ErrorEquals`: only two
-    of the nine route via `States.ALL`, and the other seven match narrowly. A catch
-    whose target is a `Task` or `Pass` state is a recovery path — the execution
+    of them route via `States.ALL`, and the rest match narrowly. A catch whose target
+    is a `Task` or `Pass` state is a recovery path — the execution
     continues, no `ExecutionFailed` follows, and there is nothing to misattribute.
     """
 
@@ -1138,7 +1138,7 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
         """
         catches = self._catches()
         to_fail = sorted({c["state"] for c in catches if c["target_type"] == "Fail"})
-        assert len(to_fail) == 9, (
+        assert len(to_fail) == 11, (
             "the set of states whose caught failure ends the execution changed; "
             f"if that is intended, update this count. Currently: {to_fail}"
         )

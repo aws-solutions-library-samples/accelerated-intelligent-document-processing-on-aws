@@ -17,8 +17,22 @@ The S3 module provides utilities for reading, writing, and listing objects in Am
 | `list_images_from_path(image_path)` | List image files from an S3 prefix or local directory |
 | `find_matching_files(bucket, pattern, modified_after=None)` | Find S3 keys matching a glob pattern (`**` any depth, `*` one folder level, `?` one character; case-insensitive after the folder prefix) |
 | `parse_modified_after(value)` | The cutoff `find_matching_files` applies for a `modified_after` value: `None` for an empty value, otherwise an aware `datetime` (a value with no offset is UTC); raises `ValueError` for anything else. Call it to refuse a value before queuing work that would match with it |
+| `read_map_results(map_output, order=None, key="section_id")` | The iteration outputs of a Step Functions `Map` state as a list. An inline list is returned unchanged; a Distributed Map's `ResultWriter` export (`{"MapRunArn", "ResultWriterDetails": {"Bucket", "Key"}}`) is read from its manifest and `SUCCEEDED_n.json` files, and `order` puts those outputs back in item order by their `key` value. A `FAILED` or `PENDING` file holding any entry raises `ValueError` rather than returning a list with results missing |
 
 ## Usage
+
+### Reading Distributed Map results
+
+The section Maps in the unified workflow (`ProcessSections` and `ValidatePolicyRulesBySection`) export their results to the working bucket under `map_results/`, because a result array held in the state passes the 256 KiB payload limit at a few hundred sections. The steps after them read the export:
+
+```python
+from idp_common.s3 import read_map_results
+
+results = read_map_results(
+    event.get("ExtractionResults"),
+    order=[section.section_id for section in document.sections],
+)
+```
 
 ### Reading Content
 
