@@ -408,6 +408,15 @@ export default defineConfig({
             },
           ],
         },
+        // AUTO-SIDEBAR-START
+        {
+          label: "New & Uncategorized",
+          items: [
+            { label: "Workflows Api", slug: "workflows-api" },
+            { label: "Workflows Design", slug: "workflows-design" },
+          ],
+        },
+        // AUTO-SIDEBAR-END
       ],
     }),
   ],
