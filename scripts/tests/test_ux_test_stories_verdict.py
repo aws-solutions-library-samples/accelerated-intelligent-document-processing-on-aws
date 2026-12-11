@@ -1852,7 +1852,7 @@ def test_slug():
         (
             result("offered", flags=("unproven",)),
             Confirmation("offered", "confirmed", 2, 2, 1, False),
-            "OFFERED a control the docs say this role lacks, nothing pressed (2 of 2)",
+            "OFFERED a control the docs say this role lacks (2 of 2)",
         ),
         (
             result("not_refused"),

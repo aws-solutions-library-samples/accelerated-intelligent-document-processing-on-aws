@@ -952,6 +952,15 @@ def _label(confirmation: story_verdict.Confirmation, shown: Any) -> str:
     )
 
 
+def _unproven_label(confirmation: story_verdict.Confirmation) -> str:
+    """An offered (unproven) flow's label: every attempt judged ``offered`` pressed
+    nothing, which :func:`unproven_offers` decided over all of them."""
+    label = story_verdict.VERDICT_LABELS["offered"] + ", nothing pressed"
+    if confirmation.label:
+        label += f" ({confirmation.label})"
+    return section.sanitize(label, _TITLE_CHARS)
+
+
 def _listed(lines: Sequence[str], empty: str) -> list[str]:
     if not lines:
         return [empty]
@@ -1140,7 +1149,10 @@ def compose_digest_md(
             continue
         elif key in unproven_keys:
             note = _failing_note(history, digest.get("pipeline_id"), key, shown.series)
-            unproven.append(line + note)
+            unproven.append(
+                f"- `{_key(key)}` — {_unproven_label(confirmation)} "
+                f"({_ids(shown.findings)}){note}"
+            )
         elif visibility:
             permission.append(line)
         elif confirmation.verdict in story_verdict.BAD_VERDICTS:

@@ -1971,17 +1971,16 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   result and never counted as a regression: `digest.md` lists it under **Offered
   (unproven)**, so on its own it cannot make the night's status `❌`. A re-run that
   disagreed makes it unstable instead, in `digest.md` and on Slack alike.
-- **The Slack post.** It reads like the integration build's own: `status` is the
-  night's outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for
-  confirmed regressions only, `⚠️ harness problem` for a harness error or an unclean
-  audit, `⚠️ 11 of 13 passed` when a flow did not pass and none is a confirmed
-  regression, `⏭️ not run`). Once no night has been compared for four nights in a row,
-  tonight included and a night with no readable digest counted as not compared, the
-  tally says so instead of carrying a ✅:
-  `⚠️ 13 of 13 passed, not compared for 4 nights`. A regression or a harness problem
-  still comes first. And `summary` names develop's commit and the review stack's
-  version, then lists every flow under its catalogue title and persona with one icon
-  per outcome: confirmed regressions first, then the other flows that did not pass,
+- **The Slack post.** It reads like the integration build's own: `status` is the night's
+  outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
+  regressions only, `⚠️ harness problem` for a harness error or an unclean audit, `⚠️ 11
+  of 13 passed` when a flow did not pass and none is a confirmed regression, `⏭️ not
+  run`). Once no night has been compared for four nights in a row, tonight included and
+  a night with no readable digest counted as not compared, the tally says so instead of
+  carrying a ✅: `⚠️ 13 of 13 passed, not compared for 4 nights`. A regression or a
+  harness problem still comes first. And `summary` names develop's commit and the review
+  stack's version, then lists every flow under its catalogue title and persona with one
+  icon per outcome: confirmed regressions first, then the other flows that did not pass,
   each saying why, then the offered (unproven) ones, marked ❔, then the passes, with
   their steps. A night that could not be compared says why in words on a line of its
   own, and keeps its ✅ when every story passed and the run of uncompared nights is
@@ -1989,11 +1988,10 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   (unproven) results it left out of the regressions, the night's hesitations and dead
   ends, and its spend against the night's cap. The summary is plain text, because the
   workflow shows Slack's `<url|label>`, `*` and backticks as typed, and stays within
-  2,000 characters by folding passes into "and N more passed" before any failure is
-  cut. Every value is
-  a closed one, a count, fixed text or a catalogue title reduced to letters, digits
-  and plain punctuation, so nothing in it can mention a channel or carry a link but
-  the job's own `job_url`.
+  2,000 characters by folding passes into "and N more passed" before any failure is cut.
+  Every value is a closed one, a count, fixed text or a catalogue title reduced to
+  letters, digits and plain punctuation, so nothing in it can mention a channel or carry
+  a link but the job's own `job_url`.
 - **Artifacts.** The MR job keeps `ux-test-stories/`, each nightly shard
   `ux-test-stories/shard-<i>/` and the digest `ux-test-stories-digest/`. Each holds
   `report.html`, the run as one page to open in a browser once downloaded: every

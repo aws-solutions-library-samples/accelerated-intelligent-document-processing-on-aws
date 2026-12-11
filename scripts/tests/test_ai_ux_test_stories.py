@@ -1403,8 +1403,7 @@ def test_a_bad_verdict_runs_once_more_and_two_agreeing_attempts_are_confirmed(
         "flows/route-folder-to-profile@new-analyst/attempt-2/journal.jsonl"
     )
     assert (
-        "OFFERED a control the docs say this role lacks, nothing pressed (2 of 2)"
-        in harness.section()
+        "OFFERED a control the docs say this role lacks (2 of 2)" in harness.section()
     )
 
 

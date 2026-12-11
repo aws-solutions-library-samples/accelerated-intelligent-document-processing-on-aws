@@ -1748,6 +1748,26 @@ def test_an_unproven_offer_a_re_run_disagreed_with_is_unstable_on_both_surfaces(
 
 
 @pytest.mark.unit
+def test_an_offer_a_re_run_proved_is_not_labelled_nothing_pressed() -> None:
+    """The first attempt reported done, the re-run saw the control: the offer is
+    proven, so it is a permission finding, and no line says nothing was pressed."""
+    history = _good_history(KEY, OTHER_KEY)
+    digest, facts = _slack_night(
+        _result(KEY, actions_used=17, budget=40),
+        _result(OTHER_KEY, verdict="stuck"),
+        _result(REFUSED, verdict="offered", flags=["unproven"]),
+        _result(REFUSED, attempt=2, verdict="offered"),
+        history=history,
+    )
+    text = story_digest.compose_digest_md(
+        digest, facts.results or {}, facts.run or {}, uncovered=[], history=history
+    )
+    assert _section_of(text, "## Offered (unproven)").strip() == "None."
+    assert f"`{REFUSED}`" in _section_of(text, "## Permission and visibility findings")
+    assert "nothing pressed" not in text
+
+
+@pytest.mark.unit
 def test_a_mixed_or_twice_seen_failure_says_how_its_rerun_went() -> None:
     digest, facts = _slack_night(
         _result(KEY, verdict="stuck"),
