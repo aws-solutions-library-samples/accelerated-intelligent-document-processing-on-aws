@@ -2427,7 +2427,7 @@
     },
     "scripts/tests/test_iam_privilege_escalation.py::DEPLOYMENT_ROLE_TEMPLATES": {
       "kind": "exemption",
-      "turnsOff": "the role-creation and wildcard-PassRole findings for three role-provisioning templates",
+      "turnsOff": "the role-creation and wildcard-PassRole findings for four role-provisioning templates",
       "premise": [
         "JUDGEMENT"
       ],
@@ -2439,7 +2439,7 @@
       "memberKind": "deployable path",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py",
       "predicateConsidered": {
-        "not_a_nested_stack_of_parent": "Worth recording because the entry's own reason ends '...and they are also not deployed by the stack itself', which IS this predicate and is currently unchecked. It happens to be true of all three -- verified -- but the gate does not compute it, so this is a known wiring gap in a file this PR does not otherwise change.",
+        "not_a_nested_stack_of_parent": "Worth recording because the entry's own reason ends '...and they are also not deployed by the stack itself', which IS this predicate and is currently unchecked. It happens to be true of all four -- verified, including scripts/sdlc/cfn/govcloud-runner.yml, which no template, publisher or script references as a nested stack -- but the gate does not compute it, so this is a known wiring gap in a file this PR does not otherwise change.",
         "built_separately_from_main_stack": "The stated reason is about who ASSUMES these roles (CloudFormation or a human, never stack runtime code), which is a different question from who builds the template. The publisher does not build scripts/sdlc/cfn/, so the predicate holds, but it is not what justifies the exemption."
       }
     },

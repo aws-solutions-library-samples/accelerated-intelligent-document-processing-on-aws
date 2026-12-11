@@ -4179,6 +4179,10 @@ Resources:
     Properties:
       Description: !Sub "Encrypts the data of IDP stack ${AWS::StackName}; kept when the stack is deleted"
       EnableKeyRotation: true
+      # CI teardown uses this tag after CloudFormation removes the key's alias.
+      Tags:
+        - Key: idp:stack-name
+          Value: !Ref AWS::StackName
       KeyPolicy:
         Version: "2012-10-17"
         Statement:

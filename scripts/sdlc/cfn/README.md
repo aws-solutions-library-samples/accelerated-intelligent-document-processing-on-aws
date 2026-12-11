@@ -62,3 +62,56 @@ global, so the `sdlc-iam-role.yml` and `credential-vendor.yml` stacks stay in
 5. Add the region to `REGION_RUN_REGIONS` (`integration_test_deployment.py`) and
    `CI_INFRA_REGIONS` (`codebuild_deployment.py`), then create its weekly schedule
    with `IDP_TEST_REGION=<region>`.
+
+## GovCloud integration test account
+
+Deploy [govcloud-runner.yml](govcloud-runner.yml) in a dedicated test account in
+`us-gov-west-1`. It creates the IAM role used by GitLab's managed GovCloud
+runners. The first deploy job creates its S3 publishing and staging buckets
+and the shared test permissions boundary as needed. Each run creates its own
+application and IAM stacks.
+
+Before deploying, confirm that each person who will start the job is on
+GitLab's approved GovCloud access list. Obtain the credential vendor's jump-role
+account ID from the GovCloud runners guide in your GitLab instance. Enable
+access to the preset's Bedrock models in the linked commercial and GovCloud
+accounts. See the [GovCloud deployment prerequisites](../../../docs/govcloud-deployment.md#prerequisites).
+
+Set `GOVCLOUD_AWS_PROFILE` to the AWS CLI profile for the target account and set
+`GOVCLOUD_VENDOR_ACCOUNT`, `GITLAB_GROUP`, `GITLAB_PROJECT`, and `GITLAB_USERS`
+to the vendor account ID, full project namespace, project slug, and
+comma-separated GitLab usernames, respectively. Check the account, then deploy.
+
+```bash
+aws --profile "$GOVCLOUD_AWS_PROFILE" --region us-gov-west-1 sts get-caller-identity
+aws --profile "$GOVCLOUD_AWS_PROFILE" --region us-gov-west-1 cloudformation deploy \
+  --stack-name idp-govcloud-ci \
+  --template-file scripts/sdlc/cfn/govcloud-runner.yml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+  "CredentialVendorAccountId=$GOVCLOUD_VENDOR_ACCOUNT" \
+  "GitLabGroupPath=$GITLAB_GROUP" \
+  "GitLabProjectName=$GITLAB_PROJECT" \
+  "GitLabUsers=$GITLAB_USERS"
+```
+
+Set `GOVCLOUD_CI_ROLE_ARN` and the `govcloud`-scoped `AWS_CREDS_TARGET_ROLE`
+project variable in GitLab to the `RunnerRoleArn` stack output. Start
+`govcloud_deploy` in a fresh pipeline as an allowlisted user and check all
+three GovCloud jobs through `govcloud_teardown`.
+
+For an account with a manually created role of the default name, either import
+it into CloudFormation as `RunnerRole` using its `RoleName` as the identifier,
+or deploy with a different `RunnerRoleName` and switch both GitLab variables
+after ongoing jobs finish. For an import, supply the current trust parameters,
+use a copy of the template that matches the existing policies, and remove its
+`Outputs` section. Check for drift after import, then run the deployment
+command with the complete template to apply policy changes and add the role ARN
+output. Deleting the bootstrap stack retains the runner role. To retire it,
+disable the GitLab jobs, wait for teardown, and remove the role explicitly.
+
+The application template tags each CI-created KMS key with `idp:stack-name`.
+Teardown can describe keys and schedule their deletion only when that tag
+matches the GovCloud CI stack naming pattern. For a test stack created before
+the tag was added, look up `CustomerManagedEncryptionKey` in CloudFormation
+and tag that key with the exact test stack name before running teardown.

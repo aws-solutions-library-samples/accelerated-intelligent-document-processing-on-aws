@@ -1,0 +1,315 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitLab runner role for IDP Accelerator integration tests in a dedicated GovCloud West account.
+
+Parameters:
+  RunnerRoleName:
+    Type: String
+    Default: idp-sdlc-GovCloudRunner
+    AllowedPattern: '[A-Za-z0-9+=,.@_-]{1,64}'
+  CredentialVendorAccountId:
+    Type: String
+    AllowedPattern: '[0-9]{12}'
+    Description: AWS account of the GitLab GovCloud credential vendor jump role.
+  GitLabGroupPath:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*'
+    Description: Full GitLab namespace from the project URL, including subgroups.
+  GitLabProjectName:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_.-]+'
+    Description: GitLab project slug from the project URL.
+  GitLabUsers:
+    Type: CommaDelimitedList
+    AllowedPattern: '[A-Za-z0-9_.-]+'
+    Description: Approved GitLab usernames permitted to run the GovCloud jobs.
+
+Rules:
+  GovCloudWestOnly:
+    Assertions:
+      - Assert:
+          Fn::Equals:
+            - !Ref 'AWS::Region'
+            - us-gov-west-1
+        AssertDescription: Deploy this stack in us-gov-west-1, the region selected by the GitLab jobs.
+
+Resources:
+  RunnerRole:
+    Type: AWS::IAM::Role
+    # Keep the role available to jobs that may still be cleaning up.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Delete
+    Properties:
+      RoleName: !Ref 'RunnerRoleName'
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${CredentialVendorAccountId}:role/gitlab-gov-prod-jump-role'
+            Action:
+              - sts:AssumeRole
+              - sts:TagSession
+            Condition:
+              StringEquals:
+                aws:PrincipalTag/GitLab:Group: !Ref 'GitLabGroupPath'
+                aws:PrincipalTag/GitLab:Project: !Ref 'GitLabProjectName'
+                aws:PrincipalTag/GitLab:User: !Ref 'GitLabUsers'
+      Policies:
+        - PolicyName: IDPGovCloudDeployTest
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ManageTestStacks
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateStack
+                  - cloudformation:UpdateStack
+                  - cloudformation:DeleteStack
+                  - cloudformation:CancelUpdateStack
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                  - cloudformation:GetTemplate
+                  - cloudformation:UpdateTerminationProtection
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/idp-????-??????-govcloud*/*'
+              - Sid: InspectDeployment
+                Effect: Allow
+                Action:
+                  - cloudformation:ValidateTemplate
+                  - cloudformation:GetTemplateSummary
+                  - cloudformation:ListStacks
+                  - logs:DescribeLogGroups
+                  - logs:DescribeResourcePolicies
+                  - codebuild:BatchGetBuilds
+                  - bedrock:ListKnowledgeBases
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - Sid: ManageTestIAMRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:PutRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListInstanceProfilesForRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/idp-????-??????-govcloud*'
+              - Sid: PassTestServiceRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/idp-????-??????-govcloud-iam-CFServiceRole'
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: !Sub 'cloudformation.${AWS::URLSuffix}'
+              - Sid: ManageTestPolicies
+                Effect: Allow
+                Action:
+                  - iam:CreatePolicy
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                  - iam:ListPolicyVersions
+                  - iam:CreatePolicyVersion
+                  - iam:DeletePolicyVersion
+                  - iam:DeletePolicy
+                  - iam:ListEntitiesForPolicy
+                  - iam:TagPolicy
+                  - iam:UntagPolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/idp-????-??????-govcloud*'
+              - Sid: UseSharedBoundary
+                Effect: Allow
+                Action:
+                  - iam:GetPolicy
+                  - iam:CreatePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/idp-cicd-shared-PermissionsBoundary'
+              - Sid: ListTestPolicies
+                Effect: Allow
+                Action: iam:ListPolicies
+                Resource: '*'
+              - Sid: CreateArtifactBucket
+                Effect: Allow
+                Action: s3:CreateBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-accelerator-artifacts-${AWS::AccountId}-${AWS::Region}'
+                Condition:
+                  StringEquals:
+                    s3:LocationConstraint: !Ref 'AWS::Region'
+              - Sid: ConfigureArtifactBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                  - s3:GetBucketPolicy
+                  - s3:PutBucketPolicy
+                  - s3:PutBucketVersioning
+                  - s3:GetBucketVersioning
+                  - s3:ListBucketMultipartUploads
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-accelerator-artifacts-${AWS::AccountId}-${AWS::Region}'
+              - Sid: PublishArtifacts
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-accelerator-artifacts-${AWS::AccountId}-${AWS::Region}/*'
+              - Sid: InspectTestBuckets
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:ListBucketVersions
+                  - s3:GetBucketLocation
+                  - s3:DeleteBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-????-??????-govcloud*'
+              - Sid: ProcessTestObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                  - s3:AbortMultipartUpload
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-????-??????-govcloud*/*'
+              - Sid: InspectTestData
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeTable
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:BatchGetItem
+                  - dynamodb:DeleteTable
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-????-??????-govcloud*'
+              - Sid: TestSettings
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/idp-????-??????-govcloud*'
+              - Sid: MonitorTestDocumentProcessing
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:idp-????-??????-govcloud-LookupFunction-*'
+              - Sid: TestNotifications
+                Effect: Allow
+                Action:
+                  - sqs:GetQueueAttributes
+                  - sqs:GetQueueUrl
+                Resource: !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:idp-????-??????-govcloud*'
+              - Sid: InspectTestBuilds
+                Effect: Allow
+                Action: codebuild:ListBuildsForProject
+                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/idp-????-??????-govcloud*'
+              - Sid: TestStackLogs
+                Effect: Allow
+                Action:
+                  - logs:GetLogEvents
+                  - logs:DeleteLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:idp-????-??????-govcloud*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/idp-????-??????-govcloud*'
+              - Sid: UseTestBucketEncryption
+                Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 's3.${AWS::Region}.${AWS::URLSuffix}'
+                  StringLike:
+                    kms:EncryptionContext:aws:s3:arn: !Sub 'arn:${AWS::Partition}:s3:::idp-????-??????-govcloud*'
+        - PolicyName: IDPGovCloudCliConfigBucket
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: FindExistingCliStagingBucket
+                Effect: Allow
+                Action: s3:ListAllMyBuckets
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref 'AWS::Region'
+              - Sid: CreateCliStagingBucketInGovCloudWest
+                Effect: Allow
+                Action: s3:CreateBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-cli-config-${AWS::AccountId}-usgovwest1-????????'
+                Condition:
+                  StringEquals:
+                    s3:LocationConstraint: !Ref 'AWS::Region'
+              - Sid: ConfigureOwnedCliStagingBuckets
+                Effect: Allow
+                Action:
+                  - s3:GetBucketPolicy
+                  - s3:PutBucketPolicy
+                  - s3:PutBucketVersioning
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutLifecycleConfiguration
+                  - s3:PutBucketTagging
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-cli-config-${AWS::AccountId}-usgovwest1-????????'
+                Condition:
+                  StringEquals:
+                    s3:ResourceAccount: !Ref 'AWS::AccountId'
+              - Sid: StageGovCloudCiTemplates
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::idp-cli-config-${AWS::AccountId}-usgovwest1-????????/idp-cli/templates/idp-????-??????-govcloud_*.yaml'
+                Condition:
+                  StringEquals:
+                    s3:ResourceAccount: !Ref 'AWS::AccountId'
+        - PolicyName: IDPGovCloudTestTableEncryptionAndConfig
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DecryptGovCloudTestTablesViaDynamoDB
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'dynamodb.${AWS::Region}.${AWS::URLSuffix}'
+                    kms:EncryptionContext:aws:dynamodb:subscriberId: !Ref 'AWS::AccountId'
+                  StringLike:
+                    kms:EncryptionContext:aws:dynamodb:tableName: idp-????-??????-govcloud-*Table-*
+                  ForAnyValue:StringLike:
+                    kms:ResourceAliases: alias/idp-????-??????-govcloud-customer-encryption-key
+              - Sid: WriteGovCloudTestConfiguration
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-????-??????-govcloud-ConfigurationTable-*'
+        - PolicyName: IDPGovCloudRetainedTestKeyCleanup
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CleanUpRetainedTestKeys
+                Effect: Allow
+                Action:
+                  - kms:DescribeKey
+                  - kms:ScheduleKeyDeletion
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition:
+                  StringLike:
+                    aws:ResourceTag/idp:stack-name: idp-????-??????-govcloud
+
+Outputs:
+  RunnerRoleArn:
+    Description: Set both GitLab GovCloud role variables to this ARN.
+    Value: !GetAtt 'RunnerRole.Arn'
