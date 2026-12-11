@@ -1439,5 +1439,5 @@ class TestDependabotTitles:
 @pytest.mark.unit
 def test_both_documents_name_the_steward_as_the_github_unmapped_consumer():
     repo = SCRIPT_DIR.parents[1]
-    for rel in ("docs/testing.md", ".github/workflows/security-checks.yml"):
+    for rel in ("docs/testing.md", ".github/workflows/dep-audit.yml"):
         assert "dep-steward.yml" in (repo / rel).read_text(encoding="utf-8"), rel
