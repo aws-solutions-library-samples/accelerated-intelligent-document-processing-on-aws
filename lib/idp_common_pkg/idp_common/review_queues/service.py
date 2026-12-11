@@ -3597,7 +3597,9 @@ def create_review_queue_service(
 def create_case_item_service() -> Optional[ReviewQueueService]:
     """The service the workflows stack writes case items with, or ``None`` when
     ``HITL_TABLE_NAME`` is unset. It wires no document loader, tracking table,
-    finalize sender or output bucket: a case item uses none of them."""
+    finalize sender or output bucket: creating and expiring a case item uses none of
+    them (ending one publishes its result to the output bucket, which the services
+    that finish case items are built with)."""
     store = create_review_store()
     if store is None:
         return None
