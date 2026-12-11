@@ -1127,3 +1127,166 @@ def test_a_test_case_on_a_draft_is_not_counted_as_started(world):
         },
     )
     assert lines == []
+
+
+# --- the task store's own edges --------------------------------------------------------
+#
+# What the operations above reach only through a race or an AWS error: a second
+# writer between a read and a write, a step that already has a live task, a token
+# that was replaced, and errors that are not a failed condition, which the store
+# must raise rather than read as a conflict.
+
+
+class FailingTable:
+    """A case table whose writes fail with an error that is not a failed condition."""
+
+    def __init__(self, code: str = "ValidationException") -> None:
+        self.code = code
+
+    def _fail(self, operation: str, **_: Any) -> dict:
+        raise ClientError({"Error": {"Code": self.code, "Message": "x"}}, operation)
+
+    def put_item(self, **kwargs: Any) -> dict:
+        return self._fail("PutItem", **kwargs)
+
+    def delete_item(self, **kwargs: Any) -> dict:
+        return self._fail("DeleteItem", **kwargs)
+
+    def update_item(self, **kwargs: Any) -> dict:
+        return self._fail("UpdateItem", **kwargs)
+
+
+def _stored(world, case_id):
+    """The task item of step ``ask`` as the store reads it, at its current version."""
+    store = world.api.tasks
+    return store._out(store._item(case_id, "ask"))
+
+
+def _create_again(store, case_id, seq):
+    return store.create(
+        case_id=case_id,
+        step_id="ask",
+        seq=seq,
+        workflow={"id": "review", "revision": 1},
+        task_type="approval",
+        title="Adjuster review",
+        queue="adjusters",
+        content=[],
+        questionnaire={"id": "review.approval", "version": 1, "questions": []},
+        timeout_seconds=60,
+        sla_seconds=None,
+        token="tok-2",
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [["c-1", "ask", True], ["c-1", "ask", "7"], [1, "ask", 7], ["c-1", None, 7]],
+)
+def test_a_task_id_with_the_wrong_member_types_is_not_found(payload):
+    import base64
+
+    raw = json.dumps(payload).encode()
+    value = "tk-" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    with pytest.raises(TaskNotFound):
+        parse_task_id(value)
+
+
+def test_floats_are_stored_as_decimals_and_non_finite_ones_as_text():
+    from decimal import Decimal
+
+    from idp_common.workflows.tasks import _storable
+
+    assert _storable({"a": [1.5, (2.25,)], "n": float("nan")}) == {
+        "a": [Decimal("1.5"), [Decimal("2.25")]],
+        "n": "nan",
+    }
+    assert _storable(float("inf")) == "inf"
+    assert _storable(float("-inf")) == "-inf"
+
+
+def test_a_step_with_a_live_task_refuses_a_second_and_an_ended_one_allows_it(world):
+    from idp_common.workflows.tasks import TaskConflict
+
+    store = world.api.tasks
+    case_id, tid = _task(world)
+    with pytest.raises(TaskConflict, match="already has a live task"):
+        _create_again(store, case_id, _seq(tid) + 1)
+    # The refused write left both the task and its token as they were.
+    assert store.token(case_id, "ask", _seq(tid)) == "tok-1"
+    assert _stored(world, case_id)["taskId"] == tid
+    store.answer(
+        _stored(world, case_id), {"answers": {}}, {"answeredAt": "2030-01-01T00:00Z"}
+    )
+    replaced = _create_again(store, case_id, _seq(tid) + 1)
+    assert replaced["status"] == "open" and replaced["version"] == 1
+
+
+def test_a_replaced_or_missing_token_is_none(world):
+    store = world.api.tasks
+    case_id, tid = _task(world)
+    assert store.token(case_id, "ask", _seq(tid)) == "tok-1"
+    assert store.token(case_id, "ask", _seq(tid) + 1) is None
+    assert store.token(case_id, "elsewhere", _seq(tid)) is None
+
+
+def test_a_stale_version_is_a_conflict(world):
+    from idp_common.workflows.tasks import TaskConflict
+
+    store = world.api.tasks
+    case_id, _ = _task(world)
+    stale = _stored(world, case_id)
+    store.claim(stale, {"id": "sub-rev", "email": "r@example.com"})
+    with pytest.raises(TaskConflict, match="changed while"):
+        store.release(stale)
+    assert _stored(world, case_id)["status"] == "claimed"
+
+
+def test_a_lazy_expiry_that_loses_a_race_returns_what_the_winner_wrote(world):
+    store = world.api.tasks
+    case_id, _ = _task(world)
+    stale = _stored(world, case_id)
+    store.claim(stale, {"id": "sub-rev", "email": "r@example.com"})
+    later = "9999-01-01T00:00:00.000Z"
+
+    fresh = store._lazily_expired(dict(stale), now=later)
+
+    assert (fresh["status"], fresh["version"]) == ("claimed", 2)
+    # With the item gone as well, the caller gets back the task it read.
+    store.table.delete_item(Key={"PK": f"CASE#{case_id}", "SK": "TASK#ask"})
+    assert store._lazily_expired(dict(stale), now=later) == stale
+
+
+def test_an_item_that_is_not_a_task_is_refused():
+    from idp_common.workflows.cases import CaseError
+
+    with pytest.raises(CaseError, match="not a task item"):
+        TaskStore._out({"kind": "taskToken", "seq": 1})
+
+
+@pytest.mark.parametrize("operation", ["create", "take_token", "transition"])
+def test_an_error_that_is_not_a_failed_condition_is_raised(operation):
+    store = TaskStore(FailingTable())
+    task = {"caseId": "c-1", "stepId": "ask", "seq": 1, "version": 1}
+    with pytest.raises(ClientError) as raised:
+        if operation == "create":
+            _create_again(store, "c-1", 1)
+        elif operation == "take_token":
+            store.take_token("c-1", "ask", 1)
+        else:
+            store.release({**task, "status": "claimed"})
+    assert raised.value.response["Error"]["Code"] == "ValidationException"
+
+
+def test_an_answered_or_expired_step_no_longer_waits():
+    from idp_common.workflows.tasks import live_tasks
+
+    events = [
+        {"type": "task_created", "stepId": "a", "seq": 1},
+        {"type": "task_created", "stepId": "b", "seq": 2},
+        {"type": "task_created", "stepId": "c", "seq": 3},
+        {"type": "task_answered", "stepId": "a", "seq": 4},
+        {"type": "task_expired", "stepId": "b", "seq": 5},
+        {"type": "task_expired", "stepId": "never-created", "seq": 6},
+    ]
+    assert [e["stepId"] for e in live_tasks(events)] == ["c"]
