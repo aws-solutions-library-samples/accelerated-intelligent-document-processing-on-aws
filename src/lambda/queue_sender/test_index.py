@@ -872,6 +872,80 @@ class TestWorkflowIntakeIsNotADocument:
 
 
 @pytest.mark.unit
+class TestWorkflowRecordsAreNotDocuments:
+    """An object under the workflow records root is a JSON record that a workflow
+    lookup step reads. Processing it as a document would give it a tracking row and a
+    pipeline run it has no use for."""
+
+    RECORDS = "workflow-records/"
+
+    def _upload(self, key, prefix):
+        import index
+
+        doc = _mock_document(key)
+        with (
+            patch.object(index, "WORKFLOW_RECORDS_PREFIX", prefix),
+            patch.object(index, "sqs") as mock_sqs,
+            patch.object(index, "document_service") as mock_doc_service,
+            patch.object(index, "delete_current_output_objects", return_value=0),
+            patch.object(index.Document, "from_s3_event", return_value=doc) as build,
+            patch.object(index.xray_recorder, "current_segment", return_value=None),
+        ):
+            response = index.handler(make_event(key), None)
+        return response, mock_sqs, mock_doc_service, build
+
+    def test_an_upload_under_the_root_is_skipped(self):
+        response, mock_sqs, mock_doc_service, build = self._upload(
+            "workflow-records/tms/loads/48213.json", self.RECORDS
+        )
+        assert response["skipped"] == "workflow_record"
+        build.assert_not_called()
+        mock_doc_service.create_document.assert_not_called()
+        mock_sqs.send_message.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "inbox/rate-confirmation.pdf",
+            # Compared as the literal key.
+            "workflow-records-other/48213.json",
+            "/workflow-records/tms/loads/48213.json",
+        ],
+    )
+    def test_an_upload_outside_the_root_is_processed(self, key):
+        response, mock_sqs, mock_doc_service, _ = self._upload(key, self.RECORDS)
+        assert "skipped" not in response
+        mock_doc_service.create_document.assert_called_once()
+        mock_sqs.send_message.assert_called_once()
+
+    def test_with_workflows_off_the_root_is_an_ordinary_prefix(self):
+        response, mock_sqs, _, _ = self._upload(
+            "workflow-records/tms/loads/48213.json", ""
+        )
+        assert "skipped" not in response
+        mock_sqs.send_message.assert_called_once()
+
+    def test_a_verdict_for_a_record_is_ignored_not_raised(self):
+        """The plan scans the whole bucket; with no row for the upload, handling its
+        verdict as a document's would raise on every retry."""
+        import index
+
+        with (
+            patch.object(index, "WORKFLOW_RECORDS_PREFIX", self.RECORDS),
+            patch.object(index, "MALWARE_SCANNING_ENABLED", True),
+            patch.object(index, "INPUT_BUCKET", "test-input-bucket"),
+            patch.object(index, "document_service") as mock_doc_service,
+        ):
+            response = index.handler(
+                make_scan_result_event(key="workflow-records/tms/loads/48213.json"),
+                None,
+            )
+        assert response["skipped"] == "workflow_record"
+        mock_doc_service.get_document.assert_not_called()
+        mock_doc_service.update_document_status.assert_not_called()
+
+
+@pytest.mark.unit
 class TestAdmissionPolicy:
     """`decide_admission` is the policy, and it DEFAULT-DENIES.
 

@@ -7,18 +7,21 @@ A decision step names the decisions it ``required``. Each must succeed with a no
 result. When one does not, the case never passes on it (D-10):
 
 * the null traces back to an input value that was missing → ``info_not_found``, naming each
-  missing item and the decision that needed it;
+  missing item once and a decision that needed it;
 * anything else (a FEEL error, an engine refusal, a decision that was not evaluated) →
   ``refer``, with the reason.
 
 The outcome carries the ``decision_evaluated`` event the case store records: each decision
 with the inputs it read, its result and the table rows it matched, so a later reprocess of
 a document cannot change what the case was decided on (D-14).
+
+A step with ``forEach`` applies these rules to each item of its list, and
+``combine_items`` makes the step's outcome from the items' outcomes.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
@@ -32,7 +35,8 @@ class DecisionStepOutcome:
     status: Status
     #: Decision name to result, for every decision the engine evaluated.
     outputs: dict[str, Any] = field(default_factory=dict)
-    #: For ``info_not_found``: ``{"item": <input>, "required_by": <decision>}`` per gap.
+    #: For ``info_not_found``: ``{"item": <input>, "required_by": <decision>}`` per
+    #: missing input.
     missing: list[dict[str, str]] = field(default_factory=list)
     reason: str = ""
     #: The ``decision_evaluated`` case event.
@@ -48,9 +52,19 @@ def _decision_events(evaluation: ModelEvaluation) -> dict[str, dict]:
 
 
 def _missing_inputs(
-    name: str, events: dict[str, dict], seen: Optional[set[str]] = None
+    name: str,
+    events: dict[str, dict],
+    given: Collection[str],
+    seen: Optional[set[str]] = None,
 ) -> list[dict[str, str]]:
-    """The input data, under decision ``name``, whose null made it null."""
+    """The input data, under decision ``name``, whose absence or null made it null.
+
+    KIE skips a decision when an input it requires is absent from the context (not in
+    ``given``) or a decision it requires was skipped or failed; a null input does not
+    stop it. Under a skipped decision only those are causes, so an input beside them
+    that is null by design is not one. Under an evaluated decision any null input may
+    be the cause: the trace does not say which.
+    """
     seen = seen if seen is not None else set()
     if name in seen:
         return []
@@ -58,13 +72,15 @@ def _missing_inputs(
     event = events.get(name)
     if event is None:
         return []
+    skipped = event.get("status") == "SKIPPED"
     found: list[dict[str, str]] = []
     for key, value in (event.get("inputs") or {}).items():
         if value is not None:
             continue
         if key in events:
-            found.extend(_missing_inputs(key, events, seen))
-        else:
+            if not (skipped and events[key].get("status") == "SUCCEEDED"):
+                found.extend(_missing_inputs(key, events, given, seen))
+        elif not skipped or key not in given:
             found.append({"item": key, "required_by": name})
     return found
 
@@ -105,9 +121,11 @@ def interpret(
             continue
         if output.status == "SUCCEEDED" and output.result is not None:
             continue
-        gaps = _missing_inputs(name, events)
+        gaps = _missing_inputs(name, events, inputs.keys())
         if gaps:
-            missing.extend(gap for gap in gaps if gap not in missing)
+            for gap in gaps:
+                if gap["item"] not in {m["item"] for m in missing}:
+                    missing.append(gap)
         else:
             detail = (
                 "; ".join(m.get("text", "") for m in output.messages)
@@ -133,6 +151,45 @@ def interpret(
     return DecisionStepOutcome(
         status=status, outputs=outputs, missing=missing, reason=reason, event=event
     )
+
+
+def combine_items(results: list[Any]) -> dict[str, Any]:
+    """The result of a decision with ``forEach`` from its items' results, in order.
+
+    ``output`` is the list of each item's outputs. An item that refers refers the step;
+    otherwise an item missing a value ends it in ``info_not_found``; otherwise, and for
+    an empty list, the step is ``ok``. ``reason`` names each item with the step's
+    status, and ``missing`` holds every item's gaps, once each, as one evaluation's
+    outcome does."""
+    items = [r if isinstance(r, Mapping) else {} for r in results]
+    # Anything but ok or info_not_found refers: a step never passes on the unknown.
+    statuses = [
+        r.get("status") if r.get("status") in ("ok", "info_not_found") else "refer"
+        for r in items
+    ]
+    status: Status = "ok"
+    worst_first: tuple[Status, ...] = ("refer", "info_not_found")
+    for worst in worst_first:
+        if worst in statuses:
+            status = worst
+            break
+    reasons = [
+        f"item {index + 1} of {len(items)}: {item.get('reason') or 'no reason given'}"
+        for index, (item, item_status) in enumerate(zip(items, statuses))
+        if status != "ok" and item_status == status
+    ]
+    missing: list[dict[str, str]] = []
+    for item in items:
+        missing.extend(gap for gap in item.get("missing") or [] if gap not in missing)
+    return {
+        "status": status,
+        "output": [
+            r.get("output") if isinstance(r.get("output"), Mapping) else {}
+            for r in items
+        ],
+        "reason": "; ".join(reasons),
+        "missing": missing,
+    }
 
 
 def evaluate_decision_step(

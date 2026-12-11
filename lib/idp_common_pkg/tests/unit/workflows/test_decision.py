@@ -12,7 +12,7 @@ from decimal import Decimal
 import pytest
 
 from idp_common.decision_tables.kie import KieEngine, dumps_exact, loads_exact
-from idp_common.workflows.decision import evaluate_decision_step
+from idp_common.workflows.decision import combine_items, evaluate_decision_step
 
 from .conftest import RecordedEngine, golden, model
 
@@ -57,12 +57,84 @@ def test_the_event_records_each_decision_with_its_inputs():
 def test_a_missing_input_ends_in_info_not_found_naming_it():
     outcome, _ = _run("missing-billed-amount", required=["Payable amount"])
     assert outcome.status == "info_not_found"
-    assert {gap["item"] for gap in outcome.missing} == {"Billed amount"}
-    assert {gap["required_by"] for gap in outcome.missing} <= {
+    # Named once, though two decisions on the chain read it.
+    assert [gap["item"] for gap in outcome.missing] == ["Billed amount"]
+    assert outcome.missing[0]["required_by"] in {
         "Deductible applied",
         "After deductible",
     }
     assert "Billed amount" in outcome.reason
+    assert outcome.event["missing"] == outcome.missing
+
+
+OPTIONAL = "optional-inputs.dmn"
+
+
+def test_inputs_null_by_design_still_give_an_outcome():
+    outcome, _ = _run(
+        "optional-inputs-complete", required=["Outcome"], model_file=OPTIONAL
+    )
+    assert outcome.status == "ok"
+    assert outcome.outputs["Outcome"] == "pay"
+    assert outcome.event["inputs_used"]["Received date"] is None
+    assert outcome.event["inputs_used"]["Allowance remaining"] is None
+
+
+def test_only_the_absent_input_is_named_beside_inputs_null_by_design():
+    """KIE skips the decisions that need the service date. Two of them also read an
+    input that is null by design (the received date, the allowance), which is not why
+    they were skipped."""
+    outcome, engine = _run(
+        "optional-inputs-no-service-date", required=["Outcome"], model_file=OPTIONAL
+    )
+    assert outcome.status == "info_not_found"
+    assert outcome.missing == [
+        {"item": "Service date", "required_by": "Days to receipt"}
+    ]
+    assert outcome.reason == (
+        "a value a required decision needs is missing: Service date"
+    )
+    # The trace says what was absent: the engine is asked once.
+    assert len(engine.requests) == 1
+
+
+def test_two_absent_inputs_the_outcome_needs_are_both_named():
+    """Late is skipped for the filing window, not for the days to receipt it also reads,
+    which were evaluated and are null by design (no received date)."""
+    outcome, _ = _run(
+        "optional-inputs-no-filing-window-or-status",
+        required=["Outcome"],
+        model_file=OPTIONAL,
+    )
+    assert outcome.status == "info_not_found"
+    assert outcome.missing == [
+        {"item": "Status", "required_by": "Outcome"},
+        {"item": "Filing window", "required_by": "Late"},
+    ]
+
+
+def test_an_input_sent_as_null_is_named_by_the_decision_that_failed_on_it():
+    """The deductible fails on a null billed amount and the decisions after it are
+    skipped; one of them reads the amount too, but was not skipped for it."""
+    outcome, _ = _run("null-billed-amount", required=["Payable amount"])
+    assert outcome.status == "info_not_found"
+    assert outcome.missing == [
+        {"item": "Billed amount", "required_by": "Deductible applied"}
+    ]
+
+
+def test_under_an_evaluated_decision_each_null_input_is_named():
+    """KIE evaluates a decision whose inputs are present, even null. The covered amount
+    came out null and the trace does not say which null input it came from, so the
+    allowance, null by design, is named beside the amount."""
+    outcome, _ = _run(
+        "optional-inputs-null-amount", required=["Outcome"], model_file=OPTIONAL
+    )
+    assert outcome.status == "info_not_found"
+    assert [gap["item"] for gap in outcome.missing] == [
+        "Amount",
+        "Allowance remaining",
+    ]
 
 
 def test_a_feel_error_refers_and_is_never_a_pass():
@@ -105,3 +177,51 @@ def test_decimals_cross_the_wire_as_plain_numbers():
 def test_a_float_in_a_context_is_refused():
     with pytest.raises(TypeError, match="Decimal"):
         dumps_exact({"amount": 0.1})
+
+
+# --- a decision with forEach ---------------------------------------------------------
+
+GAP = {"item": "Billed amount", "required_by": "Payable amount"}
+MISSING = {
+    "status": "info_not_found",
+    "output": {},
+    "reason": "no bill",
+    "missing": [GAP],
+}
+
+
+def test_items_combine_in_order_and_no_items_pass():
+    assert combine_items([]) == {
+        "status": "ok",
+        "output": [],
+        "reason": "",
+        "missing": [],
+    }
+    first, second = ({"status": "ok", "output": {"A": str(n)}} for n in (1, 2))
+    assert combine_items([first, second]) == {
+        "status": "ok",
+        "output": [{"A": "1"}, {"A": "2"}],
+        "reason": "",
+        "missing": [],
+    }
+
+
+def test_an_item_missing_a_value_ends_the_step_in_info_not_found_naming_each_item():
+    combined = combine_items([MISSING, {"status": "ok", "output": {"A": "1"}}, MISSING])
+    assert combined["status"] == "info_not_found"
+    assert combined["reason"] == "item 1 of 3: no bill; item 3 of 3: no bill"
+    assert combined["missing"] == [GAP]
+    assert combined["output"] == [{}, {"A": "1"}, {}]
+
+
+def test_an_item_that_refers_refers_the_step_and_the_unknown_refers():
+    refer = {"status": "refer", "output": {"A": None}, "reason": "A failed"}
+    combined = combine_items([MISSING, refer, "not a result", {"status": "odd"}])
+    assert combined["status"] == "refer"
+    assert combined["reason"] == (
+        "item 2 of 4: A failed; item 3 of 4: no reason given; "
+        "item 4 of 4: no reason given"
+    )
+    # The gaps of the items that did not refer still travel with the refer.
+    assert combined["missing"] == [GAP]
+    assert combined["output"] == [{}, {"A": None}, {}, {}]

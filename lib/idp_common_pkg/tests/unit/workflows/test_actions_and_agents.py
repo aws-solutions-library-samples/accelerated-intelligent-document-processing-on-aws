@@ -4,7 +4,8 @@
 """``action`` and ``agent`` steps: bindings and their allowlist, the message an action
 sends (moto SQS), the model call an agent makes (a stub Bedrock client), the provenance
 an agent output leaves, and the request-for-information chain agent -> human task with a
-draft -> action, run by ``asl_sim`` with the replay check at every step."""
+draft -> action, run by ``asl_sim`` with the replay check at every step and the task
+answered in the host's review queues."""
 
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ from idp_common.workflows.steps import StepRunner, _comparable
 from idp_common.workflows.tasks import TaskStore
 
 from .asl_sim import Machine
-from .workflow_fixtures import STEP_FUNCTION_ARN, StubStepFunctions
+from .workflow_fixtures import STEP_FUNCTION_ARN, ReviewDesk, StubStepFunctions
 
 pytestmark = pytest.mark.unit
 
@@ -299,11 +300,15 @@ def world(monkeypatch):
             agent_model_id=MODEL,
         )
         bedrock = StubBedrock([])
+        # The approval task's queue is the workflow's own, which asks its questions.
+        questions = rfi_definition()["taskTypes"]["approve_letter"]["questionnaire"]
+        desk = ReviewDesk(monkeypatch, cases, callbacks, {"wf-rfi": questions})
         runner = StepRunner(
             cases,
             definitions,
             actions=ActionSender(sqs),
             agents=AgentCaller(bedrock, MODEL),
+            review_items=desk.items,
         )
         yield {
             "api": api,
@@ -312,6 +317,7 @@ def world(monkeypatch):
             "bedrock": bedrock,
             "sqs": sqs,
             "callbacks": callbacks,
+            "desk": desk,
         }
 
 
@@ -584,6 +590,21 @@ def test_approval_refuses_an_https_target_and_another_model(world):
         _approve(world, data)
     data["steps"][0]["model"] = MODEL
     assert _approve(world, data)["status"] == "approved"
+
+
+def test_a_compile_names_a_target_or_model_outside_the_stack(world):
+    api = world["api"]
+    data = rfi_definition()
+    data["bindings"]["letters"]["queueArn"] = "arn:aws:sqs:us-east-1:999988887777:q"
+    data["steps"][0]["model"] = "us.anthropic.claude-haiku-4-5"
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": data})
+    compiled = api.call(
+        AUTHOR, "compileRevision", {"workflowId": "rfi", "revision": 1}
+    )["compiled"]
+    assert [(e["code"], e.get("stepId")) for e in compiled["errors"]] == [
+        ("binding.outside_stack", None),
+        ("agent.model", data["steps"][0]["id"]),
+    ]
 
 
 def test_binding_helpers():
@@ -1015,14 +1036,12 @@ def _run_chain(world, drafts: dict[str, str]):
             return run_and_check(arguments)
         payload = arguments["Payload"]
         run_and_check(payload)
-        (task,) = api.call(ADMIN, "listTasks", {})["items"]
-        (draft,) = [p for p in task["content"] if p["type"] == "draft"]
+        case_id, step_id = payload["caseId"], payload["stepId"]
+        desk = world["desk"]
+        (draft,) = [p for p in desk.content(case_id, step_id) if p["type"] == "draft"]
         assert draft["data"]["text"] == "Dear clinic, please send the notes."
-        api.call(
-            ADMIN,
-            "answerTask",
-            {"taskId": task["taskId"], "answers": {"send": True}, "drafts": drafts},
-        )
+        answered = desk.answer(case_id, step_id, {"send": True}, drafts=drafts)
+        assert answered == "answered"
         return world["callbacks"].sent[-1]["output"]
 
     output = Machine(asl, invoke).run(json.loads(execution["input"]))

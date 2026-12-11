@@ -56,6 +56,7 @@ from .asl_sim import Machine
 from .conftest import REPO
 from .test_tasks import (
     ITEMS,
+    QUESTIONS,
     StubCallbacks,
     _cases_table,
     _plain_table,
@@ -66,6 +67,7 @@ from .workflow_fixtures import (
     CLAIM_INPUTS,
     STEP_FUNCTION_ARN,
     GoldenEngine,
+    ReviewDesk,
     StubStepFunctions,
     claim_definition,
     emitted,
@@ -522,8 +524,9 @@ def test_a_task_type_without_an_override_compiles_as_before():
 
 @pytest.fixture
 def stack(monkeypatch):
-    """A stack with a task-capable case table, the runtime, tasks and policies, whose
-    step function and Workflow API share one metrics recorder."""
+    """A stack with a task-capable case table, the runtime, the review queues and
+    policies, whose step function, document signal and Workflow API share one metrics
+    recorder."""
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.delenv("AWS_REGION", raising=False)
     with mock_aws():
@@ -534,6 +537,8 @@ def stack(monkeypatch):
         sfn = StubStepFunctions()
         callbacks = StubCallbacks()
         metrics, lines = recorded_metrics()
+        desk = ReviewDesk(monkeypatch, cases, callbacks, {"adjusters": QUESTIONS})
+        desk.signal.metrics = metrics
         api = wf.Api(
             cases=cases,
             definitions=definitions,
@@ -545,6 +550,7 @@ def stack(monkeypatch):
                 role_arn="arn:aws-test:iam::111122223333:role/wf",
                 step_function_arn=STEP_FUNCTION_ARN,
             ),
+            engine=GoldenEngine().engine(),
             tasks=TaskStore(cases.table),
             task_callbacks=callbacks,
             metrics=metrics,
@@ -555,19 +561,21 @@ def stack(monkeypatch):
             policies,
             GoldenEngine().engine(),
             metrics=metrics,
+            review_items=desk.items,
         )
         yield {
             "api": api,
             "sfn": sfn,
             "runner": runner,
             "callbacks": callbacks,
+            "desk": desk,
             "lines": lines,
         }
 
 
 def _execute(stack, workflow_id: str, inputs: dict, answer: Any = None) -> dict:
-    """Start a case and run its execution; a human task is answered by an Admin with
-    ``answer``."""
+    """Start a case and run its execution; a human task's review item is submitted
+    with ``answer``."""
     api, sfn, runner, callbacks = (
         stack["api"],
         stack["sfn"],
@@ -595,10 +603,9 @@ def _execute(stack, workflow_id: str, inputs: dict, answer: Any = None) -> dict:
             return runner.run(arguments)
         waiting = runner.run(arguments["Payload"])
         started["taskId"] = waiting["output"]["taskId"]
-        api.call(
-            ADMIN,
-            "answerTask",
-            {"taskId": started["taskId"], "answers": copy.deepcopy(answer)},
+        payload = arguments["Payload"]
+        stack["desk"].answer(
+            payload["caseId"], payload["stepId"], copy.deepcopy(answer)
         )
         return callbacks.sent[-1]["output"]
 
@@ -723,6 +730,7 @@ def test_a_broken_emitter_and_a_broken_pricing_read_never_fail_a_case(stack, cap
     failing = WorkflowMetrics(stack_name="idp", enabled=True, write=broken)
     stack["runner"].metrics = failing
     stack["api"].metrics = failing
+    stack["desk"].signal.metrics = failing
 
     _approve(stack, override_definition())
     case = _execute(

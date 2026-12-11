@@ -1097,6 +1097,7 @@ export type MultiDocDiscoveryJob = {
 export type Mutation = {
   abortTestRuns: AbortWorkflowResponse;
   abortWorkflow: AbortWorkflowResponse;
+  activateRevision?: Maybe<Scalars['AWSJSON']['output']>;
   addDocumentsToTestSet?: Maybe<TestSet>;
   addDocumentsToTestSetByKey?: Maybe<TestSet>;
   addDocumentsToTestSetFromUpload?: Maybe<TestSetUploadResponse>;
@@ -1127,6 +1128,7 @@ export type Mutation = {
   claimTestSetDocument?: Maybe<TestSetDocumentAssignment>;
   clearDraftLabels?: Maybe<TestSet>;
   clearReadInboxMessages?: Maybe<InboxMutationResult>;
+  compileRevision?: Maybe<Scalars['AWSJSON']['output']>;
   completeReviewItem?: Maybe<ReviewItem>;
   completeSectionReview?: Maybe<Document>;
   confirmCaseVerdict?: Maybe<Scalars['AWSJSON']['output']>;
@@ -1306,6 +1308,11 @@ export type MutationAbortWorkflowArgs = {
 };
 
 
+export type MutationActivateRevisionArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type MutationAddDocumentsToTestSetArgs = {
   bucketType: Scalars['String']['input'];
   fileCount: Scalars['Int']['input'];
@@ -1419,11 +1426,17 @@ export type MutationClearDraftLabelsArgs = {
 };
 
 
+export type MutationCompileRevisionArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
 export type MutationCompleteReviewItemArgs = {
   answers?: InputMaybe<Scalars['AWSJSON']['input']>;
   channel?: InputMaybe<Scalars['String']['input']>;
   checklist?: InputMaybe<Array<Scalars['Boolean']['input']>>;
   cycleId: Scalars['String']['input'];
+  drafts?: InputMaybe<Scalars['AWSJSON']['input']>;
   objectKey: Scalars['String']['input'];
   reason?: InputMaybe<Scalars['String']['input']>;
   reviewNote?: InputMaybe<Scalars['String']['input']>;
@@ -1734,6 +1747,7 @@ export type MutationRejectReviewItemArgs = {
   answers?: InputMaybe<Scalars['AWSJSON']['input']>;
   channel?: InputMaybe<Scalars['String']['input']>;
   cycleId: Scalars['String']['input'];
+  drafts?: InputMaybe<Scalars['AWSJSON']['input']>;
   objectKey: Scalars['String']['input'];
   reason: Scalars['String']['input'];
   reviewNote?: InputMaybe<Scalars['String']['input']>;
@@ -1843,6 +1857,7 @@ export type MutationSaveReviewAnswersArgs = {
   answers: Scalars['AWSJSON']['input'];
   baseRevision?: InputMaybe<Scalars['Int']['input']>;
   cycleId: Scalars['String']['input'];
+  drafts?: InputMaybe<Scalars['AWSJSON']['input']>;
   objectKey: Scalars['String']['input'];
 };
 
@@ -2336,6 +2351,7 @@ export type Query = {
   compareDocumentVersions?: Maybe<Scalars['AWSJSON']['output']>;
   compareTestRuns?: Maybe<TestRunComparison>;
   convertRoutingDmn: RoutingDmnConversion;
+  diffCalibrationSet?: Maybe<Scalars['AWSJSON']['output']>;
   estimateReviewEffort?: Maybe<ReviewEffortEstimate>;
   evaluateDecision?: Maybe<Scalars['AWSJSON']['output']>;
   getAccumulators?: Maybe<Scalars['AWSJSON']['output']>;
@@ -2401,6 +2417,7 @@ export type Query = {
   listBulkReviewJobs?: Maybe<BulkReviewJobPage>;
   listCalibrationCases?: Maybe<Scalars['AWSJSON']['output']>;
   listCalibrationRuns?: Maybe<Scalars['AWSJSON']['output']>;
+  listCalibrationSetVersions?: Maybe<Scalars['AWSJSON']['output']>;
   listCases?: Maybe<Scalars['AWSJSON']['output']>;
   /**
    * List all features published to the feature bucket (the catalog), whether
@@ -2486,6 +2503,11 @@ export type QueryConvertRoutingDmnArgs = {
   content: Scalars['String']['input'];
   direction: Scalars['String']['input'];
   dmnVersion?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryDiffCalibrationSetArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
 
@@ -2762,6 +2784,11 @@ export type QueryListCalibrationCasesArgs = {
 
 
 export type QueryListCalibrationRunsArgs = {
+  input?: InputMaybe<Scalars['AWSJSON']['input']>;
+};
+
+
+export type QueryListCalibrationSetVersionsArgs = {
   input?: InputMaybe<Scalars['AWSJSON']['input']>;
 };
 
@@ -3063,6 +3090,7 @@ export type ReprocessStepOption = {
 
 export type ReviewAnswersDraft = {
   answers: Scalars['AWSJSON']['output'];
+  drafts: Scalars['AWSJSON']['output'];
   leaseExpiresAt?: Maybe<Scalars['String']['output']>;
   revision: Scalars['Int']['output'];
   updatedAt: Scalars['String']['output'];
@@ -3072,6 +3100,28 @@ export type ReviewBurndownPoint = {
   cutoff?: Maybe<Scalars['Float']['output']>;
   docsReviewed: Scalars['Int']['output'];
   residualErrorPct: Scalars['Float']['output'];
+};
+
+export type ReviewCase = {
+  caseId: Scalars['String']['output'];
+  correlationId: Scalars['String']['output'];
+  documents: Array<ReviewCaseDocument>;
+  dueAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  reason?: Maybe<Scalars['String']['output']>;
+  seq: Scalars['Int']['output'];
+  stepId: Scalars['String']['output'];
+  stepTitle?: Maybe<Scalars['String']['output']>;
+  test: Scalars['Boolean']['output'];
+  timeoutAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  title: Scalars['String']['output'];
+  workflowId: Scalars['String']['output'];
+  workflowName?: Maybe<Scalars['String']['output']>;
+  workflowRevision: Scalars['Int']['output'];
+};
+
+export type ReviewCaseDocument = {
+  label?: Maybe<Scalars['String']['output']>;
+  objectKey: Scalars['String']['output'];
 };
 
 export type ReviewCompletionPlan = {
@@ -3127,6 +3177,8 @@ export type ReviewHistoryEntry = {
 };
 
 export type ReviewItem = {
+  case?: Maybe<ReviewCase>;
+  caseTitle?: Maybe<Scalars['String']['output']>;
   claimedAt?: Maybe<Scalars['AWSDateTime']['output']>;
   cycleId: Scalars['String']['output'];
   draftUpdatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
@@ -3154,6 +3206,7 @@ export type ReviewItem = {
   sections: Array<Scalars['String']['output']>;
   sentToReview?: Maybe<ReviewSendInfo>;
   state: Scalars['String']['output'];
+  subject?: Maybe<Scalars['String']['output']>;
   version: Scalars['Int']['output'];
 };
 
@@ -3167,7 +3220,9 @@ export type ReviewItemDetail = {
   checklist: Array<Scalars['String']['output']>;
   claimBlockedReason?: Maybe<Scalars['String']['output']>;
   claimCap: Scalars['Int']['output'];
+  content?: Maybe<Scalars['AWSJSON']['output']>;
   documentPages?: Maybe<Scalars['String']['output']>;
+  drafts?: Maybe<Scalars['AWSJSON']['output']>;
   earlierResults?: Maybe<Scalars['AWSJSON']['output']>;
   extractedData?: Maybe<Scalars['String']['output']>;
   history: Array<ReviewHistoryEntry>;

@@ -56,6 +56,17 @@
         }
       ]
     },
+    "activateRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "addDocumentsToTestSet": {
       "args": [
         {
@@ -452,6 +463,17 @@
         }
       ]
     },
+    "compileRevision": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "completeReviewItem": {
       "args": [
         {
@@ -509,6 +531,13 @@
           "name": "channel",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -940,6 +969,17 @@
           "name": "userId",
           "non_null": true,
           "type": "ID"
+        }
+      ]
+    },
+    "diffCalibrationSet": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -1831,6 +1871,17 @@
       ]
     },
     "listCalibrationRuns": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "input",
+          "non_null": false,
+          "type": "AWSJSON"
+        }
+      ]
+    },
+    "listCalibrationSetVersions": {
       "args": [
         {
           "elem_non_null": false,
@@ -2771,6 +2822,13 @@
           "name": "channel",
           "non_null": false,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },
@@ -3150,6 +3208,13 @@
           "name": "baseRevision",
           "non_null": false,
           "type": "Int"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "drafts",
+          "non_null": false,
+          "type": "AWSJSON"
         }
       ]
     },

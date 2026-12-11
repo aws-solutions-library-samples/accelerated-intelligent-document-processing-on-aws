@@ -6,14 +6,15 @@
 A **calibration set** belongs to a workflow or to a rule set. It is a list of named
 **cases**, each with the outcome it should reach (``expected``). A **run** checks one
 revision (a draft or an approved one) against every case of the set, and records per
-case what it actually reached and how that differs. Approving a revision of a workflow or
-rule set whose set holds a case (``has_cases``), or a designer-sourced revision, needs a
-passing run of that revision (``evidence``).
+case what it actually reached and how that differs. A run is information for whoever
+activates the revision; activating needs none.
 
 ``WorkflowsTable`` holds:
 
 * ``CAL#<kind>#<id>`` / ``META``: the set's ``version``, bumped by every change to a case;
 * ``CAL#<kind>#<id>`` / ``CASE#<name>``: one case, its body as JSON text;
+* ``CAL#<kind>#<id>`` / ``VER#<n>``: version n of the set, written by the change that
+  made it: per case its name, a hash of its content and its expected outcome;
 * ``CAL#<kind>#<id>`` / ``RUN#<startedAt>#<runId>``: the set's runs, newest last;
 * ``CALRUN#<runId>`` / ``META``: a run: what it ran, its counts and its status;
 * ``CALRUN#<runId>`` / ``CASE#<name>``: one case of the run: its expected outcome, the
@@ -26,13 +27,15 @@ A **workflow** run starts one test case per calibration case on the revision's s
 machine, isolated from production (``docs/workflows-design.md``, "Calibration"): its
 policy lookups and running totals read the case's fixture through
 ``SandboxPolicyStore``, whose totals live in the case table under ``CALRUN#<runId>#…`` and
-expire with the case; its human tasks and correlated documents are answered from the
-case's script; its actions are captured; its documents are submitted as Test Studio
-documents. The step function records each case's result when the case reaches its
-verdict (or when its execution fails), and the run's status when the last case is in.
+expire with the case; its human tasks, correlated documents and record lookups are
+answered from the case's script; its actions are captured; its documents are
+submitted as Test Studio documents. The step function records each case's result when
+the case reaches its verdict (or when its execution fails), and the run's status when
+the last case is in.
 
 A **rule set** run evaluates the rule set's DMN model on each case's ``facts`` with the
-KIE engine, in the request, and records every result before it answers.
+KIE engine, in the request, and records every result before it answers. The revision's
+parameters fill ``facts.Parameters`` where the facts do not give them.
 
 Amounts are compared as decimals: ``"486.00"`` and ``"486"`` are the same amount, and a
 binary float is never an expected amount.
@@ -41,6 +44,7 @@ binary float is never an expected amount.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 import uuid
@@ -56,6 +60,8 @@ KINDS = ("workflow", "ruleSet")
 #: one API request, which must finish inside API Gateway's 29 seconds.
 MAX_CASES = 50
 MAX_CASE_CHARS = 64 * 1024
+#: A version item's cases, as UTF-8 JSON, under DynamoDB's 400 KB item limit.
+MAX_VERSION_BYTES = 350 * 1024
 #: How long a run's cases (and every item they write) are kept.
 CASE_TTL_SECONDS = 7 * 24 * 3600
 #: The ``CASE#<caseId>`` item holding a calibration case's script.
@@ -85,7 +91,7 @@ class CalibrationNotFound(LookupError):
 
 
 class CalibrationConflict(RuntimeError):
-    """A concurrent change to the same case."""
+    """A concurrent change to the same case or set."""
 
 
 class CalibrationScriptError(Exception):
@@ -104,6 +110,10 @@ def run_pk(run_id: str) -> str:
 
 def case_sk(name: str) -> str:
     return f"CASE#{name}"
+
+
+def version_sk(version: int) -> str:
+    return f"VER#{version:08d}"
 
 
 def new_run_id() -> str:
@@ -229,6 +239,17 @@ def _documents(case: Mapping[str, Any]) -> dict[str, Any]:
             )
         if "class" in entry and not isinstance(entry["class"], str):
             raise CalibrationError(f"documents.{step_id}.class must be text")
+        sections = entry.get("sections") or []
+        if not isinstance(sections, list) or not all(
+            isinstance(section, Mapping)
+            and isinstance(section.get("class"), str)
+            and isinstance(section.get("pages"), list)
+            and isinstance(section.get("facts"), Mapping)
+            for section in sections
+        ):
+            raise CalibrationError(
+                f"documents.{step_id}.sections must be a list of {{class, pages, facts}}"
+            )
     return documents
 
 
@@ -254,6 +275,7 @@ def validate_case(kind: str, case: Any) -> dict[str, Any]:
         out["documents"] = _documents(case)
         out["answers"] = _by_step(case, "answers")
         out["agentOutputs"] = _by_step(case, "agentOutputs")
+        out["records"] = _by_step(case, "records")
         policy = case.get("policy")
         if policy is not None:
             if not isinstance(policy, Mapping):
@@ -283,6 +305,13 @@ def validate_case(kind: str, case: Any) -> dict[str, Any]:
                 "{verdict?, amount?}"
             )
         out["outputs"] = outputs
+        # Read only by lookup parameters (api._evaluate_rule_set_case), so any object
+        # will do: a policy record, or just {declarations}.
+        if "policy" in case and not isinstance(case["policy"], Mapping):
+            raise CalibrationError(
+                "policy must be an object: the policy record (or its declarations) "
+                "lookup parameters read"
+            )
     text = json.dumps(out, separators=(",", ":"), default=str)
     if len(text) > MAX_CASE_CHARS:
         raise CalibrationError(f"a case is at most {MAX_CASE_CHARS} characters")
@@ -302,6 +331,45 @@ def _floatless(value: Any) -> Any:
 
 def json_text(value: Any) -> str:
     return json.dumps(_floatless(value), separators=(",", ":"), ensure_ascii=False)
+
+
+def version_entry(body: str) -> dict[str, Any]:
+    """A stored case (its body) as a set version keeps it: its name, a hash of the case
+    (keys sorted, so their order does not count) and its expected outcome."""
+    case = json.loads(body)
+    content = json.dumps(
+        case, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return {
+        "name": case["name"],
+        "hash": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "expected": case["expected"],
+    }
+
+
+def diff_versions(
+    old: list[Mapping[str, Any]], new: list[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The cases ``new`` adds and removes, by name, and the ones whose content hash
+    differs, each with ``expected: {from, to}`` when its expected outcome changed."""
+    before = {c["name"]: c for c in old}
+    after = {c["name"]: c for c in new}
+    changed = []
+    for name in sorted(before.keys() & after.keys()):
+        if before[name]["hash"] == after[name]["hash"]:
+            continue
+        entry: dict[str, Any] = {"name": name}
+        if before[name]["expected"] != after[name]["expected"]:
+            entry["expected"] = {
+                "from": before[name]["expected"],
+                "to": after[name]["expected"],
+            }
+        changed.append(entry)
+    return {
+        "added": sorted(after.keys() - before.keys()),
+        "removed": sorted(before.keys() - after.keys()),
+        "changed": changed,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -368,9 +436,11 @@ def rule_hits(decisions: Any) -> list[dict[str, str]]:
 
 def workflow_actual(
     events: list[Mapping[str, Any]],
-) -> tuple[dict[str, Any], list[str]]:
-    """What a calibration case reached, from its events, and the script problems its
-    steps reported (an ``error`` event whose code is ``CalibrationScriptError``)."""
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """What a calibration case reached, from its events; the script problems its steps
+    reported (an ``error`` event whose code is ``CalibrationScriptError``); and the
+    models the decision engine refused (a ``decision_evaluated`` event with an
+    ``error``), whose rules never ran."""
     verdict = next((e for e in reversed(events) if e["type"] == "verdict"), None)
     data = (verdict or {}).get("output") or {}
     amount = data.get("amount") or {}
@@ -399,7 +469,12 @@ def workflow_actual(
         for e in events
         if e["type"] == "error" and (e.get("output") or {}).get("code") == SCRIPT_ERROR
     ]
-    return actual, problems
+    refusals = [
+        str(e["output"]["reason"])
+        for e in events
+        if e["type"] == "decision_evaluated" and (e.get("output") or {}).get("error")
+    ]
+    return actual, problems, refusals
 
 
 # ---------------------------------------------------------------------------
@@ -414,6 +489,7 @@ def script_item(
         "answers": case.get("answers") or {},
         "documents": case.get("documents") or {},
         "agentOutputs": case.get("agentOutputs") or {},
+        "records": case.get("records") or {},
         "policy": case.get("policy"),
         "accumulatorsBefore": case.get("accumulatorsBefore") or {},
     }
@@ -429,7 +505,7 @@ def script_item(
 
 def load_script(table: Any, case_id: str) -> Optional[dict[str, Any]]:
     """A calibration case's script, ``{runId, name, caseId, expiresAt, answers,
-    documents, agentOutputs, policy, accumulatorsBefore}``, or None."""
+    documents, agentOutputs, records, policy, accumulatorsBefore}``, or None."""
     item = table.get_item(
         Key={"PK": f"CASE#{case_id}", "SK": SCRIPT_SK}, ConsistentRead=True
     ).get("Item")
@@ -549,6 +625,13 @@ class CalibrationStore:
         ).get("Item")
         return int((item or {}).get("version") or 0)
 
+    def _state(self, kind: str, item_id: str) -> tuple[int, dict[str, dict[str, Any]]]:
+        """The set's version and its case items by name, read in that order: a change
+        that commits only while the set is still at that version (``_new_version``)
+        was made to exactly these cases."""
+        version = self.set_version(kind, item_id)
+        return version, {str(i["name"]): i for i in self._case_items(kind, item_id)}
+
     def _case_items(self, kind: str, item_id: str) -> list[dict[str, Any]]:
         from boto3.dynamodb.conditions import Key
 
@@ -564,19 +647,6 @@ class CalibrationStore:
             if "LastEvaluatedKey" not in page:
                 return out
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-
-    def has_cases(self, kind: str, item_id: str) -> bool:
-        """Whether the set holds at least one case: what makes a calibration run a
-        condition of approving any revision of the workflow or rule set."""
-        from boto3.dynamodb.conditions import Key
-
-        page = self.table.query(
-            KeyConditionExpression=Key("PK").eq(set_pk(kind, item_id))
-            & Key("SK").begins_with("CASE#"),
-            ConsistentRead=True,
-            Limit=1,
-        )
-        return bool(page.get("Items"))
 
     def rule_sets_named(self, workflow_id: str) -> set[str]:
         """The rule set ids a workflow's calibration cases bind through their fixture
@@ -619,23 +689,65 @@ class CalibrationStore:
             raise CalibrationNotFound(f"calibration case {name!r} of {item_id}")
         return self._case_out(item)
 
-    def _bump(self, kind: str, item_id: str, by: Mapping[str, str], now: str) -> dict:
-        return {
-            "Update": {
-                "Key": {"PK": set_pk(kind, item_id), "SK": "META"},
-                "UpdateExpression": (
-                    "SET calKind = :kind, calId = :id, updatedAt = :now, "
-                    "updatedBy = :by ADD version :one"
-                ),
-                "ExpressionAttributeValues": {
-                    ":kind": kind,
-                    ":id": item_id,
-                    ":now": now,
-                    ":by": dict(by),
-                    ":one": 1,
-                },
-            }
-        }
+    def _new_version(
+        self,
+        kind: str,
+        item_id: str,
+        version: int,
+        items: Mapping[str, Mapping[str, Any]],
+        name: str,
+        body: Optional[str],
+        by: Mapping[str, str],
+        now: str,
+    ) -> list[dict[str, Any]]:
+        """The writes that make a change to case ``name`` (its new body, or None when it
+        is deleted) the set's next version: META's version, conditional on the set still
+        being at ``version`` (so ``items``, which ``_state`` read with it, are its other
+        cases as they are), and the new version's item."""
+        bodies = {n: str(i["body"]) for n, i in items.items() if n != name}
+        if body is not None:
+            bodies[name] = body
+        cases = json_text([version_entry(bodies[n]) for n in sorted(bodies)])
+        if len(cases.encode("utf-8")) > MAX_VERSION_BYTES:
+            raise CalibrationError(
+                "the set's expected outcomes are too large to keep as a version "
+                f"(over {MAX_VERSION_BYTES // 1024} KB together); shorten one"
+            )
+        pk = set_pk(kind, item_id)
+        return [
+            {
+                "Update": {
+                    "Key": {"PK": pk, "SK": "META"},
+                    "UpdateExpression": (
+                        "SET calKind = :kind, calId = :id, updatedAt = :now, "
+                        "updatedBy = :by, version = :next"
+                    ),
+                    "ConditionExpression": (
+                        "attribute_not_exists(version) OR version = :seen"
+                    ),
+                    "ExpressionAttributeValues": {
+                        ":kind": kind,
+                        ":id": item_id,
+                        ":now": now,
+                        ":by": dict(by),
+                        ":next": version + 1,
+                        ":seen": version,
+                    },
+                }
+            },
+            {
+                "Put": {
+                    "Item": {
+                        "PK": pk,
+                        "SK": version_sk(version + 1),
+                        "setVersion": version + 1,
+                        "at": now,
+                        "by": dict(by),
+                        "cases": cases,
+                    }
+                }
+            },
+        ]
 
     def _transact(self, entries: list[dict[str, Any]], conflict: str) -> None:
         from botocore.exceptions import ClientError
@@ -674,8 +786,6 @@ class CalibrationStore:
             Key={"PK": set_pk(kind, item_id), "SK": case_sk(name)},
             ConsistentRead=True,
         ).get("Item")
-        if current is None and len(self._case_items(kind, item_id)) >= MAX_CASES:
-            raise CalibrationError(f"a calibration set holds at most {MAX_CASES} cases")
         edited = {}
         if current and current.get("editedAt"):
             edited = {
@@ -690,6 +800,9 @@ class CalibrationStore:
             stored = json.loads(str(current["body"]))
             if stored == json.loads(json_text(value)):
                 return self._case_out(current)  # unchanged: no new set version
+        version, items = self._state(kind, item_id)
+        if current is None and len(items) >= MAX_CASES:
+            raise CalibrationError(f"a calibration set holds at most {MAX_CASES} cases")
         now = now_iso()
         item = {
             "PK": set_pk(kind, item_id),
@@ -710,8 +823,13 @@ class CalibrationStore:
             }
         )
         self._transact(
-            [{"Put": {"Item": item, **condition}}, self._bump(kind, item_id, by, now)],
-            f"calibration case {name!r} changed concurrently",
+            [
+                {"Put": {"Item": item, **condition}},
+                *self._new_version(
+                    kind, item_id, version, items, name, item["body"], by, now
+                ),
+            ],
+            f"calibration case {name!r} or its set changed concurrently",
         )
         return self._case_out(item)
 
@@ -732,6 +850,7 @@ class CalibrationStore:
         ).get("Item")
         if not current:
             raise CalibrationNotFound(f"calibration case {name!r} of {item_id}")
+        version, items = self._state(kind, item_id)
         body = json.loads(str(current["body"]))
         body["expected"] = value
         now = now_iso()
@@ -755,9 +874,11 @@ class CalibrationStore:
                         },
                     }
                 },
-                self._bump(kind, item_id, by, now),
+                *self._new_version(
+                    kind, item_id, version, items, name, item["body"], by, now
+                ),
             ],
-            f"calibration case {name!r} changed concurrently",
+            f"calibration case {name!r} or its set changed concurrently",
         )
         return self._case_out(item)
 
@@ -770,6 +891,7 @@ class CalibrationStore:
         ).get("Item")
         if not current:
             return False
+        version, items = self._state(kind, item_id)
         self._transact(
             [
                 {
@@ -781,11 +903,86 @@ class CalibrationStore:
                         },
                     }
                 },
-                self._bump(kind, item_id, by, now_iso()),
+                *self._new_version(
+                    kind, item_id, version, items, name, None, by, now_iso()
+                ),
             ],
-            f"calibration case {name!r} changed concurrently",
+            f"calibration case {name!r} or its set changed concurrently",
         )
         return True
+
+    @staticmethod
+    def _version_out(item: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "setVersion": int(item["setVersion"]),
+            "at": item["at"],
+            "by": item.get("by") or {},
+            "cases": json.loads(str(item["cases"])),
+        }
+
+    def list_versions(
+        self, kind: str, item_id: str, *, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """The set's kept versions, newest first."""
+        from boto3.dynamodb.conditions import Key
+
+        out: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(set_pk(kind, item_id))
+            & Key("SK").begins_with("VER#"),
+            "ScanIndexForward": False,
+            "ConsistentRead": True,
+            "Limit": limit,
+        }
+        while len(out) < limit:
+            page = self.table.query(**kwargs)
+            out.extend(self._version_out(i) for i in page.get("Items", []))
+            if "LastEvaluatedKey" not in page:
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return out[:limit]
+
+    def get_version(self, kind: str, item_id: str, version: int) -> dict[str, Any]:
+        """One kept version. ``CalibrationNotFound`` says which versions the set has
+        when it has not reached ``version``, or had it before versions were kept (a set
+        changed before then keeps its versions from its next change on)."""
+        from boto3.dynamodb.conditions import Key
+
+        item = self.table.get_item(
+            Key={"PK": set_pk(kind, item_id), "SK": version_sk(version)},
+            ConsistentRead=True,
+        ).get("Item")
+        if item:
+            return self._version_out(item)
+        current = self.set_version(kind, item_id)
+        if version > current:
+            raise CalibrationNotFound(
+                f"the calibration set of {item_id} has no version {version}; it is at "
+                f"version {current}"
+            )
+        oldest = self.table.query(
+            KeyConditionExpression=Key("PK").eq(set_pk(kind, item_id))
+            & Key("SK").begins_with("VER#"),
+            ProjectionExpression="setVersion",
+            ConsistentRead=True,
+            Limit=1,
+        ).get("Items")
+        raise CalibrationNotFound(
+            f"version {version} of the calibration set of {item_id} is from before "
+            "versions were kept; "
+            + (
+                f"the oldest kept is version {int(oldest[0]['setVersion'])}"
+                if oldest
+                else "none is kept yet, and the next change to the set keeps one"
+            )
+        )
+
+    def diff(self, kind: str, item_id: str, old: int, new: int) -> dict[str, Any]:
+        """What changed in the set from version ``old`` to version ``new``."""
+        return diff_versions(
+            self.get_version(kind, item_id, old)["cases"],
+            self.get_version(kind, item_id, new)["cases"],
+        )
 
     # --- runs -----------------------------------------------------------------------
 
@@ -936,12 +1133,12 @@ class CalibrationStore:
         expected = self.expected_of(run_id, name)
         if expected is None:
             return False
-        actual, problems = workflow_actual(events)
-        mismatches = problems + compare(expected, actual)
+        actual, problems, refusals = workflow_actual(events)
+        mismatches = refusals + problems + compare(expected, actual)
         return self.record_result(
             run_id,
             name,
-            status="failed" if mismatches else "passed",
+            status="error" if refusals else ("failed" if mismatches else "passed"),
             actual=actual,
             mismatches=mismatches,
         )
@@ -1035,48 +1232,3 @@ class CalibrationStore:
                 break
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
         return out
-
-    def evidence(
-        self, kind: str, item_id: str, revision: int, revision_updated_at: str
-    ) -> Optional[str]:
-        """None when a run satisfies D-23 for this revision: it passed, ran every case,
-        started after the revision last changed, and used the set's current version.
-        Otherwise what is missing, in a sentence."""
-        current = self.set_version(kind, item_id)
-        runs = self.list_runs(kind, item_id, revision=revision, limit=50)
-        for run in runs:
-            if (
-                run["status"] == "passed"
-                and not run["partial"]
-                and run["startedAt"] > revision_updated_at
-                and run["setVersion"] == current
-            ):
-                return None
-        if current == 0:
-            return "it has no calibration set: add calibration cases and run them"
-        if not runs:
-            return f"no calibration run of revision {revision} exists"
-        latest = runs[0]
-        if latest["status"] == "running":
-            return f"the latest calibration run ({latest['runId']}) is still running"
-        if latest["status"] == "failed":
-            return (
-                f"the latest calibration run ({latest['runId']}) failed "
-                f"{latest['counts']['failed'] + latest['counts']['error']} of "
-                f"{latest['counts']['total']} cases"
-            )
-        if latest["partial"]:
-            return (
-                f"the latest calibration run ({latest['runId']}) ran only some of the "
-                "set's cases"
-            )
-        if latest["startedAt"] <= revision_updated_at:
-            return (
-                f"the latest passing calibration run ({latest['runId']}) started before "
-                "the revision was last changed"
-            )
-        return (
-            f"the calibration set changed after the latest passing run "
-            f"({latest['runId']} used set version {latest['setVersion']}; the set is "
-            f"at version {current})"
-        )

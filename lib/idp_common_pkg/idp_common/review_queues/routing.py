@@ -318,6 +318,27 @@ def recognize_finalize(
     )
 
 
+def case_title_of(document: Any) -> Optional[str]:
+    """The title of the workflow case whose step read ``document``, or ``None``.
+
+    A workflow's ``run_profile`` step submits a document with the case's id, the
+    step's id and the case's identifiers as attributes. The title is made from them
+    as the case's own review items' title is (``workflows.cases.case_title``).
+    """
+    from idp_common.workflows.cases import case_title
+
+    attributes = getattr(document, "attributes", None) or {}
+    case_id = attributes.get("case_id")
+    if not isinstance(case_id, str) or not case_id or "step_id" not in attributes:
+        return None
+    identifiers = {
+        key: value
+        for key, value in attributes.items()
+        if key not in ("case_id", "step_id")
+    }
+    return case_title({"caseId": case_id, "identifiers": identifiers})[:200]
+
+
 def place_for_review(
     document: Any,
     config: Any,
@@ -383,6 +404,7 @@ def place_for_review(
         supersede = item if live else None
     record = ReviewItemRecord(
         doc_key=doc_key,
+        case_title=case_title_of(document),
         cycle_id=cycle_id,
         profile=getattr(document, "config_version", None) or "default",
         config_revision=getattr(document, "config_revision", None),

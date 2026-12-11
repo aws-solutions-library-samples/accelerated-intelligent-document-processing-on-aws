@@ -1,30 +1,33 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Case-level human tasks: the store, the content a task shows, and its answer.
+"""Case-level human tasks: their ids and tokens, and the tasks the case table kept
+before review items.
 
 A ``human_task`` step waits for a person. Its state is a ``.waitForTaskToken`` Lambda
-task, so the step function creates the task here and returns, and the Workflow API's
-``answerTask`` resumes the execution with ``SendTaskSuccess``. The design, and why the
-tasks live in the case table rather than the host's review table, is in
-``docs/workflows-design.md`` ("Human tasks").
+task: the step function puts the task's review item in the host's review queues, keeps
+the task token here and returns, and the item's result resumes the execution
+(``documents.resume_task``). The design is in ``docs/workflows-design.md`` ("Human
+tasks").
 
 Items in ``CasesTable``, in the case's own partition:
 
-* ``CASE#<caseId>`` / ``TASK#<stepId>``: the task. ``taskIndexPk`` (``TASKS#<status>``)
-  and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
-  ``listTasks`` reads, newest first per status;
 * ``CASE#<caseId>`` / ``TASKTOKEN#<stepId>``: the Step Functions task token, with the
   sequence of the ``task_created`` event it belongs to. It carries no index keys and no
-  API view reads it, so no response can include it.
+  API view reads it, so no response can include it. The resume takes it.
+* ``CASE#<caseId>`` / ``TASK#<stepId>``: a task a step wrote before review items, which
+  the Workflow API's task operations still work. ``taskIndexPk`` (``TASKS#<status>``)
+  and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
+  ``listTasks`` reads, newest first per status.
 
-A step that runs again (a definition may loop back to it) replaces its task once the
-earlier one is answered or expired; the ``seq`` of its ``task_created`` event is part of
-the task id, so an id issued for the earlier task no longer resolves.
+A step that runs again (a definition may loop back to it) has a new ``task_created``
+event, whose ``seq`` is part of the task id, so an id issued for the earlier visit no
+longer resolves.
 
-Questionnaires and answers are the host review queues' (``review_queues.questionnaire``
-and ``review_queues.results``): the same document format, the same answer checks, the
-same result shape. Nothing here copies them.
+Questionnaires, answers and content parts are the host review queues'
+(``review_queues.questionnaire``, ``review_queues.results`` and
+``review_queues.parts``): the same document format, the same answer checks, the same
+result shape. Nothing here copies them.
 
 Answers, content and identifiers are case data: nothing in this module logs them.
 """
@@ -35,7 +38,7 @@ import base64
 import datetime as dt
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -49,15 +52,8 @@ TASK_INDEX = "Tasks"
 TASK_STATUSES = ("open", "claimed", "answered", "expired")
 #: The statuses ``listTasks`` reads when it is given none: the tasks a person can work.
 LIVE_STATUSES = ("open", "claimed")
-#: The largest content a task holds, as compact UTF-8 JSON. The task item also holds
-#: the result, and a DynamoDB item is at most 400 KB.
-MAX_CONTENT_BYTES = 200 * 1024
 #: The longest edited draft text ``answerTask`` accepts, per draft part.
 MAX_DRAFT_CHARS = 20000
-
-
-class TaskError(ValueError):
-    """A task request the store cannot carry out as given."""
 
 
 class TaskNotFound(LookupError):
@@ -131,67 +127,6 @@ def _storable(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_storable(v) for v in value]
     return value
-
-
-# ---------------------------------------------------------------------------
-# Content parts
-# ---------------------------------------------------------------------------
-
-
-def content_parts(
-    value: Any, declared: list[str]
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The parts a task shows, from its step's ``context`` value, and the part types
-    left out because the task type does not declare them.
-
-    ``value`` is either a list of parts (each an object with a ``type``: either
-    ``{type, data}``, or the part's fields beside its ``type``, as the consumer's task
-    view writes them) or an object keyed by part type. Each part is ``{type, data}``.
-    A list keeps its order; an object is read in the task type's declared order.
-    """
-    if value is None:
-        return [], []
-    parts: list[dict[str, Any]] = []
-    dropped: list[str] = []
-    if isinstance(value, Mapping):
-        for name in value:
-            if name not in declared:
-                dropped.append(str(name))
-        for name in declared:
-            if name in value:
-                parts.append({"type": name, "data": value[name]})
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            if not isinstance(item, Mapping) or not isinstance(item.get("type"), str):
-                raise TaskError(f"content part {index} is not an object with a type")
-            name = item["type"]
-            if name not in declared:
-                dropped.append(name)
-                continue
-            if set(item) == {"type", "data"}:
-                data = item["data"]
-            else:
-                data = {k: v for k, v in item.items() if k != "type"}
-            parts.append({"type": name, "data": data})
-    else:
-        raise TaskError("the task's context did not evaluate to a list or an object")
-    size = len(json.dumps(parts, default=str, separators=(",", ":")).encode())
-    if size > MAX_CONTENT_BYTES:
-        raise TaskError(
-            f"the task's content is {size} bytes; at most {MAX_CONTENT_BYTES} are kept"
-        )
-    return parts, sorted(set(dropped))
-
-
-def editable_drafts(parts: list[Mapping[str, Any]]) -> set[str]:
-    """Names of the ``draft`` parts a person may edit."""
-    out = set()
-    for part in parts:
-        data = part.get("data")
-        if part.get("type") == "draft" and isinstance(data, Mapping):
-            if data.get("editable") and isinstance(data.get("name"), str):
-                out.add(data["name"])
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -293,6 +228,25 @@ class TaskStore:
         if not item or int(item.get("seq") or 0) != int(seq):
             return None
         return str(item.get("token") or "") or None
+
+    def take_token(self, case_id: str, step_id: str, seq: int) -> Optional[str]:
+        """Delete and return the task token of the task created at ``seq``, so one
+        caller alone resumes its step; None once taken or replaced."""
+        from botocore.exceptions import ClientError
+
+        try:
+            taken = self.table.delete_item(
+                Key=_key(case_id, step_id, TOKEN_PREFIX),
+                ConditionExpression="#q = :seq",
+                ExpressionAttributeNames={"#q": "seq"},
+                ExpressionAttributeValues={":seq": int(seq)},
+                ReturnValues="ALL_OLD",
+            )
+        except ClientError as error:
+            if _condition_failed(error):
+                return None
+            raise
+        return str(taken["Attributes"].get("token") or "") or None
 
     def live_task(self, case_id: str, step_id: str) -> Optional[dict[str, Any]]:
         """The step's open or claimed task, if it has one."""
@@ -595,6 +549,18 @@ def task_view(task: Mapping[str, Any], *, now: Optional[str] = None) -> dict[str
         view["expiredAt"] = task.get("expiredAt")
         view["expiryReason"] = task.get("expiryReason")
     return view
+
+
+def live_tasks(events: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The ``task_created`` events of a case's tasks that still wait, one per step: a
+    later ``task_answered`` or ``task_expired`` of the step ends its task."""
+    waiting: dict[str, Mapping[str, Any]] = {}
+    for event in events:
+        if event["type"] == "task_created":
+            waiting[event["stepId"]] = event
+        elif event["type"] in ("task_answered", "task_expired"):
+            waiting.pop(event["stepId"], None)
+    return list(waiting.values())
 
 
 def waiting_on_task(task: Mapping[str, Any]) -> dict[str, Any]:

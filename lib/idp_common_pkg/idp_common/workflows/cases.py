@@ -28,8 +28,9 @@ event is the fold of the events up to it, and it needs no Step Functions history
 
 Identifier values are data: they are stored, and shown to callers who may read the case,
 including in the plain-language summary of ``case_started`` ("Claim CLM-1 received for
-policy HPM-1"), but never logged. Nothing in this module logs a value it was given, or a
-summary.
+policy HPM-1"), but never logged. The case's title (``case_title``) holds them too, and
+its review items show it to the people who work their queues. Nothing in this module
+logs a value it was given, a summary or a title.
 """
 
 from __future__ import annotations
@@ -137,6 +138,17 @@ def normalize_identifiers(identifiers: Optional[Mapping[str, Any]]) -> dict[str,
     return out
 
 
+def case_title(case: Mapping[str, Any]) -> str:
+    """What people call a case: its identifiers in words, by name, such as "Order
+    number 1042 · Region west". A case with none is "Case" and the end of its id,
+    which tells cases apart; the start of the id is when the case began."""
+    words = [
+        f"{key[:1].upper()}{key[1:].replace('_', ' ')} {value}"
+        for key, value in sorted((case.get("identifiers") or {}).items())
+    ]
+    return " · ".join(words) or f"Case {case['caseId'][-8:]}"
+
+
 # ---------------------------------------------------------------------------
 # Replay
 # ---------------------------------------------------------------------------
@@ -219,16 +231,20 @@ def fold(
                 )
             context["facts"][step] = copy.deepcopy(data.get("facts") or {})
         elif kind == "decision_evaluated":
-            context["decisions"][step] = copy.deepcopy(data.get("outputs") or {})
+            # One item of a decision with forEach carries its position as ``item``;
+            # the step's own event, after its items, holds their list (maybe empty).
+            if "item" not in data:
+                context["decisions"][step] = copy.deepcopy(data.get("outputs", {}))
         elif kind == "context_exported":
             for key, value in (data.get("values") or {}).items():
                 if key in ("caseId", "workflow", "ruleSet"):
                     raise CaseError(f"event {seq} exports reserved context key {key!r}")
                 context[key] = copy.deepcopy(value)
         elif kind == "lookup_result":
-            # A policy lookup binds the case to the policy's rule set; the state machine
-            # makes the same assignment, so replay and the execution agree.
-            if data.get("service") == "policy" and "ruleSet" in data:
+            # A lookup that binds the case's rule set (a policy, or a record that
+            # names one) records it; the state machine makes the same assignment, so
+            # replay and the execution agree.
+            if "ruleSet" in data:
                 context["ruleSet"] = copy.deepcopy(data["ruleSet"])
         elif kind == "task_answered":
             context["answers"][step] = copy.deepcopy(data.get("answers") or {})
@@ -283,14 +299,20 @@ def summarize(event: Mapping[str, Any]) -> str:
     if kind == "decision_evaluated":
         outcome = data.get("outcome", "ok")
         names = ", ".join(data.get("decisionNames") or []) or "decisions"
+        outputs = data.get("outputs")
         if outcome == "ok":
-            return f"Evaluated {names}"
-        if outcome == "info_not_found":
+            line = f"Evaluated {names}"
+            if isinstance(outputs, list):
+                line += f" for {len(outputs)} item{'' if len(outputs) == 1 else 's'}"
+        elif outcome == "info_not_found":
             missing = ", ".join(
                 sorted({m.get("item", "") for m in data.get("missing") or []})
             )
-            return f"Could not decide: missing {missing}"
-        return f"Referred: {data.get('reason', 'the decision could not be made')}"
+            line = f"Could not decide: missing {missing}"
+        else:
+            line = f"Referred: {data.get('reason', 'the decision could not be made')}"
+        item = data.get("item")
+        return f"Item {item + 1}: {line}" if isinstance(item, int) else line
     if kind == "context_exported":
         return f"Recorded {', '.join(sorted((data.get('values') or {}).keys()))}"
     if kind == "lookup_result":
@@ -763,7 +785,7 @@ class CaseStore:
         start_key: Optional[dict] = None,
         status: str = "",
     ) -> tuple[list[dict[str, Any]], Optional[dict]]:
-        from boto3.dynamodb.conditions import Attr, Key
+        from boto3.dynamodb.conditions import Key
 
         # One workflow's cases, or every case when workflow_id is None.
         kwargs: dict[str, Any] = {
@@ -776,8 +798,6 @@ class CaseStore:
             "ScanIndexForward": False,
             "Limit": max(1, min(limit, 100)),
         }
-        if status:
-            kwargs["FilterExpression"] = Attr("status").eq(status)
         if start_key:
             kwargs["ExclusiveStartKey"] = start_key
         page = self.table.query(**kwargs)
@@ -786,6 +806,10 @@ class CaseStore:
             self.get_case(item["PK"].removeprefix("CASE#"))
             for item in page.get("Items", [])
         ]
+        # The status is read from the cases: DynamoDB refuses a filter on an attribute a
+        # keys-only index doesn't project. As with a filter, a page can hold fewer than limit.
+        if status:
+            cases = [c for c in cases if c.get("status") == status]
         return cases, page.get("LastEvaluatedKey")
 
     def search(self, key: str, value: str, *, limit: int = 50) -> list[dict[str, Any]]:

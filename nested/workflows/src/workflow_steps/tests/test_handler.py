@@ -15,6 +15,7 @@ from moto import mock_aws
 
 HANDLER = Path(__file__).resolve().parents[1] / "index.py"
 TEMPLATE = Path(__file__).resolve().parents[3] / "template.yaml"
+MAIN_TEMPLATE = Path(__file__).resolve().parents[5] / "template.yaml"
 PREFIX = "arn:aws:states:us-east-1:111122223333:stateMachine:idp-wf-"
 
 
@@ -98,6 +99,15 @@ def test_a_step_event_runs_the_step_and_answers_its_status(handler):
     )
     assert out["status"] == "ok" and out["output"]["amount"]["value"] == "12.50"
     assert handler._RUNNER.cases.get_case(case_id)["status"] == "closed"
+
+
+def test_human_tasks_go_to_the_review_table_the_stack_names(handler, monkeypatch):
+    assert handler._RUNNER.review_items is None
+    monkeypatch.setenv("HITL_TABLE_NAME", "hitl")
+    spec = importlib.util.spec_from_file_location("workflow_steps_index_hitl", HANDLER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._RUNNER.review_items.store.table_name == "hitl"
 
 
 def test_an_unknown_kind_raises_so_the_state_machine_catches_it(handler):
@@ -241,6 +251,70 @@ def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resou
     assert props["LoggingConfig"] == {
         "LogGroup": {"Ref": "WorkflowStepsFunctionLogGroup"}
     }
+
+
+def test_record_lookups_read_the_records_root_which_the_host_skips(resources):
+    """The step function reads records with the documents policy's InputBucket grant,
+    and the host's queue sender skips the same root, the library's, so a record is
+    never processed as a document."""
+    from idp_common.workflows.models import RECORD_ROOT
+
+    statements = resources["WorkflowStepsDocumentsPolicy"]["Properties"][
+        "PolicyDocument"
+    ]["Statement"]
+    (get,) = [s for s in statements if s["Action"] == "s3:GetObject"]
+    assert {"Sub": "arn:${AWS::Partition}:s3:::${InputBucketName}/*"} in get["Resource"]
+    main = yaml.load(MAIN_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    variables = main["Resources"]["QueueSender"]["Properties"]["Environment"][
+        "Variables"
+    ]
+    assert variables["WORKFLOW_RECORDS_PREFIX"] == {
+        "If": ["IsWorkflowsEnabled", RECORD_ROOT, ""]
+    }
+
+
+def test_the_step_function_writes_review_items_only_in_case_partitions(resources):
+    policy = resources["WorkflowStepsReviewItemsPolicy"]["Properties"]
+    assert policy["Roles"] == [{"Ref": "WorkflowStepsFunctionRole"}]
+    items, reads, slots = policy["PolicyDocument"]["Statement"]
+    assert (
+        items["Resource"]
+        == reads["Resource"]
+        == slots["Resource"]
+        == {"Ref": "HITLTableArn"}
+    )
+    # A case item and its history: CASE#<caseId>#<stepId>, and nothing else.
+    assert items["Action"] == ["dynamodb:GetItem", "dynamodb:PutItem"]
+    assert items["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CASE#*"]}
+    }
+    # Queue definitions and questionnaire versions, read only.
+    assert reads["Action"] == "dynamodb:GetItem"
+    assert reads["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["QDEF", "QNR#*"]}
+    }
+    # Expiring a claimed item frees its holder's claim slot, and nothing more.
+    assert slots["Action"] == "dynamodb:UpdateItem"
+    assert slots["Condition"] == {
+        "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["R#*"]}
+    }
+    others = {
+        k: v for k, v in resources.items() if k != "WorkflowStepsReviewItemsPolicy"
+    }
+    assert "HITLTableArn" not in repr(others)
+    env = resources["WorkflowStepsFunction"]["Properties"]["Environment"]["Variables"]
+    assert env["HITL_TABLE_NAME"] == {"Ref": "HITLTableName"}
+    assert env["DATA_RETENTION_IN_DAYS"] == {"Ref": "DataRetentionInDays"}
+
+
+def test_the_main_stack_passes_the_review_table():
+    main = yaml.load(  # noqa: S506 - SafeLoader subclass
+        (TEMPLATE.parents[2] / "template.yaml").read_text(), Loader=_Loader
+    )["Resources"]
+    params = main["WORKFLOWSSTACK"]["Properties"]["Parameters"]
+    assert params["HITLTableName"] == {"Ref": "HITLTable"}
+    assert params["HITLTableArn"] == {"GetAtt": "HITLTable.Arn"}
+    assert params["DataRetentionInDays"] == {"Ref": "DataRetentionInDays"}
 
 
 def test_the_live_check_definition_validates_and_compiles():

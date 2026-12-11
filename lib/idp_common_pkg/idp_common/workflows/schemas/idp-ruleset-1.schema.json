@@ -58,10 +58,70 @@
     },
     "Term": {
       "additionalProperties": false,
-      "description": "A typed policy value with the citation it came from.",
+      "description": "A parameter: a named, typed value the rules read, and where it comes from.\n\n``document`` (the default) holds a value from a source document and its ``cite``;\n``owner`` holds a value the rule set's owner set, with a ``note`` saying why;\n``lookup`` is read from a record when a case runs, with ``value`` as the default;\n``computed`` has no value, and a DMN decision of the term's name works it out.\nWhich members each source needs is checked by ``rule_set_issues``.",
       "properties": {
         "cite": {
-          "$ref": "#/$defs/Citation"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Citation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expression": {
+          "default": "",
+          "description": "A computed term's FEEL expression, shown to people.",
+          "title": "Expression",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "description": "The name people see.",
+          "title": "Label",
+          "type": "string"
+        },
+        "lookup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TermLookup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "note": {
+          "default": "",
+          "description": "Why an owner set this value.",
+          "title": "Note",
+          "type": "string"
+        },
+        "setAt": {
+          "default": "",
+          "description": "When, as ISO 8601 date and time.",
+          "title": "Setat",
+          "type": "string"
+        },
+        "setBy": {
+          "default": "",
+          "description": "Who set an owner-set value.",
+          "title": "Setby",
+          "type": "string"
+        },
+        "source": {
+          "default": "document",
+          "enum": [
+            "document",
+            "owner",
+            "lookup",
+            "computed"
+          ],
+          "title": "Source",
+          "type": "string"
         },
         "type": {
           "enum": [
@@ -78,15 +138,36 @@
           "type": "string"
         },
         "value": {
+          "default": null,
           "title": "Value"
         }
       },
       "required": [
-        "type",
-        "value",
-        "cite"
+        "type"
       ],
       "title": "Term",
+      "type": "object"
+    },
+    "TermLookup": {
+      "additionalProperties": false,
+      "description": "Where a ``lookup`` term's value is read when a case runs.",
+      "properties": {
+        "field": {
+          "description": "A dotted path into the record, such as declarations.deductible_annual.",
+          "title": "Field",
+          "type": "string"
+        },
+        "service": {
+          "description": "The record service: policy or record.",
+          "title": "Service",
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "field"
+      ],
+      "title": "TermLookup",
       "type": "object"
     },
     "UnmappedClause": {

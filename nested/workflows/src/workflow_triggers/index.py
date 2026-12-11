@@ -8,7 +8,8 @@ Two events reach it:
 * **An InputBucket Object Created event** under the intake root ``workflow-intake/``,
   from ``WorkflowIntakeRule``, invoked asynchronously. The longest prefix a live
   revision's ``s3`` trigger claims decides the workflow; the trigger's declared input
-  sources build the case's ``inputs``. A refused arrival is logged and counted
+  sources build the case's ``inputs``, over a ``.json`` object's members when the
+  trigger has ``body``. A refused arrival is logged and counted
   (``TriggerRefused``); a fault is re-raised (under ``TransientError`` when transient)
   so Lambda retries the event, and the idempotency key keeps a retry from starting a
   second case.

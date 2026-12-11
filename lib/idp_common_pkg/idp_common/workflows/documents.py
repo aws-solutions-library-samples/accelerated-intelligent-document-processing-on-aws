@@ -25,6 +25,12 @@ Two halves, one per function:
   for review (``HITL_IN_PROGRESS``) keeps the step waiting, and an item past its
   deadline fails with ``DocumentTimedOut``.
 
+The same function resumes ``human_task`` steps. A human task is a review item in the
+host's review queues, and when a person submits or rejects it the queues write its
+result to ``cases/<caseId>/<stepId>/review/result-<cycleId>.json`` in the OutputBucket;
+that object's event resumes the step with ``resume_task``, which ``answerTask`` uses
+too.
+
 A calibration case's document is submitted the same way with ``submission-source:
 test-studio`` (the host's Test Studio producer value), so the host never places it in a
 review queue and applies no prefix or attribute mapping to it; its ``DOCWAIT`` item
@@ -77,7 +83,8 @@ TOKEN_PREFIX = "TOKEN#"
 #: The host's own upload limit (the Jobs API's ``MAX_FILE_SIZE_BYTES`` default), which
 #: is also the largest object one CopyObject call can copy.
 MAX_SOURCE_BYTES = 5 * 1024**3
-#: Step Functions refuses a task output over 256 KiB; facts past this refer instead.
+#: Step Functions refuses a task output over 256 KiB; facts or a record past this refer
+#: instead.
 MAX_OUTPUT_BYTES = 240 * 1024
 #: A claim older than this is taken to belong to a signal that stopped part-way.
 CLAIM_SECONDS = 300
@@ -202,10 +209,83 @@ class TaskTokens:
             code = error.response.get("Error", {}).get("Code", "")
             if code in _SPENT_TOKEN_CODES:
                 logger.warning(
-                    "workflow document: the task token was already spent (%s)", code
+                    "workflow step: the task token was already spent (%s)", code
                 )
                 return False
             raise
+
+
+def resume_task(
+    cases: CaseStore,
+    tokens: TaskTokens,
+    metrics: WorkflowMetrics,
+    task: Mapping[str, Any],
+    token: str,
+    output: Mapping[str, Any],
+    *,
+    actor: Mapping[str, str],
+    questionnaire: Mapping[str, Any],
+) -> bool:
+    """Resume the step a human task waits on with its answer, and record it.
+
+    ``task`` names the task (``caseId``, ``stepId``, ``taskId``, ``title``,
+    ``taskType``, ``workflow``, ``createdAt``, ``expiresAt``); ``output`` is the step's
+    ``$output``, and ``questionnaire`` the ``{id, version}`` it answered. The case is
+    set ``running`` before ``SendTaskSuccess``, so the step that runs next may set it
+    waiting again, and back to waiting when the call fails, which is raised. True once
+    ``task_answered`` is recorded; False when the execution no longer waits for the
+    token (the step timed out or the execution ended), which records ``task_expired``.
+    """
+    from .tasks import waiting_on_task
+
+    case_id, step_id = str(task["caseId"]), str(task["stepId"])
+    cases.set_status(case_id, "running", waitingOn=None)
+    try:
+        sent = tokens.succeed(token, {"status": "ok", "output": dict(output)})
+    except Exception:
+        cases.set_status(case_id, "waiting", waitingOn=waiting_on_task(task))
+        raise
+    # A calibration case answers from its script, so every task here is a production
+    # (or test) case's.
+    workflow = {"workflow": task.get("workflow") or {}}
+    task_type = str(task.get("taskType") or "")
+    title = str(task.get("title") or "")
+    if not sent:
+        metrics.case_metric(workflow, "TasksExpired", 1, TaskType=task_type)
+        cases.append_event(
+            case_id,
+            "task_expired",
+            actor=actor,
+            step_id=step_id,
+            title=title,
+            output={
+                "taskId": task["taskId"],
+                "reason": "the step no longer waited for the answer",
+            },
+        )
+        return False
+    cases.append_event(
+        case_id,
+        "task_answered",
+        actor=actor,
+        step_id=step_id,
+        title=title,
+        output=storable(
+            {
+                "taskId": task["taskId"],
+                "answers": output["answers"],
+                "answeredBy": output["answeredBy"],
+                "answeredAt": output["answeredAt"],
+                "questionnaire": dict(questionnaire),
+                "drafts": output["drafts"],
+                **({"outcome": output["outcome"]} if "outcome" in output else {}),
+            }
+        ),
+    )
+    waited = seconds_between(task.get("createdAt"), output["answeredAt"])
+    if waited is not None:
+        metrics.case_metric(workflow, "TaskWaitSeconds", waited, TaskType=task_type)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -568,9 +648,10 @@ def document_facts(
     ``facts`` maps each top-level extracted field to its value, across the document's
     sections in page order; a field two sections both extract keeps the first
     section's value. Every number is decimal text (the results are read with
-    ``Decimal``, never as a binary float). ``sections`` records, per section, its
-    class, its pages, the fields it contributed, and the confidence and the pages the
-    host recorded for each field. ``class`` is the first section's class.
+    ``Decimal``, never as a binary float). ``sections`` records, per section in page
+    order, its class, its pages, its own fields' values (``facts``), the fields it
+    contributed, and the confidence and the pages the host recorded for each field.
+    ``class`` is the first section's class.
 
     Only results under the document's own prefix of the output bucket are read.
     """
@@ -588,6 +669,7 @@ def document_facts(
             "class": str(section.classification or ""),
             "pages": [_page_number(p) for p in section.page_ids],
             "fields": [],
+            "facts": {},
             "confidence": {},
             "fieldPages": {},
         }
@@ -598,7 +680,8 @@ def document_facts(
             if isinstance(result, Mapping):
                 for name, value in result.items():
                     entry["fields"].append(str(name))
-                    facts.setdefault(str(name), wire(value))
+                    entry["facts"][str(name)] = wire(value)
+                    facts.setdefault(str(name), entry["facts"][str(name)])
             confidence, pages = _evidence(
                 data.get("explainability_info") if isinstance(data, Mapping) else None
             )
@@ -608,6 +691,15 @@ def document_facts(
         sections.append(entry)
     document_class = sections[0]["class"] if sections else ""
     return document_class, facts, sections
+
+
+def result_sections(sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ``sections`` of a document step's result: each section's ``class``,
+    ``pages`` and ``facts``, in the order given (``document_facts`` gives page order)."""
+    return [
+        {"class": s["class"], "pages": s["pages"], "facts": s["facts"]}
+        for s in sections
+    ]
 
 
 def schema_problem(schema: Mapping[str, Any], facts: Mapping[str, Any]) -> str:
@@ -659,8 +751,13 @@ class DocumentSignal:
 
     def on_object(self, bucket: str, key: str) -> str:
         """An Object Created event of the OutputBucket. Returns the outcome."""
+        from ..review_queues.results import case_result_ids
+
         if bucket != self.output_bucket:
             return "ignored"
+        ids = case_result_ids(key)
+        if ids is not None:
+            return self._review_result(key, *ids)
         document_key, which = document_key_of(key)
         if document_key is None:
             if self.waits is not None and not key.startswith(KEY_PREFIX):
@@ -708,6 +805,80 @@ class DocumentSignal:
             if "LastEvaluatedKey" not in page:
                 return counts
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def _review_result(
+        self, key: str, case_id: str, step_id: str, cycle_id: str
+    ) -> str:
+        """A human task's review item ended (``review_queues``, "Case items"): its
+        result resumes the step. The result must name the item and step its key names,
+        and the task whose token waits: its correlation id is ``tasks.task_id`` of the
+        token's seq. The token is taken first, so a result written twice, or one for a
+        step that has moved on, resumes nothing."""
+        from ..review_queues.models import from_dynamo
+        from .tasks import TaskStore, task_id
+
+        result = from_dynamo(self.read_json(f"s3://{self.output_bucket}/{key}"))
+        subject = result.get("case") or {}
+        seq = subject.get("seq")
+        if (
+            (subject.get("case_id"), subject.get("step_id")) != (case_id, step_id)
+            or (result.get("item") or {}).get("cycle_id") != cycle_id
+            or not isinstance(seq, int)
+            or result.get("correlation_id") != task_id(case_id, step_id, seq)
+        ):
+            logger.warning("workflow review result: its body does not match its key")
+            return "ignored"
+        try:
+            case = self.cases.get_case(case_id)
+        except LookupError:
+            return "not-waiting"
+        if case.get("status") in ("closed", "failed"):
+            return "not-waiting"
+        tasks = TaskStore(self.cases.table)
+        token = tasks.take_token(case_id, step_id, seq)
+        if token is None:
+            return "already-resolved"
+        created = next((e for e in self.cases.events(case_id) if e["seq"] == seq), {})
+        made = created.get("output") or {}
+        user = str((result.get("submitted_by") or {}).get("user") or "")
+        output = {
+            "answers": result.get("answers") or {},
+            # The review queues name the person by email.
+            "answeredBy": {"kind": "user", "id": user, "email": user},
+            "answeredAt": str(result.get("submitted_at") or ""),
+            "questionnaireVersion": (result.get("questionnaire") or {}).get("version"),
+            # The person's edits of the item's editable draft parts, by name.
+            "drafts": result.get("drafts") or {},
+        }
+        if result.get("outcome") == "rejected":
+            output["outcome"] = "rejected"
+        task = {
+            "caseId": case_id,
+            "stepId": step_id,
+            "taskId": result["correlation_id"],
+            "title": created.get("title"),
+            "taskType": made.get("taskType"),
+            "workflow": case.get("workflow"),
+            "createdAt": created.get("at"),
+            "expiresAt": made.get("expiresAt"),
+        }
+        try:
+            answered = resume_task(
+                self.cases,
+                self.tokens,
+                self.metrics,
+                task,
+                token,
+                output,
+                actor={"kind": "user", "id": user},
+                questionnaire=result.get("questionnaire") or {},
+            )
+        except Exception:
+            tasks.put_token(case_id, step_id, seq, token)  # for the retried event
+            raise
+        outcome = "answered" if answered else "expired"
+        logger.info("workflow review result for step %s: %s", step_id, outcome)
+        return outcome
 
     # --- deciding -------------------------------------------------------------------
 
@@ -905,6 +1076,7 @@ class DocumentSignal:
             "status": status,
             "class": document_class,
             "facts": facts,
+            "sections": result_sections(sections),
             "documentKey": str(claimed["key"]),
         }
         reason = ""
@@ -914,8 +1086,9 @@ class DocumentSignal:
                 f"({MAX_OUTPUT_BYTES} bytes)"
             )
             recorded_facts: dict[str, Any] = {}
+            recorded_sections = [{**s, "facts": {}} for s in sections]
         else:
-            recorded_facts = facts
+            recorded_facts, recorded_sections = facts, sections
             schema = claimed.get("outputSchema")
             if schema:
                 problem = schema_problem(json.loads(str(schema)), facts)
@@ -930,7 +1103,7 @@ class DocumentSignal:
                 "status": status,
                 "class": document_class,
                 "facts": recorded_facts,
-                "sections": sections,
+                "sections": recorded_sections,
                 **({"reason": reason} if reason else {}),
             },
         )
@@ -960,13 +1133,31 @@ class DocumentSignal:
         return "completed" if not reason else "referred"
 
 
+class ObjectTooLarge(ValueError):
+    """An object over the size a reader was given. Its body was not read."""
+
+
+def read_s3_json(
+    s3_client: Any, bucket: str, key: str, *, max_bytes: Optional[int] = None
+) -> tuple[Any, str]:
+    """An object as JSON with every number a ``Decimal`` (never a float), and its
+    version id ("" where the bucket keeps none). An object over ``max_bytes`` raises
+    ``ObjectTooLarge`` before its body is read."""
+    response = s3_client.get_object(Bucket=bucket, Key=key)
+    if max_bytes is not None and int(response.get("ContentLength") or 0) > max_bytes:
+        response["Body"].close()
+        raise ObjectTooLarge(f"the object is larger than {max_bytes} bytes")
+    body = response["Body"].read()
+    value = json.loads(body, parse_float=Decimal, parse_int=Decimal)
+    return value, str(response.get("VersionId") or "")
+
+
 def s3_json_reader(s3_client: Any) -> Callable[[str], Any]:
     """Reads an ``s3://`` URI as JSON with every number a ``Decimal`` (never a float)."""
     from idp_common.utils import parse_s3_uri
 
     def read(uri: str) -> Any:
         bucket, key = parse_s3_uri(uri)
-        body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
-        return json.loads(body, parse_float=Decimal, parse_int=Decimal)
+        return read_s3_json(s3_client, bucket, key)[0]
 
     return read

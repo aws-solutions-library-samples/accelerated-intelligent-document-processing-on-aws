@@ -124,7 +124,7 @@ non-null result, otherwise:
 
 * **Information not found.** When the null traces back, through the engine's trace, to an
   input that was missing or null, the step ends in `info_not_found`. The outcome names
-  each missing input and the decision that needed it.
+  each missing input once, with a decision that needed it.
 * **Refer.** Anything else refers, with the reason: a FEEL error, a decision that was not
   evaluated, an engine refusal, or a model that does not compile.
 
@@ -138,6 +138,13 @@ whole structure, so that a missing field is a missing input.
 When an input is absent, KIE does not evaluate the decisions that depend on it and marks
 them `SKIPPED`. It does not compute them as null. The trace still records each one with
 the inputs it would have read, and that record is what `interpret` walks.
+
+KIE skips a decision only for an absent input, or for a decision it needs that was
+skipped or failed, not for a null input. So under a skipped decision, `interpret` names
+only the absent inputs: an input that is null by design, such as an optional date sent
+as `null`, is not reported beside a missing one. When KIE evaluated a decision and it
+gave null or failed, the trace does not say which null input caused it, so `interpret`
+names the null inputs that decision read.
 
 The `decision_evaluated` event records each decision with the inputs it read, its result
 and the table rows it matched. A later reprocess of a document therefore cannot change
@@ -161,40 +168,58 @@ ARN and the state machine's name, and the golden file
 `lib/idp_common_pkg/tests/unit/workflows/golden/claim.asl.json` records its output for a
 definition that uses every executable step type.
 
-### Approval, retirement and naming
+### Compile, activation, retirement and naming
 
-`approveRevision` compiles a workflow revision, creates its state machine (or updates
-it, when an earlier approval created it and then failed), and then marks the revision
-approved. The last write is one DynamoDB transaction, conditional on the revision still
-being the draft the caller read (same status and same `updatedAt`) and on the workflow
-still pointing its draft at it. Two approvals therefore cannot both win, and a draft
-edited after it was compiled cannot be approved under the state machine compiled from
-the earlier text. The previously live revision stays approved, because cases pin their
-revision for their whole life. A rule set revision is approved the same way, with no
-state machine.
+A revision is drafted, compiled, tested and activated, as software is built, checked and
+released.
 
-Approval refuses a revision that has problems or is not a draft, and a revision that
-uses a step this release cannot run (see below). A revision of a workflow or rule set
-whose calibration set holds at least one case is approved only with a passing calibration
-run of it, whatever its `source`, and so is a revision whose `source` is `designer`
-(decision D-23, see [Approval (D-23)](#approval-d-23)). A revision whose owner has no
-calibration set and whose `source` is `manual` or `import` needs no run.
+`compileRevision` checks that a draft can run and builds what it runs on. It validates
+the document, has the decision engine compile its DMN models (the engine's `validate`
+action compiles them without inputs, so a model KIE cannot compile, such as one that reads
+a member of a variable typed `context`, fails here rather than at the first case), checks
+the template's `requires` (below), refuses a step this release cannot run, a binding
+outside the stack, an agent model other than the stack's and a step no transition
+reaches, and then, for a workflow, compiles the revision and creates its state machine
+`<StackName>-wf-<workflowId>-r<n>` (or updates it to the draft's current text). It
+records the result on the revision as `compiled`, with errors, which stop it, and
+warnings, which do not, and changes nothing else: no trigger, binding or live revision.
+The record is written only if the revision is still the draft it compiled, and saving
+the draft again removes it, so a compile always describes the text it checked. The
+designer may compile, as an Author may.
+
+`activateRevision` makes a compiled draft live: for a workflow it wires the triggers and
+writes the bindings, and it records `activated: {at, by, checks}`, where `checks` is the
+compile result and a summary of the latest calibration run of that text on the set's
+current version, or `not run`. It needs a compile without errors and nothing else
+(decision D-23, see [Activation (D-23)](#activation-d-23)), and only a person in the
+Admin group activates. The last write is one DynamoDB transaction, conditional on the
+revision still being the draft the caller read (same status and same `updatedAt`) and on
+the workflow still pointing its draft at it. Two activations therefore cannot both win,
+and a draft edited after it was compiled cannot go live under the state machine compiled
+from the earlier text. The previously live revision stays approved, because cases pin
+their revision for their whole life. A rule set revision is compiled and activated the
+same way, with no state machine. `approveRevision`, the operation that came before
+these, is kept for one release as an alias: it compiles a draft that has no compile
+result, then activates it.
 
 **A rule set against a template's `requires`.** A workflow definition's `requires`
 names the terms (each with its type) and the DMN decisions it needs from the rule set a
-case binds. A rule set reaches a case through a policy at the policy lookup, so no
-definition says which rule sets a workflow is used with; the pairings approval checks are
-the ones the workflow's calibration cases record, through the rule set each case's
-fixture policy names (`policy.ruleSet.id`). Approving a workflow revision checks its
+case binds. A rule set reaches a case through the lookup that binds it, so no
+definition says which rule sets a workflow is used with; the pairings a compile checks
+are the ones the workflow's calibration cases record, through the rule set each case's
+fixture policy names (`policy.ruleSet.id`). Compiling a workflow revision checks its
 `requires` against the live revision of each rule set its calibration cases name, and
-approving a rule set revision checks the revision against the `requires` of the live
-revision of each workflow whose calibration cases name the rule set. Either way the
-approval answers `Conflict` naming each pairing and each required term the rule set
-lacks, each term it has as another type (both types are named), and each required
-decision no model of the rule set defines. The message names terms, types and decisions,
-never a term's value. Saving a draft does not run this check. A pairing no calibration
-case records is not checked at approval: such a case refers at the decision step that
-needs the missing term or decision.
+compiling a rule set revision checks the revision against the `requires` of the live
+revision of each workflow whose calibration cases name the rule set. Activating a rule set
+revision checks it again, because a workflow may have gone live since the compile. Either
+way the error names each pairing and each required term the rule set lacks, each term it
+has as another type (both types are named), and each required decision no model of the
+rule set defines. A required term may have any source (see [Parameters](#parameters));
+only its type is checked. The message names terms, types and decisions, never a term's
+value. Saving a draft does not run this check. A pairing no calibration case records is
+not checked: such a case refers at the decision step that needs the missing term or
+decision, and a workflow with `requires` and no such pairing compiles with a warning
+that says so.
 
 `retireRevision` marks an approved revision `retired`. If it was the live revision, the
 workflow or rule set has no live revision afterwards. `startCase` refuses a retired
@@ -203,12 +228,13 @@ for them.
 
 State machines are named `<StackName>-wf-<workflowId>-r<n>`, and the one a calibration
 run compiles from a draft `<StackName>-wf-<workflowId>-d<n>`. Step Functions allows 80
-characters, and approval (or the calibration run) refuses a revision whose name would be
-longer, with a `Conflict` naming the length; the remedy is a shorter workflow id.
+characters, and a compile records an error (and a calibration run answers `Conflict`) for
+a revision whose name would be longer, naming the length; the remedy is a shorter
+workflow id.
 
 ### Bindings
 
-The definition language has three variables. The compiler rewrites exactly these three
+The definition language has four variables. The compiler rewrites exactly these four
 and leaves every other part of an expression as written:
 
 | In a definition | In the state machine | Meaning |
@@ -216,10 +242,12 @@ and leaves every other part of an expression as written:
 | `$context` | `$context`, a Step Functions variable (inside a fork branch, the branch's own variable, `$ctx_<n>`) | The case context |
 | `$input` | `$context.inputs` | The workflow input |
 | `$output` (in an `export.as` only) | `$states.result.output` | The step's result |
+| `$item` (in the `inputs` of a decision with `forEach` only) | `$states.input.value` | One item of the step's list (see [Decisions over a list](#decisions-over-a-list)) |
 
 `$states` is not part of the definition language. `validate_definition` refuses a
-definition that reads it, and one that reads `$output` anywhere but the export of a step
-that has a result (a switch, a fork and a verdict do not). Inside a fork branch the
+definition that reads it, one that reads `$output` anywhere but the export of a step
+that has a result (a switch, a fork and a verdict do not), and one that reads `$item`
+anywhere but the `inputs` of a decision with `forEach`. Inside a fork branch the
 context is a variable of the branch's own, because Step Functions refuses an inner scope
 that assigns a variable the outer scope holds.
 
@@ -234,10 +262,10 @@ Every Lambda-backed step is a `Task` that invokes one function, `WorkflowStepsFu
 with `{caseId, stepId, kind, step, args, context}`. `step` is the step's definition with
 its expressions removed, because Step Functions evaluates any `{% … %}` string in a
 task's arguments; the evaluated expressions travel in `args` (a decision's `inputs`, a
-lookup's `args`, an accumulate's `deltas`, a verdict's `amount` and `reasons`). The
-function answers `{status, output, reason, missing}`, where `status` is `ok`, `refer`,
-`info_not_found` or `not_found`. The task's `Assign` then sets `$context`, and a `Choice`
-routes on the status:
+lookup's `args`, an accumulate's `deltas`, a verdict's `amount`, `reasons` and
+`missing`). The function answers `{status, output, reason, missing}`, where `status` is
+`ok`, `refer`, `info_not_found` or `not_found`. The task's `Assign` then sets
+`$context`, and a `Choice` routes on the status:
 
 | Status | Goes to |
 |---|---|
@@ -252,10 +280,12 @@ never remove one, and the keys the runtime owns (`caseId`, `workflow`, `ruleSet`
 `verdict`) are put back after it. These keys are written by the runtime rather than by
 an export, in both the execution and the case store:
 
-* `decisions.<stepId>` after a decision step, whatever its outcome;
+* `decisions.<stepId>` after a decision step, whatever its outcome (for a decision with
+  `forEach`, the list of the items' results);
 * `accumulators.<name>` after an accumulate step, with the totals after the write;
-* `ruleSet` after a policy lookup, binding the case to the policy's rule set. The case
-  summary (`getCase`) shows the same `{id, revision}`.
+* `ruleSet` after a lookup that binds the case to a rule set: a policy lookup, or a
+  record lookup whose record names one. The case summary (`getCase`) shows the same
+  `{id, revision}`.
 * `agentOutputs` after an agent step that answered: the step's id is appended, so the
   context says which of its values came from a model (see [Agent steps](#agent-steps)).
   The key is absent until the first agent step runs, and an export may not write it.
@@ -299,25 +329,46 @@ same way; only a deployed stack exercises that (`nested/workflows/scripts/e2e_li
 | Step | State machine | What the step function does |
 |---|---|---|
 | `decision` | `Task` and a routing `Choice` | Evaluates the step's model (a workflow model, or `ruleset:<name>` from the case's rule set) with the KIE engine, applies the required-output rules, and records `decision_evaluated` |
-| `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the terms, with the policy's declarations replacing the terms the rule set lists in `declarationsOverride`; records `lookup_result` and binds the case to the rule set |
+| `decision` with `forEach` | Inline `Map` of item tasks, then a `Task` and a routing `Choice` | Evaluates the decision once per item, as above, then combines the items' outcomes. See [Decisions over a list](#decisions-over-a-list) |
+| `lookup` (`policy`) | `Task` and a routing `Choice` | Reads the policy; resolves its rule set (the pinned revision, or the rule set's live revision) and the rule set's parameters (see [Parameters](#parameters)); records `lookup_result` with the parameters that applied, and binds the case to the rule set |
 | `lookup` (`accumulator`) | `Task` and a routing `Choice` | Reads the running totals of every accumulator the case's rule set declares, for the policy year containing `on` |
+| `lookup` (`record`) | `Task` and a routing `Choice` | Reads the JSON record `<prefix><id>.json` from the InputBucket, and records `lookup_result` with its key and version ID. A record that names a rule set binds the case to it as a policy does |
 | `accumulate` | `Task` and a routing `Choice` | Applies the deltas, and records `accumulator_applied` |
 | `switch` | `Choice` with a JSONata `Condition` per case | None. The switch's export, if any, is applied on whichever path is taken. No default refers with the reason |
 | `fork` | `Parallel` | None. See the merge rule below |
 | `verdict` | `Task`, then `Succeed` | Records `verdict` and closes the case with its verdict summary |
-| `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token once the host has processed the document. See below |
-| `human_task` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Creates the case's task and returns; the execution waits until `answerTask` resumes it. See [Human tasks](#human-tasks) |
+| `run_profile` | `Task` that waits for a task token, and a routing `Choice` | Copies the document into the InputBucket under the step's profile, records `document_submitted`, and returns; the document signal function resolves the token with the document's facts and its sections once the host has processed the document. See below |
+| `human_task` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Puts the case's review item in its queue and returns; the execution waits until the item's result resumes it. See [Human tasks](#human-tasks) |
 | `wait_document` | `.waitForTaskToken` Lambda `Task`, a timeout task and a routing `Choice` | Registers a waiter for the case's identifier, records `wait_started` and returns; the document signal function resolves the token when a document carrying that identifier has been processed. See [Waiting for a correlated document](#waiting-for-a-correlated-document) |
 | `action` | `Task` and a routing `Choice` | Checks the target against the revision's approved bindings, validates the payload, sends the message to the bound SQS queue and records `action_sent`. See [Action steps](#action-steps) |
 | `agent` | `Task` and a routing `Choice` | Sends the step's declared context values and prompt to the stack's agent model, validates the answer against the output schema (retrying once), and records `agent_output`. See [Agent steps](#agent-steps) |
 
 A policy lookup's output is the policy record itself, with `ruleSet` resolved to
-`{id, revision}` and a `terms` object (`{name: value}`) added, so a definition reads
-`$context.policy.policyNumber` and `$context.policy.terms.<name>` after exporting it as
-`policy`. An accumulator lookup takes `{policyNumber, on}` and returns
+`{id, revision}` and a `terms` object (`{name: value}`, every parameter but the computed
+ones) added, so a definition reads `$context.policy.policyNumber` and
+`$context.policy.terms.<name>` after exporting it as `policy`. An accumulator lookup takes
+`{policyNumber, on}` and returns
 `{periodStart, accumulators: {<name>: {plan, used, remaining}}}`; the conventional
 export is `{'accumulators': $output.accumulators}`, which keeps the runtime's write
 after an accumulate step in the same place.
+
+A record lookup reads a JSON file from the InputBucket, so another system's data can
+reach a case as a file. Its `prefix`, a folder under `workflow-records/`, is fixed in
+the definition, so an approver can see which records the workflow reads. It takes
+`{id}` and reads `<prefix><id>.json`: with the prefix `workflow-records/tms/loads/` and
+the id `48213`, the file `workflow-records/tms/loads/48213.json`. The id must be one
+key segment, so case data cannot reach another folder, and a missing id ends in
+information not found. The output is the record, a JSON object of at most 240 KiB, in
+which a number with a fraction is decimal text, as in a policy record. A missing file
+is `not_found`. A file that is not a JSON object, or is too large, refers the case.
+`lookup_result` records the file's key and version ID, so the case names the exact
+file it read, and a later step reads the file as it is then.
+
+A record that names a rule set, `ruleSet: {id, revision?}`, binds the case to it as a
+policy does (see [Parameters](#parameters)): the output adds `ruleSet` and `terms`,
+`lookup_result` adds `ruleSet` and `parameters`, and the same refusals apply. A record
+without `ruleSet` binds nothing, and a `ruleSet` that is not `{id, revision?}` refers
+the case.
 
 **Forks.** Each branch runs with its own copy of the context and ends by returning the
 keys it writes. After the `Parallel` state, the context is the context before the fork
@@ -325,22 +376,125 @@ merged with each branch's writes in branch order, and with every branch's
 `decisions.<stepId>`. A key written by two branches is a validation error, so the order
 never decides a value. For the join to know what a branch writes, an export inside a
 fork must have the literal shape `$merge([$context, {'key': …, …}])`; an accumulate
-step counts as writing `accumulators`, and a policy lookup as writing `ruleSet`. A
+step counts as writing `accumulators`, and a policy or record lookup as writing
+`ruleSet`, so two branches that look up records or policies are a validation error. A
 branch cannot end the case itself: a refer or an information-not-found inside a branch
 raises an error that the `Parallel` state's `Catch` sends to the built-in verdict.
 
 **The built-in verdicts.** `Refer` and `InfoNotFound` are verdict tasks with the verdict
 `refer` or `info_not_found`, the reason, and the missing items when there are any.
 
+**Naming what is missing.** A verdict step's optional `missing` expression gives what
+the case still needs, as a list of `{item, required_by}`, the shape a decision step gives
+for a missing input. An entry without `required_by` gets the verdict step's id, and a
+single object counts as a list of one. A value of another shape fails the step: its
+error is recorded and the case refers. A hold verdict, for example, can name the invoice
+it waits for with `"missing": "{% [{'item': 'itemised invoice'}] %}"`. The `verdict`
+event and the case's verdict summary carry the list, and a calibration case can pin it
+with `expected.missing`.
+
+### Decisions over a list
+
+A decision step with `forEach` evaluates its decisions once per item of a list. `forEach`
+is a JSONata expression that gives the list, and the step's `inputs` reads the current
+item as `$item`:
+
+```json
+{"id": "lines", "type": "decision", "model": "ruleset:claim-assessment",
+ "required": ["Payable amount"],
+ "forEach": "{% $context.facts.bill.line_items %}",
+ "inputs": "{% {'Billed amount': $item.amount, 'Deductible remaining': $context.totals.deductible.remaining} %}"}
+```
+
+The step's output is a list with one entry per item, in the list's order. An entry holds
+that item's decision results, as a decision step without `forEach` returns them. The list
+is `$output` in the step's export, and the runtime writes it to `decisions.<stepId>`.
+`forEach` follows JSONata: a list with one item can come back as the item itself, and a
+list with no items as no value. The step reads one value as a list of one, and a missing
+list as a list with no items.
+
+**How the items decide the step.** The required-output rules of
+[Decision steps never pass on a missing value](#decision-steps-never-pass-on-a-missing-value)
+apply to the items one by one. The step evaluates the whole list before it decides,
+then:
+
+* if any item refers, the step refers. Its reason names the items that referred, for
+  example `item 2 of 3: required decision 'Payable amount' failed: …`;
+* if no item refers and an item is missing a value, the step ends in `info_not_found`,
+  naming the missing values and the decisions that needed them, and its reason names
+  the items that lacked them;
+* otherwise the step passes. A list with no items passes, with an empty list as output.
+
+So one item with a FEEL error refers the case, and one item missing a value ends it in
+`info_not_found`, even when the other items decided. A refer also carries the values
+other items were missing, as a decision step without `forEach` does.
+
+**In the state machine.** The step compiles to an inline `Map` state named after the
+step, with a `MaxConcurrency` of 10, then a task `<stepId>.join` and the route
+`<stepId>.route`. The `Map`'s `Items` is `$append([], …)` around the `forEach`
+expression, which makes the list an array. Its item task `<stepId>.item` invokes the
+step function with the kind `decision_item`, the item's position and the inputs
+evaluated for that item. The join invokes it with the items' results, and its `Assign`
+and route are those of a decision step. The item tasks record no exports; the join
+records the exports of the steps before it. When an item's invoke fails after its
+retries, the `Map` fails, and its `Catch` records the error and refers, as for any task.
+
+**In the case store.** The function records a `decision_evaluated` event per item, with
+the item's inputs, trace and outcome, and `item`, its position from 0. After the items,
+the join records the step's own `decision_evaluated`, whose `outputs` is the list and
+whose `outcome`, `reason` and `missing` are the step's. Replay reads the step's event
+and skips the items' events, so `decisions.<stepId>` replays as the list. Calibration
+reads rule hits from the items' events, as from any decision.
+
+### Parameters
+
+A rule set's `terms` are its **parameters**: named, typed values the rules read by name
+when a case runs, instead of numbers written into a DMN model. Each one says where its
+value comes from in `source`:
+
+| `source` | Value | The term also holds |
+|---|---|---|
+| `document` (the default) | In the rule set | `cite`, with a non-empty `section` |
+| `owner` | In the rule set | `note`, saying why; `setBy` and `setAt`; `cite` is optional, for the document value it replaced |
+| `lookup` | Read when the case runs from the record that binds the rule set: the policy, or a record lookup's record | `lookup: {service, field}`, where `service` is `policy` or `record` and `field` is a dotted path such as `declarations.deductible_annual`; `value`, if given, is the default |
+| `computed` | Worked out by the DMN | `expression`, the FEEL shown to people, and no `value`. Some model of the rule set has a decision named after the parameter |
+
+Any parameter can have a `label`, the name people see. Parameter names are lowercase
+words: letters, digits and `_`, starting with a letter, at most 64 characters. A term in
+`declarationsOverride` is a lookup of `declarations.<name>` with its value as the
+default, so it cannot be computed, or a lookup of another field. A parameter that lacks
+what its source needs is a validation issue with a `term.` code (see
+[`validateDraft`](workflows-api.md#validatedraft)). A term that names no source is a
+`document` term, so rule sets written before sources existed validate and run as they
+did.
+
+**At the lookup that binds the rule set** the step resolves the parameters. `document`
+and `owner` take their value, `lookup` reads its field from that lookup's record and
+falls back to its value, and `computed` is left to the DMN. A lookup that finds nothing
+and has no default refers the case, and the reason names the parameter by its label
+(or its name). So does a looked-up value of the wrong type.
+
+**Into the DMN.** The lookup's output carries the values at `terms`, so a decision step
+passes them all with `'Parameters': $context.policy.terms` in its `inputs`, and the
+model reads `Parameters.<name>`. Decimal text becomes a FEEL number, as for any input. A
+computed parameter is the decision named `<name>`.
+
+**What the case records.** The `lookup_result` event holds every resolved parameter in
+`parameters` (`{<name>: {value, source, field?, usedDefault?}}`): `field` is the one a
+lookup read (a term in `declarationsOverride` shows as a lookup of
+`declarations.<name>`), and `usedDefault` is `true` when the record had no value.
+`decision_evaluated` records the `Parameters` each decision read. Like every case value,
+parameters are never logged.
+
 ### Accumulators and amounts
 
 A rule set declares its running totals in `accumulators`, a map from an accumulator name
 (a lowercase word, such as `deductible` or `dental_illness`) to `{term: <term name>}`.
-Validation refuses an accumulator whose term is missing or is not a `money` term. The
-policy service stores only the amount **used**, per accumulator, per policy year. The
-plan amount is the term's value, or the policy's declaration of that term when the term
-is in `declarationsOverride`. **Remaining is derived** (plan minus used) every time it is
-read, and is never stored.
+Validation refuses an accumulator whose term is missing, is not a `money` term, or is
+computed. The policy service stores only the amount **used**, per accumulator, per
+policy year. The plan amount is the term's value as the policy lookup resolves it (see
+[Parameters](#parameters)), so a looked-up deductible is also the deductible's plan.
+**Remaining is derived** (plan minus used) every time it is read, and is never stored.
 
 An `accumulate` step's `deltas` are amounts of used, keyed by accumulator name. They are
 computed by a DMN decision, not in JSONata, and the step accepts decimal text and integer
@@ -362,8 +516,8 @@ accumulate task). Step Functions retries a task inside the same state entry, so 
 invoke carries the same entry time and applies nothing twice, while a different
 accumulate step, or the same step reached again, has its own entry and applies. A state
 machine compiled before the entry time was passed sends none; its cases key their one
-entry on the bare case id and apply once per case, as they always did, until the revision
-is approved again.
+entry on the bare case id and apply once per case, as they always did, until a newer
+revision is compiled and activated.
 
 **Deltas are final at the accumulate step**: nothing confirms them later, and no later
 step changes them. `reverseCaseVerdict`, an Admin's operation on a case that has reached
@@ -499,6 +653,9 @@ Once no step of the case waits any more, the case returns to `running`.
 {"status": "COMPLETED", "class": "Invoice",
  "facts": {"invoice_number": "INV-7", "total_amount": "486.10",
            "line_items": [{"amount": "400.00", "description": "Exam"}]},
+ "sections": [{"class": "Invoice", "pages": [1, 2],
+               "facts": {"invoice_number": "INV-7", "total_amount": "486.10",
+                         "line_items": [{"amount": "400.00", "description": "Exam"}]}}],
  "documentKey": "workflows/c-01JF…/read/invoice.pdf"}
 ```
 
@@ -507,10 +664,16 @@ Once no step of the case waits any more, the case returns to `running`.
   section's value. The results are read from each section's `extraction_result_uri`
   (`OutputJSONUri` on the tracking row) with every JSON number parsed as a `Decimal`,
   and every number is returned as decimal text, so an amount is never a binary float.
+* `sections` lists the document's sections in page order as `{class, pages, facts}`,
+  where `facts` holds that section's own values. A packet with two invoices has two
+  `Invoice` sections, so the step returns both invoices' values; the top-level `facts`
+  keeps the first one's. A section whose result lies outside the document's output
+  prefix has no facts.
 * `class` is the first section's class.
-* The `document_result` event also records, per section, its id, class, pages, the
-  fields it contributed, and the confidence and the pages the host recorded for each
-  field in its `explainability_info`. Those are in the case store, not in `$output`.
+* The `document_result` event also records, per section, its id, class, pages, facts,
+  the fields it contributed, and the confidence and the pages the host recorded for
+  each field in its `explainability_info`. The id, fields, confidence and pages per
+  field are in the case store, not in `$output`.
 
 When the step has an `output` schema, the facts are validated against it (JSON Schema
 2020-12) before the token is resolved. Facts that do not match refer the case, with a
@@ -520,7 +683,8 @@ decimal text, so an amount field is `"type": "string"` in that schema, and that
 extraction returns `null` for a field the document does not have, so a field that may be
 absent needs `"type": ["string", "null"]` (or the matching pair) rather than `"string"`
 alone: otherwise every document missing it refers. Facts whose result would be larger
-than a step result can hold (about 240 KB) also refer.
+than a step result can hold (about 240 KB, `sections` included) also refer, and the
+`document_result` event then records no values.
 
 **Limitations.**
 
@@ -562,26 +726,29 @@ the host wrote it; nothing is copied.
 | `documentClass` | Optional. Only a document whose class (its first section's) is this one, compared without regard to case, resolves the wait |
 | `matchFact` | Optional. The extracted field compared with the identifier when the document carries no attribute for it; empty means the identifier's own name |
 | `timeoutSeconds`, `onTimeout` | The deadline (14 days by default) and where a timeout goes; empty means refer |
-| `profile` | Not used in this release: the document is read as the host processed it, under whatever profile its upload selected |
+| `profile` | Optional. Only a document the host processed under this configuration profile resolves the wait. The host records the profile its intake chose on the document's tracking row (`ConfigVersion`): the upload's `config-version` metadata, a prefix or attribute mapping, or the stack's active profile. A document processed under another profile leaves the wait going, so reprocessing it under this profile resolves the wait. Empty means any profile |
 
 **Registration.** The step compiles to a `Task` on
 `arn:<partition>:states:::lambda:invoke.waitForTaskToken` with `TimeoutSeconds` set to
 the step's `timeoutSeconds`, as a run_profile step does. The step function reads the
 case's identifier named by `correlateBy`; a case without one refers at once (an `error`
-event, `WaitRefused`, and the token resolved with the refer). Otherwise it writes, in
-`CasesTable`:
+event, `WaitRefused`, and the token resolved with the refer). So does a step whose
+`profile` the stack does not have, checked as a run_profile step checks its profile.
+Otherwise it writes, in `CasesTable`:
 
 * `WAIT#<correlateBy>#<value>` / `CASE#<caseId>#<stepId>`, the **waiter**: `caseId`,
-  `stepId`, the task token, `documentClass`, `matchFact`, `since` and `expiresAt` (the
-  deadline, which is also the table's time to live);
+  `stepId`, the task token, `documentClass`, `matchFact`, `profile`, `since` and
+  `expiresAt` (the deadline, which is also the table's time to live);
 * `CASE#<caseId>` / `TOKEN#<stepId>` with `kind: wait_document`, the same token item a
   run_profile step stores, naming the waiter's key;
 * `WAITFACTS` / `<correlateBy>#<matchFact>`, which fields the correlator reads for an
   extracted match, kept for as long as the longest-lived waiter that needs it.
 
-It records `wait_started` (`{waitingFor, correlateBy, matchFact, documentClass, since,
-expiresAt}`, never the identifier's value), sets the case `waiting` with `waitingOn`
-`{kind: "document", stepId, since, expiresAt, waitingFor: <correlateBy>}`, and returns.
+It records `wait_started` (`{waitingFor, correlateBy, matchFact, documentClass, profile,
+since, expiresAt}`, never the identifier's value), sets the case `waiting` with
+`waitingOn` `{kind: "document", stepId, since, expiresAt, waitingFor: <correlateBy>,
+documentClass, profile, title}`, and returns. A sender can read there which profile to
+upload under.
 A retried invoke of the same state renews the token and registers nothing new.
 
 **Correlation (decision D-18).** The OutputBucket rule that serves run_profile steps
@@ -606,17 +773,27 @@ the wait goes on. It then looks for waiters in two passes:
    as an attribute is skipped here, so an attribute that names another claim is never
    overruled by an extracted value.
 
-A waiter counts when it is before its deadline and, if it names a `documentClass`, the
-document is of that class. Then:
+A waiter counts when it is before its deadline, when the document was processed under
+its `profile` if it names one (the tracking row's `ConfigVersion`; a row with none
+matches no profile), and when the document is of its `documentClass` if it names one.
+The profile is compared first, because the class and the facts are what the document's
+own profile read. Then:
 
 | Waiters that count | Outcome |
 |---|---|
-| None | Nothing is recorded anywhere; the function logs that no step waits, without any value |
-| Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
+| None | Nothing is recorded anywhere, and the waiters go on waiting. The function logs, without any value, that no step waits, or how many waiting steps it passed over because they read another profile's documents |
+| Exactly one | The waiter is claimed with a conditional write; `wait_resolved` (`{method: "identifier"` or `"extracted", documentKey, correlateBy}`) and `document_result` (as a run_profile step's, plus `label` and `method`) are recorded on its case, the token succeeds with `{status, class, facts, sections, documentKey}`, and the waiter and token items are deleted. The case returns to `running` when no other step of it waits |
 | Two or more | The document is attached to no case. Nothing is recorded on any case, the `WorkflowCorrelationAmbiguous` metric (namespace `IDP/Workflows`, dimension `StackName`) is incremented, and the log records how many matched, without the value |
 
 Two steps of the same case waiting on the same value count as two, so they are
-ambiguous too. Facts larger than a step result can hold refer, as for run_profile.
+ambiguous too, unless their profiles or classes tell them apart. Facts larger than a
+step result can hold refer, as for run_profile.
+
+A document under another profile does not refer the step, because the same document can
+still be read the step's way: reprocessing it with the step's profile chosen (the web
+UI's **Reprocess** and the API's `reprocessDocument` both offer the choice) announces it
+again, and then it resolves the wait. A refer would end the wait for good, and any
+upload carrying the identifier could cause one.
 
 **Replay.** The state machine's `Assign` for an `ok` result writes `facts.<stepId>` and
 appends `{stepId, key, class, label, status}` to `documents`, and the case store's fold
@@ -645,9 +822,11 @@ attributes from the document's own tracking row, so the host's
 [indexed attribute keys](document-attributes.md#choosing-the-indexed-keys) are not
 needed, and indexing `claim_number` changes nothing here (it serves the document
 lookups in the UI and the API). The uploader must send the attribute (or the profile
-must extract the field the step's `matchFact` names), and the host's document versioning
-must be on (the default), because the run manifest is the event that announces a
-completed document; a document that is not reviewed and has no manifest is not seen.
+must extract the field the step's `matchFact` names), and, when the step names a
+`profile`, upload under it, with `config-version` metadata or through a prefix or
+attribute mapping that assigns it. The host's document versioning must be on (the
+default), because the run manifest is the event that announces a completed document; a
+document that is not reviewed and has no manifest is not seen.
 
 **Not done in this slice.**
 
@@ -658,8 +837,11 @@ completed document; a document that is not reviewed and has no manifest is not s
 * **A document that arrived first.** Only documents processed after the waiter exists
   are seen; one processed before the step started is not looked up. A later reprocess
   of it announces it again, and then it can resolve the wait.
-* **Re-running under the step's `profile`.** The document is read as processed; a
-  profile of the step's own would need a copy under `workflows/`, as run_profile makes.
+* **Re-running under the step's `profile`.** The step does not run its profile on a
+  document uploaded under another one. That would need a copy under `workflows/`, as
+  run_profile makes, and the document signal function reads only the OutputBucket. A
+  definition gets the same result with a `run_profile` step after the wait, whose
+  `document` is the awaited document's `documentKey`.
 * **A sweep for missed events.** The sweeper fails and cleans waiters but cannot find a
   document whose event was missed, because no index maps a value to documents without
   the host's attribute index; a reprocess announces the document again.
@@ -667,19 +849,21 @@ completed document; a document that is not reviewed and has no manifest is not s
 ### Steps that do not run yet
 
 `collect_set` steps, an `action` whose target is an `https` binding, a `lookup` of
-`cases`, a decision with `forEach`, and a `human_task` or an `agent` step inside a fork
-branch validate, so a definition can be written ahead of them, but this release does not
-run them. The
-compiler turns each into a `Pass` state that refers with the reason, and approval refuses
-a revision that uses one. There is no override: no API flag approves such a revision. A
+`cases`, and a `human_task` or an `agent` step inside a fork branch validate, so a
+definition can be written ahead of them, but this release does not run them. The
+compiler turns each into a `Pass` state that refers with the reason, and a compile
+records an error for a revision that uses one, so it cannot be activated. There is no
+override: no API flag activates such a revision. A
 human task inside a fork waits because two branches would both write `answers`, and the
 join does not merge that key per step as it does `decisions`. An agent step inside a fork waits
 for the same reason with `agentOutputs`.
 
 ### Human tasks
 
-A `human_task` step puts a judgment call in front of a person as a **task** of the case,
-and the case waits until the task is answered or its time runs out.
+A `human_task` step puts a judgment call in front of a person as a **review item** in
+the host's review queues, and the case waits until the person submits or rejects the
+item, or its time runs out. The person works the item in Review Studio (see
+[Review items for workflow cases](review-queues.md#review-items-for-workflow-cases)).
 
 **Task types.** A definition declares its kinds of task in a top-level `taskTypes` map,
 and a `human_task` step names one as `taskType`; validation refuses a step whose task
@@ -688,39 +872,60 @@ type does not exist. A task type is:
 | Field | Meaning |
 |---|---|
 | `title` | What the task asks for, shown when the step has no `title` of its own |
-| `queue` | The queue its tasks wait in, in the review queues' id pattern (lowercase letters, digits, `_`, `.`, `-`). Empty means the workflow's own queue, `wf-<workflowId>`. A step's `queue` replaces it |
+| `queue` | The review queue its items wait in, by its id (lowercase letters, digits, `_`, `.`, `-`). Empty means the workflow's own queue, `wf-<workflowId>`. A step's `queue` replaces it |
 | `questionnaire` | The questions, in the host review queues' questionnaire format (`{"questions": [...]}`, snake_case, as [Review queues](review-queues.md#questionnaires) describes). It is checked by the host's own validator, so the question types, keys generated from labels, **Show when** rules and the 64 KB bound are the review queues' own. A task type needs at least one question |
-| `content` | The content part types its tasks show, in order: `reason`, `facts`, `line_items`, `policy_clause`, `prior_cases`, `accumulators`, `draft`, `document` |
-| `sla_seconds` | When a task is due, in seconds after it is created. It is a due date (`dueAt`, and `overdue` once it has passed), not an expiry: a task expires when its step's `timeoutSeconds` passes. A due date later than the step's timeout is a validation problem |
+| `content` | The content part types its tasks show, in order: the review queues' `reason`, `facts`, `line_items`, `citation`, `checks`, `prior_results`, `totals`, `draft` and `document`. `policy_clause`, `prior_cases` and `accumulators`, the names these had first, are accepted for `citation`, `prior_results` and `totals` |
+| `sla_seconds` | When a task is due, in seconds after it is created. It is the item's due date, not an expiry: a task expires when its step's `timeoutSeconds` passes. A due date later than the step's timeout is a validation problem |
 | `override` | Optional. `{"when": "{% … %}"}`, a JSONata condition saying when an answer overrides what the workflow routed, evaluated in the state machine once the task is answered, over the context with the answer merged and the task's result as `$output`. True counts a `ReviewerOverride` metric; it changes nothing about the case. See [Workflow API](workflows-api.md#metrics) |
 
-A task's questionnaire has the id `<workflowId>.<taskTypeId>` and the workflow revision
-as its version, because the questions are part of the revision and change only with it.
+**The queue and its questions.** The item answers its queue's questionnaire: the
+questionnaire's id is the queue's id, and its version is the queue's version when the
+item was created. A workflow does not write its queues' questions yet, so create the
+queue once from the task type's questionnaire, for example with `idp-cli review-queues
+create --questionnaire-file` or the SDK's `review_queues.create`. The step refers the
+case when the queue is missing, is switched off, or asks other questions than the task
+type.
 
 **Content parts.** The step's `context` expression builds what the task shows. Its value
 is either a list of parts, each an object with a `type` (written `{type, data}`, or with
-the part's fields beside its `type`, as the insurance claims extension writes them), or an object
-keyed by part type. The task stores each part as `{type, data}`, keeps only the types its
-task type declares (the `task_created` event lists the ones left out), and refuses content
-over 200 KB. The content is computed once, when the task is created, so a task shows what
-the case knew at that moment.
+the part's fields beside its `type`, as the insurance claims extension writes them), or an
+object keyed by part type. The step keeps only the types its task type declares (the
+`task_created` event lists the ones left out), names a part by the review queues' type
+when it has an older name, and refuses content over 200 KB. The content is computed
+once, when the task is created, so a task shows what the case knew at that moment. The
+review item keeps the parts, and Review Studio shows them beside the questionnaire, in
+order. The fields of each part type that it shows are in the review queues module
+README ("Content parts"); a `document` part names a document by its key, such as a
+`run_profile` step's `documentKey`, and opens its pages. The text of a `draft` part
+whose `editable` is true is one the person may edit.
 
 **The answer flow.**
 
 1. The step's state is a `lambda:invoke.waitForTaskToken` task with `TimeoutSeconds` set
-   to the step's `timeoutSeconds`. The step function writes the task and the task token
-   to the case table, records `task_created`, sets the case to `waiting`
-   (`waitingOn: human_task`) and returns. A retried invoke of the same state finds the
-   live task and gives it the newer token, and creates nothing.
-2. `listTasks`, `getTask`, `claimTask` and `releaseTask` work the task (see
-   [Workflow API](workflows-api.md#human-tasks)).
-3. `answerTask` checks the answers against the task's questionnaire with the host's
-   `check_answers` (required questions, types, choice keys, ranges, lengths, and `null`
-   for a hidden question), builds the result with the host's `build_result` and checks its
-   size with `result_json`, marks the task `answered` with one conditional write, sets the
+   to the step's `timeoutSeconds`. The step function records `task_created`, puts the
+   review item `CASE#<caseId>#<stepId>` in the queue, keeps the task token in the case
+   table, sets the case to `waiting` (`waitingOn: human_task`) and returns. The item
+   holds the case and its title, the workflow's revision and name, the step and its
+   title, the task id as its correlation id, the reason, the due and timeout times, and
+   `test` when a test case created it. The case's title is its identifiers in words, by
+   name ("Order number 1042 · Region west"), or "Case" and the end of its id when it
+   has none. Review Studio names the item by it. A retried invoke of the same state
+   finds the live item, gives it the newer token, and creates nothing.
+2. A person claims the item in Review Studio and submits or rejects it. The review
+   queues check the answers against the item's questionnaire version (required
+   questions, types, choice keys, ranges, lengths, and `null` for a hidden question; a
+   Reject does not require answers), save the result, and write it to
+   `cases/<caseId>/<stepId>/review/result-<cycleId>.json` in the OutputBucket.
+3. That object's event reaches `DocumentSignalFunction`. It checks that the result
+   names the case, step and cycle its key names, and that its correlation id is the task
+   id of the token the step waits with. It takes the token from the case table, sets the
    case back to `running`, and calls `SendTaskSuccess` with
    `{"status": "ok", "output": {"answers", "answeredBy", "answeredAt",
-   "questionnaireVersion", "drafts"}}`. It then records `task_answered`.
+   "questionnaireVersion", "drafts"}}`, adding `"outcome": "rejected"` for a Reject. It
+   then records `task_answered`. `answeredBy` is `{"kind": "user", "id", "email"}` with
+   the person's email address as `id`, because the review queues name the person by
+   email. `drafts` holds the person's edits of the item's editable `draft` parts, by the
+   part's `name`, and is `{}` when there are none.
 4. The state's `Assign` writes the answers to `answers.<stepId>`, which is where replay of
    `task_answered` puts them, and applies the step's export, in which `$output` is the
    object above. A routing `Choice` continues to the next step. When the task type
@@ -731,70 +936,52 @@ the case knew at that moment.
    Both pass the task's result through unchanged and catch everything, so the case
    reaches its route whatever happens in them.
 
-If Step Functions answers `TaskTimedOut`, `TaskDoesNotExist` or `InvalidToken`, the
-execution is no longer waiting: the task is marked `expired` with no result, a
-`task_expired` event is recorded, and the caller gets `Conflict`. Any other failure of
-`SendTaskSuccess` puts the task back as it was (open or claimed) and the case back to
-`waiting`, so the person can submit again. If recording `task_answered` fails after
-`SendTaskSuccess` succeeded, the answer is still on the task's result, and the next step's
-export recording records `answers` as `context_exported`, so replay still matches the
-execution.
+A result can arrive twice: the review queues write it again when the item did not end
+after the first write, and EventBridge can deliver an event twice. The second resumes
+nothing, because the first took the token. If Step Functions answers `TaskTimedOut`,
+`TaskDoesNotExist` or `InvalidToken`, the execution no longer waits, and a
+`task_expired` event is recorded. Any other failure of `SendTaskSuccess` puts the token
+back and the case back to `waiting`, and the event's retry tries again. If recording
+`task_answered` fails after `SendTaskSuccess` succeeded, the answer is still in the
+item's result, and the next step's export recording records `answers` as
+`context_exported`, so replay still matches the execution.
 
 **Expiry.** Step Functions' own timeout drives the case: `States.Timeout` goes to a task
-that marks the task `expired`, records `task_expired`, sets the case back to `running`,
-and goes to the step's `onTimeout` (or refers, with "no answer … within its time"). Any
-other failure of the state goes through the error task, which also expires the task. A
-failed, timed-out or aborted execution expires every live task of its case. A task read
-after its `expiresAt` (by `listTasks` or `getTask`) is written `expired` then, so a task
-whose time has passed never reads as workable. There is no sweeper.
+that withdraws the item with the reason `expired`, records `task_expired`, sets the case
+back to `running`, and goes to the step's `onTimeout` (or refers, with "no answer …
+within its time"). Any other failure of the state goes through the error task, which
+also withdraws the item. A failed, timed-out or aborted execution withdraws its case's
+open items. The review queues refuse a Submit or Reject after the item's timeout time.
+The expiry also takes the step's task token, so an item a person submitted just before
+its step timed out keeps its result, and that result resumes nothing. There is no
+sweeper.
 
-**Who works a task.** The task operations are for signed-in people only: no service role
-admits them. Admins, Authors and Reviewers list and read tasks; Admins and Reviewers claim,
-release and answer them. A person claims a task before answering it, except an Admin, who
-may answer an open task directly; an Admin takes over a task someone else holds by
-claiming it, and then answers it. Only the holder or an Admin releases a claimed task.
-Answering needs a signed-in person with an email address, the host's `PERSON_REQUIRED`
-rule. Task ids are opaque, and a task a caller may not see answers `ResourceNotFound`
-exactly as an unknown id does.
+**Who works a task.** The review queues' roles decide: Admins work and assign items,
+the Annotators listed on a queue work its items, and Reviewers work production queues
+(see [Annotators and review queues](rbac.md#annotators-and-review-queues)). A review item
+has no configuration profile, so a person whose `allowedConfigVersions` is set does not
+see it. A result comes from a signed-in person, the review queues' `PERSON_REQUIRED`
+rule.
 
-⚠️ **A Reviewer sees the tasks of every workflow queue.** Workflow queues have no
-membership of their own in this release, so the queue is a label for filtering, not a
-boundary. The host's review queues give Reviewers every queue as well, so this matches the
-host for Reviewers; what it does not have is the host's per-queue Annotator membership,
-and Annotators are not admitted to task operations at all.
+**Storage.** The item is a case item in the host's review table: its partition is
+`CASE#<caseId>#<stepId>`, and the review queue paths that need a document skip it (see
+"Case items" in `lib/idp_common_pkg/idp_common/review_queues/README.md`). The step
+function's role may write only `CASE#*` partitions there, read queue definitions and
+questionnaire versions, and give back a claim when it withdraws a claimed item
+(`WorkflowStepsReviewItemsPolicy` in `nested/workflows/template.yaml`). The case table
+keeps the task token as `CASE#<caseId>` / `TASKTOKEN#<stepId>`, with the sequence number
+of the `task_created` event it belongs to. The token carries no index keys and no
+operation returns it. The step's resume or its expiry takes it, whichever comes first,
+and only that one records how the task ended.
 
-**Storage: the case table, not the host's review table.** SPEC H-3 proposes a task as a
-new kind of item in the host's review table, keyed `CASE#<caseId>#TASK#<stepId>`, beside
-the documents' queue items. Tasks are instead kept in the workflows stack's `CasesTable`,
-reusing the review queues' questionnaire and result code rather than their store. The
-host's queue item is a document's review cycle: its key is the document key, and the
-listing (`QueueIndex`, `OwnerIndex`), the claim counters, the five-minute sweeper (which
-withdraws an item whose tracking row is missing, and replays phase-1 and finalize events
-to the workflow tracker), the status object, the finalize run and Review Studio all read
-an item as a document. A document-less item there would be withdrawn by the sweeper or
-mis-rendered by Review Studio unless each of those paths learned to skip it, and a missed
-one would touch the document flow. The workflows stack also does not hold the review
-table's name or any grant on it. In the case table a task sits in its case's partition,
-is listed through the `Tasks` index, and shares the case's lifetime and encryption. The
-result shape is the host's (`results.build_result`), whose typed `content` parts were
-designed for items that show no document (issue #1980), so a later move of tasks into the
-host's queues changes where they are stored and not what a result looks like.
+A step that runs again starts a new cycle of its item once the earlier one has ended,
+with a new `task_created` event. The task id encodes the case, the step and that event's
+sequence number, so a result for the earlier cycle no longer matches the token.
 
-**Items.** In `CasesTable`:
-
-* `CASE#<caseId>` / `TASK#<stepId>`: the task: `taskId`, `caseId`, `stepId`, `taskType`,
-  `title`, `queue`, `content`, `questionnaire` (the whole version), `status` (`open`,
-  `claimed`, `answered` or `expired`), `claimedBy`, `createdAt`, `dueAt`, `expiresAt`,
-  and once answered `result` and `output`. Every change is conditional on the task's
-  `version` and status. `taskIndexPk` (`TASKS#<status>`) and `taskIndexSk`
-  (`<createdAt>#<caseId>#<stepId>`) key the `Tasks` index;
-* `CASE#<caseId>` / `TASKTOKEN#<stepId>`: the task token, with the sequence number of the
-  `task_created` event it belongs to. It carries no index keys and no operation returns
-  it.
-
-A step that runs again replaces its task once the earlier one is answered or expired.
-The task id encodes the case, the step and the `task_created` sequence number, so an id
-issued for the earlier task no longer resolves.
+**Tasks in the case table.** Before review items, a human task step wrote its task to
+the case table (`CASE#<caseId>` / `TASK#<stepId>`, listed through the `Tasks` index),
+and the Workflow API's task operations work those tasks (see
+[Workflow API](workflows-api.md#human-tasks)). A step writes none now.
 
 ### Action steps
 
@@ -813,8 +1000,8 @@ action step names one as `target`; validation refuses a step whose target is not
 ```
 
 ⚠️ **Only SQS targets are sent to in this release.** An `https` binding (an EventBridge
-API destination) validates, but approval refuses a revision with an action that sends to
-one, and the compiler turns such a step into a refer. Sending through an API destination
+API destination) validates, but a compile records an error for a revision with an action
+that sends to one, and the compiler turns such a step into a refer. Sending through an API destination
 needs a stack-owned event bus with one rule per approved target and a role that invokes
 the destination, created and removed with the revision; that is left to a later
 release rather than shipped half-built.
@@ -822,11 +1009,11 @@ release rather than shipped half-built.
 **Why a draft cannot send anywhere.** Three checks stand between a definition and a
 send, and each is independent of the others:
 
-1. `approveRevision` refuses a binding whose queue is in another partition, Region or
-   account than the stack's, and writes the revision's `approvedBindings`
-   (`{targetId: {kind, arn}}`) in the same conditional write that approves it. An
-   approved revision is never changed again, and only a person in the Admin group
-   approves.
+1. `compileRevision` records an error for a binding whose queue is in another
+   partition, Region or account than the stack's, and `activateRevision` writes the
+   revision's `approvedBindings` (`{targetId: {kind, arn}}`) in the same conditional
+   write that makes it live. An approved revision's bindings never change again, and
+   only a person in the Admin group activates.
 2. The step function reads the case's revision from the definitions table and sends
    only when the revision is approved (or retired, for the cases already running on
    it) and the step's target has a binding equal to its `approvedBindings` entry.
@@ -836,7 +1023,7 @@ send, and each is independent of the others:
 3. The step function's role may call `sqs:SendMessage` only on queues in the stack's
    account and Region that carry the tag `idp:workflow-target` = `true`. The queue's
    owner sets that tag, so a binding to a queue nobody tagged fails with
-   `AccessDenied` even after approval.
+   `AccessDenied` even after activation.
 
 The definition supplies the ARN, so the role's resource is every queue name in the
 account and Region; the tag condition is what narrows it to the queues meant for
@@ -915,8 +1102,8 @@ records an `error` event with the code `AgentOutputInvalid` and refers the case.
 
 **The model and its grant.** The step function's role may invoke only the inference
 profile `WorkflowsAgentModelId` names, and the foundation models only through that
-profile (`bedrock:InferenceProfileArn`). Approval therefore refuses an agent step whose
-`model` names another profile, and the step function refuses it again before calling
+profile (`bedrock:InferenceProfileArn`). A compile therefore records an error for an agent
+step whose `model` names another profile, and the step function refuses it again before calling
 Bedrock. The parameter is the workflows stack's, with a default; the main stack does not
 pass it. The stack's Bedrock guardrail (`BedrockGuardrailId` and `BedrockGuardrailVersion`)
 is passed and applied to the call as the pipeline's are; a guardrail intervention leaves
@@ -947,17 +1134,20 @@ approves before it is sent. The chain is three steps:
 1. An `agent` step drafts the letter, exported as `{'rfi': $output}`.
 2. A `human_task` shows it as an editable `draft` part, `{'type': 'draft', 'name':
    'letter', 'label': 'Letter', 'text': $context.rfi.text, 'editable': true}`, and
-   exports its answer as `{'approval': $output}`. `answerTask` takes edited text as
-   `drafts: {"letter": "…"}`, and only for a draft part that is editable.
+   exports its answer as `{'approval': $output}`. The answer's `drafts` holds the
+   person's edit of an editable draft part, which Review Studio shows as a text box.
 3. An `action` step sends `$exists($context.approval.drafts.letter) ?
    $context.approval.drafts.letter : $context.rfi.text`, the person's edit when there is
    one and the model's draft otherwise, after a switch on the task's answer.
 
 `test_actions_and_agents.py` runs this chain in the ASL test interpreter with a stub
-model, moto SQS and the real `answerTask`, checking replay against the execution's
-context at every step, and `nested/workflows/scripts/e2e_rfi.py` runs it against a
-deployed stack. Nothing in the runtime requires the task between the agent and the
-action: the definition does, and the approver reads it.
+model, moto SQS and the review queues, answering the task's review item with and
+without an edit of the letter, and checks replay against the execution's context at the
+agent, task, action and verdict steps.
+`nested/workflows/scripts/e2e_rfi.py` ran it against a deployed stack through
+`answerTask`, and does not run against review items yet. Nothing in the runtime
+requires the task between the agent and the action: the definition does, and the
+approver reads it.
 
 ### Calibration
 
@@ -973,25 +1163,35 @@ section 9; the operations are in [Workflow API](workflows-api.md#calibration).
   case of the set increments (a put that changes nothing does not);
 * `CAL#<kind>#<id>` / `CASE#<name>` holds one case, with who last changed it and, once a
   person has edited its expected outcome, `editedBy` and `editedAt`;
+* `CAL#<kind>#<id>` / `VER#<n>` keeps version n of the set, written in the same
+  transaction as the change that made it: per case its name, a SHA-256 hash of the case as
+  stored (keys sorted) and its expected outcome, with the change's time and actor. The
+  transaction is conditional on the set still being at the version the change read, so a
+  kept version is the set as it was, and of two changes to one set at the same time the
+  later answers `Conflict`. The cases of a version are at most 350 KB, which bounds the
+  set's expected outcomes together; a change past that is refused;
 * `CAL#<kind>#<id>` / `RUN#<startedAt>#<runId>` lists the set's runs;
 * `CALRUN#<runId>` / `META` and `CALRUN#<runId>` / `CASE#<name>` hold a run: what it ran
   (kind, id, revision, the set version it read, whether it ran every case), its counts and
   status, and per case the expected outcome copied at the start, the case it started, what
   it reached and the mismatches.
 
-Run records have no expiry, so the approval page can show them. The cases a run starts do
-expire (see below).
+Run and version records have no expiry, so they can be read when a revision is
+activated. The cases a run starts do expire (see below).
 
 **A case of a workflow set** carries `inputs` (the workflow input), `documents` (by step
 id: an `s3://` URI in the stack's TestSetBucket, InputBucket or OutputBucket to process
-in place of the document the definition names, or `{class, facts, key?}`, a result to
-answer with), `answers` (by human task step id: `{answers, drafts?}`, or the answers
-themselves), `agentOutputs` (by agent step id), `policy` (a fixture policy record, checked
-as `putPolicy` checks one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
+in place of the document the definition names, or `{class, facts, sections?, key?}`,
+a result to answer with, where `sections` lists `{class, pages, facts}`), `answers`
+(by human task step id: `{answers, drafts?}`, or the answers themselves),
+`agentOutputs` (by agent step id), `records` (by record lookup step id: the record the
+step answers with), `policy` (a fixture policy record, checked as `putPolicy` checks
+one), `accumulatorsBefore` (`{name: used}`) and `expected`. **A
 case of a rule set set** carries `facts` (the model's input data by name, amounts as
-decimal text), optionally `model` (needed when the rule set has more than one) and
+decimal text), optionally `model` (needed when the rule set has more than one),
 `outputs` (`{verdict, amount}`, the decisions to read; `Outcome` and `Payable amount` by
-default), and `expected`. `expected` is `{verdict, amount?, missing?, ruleHits?}`;
+default) and `policy` (an object, such as `{declarations}`, that lookup parameters
+read), and `expected`. `expected` is `{verdict, amount?, missing?, ruleHits?}`;
 `rules` (rule ids, or `<decision>/<rule>`) is accepted beside `ruleHits`.
 
 #### A workflow run
@@ -1008,21 +1208,22 @@ A run's case is an ordinary test case with three additions: its META names its r
 (`calibration: {runId, name}`), every item of it carries `expiresAt` (the case table's
 time to live) seven days after the run started, and it writes no `IDENT#` items, so no
 `searchCases`, identifier listing or correlation ever finds it. A Viewer does not see it,
-as with every test case. Its script (the case's documents, answers, agent outputs, fixture
-policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item, written before
-its execution starts; a step of a calibration case that finds no script fails rather than
-run against the live services.
+as with every test case. Its script (the case's documents, answers, agent outputs,
+records, fixture policy and starting totals) is a `CASE#<caseId>` / `CALIBRATION` item,
+written before its execution starts; a step of a calibration case that finds no script
+fails rather than run against the live services.
 
 How each step behaves in a calibration case:
 
 | Step | In a calibration case |
 |---|---|
 | `lookup` (`policy`) | Reads the case's fixture policy, never the policies table. A policy number the fixture does not have is not found. The fixture's rule set may be a draft revision |
+| `lookup` (`record`) | Answers with the case's record for the step, read as a file's record is, and never reads the InputBucket. `lookup_result` says `scripted: true`. A step the case gives no record finds none, as a policy number the fixture does not have is not found. The rule set the record names may be a draft revision |
 | `lookup` (`accumulator`), `accumulate` | Read and write totals in the case table under `CALRUN#<runId>#CASE#<caseId>#ACC#<policy>#<insured>#<period>`, starting from the case's `accumulatorsBefore`, each with the case's expiry. The totals belong to the one case, so cases of a run that share a policy number neither see each other's deltas nor contend for the same items. The policies table is never read or written |
 | `decision`, `switch`, `fork`, `verdict` | As in any case |
 | `human_task` | No task is created and nobody is asked. The step checks the script's answers against the task's questionnaire with the host's `check_answers`, records `task_answered` with the actor `{kind: "calibration", id: <runId>}`, and resolves its own task token with `SendTaskSuccess` before it returns, so the execution goes on at once. A step the script does not answer, or answers with something the questionnaire refuses, fails (the error is `CalibrationScriptError`) and the case refers |
 | `wait_document` | Registers no waiter. The script's `{class, facts}` for the step is recorded as `wait_resolved` (`method: "calibration"`) and `document_result`, and resolves the token at once. A missing document, or one of another class than the step's `documentClass`, fails the step as above |
-| `run_profile` | With a scripted `{class, facts}`, answered at once as `wait_document` is, and nothing is processed. Otherwise the document (the case's URI for the step, or the one the definition names) is submitted through the host pipeline as for any case, with `submission-source: test-studio` (see below) |
+| `run_profile` | With a scripted `{class, facts, sections?}`, answered at once as `wait_document` is, and nothing is processed. Otherwise the document (the case's URI for the step, or the one the definition names) is submitted through the host pipeline as for any case, with `submission-source: test-studio` (see below) |
 | `action` | Captured, never sent: `action_sent` has `captured: true` and no `messageId`, as for every test case. On a draft revision the step checks only that the target is bound, since a draft has no approved bindings |
 | `agent` | With a scripted output for the step, the output is checked against the step's output schema and recorded as `agent_output` with `scripted: true` and no model; otherwise the model is called as for any case, and the event says `scripted: false` |
 
@@ -1077,34 +1278,43 @@ is not: the verdict exactly; the amount as a decimal, so `"486.00"` equals `"486
 `"amount": null` expects no amount; `missing` as a set of item names; each of `ruleHits`
 (and `rules`) must be among the rows the case's decisions matched. A case whose events
 carry a `CalibrationScriptError` fails with that message whatever its verdict, so a case
-whose script did not answer a task cannot pass by being referred.
+whose script did not answer a task cannot pass by being referred. A case in which the
+decision engine refused a model, such as one that does not compile, is recorded as
+`error` whatever its verdict, with the engine's code in its mismatches: it refers as at
+runtime, but no rule of the model ran.
 
 #### A rule set run
 
 A rule set run starts no execution. It evaluates the rule set revision's model with the
 KIE engine on each case's `facts`, in the request, with the verdict decision required as
 a decision step requires its outputs: a missing input gives `info_not_found` and names
-the input, and any other null or error gives `refer`. The run is complete when
+the input, and any other null or error gives `refer`. A model the engine refuses refers
+too, but the case is an `error`, as in a workflow run. There is no policy lookup, so the
+run fills `facts.Parameters` from the revision under test: `document` and `owner`
+values, and for each lookup, its field from the case's `policy` when the case has one,
+else its default, as a real case reads the policy record. A lookup with neither is left
+out. A parameter the case's
+`facts.Parameters` gives wins, so a case can test a value of its own. Each result's
+`actual.parametersFilled` records what was filled, in the `lookup_result` event's shape
+(see [Parameters](#parameters)). The run is complete when
 `startCalibrationRun` answers. `facts` are the model's inputs, not a document's extracted
 fields: a mapping from extracted fields to inputs is what a workflow's decision step
 does, so testing that mapping needs a workflow run.
 
-#### Approval (D-23)
+#### Activation (D-23)
 
-`approveRevision` needs a calibration run of the revision when the workflow or rule set
-has a calibration set (at least one case), whatever the revision's `source`, and when the
-revision's `source` is `designer`. The `source` alone does not decide it, because storing
-the draft again can change the `source`. The run must have passed, run every case of the
-set (not a subset named in `cases`), started after the revision was last changed
-(`startedAt` later than its `updatedAt`), and read the set at its current version.
-Otherwise approval answers `Conflict`, says whether the run is needed because of the set
-or because the designer wrote the revision, and says which of these is missing: no set
-(a designer-sourced revision whose owner has none), no run, the latest run still running
-or failed (with its counts), a run of only some cases, a run older than the revision, or
-a set changed since the run (with both versions). The rule applies to rule set revisions
-as well. A set whose cases were all deleted holds no case and does not count, whatever its
-version. A `manual` or `import` revision of a workflow or rule set with no calibration set
-needs no run, and no service role can approve in any case.
+`activateRevision` chooses which revision is live, as activating a
+[configuration profile](configuration-profiles.md) chooses the profile new documents are
+processed with. It needs a successful compile of the revision and no calibration run, for
+a workflow or a rule set, whatever the revision's `source`: a revision the designer
+wrote, or one whose run failed, can be made live. A run is information for the person
+activating. It records the revision it ran, the set version it read, whether it ran the
+whole set, when it started and which cases passed, and activation keeps a summary of the
+latest such run in `activated.checks`. A run whose `startedAt` is earlier than the
+revision's `updatedAt` tested an earlier text of the revision, and the summary leaves it
+out. Activation still refuses a revision that has not compiled (see
+[Compile, activation, retirement and naming](#compile-activation-retirement-and-naming)),
+and no service role can activate.
 
 #### What a run does not isolate
 
@@ -1116,12 +1326,13 @@ needs no run, and no service role can approve in any case.
   real profile, so the run measures that profile as it is.
 * **Definitions.** Each step reads the case's revision when it runs. An edit to a draft
   while its run is in progress can therefore change what later steps of the run read. Such
-  a run cannot satisfy D-23, because it started before the revision last changed.
+  a run started before the revision last changed, which its `startedAt` and the
+  revision's `updatedAt` show.
 * **Expiry timing.** DynamoDB deletes expired items within a few days of `expiresAt`,
   not at it, so a run's cases may be readable for a while after seven days. Run records do
   not expire.
 * **State machines.** A draft's `-d<n>` state machine is left in place after the run and
-  after approval; like the others, it is not deleted with the stack.
+  after activation; like the others, it is not deleted with the stack.
 
 ### Retries, errors and failed executions
 
@@ -1193,12 +1404,51 @@ because triggers run in a Python function and JSONata runs only in Step Function
 | `key` | the object's key |
 | `key_segment` | one `/`-separated segment of the key: `index` `0` is `workflow-intake`, `1` the next folder, `-1` the file name |
 | `attribute` | the document attribute `name`, from the object's `x-amz-meta-idp-attr-<name>` user metadata (`-` in the metadata name is `_` in `name`) or its attributes sidecar, read by the host's own intake reader (`idp_common.document_attributes.read_object_attributes`) |
+| `upload_time` | when the object was uploaded, from its `Last-Modified`, in UTC: a date-time such as `2026-12-08T10:22:31Z`, or the date alone (`2026-12-08`) with `format: date` |
 
 A source the object does not have (a missing attribute, a segment past the end of the
 key) leaves its input unset, and the input schema decides whether that is allowed. The
 inputs are validated against the input schema as `startCase` validates them; a refused
 object starts nothing and is counted as `TriggerRefused`. Validation refuses a mapped
 input the input schema does not declare, unless the schema sets `additionalProperties`.
+
+**JSON files.** A trigger with `body` takes a case's inputs from a JSON file, so another
+system can send a case by uploading its documents, then one JSON file that names them:
+
+```yaml
+triggers:
+  - id: claim-files
+    kind: s3
+    prefix: workflow-intake/claim-files/
+    body:
+      documents: [claim_packet]
+    inputs:
+      channel: {from: key_segment, index: 1}
+```
+
+Uploading `claim.pdf`, then `claim.json` beside it in
+`workflow-intake/claim-files/CLM-2026-0001/` with
+`{"claim_number": "CLM-2026-0001", "claim_packet": "claim.pdf"}`, starts a case whose
+`claim_packet` is `s3://<InputBucket>/workflow-intake/claim-files/CLM-2026-0001/claim.pdf`
+and whose `channel` is `claim-files`.
+
+Only an object whose name ends `.json` starts a case. The documents beside it start
+nothing and are not counted as `TriggerUnmatched`. The file holds a JSON object of at
+most 64 KiB, read as an SQS message's body is, with exact numbers. Its members are the
+case's inputs, and the trigger's `inputs` replace members of the same name, so a sender
+cannot set what the upload itself says. `documents` names the inputs that hold file
+names: a file name, or a list of them, becomes the `s3://` URI of the file beside the
+JSON file, the form a `run_profile` step's `document` takes. A name must be one key
+segment, so a JSON file cannot name a document in another folder. A document input that
+is absent or `null` is left for the input schema to judge.
+
+A file that is not such an object, holds `NaN` or `Infinity`, or names a document with
+a path is refused and counted as `TriggerRefused`, as inputs the schema refuses are. The
+JSON file starts the case, so the sender uploads the documents first. The trigger does
+not check that they exist: a missing one refuses the `run_profile` step that reads it,
+and the case shows the refusal. Validation refuses a `documents` name the input schema
+does not declare, and one the trigger's `inputs` also map, which would replace the
+document.
 
 **The intake root.** Every prefix lies under `workflow-intake/`, below it rather than
 equal to it, ends with `/`, and is written in canonical form (no `//`, `.` or `..`
@@ -1234,7 +1484,7 @@ mapping with partial-batch responses: a message that does not start its case (a 
 that is not a JSON object or fails the schema, a fault while starting) is reported as a
 batch item failure, so it returns to the queue, and after the queue's `maxReceiveCount`
 receives it moves to the queue's dead-letter queue. **The queue must have a redrive
-policy**, and approval refuses one without it, because without a dead-letter queue a
+policy**, and activation refuses one without it, because without a dead-letter queue a
 refused message would be received until it expires. Its visibility timeout must be at
 least the trigger function's 60 seconds, which Lambda itself requires. The queue's owner
 tags it `idp:workflow-source` = `true`; the trigger function's role may read only
@@ -1249,19 +1499,19 @@ arrival, so a redelivery returns the case the first delivery started:
 | `s3` | `trigger:<workflowId>/<triggerId>:` and a SHA-256 of the bucket, the key and the event's `sequencer` (the version id or ETag if it has none). An EventBridge redelivery carries the same `sequencer`; a new upload of the same key does not, and starts a new case |
 | `sqs` | `trigger:<workflowId>/<triggerId>:` and a SHA-256 of the queue ARN and the SQS `messageId`, which SQS keeps across redeliveries. Two messages with the same body are two cases |
 
-**Wiring.** Approving a revision with triggers writes a claim item per prefix
+**Wiring.** Activating a revision with triggers writes a claim item per prefix
 (`TRIG#S3#<prefix>`) and per queue (`TRIG#SQS#<queueArn>`) in the definitions table, and
 the workflow's META `triggers` record, in the same transaction that makes the revision
 live. A claim is written only where no other workflow holds it, so two workflows never
-both start a case for one object or one message; approval answers `Conflict` naming the
+both start a case for one object or one message; activation answers `Conflict` naming the
 workflow that holds it. Prefixes of different workflows may nest, and the trigger
 function then uses the longest claimed prefix of a key, looking each folder of the key
-up in one batch read. Before that transaction, approval checks each queue the revision
+up in one batch read. Before that transaction, activation checks each queue the revision
 newly names (readable, a redrive policy, a long enough visibility timeout) and creates
 its event source mapping (batch size 10, `ReportBatchItemFailures`); if the transaction
 fails, those mappings are deleted again and the previous revision stays live and wired.
 A queue the previous revision already read keeps its mapping. After the transaction,
-approval deletes the mappings of queues the previous revision read and the new one does
+activation deletes the mappings of queues the previous revision read and the new one does
 not. Retiring the live revision removes its claims in the retirement's transaction and
 then deletes its mappings. A mapping that cannot be deleted is reported in
 `triggerMappingsLeft` and starts nothing: the trigger function finds no claim for its
@@ -1355,9 +1605,14 @@ clients of the Cognito route.
   `idp:workflow-source` = `true`; its `dynamodb:DeleteItem` grant on the definitions
   table also admits `TRIG#` items. The main stack sets the queue sender's
   `WORKFLOW_INTAKE_PREFIX` to `workflow-intake/` when workflows are enabled.
+* for record lookups, the step function reads `workflow-records/` with the
+  `s3:GetObject` grant on the InputBucket that `WorkflowStepsDocumentsPolicy` already
+  gives it. The main stack sets the queue sender's `WORKFLOW_RECORDS_PREFIX` to
+  `workflow-records/` when workflows are enabled, so the host does not process an
+  object under that root as a document and ignores its malware verdict.
 
-State machines and trigger event source mappings are created by the Workflow API at
-approval, not by CloudFormation, so deleting the stack does not delete them.
+State machines and trigger event source mappings are created by the Workflow API (by a
+compile and at activation), not by CloudFormation, so deleting the stack does not delete them.
 
 ## Assumptions and open items
 
@@ -1368,16 +1623,16 @@ approval, not by CloudFormation, so deleting the stack does not delete them.
 | A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
 | — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
 | — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
-| — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at approval |
+| — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at compile |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |
 | — | A wait_document step resolves on a deployed stack | Unverified. The registrar, the correlator and the sweeper are tested against moto and a stub `SendTaskSuccess`, and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_wait.py` exercises a deployed stack and has not been run. That the EventBridge rule's `*/runs/*/manifest.json` wildcard matches keys at every depth of the OutputBucket is inferred from the EventBridge documentation |
-| — | A human task resumes its execution as the offline tests assume | Unverified. The compiled `.waitForTaskToken` state is checked structurally, and the task operations against moto and a stub `SendTaskSuccess`; `nested/workflows/scripts/e2e_task.py` exercises a deployed stack and has not been run. In particular, that a function error from the `.waitForTaskToken` invoke reaches the state's `Catch`, and that a retried invoke's new token replaces the first, are inferred from the Step Functions documentation |
+| — | A human task resumes its execution as the offline tests assume | Unverified. The compiled `.waitForTaskToken` state is checked structurally, and the review item, its result and the document signal against moto and a stub `SendTaskSuccess`; `nested/workflows/scripts/e2e_task.py` answers through `answerTask`, does not run against review items yet, and has not been run. In particular, that a function error from the `.waitForTaskToken` invoke reaches the state's `Catch`, that a retried invoke's new token replaces the first, and that the result object's S3 event reaches `DocumentResultRule`, are inferred from the AWS documentation |
 | — | Workflow queues have members | No. Every Reviewer sees every workflow queue's tasks (see [Human tasks](#human-tasks)) |
 | — | An action step's send and an agent step's model call work on a deployed stack | Unverified. The sender is tested against moto SQS and the agent step against a stub model and the host client over a stub Converse client; no model was called and nothing was deployed. `nested/workflows/scripts/e2e_rfi.py` exercises a deployed stack and has not been run. In particular, that `aws:ResourceTag/idp:workflow-target` conditions `sqs:SendMessage` and that `bedrock:InferenceProfileArn` admits the profile's foundation-model calls are inferred from the AWS documentation |
 | — | Agent steps work outside the US geography | No. The default `WorkflowsAgentModelId` is a `us.` profile and the main stack does not pass the parameter, so a stack in another geography refers its agent steps (the profile does not exist there) until the main stack gains a parameter for it |
-| — | Deleting the stack removes the workflow state machines | No. They are created through the API at approval or by a calibration run of a draft; delete `<StackName>-wf-*` state machines by hand |
-| — | Triggers start cases on a deployed stack | Unverified. The trigger function's matching, input mapping, idempotency and partial-batch responses, and approval's wiring and rollback, are tested against moto (DynamoDB, S3, SQS) and a stub for Lambda's event source mapping calls, and one test runs a triggered case through the compiled state machine in the test interpreter. Nothing was deployed. In particular, that `aws:ResourceTag/idp:workflow-source` conditions the actions an SQS event source mapping polls with, that `lambda:FunctionArn` conditions `CreateEventSourceMapping` and `DeleteEventSourceMapping` as written, that Lambda accepts a mapping whose function role is tag-conditioned, and that S3's EventBridge events carry the key unencoded and a `sequencer` that a redelivery repeats, are inferred from the AWS documentation |
-| — | Deleting the stack removes trigger event source mappings | No. They are created through the API at approval; delete the trigger function's event source mappings by hand, or retire each live revision first |
+| — | Deleting the stack removes the workflow state machines | No. They are created through the API by a compile or by a calibration run of a draft; delete `<StackName>-wf-*` state machines by hand |
+| — | Triggers start cases on a deployed stack | Unverified. The trigger function's matching, input mapping, idempotency and partial-batch responses, and activation's wiring and rollback, are tested against moto (DynamoDB, S3, SQS) and a stub for Lambda's event source mapping calls, and one test runs a triggered case through the compiled state machine in the test interpreter. Nothing was deployed. In particular, that `aws:ResourceTag/idp:workflow-source` conditions the actions an SQS event source mapping polls with, that `lambda:FunctionArn` conditions `CreateEventSourceMapping` and `DeleteEventSourceMapping` as written, that Lambda accepts a mapping whose function role is tag-conditioned, and that S3's EventBridge events carry the key unencoded and a `sequencer` that a redelivery repeats, are inferred from the AWS documentation |
+| — | Deleting the stack removes trigger event source mappings | No. They are created through the API at activation; delete the trigger function's event source mappings by hand, or retire each live revision first |
 | — | A calibration run completes on a deployed stack | Unverified. Runs are tested through the ASL test interpreter with the real step runner, moto tables, a stub Step Functions client and the engine's recorded answers; `nested/workflows/scripts/e2e_calibration.py` exercises a deployed stack and has not been run. That a `.waitForTaskToken` state accepts `SendTaskSuccess` sent from inside the invoke it is waiting on is inferred from the Step Functions documentation; the refused-document path relies on the same |
 | — | A Test Studio submission source keeps a calibration document out of every review queue | Inferred from the host's code (`review_queues.routing_step.decide`, `routing.review_mode`), not observed on a deployed stack |

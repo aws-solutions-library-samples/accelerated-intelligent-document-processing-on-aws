@@ -31,6 +31,8 @@ from idp_common.review_queues.sweeper import ReviewSweeper
 
 from ..document_history._table import create_tracking_table, history_items, put_row
 from . import test_send_to_review as send_suite
+from ._case_item import KEY as CASE_KEY
+from ._case_item import put_case_item
 from ._table import REGION
 from .test_routing_step import (
     _S3,
@@ -514,6 +516,24 @@ def test_no_twin_without_document_history_table(review_table, monkeypatch):
     )
     assert items[0]["Put"]["Item"]["Mirrored"] is True
     assert items[1]["Put"]["TableName"] == TRACKING
+
+
+def test_a_case_item_history_has_no_twin(env):
+    """A case item has no tracking row, so its history stays in its own partition."""
+    (only,) = env.store.history_txn_items(
+        CASE_KEY, CYCLE, "claimed", "x", {}, 5, now_ms=1, now_iso="t"
+    )
+    assert only["Put"]["Item"]["PK"] == CASE_KEY
+    assert "Mirrored" not in only["Put"]["Item"]
+
+    put_case_item(env.store, queue=DEFAULT_QUEUE_ID)
+    env.service.claim(ANN, CASE_KEY, CYCLE)
+
+    (call,) = env.spy.calls
+    assert not any("TableName" in op for t in call for op in t.values())
+    (entry,) = env.store.list_history(CASE_KEY, CYCLE)
+    assert entry.event == "claimed"
+    assert history_items(env.tracking, CASE_KEY) == []
 
 
 RESULT_CASES = {

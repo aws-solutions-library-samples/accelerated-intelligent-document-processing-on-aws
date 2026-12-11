@@ -786,7 +786,7 @@
     },
     "LookupStep": {
       "additionalProperties": false,
-      "description": "Reads a core service: a policy, accumulators, or prior cases.",
+      "description": "Reads a core service: a policy, accumulators, prior cases, or a JSON record.",
       "properties": {
         "args": {
           "description": "A JSONata expression over the case context, written {% \u2026 %}.",
@@ -832,11 +832,18 @@
           "title": "Onnotfound",
           "type": "string"
         },
+        "prefix": {
+          "default": "",
+          "maxLength": 512,
+          "title": "Prefix",
+          "type": "string"
+        },
         "service": {
           "enum": [
             "policy",
             "accumulator",
-            "cases"
+            "cases",
+            "record"
           ],
           "title": "Service",
           "type": "string"
@@ -1009,6 +1016,17 @@
       "additionalProperties": false,
       "description": "Starts a case when an object is created under ``prefix`` in the InputBucket.",
       "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerBody"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "id": {
           "pattern": "^[a-z][a-z0-9_-]{0,63}$",
           "title": "Id",
@@ -1023,7 +1041,8 @@
                   "attribute": "#/$defs/AttributeSource",
                   "key": "#/$defs/KeySource",
                   "key_segment": "#/$defs/KeySegmentSource",
-                  "object_uri": "#/$defs/ObjectUriSource"
+                  "object_uri": "#/$defs/ObjectUriSource",
+                  "upload_time": "#/$defs/UploadTimeSource"
                 },
                 "propertyName": "from"
               },
@@ -1039,6 +1058,9 @@
                 },
                 {
                   "$ref": "#/$defs/AttributeSource"
+                },
+                {
+                  "$ref": "#/$defs/UploadTimeSource"
                 }
               ]
             }
@@ -1274,15 +1296,19 @@
               "reason",
               "facts",
               "line_items",
+              "citation",
+              "checks",
+              "prior_results",
+              "totals",
+              "draft",
+              "document",
               "policy_clause",
               "prior_cases",
-              "accumulators",
-              "draft",
-              "document"
+              "accumulators"
             ],
             "type": "string"
           },
-          "maxItems": 8,
+          "maxItems": 9,
           "title": "Content",
           "type": "array"
         },
@@ -1334,6 +1360,48 @@
         "questionnaire"
       ],
       "title": "TaskType",
+      "type": "object"
+    },
+    "TriggerBody": {
+      "additionalProperties": false,
+      "description": "A ``.json`` object's members are the case's ``inputs``, as an SQS message's body\nis (``triggers.body_inputs``).",
+      "properties": {
+        "documents": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Documents",
+          "type": "array"
+        }
+      },
+      "title": "TriggerBody",
+      "type": "object"
+    },
+    "UploadTimeSource": {
+      "additionalProperties": false,
+      "description": "When the object was uploaded, from its ``Last-Modified``, in UTC: a date-time\nsuch as ``2026-12-08T10:22:31Z``, or with ``format`` ``date`` the date alone.",
+      "properties": {
+        "format": {
+          "default": "date-time",
+          "enum": [
+            "date-time",
+            "date"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "from": {
+          "const": "upload_time",
+          "title": "From",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "title": "UploadTimeSource",
       "type": "object"
     },
     "VerdictStep": {
@@ -1388,6 +1456,20 @@
           "title": "Label",
           "type": "string"
         },
+        "missing": {
+          "anyOf": [
+            {
+              "description": "A JSONata expression over the case context, written {% \u2026 %}.",
+              "pattern": "^\\{%[\\s\\S]*%\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Missing"
+        },
         "next": {
           "default": "",
           "title": "Next",
@@ -1438,7 +1520,7 @@
     },
     "WaitDocumentStep": {
       "additionalProperties": false,
-      "description": "Waits for a correlated document that arrives on its own, and reads its result.\n\n``correlateBy`` names the case identifier the document must carry, as a document\nattribute of the same name or, failing that, as an extracted field named\n``matchFact`` (the identifier's name when empty). ``profile`` is not used yet: the\ndocument is read as the host processed it (docs/workflows-design.md).",
+      "description": "Waits for a correlated document that arrives on its own, and reads its result.\n\n``correlateBy`` names the case identifier the document must carry, as a document\nattribute of the same name or, failing that, as an extracted field named\n``matchFact`` (the identifier's name when empty). ``profile`` names the\nconfiguration profile the host must have processed the document under; a document\nprocessed under another one does not resolve the wait. Empty accepts the profile\nthe upload selected (docs/workflows-design.md).",
       "properties": {
         "cite": {
           "items": {

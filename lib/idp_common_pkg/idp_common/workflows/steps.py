@@ -23,12 +23,13 @@ to DMN. A step that receives a binary float with a fraction where an amount belo
 the case rather than round it.
 
 A calibration case (``calibration`` on its META, started by a calibration run) is run
-the same way with four differences (``calibration``): its policy lookups and running
+the same way with these differences (``calibration``): its policy lookups and running
 totals read the case's fixture through a sandboxed policy store, never the policies
 table; its human tasks and ``wait_document`` steps are answered at once from the case's
-script, and a step the script does not answer fails the case; a draft revision's
-policy rule set may be a draft; and its verdict, or its failed execution, records the
-case's result in its run.
+script, and a step the script does not answer fails the case; its record lookups read
+the script's records, never the InputBucket, and find none the script does not give;
+the rule set its policy or a record names may be a draft; and its verdict, or its failed
+execution, records the case's result in its run.
 
 Each step emits the workflow metrics of what it did (``metrics``): a case closed (and
 whether a person took part, and what the runtime's model calls cost), a task created or
@@ -44,13 +45,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
-from .cases import CaseStore, fold, now_iso
-from .decision import evaluate_decision_step
+from .cases import CaseStore, case_title, fold, now_iso
+from .decision import combine_items, evaluate_decision_step
 from .definitions import DefinitionNotFound, DefinitionStore
 from .metrics import (
     WorkflowMetrics,
@@ -59,7 +60,7 @@ from .metrics import (
     error_code,
     is_straight_through,
 )
-from .models import RESERVED_CONTEXT_KEYS, RULESET_REF, RuleSet
+from .models import RESERVED_CONTEXT_KEYS, RULESET_REF, RuleSet, term_value_error
 from .policies import (
     AccumulatorConflict,
     PolicyError,
@@ -69,11 +70,10 @@ from .policies import (
     period_start,
 )
 from .tasks import (
-    LIVE_STATUSES,
-    TaskConflict,
-    TaskError,
     TaskStore,
-    content_parts,
+    _iso_after,
+    live_tasks,
+    task_id,
     waiting_on_task,
 )
 
@@ -232,19 +232,148 @@ def engine_values(value: Any, path: str = "inputs") -> Any:
     return value
 
 
-def resolved_terms(rule_set: RuleSet, policy: Mapping[str, Any]) -> dict[str, Any]:
-    """Each term's value for this policy: the policy's declaration replaces a term the rule
-    set lists in ``declarationsOverride``. Decimal terms are decimal text."""
-    declarations = policy.get("declarations") or {}
-    out: dict[str, Any] = {}
+def _a_value(type_: str) -> str:
+    """``a money value``, ``an integer value``."""
+    return f"{'an' if type_[:1] in 'aeiou' else 'a'} {type_} value"
+
+
+def _at_path(record: Mapping[str, Any], path: str) -> Any:
+    """The value at a dotted path through a record's objects, or None."""
+    node: Any = record
+    for part in path.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def resolved_parameters(
+    rule_set: RuleSet,
+    record: Mapping[str, Any],
+    names: Optional[Collection[str]] = None,
+    *,
+    record_name: str = "the policy record",
+) -> dict[str, dict[str, Any]]:
+    """Each parameter's value for this record (a policy, or the record a record lookup
+    read), with where it came from: ``{name: {value, source, field?, usedDefault?}}``.
+    Decimal values are decimal text.
+
+    A ``document`` or ``owner`` term has its own value. A ``lookup`` term reads its
+    ``field`` from the record and falls back to its value (``usedDefault``); with
+    neither, the step refers, naming the parameter. A term in ``declarationsOverride``
+    is a lookup of ``declarations.<name>``: the declaration replaces its value when the
+    record has one. A ``computed`` term is left to the DMN, so it is not here. ``names``
+    limits the result to those terms. A refusal's reason names the parameter and the
+    field (calling the record ``record_name``), never a value."""
+    declarations = record.get("declarations") or {}
+    out: dict[str, dict[str, Any]] = {}
     for name, term in rule_set.terms.items():
+        if (names is not None and name not in names) or term.source == "computed":
+            continue
+        label = term.label or name
         value = term.value
-        if name in rule_set.declarations_override and name in declarations:
-            value = declarations[name]
+        entry: dict[str, Any] = {"source": term.source}
+        if name in rule_set.declarations_override:
+            entry = {"source": "lookup", "field": f"declarations.{name}"}
+            if name in declarations:
+                value = declarations[name]
+            elif value is None:
+                raise StepRefusal(
+                    f"parameter {label!r} has no value: {record_name} has no "
+                    f"declarations.{name}, and the rule set gives no default"
+                )
+            else:
+                entry["usedDefault"] = True
+        elif term.source == "lookup":
+            field_path = term.lookup.field if term.lookup is not None else ""
+            entry["field"] = field_path
+            found = _at_path(record, field_path) if field_path else None
+            if found is not None:
+                found = plain(found)
+                if term_value_error(term.type, found) is not None:
+                    raise StepRefusal(
+                        f"parameter {label!r}: {record_name}'s {field_path} is "
+                        f"not {_a_value(term.type)}"
+                    )
+                value = found
+            elif value is not None:
+                entry["usedDefault"] = True
+            else:
+                raise StepRefusal(
+                    f"parameter {label!r} has no value: {record_name} has no "
+                    f"{field_path or 'field to look up'}, and the rule set gives no "
+                    "default"
+                )
+        elif value is None:
+            # A document or owner-set term with no value fails validation; one that
+            # reached a case anyway refers rather than pass null to the rules.
+            raise StepRefusal(f"parameter {label!r} has no value")
         if term.type in _DECIMAL_TERMS:
             value = decimal_text(amount(plain(value), f"term {name}"))
-        out[name] = plain(value)
+        entry["value"] = plain(value)
+        out[name] = entry
     return out
+
+
+def rule_set_parameters(
+    rule_set: RuleSet, policy: Optional[Mapping[str, Any]] = None
+) -> dict[str, dict[str, Any]]:
+    """The parameters a rule set gives on its own, for a rule-set calibration case,
+    which has no policy lookup: ``{name: {value, source, field?, usedDefault?}}``, as
+    ``resolved_parameters`` writes them.
+
+    ``document`` and ``owner`` terms take their value. A ``lookup`` term (or a term in
+    ``declarationsOverride``) reads its field from ``policy``, the case's own policy
+    when it carries one, as a real case reads the policy record, and falls back to its
+    default; with neither it is left out, and so is a ``computed`` term. A value of the
+    wrong type in ``policy`` refuses, naming the parameter and the field, never the
+    value."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, term in rule_set.terms.items():
+        if term.source == "computed":
+            continue
+        value = term.value
+        entry: dict[str, Any] = {"source": term.source}
+        if term.source == "lookup" or name in rule_set.declarations_override:
+            field_path = (
+                f"declarations.{name}"
+                if name in rule_set.declarations_override
+                else (term.lookup.field if term.lookup is not None else "")
+            )
+            entry = {"source": "lookup", "field": field_path}
+            found = _at_path(policy, field_path) if policy and field_path else None
+            if found is not None:
+                found = plain(found)
+                if term_value_error(term.type, found) is not None:
+                    raise StepRefusal(
+                        f"parameter {term.label or name!r}: the case's policy "
+                        f"{field_path} is not {_a_value(term.type)}"
+                    )
+                value = found
+            elif value is not None:
+                entry["usedDefault"] = True
+            else:
+                continue
+        elif value is None:
+            continue
+        if term.type in _DECIMAL_TERMS:
+            value = decimal_text(amount(plain(value), f"term {name}"))
+        entry["value"] = plain(value)
+        out[name] = entry
+    return out
+
+
+def resolved_terms(
+    rule_set: RuleSet,
+    policy: Mapping[str, Any],
+    names: Optional[Collection[str]] = None,
+) -> dict[str, Any]:
+    """Each parameter's value for this policy, ``{name: value}``, as
+    ``resolved_parameters`` resolves it: what ``$context.policy.terms`` holds."""
+    return {
+        name: entry["value"]
+        for name, entry in resolved_parameters(rule_set, policy, names).items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -273,10 +402,17 @@ class StepRunner:
     #: A ``documents.TaskTokens``: a calibration case's human task or awaited document
     #: resolves its own task token with the scripted answer.
     callbacks: Any = None
+    #: The host's review queues (``review_queues.service.create_case_item_service``),
+    #: where a human task step puts its review item; None on a stack without them.
+    review_items: Any = None
     #: The workflow metrics (``metrics.WorkflowMetrics``); disabled unless given.
     metrics: WorkflowMetrics = field(default_factory=WorkflowMetrics)
     #: The stack's pricing map for ``CaseCostUsd`` (``metrics.PricingCache``), or None.
     pricing: Optional[Callable[[], Optional[Mapping[str, Any]]]] = None
+    #: A boto3 ``s3`` client and the InputBucket, for ``record`` lookups; None and
+    #: empty on a stack that cannot read records.
+    s3: Any = None
+    input_bucket: str = ""
     _revisions: dict[tuple[str, str, int], dict[str, Any]] = field(
         default_factory=dict, repr=False
     )
@@ -330,7 +466,14 @@ class StepRunner:
                 kind,
                 exc_info=True,
             )
-        if kind not in ("error", "refer", "info_not_found", "task_timeout"):
+        # One item of a decision with forEach is not a step of its own.
+        if kind not in (
+            "error",
+            "refer",
+            "info_not_found",
+            "task_timeout",
+            "decision_item",
+        ):
             self.cases.append_event(
                 case_id,
                 "step_started",
@@ -583,7 +726,9 @@ class StepRunner:
 
     # --- kinds ----------------------------------------------------------------------
 
-    def _decision(self, case, step_id, step, args) -> dict[str, Any]:
+    def _decision(self, case, step_id, step, args, item=_MISSING) -> dict[str, Any]:
+        if step.get("forEach") is True:
+            return self._decision_list(case, step_id, step, args)
         model_ref = str(step.get("model") or "")
         match = RULESET_REF.match(model_ref)
         if match:
@@ -591,7 +736,8 @@ class StepRunner:
             if rule_set is None:
                 raise StepRefusal(
                     f"{step_id} reads the rule set's model {match.group(1)!r}, and the "
-                    "case has no rule set: look up the policy first"
+                    "case has no rule set: look up a policy or a record that names one "
+                    "first"
                 )
             models, model_name = dict(rule_set.dmn), match.group(1)
             if model_name not in models:
@@ -630,14 +776,46 @@ class StepRunner:
             "missing": outcome.missing,
         }
         self._record_decision(
-            case["caseId"], step_id, step, inputs, outcome.event, result
+            case["caseId"], step_id, step, inputs, outcome.event, result, item=item
         )
         return result
 
-    def _record_decision(self, case_id, step_id, step, inputs, event, result) -> None:
+    def _decision_item(self, case, step_id, step, args) -> dict[str, Any]:
+        """One item of a decision with forEach (``compiler._Compiler._for_each``): the
+        decision on that item's inputs, recorded with the item's position (``item``,
+        from 0). An item that cannot be evaluated refers, as the step would."""
+        args = args if isinstance(args, Mapping) else {}
+        index = args.get("index")
+        try:
+            return self._decision(case, step_id, step, args.get("inputs"), item=index)
+        except StepRefusal as refusal:
+            result = refusal.result()
+            self._record_decision(
+                case["caseId"], step_id, step, {}, {}, result, item=index
+            )
+            return result
+
+    def _decision_list(self, case, step_id, step, args) -> dict[str, Any]:
+        """A decision with forEach, after its Map: ``args`` is each item's result, in
+        order, which ``combine_items`` makes the step's. Its ``decision_evaluated``
+        holds the list as ``outputs``; replay folds it, and skips the items' own."""
+        if not isinstance(args, list):
+            raise StepRefusal(f"the items of {step_id} did not arrive as a list")
+        result = combine_items(args)
+        self._record_decision(case["caseId"], step_id, step, {}, {}, result)
+        return result
+
+    def _record_decision(
+        self, case_id, step_id, step, inputs, event, result, item=_MISSING
+    ) -> None:
         from .agent_steps import agent_values_read
 
         names = list(step.get("decisions") or []) or list(step.get("required") or [])
+        outputs = result["output"]
+        if not names:
+            # The decisions evaluated, in order (with forEach, any item's).
+            for each in outputs if isinstance(outputs, list) else [outputs]:
+                names.extend(name for name in each if name not in names)
         self.cases.append_event(
             case_id,
             "decision_evaluated",
@@ -650,11 +828,13 @@ class StepRunner:
                     "model": step.get("model", ""),
                     **dict(event),
                     "outcome": result["status"],
-                    "outputs": result["output"],
-                    "decisionNames": names or list(result["output"]),
+                    "outputs": outputs,
+                    "decisionNames": names,
                     "reason": result.get("reason", ""),
                     "missing": result.get("missing") or [],
                     **agent_values_read(step, getattr(self, "_agent_outputs", None)),
+                    # One item of a decision with forEach, from 0 (``fold`` skips it).
+                    **({} if item is _MISSING else {"item": item}),
                 }
             ),
         )
@@ -665,34 +845,65 @@ class StepRunner:
             return self._lookup_policy(case, step_id, args)
         if service == "accumulator":
             return self._lookup_accumulators(case, step_id, args)
+        if service == "record":
+            return self._lookup_record(case, step_id, step, args)
         raise StepRefusal(f"lookup of {service!r} is not available in this release")
 
-    def _not_found(self, case_id: str, step_id: str, service: str) -> dict[str, Any]:
+    def _not_found(
+        self, case_id: str, step_id: str, service: str, **recorded: Any
+    ) -> dict[str, Any]:
+        """``service`` found nothing: ``lookup_result`` says so, with ``recorded``."""
         self.cases.append_event(
             case_id,
             "lookup_result",
             actor=SYSTEM,
             step_id=step_id,
-            output={"service": service, "found": False},
+            output={"service": service, "found": False, **recorded},
         )
         return {
             "status": "not_found",
             "output": {},
-            "reason": "the policy was not found",
+            "reason": f"the {service} was not found",
         }
 
     def _lookup_policy(self, case, step_id, args) -> dict[str, Any]:
-        case_id = case["caseId"]
         try:
             _, policy = self._policy(step_id, args)
         except PolicyNotFound:
-            return self._not_found(case_id, step_id, "policy")
-        reference = policy.get("ruleSet") or {}
+            return self._not_found(case["caseId"], step_id, "policy")
+        return self._bind_rule_set(case, step_id, "policy", policy)
+
+    def _bind_rule_set(
+        self,
+        case: Mapping[str, Any],
+        step_id: str,
+        service: str,
+        record: Mapping[str, Any],
+        **recorded: Any,
+    ) -> dict[str, Any]:
+        """The ``ok`` result of a lookup whose record binds the case's rule set: a
+        policy, or a record with a ``ruleSet`` member.
+
+        ``ruleSet: {id, revision?}`` names the rule set and its revision, or else its
+        live one; a null ``ruleSet`` or an empty id names none. The revision must be
+        approved (a calibration case may test a draft); a case bound to another rule
+        set refuses, and so does a ``ruleSet`` of another shape. ``lookup_result``
+        records the binding and the parameters that applied, with ``recorded``. The
+        output is the record with ``ruleSet`` resolved and the parameters' values at
+        ``terms``."""
+        case_id = case["caseId"]
+        reference = record.get("ruleSet")
+        revision = reference.get("revision") if isinstance(reference, Mapping) else None
+        if reference is not None and (
+            not isinstance(reference, Mapping)
+            or not isinstance(reference.get("id"), str)
+            or (revision and not str(revision).isdecimal())
+        ):
+            raise StepRefusal(f"the {service}'s ruleSet is not {{id, revision?}}")
         resolved: Optional[dict[str, Any]] = None
-        terms: dict[str, Any] = {}
-        if reference.get("id"):
-            rule_set_id = str(reference["id"])
-            revision = reference.get("revision")
+        parameters: dict[str, dict[str, Any]] = {}
+        if reference and reference["id"]:
+            rule_set_id = reference["id"]
             try:
                 if not revision:
                     revision = self.definitions.get("ruleSet", rule_set_id)[
@@ -700,40 +911,57 @@ class StepRunner:
                     ]
                 if not revision:
                     raise StepRefusal(
-                        f"the policy's rule set {rule_set_id} has no approved revision"
+                        f"the {service}'s rule set {rule_set_id} has no approved "
+                        "revision"
                     )
                 rev = self._revision("ruleSet", rule_set_id, int(revision))
             except DefinitionNotFound as error:
                 raise StepRefusal(
-                    f"the policy's rule set {rule_set_id} does not exist"
+                    f"the {service}'s rule set {rule_set_id} does not exist"
                 ) from error
-            # A calibration run may test a draft rule set through its fixture policy.
+            # A calibration run may test a draft rule set through its fixture policy
+            # or a scripted record.
             allowed = (
                 ("approved", "draft") if self._script is not None else ("approved",)
             )
             if rev["status"] not in allowed:
                 raise StepRefusal(
-                    f"the policy's rule set {rule_set_id} revision {revision} is "
+                    f"the {service}'s rule set {rule_set_id} revision {revision} is "
                     f"{rev['status']}, not approved"
                 )
             resolved = {"id": rule_set_id, "revision": int(revision)}
-            terms = resolved_terms(RuleSet.model_validate(rev["ruleSet"]), policy)
+            parameters = resolved_parameters(
+                RuleSet.model_validate(rev["ruleSet"]),
+                record,
+                record_name=(
+                    "the policy record" if service == "policy" else f"the {service}"
+                ),
+            )
         bound = case.get("ruleSet") or {}
         if bound.get("id") and bound != resolved:
             raise StepRefusal(
                 f"the case is bound to rule set {bound['id']} revision "
-                f"{bound.get('revision')}, and this policy names another"
+                f"{bound.get('revision')}, and this {service} names another"
             )
+        # The parameters that applied, with where each came from, so the case record
+        # shows what the rules were given. Case data: recorded, never logged.
         self.cases.append_event(
             case_id,
             "lookup_result",
             actor=SYSTEM,
             step_id=step_id,
-            output={"service": "policy", "found": True, "ruleSet": resolved},
+            output={
+                "service": service,
+                "found": True,
+                **recorded,
+                "ruleSet": resolved,
+                "parameters": storable(parameters),
+            },
         )
         if resolved and not bound.get("id"):
             self.cases.update_meta(case_id, ruleSet=resolved)
-        output = {**plain(policy), "ruleSet": resolved, "terms": terms}
+        terms = {name: entry["value"] for name, entry in parameters.items()}
+        output = {**plain(record), "ruleSet": resolved, "terms": terms}
         return {"status": "ok", "output": output}
 
     def _plans(self, case) -> tuple[Optional[RuleSet], dict[str, str]]:
@@ -750,9 +978,18 @@ class StepRunner:
         terms_of: Mapping[str, str],
         used: Mapping[str, Any],
     ) -> dict[str, dict[str, str]]:
-        terms = resolved_terms(rule_set, policy) if rule_set is not None else {}
+        terms = (
+            resolved_terms(rule_set, policy, {terms_of[name] for name in used})
+            if rule_set is not None
+            else {}
+        )
         out = {}
         for name, used_value in used.items():
+            if terms_of[name] not in terms:
+                raise StepRefusal(
+                    f"accumulator {name!r} has no plan amount: its term "
+                    f"{terms_of[name]!r} has no value when the policy is looked up"
+                )
             plan = Decimal(terms[terms_of[name]])
             spent = Decimal(str(used_value))
             out[name] = {
@@ -808,6 +1045,97 @@ class StepRunner:
                 "accumulators": accumulators,
             },
         }
+
+    def _lookup_record(self, case, step_id, step, args) -> dict[str, Any]:
+        """Read ``<prefix><id>.json`` from the InputBucket. The output is the record, a
+        JSON object of at most ``documents.MAX_OUTPUT_BYTES``, and ``lookup_result``
+        names its key and version; a record that names a rule set binds it
+        (``_record_found``). A missing file is not found; a file that is not a JSON
+        object, or is too large, refers. Any other read fault is raised, so a
+        throttled read is retried."""
+        from botocore.exceptions import ClientError
+
+        from ..s3_targets import assert_object_name
+        from .documents import MAX_OUTPUT_BYTES, ObjectTooLarge, read_s3_json
+
+        case_id = case["caseId"]
+        if not isinstance(args, Mapping):
+            raise StepRefusal(f"the args of {step_id} did not evaluate to an object")
+        record_id = args.get("id")
+        if not isinstance(record_id, str) or not record_id.strip():
+            raise StepRefusal(
+                "the record id is missing",
+                missing=[{"item": "id", "required_by": step_id}],
+            )
+        record_id = record_id.strip()
+        try:
+            # One key segment, so case data cannot name another folder.
+            assert_object_name(record_id, what="the record id")
+        except ValueError as error:
+            raise StepRefusal(str(error)) from error
+        key = f"{step.get('prefix') or ''}{record_id}.json"
+        if self._script is not None:
+            return self._scripted_record(case, step_id, key)
+        if self.s3 is None or not self.input_bucket:
+            raise StepRefusal("this stack cannot read records")
+        too_large = (
+            f"the record of {step_id} is larger than a step result can hold "
+            f"({MAX_OUTPUT_BYTES} bytes)"
+        )
+        try:
+            record, version_id = read_s3_json(
+                self.s3, self.input_bucket, key, max_bytes=MAX_OUTPUT_BYTES
+            )
+        except ObjectTooLarge as error:
+            raise StepRefusal(too_large) from error
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "NoSuchKey":
+                raise
+            return self._not_found(case_id, step_id, "record", key=key)
+        except ValueError as error:
+            raise StepRefusal(f"the record of {step_id} is not JSON") from error
+        if not isinstance(record, Mapping):
+            raise StepRefusal(f"the record of {step_id} is not a JSON object")
+        output = plain(record)
+        try:
+            size = len(json.dumps(output, allow_nan=False))
+        except ValueError as error:  # NaN or Infinity, which JSON has no value for
+            raise StepRefusal(f"the record of {step_id} is not JSON") from error
+        if size > MAX_OUTPUT_BYTES:
+            raise StepRefusal(too_large)
+        return self._record_found(case, step_id, output, key=key, versionId=version_id)
+
+    def _scripted_record(self, case, step_id: str, key: str) -> dict[str, Any]:
+        """A calibration case's record lookup: the script's ``records.<stepId>``, read
+        as a file's record is, and never the InputBucket. A step the script gives no
+        record finds none, as a policy number the fixture lacks is not found."""
+        scripted = ((self._script or {}).get("records") or {}).get(step_id)
+        if scripted is None:
+            return self._not_found(case["caseId"], step_id, "record", key=key)
+        return self._record_found(
+            case, step_id, plain(storable(scripted)), key=key, scripted=True
+        )
+
+    def _record_found(
+        self,
+        case: Mapping[str, Any],
+        step_id: str,
+        record: Mapping[str, Any],
+        **recorded: Any,
+    ) -> dict[str, Any]:
+        """A record lookup found ``record``. A record with a ``ruleSet`` member binds
+        the case's rule set as a policy does (``_bind_rule_set``). Any other record is
+        the output as it is, and ``lookup_result`` records ``recorded``."""
+        if "ruleSet" in record:
+            return self._bind_rule_set(case, step_id, "record", record, **recorded)
+        self.cases.append_event(
+            case["caseId"],
+            "lookup_result",
+            actor=SYSTEM,
+            step_id=step_id,
+            output={"service": "record", "found": True, **recorded},
+        )
+        return {"status": "ok", "output": plain(record)}
 
     def _accumulate(self, case, step_id, step, args) -> dict[str, Any]:
         case_id = case["caseId"]
@@ -989,6 +1317,7 @@ class StepRunner:
                 "verdict": verdict["verdict"],
                 "label": verdict.get("label", ""),
                 "amount": verdict.get("amount"),
+                "missing": verdict.get("missing") or [],
             },
         )
         self._finish_calibration(case)
@@ -1031,7 +1360,7 @@ class StepRunner:
                 "label": str(step.get("label") or ""),
                 "amount": money,
                 "reasons": _reasons(args.get("reasons")) + _routed(step, args),
-                "missing": [],
+                "missing": _verdict_missing(args.get("missing"), step_id),
             },
         )
 
@@ -1070,9 +1399,19 @@ class StepRunner:
     def _tasks(self) -> TaskStore:
         return TaskStore(self.cases.table)
 
+    def _waiting(self, item: Any, token: str) -> dict[str, Any]:
+        """The step waits on its review item, under this invoke's token."""
+        case = item.case
+        self._tasks().put_token(case.case_id, case.step_id, case.seq, token)
+        return {"status": "waiting", "output": {"taskId": case.correlation_id}}
+
     def _human_task(self, case, step_id, step, args) -> dict[str, Any]:
-        """Create the step's task and return; the execution waits for its token."""
-        from ..review_queues.questionnaire import Questionnaire
+        """Put the step's review item in its queue and return; the execution waits for
+        its token, which the item's result resumes (``documents.DocumentSignal``)."""
+        from ..review_queues.exceptions import ReviewConflict, ReviewValidationError
+        from ..review_queues.keys import case_item_key
+        from ..review_queues.models import CaseSubject
+        from ..review_queues.parts import content_parts
         from .models import HumanTaskStep, WorkflowDefinition, _walk
 
         case_id = case["caseId"]
@@ -1081,12 +1420,12 @@ class StepRunner:
             raise TaskRefused(f"{step_id} was invoked without a task token")
         if self._script is not None:
             return self._scripted_task(case, step_id, step, token)
-        tasks = self._tasks()
-        live = tasks.live_task(case_id, step_id)
+        if self.review_items is None:
+            raise TaskRefused("this stack has no review queues for human tasks")
+        live = self.review_items.live_case_item(case_id, step_id)
         if live is not None:
             # A retried invoke of the same state: its token is the live one now.
-            tasks.put_token(case_id, step_id, int(live["seq"]), token)
-            return {"status": "waiting", "output": {"taskId": live["taskId"]}}
+            return self._waiting(live, token)
         workflow = case["workflow"]
         rev = self._revision("workflow", workflow["id"], int(workflow["revision"]))
         definition = WorkflowDefinition.model_validate(rev["definition"])
@@ -1100,61 +1439,88 @@ class StepRunner:
         if task_type is None:
             raise TaskRefused(f"the revision has no task type {model.task_type!r}")
         try:
-            parts, dropped = content_parts(
-                storable(args) if args is not None else None, list(task_type.content)
-            )
-        except TaskError as error:
-            raise TaskRefused(str(error)) from error
+            parts, dropped = content_parts(args, task_type.content)
+        except ReviewValidationError as error:
+            raise TaskRefused(error.message) from error
         queue = model.queue or task_type.queue or f"wf-{workflow['id']}"
-        title = model.title or task_type.title
-        questionnaire = Questionnaire(
-            id=f"{workflow['id']}.{model.task_type}",
-            version=int(workflow["revision"]),
-            questions=list(task_type.questionnaire.questions),
-        ).model_dump(mode="json")
+        # Read past the cache, which can seed the Default queue. Until a workflow
+        # writes its queues' questions, the queue must already ask the task type's.
+        asked = self.review_items.directory.queue_defs.read_current(queue)
+        if (
+            asked is None
+            or not asked.enabled
+            or not task_type.questionnaire.same_questions(asked.questionnaire)
+        ):
+            raise TaskRefused(
+                f"review queue {queue} is missing, off, or does not ask task type "
+                f"{model.task_type}'s questions"
+            )
+        step_title = (model.title or task_type.title)[:200]
+        now = now_iso()
+        times = {
+            "dueAt": _iso_after(now, task_type.sla_seconds)
+            if task_type.sla_seconds
+            else None,
+            "expiresAt": _iso_after(now, model.timeout_seconds),
+        }
         created = self.cases.append_event(
             case_id,
             "task_created",
             actor=SYSTEM,
             step_id=step_id,
-            title=title,
+            title=step_title,
             output={
                 "taskType": model.task_type,
-                "queue": queue,
+                "queue": asked.id,
                 "questionnaire": {
-                    "id": questionnaire["id"],
-                    "version": questionnaire["version"],
+                    "id": asked.questionnaire.id,
+                    "version": asked.questionnaire.version,
                 },
                 "contentTypes": [part["type"] for part in parts],
                 "droppedParts": dropped,
+                "itemKey": case_item_key(case_id, step_id),
+                **times,
             },
         )
+        seq = int(created["seq"])
+        subject = CaseSubject(
+            case_id=case_id,
+            workflow_id=workflow["id"],
+            workflow_name=definition.name[:200] or None,
+            workflow_revision=int(workflow["revision"]),
+            step_id=step_id,
+            step_title=step_title,
+            seq=seq,
+            correlation_id=task_id(case_id, step_id, seq),
+            title=case_title(case)[:200],
+            reason=_reason(parts),
+            due_at=times["dueAt"],
+            timeout_at=times["expiresAt"],
+            test=bool(case.get("test")),
+        )
         try:
-            task = tasks.create(
-                case_id=case_id,
-                step_id=step_id,
-                seq=int(created["seq"]),
-                workflow=workflow,
-                task_type=model.task_type,
-                title=title,
-                queue=queue,
+            self.review_items.create_case_item(
+                subject,
+                queue=asked.id,
+                questionnaire_version=asked.questionnaire.version,
                 content=parts,
-                questionnaire=questionnaire,
-                timeout_seconds=model.timeout_seconds,
-                sla_seconds=task_type.sla_seconds,
-                token=token,
-                test=bool(case.get("test")),
             )
-        except TaskConflict:
+        except ReviewConflict:
             # A concurrent attempt created it first: hand it this attempt's token.
-            live = tasks.live_task(case_id, step_id)
+            live = self.review_items.live_case_item(case_id, step_id)
             if live is None:
                 raise
-            tasks.put_token(case_id, step_id, int(live["seq"]), token)
-            return {"status": "waiting", "output": {"taskId": live["taskId"]}}
-        self.cases.set_status(case_id, "waiting", waitingOn=waiting_on_task(task))
+            return self._waiting(live, token)
+        except ReviewValidationError as error:
+            raise TaskRefused(error.message) from error
+        self._tasks().put_token(case_id, step_id, seq, token)
+        self.cases.set_status(
+            case_id,
+            "waiting",
+            waitingOn=waiting_on_task({"stepId": step_id, "createdAt": now, **times}),
+        )
         self.metrics.case_metric(case, "TasksCreated", 1, TaskType=model.task_type)
-        return {"status": "waiting", "output": {"taskId": task["taskId"]}}
+        return {"status": "waiting", "output": {"taskId": subject.correlation_id}}
 
     def _scripted_task(self, case, step_id, step, token) -> dict[str, Any]:
         """A calibration case's human task: no task is created; the script's answers,
@@ -1232,9 +1598,12 @@ class StepRunner:
         self, case, step_id, step, args, *, kind: str
     ) -> Optional[dict[str, Any]]:
         """A calibration case's scripted document result for a ``run_profile`` or
-        ``wait_document`` step, resolved at once: ``{class, facts, key?}`` in the case's
-        ``documents`` under the step id. None when the script names a document to
-        process instead (``run_profile`` only), or nothing for the step."""
+        ``wait_document`` step, resolved at once: ``{class, facts, sections?, key?}`` in
+        the case's ``documents`` under the step id, where ``sections`` lists ``{class,
+        pages, facts}`` as a processed document's do. None when the script names a
+        document to process instead (``run_profile`` only), or nothing for the step."""
+        from .documents import result_sections
+
         entry = ((self._script or {}).get("documents") or {}).get(step_id)
         if not isinstance(entry, Mapping) or "facts" not in entry:
             return None
@@ -1250,6 +1619,7 @@ class StepRunner:
             )
         key = str(entry.get("key") or f"calibration/{step_id}")
         facts = storable(dict(entry["facts"]))
+        sections = storable(result_sections(entry.get("sections") or []))
         if kind == "wait_document":
             self.cases.append_event(
                 case["caseId"],
@@ -1271,7 +1641,7 @@ class StepRunner:
                 "status": "COMPLETED",
                 "class": document_class,
                 "facts": facts,
-                "sections": [],
+                "sections": sections,
                 "key": key,
                 "label": str(step.get("title") or ""),
                 "method": "calibration",
@@ -1282,10 +1652,25 @@ class StepRunner:
             "status": "COMPLETED",
             "class": document_class,
             "facts": wire(facts),
+            "sections": wire(sections),
             "documentKey": key,
         }
         self._resolve_token(token, {"status": "ok", "output": output})
         return {"status": "ok", "output": output}
+
+    def _end_task(self, case_id: str, created: Mapping[str, Any]) -> bool:
+        """End, unanswered, the task a ``task_created`` event made: take its token, so
+        its item's result resumes nothing afterwards, and withdraw its review item as
+        expired if it is open or claimed. False when neither was left to end: the
+        item's result took the token first and resumes the step."""
+        step_id = created["stepId"]
+        taken = self._tasks().take_token(case_id, step_id, created["seq"]) is not None
+        items = self.review_items
+        live = items.live_case_item(case_id, step_id) if items is not None else None
+        withdrawn = live is not None and items.expire_case_item(
+            live.doc_key, live.cycle_id
+        )
+        return taken or withdrawn
 
     def _expire_task(
         self,
@@ -1295,19 +1680,26 @@ class StepRunner:
         reason: str,
         case: Optional[Mapping[str, Any]] = None,
     ) -> None:
-        expired = self._tasks().expire(case_id, step_id, reason=reason)
-        if expired is None:
+        waiting = {e["stepId"]: e for e in live_tasks(self.cases.events(case_id))}
+        created = waiting.get(step_id)
+        if created is None or not self._end_task(case_id, created):
             return
         self.metrics.case_metric(
-            case, "TasksExpired", 1, TaskType=str(expired.get("taskType") or "")
+            case,
+            "TasksExpired",
+            1,
+            TaskType=str(created["output"].get("taskType") or ""),
         )
         self.cases.append_event(
             case_id,
             "task_expired",
             actor=SYSTEM,
             step_id=step_id,
-            title=title or expired.get("title") or "",
-            output={"taskId": expired["taskId"], "reason": reason},
+            title=title or created["title"],
+            output={
+                "taskId": task_id(case_id, step_id, created["seq"]),
+                "reason": reason,
+            },
         )
         self.cases.set_status(case_id, "running", waitingOn=None)
 
@@ -1397,18 +1789,14 @@ class StepRunner:
             return None
         if case["status"] in ("closed", "failed"):
             return None
-        for task in self._tasks().case_tasks(case_id):
-            if task["status"] in LIVE_STATUSES:
-                expired = self._tasks().expire(
-                    case_id, task["stepId"], reason=f"the execution {status.lower()}"
+        for created in live_tasks(self.cases.events(case_id)):
+            if self._end_task(case_id, created):
+                self.metrics.case_metric(
+                    case,
+                    "TasksExpired",
+                    1,
+                    TaskType=str(created["output"].get("taskType") or ""),
                 )
-                if expired is not None:
-                    self.metrics.case_metric(
-                        case,
-                        "TasksExpired",
-                        1,
-                        TaskType=str(expired.get("taskType") or ""),
-                    )
         self.cases.append_event(
             case_id,
             "error",
@@ -1510,6 +1898,13 @@ def record_refusal(
     )
 
 
+def _reason(parts: list[dict[str, Any]]) -> Optional[str]:
+    """The text of a task's ``reason`` part, which its review item shows."""
+    data = next((p["data"] for p in parts if p["type"] == "reason"), None)
+    text = data.get("text") if isinstance(data, Mapping) else data
+    return text[:2000] if isinstance(text, str) and text else None
+
+
 def _reasons(value: Any) -> list[Any]:
     if value is None:
         return []
@@ -1532,8 +1927,34 @@ def _missing(value: Any) -> list[dict[str, str]]:
     ]
 
 
+def _verdict_missing(value: Any, step_id: str) -> list[dict[str, str]]:
+    """A verdict step's ``missing``: ``[{item, required_by}]``, as a decision step
+    names a missing input, with ``required_by`` the step when not given. One object is
+    a list of one, as JSONata gives a single match. Anything else refuses the verdict;
+    the reason names no value."""
+    if value is None:
+        return []
+    out: list[dict[str, str]] = []
+    for entry in value if isinstance(value, list) else [value]:
+        entry = entry if isinstance(entry, Mapping) else {}
+        item, by = entry.get("item"), entry.get("required_by")
+        if (
+            not isinstance(item, str)
+            or not item.strip()
+            or (by is not None and not isinstance(by, str))
+            or set(entry) - {"item", "required_by"}
+        ):
+            raise StepRefusal(
+                "the verdict's missing must be a list of {item, required_by?} with "
+                "text items"
+            )
+        out.append({"item": item, "required_by": by or step_id})
+    return out
+
+
 _KINDS = {
     "decision": StepRunner._decision,
+    "decision_item": StepRunner._decision_item,
     "lookup": StepRunner._lookup,
     "accumulate": StepRunner._accumulate,
     "verdict": StepRunner._verdict,

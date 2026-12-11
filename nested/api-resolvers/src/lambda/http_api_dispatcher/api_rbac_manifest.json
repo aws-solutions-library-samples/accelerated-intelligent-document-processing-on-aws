@@ -10,6 +10,9 @@
       "Admin",
       "Author"
     ],
+    "activateRevision": [
+      "Admin"
+    ],
     "addDocumentsToTestSet": [
       "Admin"
     ],
@@ -100,6 +103,10 @@
       "Viewer"
     ],
     "compareTestRuns": [
+      "Admin",
+      "Author"
+    ],
+    "compileRevision": [
       "Admin",
       "Author"
     ],
@@ -217,6 +224,10 @@
     ],
     "deleteUser": [
       "Admin"
+    ],
+    "diffCalibrationSet": [
+      "Admin",
+      "Author"
     ],
     "estimateReviewEffort": [
       "Admin",
@@ -510,6 +521,10 @@
       "Author"
     ],
     "listCalibrationRuns": [
+      "Admin",
+      "Author"
+    ],
+    "listCalibrationSetVersions": [
       "Admin",
       "Author"
     ],

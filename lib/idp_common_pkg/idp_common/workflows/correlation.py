@@ -9,7 +9,8 @@ identifier. Two halves, one per function:
 
 * ``WaitRegistrar`` runs in the workflow step function. A compiled ``wait_document``
   task invokes it with a task token and waits. It reads the case's identifier named by
-  the step's ``correlateBy`` (a case without one refers at once), stores a **waiter**,
+  the step's ``correlateBy`` (a case without one refers at once, and so does a step
+  whose ``profile`` the stack does not have), stores a **waiter**,
   ``WAIT#<correlateBy>#<value>`` / ``CASE#<caseId>#<stepId>``, and the task token under
   the case (``TOKEN#<stepId>``, as a run_profile step does), records ``wait_started``,
   sets the case ``waiting`` and returns. When the step can match on an extracted field,
@@ -27,12 +28,18 @@ identifier. Two halves, one per function:
      carry as an attribute (an attribute that names another value is never overruled
      by an extracted one).
 
-  Exactly one live waiter, whose ``documentClass`` (if any) is the document's class,
-  is resolved: ``wait_resolved`` and ``document_result`` are recorded, and the token
-  succeeds with ``{status, class, facts, documentKey}``, the shape a run_profile step's
-  result has. No waiter: nothing happens. Two or more: nothing is attached to any case;
-  the ``WorkflowCorrelationAmbiguous`` metric counts it and the log records how many
-  matched. A triage task for that document is a later slice.
+  A waiter counts while it is before its deadline, when its ``profile`` (if any) is the
+  one the host processed the document under (``ConfigVersion`` on the tracking row),
+  and when its ``documentClass`` (if any) is the document's class. The profile comes
+  first, because the class and the facts are that profile's reading. Exactly one
+  waiter that counts is resolved: ``wait_resolved`` and ``document_result`` are
+  recorded, and the token succeeds with ``{status, class, facts, sections,
+  documentKey}``, the shape a run_profile step's result has. No waiter: nothing
+  happens; when a waiter was passed over only for its profile, the log says so and the
+  wait goes on, so a reprocess under the step's profile can still resolve it. Two or
+  more: nothing is attached to any case; the ``WorkflowCorrelationAmbiguous`` metric
+  counts it and the log records how many matched. A triage task for that document is
+  a later slice.
 
 The 15-minute sweeper fails a waiter past its deadline with ``DocumentTimedOut`` and
 deletes a waiter whose case has ended or whose token is no longer the step's.
@@ -69,6 +76,7 @@ from .documents import (
     TOKEN_PREFIX,
     TaskTokens,
     document_facts,
+    result_sections,
     token_key,
 )
 from .metrics import WorkflowMetrics
@@ -187,6 +195,10 @@ def _delete_if_token(table: Any, key: Mapping[str, str], token: str) -> None:
 class WaitRegistrar:
     cases: CaseStore
     tokens: TaskTokens
+    #: Whether a configuration profile of this name exists on the stack. None where
+    #: the step function reads no configuration table: a step's profile is then not
+    #: checked when it registers.
+    profile_exists: Optional[Callable[[str], bool]] = None
     clock: Callable[[], float] = field(default=time.time, repr=False)
 
     def register(
@@ -242,6 +254,16 @@ class WaitRegistrar:
             raise StepRefusal(
                 f"the case has no {correlate_by} identifier, which {step_id} waits on"
             )
+        profile = str(step.get("profile") or "")
+        if (
+            profile
+            and self.profile_exists is not None
+            and not self.profile_exists(profile)
+        ):
+            raise StepRefusal(
+                f"{step_id} names profile {profile!r}, which is not a configuration "
+                "profile of this stack"
+            )
         match_fact = str(step.get("matchFact") or "") or correlate_by
         document_class = str(step.get("documentClass") or "")
         entered = str(args.get("enteredTime") or "")
@@ -282,6 +304,8 @@ class WaitRegistrar:
             "correlateBy": correlate_by,
             "matchFact": match_fact,
             "documentClass": document_class,
+            # Empty: a document processed under any profile counts.
+            "profile": profile,
             "title": str(step.get("title") or ""),
             # As a run_profile step's (documents): for the DefaultRefer metric.
             "referDefault": bool(step.get("referDefault")),
@@ -323,6 +347,7 @@ class WaitRegistrar:
                 "correlateBy": correlate_by,
                 "matchFact": match_fact,
                 "documentClass": document_class,
+                "profile": profile,
                 "since": since,
                 "expiresAt": expires_at,
             },
@@ -343,8 +368,10 @@ class WaitRegistrar:
                         "expiresAt": expires_at,
                         "waitingFor": correlate_by,
                         # Definition-level names a UI can show ("Waiting for Vet
-                        # Notes"); never an identifier value.
+                        # Notes", and the profile to send it under); never an
+                        # identifier value.
                         "documentClass": document_class or "",
+                        "profile": profile,
                         "title": str(step.get("title") or ""),
                     },
                 },
@@ -472,6 +499,10 @@ class DocumentCorrelator:
             return cached[0]
 
         attributes = getattr(document, "attributes", None) or {}
+        # The profile the host processed the document under, as its intake resolved it.
+        profile = str(getattr(document, "config_version", None) or "")
+        # The waiters passed over only because they read another profile's documents.
+        other_profile: set[tuple[str, str]] = set()
         carried: set[str] = set()
         found: list[dict[str, Any]] = []
         for name in sorted(attributes):
@@ -481,7 +512,7 @@ class DocumentCorrelator:
             carried.add(str(name))
             found += self._waiters(str(name), value)
         method = "identifier"
-        candidates = self._live(found, facts)
+        candidates = self._live(found, facts, profile, other_profile)
         if not candidates:
             method = "extracted"
             found = []
@@ -498,8 +529,16 @@ class DocumentCorrelator:
                     for w in self._waiters(correlate_by, value)
                     if (w.get("matchFact") or correlate_by) == match_fact
                 ]
-            candidates = self._live(found, facts)
+            candidates = self._live(found, facts, profile, other_profile)
         if not candidates:
+            if other_profile:
+                logger.info(
+                    "workflow correlation: %d waiting step(s) match this document but "
+                    "read documents processed under another profile; it was attached "
+                    "to none, and they go on waiting",
+                    len(other_profile),
+                )
+                return "other-profile"
             logger.info("workflow correlation: no step waits for this document")
             return "unmatched"
         if len(candidates) > 1:
@@ -547,19 +586,33 @@ class DocumentCorrelator:
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def _live(
-        self, found: list[dict[str, Any]], facts: Callable[[], tuple[str, Any, Any]]
+        self,
+        found: list[dict[str, Any]],
+        facts: Callable[[], tuple[str, Any, Any]],
+        profile: str,
+        other_profile: set[tuple[str, str]],
     ) -> list[dict[str, Any]]:
-        """The waiters that can take this document: not past their deadline, and of
-        the document's class when they name one. One per waiter key."""
+        """The waiters that can take this document: not past their deadline, reading
+        the profile it was processed under when they name one, and of its class when
+        they name one. One per waiter key. A waiter passed over for its profile alone
+        is added to ``other_profile``.
+
+        The profile is compared before the class: the class and the facts are what
+        that profile read, and mean nothing to a step that reads another."""
         now = self.clock()
         out: dict[tuple[str, str], dict[str, Any]] = {}
         for waiter in found:
+            key = (str(waiter["PK"]), str(waiter["SK"]))
             if now >= float(waiter.get("expiresAt") or 0):
+                continue
+            reads = str(waiter.get("profile") or "")
+            if reads and reads != profile:
+                other_profile.add(key)
                 continue
             wanted = str(waiter.get("documentClass") or "")
             if wanted and wanted.casefold() != str(facts()[0]).casefold():
                 continue
-            out[(str(waiter["PK"]), str(waiter["SK"]))] = waiter
+            out[key] = waiter
         return list(out.values())
 
     # --- resolving ------------------------------------------------------------------
@@ -628,6 +681,7 @@ class DocumentCorrelator:
             "status": SUCCESS_STATUS,
             "class": document_class,
             "facts": values,
+            "sections": result_sections(sections),
             "documentKey": document_key,
         }
         reason = ""
@@ -662,7 +716,11 @@ class DocumentCorrelator:
                         "status": SUCCESS_STATUS,
                         "class": document_class,
                         "facts": {} if reason else values,
-                        "sections": sections,
+                        "sections": (
+                            [{**s, "facts": {}} for s in sections]
+                            if reason
+                            else sections
+                        ),
                         "key": document_key,
                         "label": str(claimed.get("title") or ""),
                         "submission": since,

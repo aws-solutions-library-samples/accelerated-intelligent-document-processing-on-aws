@@ -299,6 +299,22 @@ def test_a_case_started_summary_falls_back_to_the_workflow_id():
     assert summarize(event) == "wf-1 case started"
 
 
+@pytest.mark.parametrize(
+    ("identifiers", "title"),
+    [
+        ({"region": "west", "order_number": "1042"}, "Order number 1042 · Region west"),
+        # The end of the id tells cases apart; its start is when the case began.
+        ({}, "Case 9f8e7d6c"),
+        (None, "Case 9f8e7d6c"),
+    ],
+)
+def test_a_case_is_titled_by_its_identifiers_in_words_by_name(identifiers, title):
+    from idp_common.workflows.cases import case_title
+
+    case = {"caseId": "c-0193a5b2c4d50000009f8e7d6c", "identifiers": identifiers}
+    assert case_title(case) == title
+
+
 # --- definitions ---------------------------------------------------------------------
 
 
@@ -530,6 +546,11 @@ def test_list_and_search_find_cases_and_page_with_caller_bound_tokens(api):
         (STARTER, "listCases", False),
         (DESIGNER, "approveRevision", False),
         (ADMIN, "approveRevision", True),
+        (DESIGNER, "compileRevision", True),
+        (VIEWER, "compileRevision", False),
+        (DESIGNER, "activateRevision", False),
+        (AUTHOR, "activateRevision", False),
+        (ADMIN, "activateRevision", True),
         (
             wf.Principal(
                 "service",
@@ -763,6 +784,39 @@ def test_a_redrafted_rule_set_reports_its_latest_policy_form(api):
 
 
 # --- listCases across workflows --------------------------------------------------------
+
+
+def test_list_cases_by_status_reads_the_status_from_the_cases_not_the_index(
+    api, monkeypatch
+):
+    """The case indexes project keys only, and DynamoDB refuses a filter on an attribute
+    an index doesn't project (a ValidationException; moto doesn't check it)."""
+    _draft(api)
+    _approve(api)
+    started = [
+        api.call(
+            AUTHOR,
+            "startCase",
+            {"workflowId": "pet-reimbursement", "inputs": {"policy_number": n}},
+        )["caseId"]
+        for n in ("x", "y")
+    ]
+    api.cases.table.update_item(
+        Key={"PK": f"CASE#{started[0]}", "SK": "META"},
+        UpdateExpression="SET #s = :s",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":s": "closed"},
+    )
+    sent = []
+    query = api.cases.table.query
+    monkeypatch.setattr(
+        api.cases.table, "query", lambda **kw: sent.append(kw) or query(**kw)
+    )
+    closed = api.call(
+        AUTHOR, "listCases", {"workflowId": "pet-reimbursement", "status": "closed"}
+    )["items"]
+    assert [c["caseId"] for c in closed] == [started[0]]
+    assert sent and all("FilterExpression" not in kw for kw in sent)
 
 
 def test_list_cases_without_a_workflow_lists_every_readable_case_newest_first(api):

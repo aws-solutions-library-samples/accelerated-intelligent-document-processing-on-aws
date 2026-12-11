@@ -11,8 +11,9 @@ as ``message`` and adds where it is and what kind it is:
   ``/dmn/claim~1assessment``). Pydantic's discriminator tag (the ``decision`` in its
   ``steps/0/decision/model``) is not a member of the document, so it is not in the
   pointer. A pointer to a member that is required and absent (``schema.required``,
-  ``schema.discriminator``, ``requires.missing_term``) names where it belongs: its
-  parent resolves and the last token does not. ``""`` is the whole document.
+  ``schema.discriminator``, ``requires.missing_term``, and a ``term.missing_*`` whose
+  member is absent) names where it belongs: its parent resolves and the last token does
+  not. ``""`` is the whole document.
 * ``code``: one of ``CODES``, stable across releases; the message's wording is not.
 * ``step_id`` (``stepId`` on the wire): the step the problem belongs to, when one does.
 
@@ -62,8 +63,11 @@ CODES: dict[str, str] = {
     "value.identifier": "correlateBy is not an identifier name",
     "value.queue": "a queue that is not a review queue id",
     # Expressions and exports.
+    "expr.delimiters": "an expression member whose value is not written {% … %}",
     "expr.states": "an expression reads $states",
     "expr.output": "an expression reads $output where it has none",
+    "expr.item": "an expression reads $item outside the inputs of a decision with "
+    "forEach",
     "export.reserved_key": "an export writes a context key the runtime owns",
     # Human task types.
     "task.no_questions": "a task type whose questionnaire has no questions",
@@ -83,10 +87,34 @@ CODES: dict[str, str] = {
     "objects",
     "trigger.unknown_input": "a trigger maps an input the input schema does not "
     "declare",
+    "trigger.document_mapped": "an s3 trigger names an input as a document and also "
+    "maps it",
     "trigger.queue_not_sqs": "an sqs trigger names a binding that is not an SQS queue",
     "trigger.duplicate_queue": "two sqs triggers of one definition name the same queue",
+    # Lookups.
+    "lookup.prefix_outside_root": "a record lookup's prefix is absent or not under "
+    "the records root",
+    "lookup.prefix_invalid": "a record lookup's prefix is not a usable key prefix",
+    "lookup.unused_prefix": "a prefix on a lookup that is not a record lookup",
     # Rule sets.
+    "term.name": "a term name that is not a lowercase word",
+    "term.missing_value": "a document or owner-set term with no value",
+    "term.missing_cite": "a document term with no cite, or a cite with no section",
+    "term.missing_note": "an owner-set term with no note",
+    "term.missing_lookup": "a lookup term with no lookup",
+    "term.lookup_service": "a lookup term that names a service other than policy "
+    "or record",
+    "term.lookup_field": "a lookup term whose field is not a dotted path",
+    "term.computed_value": "a computed term that has a value",
+    "term.missing_expression": "a computed term with no expression",
+    "term.missing_decision": "a computed term that no model has a decision of the "
+    "same name for",
+    "term.unused_member": "a lookup on a term that is not a lookup, or an expression "
+    "on one that is not computed",
+    "term.override_source": "declarationsOverride names a computed term, or a lookup "
+    "term that reads another field",
     "accumulator.term_not_money": "an accumulator's term is not a money term",
+    "accumulator.term_computed": "an accumulator's term is computed",
     "requires.missing_term": "a term the template requires is absent",
     "requires.term_type": "a term the template requires has another type",
     "requires.missing_decision": "a decision the template requires is in no model",
@@ -122,6 +150,8 @@ _SCHEMA_CODES: dict[str, str] = {
     "less_than_equal": "schema.range",
     "value_error": "schema.value",
     "assertion_error": "schema.value",
+    # An export's ``as`` or a task type's ``override.when`` not written {% … %}.
+    "jsonata_delimiters": "expr.delimiters",
 }
 #: Pydantic error types that mean the value has the wrong JSON type.
 _TYPE_ERRORS = frozenset(

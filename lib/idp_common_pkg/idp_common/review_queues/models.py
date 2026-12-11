@@ -11,12 +11,13 @@ them from the state. API shapes live in :mod:`.api_models`.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .keys import queue_partition
+from .keys import CASE_PART_PATTERN, is_case_key, queue_partition
 from .statuses import ReviewResult, ReviewStatus
 
 #: The top-level key of a section result that holds its review record, written
@@ -218,11 +219,71 @@ class ReviewResultEntry(_Record):
         return ReviewResult(self.review_result)
 
 
+#: What an item is about: a document's review, or a step of a workflow case.
+Subject = Literal["document", "case"]
+
+
+class CaseDocument(_Record):
+    """A document a case item names."""
+
+    object_key: str = Field(min_length=1, max_length=1024)
+    label: Optional[str] = Field(default=None, max_length=200)
+
+
+class CaseSubject(_Record):
+    """The workflow case a case item is about, fixed when the item is created.
+
+    Stored as the map ``Case`` on the item. Times are ISO 8601 with an offset, and
+    are kept in UTC to the millisecond, so they compare as text.
+    """
+
+    case_id: str = Field(pattern=CASE_PART_PATTERN)
+    workflow_id: str
+    #: The workflow's name; ``None`` when it has none.
+    workflow_name: Optional[str] = Field(default=None, max_length=200)
+    workflow_revision: int
+    #: The step that created the item, and the seq of its ``task_created`` event.
+    step_id: str = Field(pattern=CASE_PART_PATTERN)
+    #: What the step asks of the person: the step's title, else its task type's.
+    step_title: Optional[str] = Field(default=None, max_length=200)
+    seq: int
+    #: What the workflow knows the item by when its result comes back.
+    correlation_id: str = Field(min_length=1, max_length=256)
+    #: The case's title, made from its identifiers (``workflows.cases.case_title``).
+    #: An item created before ``step_title`` was kept holds the step's title here.
+    title: str = Field(min_length=1, max_length=200)
+    reason: Optional[str] = Field(default=None, max_length=2000)
+    due_at: Optional[str] = None
+    #: When the step times out: the item takes no ending after it.
+    timeout_at: Optional[str] = None
+    #: The documents the item names: none, one or several.
+    documents: list[CaseDocument] = Field(default_factory=list, max_length=50)
+    #: Set when a test case created the item.
+    test: bool = False
+
+    @field_validator("due_at", "timeout_at")
+    @classmethod
+    def _utc(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            raise ValueError("a time needs its offset")
+        utc = moment.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+        return utc.replace("+00:00", "Z")
+
+
 class ReviewItemRecord(_Record):
-    """The queue item of a document's current review cycle."""
+    """The queue item of a document's current review cycle, or of a case's step."""
 
     # Identity and placement
+    #: The document's key, or a case item's ``CASE#<caseId>#<stepId>``.
     doc_key: str
+    #: Set on a case item (``subject`` is ``case``).
+    case: Optional[CaseSubject] = None
+    #: A document's item, when a workflow case's step read the document: the case's
+    #: title (``routing.case_title_of``).
+    case_title: Optional[str] = Field(default=None, max_length=200)
     cycle_id: str
     profile: str
     config_revision: Optional[int] = None
@@ -326,6 +387,9 @@ class ReviewItemRecord(_Record):
     #: the queue asked no questions when it was queued, and on an item written
     #: before questionnaires existed or rewritten by a release that predates them.
     questionnaire_version: Optional[int] = None
+    #: The queue whose questionnaire that version is, when it is not ``queue``: a
+    #: case item keeps its questions when it is moved. ``None`` reads as ``queue``.
+    questionnaire_queue: Optional[str] = None
     #: ``edit``, ``view_only`` or ``hidden``; ``None`` reads as ``edit``.
     extracted_data: Optional[str] = None
     #: ``shown`` or ``not_shown``; ``None`` reads as ``shown``.
@@ -348,6 +412,15 @@ class ReviewItemRecord(_Record):
     @property
     def ref(self) -> QueueRef:
         return QueueRef(profile=self.profile, queue=self.queue)
+
+    @property
+    def subject(self) -> Subject:
+        """``case`` for an item under a case key, else ``document``.
+
+        Read from the key, so an item in a case partition is never taken for a
+        document, even one whose ``Case`` map is missing.
+        """
+        return "case" if is_case_key(self.doc_key) else "document"
 
     @property
     def extracted_data_mode(self) -> str:

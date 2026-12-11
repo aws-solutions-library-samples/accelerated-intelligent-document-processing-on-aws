@@ -1,9 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The step function's run_profile wiring: the profile check reads the configuration
-table as the host's ingest does, and a submitted document lands under the workflow
-prefix of the InputBucket."""
+"""The step function's InputBucket wiring: the profile check reads the configuration
+table as the host's ingest does, a submitted document lands under the workflow prefix
+of the InputBucket, and a record lookup reads the InputBucket."""
 
 import importlib.util
 import sys
@@ -96,6 +96,38 @@ def test_a_run_profile_event_submits_the_document(env):
         Bucket="idp-in", Key=f"workflows/{case['caseId']}/read/bill.pdf"
     )
     assert head["Metadata"]["config-version"] == "claims"
+
+
+def test_a_record_lookup_reads_the_input_bucket_the_function_names(env):
+    monkeypatch, _ = env
+    monkeypatch.setenv("INPUT_BUCKET", "idp-in")
+    monkeypatch.setenv("CONFIGURATION_TABLE", "configuration")
+    s3 = boto3.client("s3")
+    s3.create_bucket(Bucket="idp-in")
+    s3.put_object(
+        Bucket="idp-in",
+        Key="workflow-records/tms/loads/48213.json",
+        Body=b'{"rate": "1850.00"}',
+    )
+    module = _load()
+    case, _ = module._RUNNER.cases.start_case(
+        workflow={"id": "wf", "revision": 1},
+        rule_set=None,
+        inputs={},
+        identifiers={},
+        started_by={"kind": "user", "id": "u"},
+    )
+    out = module.handler(
+        {
+            "caseId": case["caseId"],
+            "stepId": "read_load",
+            "kind": "lookup",
+            "step": {"service": "record", "prefix": "workflow-records/tms/loads/"},
+            "args": {"id": "48213"},
+            "context": {},
+        }
+    )
+    assert out == {"status": "ok", "output": {"rate": "1850.00"}}
 
 
 def test_the_live_document_check_validates_and_compiles():

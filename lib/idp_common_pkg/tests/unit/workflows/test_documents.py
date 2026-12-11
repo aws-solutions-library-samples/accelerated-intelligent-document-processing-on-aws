@@ -13,6 +13,7 @@ task's result.
 
 import json
 import logging
+from decimal import Decimal
 
 import boto3
 import pytest
@@ -43,6 +44,7 @@ from idp_common.workflows.models import parse_definition, unshipped_steps
 from idp_common.workflows.policies import PolicyStore
 from idp_common.workflows.runtime import StateMachines
 from idp_common.workflows.steps import StepRunner, _comparable
+from idp_common.workflows.tasks import TaskStore, task_id
 
 from .asl_sim import Machine
 from .workflow_fixtures import (
@@ -87,7 +89,9 @@ class FakeStepFunctions:
 
 
 class Host:
-    """Plays the host pipeline for a submitted key: a tracking row and section results."""
+    """Plays the host pipeline for a submitted key: a tracking row and section results.
+    A section is ``(class, result)``, on the page of its position, or ``(class, result,
+    page ids)``."""
 
     def __init__(self, s3, tracking_table):
         self.s3 = s3
@@ -103,7 +107,7 @@ class Host:
         event_time="2999-01-01T00:00:00Z",
     ):
         stored = []
-        for index, (cls, result) in enumerate(sections or [], start=1):
+        for index, (cls, result, *pages) in enumerate(sections or [], start=1):
             uri = f"s3://{OUTPUT}/{key}/sections/{index}/result.json"
             self.s3.put_object(
                 Bucket=OUTPUT,
@@ -116,7 +120,7 @@ class Host:
                 {
                     "Id": str(index),
                     "Class": cls,
-                    "PageIds": [str(index)],
+                    "PageIds": pages[0] if pages else [str(index)],
                     "OutputJSONUri": uri,
                 }
             )
@@ -422,6 +426,114 @@ def test_a_completed_document_resolves_its_step_with_exact_facts(aws, caplog):
         assert secret not in logged
 
 
+# The rest of a packet whose first section is INVOICE: a second invoice and a receipt.
+SECOND_INVOICE = (
+    '{"inference_result": {"invoice_number": "INV-8", "total_amount": 92.00, '
+    '"paid": true}}'
+)
+RECEIPT = '{"inference_result": {"invoice_number": "INV-7", "paid_on": "2026-03-04"}}'
+FIRST_FACTS = {
+    "invoice_number": "INV-7",
+    "total_amount": "486.10",
+    "line_items": [{"amount": "400.0", "description": "Exam"}],
+    "paid": False,
+}
+
+
+def test_a_packet_keeps_each_sections_facts_in_page_order(aws):
+    case = _case(aws["cases"])
+    _submit(aws, case)
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    # The host's row lists the second invoice first; the result is in page order.
+    aws["host"].process(
+        key,
+        sections=[
+            ("Invoice", SECOND_INVOICE, ["3"]),
+            ("Invoice", INVOICE, ["1", "2"]),
+            ("Receipt", RECEIPT, ["4"]),
+        ],
+    )
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "completed"
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert output["sections"] == [
+        {"class": "Invoice", "pages": [1, 2], "facts": FIRST_FACTS},
+        {
+            "class": "Invoice",
+            "pages": [3],
+            "facts": {"invoice_number": "INV-8", "total_amount": "92.00", "paid": True},
+        },
+        {
+            "class": "Receipt",
+            "pages": [4],
+            "facts": {"invoice_number": "INV-7", "paid_on": "2026-03-04"},
+        },
+    ]
+    # The flat facts are as before: a field two sections extract keeps the first one's.
+    assert output["facts"] == {**FIRST_FACTS, "paid_on": "2026-03-04"}
+    assert output["class"] == "Invoice"
+    # The case records each section's facts beside what it recorded of it before.
+    result = aws["cases"].events(case["caseId"])[-1]
+    assert result["type"] == "document_result"
+    recorded = result["output"]["sections"]
+    assert [s["facts"] for s in recorded] == [s["facts"] for s in output["sections"]]
+    assert [s["fields"] for s in recorded] == [
+        list(FIRST_FACTS),
+        ["invoice_number", "total_amount", "paid"],
+        ["invoice_number", "paid_on"],
+    ]
+
+
+def test_a_section_whose_result_is_outside_the_documents_prefix_has_no_facts(aws):
+    case = _case(aws["cases"])
+    _submit(aws, case)
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    aws["host"].process(
+        key, sections=[("Invoice", INVOICE), ("Invoice", SECOND_INVOICE)]
+    )
+    # The second section's result is another document's.
+    elsewhere = "workflows/c-2/read/b.pdf/sections/1/result.json"
+    aws["s3"].put_object(Bucket=OUTPUT, Key=elsewhere, Body=SECOND_INVOICE.encode())
+    row = {"PK": f"doc#{key}", "SK": "none"}
+    item = aws["host"].table.get_item(Key=row)["Item"]
+    item["Sections"][1]["OutputJSONUri"] = f"s3://{OUTPUT}/{elsewhere}"
+    aws["host"].table.put_item(Item=item)
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "completed"
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert output["sections"] == [
+        {"class": "Invoice", "pages": [1], "facts": FIRST_FACTS},
+        {"class": "Invoice", "pages": [2], "facts": {}},
+    ]
+    assert output["facts"] == FIRST_FACTS
+    unread = aws["cases"].events(case["caseId"])[-1]["output"]["sections"][1]
+    assert unread["unread"] == "the result is outside the document's output prefix"
+
+
+def test_the_size_limit_counts_the_sections(aws, monkeypatch):
+    """Two sections of one class: the flat facts hold one section's values and fit the
+    limit, and the sections, holding both, take the result over it."""
+    monkeypatch.setattr("idp_common.workflows.documents.MAX_OUTPUT_BYTES", 2500)
+    case = _case(aws["cases"])
+    _submit(aws, case)
+    key = f"workflows/{case['caseId']}/read/claim_A.pdf"
+    notes = [json.dumps({"inference_result": {"notes": c * 1000}}) for c in "ab"]
+    aws["host"].process(key, sections=[("Notes", notes[0]), ("Notes", notes[1])])
+    assert aws["signal"].on_object(OUTPUT, _manifest(key)) == "referred"
+    sent = aws["sfn"].sent[TOKEN]["ok"]
+    assert sent["status"] == "refer"
+    assert sent["reason"] == (
+        "the facts of read are larger than a step result can hold (2500 bytes)"
+    )
+    # The case records no values: no facts, and no section's facts.
+    (result,) = [
+        e["output"]
+        for e in aws["cases"].events(case["caseId"])
+        if e["type"] == "document_result"
+    ]
+    assert result["facts"] == {}
+    assert [s["facts"] for s in result["sections"]] == [{}, {}]
+    assert [s["fields"] for s in result["sections"]] == [["notes"], ["notes"]]
+
+
 @pytest.mark.parametrize(
     "status", ["FAILED", "ABORTED", "REJECTED", "QUARANTINED", "MALWARE_SCAN_FAILED"]
 )
@@ -613,6 +725,157 @@ def test_an_event_of_another_bucket_or_key_is_ignored(aws):
         "ignored"
     )
     assert aws["signal"].on_object(OUTPUT, "reports/x.json") == "ignored"
+
+
+# --- a review item's result ------------------------------------------------------------
+
+CYCLE = "1765180800000a3f9c2e1"
+
+
+def _waiting_task(aws):
+    """A case whose human task step ``ask`` waits, as the step function leaves it."""
+    case_id = _case(aws["cases"])["caseId"]
+    created = aws["cases"].append_event(
+        case_id,
+        "task_created",
+        actor={"kind": "system", "id": "workflow-runtime"},
+        step_id="ask",
+        title="Adjuster review",
+        output={"taskType": "approval", "queue": "adjusters"},
+    )
+    TaskStore(aws["cases"].table).put_token(case_id, "ask", created["seq"], TOKEN)
+    aws["cases"].set_status(case_id, "waiting", waitingOn={"kind": "human_task"})
+    return case_id, created["seq"]
+
+
+def _publish(aws, case_id, seq, *, key=None, **changes):
+    """The result the review queues write when the step's item ends; returns its key."""
+    body = {
+        "correlation_id": task_id(case_id, "ask", seq),
+        "case": {
+            "case_id": case_id,
+            "workflow_id": "wf",
+            "workflow_revision": 1,
+            "step_id": "ask",
+            "seq": seq,
+        },
+        "item": {"key": f"CASE#{case_id}#ask", "cycle_id": CYCLE},
+        "outcome": "complete",
+        "reason": None,
+        "queue": "adjusters",
+        "questionnaire": {"id": "adjusters", "version": 2},
+        "submitted_by": {"user": "r@example.com", "kind": "person", "via": "web_ui"},
+        "submitted_at": "2026-12-08T10:00:00.000Z",
+        "answers": {"approve": True, "amount": 12.5, "lines": 3},
+        "labels": {},
+    }
+    for path, value in changes.items():
+        *parents, name = path.split("__")
+        target = body
+        for parent in parents:
+            target = target[parent]
+        target[name] = value
+    key = key or f"cases/{case_id}/ask/review/result-{CYCLE}.json"
+    aws["s3"].put_object(Bucket=OUTPUT, Key=key, Body=json.dumps(body).encode())
+    return key
+
+
+def _types(aws, case_id):
+    return [e["type"] for e in aws["cases"].events(case_id)]
+
+
+def test_a_review_result_resumes_its_step_once(aws):
+    case_id, seq = _waiting_task(aws)
+    key = _publish(aws, case_id, seq)
+
+    assert aws["signal"].on_object(OUTPUT, key) == "answered"
+
+    assert aws["sfn"].sent[TOKEN]["ok"] == {
+        "status": "ok",
+        "output": {
+            # Numbers as the person gave them, as answerTask passed them.
+            "answers": {"approve": True, "amount": 12.5, "lines": 3},
+            "answeredBy": {
+                "kind": "user",
+                "id": "r@example.com",
+                "email": "r@example.com",
+            },
+            "answeredAt": "2026-12-08T10:00:00.000Z",
+            "questionnaireVersion": 2,
+            "drafts": {},
+        },
+    }
+    answered = aws["cases"].events(case_id)[-1]
+    assert (answered["type"], answered["title"], answered["actor"]) == (
+        "task_answered",
+        "Adjuster review",
+        {"kind": "user", "id": "r@example.com"},
+    )
+    assert answered["output"]["questionnaire"] == {"id": "adjusters", "version": 2}
+    assert fold(aws["cases"].events(case_id))["answers"]["ask"]["amount"] == (
+        Decimal("12.5")
+    )
+    assert aws["cases"].get_case(case_id)["status"] == "running"
+    # The object is written again when its first write's ending failed.
+    assert aws["signal"].on_object(OUTPUT, key) == "already-resolved"
+    assert _types(aws, case_id).count("task_answered") == 1
+
+
+def test_a_rejected_review_result_says_so(aws):
+    case_id, seq = _waiting_task(aws)
+    key = _publish(aws, case_id, seq, outcome="rejected", answers={"approve": None})
+
+    assert aws["signal"].on_object(OUTPUT, key) == "answered"
+
+    output = aws["sfn"].sent[TOKEN]["ok"]["output"]
+    assert (output["outcome"], output["answers"]) == ("rejected", {"approve": None})
+    assert aws["cases"].events(case_id)[-1]["output"]["outcome"] == "rejected"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"case__case_id": "c-another"},
+        {"case__step_id": "other"},
+        {"item__cycle_id": "1765180800000ffffffff"},
+        {"case__seq": None},
+        {"correlation_id": "tk-another"},
+    ],
+)
+def test_a_review_result_that_does_not_match_its_key_is_ignored(aws, changes):
+    case_id, seq = _waiting_task(aws)
+    key = _publish(aws, case_id, seq, **changes)
+
+    assert aws["signal"].on_object(OUTPUT, key) == "ignored"
+
+    assert aws["sfn"].sent == {}
+    assert TaskStore(aws["cases"].table).token(case_id, "ask", seq) == TOKEN
+
+
+def test_only_a_review_result_key_reaches_a_step(aws):
+    case_id, seq = _waiting_task(aws)
+    # The rule's wildcard also matches these; neither names one step's result.
+    for key in (
+        f"cases/{case_id}/ask/more/review/result-{CYCLE}.json",
+        f"cases/{case_id}/ask/review/result-{CYCLE}.json.bak/review/result-{CYCLE}.json",
+    ):
+        _publish(aws, case_id, seq, key=key)
+        assert aws["signal"].on_object(OUTPUT, key) == "ignored"
+    assert aws["sfn"].sent == {}
+
+
+def test_a_review_result_resumes_nothing_once_the_case_or_the_visit_has_moved_on(aws):
+    case_id, seq = _waiting_task(aws)
+    # The step ran again (a definition looped back to it): its token is the new visit's.
+    TaskStore(aws["cases"].table).put_token(case_id, "ask", seq + 5, "tok-again")
+    assert aws["signal"].on_object(OUTPUT, _publish(aws, case_id, seq)) == (
+        "already-resolved"
+    )
+    aws["cases"].set_status(case_id, "closed")
+    later = _publish(aws, case_id, seq + 5)
+    assert aws["signal"].on_object(OUTPUT, later) == "not-waiting"
+    assert aws["sfn"].sent == {}
+    assert "task_answered" not in _types(aws, case_id)
 
 
 # --- compilation ---------------------------------------------------------------------

@@ -4,9 +4,8 @@
 """Calibration (SPEC section 9, D-23): calibration sets and their versions, workflow runs
 executed through the ASL interpreter with the real step runner, the run's isolation from
 the live policy and accumulator tables, scripted human tasks, agent outputs and awaited
-documents, captured actions on a draft, rule-set runs, the comparison, the approval rule
-for revisions of a workflow or rule set with a calibration set and for designer-sourced
-revisions, and the check of a rule set against a workflow template's ``requires``."""
+documents, captured actions on a draft, rule-set runs, the comparison, approval that
+needs no run, and the check of a rule set against a workflow template's ``requires``."""
 
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ import copy
 import json
 from decimal import Decimal
 from typing import Any
+from unittest.mock import MagicMock
 
 import boto3
 import pytest
@@ -22,11 +22,14 @@ from moto import mock_aws
 from idp_common.workflows import api as wf
 from idp_common.workflows.calibration import (
     MAX_CASES,
+    CalibrationConflict,
     CalibrationError,
     CalibrationStore,
     SandboxPolicyStore,
     compare,
+    set_pk,
     validate_case,
+    version_sk,
 )
 from idp_common.workflows.cases import CaseStore, fold
 from idp_common.workflows.definitions import DefinitionStore
@@ -47,11 +50,17 @@ from .test_actions_and_agents import (
 from .workflow_fixtures import (
     ARN_PREFIX,
     CLAIM_INPUTS,
+    HOLD_NEEDS,
     STEP_FUNCTION_ARN,
     GoldenEngine,
+    LineEngine,
     StubStepFunctions,
     claim_definition,
+    for_each_definition,
+    hold_definition,
+    parameters_rule_set,
     policy,
+    record_rule_set_definition,
     recorded_metrics,
     rule_set,
 )
@@ -63,6 +72,8 @@ AUTHOR = wf.Principal("user", "sub-author", frozenset({"Author"}))
 DESIGNER = wf.Principal("service", "aws:1:designer", roles=frozenset({"designer"}))
 MODEL = "us.anthropic.claude-sonnet-5"
 DRAFT_MACHINE = ARN_PREFIX + "idp-wf-claim-d1"
+#: What a case reports for the engine's recorded refusal (``refused-java-function``).
+REFUSED = "the decision engine refused the model: MODEL_REFUSED"
 
 
 @pytest.fixture
@@ -88,6 +99,7 @@ def world(monkeypatch):
                 step_function_arn=STEP_FUNCTION_ARN,
             ),
             agent_model_id=MODEL,
+            engine=GoldenEngine().engine(),
         )
         bedrock = StubBedrock([])
         from idp_common.workflows.agent_steps import AgentCaller
@@ -247,7 +259,19 @@ def test_updating_a_missing_case_is_not_found(world):
         ({"expected": {"verdict": "approve", "colour": "x"}}, "unknown fields"),
         ({"documents": [{"class": "Invoice", "key": "a.pdf"}]}, "keyed by step id"),
         ({"documents": {"read": "https://x"}}, "s3:// URI"),
+        *(
+            ({"documents": {"read": {"facts": {}, "sections": sections}}}, "sections")
+            for sections in (
+                5,
+                ["Invoice"],
+                [{"class": 7, "pages": [1], "facts": {}}],
+                [{"class": "Invoice", "facts": {}}],
+                [{"class": "Invoice", "pages": [1]}],
+            )
+        ),
         ({"answers": {"review": "yes"}}, "must be an object"),
+        ({"records": [{"name": "Northside"}]}, "records must be an object keyed by"),
+        ({"records": {"clinic": "c-17"}}, "records.clinic must be an object"),
         ({"policy": "probe"}, "policy record"),
         ({"policy": {"policyNumber": "P"}}, "policy: "),
         ({"name": "a#b"}, "case.name"),
@@ -274,6 +298,218 @@ def test_a_set_holds_a_bounded_number_of_cases(world):
             "putCalibrationCase",
             {"workflowId": "claim", "case": _claim_case("one more")},
         )
+
+
+# --- a set's versions ------------------------------------------------------------------
+
+
+def _versions(api, **args):
+    return api.call(AUTHOR, "listCalibrationSetVersions", args)["items"]
+
+
+def _diff(api, old, new, **target):
+    return api.call(AUTHOR, "diffCalibrationSet", {**target, "from": old, "to": new})
+
+
+def test_each_change_to_a_set_keeps_its_version(world):
+    api = world["api"]
+    _claim_setup(world)
+    target = {"workflowId": "claim"}
+    assert _versions(api, **target) == []
+    api.call(AUTHOR, "putCalibrationCase", {**target, "case": _claim_case("a")})
+    api.call(DESIGNER, "putCalibrationCase", {**target, "case": _claim_case("b")})
+    # A put that changes nothing keeps no version.
+    api.call(AUTHOR, "putCalibrationCase", {**target, "case": _claim_case("b")})
+    api.call(
+        AUTHOR,
+        "updateCalibrationCase",
+        {**target, "name": "a", "expected": {"verdict": "decline"}},
+    )
+    api.call(AUTHOR, "deleteCalibrationCase", {**target, "name": "b"})
+    versions = _versions(api, **target)
+    assert [v["setVersion"] for v in versions] == [4, 3, 2, 1]
+    assert [v["by"] for v in versions] == [
+        AUTHOR.actor(),
+        AUTHOR.actor(),
+        DESIGNER.actor(),
+        AUTHOR.actor(),
+    ]
+    assert all(v["at"] for v in versions)
+    four, three, two, one = (v["cases"] for v in versions)
+    assert [[c["name"] for c in cases] for cases in (four, three, two, one)] == [
+        ["a"],
+        ["a", "b"],
+        ["a", "b"],
+        ["a"],
+    ]
+    # Per case: its name, a hash of its content and its expected outcome.
+    assert set(one[0]) == {"name", "hash", "expected"}
+    assert one[0]["expected"] == {"verdict": "approve", "amount": "486.00"}
+    assert three[0]["expected"] == four[0]["expected"] == {"verdict": "decline"}
+    assert one[0]["hash"] == two[0]["hash"] != three[0]["hash"] == four[0]["hash"]
+    assert two[1] == three[1]
+    # A run records the version it read, so its results are for that version's cases.
+    run = api.call(AUTHOR, "startCalibrationRun", {**target, "revision": 1})
+    assert run["setVersion"] == 4
+    assert [c["name"] for c in run["cases"]] == [c["name"] for c in four]
+
+
+def test_a_listing_holds_the_newest_versions_up_to_its_limit(world):
+    api = world["api"]
+    _claim_setup(world)
+    store = CalibrationStore(api.definitions.table)
+    store.put_case("workflow", "claim", _claim_case("a"), by=AUTHOR.actor())
+    for amount in range(51):
+        store.update_expected(
+            "workflow",
+            "claim",
+            "a",
+            {"verdict": "approve", "amount": str(amount)},
+            by=AUTHOR.actor(),
+        )
+    target = {"workflowId": "claim"}
+    listed = [v["setVersion"] for v in _versions(api, **target)]
+    assert listed == list(range(52, 32, -1))
+    assert [v["setVersion"] for v in _versions(api, **target, limit=2)] == [52, 51]
+    assert len(_versions(api, **target, limit=99)) == 50
+
+
+def test_the_diff_of_two_versions_names_what_changed(world):
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    target = {"ruleSetId": "hpm"}
+
+    def put(name, billed=None, **expected):
+        case = {
+            "name": name,
+            "facts": {} if billed is None else {"Billed amount": billed},
+            "expected": expected or {"verdict": "approve"},
+        }
+        api.call(AUTHOR, "putCalibrationCase", {**target, "case": case})
+
+    put("kept", "100")  # 1
+    put("facts change", "200")  # 2
+    put("expected change", "300")  # 3
+    put("removed")  # 4
+    put("facts change", "250")  # 5
+    api.call(
+        AUTHOR,
+        "updateCalibrationCase",
+        {**target, "name": "expected change", "expected": {"verdict": "decline"}},
+    )  # 6
+    api.call(AUTHOR, "deleteCalibrationCase", {**target, "name": "removed"})  # 7
+    put("added")  # 8
+    assert _diff(api, 4, 8, **target) == {
+        "added": ["added"],
+        "removed": ["removed"],
+        "changed": [
+            {
+                "name": "expected change",
+                "expected": {
+                    "from": {"verdict": "approve"},
+                    "to": {"verdict": "decline"},
+                },
+            },
+            {"name": "facts change"},
+        ],
+    }
+    assert _diff(api, 8, 4, **target)["added"] == ["removed"]
+    assert _diff(api, 8, 8, **target) == {"added": [], "removed": [], "changed": []}
+    # The hash is of the case's content: changed, then changed back with its keys in
+    # another order, it is the case it was.
+    put("kept", "101")  # 9
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {
+            **target,
+            "case": {
+                "expected": {"verdict": "approve"},
+                "facts": {"Billed amount": "100"},
+                "name": "kept",
+            },
+        },
+    )  # 10
+    assert _diff(api, 8, 9, **target)["changed"] == [{"name": "kept"}]
+    assert _diff(api, 8, 10, **target)["changed"] == []
+    with pytest.raises(wf.BadRequest, match="from is required"):
+        api.call(AUTHOR, "diffCalibrationSet", {**target, "to": 2})
+
+
+def test_a_set_changed_before_versions_were_kept_says_which_it_has(world):
+    api = world["api"]
+    _claim_setup(world)
+    table = api.definitions.table
+    store = CalibrationStore(table)
+    store.put_case("workflow", "claim", _claim_case("a"), by=AUTHOR.actor())
+    store.put_case("workflow", "claim", _claim_case("b"), by=AUTHOR.actor())
+    # A set at version 2 that keeps no version, as one changed before versions were.
+    for version in (1, 2):
+        table.delete_item(
+            Key={"PK": set_pk("workflow", "claim"), "SK": version_sk(version)}
+        )
+    target = {"workflowId": "claim"}
+    assert _versions(api, **target) == []
+    with pytest.raises(wf.NotFound) as refused:
+        _diff(api, 1, 2, **target)
+    assert str(refused.value) == (
+        "version 1 of the calibration set of claim is from before versions were "
+        "kept; none is kept yet, and the next change to the set keeps one"
+    )
+    api.call(AUTHOR, "deleteCalibrationCase", {**target, "name": "a"})
+    (kept,) = _versions(api, **target)
+    assert (kept["setVersion"], [c["name"] for c in kept["cases"]]) == (3, ["b"])
+    with pytest.raises(
+        wf.NotFound, match="before versions were kept; the oldest kept is version 3"
+    ):
+        _diff(api, 2, 3, **target)
+    with pytest.raises(wf.NotFound, match="has no version 4; it is at version 3"):
+        _diff(api, 3, 4, **target)
+
+
+def test_two_changes_to_one_set_at_once_cannot_both_land(world):
+    """Here another change lands after this one read the set: it answers Conflict, so
+    each kept version is the set as it was."""
+    _claim_setup(world)
+    table = world["api"].definitions.table
+    store, other = CalibrationStore(table), CalibrationStore(table)
+    store.put_case("workflow", "claim", _claim_case("a"), by=AUTHOR.actor())
+    read = store._case_items
+
+    def read_then_another_change(kind, item_id):
+        items = read(kind, item_id)
+        other.put_case(kind, item_id, _claim_case("b"), by=AUTHOR.actor())
+        return items
+
+    store._case_items = read_then_another_change
+    with pytest.raises(CalibrationConflict, match="or its set changed concurrently"):
+        store.put_case("workflow", "claim", _claim_case("c"), by=AUTHOR.actor())
+    assert [
+        (v["setVersion"], [c["name"] for c in v["cases"]])
+        for v in other.list_versions("workflow", "claim")
+    ] == [(2, ["a", "b"]), (1, ["a"])]
+
+
+def test_a_version_too_large_to_keep_is_refused(world, monkeypatch):
+    from idp_common.workflows import calibration
+
+    api = world["api"]
+    _claim_setup(world)
+    monkeypatch.setattr(calibration, "MAX_VERSION_BYTES", 1000)
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("a")}
+    )
+    with pytest.raises(wf.BadRequest, match="too large to keep as a version"):
+        api.call(
+            AUTHOR,
+            "putCalibrationCase",
+            {
+                "workflowId": "claim",
+                "case": _claim_case("b", verdict="approve", missing=["x" * 900]),
+            },
+        )
+    listed = api.call(AUTHOR, "listCalibrationCases", {"workflowId": "claim"})
+    assert ([c["name"] for c in listed["items"]], listed["setVersion"]) == (["a"], 1)
 
 
 # --- the comparison ----------------------------------------------------------------
@@ -395,6 +631,32 @@ def test_a_draft_runs_on_its_own_state_machine_and_each_case_is_compared(world):
     assert api.call(
         AUTHOR, "listCalibrationRuns", {"workflowId": "claim", "revision": 2}
     ) == {"items": []}
+
+
+def test_a_case_pins_the_items_a_verdict_step_names_as_missing(world):
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": hold_definition()})
+    for name, missing in (
+        ("named", ["referral letter", "itemised invoice"]),
+        ("one short", ["itemised invoice"]),
+    ):
+        case = _claim_case(name, verdict="hold", missing=missing)
+        case["inputs"]["needs"] = HOLD_NEEDS
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    by_name = {c["name"]: c for c in done["cases"]}
+    named, short = by_name["named"], by_name["one short"]
+    assert named["status"] == "passed", named["mismatches"]
+    assert named["actual"]["missing"] == ["itemised invoice", "referral letter"]
+    assert short["status"] == "failed"
+    assert short["mismatches"] == [
+        "missing: expected [itemised invoice], got [itemised invoice, referral letter]"
+    ]
 
 
 def test_a_run_never_touches_the_live_policies_table(world):
@@ -526,6 +788,38 @@ def test_a_failed_execution_is_an_error_of_the_run(world):
     assert done["cases"][0]["mismatches"] == ["the execution timed out"]
 
 
+def test_a_model_the_engine_refuses_is_an_error_of_a_workflow_run(world):
+    """The case refers as at runtime, but its rules never ran: whatever it expected,
+    it neither passes nor fails, and the run does not pass."""
+    api = world["api"]
+    _claim_setup(world)
+    world["golden"].by_decisions[("Payable amount",)] = "refused-java-function"
+    for case in (_claim_case("refers", verdict="refer"), _claim_case("approves")):
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "failed"
+    assert done["counts"] == {
+        "total": 2,
+        "passed": 0,
+        "failed": 0,
+        "error": 2,
+        "running": 0,
+    }
+    for case in done["cases"]:
+        assert case["status"] == "error" and case["mismatches"][0] == REFUSED
+        assert case["actual"]["verdict"] == "refer"
+    (verdict,) = [
+        e
+        for e in api.cases.events(done["cases"][0]["caseId"])
+        if e["type"] == "verdict"
+    ]
+    assert verdict["output"]["reasons"] == [{"text": REFUSED}]
+
+
 def test_a_run_names_cases_of_the_set_or_stores_the_ones_it_is_given(world):
     api = world["api"]
     _claim_setup(world)
@@ -595,6 +889,36 @@ def test_a_second_run_of_the_draft_reuses_and_updates_its_machine(world):
     api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
     assert "create" not in sfn.calls and "update" in sfn.calls
     assert list(sfn.machines) == [DRAFT_MACHINE]
+
+
+def test_a_draft_with_a_decision_over_a_list_runs_and_each_case_is_compared(world):
+    """The run's cases reach the verdicts their lines lead to: a line missing its bill
+    ends the case in info_not_found, naming the bill."""
+    api = world["api"]
+    world["runner"].engine = LineEngine().engine()
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    draft = api.call(AUTHOR, "putWorkflowDraft", {"definition": for_each_definition()})
+    assert draft["problems"] == []
+    for name, lines, expected in (
+        ("lines", [{"billed": "640"}, {"billed": "200"}], {"amount": "351.00"}),
+        (
+            "a line with no bill",
+            [{"billed": "640"}, {}],
+            {"verdict": "info_not_found", "missing": ["Billed amount"]},
+        ),
+    ):
+        case = _claim_case(name, **{"verdict": "approve", **expected})
+        case["inputs"]["lines"] = lines
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    assert len(_run_executions(world)) == 2
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    by_name = {c["name"]: c for c in done["cases"]}
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    assert by_name["lines"]["actual"]["amount"] == "351"
+    assert set(by_name["a line with no bill"]["actual"]["missing"]) == {"Billed amount"}
 
 
 # --- scripted steps -------------------------------------------------------------------
@@ -687,6 +1011,110 @@ def test_a_scripted_agent_output_is_checked_against_its_schema(world):
     assert done["status"] == "failed"
     assert "does not match its schema" in done["cases"][0]["mismatches"][0]
     assert LETTER_SCHEMA["required"] == ["text"]
+
+
+def _record_definition() -> dict[str, Any]:
+    """The claim workflow with a record lookup of the treating clinic before the fork;
+    a clinic with no record declines the claim."""
+    definition = claim_definition()
+    definition["steps"].insert(
+        1,
+        {
+            "id": "clinic",
+            "type": "lookup",
+            "service": "record",
+            "prefix": "workflow-records/clinics/",
+            "args": "{% {'id': $input.clinic_id} %}",
+            "onNotFound": "decline",
+            "export": {"as": "{% $merge([$context, {'clinic': $output}]) %}"},
+        },
+    )
+    return definition
+
+
+def test_a_record_lookup_answers_from_the_script_and_never_reads_s3(world):
+    api, runner = world["api"], world["runner"]
+    # A bucket the step could read, which a calibration case must not.
+    runner.s3, runner.input_bucket = MagicMock(), "idp-input"
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": _record_definition()})
+    inputs = {**CLAIM_INPUTS, "clinic_id": "c-17"}
+    scripted = {
+        **_claim_case("scripted"),
+        "inputs": inputs,
+        "records": {"clinic": {"name": "Northside Clinic", "copay": 12.5}},
+    }
+    unscripted = {**_claim_case("unscripted", verdict="decline"), "inputs": inputs}
+    for case in (scripted, unscripted):
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    assert runner.s3.method_calls == []
+    by_name = {c["name"]: c for c in done["cases"]}
+    key = "workflow-records/clinics/c-17.json"
+
+    def lookup(name):
+        (read,) = [
+            e["output"]
+            for e in api.cases.events(by_name[name]["caseId"])
+            if e["type"] == "lookup_result" and e["stepId"] == "clinic"
+        ]
+        return read
+
+    assert lookup("scripted") == {
+        "service": "record",
+        "found": True,
+        "key": key,
+        "scripted": True,
+    }
+    # The record reaches the case as a file's would, a fraction as decimal text.
+    state = api.call(AUTHOR, "getCaseState", {"caseId": by_name["scripted"]["caseId"]})
+    assert state["context"]["clinic"] == {"name": "Northside Clinic", "copay": "12.5"}
+    # A step the script gives no record finds none, and goes to its onNotFound.
+    assert lookup("unscripted") == {"service": "record", "found": False, "key": key}
+    assert by_name["unscripted"]["actual"]["verdict"] == "decline"
+
+
+def test_a_scripted_record_binds_the_rule_set_it_names_a_draft_too(world):
+    """A scripted record that names the rule set binds the case as a record read from the
+    InputBucket does, and, as for a fixture policy, the rule set may be a draft."""
+    api = world["api"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})  # revision 1, a draft
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": record_rule_set_definition()})
+    case = {
+        "name": "clinic",
+        "inputs": {**CLAIM_INPUTS, "clinic_id": "c-17"},
+        "records": {
+            "clinic": {
+                "name": "Northside Clinic",
+                "ruleSet": {"id": "hpm", "revision": 1},
+            }
+        },
+        "expected": {"verdict": "approve"},
+    }
+    api.call(AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": case})
+    run = api.call(
+        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
+    )
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    (result,) = done["cases"]
+    (read,) = [
+        e["output"]
+        for e in api.cases.events(result["caseId"])
+        if e["type"] == "lookup_result"
+    ]
+    assert read["scripted"] is True
+    assert read["ruleSet"] == {"id": "hpm", "revision": 1}
+    assert api.cases.get_case(result["caseId"])["ruleSet"] == {
+        "id": "hpm",
+        "revision": 1,
+    }
 
 
 def _wait_definition() -> dict[str, Any]:
@@ -838,6 +1266,53 @@ def test_a_run_profile_step_answers_from_scripted_facts_or_processes_the_case_do
     assert context["documents"][0]["key"] == "calibration/invoice"
 
 
+def test_a_scripted_document_answers_with_the_sections_it_gives(world):
+    """A scripted result's sections reach the step's output as a processed document's
+    do, and a script that gives none answers with none."""
+    api, callbacks = world["api"], world["callbacks"]
+    definition = _read_definition()
+    definition["steps"][0]["export"]["as"] = (
+        "{% $merge([$context, {'bill': $output.facts, 'parts': $output.sections}]) %}"
+    )
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": definition})
+    sections = [
+        {"class": "Invoice", "pages": [1], "facts": {"total": "486.00"}},
+        {"class": "Invoice", "pages": [2], "facts": {"total": 12.5}},
+    ]
+    for name, given in (("sections", {"sections": sections}), ("facts only", {})):
+        document = {"class": "Invoice", "facts": {"total": "486.00"}, **given}
+        case = {
+            "name": name,
+            "inputs": {"invoice": "s3://input/a.pdf"},
+            "documents": {"invoice": document},
+            "expected": {"verdict": "approve", "amount": "486"},
+        }
+        api.call(AUTHOR, "putCalibrationCase", {"workflowId": "read", "case": case})
+    run = api.call(AUTHOR, "startCalibrationRun", {"workflowId": "read", "revision": 1})
+    _run_executions(world)
+    done = api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})
+    assert done["status"] == "passed", [c["mismatches"] for c in done["cases"]]
+    # As a processed document's: a number with a fraction is decimal text.
+    expected = [
+        {"class": "Invoice", "pages": [1], "facts": {"total": "486.00"}},
+        {"class": "Invoice", "pages": [2], "facts": {"total": "12.5"}},
+    ]
+    answered = sorted(
+        (sent["output"]["output"]["sections"] for sent in callbacks.sent), key=len
+    )
+    assert answered == [[], expected]
+    case_id = next(c["caseId"] for c in done["cases"] if c["name"] == "sections")
+    state = api.call(AUTHOR, "getCaseState", {"caseId": case_id})
+    assert state["context"]["parts"] == expected
+    (result,) = [
+        e["output"] for e in api.cases.events(case_id) if e["type"] == "document_result"
+    ]
+    assert [(s["class"], s["pages"]) for s in result["sections"]] == [
+        ("Invoice", [1]),
+        ("Invoice", [2]),
+    ]
+
+
 # --- rule-set runs --------------------------------------------------------------------
 
 
@@ -850,6 +1325,8 @@ class OutcomeEngine:
         self.requests: list[dict] = []
 
     def __call__(self, request: dict) -> dict:
+        if request.get("action") == "validate":
+            return {"ok": True, "models": []}
         self.requests.append(copy.deepcopy(request))
         billed = request["context"].get("Billed amount")
         if billed is None:
@@ -977,8 +1454,187 @@ def test_resent_cases_keep_an_expected_a_person_edited(world):
     assert run["cases"][0]["expected"]["amount"] == "486.00"
 
 
+def _parameters_run(world, cases):
+    from idp_common.decision_tables.kie import KieEngine
+
+    api = world["api"]
+    engine = OutcomeEngine()
+    api.engine = KieEngine(invoke=engine)
+    document = parameters_rule_set()
+    del document["terms"]["filing_window_days"]["value"]  # a lookup with no default
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": document})
+    run = api.call(
+        DESIGNER,
+        "startCalibrationRun",
+        {"ruleSetId": "hpm-params", "revision": 1, "cases": cases},
+    )
+    return run, engine
+
+
+def _case_of(model_facts, **fields):
+    return {
+        "model": "claim-assessment",
+        "facts": {"Billed amount": "586.00", **model_facts},
+        "expected": {"verdict": "approve", "amount": "486.00"},
+        **fields,
+    }
+
+
+def test_a_rule_set_run_fills_the_parameters_the_facts_do_not_give(world):
+    run, engine = _parameters_run(
+        world,
+        [
+            {"name": "plain", **_case_of({})},
+            {
+                "name": "own values",
+                **_case_of(
+                    {"Parameters": {"reimbursement_rate": "80", "extra": "1"}},
+                    policy={
+                        "declarations": {"filing_days": 30, "deductible_annual": "250"}
+                    },
+                ),
+            },
+        ],
+    )
+    assert run["status"] == "passed"
+    # Cases run in name order: "own values", then "plain".
+    own, plain = engine.requests
+    # Document and owner values and the lookup's default; the lookup with no default
+    # is left out when the case has no policy, and computed parameters are the DMN's.
+    assert plain["context"]["Parameters"] == {
+        "deductible_annual": Decimal("100.00"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("90"),
+        "large_claim_review_over": Decimal("5000.00"),
+    }
+    # A parameter the facts give wins, key by key. A lookup reads the case's policy
+    # first, as at runtime: over the deductible's default, and for the lookup with none.
+    assert own["context"]["Parameters"] == {
+        "deductible_annual": Decimal("250"),
+        "annual_limit": Decimal("15000.00"),
+        "reimbursement_rate": Decimal("80"),
+        "large_claim_review_over": Decimal("5000.00"),
+        "filing_window_days": 30,
+        "extra": Decimal("1"),
+    }
+    by_name = {c["name"]: c for c in run["cases"]}
+    assert by_name["plain"]["actual"]["parametersFilled"] == {
+        "deductible_annual": {
+            "value": "100.00",
+            "source": "lookup",
+            "field": "declarations.deductible_annual",
+            "usedDefault": True,
+        },
+        "annual_limit": {"value": "15000.00", "source": "document"},
+        "reimbursement_rate": {"value": "90", "source": "document"},
+        "large_claim_review_over": {"value": "5000.00", "source": "owner"},
+    }
+    filled = by_name["own values"]["actual"]["parametersFilled"]
+    assert "reimbursement_rate" not in filled
+    assert filled["deductible_annual"] == {
+        "value": "250",
+        "source": "lookup",
+        "field": "declarations.deductible_annual",
+    }
+    assert filled["filing_window_days"] == {
+        "value": 30,
+        "source": "lookup",
+        "field": "declarations.filing_days",
+    }
+
+
+def test_a_case_that_gives_every_parameter_records_nothing_filled(world):
+    every = {
+        "deductible_annual": "250.00",
+        "annual_limit": "15000.00",
+        "reimbursement_rate": "90",
+        "large_claim_review_over": "5000.00",
+    }
+    run, engine = _parameters_run(
+        world,
+        [
+            {"name": "all given", **_case_of({"Parameters": every})},
+            {"name": "not an object", **_case_of({"Parameters": "none"})},
+        ],
+    )
+    given, odd = engine.requests
+    assert given["context"]["Parameters"]["deductible_annual"] == Decimal("250.00")
+    assert odd["context"]["Parameters"] == "none"  # left as the case wrote it
+    for case in run["cases"]:
+        assert "parametersFilled" not in case["actual"]
+
+
+def test_a_wrong_type_in_the_case_policy_is_an_error_that_names_no_value(world):
+    run, engine = _parameters_run(
+        world,
+        [
+            {
+                "name": "bad policy",
+                **_case_of({}, policy={"declarations": {"filing_days": "soon"}}),
+            }
+        ],
+    )
+    (case,) = run["cases"]
+    assert case["status"] == "error" and engine.requests == []
+    assert case["mismatches"][0] == (
+        "parameter 'Days allowed to send a claim': the case's policy "
+        "declarations.filing_days is not an integer value"
+    )
+    assert not any("soon" in m for m in case["mismatches"])
+
+
+def test_a_model_the_engine_refuses_is_an_error_of_a_rule_set_run(world):
+    """As in a workflow run: the case refers, but whatever it expected it neither
+    passes nor fails, and the run does not pass."""
+    api = world["api"]
+    api.engine = GoldenEngine({(): "refused-java-function"}).engine()
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    run = api.call(
+        AUTHOR,
+        "startCalibrationRun",
+        {
+            "ruleSetId": "hpm",
+            "revision": 1,
+            "cases": [
+                {"name": "refers", "facts": {}, "expected": {"verdict": "refer"}},
+                {"name": "approves", "facts": {}, "expected": {"verdict": "approve"}},
+            ],
+        },
+    )
+    assert run["status"] == "failed"
+    assert run["counts"] == {
+        "total": 2,
+        "passed": 0,
+        "failed": 0,
+        "error": 2,
+        "running": 0,
+    }
+    for case in run["cases"]:
+        assert case["status"] == "error" and case["mismatches"][0] == REFUSED
+        assert case["actual"]["verdict"] == "refer"
+
+
+def test_a_rule_set_case_policy_must_be_an_object():
+    with pytest.raises(CalibrationError, match="policy must be an object"):
+        validate_case(
+            "ruleSet",
+            {"name": "a", "facts": {}, "policy": "P-1", "expected": {"verdict": "x"}},
+        )
+    stored = validate_case(
+        "ruleSet",
+        {
+            "name": "a",
+            "facts": {},
+            "policy": {"declarations": {"filing_days": 30}},
+            "expected": {"verdict": "x"},
+        },
+    )
+    assert stored["policy"] == {"declarations": {"filing_days": 30}}
+
+
 def test_a_rule_set_run_needs_the_engine(world):
     api = world["api"]
+    api.engine = None
     api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
     api.call(
         AUTHOR,
@@ -992,243 +1648,118 @@ def test_a_rule_set_run_needs_the_engine(world):
         api.call(AUTHOR, "startCalibrationRun", {"ruleSetId": "hpm", "revision": 1})
 
 
-# --- D-23: approving a revision that a set or its source says is measured -----------
+# --- D-23: activation needs a compile and reads no run ------------------------------
 
 
 def _approve(world, **target):
     return world["api"].call(ADMIN, "approveRevision", {**target, "revision": 1})
 
 
-def test_a_designer_workflow_is_approved_after_a_passing_run_of_the_current_set(world):
+def _compile_and_activate(world, **target):
     api = world["api"]
-    _claim_setup(world, who=DESIGNER)
-    with pytest.raises(wf.Conflict, match="has no calibration set"):
-        _approve(world, workflowId="claim")
+    compiled = api.call(AUTHOR, "compileRevision", {**target, "revision": 1})
+    assert compiled["compiled"]["status"] == "ok", compiled["compiled"]["errors"]
+    return api.call(ADMIN, "activateRevision", {**target, "revision": 1})
+
+
+@pytest.mark.parametrize("who", [DESIGNER, AUTHOR], ids=["designer", "manual"])
+def test_a_workflow_with_a_set_is_activated_without_a_run(world, who):
+    api = world["api"]
+    _claim_setup(world, who=who)
     api.call(
         AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
     )
-    with pytest.raises(wf.Conflict, match="no calibration run of revision 1"):
-        _approve(world, workflowId="claim")
+    activated = _compile_and_activate(world, workflowId="claim")
+    assert activated["status"] == "approved"
+    assert activated["stateMachineArn"] == ARN_PREFIX + "idp-wf-claim-r1"
+    assert activated["activated"]["checks"]["tests"] == {
+        "status": "not run",
+        "setVersion": 1,
+    }
+
+
+def test_a_revision_whose_run_failed_is_activated_and_records_the_run(world):
+    api = world["api"]
+    _claim_setup(world, who=DESIGNER)
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
+        {"workflowId": "claim", "case": _claim_case("a", verdict="decline")},
+    )
+    api.call(
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("b")}
+    )
     run = api.call(
         AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
     )
-    with pytest.raises(wf.Conflict, match="still running"):
-        _approve(world, workflowId="claim")
     _run_executions(world)
-    # The set changed after the run: the run no longer measures the set.
-    api.call(
-        AUTHOR,
-        "putCalibrationCase",
-        {"workflowId": "claim", "case": _claim_case("another")},
-    )
-    with pytest.raises(wf.Conflict, match="set version 1; the set is at version 2"):
-        _approve(world, workflowId="claim")
-    api.call(
-        AUTHOR, "deleteCalibrationCase", {"workflowId": "claim", "name": "another"}
-    )
-    with pytest.raises(wf.Conflict, match="version 3"):
-        _approve(world, workflowId="claim")
-    second = api.call(
-        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
-    )
-    _run_executions(world)
-    assert second["runId"] != run["runId"]
-    approved = _approve(world, workflowId="claim")
-    assert approved["status"] == "approved"
-    assert approved["stateMachineArn"] == ARN_PREFIX + "idp-wf-claim-r1"
+    activated = _compile_and_activate(world, workflowId="claim")
+    assert activated["status"] == "approved"
+    (listed,) = api.call(AUTHOR, "listCalibrationRuns", {"workflowId": "claim"})[
+        "items"
+    ]
+    assert activated["activated"]["checks"]["tests"] == {
+        "status": "failed",
+        "runId": run["runId"],
+        "setVersion": 2,
+        "startedAt": listed["startedAt"],
+        "counts": {"total": 2, "passed": 1, "failed": 1, "error": 0},
+    }
 
 
-def test_a_run_older_than_the_revision_does_not_count(world):
+def test_the_tests_recorded_are_a_finished_full_run_of_the_text_on_the_set(world):
+    """``checks.tests`` is the latest run of the revision that finished, ran the whole
+    set at its current version, and started after the revision last changed."""
     api = world["api"]
-    _claim_setup(world, who=DESIGNER)
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
-    _run_executions(world)
-    # The designer stores the draft again: revision 1, changed after the run.
-    api.call(DESIGNER, "putWorkflowDraft", {"definition": claim_definition()})
-    with pytest.raises(wf.Conflict, match="started before the revision"):
-        _approve(world, workflowId="claim")
-
-
-def test_a_failed_or_partial_run_does_not_count(world):
-    api = world["api"]
-    _claim_setup(world, who=DESIGNER)
-    api.call(
-        AUTHOR,
-        "putCalibrationCase",
-        {"workflowId": "claim", "case": _claim_case("a", verdict="decline")},
-    )
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("b")}
-    )
-    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
-    _run_executions(world)
-    with pytest.raises(wf.Conflict, match="failed 1 of 2 cases"):
-        _approve(world, workflowId="claim")
-    api.call(
-        AUTHOR,
-        "startCalibrationRun",
-        {"workflowId": "claim", "revision": 1, "cases": ["b"]},
-    )
-    _run_executions(world)
-    with pytest.raises(wf.Conflict, match="ran only some"):
-        _approve(world, workflowId="claim")
-
-
-def test_a_manual_revision_needs_no_run(world):
     _claim_setup(world)
-    api = world["api"]
-    api.call(ADMIN, "approveRevision", {"ruleSetId": "hpm", "revision": 1})
-    assert _approve(world, workflowId="claim")["status"] == "approved"
+    for name in ("a", "b"):
+        api.call(
+            AUTHOR,
+            "putCalibrationCase",
+            {"workflowId": "claim", "case": _claim_case(name)},
+        )
 
+    def tests():
+        rev = api.definitions.get_revision("workflow", "claim", 1)
+        return api._tests_summary("workflow", "claim", 1, rev)
 
-def test_a_designer_rule_set_is_approved_after_a_passing_rule_set_run(world):
-    from idp_common.decision_tables.kie import KieEngine
+    def start(**args):
+        return api.call(
+            AUTHOR,
+            "startCalibrationRun",
+            {"workflowId": "claim", "revision": 1, **args},
+        )["runId"]
 
-    api = world["api"]
-    api.engine = KieEngine(invoke=OutcomeEngine())
-    api.call(DESIGNER, "putRuleSetDraft", {"ruleSet": rule_set()})
-    with pytest.raises(wf.Conflict, match="designer"):
-        _approve(world, ruleSetId="hpm")
+    full = start()
+    assert tests() == {"status": "not run", "setVersion": 2}  # still running
+    _run_executions(world)
+    assert tests()["runId"] == full and tests()["status"] == "passed"
+    start(cases=["a"])
+    _run_executions(world)
+    assert tests()["runId"] == full  # a newer run of some cases does not replace it
+    api.call(AUTHOR, "putWorkflowDraft", {"definition": claim_definition()})
+    assert tests()["status"] == "not run"  # both started before the text last changed
+    again = start()
+    _run_executions(world)
+    assert tests()["runId"] == again
     api.call(
-        DESIGNER,
-        "startCalibrationRun",
+        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("c")}
+    )
+    assert tests() == {"status": "not run", "setVersion": 3}  # the set changed since
+
+
+def test_a_designer_rule_set_with_a_set_is_activated_without_a_run(world):
+    api = world["api"]
+    api.call(DESIGNER, "putRuleSetDraft", {"ruleSet": rule_set()})
+    api.call(
+        AUTHOR,
+        "putCalibrationCase",
         {
             "ruleSetId": "hpm",
-            "revision": 1,
-            "cases": [
-                {
-                    "name": "covered",
-                    "facts": {"Billed amount": "586.00"},
-                    "expected": {"verdict": "approve", "amount": "486"},
-                }
-            ],
+            "case": {"name": "a", "facts": {}, "expected": {"verdict": "x"}},
         },
     )
-    assert _approve(world, ruleSetId="hpm")["status"] == "approved"
-
-
-def test_a_manual_revision_of_a_workflow_with_a_set_needs_a_passing_complete_run(world):
-    api = world["api"]
-    _claim_setup(world)
-    assert api.call(AUTHOR, "getWorkflowRevision", {"workflowId": "claim"})[
-        "source"
-    ] == ("manual")
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    with pytest.raises(wf.Conflict) as refused:
-        _approve(world, workflowId="claim")
-    assert "claim has a calibration set" in str(refused.value)
-    assert "no calibration run of revision 1 exists" in str(refused.value)
-    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
-    _run_executions(world)
-    approved = _approve(world, workflowId="claim")
-    assert approved["status"] == "approved"
-    assert approved["stateMachineArn"] == ARN_PREFIX + "idp-wf-claim-r1"
-
-
-def test_re_saving_a_designer_draft_as_manual_does_not_skip_the_run(world):
-    api = world["api"]
-    _claim_setup(world, who=DESIGNER)
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    api.call(AUTHOR, "putWorkflowDraft", {"definition": claim_definition()})
-    rev = api.call(AUTHOR, "getWorkflowRevision", {"workflowId": "claim"})
-    assert (rev["revision"], rev["source"]) == (1, "manual")
-    with pytest.raises(wf.Conflict, match="no calibration run of revision 1"):
-        _approve(world, workflowId="claim")
-
-
-def test_a_run_of_a_manual_revision_started_before_its_last_change_is_refused(world):
-    api = world["api"]
-    _claim_setup(world)
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
-    _run_executions(world)
-    api.call(AUTHOR, "putWorkflowDraft", {"definition": claim_definition()})
-    with pytest.raises(wf.Conflict, match="started before the revision was last"):
-        _approve(world, workflowId="claim")
-
-
-def test_a_run_of_a_manual_revision_on_an_old_set_version_is_refused(world):
-    api = world["api"]
-    _claim_setup(world)
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
-    _run_executions(world)
-    api.call(
-        AUTHOR,
-        "putCalibrationCase",
-        {"workflowId": "claim", "case": _claim_case("another")},
-    )
-    with pytest.raises(wf.Conflict, match="set version 1; the set is at version 2"):
-        _approve(world, workflowId="claim")
-
-
-def test_a_failed_or_partial_run_of_a_manual_revision_is_refused(world):
-    api = world["api"]
-    _claim_setup(world)
-    api.call(
-        AUTHOR,
-        "putCalibrationCase",
-        {"workflowId": "claim", "case": _claim_case("a", verdict="decline")},
-    )
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case("b")}
-    )
-    api.call(AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1})
-    _run_executions(world)
-    with pytest.raises(wf.Conflict, match="failed 1 of 2 cases"):
-        _approve(world, workflowId="claim")
-    api.call(
-        AUTHOR,
-        "startCalibrationRun",
-        {"workflowId": "claim", "revision": 1, "cases": ["b"]},
-    )
-    _run_executions(world)
-    with pytest.raises(wf.Conflict, match="ran only some"):
-        _approve(world, workflowId="claim")
-
-
-def test_a_manual_rule_set_with_a_set_needs_a_passing_rule_set_run(world):
-    from idp_common.decision_tables.kie import KieEngine
-
-    api = world["api"]
-    api.engine = KieEngine(invoke=OutcomeEngine())
-    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
-    case = {
-        "name": "covered",
-        "facts": {"Billed amount": "586.00"},
-        "expected": {"verdict": "approve", "amount": "486"},
-    }
-    api.call(AUTHOR, "putCalibrationCase", {"ruleSetId": "hpm", "case": case})
-    with pytest.raises(wf.Conflict, match="hpm has a calibration set"):
-        _approve(world, ruleSetId="hpm")
-    api.call(AUTHOR, "startCalibrationRun", {"ruleSetId": "hpm", "revision": 1})
-    assert _approve(world, ruleSetId="hpm")["status"] == "approved"
-
-
-def test_a_set_whose_cases_were_all_deleted_is_no_set(world):
-    """A set counts when it holds a case: its version alone (here 2) does not."""
-    api = world["api"]
-    _claim_setup(world)
-    api.call(
-        AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    api.call(
-        AUTHOR, "deleteCalibrationCase", {"workflowId": "claim", "name": "covered"}
-    )
-    listed = api.call(AUTHOR, "listCalibrationCases", {"workflowId": "claim"})
-    assert (listed["items"], listed["setVersion"]) == ([], 2)
-    assert _approve(world, workflowId="claim")["status"] == "approved"
+    assert _compile_and_activate(world, ruleSetId="hpm")["status"] == "approved"
 
 
 # --- a rule set against a workflow template's requires --------------------------------
@@ -1240,22 +1771,15 @@ def _with_requires(requires: dict[str, Any]) -> dict[str, Any]:
     return definition
 
 
-def _measured_workflow(world, requires: dict[str, Any]) -> None:
-    """Rule set hpm approved; the claim workflow's draft with ``requires``, one
-    calibration case whose fixture policy names hpm, and a passing run of it."""
+def _paired_workflow(world, requires: dict[str, Any]) -> None:
+    """Rule set hpm live, and the claim workflow's draft with ``requires`` and one
+    calibration case whose fixture policy names hpm: the pairing a compile checks."""
     api = world["api"]
     api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
     _approve(world, ruleSetId="hpm")
     api.call(AUTHOR, "putWorkflowDraft", {"definition": _with_requires(requires)})
     api.call(
         AUTHOR, "putCalibrationCase", {"workflowId": "claim", "case": _claim_case()}
-    )
-    run = api.call(
-        AUTHOR, "startCalibrationRun", {"workflowId": "claim", "revision": 1}
-    )
-    _run_executions(world)
-    assert api.call(AUTHOR, "getCalibrationRun", {"runId": run["runId"]})["status"] == (
-        "passed"
     )
 
 
@@ -1278,35 +1802,42 @@ def _measured_workflow(world, requires: dict[str, Any]) -> None:
         ),
     ],
 )
-def test_a_workflow_is_refused_against_a_rule_set_its_cases_bind(
+def test_a_workflow_does_not_compile_against_a_rule_set_its_cases_bind(
     world, requires, named
 ):
-    _measured_workflow(world, requires)
-    with pytest.raises(wf.Conflict) as refused:
-        _approve(world, workflowId="claim")
-    message = str(refused.value)
-    assert (
+    _paired_workflow(world, requires)
+    compiled = world["api"].call(
+        AUTHOR, "compileRevision", {"workflowId": "claim", "revision": 1}
+    )["compiled"]
+    (error,) = compiled["errors"]
+    assert (compiled["status"], error["code"]) == ("error", "requires.unmet")
+    message = error["message"]
+    assert message == (
         "rule set hpm revision 1 does not meet what workflow claim revision 1 "
         "requires: " + named
-    ) in message
+    )
     # Names and types only: no term's value.
     assert not any(value in message for value in ("100.00", "15000.00", "90"))
 
 
 def test_a_workflow_whose_requires_the_rule_set_meets_is_approved(world):
-    _measured_workflow(
+    _paired_workflow(
         world,
         {
             "terms": {"deductible_annual": "money", "reimbursement_rate": "percent"},
             "decisions": ["Payable amount"],
         },
     )
+    compiled = world["api"].call(
+        AUTHOR, "compileRevision", {"workflowId": "claim", "revision": 1}
+    )["compiled"]
+    assert (compiled["status"], compiled["warnings"]) == ("ok", [])
     assert _approve(world, workflowId="claim")["status"] == "approved"
 
 
 def test_a_rule_set_is_refused_against_a_live_workflow_whose_cases_bind_it(world):
     api = world["api"]
-    _measured_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
+    _paired_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
     _approve(world, workflowId="claim")
     lacking = rule_set()
     del lacking["terms"]["reimbursement_rate"]
@@ -1330,11 +1861,32 @@ def test_a_rule_set_is_refused_against_a_live_workflow_whose_cases_bind_it(world
     assert api.call(ADMIN, "approveRevision", approve)["status"] == "approved"
 
 
+def test_activating_a_rule_set_checks_the_live_workflows_it_would_serve(world):
+    """The workflow went live after the rule set compiled, so only activation sees
+    the pairing."""
+    api = world["api"]
+    _paired_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
+    lacking = rule_set()
+    del lacking["terms"]["reimbursement_rate"]
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": lacking})
+    target = {"ruleSetId": "hpm", "revision": 2}
+    assert api.call(AUTHOR, "compileRevision", target)["compiled"]["status"] == "ok"
+    _approve(world, workflowId="claim")
+    with pytest.raises(wf.Conflict) as refused:
+        api.call(ADMIN, "activateRevision", target)
+    assert str(refused.value) == (
+        "revision 2 of hpm cannot be activated: rule set hpm revision 2 does not meet "
+        "what workflow claim revision 1 requires: the template requires term "
+        "'reimbursement_rate', which the rule set lacks"
+    )
+    assert api.call(AUTHOR, "getWorkflowRevision", target)["status"] == "draft"
+
+
 def test_a_rule_set_no_workflow_case_names_is_not_checked_against_requires(world):
     """The pairings are the ones calibration cases record; a rule set the live
     workflow's cases do not name is not paired with it."""
     api = world["api"]
-    _measured_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
+    _paired_workflow(world, {"terms": {"reimbursement_rate": "percent"}})
     _approve(world, workflowId="claim")
     other = rule_set()
     other["id"] = "other"
@@ -1343,7 +1895,7 @@ def test_a_rule_set_no_workflow_case_names_is_not_checked_against_requires(world
     assert _approve(world, ruleSetId="other")["status"] == "approved"
 
 
-def test_a_service_cannot_approve_even_with_a_passing_run(world):
+def test_a_service_cannot_approve(world):
     with pytest.raises(wf.Unauthorized):
         world["api"].call(
             DESIGNER, "approveRevision", {"workflowId": "claim", "revision": 1}

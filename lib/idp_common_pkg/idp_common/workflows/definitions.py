@@ -7,12 +7,13 @@
 
 * ``META``: name, description, the live (approved) revision and the open draft, if any,
   and for a rule set the ``policyForm`` its latest draft names;
-* ``REV#<n:08d>``: one revision. A draft is replaced in place until it is approved;
-  an approved or retired revision is never changed again.
+* ``REV#<n:08d>``: one revision. A draft is replaced in place until it is activated,
+  and replacing it drops its ``compiled`` record; an approved (activated) or retired
+  revision's document is never changed again.
 
 Every write validates the document with ``models.parse_definition`` or
 ``models.parse_rule_set`` first. A draft with problems is still stored, with its
-problems, so an author can save work in progress; approval refuses it until it has none.
+problems, so an author can save work in progress; it does not compile until it has none.
 """
 
 from __future__ import annotations
@@ -150,6 +151,30 @@ def flatten_steps(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     walk(list(definition.get("steps") or []))
     return out
+
+
+def unreachable_steps(definition: Mapping[str, Any]) -> list[str]:
+    """Ids of the steps no path reaches from the first step or the definition's
+    ``refer`` step, in ``flatten_steps`` order. A fork reaches the first step of each of
+    its branches."""
+    steps = flatten_steps(definition)
+    by_id = {step["id"]: step for step in steps}
+    branch_starts: dict[str, dict[str, str]] = {}  # fork id -> branch -> first step
+    for step in steps:
+        if step["parent"]:
+            branch_starts.setdefault(step["parent"], {}).setdefault(
+                step["branch"], step["id"]
+            )
+    pending = [step["id"] for step in steps[:1]] + [str(definition.get("refer") or "")]
+    reached: set[str] = set()
+    while pending:
+        step_id = pending.pop()
+        if step_id in reached or step_id not in by_id:
+            continue
+        reached.add(step_id)
+        pending.extend(by_id[step_id]["next"])
+        pending.extend(branch_starts.get(step_id, {}).values())
+    return [step["id"] for step in steps if step["id"] not in reached]
 
 
 class DefinitionStore:
@@ -352,6 +377,53 @@ class DefinitionStore:
             out["policyForm"] = meta.get("policyForm", "")
         return out
 
+    def record_compile(
+        self,
+        kind: str,
+        item_id: str,
+        revision: int,
+        compiled: Mapping[str, Any],
+        *,
+        expected_updated_at: str,
+        state_machine_arn: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Record a compile of a draft (``compileRevision``) and the state machine it
+        built, or none. Conditional on the revision still being the draft that was
+        compiled, so a result never describes a later text."""
+        from botocore.exceptions import ClientError
+
+        try:
+            self.table.update_item(
+                Key={"PK": f"{KINDS[kind]}#{item_id}", "SK": rev_sk(revision)},
+                UpdateExpression="SET compiled = :c"
+                + (
+                    ", stateMachineArn = :arn"
+                    if state_machine_arn
+                    else " REMOVE stateMachineArn"
+                ),
+                ConditionExpression="#s = :draft AND updatedAt = :seen",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={
+                    ":c": json.dumps(
+                        compiled, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    ":draft": "draft",
+                    ":seen": expected_updated_at,
+                    **({":arn": state_machine_arn} if state_machine_arn else {}),
+                },
+            )
+        except ClientError as error:
+            if (
+                error.response.get("Error", {}).get("Code")
+                == "ConditionalCheckFailedException"
+            ):
+                raise DefinitionConflict(
+                    f"revision {revision} of {item_id!r} changed while it was compiled; "
+                    "compile it again"
+                ) from error
+            raise
+        return self.get_revision(kind, item_id, revision)
+
     def approve(
         self,
         kind: str,
@@ -360,13 +432,14 @@ class DefinitionStore:
         *,
         approver: Mapping[str, str],
         expected_updated_at: str,
-        state_machine_arn: Optional[str] = None,
+        checks: Optional[Mapping[str, Any]] = None,
         approved_bindings: Optional[Mapping[str, Any]] = None,
         triggers: Optional[Mapping[str, Any]] = None,
         previous_triggers: Optional[Mapping[str, Any]] = None,
         trigger_entries: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
-        """Mark a draft approved and make it live, in one transaction.
+        """Mark a draft approved and make it live, in one transaction, recording
+        ``activated: {at, by, checks}`` (``checks``: what it was activated with).
 
         ``approved_bindings`` (``{targetId: {kind, arn}}``) is the allowlist the step
         function checks an action's target against; it is written once, here.
@@ -379,19 +452,20 @@ class DefinitionStore:
 
         Conditional on the revision still being the draft it was when the caller read it
         (status ``draft``, the same ``updatedAt``) and on META still pointing its draft at
-        it, so two approvals cannot both win and an edit made after the caller compiled
-        the draft cannot be approved under the compiled state machine. The previously
+        it, so two activations cannot both win and an edit made after the caller compiled
+        the draft cannot go live under the compiled state machine. The previously
         live revision stays approved: cases pin their revision.
         """
         from botocore.exceptions import ClientError
 
         pk = f"{KINDS[kind]}#{item_id}"
         now = now_iso()
+        activated = {"at": now, "by": dict(approver), "checks": dict(checks or {})}
         rev_update: dict[str, Any] = {
             "Key": {"PK": pk, "SK": rev_sk(revision)},
             "UpdateExpression": (
-                "SET #s = :approved, approver = :who, approvedAt = :now"
-                + (", stateMachineArn = :arn" if state_machine_arn else "")
+                "SET #s = :approved, approver = :who, approvedAt = :now, "
+                "activated = :activated"
                 + (", approvedBindings = :bindings" if approved_bindings else "")
             ),
             "ConditionExpression": "#s = :draft AND updatedAt = :seen",
@@ -402,7 +476,9 @@ class DefinitionStore:
                 ":who": dict(approver),
                 ":now": now,
                 ":seen": expected_updated_at,
-                **({":arn": state_machine_arn} if state_machine_arn else {}),
+                ":activated": json.dumps(
+                    activated, separators=(",", ":"), ensure_ascii=False
+                ),
                 **({":bindings": dict(approved_bindings)} if approved_bindings else {}),
             },
         }
@@ -544,6 +620,10 @@ class DefinitionStore:
             "parentRevision": int(item.get("parentRevision") or 0) or None,
             "stateMachineArn": item.get("stateMachineArn"),
             "approvedBindings": dict(item.get("approvedBindings") or {}),
+            "compiled": json.loads(item["compiled"]) if item.get("compiled") else None,
+            "activated": (
+                json.loads(item["activated"]) if item.get("activated") else None
+            ),
             "retiredAt": item.get("retiredAt"),
             "problems": list(item.get("problems") or []),
             "report": json.loads(item["report"]) if item.get("report") else {},
@@ -577,6 +657,7 @@ __all__ = [
     "WorkflowFormatError",
     "flatten_steps",
     "issues_of",
+    "unreachable_steps",
     "validate_document",
     "validate_document_issues",
 ]

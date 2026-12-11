@@ -1,15 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Document signal function: resolves the task tokens of ``run_profile`` steps.
+"""Document signal function: resolves the task tokens of ``run_profile``,
+``wait_document`` and ``human_task`` steps.
 
 Two events reach it:
 
 * **An Object Created event of the OutputBucket**, from the rule on
-  ``*/runs/*/manifest.json`` (a document's execution succeeded) and
-  ``*/review/status.json`` (its review status changed). Under ``workflows/`` it is a
-  document a run_profile step submitted; anywhere else it is a document that may be
-  the one a ``wait_document`` step waits for (``idp_common.workflows.correlation``);
+  ``*/runs/*/manifest.json`` (a document's execution succeeded),
+  ``*/review/status.json`` (its review status changed) and
+  ``cases/*/review/result-*.json`` (a human_task step's review item ended). Under
+  ``workflows/`` it is a document a run_profile step submitted, and under ``cases/``
+  the result that resumes a human_task step; anywhere else it is a document that may
+  be the one a ``wait_document`` step waits for (``idp_common.workflows.correlation``);
 * **the sweep**, every 15 minutes, which resolves documents that end with no such
   object (failed, refused at ingest), fails those past their deadline, and fails or
   removes expired and stale waiters.

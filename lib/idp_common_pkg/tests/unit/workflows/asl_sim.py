@@ -4,9 +4,11 @@
 """A test-only interpreter for the ASL the workflow compiler emits.
 
 It runs exactly the state types the compiler writes (Pass, Task, Choice, Parallel,
-Succeed, Fail) with ``QueryLanguage: JSONata``: Arguments, Assign, Output, Retry, Catch,
-Choice rule Assign and top-level Assign on Default, and Parallel branch scopes that read
-outer variables and refuse to assign one (the Step Functions rule).
+Map, Succeed, Fail) with ``QueryLanguage: JSONata``: Arguments, Assign, Output, Retry,
+Catch, Choice rule Assign and top-level Assign on Default, and Parallel branch and
+inline Map iteration scopes that read outer variables and refuse to assign one (the
+Step Functions rule). A Map runs its items one after another, each through
+``ItemSelector``, which reads ``$states.context.Map.Item``.
 
 JSONata is evaluated by ``evaluate``, a small evaluator for the subset the compiler and
 these tests write: variables and paths, quoted field names, literals, object and array
@@ -499,10 +501,12 @@ class Machine:
                     else current
                 )
                 self._assign(state.get("Assign"), states, scope)
-            elif kind in ("Task", "Parallel"):
+            elif kind in ("Task", "Parallel", "Map"):
                 try:
                     if kind == "Task":
                         result = self._task(state, states, scope)
+                    elif kind == "Map":
+                        result = self._map(state, states, scope)
                     else:
                         result = [
                             self._run(branch, current, _Scope(scope))
@@ -542,6 +546,20 @@ class Machine:
                 return output
             current, name = output, state["Next"]
         raise AssertionError("more than 500 transitions")
+
+    def _map(self, state: dict, states: dict, scope: _Scope) -> list[Any]:
+        items = self._value(state["Items"], states, scope)
+        if not isinstance(items, list):
+            raise StatesError("States.QueryEvaluationError", "Items is not an array")
+        out = []
+        for index, value in enumerate(items):
+            context = dict(
+                states["context"], Map={"Item": {"Index": index, "Value": value}}
+            )
+            selector = state.get("ItemSelector", "{% $states.context.Map.Item.Value %}")
+            item = self._value(selector, dict(states, context=context), scope)
+            out.append(self._run(state["ItemProcessor"], item, _Scope(scope)))
+        return out
 
     def _task(self, state: dict, states: dict, scope: _Scope) -> Any:
         arguments = json.loads(

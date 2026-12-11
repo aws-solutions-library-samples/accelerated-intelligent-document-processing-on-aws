@@ -15,24 +15,25 @@ from moto import mock_aws
 HANDLER = Path(__file__).resolve().parents[1] / "index.py"
 
 
-def _table(resource, name):
+def _table(resource, name, keys=("PK", "SK")):
     resource.create_table(
         TableName=name,
         KeySchema=[
-            {"AttributeName": "PK", "KeyType": "HASH"},
-            {"AttributeName": "SK", "KeyType": "RANGE"},
+            {"AttributeName": k, "KeyType": t} for k, t in zip(keys, ("HASH", "RANGE"))
         ],
-        AttributeDefinitions=[
-            {"AttributeName": "PK", "AttributeType": "S"},
-            {"AttributeName": "SK", "AttributeType": "S"},
-        ],
+        AttributeDefinitions=[{"AttributeName": k, "AttributeType": "S"} for k in keys],
         BillingMode="PAY_PER_REQUEST",
     )
 
 
 @pytest.fixture
-def module(monkeypatch):
+def module(monkeypatch, request):
+    """The function, loaded in moto. Parametrized indirectly with the profiles its
+    configuration table holds; by default it names no configuration table."""
+    profiles = getattr(request, "param", None)
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    if profiles is not None:
+        monkeypatch.setenv("CONFIGURATION_TABLE", "configuration")
     for name, value in {
         "CASES_TABLE": "cases",
         "WORKFLOWS_TABLE": "workflows",
@@ -45,6 +46,12 @@ def module(monkeypatch):
         resource = boto3.resource("dynamodb")
         for name in ("cases", "workflows", "policies"):
             _table(resource, name)
+        if profiles is not None:
+            _table(resource, "configuration", keys=("Configuration",))
+            for profile in profiles:
+                resource.Table("configuration").put_item(
+                    Item={"Configuration": f"Config#{profile}"}
+                )
         spec = importlib.util.spec_from_file_location(
             "workflow_steps_wd_index", HANDLER
         )
@@ -84,6 +91,38 @@ def test_a_wait_document_event_registers_a_waiter(module):
     )["Item"]
     assert item["token"] == "token"
     assert module._RUNNER.cases.get_case(case["caseId"])["status"] == "waiting"
+
+
+@pytest.mark.parametrize("module", [["vet-notes"]], indirect=True)
+def test_a_wait_step_names_a_profile_the_configuration_table_holds(module):
+    """The registrar asks the configuration table, as the run_profile submitter does:
+    a profile the stack lacks refers at once, and one it holds registers."""
+    outcomes = {}
+    for profile in ("vet-note", "vet-notes"):
+        case, _ = module._RUNNER.cases.start_case(
+            workflow={"id": "wf", "revision": 1},
+            rule_set=None,
+            inputs={},
+            identifiers={"claim_number": f"CLM-{profile}"},
+            started_by={"kind": "user", "id": "u"},
+        )
+        outcomes[profile] = module.handler(
+            {
+                "caseId": case["caseId"],
+                "stepId": "wait",
+                "previousStepId": "",
+                "kind": "wait_document",
+                "step": {
+                    "id": "wait",
+                    "type": "wait_document",
+                    "correlateBy": "claim_number",
+                    "profile": profile,
+                },
+                "args": {"taskToken": f"token-{profile}", "enteredTime": "t"},
+                "context": {},
+            }
+        )["status"]
+    assert outcomes == {"vet-note": "refer", "vet-notes": "waiting"}
 
 
 def test_the_live_wait_check_validates_and_compiles():

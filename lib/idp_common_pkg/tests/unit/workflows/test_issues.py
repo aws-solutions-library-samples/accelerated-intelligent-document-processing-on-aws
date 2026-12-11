@@ -22,12 +22,13 @@ from idp_common.workflows.issues import CODES, resolve, tokens_of
 from idp_common.workflows.models import (
     Requirements,
     RuleSet,
+    json_schemas,
     rule_set_issues,
     validate_rule_set,
 )
 
 from .conftest import model
-from .workflow_fixtures import claim_definition, rule_set
+from .workflow_fixtures import claim_definition, decision_model, rule_set
 
 pytestmark = pytest.mark.unit
 
@@ -152,6 +153,49 @@ def _s3(trigger_id: str, prefix: str, inputs: Any = None) -> dict:
 def _with_triggers(*triggers: dict) -> Callable[[dict], None]:
     def mutate(d: dict) -> None:
         d["triggers"] = list(triggers)
+
+    return mutate
+
+
+def _record_lookup(**fields: Any) -> dict:
+    return {
+        "id": "read_load",
+        "type": "lookup",
+        "service": "record",
+        "args": "{% {'id': $input.load_number} %}",
+        **fields,
+    }
+
+
+def _term(**fields: Any) -> dict:
+    return {"type": "money", "value": "1.00", "cite": {"section": "9"}, **fields}
+
+
+def _computed(name: str) -> Callable[[dict], None]:
+    """Make ``name`` a computed integer term (adding it when absent), with no decision."""
+
+    def mutate(d: dict) -> None:
+        d["terms"][name] = {
+            "type": d["terms"].get(name, {}).get("type", "integer"),
+            "source": "computed",
+            "expression": "Date received - Date of service",
+        }
+
+    return mutate
+
+
+def _with_decision(name: str) -> Callable[[dict], None]:
+    def mutate(d: dict) -> None:
+        d["dmn"]["computed"] = decision_model(name)
+
+    return mutate
+
+
+def _looked_up(name: str, service: str, field: str) -> Callable[[dict], None]:
+    def mutate(d: dict) -> None:
+        d["terms"][name].update(
+            source="lookup", lookup={"service": service, "field": field}
+        )
 
     return mutate
 
@@ -489,6 +533,32 @@ CASES = [
         "Not A Queue",
         "ask",
     ),
+    # A value with no {% … %}: the compiler would read its middle ("6." here).
+    (
+        "workflow",
+        _wf(lambda d: _set(d, "/steps/5/amount", "486.00")),
+        "expr.delimiters",
+        "/steps/5/amount",
+        "486.00",
+        "approve",
+    ),
+    # The schema refuses one in an export or an override, with the same code.
+    (
+        "workflow",
+        _wf(lambda d: _set(d, TOTALS + "/export/as", "486.00")),
+        "expr.delimiters",
+        TOTALS + "/export/as",
+        "486.00",
+        "totals",
+    ),
+    (
+        "workflow",
+        _wf(_with_task_type(override={"when": "true"})),
+        "expr.delimiters",
+        "/taskTypes/review/override/when",
+        "true",
+        None,
+    ),
     (
         "workflow",
         _wf(lambda d: _set(d, "/steps/3/inputs", "{% $states.input %}")),
@@ -522,6 +592,22 @@ CASES = [
         "/steps/5/amount",
         "{% $output %}",
         "approve",
+    ),
+    (
+        "workflow",
+        _wf(lambda d: _set(d, "/steps/3/inputs", "{% {'Billed amount': $item} %}")),
+        "expr.item",
+        "/steps/3/inputs",
+        "{% {'Billed amount': $item} %}",
+        "assess",
+    ),
+    (
+        "workflow",
+        _wf(lambda d: _set(d, "/steps/6/missing", "{% $output %}")),
+        "expr.output",
+        "/steps/6/missing",
+        "{% $output %}",
+        "decline",
     ),
     (
         "workflow",
@@ -702,6 +788,46 @@ CASES = [
     ),
     (
         "workflow",
+        _wf(
+            lambda d: (
+                d.update(
+                    input={
+                        "schema": {
+                            "type": "object",
+                            "properties": {"bill": {"type": "string"}},
+                        }
+                    }
+                ),
+                _with_triggers(
+                    {
+                        **_s3("a", "workflow-intake/a/"),
+                        "body": {"documents": ["bill", "clam"]},
+                    }
+                )(d),
+            )
+        ),
+        "trigger.unknown_input",
+        "/triggers/0/body/documents/1",
+        "clam",
+        None,
+    ),
+    (
+        "workflow",
+        _wf(
+            _with_triggers(
+                {
+                    **_s3("a", "workflow-intake/a/", {"bill": {"from": "object_uri"}}),
+                    "body": {"documents": ["bill"]},
+                }
+            )
+        ),
+        "trigger.document_mapped",
+        "/triggers/0/body/documents/0",
+        "bill",
+        None,
+    ),
+    (
+        "workflow",
         _wf(_with_triggers({"id": "q", "kind": "sqs", "queue": "ghost"})),
         "ref.unknown_binding",
         "/triggers/0/queue",
@@ -752,6 +878,39 @@ CASES = [
         "intake",
         None,
     ),
+    # --- lookups --------------------------------------------------------------------
+    (
+        "workflow",
+        _wf(_with_steps(_record_lookup())),
+        "lookup.prefix_outside_root",
+        "/steps/5/prefix",
+        ABSENT,
+        "read_load",
+    ),
+    (
+        "workflow",
+        _wf(_with_steps(_record_lookup(prefix="workflow-intake/loads/"))),
+        "lookup.prefix_outside_root",
+        "/steps/5/prefix",
+        "workflow-intake/loads/",
+        "read_load",
+    ),
+    (
+        "workflow",
+        _wf(_with_steps(_record_lookup(prefix="workflow-records/loads"))),
+        "lookup.prefix_invalid",
+        "/steps/5/prefix",
+        "workflow-records/loads",
+        "read_load",
+    ),
+    (
+        "workflow",
+        _wf(lambda d: _set(d, "/steps/0/prefix", "workflow-records/policies/")),
+        "lookup.unused_prefix",
+        "/steps/0/prefix",
+        "workflow-records/policies/",
+        "policy",
+    ),
     # --- rule sets ------------------------------------------------------------------
     (
         "ruleSet",
@@ -759,6 +918,149 @@ CASES = [
         "accumulator.term_not_money",
         "/accumulators/limit/term",
         "reimbursement_rate",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_both(_computed("annual_limit"), _with_decision("annual_limit"))),
+        "accumulator.term_computed",
+        "/accumulators/limit/term",
+        "annual_limit",
+        None,
+    ),
+    # --- rule set terms (parameters) -------------------------------------------------
+    (
+        "ruleSet",
+        _rs(lambda d: d["terms"].update({"Bad-Name": _term()})),
+        "term.name",
+        "/terms/Bad-Name",
+        _term(),
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _delete(d, "/terms/annual_limit/value")),
+        "term.missing_value",
+        "/terms/annual_limit/value",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _delete(d, "/terms/reimbursement_rate/cite")),
+        "term.missing_cite",
+        "/terms/reimbursement_rate/cite",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/annual_limit/cite/section", " ")),
+        "term.missing_cite",
+        "/terms/annual_limit/cite/section",
+        " ",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/reimbursement_rate/source", "owner")),
+        "term.missing_note",
+        "/terms/reimbursement_rate/note",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/annual_limit/source", "lookup")),
+        "term.missing_lookup",
+        "/terms/annual_limit/lookup",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_looked_up("annual_limit", "claims", "declarations.annual_limit")),
+        "term.lookup_service",
+        "/terms/annual_limit/lookup/service",
+        "claims",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_looked_up("annual_limit", "policy", "declarations..annual_limit")),
+        "term.lookup_field",
+        "/terms/annual_limit/lookup/field",
+        "declarations..annual_limit",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(
+            _both(
+                _computed("days_since_treatment"),
+                lambda d: _set(d, "/terms/days_since_treatment/value", 3),
+                _with_decision("days_since_treatment"),
+            )
+        ),
+        "term.computed_value",
+        "/terms/days_since_treatment/value",
+        3,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(
+            _both(
+                _computed("days_since_treatment"),
+                lambda d: _delete(d, "/terms/days_since_treatment/expression"),
+                _with_decision("days_since_treatment"),
+            )
+        ),
+        "term.missing_expression",
+        "/terms/days_since_treatment/expression",
+        ABSENT,
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_computed("days_since_treatment")),
+        "term.missing_decision",
+        "/terms/days_since_treatment",
+        {
+            "type": "integer",
+            "source": "computed",
+            "expression": "Date received - Date of service",
+        },
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(lambda d: _set(d, "/terms/reimbursement_rate/expression", "90")),
+        "term.unused_member",
+        "/terms/reimbursement_rate/expression",
+        "90",
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(
+            lambda d: _set(
+                d,
+                "/terms/annual_limit/lookup",
+                {"service": "policy", "field": "declarations.annual_limit"},
+            )
+        ),
+        "term.unused_member",
+        "/terms/annual_limit/lookup",
+        {"service": "policy", "field": "declarations.annual_limit"},
+        None,
+    ),
+    (
+        "ruleSet",
+        _rs(_looked_up("deductible_annual", "policy", "declarations.deductible")),
+        "term.override_source",
+        "/declarationsOverride/0",
+        "deductible_annual",
         None,
     ),
     # --- DMN guard findings ---------------------------------------------------------
@@ -880,6 +1182,134 @@ def test_to_dict_is_the_wire_shape():
     data = _wf(lambda d: d.update(refer="nowhere"))
     (issue,) = validate_document_issues("workflow", data)
     assert "stepId" not in issue.to_dict()
+
+
+# --- expression members --------------------------------------------------------------
+
+#: The pattern the published schema gives a member that holds a JSONata expression.
+EXPRESSION_PATTERN = r"^\{%[\s\S]*%\}$"
+
+
+def _expression_members() -> list[tuple[str, str]]:
+    """``(object, member)`` for each member the published idp-workflow/1 schema gives
+    the expression pattern, such as ``("VerdictStep", "amount")``."""
+    out = []
+    for name, schema in json_schemas()["idp-workflow-1"]["$defs"].items():
+        for member, spec in (schema.get("properties") or {}).items():
+            patterns = [s.get("pattern") for s in [spec, *spec.get("anyOf", [])]]
+            if EXPRESSION_PATTERN in patterns:
+                out.append((name, member))
+    return sorted(out)
+
+
+EXPRESSION_MEMBERS = _expression_members()
+
+#: Where ``_every_expression()`` holds an object of each kind with expression members.
+HOLDERS = {
+    "LookupStep": "/steps/0",
+    "SwitchCase": "/steps/2/cases/0",
+    "Export": "/steps/2/export",
+    "DecisionStep": "/steps/3",
+    "AccumulateStep": "/steps/4",
+    "RunProfileStep": "/steps/5",
+    "HumanTaskStep": "/steps/6",
+    "ActionStep": "/steps/7",
+    "VerdictStep": "/steps/8",
+    "TaskOverride": "/taskTypes/review/override",
+}
+
+
+def _every_expression() -> dict:
+    """The claim workflow with a step of each type that has expression members, and
+    those members, optional ones too, written as valid expressions."""
+    data = claim_definition()
+    _set(data, "/steps/3/forEach", "{% $input.lines %}")
+    _with_task_type(override={"when": "{% $output.answers.ok = true %}"})(data)
+    data["bindings"] = {
+        "q": {"kind": "sqs", "queueArn": "arn:aws:sqs:us-east-1:111122223333:q"}
+    }
+    _with_steps(
+        {
+            "id": "read",
+            "type": "run_profile",
+            "profile": "vet-bill",
+            "document": "{% $input.claim_packet %}",
+        },
+        _task_step(context="{% {'billed': $input.billed} %}"),
+        {"id": "send", "type": "action", "target": "q", "payload": "{% $context %}"},
+    )(data)
+    return data
+
+
+def test_the_published_schema_marks_the_expression_members():
+    assert {
+        ("AccumulateStep", "deltas"),
+        ("ActionStep", "payload"),
+        ("DecisionStep", "forEach"),
+        ("DecisionStep", "inputs"),
+        ("Export", "as"),
+        ("HumanTaskStep", "context"),
+        ("LookupStep", "args"),
+        ("RunProfileStep", "document"),
+        ("SwitchCase", "when"),
+        ("TaskOverride", "when"),
+        ("VerdictStep", "amount"),
+        ("VerdictStep", "reasons"),
+    } <= set(EXPRESSION_MEMBERS)
+
+
+def test_valid_expressions_in_the_expression_members_validate():
+    assert validate_document_issues("workflow", _every_expression()) == []
+
+
+@pytest.mark.parametrize(
+    "holder, member",
+    EXPRESSION_MEMBERS,
+    ids=[f"{h}.{m}" for h, m in EXPRESSION_MEMBERS],
+)
+def test_every_expression_member_refuses_a_bare_value(holder, member):
+    """Only the schema's pattern said so before: ``"amount": "486.00"`` validated, and
+    compiled to the JSONata ``6.``, the characters between its first and last two."""
+    assert holder in HOLDERS, f"give _every_expression a {holder} and add it to HOLDERS"
+    data = _every_expression()
+    path = f"{HOLDERS[holder]}/{member}"
+    _set(data, path, "486.00")
+    issues = validate_document_issues("workflow", data)
+    assert [(i.code, i.path) for i in issues] == [("expr.delimiters", path)]
+
+
+def test_a_bare_value_is_not_also_checked_for_what_its_middle_reads():
+    data = _wf(
+        lambda d: _set(d, "/steps/2/cases/0/when", "$context.ok and $states.input.ok")
+    )
+    issues = validate_document_issues("workflow", data)
+    assert [(i.code, i.path, i.step_id) for i in issues] == [
+        ("expr.delimiters", "/steps/2/cases/0/when", "route")
+    ]
+    assert issues[0].message == (
+        "step 'route' cases[covered].when is not a JSONata expression written {% … %}"
+    )
+
+
+@pytest.mark.parametrize(
+    "value, refused",
+    [
+        ("{% 486.00 %}", False),
+        ("{%486.00%}", False),
+        ("{%\n  486.00\n%}", False),
+        ("", True),
+        (" {% 486.00 %}", True),
+        ("{% 486.00 %} ", True),
+        ("{% 486.00", True),
+        ("486.00 %}", True),
+        ("{%}", True),
+    ],
+)
+def test_an_expression_has_nothing_outside_its_delimiters(value, refused):
+    """As the published schema's pattern says: nothing outside the delimiters."""
+    data = _wf(lambda d: _set(d, "/steps/5/amount", value))
+    codes = [i.code for i in validate_document_issues("workflow", data)]
+    assert codes == (["expr.delimiters"] if refused else [])
 
 
 # --- describing DMN models -----------------------------------------------------------

@@ -2176,7 +2176,16 @@ type ReviewQueueSummary @aws_cognito_user_pools {
 }
 
 type ReviewItem @aws_cognito_user_pools {
+  # A document's key, or a case item's CASE#<caseId>#<stepId>.
   objectKey: String!
+  # What the item is about: "document", or "case" for a step of a workflow case.
+  # The resolver always sets it.
+  subject: String
+  # Set on a case item: the case, the workflow revision and the step it is about.
+  case: ReviewCase
+  # Set on a document's item when a workflow case's step read the document: the
+  # case's title, made from the document's attributes as the case's own items' is.
+  caseTitle: String
   cycleId: String!
   profile: String!
   queue: String!
@@ -2218,6 +2227,37 @@ type ReviewSendInfo @aws_cognito_user_pools {
   note: String
   requestedBy: String!
   requestedAt: AWSDateTime!
+}
+
+# The workflow case a case item is about, fixed when the item is created: the
+# case, the workflow revision, and the step that created the item with seq, its
+# task_created event. correlationId is what the workflow knows the item by. title
+# is the case's title, made from its identifiers. workflowName is the workflow's
+# name, and stepTitle is the step's title. An item created before these two were
+# kept has neither, and its title is the step's title. reason is why the item needs
+# a person. documents are the documents the item names: none, one or several. test
+# is true when a test case created the item.
+type ReviewCase @aws_cognito_user_pools {
+  caseId: String!
+  workflowId: String!
+  workflowName: String
+  workflowRevision: Int!
+  stepId: String!
+  stepTitle: String
+  seq: Int!
+  correlationId: String!
+  title: String!
+  reason: String
+  dueAt: AWSDateTime
+  timeoutAt: AWSDateTime
+  documents: [ReviewCaseDocument!]!
+  test: Boolean!
+}
+
+# A document a case item names, and the label it is shown with.
+type ReviewCaseDocument @aws_cognito_user_pools {
+  objectKey: String!
+  label: String
 }
 
 # A policy rule the document failed. ruleId is <policy type>.<rule key>, name the
@@ -2465,6 +2505,11 @@ type ReviewItemDetail @aws_cognito_user_pools {
   # The results of earlier items of the document's current processing, oldest
   # first, each with the notes left on that item: a list of {result, notes}.
   earlierResults: AWSJSON
+  # The content parts a case item shows, in order: a list of {type, data}, fixed
+  # when the item was created. Null when it has none.
+  content: AWSJSON
+  # The edited text of its editable draft parts saved with the answers, by name.
+  drafts: AWSJSON
 }
 
 type ReviewAnswersDraft @aws_cognito_user_pools {
@@ -2473,6 +2518,8 @@ type ReviewAnswersDraft @aws_cognito_user_pools {
   leaseExpiresAt: String
   # The answers as saved: checked, with questions their Show when hides cleared.
   answers: AWSJSON!
+  # The drafts as saved, by draft name.
+  drafts: AWSJSON!
 }
 
 # One step of a planned run, in pipeline order. state is run, skipped or not_enabled.
@@ -3114,8 +3161,10 @@ type Mutation {
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
   # The item's holder saves questionnaire answers as a draft (a signed-in person
-  # only). Checked as saved; required answers are enforced on Submit.
-  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int): ReviewAnswersDraft
+  # only). Checked as saved; required answers are enforced on Submit. drafts, the
+  # edited text of the item's editable draft parts by name, are saved with them;
+  # left out, the saved ones are kept.
+  saveReviewAnswers(objectKey: String!, cycleId: String!, answers: AWSJSON!, baseRevision: Int, drafts: AWSJSON): ReviewAnswersDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -3123,14 +3172,15 @@ type Mutation {
   # queue's accepted or rerouted list, required when that list has entries.
   # With a questionnaire, answers (or the saved draft when omitted) are checked and
   # saved as the item's result; a refusal is ANSWERS_INVALID naming the questions.
+  # drafts (or the saved ones when omitted) are recorded with them.
   # channel is what the client declares, web_ui or api (the default).
-  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String, answers: AWSJSON, channel: String): ReviewItem
+  completeReviewItem(objectKey: String!, cycleId: String!, checklist: [Boolean!], reviewResult: String, reason: String, reviewNote: String, answers: AWSJSON, channel: String, drafts: AWSJSON): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
   # With a questionnaire, the answers given are recorded as the result
   # (outcome rejected); required answers are not enforced.
-  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String, answers: AWSJSON, channel: String): ReviewItem
+  rejectReviewItem(objectKey: String!, cycleId: String!, reason: String!, reviewNote: String, answers: AWSJSON, channel: String, drafts: AWSJSON): ReviewItem
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
@@ -3311,6 +3361,11 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   putRuleSetDraft(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  compileRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  activateRevision(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+  # Deprecated for one release: compileRevision when needed, then activateRevision.
   approveRevision(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   retireRevision(input: AWSJSON): AWSJSON
@@ -3927,6 +3982,10 @@ type Query @aws_cognito_user_pools @aws_iam {
   listCalibrationRuns(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listCalibrationCases(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  listCalibrationSetVersions(input: AWSJSON): AWSJSON
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  diffCalibrationSet(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   listServicePrincipals(input: AWSJSON): AWSJSON
     @aws_cognito_user_pools(cognito_groups: ["Admin"])

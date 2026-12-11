@@ -197,28 +197,34 @@ const ResultPairs = ({ result }: { result: ReviewResult }): React.JSX.Element =>
           label: intl.formatMessage(messages.questionnaireVersion),
           value: result.questionnaire ? intl.formatMessage(messages.versionValue, { version: result.questionnaire.version }) : '',
         },
-        {
-          label: intl.formatMessage(messages.content),
-          value: (
-            <SpaceBetween size="xxxs">
-              {result.content.map((part) => (
-                <SpaceBetween key={`${part.type}:${part.key ?? ''}`} size="xxxs">
-                  <Box>{intl.formatMessage(messages.documentVersion, { key: part.key ?? part.type, version: part.version || none })}</Box>
-                  {(part.sections ?? []).map((s) => (
-                    <Box key={s.id} variant="small">
-                      {intl.formatMessage(messages.sectionVersion, { id: s.id, version: s.data_version || none })}
-                    </Box>
-                  ))}
-                  {part.sections_truncated && (
-                    <Box variant="small">
-                      <FormattedMessage {...messages.sectionsTruncated} />
-                    </Box>
-                  )}
-                </SpaceBetween>
-              ))}
-            </SpaceBetween>
-          ),
-        },
+        ...(result.content.length === 0
+          ? []
+          : [
+              {
+                label: intl.formatMessage(messages.content),
+                value: (
+                  <SpaceBetween size="xxxs">
+                    {result.content.map((part) => (
+                      <SpaceBetween key={`${part.type}:${part.key ?? ''}`} size="xxxs">
+                        <Box>
+                          {intl.formatMessage(messages.documentVersion, { key: part.key ?? part.type, version: part.version || none })}
+                        </Box>
+                        {(part.sections ?? []).map((s) => (
+                          <Box key={s.id} variant="small">
+                            {intl.formatMessage(messages.sectionVersion, { id: s.id, version: s.data_version || none })}
+                          </Box>
+                        ))}
+                        {part.sections_truncated && (
+                          <Box variant="small">
+                            <FormattedMessage {...messages.sectionsTruncated} />
+                          </Box>
+                        )}
+                      </SpaceBetween>
+                    ))}
+                  </SpaceBetween>
+                ),
+              },
+            ]),
       ]}
     />
   );

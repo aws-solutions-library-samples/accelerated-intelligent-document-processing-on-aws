@@ -23,7 +23,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
+from ..review_queues.parts import PART_TYPES, PartAlias, PartType
 from .issues import Issue, append, pointer
 
 WORKFLOW_FORMAT = "idp-workflow/1"
@@ -50,8 +52,11 @@ class WorkflowFormatError(ValueError):
 
 def _jsonata(value: str) -> str:
     if not JSONATA.match(value):
-        raise ValueError(
-            f"expected a JSONata expression written {{% … %}}, got {value!r}"
+        # An error type of its own, which ``issues`` reports as expr.delimiters.
+        raise PydanticCustomError(
+            "jsonata_delimiters",
+            "expected a JSONata expression written {% … %}, got {value}",
+            {"value": repr(value)},
         )
     return value
 
@@ -139,7 +144,9 @@ class DecisionStep(_Step):
     #: Decisions whose result must not be null. A null one refers the case, or ends it
     #: in ``info_not_found`` when the null comes from a missing input.
     required: list[str] = Field(default_factory=list)
-    #: Maps the decision over a list (compiled to a Map state).
+    #: Evaluates the decision once per item of this list (compiled to an inline Map
+    #: state); ``inputs`` reads the item as ``$item``. The step's output is the list of
+    #: the items' results, in order.
     for_each: Optional[Expression] = Field(default=None, alias="forEach")
     #: Where a refer goes. Empty means the workflow's default refer step.
     on_refer: str = Field(default="", alias="onRefer")
@@ -190,8 +197,10 @@ class WaitDocumentStep(_Step):
 
     ``correlateBy`` names the case identifier the document must carry, as a document
     attribute of the same name or, failing that, as an extracted field named
-    ``matchFact`` (the identifier's name when empty). ``profile`` is not used yet: the
-    document is read as the host processed it (docs/workflows-design.md)."""
+    ``matchFact`` (the identifier's name when empty). ``profile`` names the
+    configuration profile the host must have processed the document under; a document
+    processed under another one does not resolve the wait. Empty accepts the profile
+    the upload selected (docs/workflows-design.md)."""
 
     type: Literal["wait_document"]
     correlate_by: str = Field(min_length=1, alias="correlateBy")
@@ -218,10 +227,13 @@ class CollectSetStep(_Step):
 
 
 class LookupStep(_Step):
-    """Reads a core service: a policy, accumulators, or prior cases."""
+    """Reads a core service: a policy, accumulators, prior cases, or a JSON record."""
 
     type: Literal["lookup"]
-    service: Literal["policy", "accumulator", "cases"]
+    service: Literal["policy", "accumulator", "cases", "record"]
+    #: A ``record`` lookup's folder under ``RECORD_ROOT``: the step reads
+    #: ``<prefix><id>.json`` from the InputBucket, with ``id`` from ``args``.
+    prefix: str = Field(default="", max_length=512)
     args: Expression
     #: Where to go when nothing is found. Empty means ``info_not_found``.
     on_not_found: str = Field(default="", alias="onNotFound")
@@ -276,6 +288,9 @@ class VerdictStep(_Step):
     amount: Optional[Expression] = None
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     reasons: Optional[Expression] = None
+    #: What the case still needs, as ``[{item, required_by?}]``: the shape a decision
+    #: step names a missing input in. ``required_by`` is this step when not given.
+    missing: Optional[Expression] = None
 
 
 Step = Annotated[
@@ -318,30 +333,15 @@ EXECUTABLE_STEP_TYPES = frozenset(
     }
 )
 #: Services a ``lookup`` step can read in this release (``cases`` ships later).
-EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator"})
+EXECUTABLE_LOOKUP_SERVICES = frozenset({"policy", "accumulator", "record"})
+#: Lookups whose record can bind the case's rule set (``ruleSet: {id, revision?}``):
+#: a policy, or a record that names one. A ``lookup`` term reads its field from it.
+RULE_SET_LOOKUPS = ("policy", "record")
 
 
-#: The content parts a task can show, as the consumer's task view names them.
-TaskPartType = Literal[
-    "reason",
-    "facts",
-    "line_items",
-    "policy_clause",
-    "prior_cases",
-    "accumulators",
-    "draft",
-    "document",
-]
-TASK_PART_TYPES: tuple[str, ...] = (
-    "reason",
-    "facts",
-    "line_items",
-    "policy_clause",
-    "prior_cases",
-    "accumulators",
-    "draft",
-    "document",
-)
+#: The content part types a task can show: the review queues' (``review_queues.parts``),
+#: and the names three of them had first.
+TaskPartType = Literal[PartType, PartAlias]
 #: A task's queue: a review queue id, in the host review queues' id pattern.
 TASK_QUEUE_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
 
@@ -405,6 +405,9 @@ def binding_arn(binding: Any) -> str:
 #: step submits it), and one EventBridge rule on this prefix feeds the trigger function
 #: (``triggers``, ``docs/workflows-design.md``, "Triggers").
 TRIGGER_INTAKE_ROOT = "workflow-intake/"
+#: The InputBucket prefix every ``record`` lookup's prefix lies under. The host does not
+#: process an object under it as a document: it is a JSON record a lookup reads.
+RECORD_ROOT = "workflow-records/"
 #: The most folders a trigger prefix may have, the root included: the trigger function
 #: looks a key's claim up among this many of its folders in one read.
 TRIGGER_MAX_DEPTH = 100
@@ -412,6 +415,9 @@ TRIGGER_MAX_DEPTH = 100
 TRIGGER_INPUT_NAME = r"^[A-Za-z_][A-Za-z0-9_]{0,63}$"
 #: A document attribute key (``idp_common.document_attributes.KEY_PATTERN``).
 ATTRIBUTE_KEY_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,62}$"
+#: The largest JSON file an ``s3`` trigger with ``body`` reads, in bytes. The case's
+#: inputs travel in the context a task receives, which Step Functions limits to 256 KiB.
+TRIGGER_BODY_MAX_BYTES = 64 * 1024
 
 
 class ObjectUriSource(_Strict):
@@ -446,10 +452,31 @@ class AttributeSource(_Strict):
     name: str = Field(pattern=ATTRIBUTE_KEY_PATTERN)
 
 
+class UploadTimeSource(_Strict):
+    """When the object was uploaded, from its ``Last-Modified``, in UTC: a date-time
+    such as ``2026-12-08T10:22:31Z``, or with ``format`` ``date`` the date alone."""
+
+    source: Literal["upload_time"] = Field(alias="from")
+    format: Literal["date-time", "date"] = "date-time"
+
+
 InputSource = Annotated[
-    Union[ObjectUriSource, KeySource, KeySegmentSource, AttributeSource],
+    Union[
+        ObjectUriSource, KeySource, KeySegmentSource, AttributeSource, UploadTimeSource
+    ],
     Field(discriminator="source"),
 ]
+
+
+class TriggerBody(_Strict):
+    """A ``.json`` object's members are the case's ``inputs``, as an SQS message's body
+    is (``triggers.body_inputs``)."""
+
+    #: Inputs whose values are file names beside the JSON object, or lists of them. A
+    #: name becomes the ``s3://`` URI of the file it names.
+    documents: list[Annotated[str, Field(pattern=TRIGGER_INPUT_NAME)]] = Field(
+        default_factory=list, max_length=50
+    )
 
 
 class S3Trigger(_Strict):
@@ -459,7 +486,11 @@ class S3Trigger(_Strict):
     kind: Literal["s3"]
     #: Under ``TRIGGER_INTAKE_ROOT`` and ending ``/``.
     prefix: str = Field(min_length=1, max_length=512)
-    #: Each workflow input the case starts with, and where its value comes from.
+    #: When set, only a ``.json`` object starts a case, and its body is the case's
+    #: inputs.
+    body: Optional[TriggerBody] = None
+    #: Each workflow input the case starts with, and where its value comes from. With
+    #: ``body``, these replace the body's members of the same name.
     inputs: dict[Annotated[str, Field(pattern=TRIGGER_INPUT_NAME)], InputSource] = (
         Field(default_factory=dict, max_length=50)
     )
@@ -508,7 +539,9 @@ class TaskType(_Strict):
         }
     )
     #: The content part types its tasks show, in display order.
-    content: list[TaskPartType] = Field(default_factory=list, max_length=8)
+    content: list[TaskPartType] = Field(
+        default_factory=list, max_length=len(PART_TYPES)
+    )
     #: When a task is due, in seconds after it is created. A due date only: a task
     #: expires when its step's ``timeoutSeconds`` passes.
     sla_seconds: Optional[int] = Field(default=None, ge=60, le=31536000)
@@ -568,38 +601,82 @@ class WorkflowDefinition(_Strict):
     steps: list[Step] = Field(min_length=1)
 
 
-class Term(_Strict):
-    """A typed policy value with the citation it came from."""
+TermType = Literal[
+    "money", "percent", "number", "integer", "string", "boolean", "date", "list"
+]
+#: Where a term's value comes from. A term that names none is ``document``.
+TermSource = Literal["document", "owner", "lookup", "computed"]
+#: A term name: a lowercase word, as a DMN model reads it (``Parameters.<name>``).
+TERM_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+#: A ``lookup`` term's field: a dotted path through the record's objects.
+LOOKUP_FIELD = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")
 
-    type: Literal[
-        "money", "percent", "number", "integer", "string", "boolean", "date", "list"
-    ]
-    value: Any
-    cite: Citation
+
+def term_value_error(type_: str, value: Any) -> Optional[str]:
+    """Why ``value`` is not a value of a ``type_`` term, or None when it is. The message
+    quotes the value, so it is for a rule set's author, never for a case's record."""
+    if type_ in ("money", "percent", "number"):
+        if isinstance(value, bool) or isinstance(value, float):
+            return (
+                f"a {type_} term is a decimal string or an integer, not {value!r}; "
+                "a float cannot hold an amount exactly"
+            )
+        try:
+            Decimal(str(value))
+        except InvalidOperation:
+            return f"{value!r} is not a decimal"
+    elif type_ == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+        return f"an integer term needs an integer, not {value!r}"
+    elif type_ == "boolean" and not isinstance(value, bool):
+        return f"a boolean term needs true or false, not {value!r}"
+    elif type_ in ("string", "date") and not isinstance(value, str):
+        return f"a {type_} term needs text, not {value!r}"
+    elif type_ == "list" and not isinstance(value, list):
+        return f"a list term needs a list, not {value!r}"
+    return None
+
+
+class TermLookup(_Strict):
+    """Where a ``lookup`` term's value is read when a case runs."""
+
+    service: str = Field(description="The record service: policy or record.")
+    field: str = Field(
+        description="A dotted path into the record, such as declarations.deductible_annual."
+    )
+
+
+class Term(_Strict):
+    """A parameter: a named, typed value the rules read, and where it comes from.
+
+    ``document`` (the default) holds a value from a source document and its ``cite``;
+    ``owner`` holds a value the rule set's owner set, with a ``note`` saying why;
+    ``lookup`` is read from a record when a case runs, with ``value`` as the default;
+    ``computed`` has no value, and a DMN decision of the term's name works it out.
+    Which members each source needs is checked by ``rule_set_issues``."""
+
+    type: TermType
+    value: Any = None
+    cite: Optional[Citation] = None
+    label: str = Field(default="", description="The name people see.")
+    source: TermSource = "document"
+    note: str = Field(default="", description="Why an owner set this value.")
+    set_by: str = Field(
+        default="", alias="setBy", description="Who set an owner-set value."
+    )
+    set_at: str = Field(
+        default="", alias="setAt", description="When, as ISO 8601 date and time."
+    )
+    lookup: Optional[TermLookup] = None
+    expression: str = Field(
+        default="", description="A computed term's FEEL expression, shown to people."
+    )
 
     @model_validator(mode="after")
     def _typed(self) -> "Term":
-        value = self.value
-        if self.type in ("money", "percent", "number"):
-            if isinstance(value, bool) or isinstance(value, float):
-                raise ValueError(
-                    f"a {self.type} term is a decimal string or an integer, not {value!r}; "
-                    "a float cannot hold an amount exactly"
-                )
-            try:
-                Decimal(str(value))
-            except InvalidOperation as error:
-                raise ValueError(f"{value!r} is not a decimal") from error
-        elif self.type == "integer" and (
-            isinstance(value, bool) or not isinstance(value, int)
-        ):
-            raise ValueError(f"an integer term needs an integer, not {value!r}")
-        elif self.type == "boolean" and not isinstance(value, bool):
-            raise ValueError(f"a boolean term needs true or false, not {value!r}")
-        elif self.type in ("string", "date") and not isinstance(value, str):
-            raise ValueError(f"a {self.type} term needs text, not {value!r}")
-        elif self.type == "list" and not isinstance(value, list):
-            raise ValueError(f"a list term needs a list, not {value!r}")
+        if self.value is not None:
+            problem = term_value_error(self.type, self.value)
+            if problem:
+                raise ValueError(problem)
         return self
 
 
@@ -626,15 +703,20 @@ class RuleSet(_Strict):
     format: Literal["idp-ruleset/1"] = Field(alias="schema")
     id: str = Field(pattern=ID_PATTERN)
     policy_form: str = Field(min_length=1, alias="policyForm")
+    #: The parameters the rules read, by name. A decision step passes their values in
+    #: (``'Parameters': $context.policy.terms``); see ``Term``.
     terms: dict[str, Term] = Field(default_factory=dict)
     #: DMN models by name; a decision step names one as ``ruleset:<name>``.
     dmn: dict[str, str] = Field(default_factory=dict)
+    #: Terms the policy's declaration of the same name replaces: a ``lookup`` of
+    #: ``declarations.<name>`` with the term's value as the default.
     declarations_override: list[str] = Field(
         default_factory=list, alias="declarationsOverride"
     )
-    #: Running totals by accumulator name. The plan amount is the named money term (or
-    #: the policy's declaration of it, when the term is in ``declarationsOverride``); the
-    #: policy service stores the amount used; remaining is derived, never stored.
+    #: Running totals by accumulator name. The plan amount is the named money term's
+    #: resolved value (a lookup's value, or the policy's declaration of it when the term
+    #: is in ``declarationsOverride``); the policy service stores the amount used;
+    #: remaining is derived, never stored.
     accumulators: dict[
         Annotated[str, Field(pattern=ACCUMULATOR_NAME)], AccumulatorDeclaration
     ] = Field(default_factory=dict)
@@ -692,7 +774,7 @@ def _targets(step: Any) -> list[tuple[str, str]]:
 #: Context keys the runtime owns. No export may write them.
 RESERVED_CONTEXT_KEYS = frozenset({"caseId", "workflow", "ruleSet", "verdict"})
 #: Context keys the runtime writes as steps run (``decisions.<stepId>`` after a decision,
-#: ``accumulators`` after an accumulate, ``ruleSet`` after a policy lookup).
+#: ``accumulators`` after an accumulate, ``ruleSet`` after a lookup that binds one).
 RUNTIME_CONTEXT_KEYS = frozenset({"decisions", "accumulators", "ruleSet"})
 #: Step types whose export may read ``$output``: the ones that produce a result.
 STEPS_WITH_OUTPUT = frozenset(
@@ -719,6 +801,7 @@ _EXPRESSION_FIELDS = (
     "deltas",
     "amount",
     "reasons",
+    "missing",
 )
 
 
@@ -840,7 +923,7 @@ def _sequence_writers(
                 writers.extend((key, step, ("export", "as")) for key in found)
         if isinstance(step, AccumulateStep):
             writers.append(("accumulators", step, ("deltas",)))
-        if isinstance(step, LookupStep) and step.service == "policy":
+        if isinstance(step, LookupStep) and step.service in RULE_SET_LOOKUPS:
             writers.append(("ruleSet", step, ("service",)))
     return writers, dynamic
 
@@ -873,8 +956,6 @@ def unshipped_steps(definition: WorkflowDefinition) -> dict[str, str]:
             and step.service not in EXECUTABLE_LOOKUP_SERVICES
         ):
             out[step.id] = f"step {step.id!r} looks up {step.service}"
-        elif isinstance(step, DecisionStep) and step.for_each:
-            out[step.id] = f"step {step.id!r} uses forEach"
     _unshipped_actions_and_agents(definition, out)
     return out
 
@@ -928,6 +1009,18 @@ class _Found:
 def _check_expressions(definition: WorkflowDefinition, found: _Found) -> None:
     for step in _walk(definition.steps):
         for field, tokens, expression in _expression_fields(step):
+            if not JSONATA.match(expression):
+                # Parsing does not check the published schema's pattern, and the
+                # compiler reads what lies between a value's first and last two
+                # characters as JSONata: an amount of "486.00" would pay 6.
+                found.add(
+                    found.at(step, *tokens),
+                    "expr.delimiters",
+                    f"step {step.id!r} {field} is not a JSONata expression written "
+                    "{% … %}",
+                    step,
+                )
+                continue
             if references(expression, "states"):
                 found.add(
                     found.at(step, *tokens),
@@ -944,6 +1037,16 @@ def _check_expressions(definition: WorkflowDefinition, found: _Found) -> None:
                     "expr.output",
                     f"step {step.id!r} {field} reads $output, which only the export of "
                     "a step with a result can read",
+                    step,
+                )
+            if references(expression, "item") and not (
+                field == "inputs" and isinstance(step, DecisionStep) and step.for_each
+            ):
+                found.add(
+                    found.at(step, *tokens),
+                    "expr.item",
+                    f"step {step.id!r} {field} reads $item, which only the inputs of "
+                    "a decision with forEach can read",
                     step,
                 )
         if step.export is not None:
@@ -1189,38 +1292,40 @@ def _check_actions_and_agents(definition: WorkflowDefinition, found: _Found) -> 
                 )
 
 
-def trigger_prefix_problem(prefix: str) -> Optional[tuple[str, str]]:
-    """``(code, message)`` when ``prefix`` is not a usable ``s3`` trigger prefix.
+def prefix_problem(prefix: str, root: str, kind: str) -> Optional[tuple[str, str]]:
+    """``(code, message)`` when ``prefix`` is not a usable folder under ``root``: an
+    ``s3`` trigger's under ``TRIGGER_INTAKE_ROOT`` (``kind`` ``trigger``), or a
+    ``record`` lookup's under ``RECORD_ROOT`` (``kind`` ``lookup``). The code is
+    ``<kind>.prefix_outside_root`` or ``<kind>.prefix_invalid``.
 
-    A prefix lies under ``TRIGGER_INTAKE_ROOT``, below it rather than equal to it,
-    ends ``/`` (so the objects it claims are exactly the keys under one folder, and the
-    trigger function finds a key's trigger among the key's own folders), and is written
-    in the canonical form host prefix mappings use: S3 treats ``a//b`` and ``a/./b`` as
-    other keys, which the EventBridge rule's literal prefix would not match."""
+    A prefix lies under ``root``, below it rather than equal to it, ends ``/`` (so a
+    trigger claims exactly the keys under one folder and finds a key's trigger among
+    the key's own folders, and a lookup reads one folder), and is written in the
+    canonical form host prefix mappings use: S3 treats ``a//b`` and ``a/./b`` as other
+    keys, which the EventBridge rule's literal prefix would not match."""
     from ..config.prefix_mappings import canonical_key, prefix_rejection_reason
 
-    if not prefix.startswith(TRIGGER_INTAKE_ROOT) or prefix == TRIGGER_INTAKE_ROOT:
+    if not prefix.startswith(root) or prefix == root:
         return (
-            "trigger.prefix_outside_root",
-            f"prefix {prefix!r} must be a folder under {TRIGGER_INTAKE_ROOT}, such as "
-            f"{TRIGGER_INTAKE_ROOT}claims/",
+            f"{kind}.prefix_outside_root",
+            f"prefix {prefix!r} must be a folder under {root}, such as {root}claims/",
         )
     reason = prefix_rejection_reason(prefix)
     if reason:
-        return "trigger.prefix_invalid", f"prefix {prefix!r}: {reason}"
+        return f"{kind}.prefix_invalid", f"prefix {prefix!r}: {reason}"
     if not prefix.endswith("/"):
         return (
-            "trigger.prefix_invalid",
-            f"prefix {prefix!r} must end with '/': a trigger claims a folder",
+            f"{kind}.prefix_invalid",
+            f"prefix {prefix!r} must end with '/': it names a folder",
         )
     if canonical_key(prefix) != prefix:
         return (
-            "trigger.prefix_invalid",
+            f"{kind}.prefix_invalid",
             f"prefix {prefix!r} is not in canonical form ({canonical_key(prefix)!r})",
         )
     if prefix.count("/") > TRIGGER_MAX_DEPTH:
         return (
-            "trigger.prefix_invalid",
+            f"{kind}.prefix_invalid",
             f"prefix {prefix!r} has more than {TRIGGER_MAX_DEPTH} folders",
         )
     return None
@@ -1254,7 +1359,7 @@ def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
             )
         seen.setdefault(trigger.id, index)
         if isinstance(trigger, S3Trigger):
-            problem = trigger_prefix_problem(trigger.prefix)
+            problem = prefix_problem(trigger.prefix, TRIGGER_INTAKE_ROOT, "trigger")
             if problem:
                 found.add(
                     pointer("triggers", index, "prefix"),
@@ -1284,6 +1389,23 @@ def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
                         f"trigger {trigger.id!r} maps input {name!r}, which the "
                         "workflow's input schema does not declare",
                     )
+            documents = trigger.body.documents if trigger.body else []
+            for position, name in enumerate(documents):
+                where = pointer("triggers", index, "body", "documents", position)
+                if declared is not None and name not in declared:
+                    found.add(
+                        where,
+                        "trigger.unknown_input",
+                        f"trigger {trigger.id!r} names document input {name!r}, "
+                        "which the workflow's input schema does not declare",
+                    )
+                elif name in trigger.inputs:
+                    found.add(
+                        where,
+                        "trigger.document_mapped",
+                        f"trigger {trigger.id!r} names input {name!r} as a document "
+                        "and maps it from the upload, which would replace the document",
+                    )
         else:
             binding = definition.bindings.get(trigger.queue)
             if binding is None:
@@ -1309,6 +1431,30 @@ def _check_triggers(definition: WorkflowDefinition, found: _Found) -> None:
                     "already reads",
                 )
             queues.setdefault(trigger.queue, index)
+
+
+def _check_lookups(definition: WorkflowDefinition, found: _Found) -> None:
+    """A ``record`` lookup's prefix is a folder under ``RECORD_ROOT``, and no other
+    lookup has one."""
+    for step in _walk(definition.steps):
+        if not isinstance(step, LookupStep):
+            continue
+        if step.service == "record":
+            problem = prefix_problem(step.prefix, RECORD_ROOT, "lookup")
+            if problem:
+                found.add(
+                    found.at(step, "prefix"),
+                    problem[0],
+                    f"step {step.id!r} {problem[1]}",
+                    step,
+                )
+        elif step.prefix:
+            found.add(
+                found.at(step, "prefix"),
+                "lookup.unused_prefix",
+                f"step {step.id!r} has a prefix, which only a record lookup reads",
+                step,
+            )
 
 
 def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
@@ -1435,6 +1581,7 @@ def definition_issues(definition: WorkflowDefinition) -> list[Issue]:
     _check_task_types(definition, found)
     _check_actions_and_agents(definition, found)
     _check_triggers(definition, found)
+    _check_lookups(definition, found)
 
     _check_expressions(definition, found)
     _check_forks(definition.steps, found)
@@ -1450,6 +1597,106 @@ def validate_definition(definition: WorkflowDefinition) -> list[str]:
     return [issue.message for issue in definition_issues(definition)]
 
 
+def _check_term(name: str, term: Term, decisions: set[str], found: _Found) -> None:
+    """What a term's source needs: see ``Term``. Each message names the term and the
+    member, never the term's value."""
+    at = ("terms", name)
+    if not TERM_NAME.match(name):
+        found.add(
+            pointer(*at),
+            "term.name",
+            f"term {name!r} is not a term name (a lowercase word of letters, digits "
+            "and _, at most 64 characters, starting with a letter)",
+        )
+    source = term.source
+    if source != "lookup" and term.lookup is not None:
+        found.add(
+            pointer(*at, "lookup"),
+            "term.unused_member",
+            f"term {name!r} has lookup, which only a lookup term reads; "
+            f"its source is {source}",
+        )
+    if source != "computed" and term.expression:
+        found.add(
+            pointer(*at, "expression"),
+            "term.unused_member",
+            f"term {name!r} has an expression, which only a computed term has; "
+            f"its source is {source}",
+        )
+    if source in ("document", "owner") and term.value is None:
+        found.add(
+            pointer(*at, "value"),
+            "term.missing_value",
+            f"term {name!r} has no value; a {source} term holds its value",
+        )
+    if source == "document":
+        if term.cite is None:
+            found.add(
+                pointer(*at, "cite"),
+                "term.missing_cite",
+                f"term {name!r} has no cite; a document term cites the section "
+                "its value comes from",
+            )
+        elif not term.cite.section.strip():
+            found.add(
+                pointer(*at, "cite", "section"),
+                "term.missing_cite",
+                f"term {name!r} cites no section; a document term cites the section "
+                "its value comes from",
+            )
+    elif source == "owner" and not term.note.strip():
+        found.add(
+            pointer(*at, "note"),
+            "term.missing_note",
+            f"term {name!r} has no note; an owner-set term says why it has its value",
+        )
+    elif source == "lookup":
+        if term.lookup is None:
+            found.add(
+                pointer(*at, "lookup"),
+                "term.missing_lookup",
+                f"term {name!r} has no lookup; a lookup term names the service and "
+                "field its value is read from",
+            )
+        else:
+            if term.lookup.service not in RULE_SET_LOOKUPS:
+                found.add(
+                    pointer(*at, "lookup", "service"),
+                    "term.lookup_service",
+                    f"term {name!r} looks up service {term.lookup.service!r}; a term "
+                    "can look up only " + ", ".join(RULE_SET_LOOKUPS),
+                )
+            if not LOOKUP_FIELD.match(term.lookup.field):
+                found.add(
+                    pointer(*at, "lookup", "field"),
+                    "term.lookup_field",
+                    f"term {name!r} looks up field {term.lookup.field!r}, which is "
+                    "not a dotted path (names of letters, digits, _ or -, joined by .)",
+                )
+    elif source == "computed":
+        if term.value is not None:
+            found.add(
+                pointer(*at, "value"),
+                "term.computed_value",
+                f"term {name!r} is computed and has a value; the DMN decision "
+                f"{name!r} works it out, so it has none",
+            )
+        if not term.expression.strip():
+            found.add(
+                pointer(*at, "expression"),
+                "term.missing_expression",
+                f"term {name!r} is computed and has no expression; it is shown to "
+                "people as how the value is worked out",
+            )
+        if name not in decisions:
+            found.add(
+                pointer(*at),
+                "term.missing_decision",
+                f"term {name!r} is computed, and no model in the rule set has a "
+                f"decision named {name!r} to work it out",
+            )
+
+
 def rule_set_issues(
     rule_set: RuleSet, requires: Optional[Requirements] = None
 ) -> list[Issue]:
@@ -1462,12 +1709,30 @@ def rule_set_issues(
     found = _Found()
     for finding in check_models(rule_set.dmn):
         found.add(pointer("dmn", finding.model), f"dmn.{finding.code}", finding.message)
+    decisions: set[str] = set()
+    for xml in rule_set.dmn.values():
+        decisions.update(decision_names(xml))
+    for name, term in rule_set.terms.items():
+        _check_term(name, term, decisions, found)
     for index, name in enumerate(rule_set.declarations_override):
-        if name not in rule_set.terms:
+        term = rule_set.terms.get(name)
+        if term is None:
             found.add(
                 pointer("declarationsOverride", index),
                 "ref.unknown_term",
                 f"declarationsOverride names {name!r}, which is not a term",
+            )
+        elif term.source == "computed" or (
+            term.source == "lookup"
+            and term.lookup is not None
+            and term.lookup.field != f"declarations.{name}"
+        ):
+            found.add(
+                pointer("declarationsOverride", index),
+                "term.override_source",
+                f"declarationsOverride names {name!r}, which is a {term.source} term; "
+                f"declarationsOverride reads declarations.{name}, so it can name only "
+                "a document, owner-set or lookup term that reads that field",
             )
     for name, declaration in rule_set.accumulators.items():
         term = rule_set.terms.get(declaration.term)
@@ -1483,6 +1748,14 @@ def rule_set_issues(
                 "accumulator.term_not_money",
                 f"accumulator {name!r} names term {declaration.term!r}, which is "
                 f"{term.type}; an accumulator's plan amount is a money term",
+            )
+        elif term.source == "computed":
+            found.add(
+                pointer("accumulators", name, "term"),
+                "accumulator.term_computed",
+                f"accumulator {name!r} names term {declaration.term!r}, which is "
+                "computed by the DMN; an accumulator's plan amount needs a value when "
+                "the policy is looked up",
             )
     if requires is not None:
         for name, type_ in requires.terms.items():
@@ -1500,11 +1773,8 @@ def rule_set_issues(
                     f"the template requires term {name!r} as {type_}; the rule set has {term.type}",
                 )
         # Reported alongside any term problem, so one refusal names everything missing.
-        available = set()
-        for xml in rule_set.dmn.values():
-            available.update(decision_names(xml))
         for name in requires.decisions:
-            if name not in available:
+            if name not in decisions:
                 found.add(
                     "",
                     "requires.missing_decision",

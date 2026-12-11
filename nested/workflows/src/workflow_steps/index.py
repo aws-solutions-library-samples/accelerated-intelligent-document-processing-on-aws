@@ -17,11 +17,14 @@ document (``idp_common.workflows.documents.DocumentSubmitter``) and returns, and
 ``DocumentSignalFunction`` resolves the token when the document is processed. A
 ``wait_document`` step registers a waiter for a document that arrives on its own
 (``idp_common.workflows.correlation.WaitRegistrar``), and the same function resolves it.
+A ``human_task`` step puts its review item in the host's review queues
+(``HITL_TABLE_NAME``), and the same function resumes it from the item's result.
 
 An ``action`` step sends to an SQS queue its approved revision binds
 (``idp_common.workflows.actions``), and an ``agent`` step calls the stack's one agent
 model, ``WORKFLOWS_AGENT_MODEL_ID``, through the host's Bedrock client
-(``idp_common.workflows.agent_steps``).
+(``idp_common.workflows.agent_steps``). A ``record`` lookup reads a JSON record under
+the InputBucket's ``workflow-records/`` root.
 
 A calibration case (started by a calibration run) reads its policy and running totals
 from its own fixture, answers its human tasks and awaited documents from its script by
@@ -42,11 +45,13 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from typing import Any
 
 import boto3
 
 from idp_common.decision_tables.kie import KieEngine
+from idp_common.review_queues.service import create_case_item_service
 from idp_common.utils.transient_errors import raise_if_transient
 from idp_common.workflows.cases import CaseStore
 from idp_common.workflows.correlation import WaitRegistrar
@@ -63,21 +68,27 @@ _resource = boto3.resource("dynamodb")
 _CASES = CaseStore(_resource.Table(os.environ["CASES_TABLE"]))
 
 
-def _documents() -> Any:
-    """The run_profile submitter, or None where the stack names no input bucket."""
-    input_bucket = os.environ.get("INPUT_BUCKET", "")
-    if not input_bucket:
-        return None
-    configuration = _resource.Table(os.environ["CONFIGURATION_TABLE"])
+def _profile_exists(table_name: str) -> Callable[[str], bool]:
+    """Whether a configuration profile of a name exists, as the host's ingest asks it
+    (queue_sender): the profile's head item."""
+    configuration = _resource.Table(table_name)
 
     def profile_exists(profile: str) -> bool:
-        # As the host's ingest asks it (queue_sender): the profile's head item.
         item = configuration.get_item(
             Key={"Configuration": f"Config#{profile}"},
             ProjectionExpression="Configuration",
         ).get("Item")
         return bool(item)
 
+    return profile_exists
+
+
+def _documents() -> Any:
+    """The run_profile submitter, or None where the stack names no input bucket."""
+    input_bucket = os.environ.get("INPUT_BUCKET", "")
+    if not input_bucket:
+        return None
+    profile_exists = _profile_exists(os.environ["CONFIGURATION_TABLE"])
     # Calibration cases' documents may come from the TestSetBucket.
     buckets = {
         input_bucket,
@@ -125,16 +136,27 @@ _RUNNER = StepRunner(
     policies=PolicyStore(_resource.Table(os.environ["POLICIES_TABLE"])),
     engine=KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"]),
     documents=_documents(),
-    waits=WaitRegistrar(cases=_CASES, tokens=TaskTokens(boto3.client("stepfunctions"))),
+    # A wait step's profile is checked when it registers, where the table is named.
+    waits=WaitRegistrar(
+        cases=_CASES,
+        tokens=TaskTokens(boto3.client("stepfunctions")),
+        profile_exists=_profile_exists(os.environ["CONFIGURATION_TABLE"])
+        if os.environ.get("CONFIGURATION_TABLE")
+        else None,
+    ),
     actions=_actions(),
     agents=_agents(),
     callbacks=TaskTokens(boto3.client("stepfunctions")),
+    review_items=create_case_item_service(),
     metrics=WorkflowMetrics.for_stack(os.environ.get("STACK_NAME", "")),
     pricing=PricingCache(
         os.environ["CONFIGURATION_TABLE"], region=os.environ.get("AWS_REGION")
     )
     if os.environ.get("CONFIGURATION_TABLE")
     else None,
+    # record lookups read the InputBucket (WorkflowStepsDocumentsPolicy's GetObject).
+    s3=boto3.client("s3"),
+    input_bucket=os.environ.get("INPUT_BUCKET", ""),
 )
 #: Only executions of this stack's workflow state machines are acted on.
 _STATE_MACHINE_ARN_PREFIX = os.environ["STATE_MACHINE_ARN_PREFIX"]

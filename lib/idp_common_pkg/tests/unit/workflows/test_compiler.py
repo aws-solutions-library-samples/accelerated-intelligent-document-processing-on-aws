@@ -29,13 +29,18 @@ from idp_common.workflows.compiler import (
 )
 from idp_common.workflows.models import (
     WorkflowDefinition,
+    WorkflowFormatError,
     parse_definition,
     static_export_keys,
     unshipped_steps,
     validate_definition,
 )
 
-from .workflow_fixtures import STEP_FUNCTION_ARN, claim_definition
+from .workflow_fixtures import (
+    STEP_FUNCTION_ARN,
+    claim_definition,
+    for_each_definition,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -251,7 +256,118 @@ def test_an_unshipped_step_compiles_to_a_refer():
     )
 
 
+def test_a_decision_with_for_each_compiles_to_an_inline_map_and_a_join():
+    """One item task per item, in a Map that catches its failures, then the step's task
+    over the items' results, with the route and the writes of any decision step."""
+    parsed = parse_definition(for_each_definition())
+    assert unshipped_steps(parsed) == {}
+    asl = _compile(for_each_definition())
+    assert structural_problems(asl) == []
+    states = asl["States"]
+    assert states["route"]["Choices"][0]["Next"] == "lines"
+    names = list(states)
+    at = names.index("lines")
+    assert names[at : at + 4] == ["lines", "lines.join", "lines.route", "lines.error"]
+    mapped = states["lines"]
+    assert mapped["Type"] == "Map" and mapped["MaxConcurrency"] == 10
+    assert mapped["Items"] == "{% $append([], ($context.inputs.lines)) %}"
+    assert mapped["ItemSelector"] == {
+        "index": "{% $states.context.Map.Item.Index %}",
+        "value": "{% $states.context.Map.Item.Value %}",
+    }
+    processor = mapped["ItemProcessor"]
+    assert processor["ProcessorConfig"] == {"Mode": "INLINE"}
+    assert processor["StartAt"] == "lines.item" and list(processor["States"]) == [
+        "lines.item"
+    ]
+    item = processor["States"]["lines.item"]
+    assert item["Type"] == "Task" and item["End"] is True and "Next" not in item
+    assert item["Retry"] == RETRY and "Catch" not in item
+    arguments = item["Arguments"]
+    assert arguments["kind"] == "decision_item" and arguments["stepId"] == "lines"
+    assert arguments["exportKeys"] == []
+    assert arguments["args"]["index"] == "{% $states.input.index %}"
+    inputs = arguments["args"]["inputs"]
+    assert "'Billed amount': $states.input.value.billed" in inputs
+    assert "$item" not in inputs and "$context.totals" in inputs
+    assert arguments["step"]["required"] == ["Payable amount"]
+    assert "forEach" not in arguments["step"] and "inputs" not in arguments["step"]
+    assert mapped["Catch"] == [
+        {
+            "ErrorEquals": ["States.ALL"],
+            "Next": "lines.error",
+            "Output": "{% {'error': $states.errorOutput} %}",
+        }
+    ]
+    assert mapped["Next"] == "lines.join"
+    join = states["lines.join"]
+    assert join["Arguments"]["kind"] == "decision"
+    assert join["Arguments"]["args"] == "{% $states.input %}"
+    assert join["Arguments"]["step"] == {**arguments["step"], "forEach": True}
+    assert join["Next"] == "lines.route" and join["Catch"][0]["Next"] == "lines.error"
+    assert join["Assign"]["last_step"] == "lines"
+    assert "{'lines': $states.result.output}" in join["Assign"]["context"]
+    assert (
+        "{'linePayable': $states.result.output.'Payable amount'}"
+        in (join["Assign"]["context"])
+    )
+    route = states["lines.route"]
+    assert [c["Next"] for c in route["Choices"]] == ["assess", INFO_NOT_FOUND]
+    assert route["Default"] == REFER
+
+
+def test_a_decision_with_for_each_in_a_fork_branch_reads_the_branch_context():
+    definition = claim_definition()
+    cover = definition["steps"][1]["branches"][1]["steps"][0]
+    cover.update(
+        {"forEach": "{% $input.lines %}", "inputs": "{% {'Category': $item} %}"}
+    )
+    asl = _compile(definition)
+    assert structural_problems(asl) == []
+    (_, branch) = asl["States"]["gather"]["Branches"]
+    states = branch["States"]
+    assert states["cover"]["Items"] == "{% $append([], ($ctx_2.inputs.lines)) %}"
+    item = states["cover"]["ItemProcessor"]["States"]["cover.item"]["Arguments"]
+    assert item["context"] == "{% $ctx_2 %}" and item["exportKeys"] == []
+    assert item["args"]["inputs"] == (
+        "{% $exists(({'Category': $states.input.value})) ? "
+        "({'Category': $states.input.value}) : null %}"
+    )
+    join = states["cover.join"]
+    assert join["Arguments"]["exportKeys"] == ["coverage"]
+    assert set(join["Assign"]) == {"ctx_2", "last_2"}
+    # The fork's join takes the step's list with the branch's other decisions.
+    assert "$k in ['cover']" in branch["States"]["gather.b1.end"]["Output"]
+
+
+def test_a_structural_problem_inside_a_map_is_found():
+    asl = _compile(for_each_definition())
+    asl["States"]["lines"]["ItemProcessor"]["States"]["lines.item"]["Next"] = "Refer"
+    assert any(
+        "lines items: state 'lines.item' goes to 'Refer'" in p
+        for p in structural_problems(asl)
+    )
+
+
 # --- validation the compiler relies on ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("member", "value", "field"),
+    [
+        ("forEach", "{% $item.lines %}", "for_each"),
+        ("export", {"as": "{% $merge([$context, {'x': $item}]) %}"}, "export.as"),
+    ],
+)
+def test_only_the_inputs_of_a_decision_with_for_each_read_item(member, value, field):
+    definition = for_each_definition()
+    assert validate_definition(WorkflowDefinition.model_validate(definition)) == []
+    definition["steps"][3][member] = value
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert problems == [
+        f"step 'lines' {field} reads $item, which only the inputs of a decision with "
+        "forEach can read"
+    ]
 
 
 def test_two_branches_writing_one_key_is_a_problem():
@@ -260,6 +376,31 @@ def test_two_branches_writing_one_key_is_a_problem():
     branch["export"]["as"] = "{% $merge([$context, {'totals': $output}]) %}"
     problems = validate_definition(WorkflowDefinition.model_validate(definition))
     assert any("both write 'totals'" in p for p in problems)
+
+
+def test_a_record_lookup_writes_the_rule_set_as_a_policy_lookup_does():
+    """A record that names a rule set binds it, so a record lookup assigns ruleSet from
+    its output, and inside a fork it counts as writing ruleSet: the join carries it,
+    and two branches that look records up both write it."""
+    definition = claim_definition()
+    record = {
+        "id": "clinic",
+        "type": "lookup",
+        "service": "record",
+        "prefix": "workflow-records/clinics/",
+        "args": "{% {'id': $input.clinic_id} %}",
+    }
+    definition["steps"].insert(0, dict(record))
+    definition["steps"][2]["branches"][0]["steps"].append({**record, "id": "clinic2"})
+    assert validate_definition(WorkflowDefinition.model_validate(definition)) == []
+    states = _compile(definition)["States"]
+    assign = states["clinic"]["Assign"]["context"]
+    assert "{'ruleSet': $states.result.output.ruleSet}" in assign
+    branch = states["gather"]["Branches"][0]["States"]
+    assert "'ruleSet'" in branch["gather.b0.end"]["Output"]
+    definition["steps"][2]["branches"][1]["steps"].append({**record, "id": "clinic3"})
+    problems = validate_definition(WorkflowDefinition.model_validate(definition))
+    assert any("both write 'ruleSet'" in p for p in problems), problems
 
 
 def test_a_branch_export_with_computed_keys_is_a_problem():
@@ -283,6 +424,21 @@ def test_bindings_outside_the_language_are_problems(field, value, needle):
     definition["steps"][0][field] = value
     problems = validate_definition(WorkflowDefinition.model_validate(definition))
     assert any(needle in p for p in problems), problems
+
+
+def test_a_bare_amount_is_a_problem_and_a_delimited_one_compiles_whole():
+    """``"amount": "486.00"`` used to validate and compile to the JSONata ``6.``, the
+    characters between its first and last two, so the case was paid 6."""
+    definition = claim_definition()
+    definition["steps"][5]["amount"] = "486.00"
+    with pytest.raises(WorkflowFormatError) as raised:
+        parse_definition(definition)
+    assert raised.value.problems == [
+        "step 'approve' amount is not a JSONata expression written {% … %}"
+    ]
+    definition["steps"][5]["amount"] = "{% 486.00 %}"
+    args = _compile(definition)["States"]["approve"]["Arguments"]["args"]
+    assert args["amount"] == "{% $exists((486.00)) ? (486.00) : null %}"
 
 
 def test_a_switch_export_cannot_read_output():
