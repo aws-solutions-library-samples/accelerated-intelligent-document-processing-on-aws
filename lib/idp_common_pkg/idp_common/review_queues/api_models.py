@@ -194,7 +194,7 @@ class ReviewCaseView(_View):
     #: The seq of the step's ``task_created`` event.
     seq: int
     correlation_id: str
-    #: The case's title; the step's title on an item with no ``step_title``.
+    #: The case's title, as the item's creator gave it.
     title: str
     reason: Optional[str] = None
     due_at: Optional[str] = None

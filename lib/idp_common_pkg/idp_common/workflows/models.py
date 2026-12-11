@@ -339,7 +339,7 @@ RULE_SET_LOOKUPS = ("policy", "record")
 
 
 #: The content part types a task can show: the review queues' (``review_queues.parts``),
-#: and the names three of them had first.
+#: and the other names accepted for three of them.
 TaskPartType = Literal[PartType, PartAlias]
 #: A task's queue: a review queue id, in the host review queues' id pattern.
 TASK_QUEUE_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"

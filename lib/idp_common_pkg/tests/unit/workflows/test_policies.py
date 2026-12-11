@@ -236,7 +236,7 @@ def test_each_visit_of_a_case_is_its_own_entry_and_applies_once(store):
 
 
 def test_reverse_removes_every_visit_and_a_legacy_entry_of_the_case_only(store):
-    _apply(store, "c-1", "30")  # as the per-case code stored it: the bare case id
+    _apply(store, "c-1", "30")  # no visit: keyed by the bare case id
     _apply(store, "c-1", "10", "apply#t1")
     _apply(store, "c-1", "5", "again#t2")
     _apply(store, "c-12", "7", "apply#t1")  # a case id that c-1 is a prefix of

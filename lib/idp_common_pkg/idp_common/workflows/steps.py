@@ -442,7 +442,7 @@ class StepRunner:
         #: The task token of a ``.waitForTaskToken`` state (a human task).
         self._task_token = str(event.get("taskToken") or "")
         #: When the state machine entered this step's state (an accumulate step's
-        #: visit); empty from a state machine compiled before it was passed.
+        #: visit); empty when the invoke carries no ``enteredTime``.
         self._entered_time = str(event.get("enteredTime") or "")
         #: The agent steps whose output the context holds (``agentOutputs``).
         self._agent_outputs = (
@@ -638,8 +638,8 @@ class StepRunner:
         """Record what the context gained since the case store last saw it. The
         export belongs to the step that finished before this one (``previous``, which
         the state machine passes as ``previousStepId``); ``recordedBy`` is this step.
-        A state machine compiled before ``previousStepId`` existed passes none, and
-        the event then names no step."""
+        When ``previous`` is empty (the invoke carries no ``previousStepId``), the
+        event names no step."""
         folded = fold(events)
         names = list(context) if keys is None else [k for k in keys if k in context]
         changed = {
@@ -1172,8 +1172,8 @@ class StepRunner:
         store = self._policy_store()
         number, on = str(last["policyNumber"]), str(last["on"])
         seen = last.get("used") or {}
-        # The entries the lookup's totals already held. A lookup recorded before this
-        # was kept has none, and then every entry of the case counts as since it.
+        # The entries the lookup's totals already held. A lookup_result event without
+        # caseEntries has none, and then every entry of the case counts as since it.
         known = last.get("caseEntries")
         visit = visit_of(step_id, getattr(self, "_entered_time", ""))
         key = entry_key(case_id, visit)
@@ -1831,15 +1831,15 @@ def visit_of(step_id: str, entered_time: str) -> str:
     the same state entry, so every retried invoke carries the same entry time, while a
     second visit to the step (a loop back to it) enters the state again and gets a new
     one; the step id tells apart two steps entered at the same instant in parallel
-    branches. Empty when the state machine sends no entry time (one compiled before it
-    did), which keys the entry on the bare case id, as before."""
+    branches. Empty when the invoke carries no entry time, which keys the entry on the
+    bare case id, so the case applies once in all."""
     return f"{step_id}#{entered_time}" if entered_time else ""
 
 
 def _since_lookup(entries: Mapping[str, Any], known: Any, name: str) -> Decimal:
     """The sum of a case's entries in one total that its last accumulator lookup did not
-    already see. ``known`` is the lookup's ``caseEntries``; None (a lookup recorded
-    before it was kept) counts every entry of the case."""
+    already see. ``known`` is the lookup's ``caseEntries``; None (a ``lookup_result``
+    event without it) counts every entry of the case."""
     seen_keys = set((known or {}).get(name) or []) if known is not None else set()
     return sum(
         (Decimal(str(d)) for k, d in entries.items() if k not in seen_keys),

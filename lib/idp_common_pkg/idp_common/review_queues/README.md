@@ -57,7 +57,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `api_models.py` | The camelCase API views and argument models |
 | `questionnaire.py` | Queue questionnaires: `Question`, `Questionnaire` (one saved version), the definition rules (`spec_from_input`, which also generates missing keys from labels), the checklist migration (`with_checklist`) and the answer checks (`check_answers`, `ANSWERS_INVALID`). See [Questionnaires](#questionnaires) |
 | `results.py` | An item's result: `build_result`, the `document` content part with the S3 versions the item showed, and the 16 KB bound (`result_json`) |
-| `parts.py` | The content parts a case item shows (CR-3): their types and the older names three of them have, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
+| `parts.py` | The content parts a case item shows (CR-3): their types and the other names accepted for three of them, `content_parts` (a caller's value as parts), `content_json` (what the item keeps, at most 200 KB), and the drafts a person may edit (`editable_drafts`, `check_drafts`). See [Content parts](#content-parts) |
 | `legacy_skip.py` | Skip All Reviews on a review outside a queue: `skip_legacy_review` (the conditional `HITLStatus = Review Skipped` write and its `HITLReviewHistory` entry, with `source`, `jobId`, `resubmitted` and a `historyId`, then the `skip_all` document history entry keyed on that `historyId`) and its guards. Takes the tracking table as a Table-protocol object; the caller resubmits. Used by `complete_section_review` and `review_skip` |
 | `review_skip.py` | One document of a bulk Skip All Reviews: `classify` (the outcome from the tracking row and the queue item, shared with the dry run) and `skip_document` (a queue item through `ReviewQueueService.skip_all_reviews`, a legacy review through `legacy_skip`, then the resubmit). Never raises |
 | `send_to_review.py` | `SendToReviewService`: creates a manual (`origin="manual"`) Default-queue item for a finished production document, with the tracking row as the commit point, and `abandon`, which the sweeper also calls for a manual item left `HOLDING` |
@@ -109,9 +109,9 @@ see one.
 The title is the case's: a workflow's step makes it from the case's identifiers
 (`workflows.cases.case_title`, "Order number 1042 · Region west"), and the listings,
 the item's page and its notices name the item by it. `workflow_name` and `step_title`
-are the workflow's name and the step's title, which the item's page shows. An item
-created before those two were kept has neither, and its title is the step's title;
-its page then shows the workflow's and the step's ids.
+are the workflow's name and the step's title, which the item's page shows. Both are
+optional: an item created without them shows the workflow's and the step's ids on its
+page instead.
 
 A document a workflow's `run_profile` step submits carries the case's id, the step's
 id and the case's identifiers as attributes. When routing or Send to review places
@@ -213,9 +213,8 @@ without them:
 | `draft` | `{name, label, text, editable?}` | The text; the holder may edit it when `editable` is true |
 | `document` | `{key, label?}` | The document's pages, by its key in the Input bucket, read as the person may read that document |
 
-`policy_clause`, `prior_cases` and `accumulators`, the names workflow task types
-gave `citation`, `prior_results` and `totals` first, are accepted for them, and
-`content_parts` turns them into those names.
+`policy_clause`, `prior_cases` and `accumulators` are accepted for `citation`,
+`prior_results` and `totals`, and `content_parts` turns them into those names.
 
 The holder's edits of the `draft` parts whose `editable` is true are the item's
 `drafts`, the text by the part's `name`, at most 64 KB together

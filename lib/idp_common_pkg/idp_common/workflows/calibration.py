@@ -944,8 +944,9 @@ class CalibrationStore:
 
     def get_version(self, kind: str, item_id: str, version: int) -> dict[str, Any]:
         """One kept version. ``CalibrationNotFound`` says which versions the set has
-        when it has not reached ``version``, or had it before versions were kept (a set
-        changed before then keeps its versions from its next change on)."""
+        when it has not reached ``version``, or when its counter is past ``version`` with
+        no version item for it, which the store's own writes never leave: each change
+        writes the counter and its version item in one transaction."""
         from boto3.dynamodb.conditions import Key
 
         item = self.table.get_item(

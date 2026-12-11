@@ -217,7 +217,7 @@ These shapes are defined in [Workflows design](workflows-design.md). In summary:
 | `evaluateDecision` | Evaluate DMN models against a context (the editor's live evaluator) | Admin, Author | `designer` | S2 |
 | `getPolicy`, `listPolicies`, `getAccumulators` | Policy records and running totals (the accelerator provider) | Admin, Author, Viewer | `designer`, `policy-librarian` | S2b |
 | `putPolicy` | Store a policy record a person confirmed | Admin, Author | `policy-librarian` | S2b |
-| `listTasks`, `getTask` | Human tasks kept in the case table, which steps no longer write | Admin, Author, Reviewer | none | M2a |
+| `listTasks`, `getTask` | Task items kept in the case table, which no step writes | Admin, Author, Reviewer | none | M2a |
 | `claimTask`, `releaseTask`, `answerTask` | Work a task kept in the case table | Admin, Reviewer | none | M2a |
 | `listCalibrationCases`, `putCalibrationCase`, `updateCalibrationCase`, `deleteCalibrationCase` | A workflow's or rule set's calibration set | Admin, Author | `designer` | M3 |
 | `listCalibrationSetVersions`, `diffCalibrationSet` | A calibration set's kept versions, and what changed between two | Admin, Author | `designer` | M3 |
@@ -760,8 +760,8 @@ It answers `Conflict` when:
 ### `approveRevision` (deprecated)
 
 `approveRevision` takes the same request and has the same roles as `activateRevision`.
-It is kept for one release, for callers written before compile and activation: it runs
-`compileRevision` when the draft has no compile result, then `activateRevision`, and
+It is a deprecated alias of the two: it runs `compileRevision` when the draft has no
+compile result, then `activateRevision`, and
 answers as `activateRevision` does. A draft keeps its compile result until it is saved
 again, so approving a draft whose compile has errors answers `Conflict` without compiling
 it again; `compileRevision` compiles it again, for example after a rule set it is paired
@@ -788,8 +788,8 @@ rejected the item, and the answers are `$context.answers.<stepId>`. `answeredBy.
 the person's email address. The case records `task_created`, `task_answered` and
 `task_expired` events.
 
-The operations below work the tasks a human task step wrote to the case table before
-review items; a step writes none now. Only signed-in people call these operations: no
+The operations below work task items kept in the case table. No step writes one: a
+human task step creates a review item, as above. Only signed-in people call these operations: no
 service role admits them. A task is:
 
 ```json
@@ -922,8 +922,8 @@ Every change to a case (a put that changes it, an edit, a delete) increments the
 expected outcome, with when (`at`) and by whom (`by`) the change was made. `hash` is a
 SHA-256 of the case as stored, with its keys sorted, so a case changed and then changed
 back has the hash it had. A run records the version it read, so its results say which
-cases passed on which version of the set. A set changed before versions were kept keeps
-them from its next change on. Two changes to one set at the same time do not both land:
+cases passed on which version of the set. Two changes to one set at the same time do
+not both land:
 the later answers `Conflict`, and the caller sends it again.
 
 **A run.**

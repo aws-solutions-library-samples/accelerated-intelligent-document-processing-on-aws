@@ -1211,8 +1211,8 @@ class Api:
     def approve_revision(
         self, principal: Principal, args: Mapping[str, Any]
     ) -> dict[str, Any]:
-        """Deprecated, for one release: ``compileRevision`` when the draft has no
-        compile result, then ``activateRevision``."""
+        """A deprecated alias: ``compileRevision`` when the draft has no compile
+        result, then ``activateRevision``."""
         _, _, _, rev = self._draft_revision(args, "approved")
         if rev["compiled"] is None:
             self.compile_revision(principal, args)
@@ -2237,7 +2237,7 @@ def build_operations() -> dict[str, Operation]:
             handler=Api.activate_revision,
             people_only=True,
         ),
-        # Deprecated for one release: compileRevision when needed, then activateRevision.
+        # A deprecated alias: compileRevision when needed, then activateRevision.
         Operation(
             "approveRevision",
             frozenset({ADMIN}),

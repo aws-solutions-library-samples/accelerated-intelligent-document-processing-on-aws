@@ -32,7 +32,7 @@ PartType = Literal[
     "draft",
     "document",
 ]
-#: Names workflows gave three of the types first, still accepted for them.
+#: Other names accepted for three of the types, kept under the type they name.
 PartAlias = Literal["policy_clause", "prior_cases", "accumulators"]
 PART_TYPES: tuple[str, ...] = get_args(PartType)
 PART_ALIASES: dict[str, str] = {

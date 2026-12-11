@@ -1107,8 +1107,8 @@ def test_a_later_visit_still_refers_on_another_cases_write(world):
 
 
 def test_a_state_machine_without_entry_times_keys_on_the_case_as_before(world):
-    """A revision approved before entry times were passed sends none: the entry is the
-    bare case id, so that case applies once in all, exactly the earlier behaviour."""
+    """An accumulate invoke with no entry time keys its entry on the bare case id, so
+    that case applies once in all."""
     runner, _ = world
     case_id = _case(runner)
     _read_totals(runner, case_id)
@@ -1124,13 +1124,13 @@ def test_a_state_machine_without_entry_times_keys_on_the_case_as_before(world):
 def test_a_legacy_entry_is_counted_as_the_cases_own_by_the_stale_check(
     world, lookup_kept_entries
 ):
-    """An entry written by the code that keyed per case (the bare case id), read
-    either by a lookup recorded before ``caseEntries`` existed, or by one after."""
+    """An entry keyed by the bare case id, read either by a ``lookup_result`` event
+    without ``caseEntries`` or by one with it."""
     runner, _ = world
     case_id = _case(runner)
     _read_totals(runner, case_id)
     if not lookup_kept_entries:
-        # The lookup as the earlier code recorded it: no caseEntries.
+        # A lookup_result event without caseEntries.
         events = runner.cases.events(case_id)
         lookup = next(e for e in events if e["type"] == "lookup_result")
         item = runner.cases.table.get_item(

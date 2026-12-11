@@ -251,8 +251,8 @@ class CaseSubject(_Record):
     seq: int
     #: What the workflow knows the item by when its result comes back.
     correlation_id: str = Field(min_length=1, max_length=256)
-    #: The case's title, made from its identifiers (``workflows.cases.case_title``).
-    #: An item created before ``step_title`` was kept holds the step's title here.
+    #: The case's title, made from its identifiers (``workflows.cases.case_title``)
+    #: when a workflow's step creates the item.
     title: str = Field(min_length=1, max_length=200)
     reason: Optional[str] = Field(default=None, max_length=2000)
     due_at: Optional[str] = None

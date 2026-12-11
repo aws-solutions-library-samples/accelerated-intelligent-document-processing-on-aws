@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Case-level human tasks: their ids and tokens, and the tasks the case table kept
-before review items.
+"""Case-level human tasks: their ids and tokens, and the ``TASK#`` task items the
+Workflow API's task operations work.
 
 A ``human_task`` step waits for a person. Its state is a ``.waitForTaskToken`` Lambda
 task: the step function puts the task's review item in the host's review queues, keeps
@@ -15,8 +15,8 @@ Items in ``CasesTable``, in the case's own partition:
 * ``CASE#<caseId>`` / ``TASKTOKEN#<stepId>``: the Step Functions task token, with the
   sequence of the ``task_created`` event it belongs to. It carries no index keys and no
   API view reads it, so no response can include it. The resume takes it.
-* ``CASE#<caseId>`` / ``TASK#<stepId>``: a task a step wrote before review items, which
-  the Workflow API's task operations still work. ``taskIndexPk`` (``TASKS#<status>``)
+* ``CASE#<caseId>`` / ``TASK#<stepId>``: a task item, which the Workflow API's task
+  operations work. No step writes one: a ``human_task`` step creates a review item. ``taskIndexPk`` (``TASKS#<status>``)
   and ``taskIndexSk`` (``<createdAt>#<caseId>#<stepId>``) key the ``Tasks`` index that
   ``listTasks`` reads, newest first per status.
 

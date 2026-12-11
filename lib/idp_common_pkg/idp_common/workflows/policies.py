@@ -13,16 +13,16 @@ A running total is a decimal string with a ``version``, and ``entries`` mapping 
 ``<caseId>#<stepId>#<enteredTime>`` (``entry_key``): ``enteredTime`` is when the state
 machine entered the step's state, which a retried invoke of that state shares and a
 later visit of the same step does not, so one case can apply at several accumulate
-steps, or at one step reached again, and a retried invoke still applies once. An entry
-whose key is the bare case id was written either by a state machine compiled before
-visits were keyed, which sends no ``enteredTime``, or by the code that keyed entries per
-case; it counts as the case's, exactly like the others.
+steps, or at one step reached again, and a retried invoke still applies once. An
+accumulate invoke that carries no ``enteredTime`` has no visit, and its entry's key is the
+bare case id, so that case applies once in all; such an entry counts as the case's,
+exactly like the others.
 
 ``apply`` writes every delta of one visit in one transaction, conditional on each total's
 version and on the visit not having applied already, so two cases racing on the same
 total cannot both read the old value, and a retried invoke cannot apply twice.
-``reverse`` removes every entry of a case (all its visits, legacy ones included) the same
-way.
+``reverse`` removes every entry of a case (all its visits, and an entry keyed by the
+bare case id) the same way.
 
 Periods are policy years: the period containing a date starts on the anniversary of the
 policy start date on or before it. A policy that starts on 29 February has its
@@ -162,14 +162,14 @@ def validate_policy(record: Mapping[str, Any]) -> dict[str, Any]:
 
 def entry_key(case_id: str, visit: str = "") -> str:
     """The ``entries`` key of one visit of a case: ``<caseId>#<visit>``, or the bare case
-    id when there is no visit (a state machine compiled before visits were keyed)."""
+    id when there is no visit (an invoke that carries no ``enteredTime``)."""
     if not case_id or "#" in case_id:
         raise PolicyError(f"case id {case_id!r} is not usable")
     return f"{case_id}#{visit}" if visit else case_id
 
 
 def case_entries(entries: Optional[Mapping[str, Any]], case_id: str) -> dict[str, str]:
-    """The entries of one case, legacy ones (keyed by the bare case id) included."""
+    """The entries of one case: one per visit, and one keyed by the bare case id."""
     prefix = f"{case_id}#"
     return {
         str(key): str(delta)
@@ -401,8 +401,8 @@ class PolicyStore:
     def reverse(
         self, policy_number: str, on: str, case_id: str, names: list[str]
     ) -> dict[str, Any]:
-        """Remove every entry of a case (all its visits, and a legacy entry keyed by the
-        bare case id) from the named totals, in one transaction. Idempotent: a total
+        """Remove every entry of a case (all its visits, and an entry keyed by the bare
+        case id) from the named totals, in one transaction. Idempotent: a total
         holding none of the case's entries is left alone. ``reversed`` says whether anything
         changed, and ``totals`` names each total changed, with the amount taken off and the
         entry keys removed."""

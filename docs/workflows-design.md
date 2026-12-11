@@ -212,9 +212,7 @@ the workflow still pointing its draft at it. Two activations therefore cannot bo
 and a draft edited after it was compiled cannot go live under the state machine compiled
 from the earlier text. The previously live revision stays approved, because cases pin
 their revision for their whole life. A rule set revision is compiled and activated the
-same way, with no state machine. `approveRevision`, the operation that came before
-these, is kept for one release as an alias: it compiles a draft that has no compile
-result, then activates it.
+same way, with no state machine.
 
 **A rule set against a template's `requires`.** A workflow definition's `requires`
 names the terms (each with its type) and the DMN decisions it needs from the rule set a
@@ -327,8 +325,8 @@ and each fork's join set to their own id. The `context_exported` event's `stepId
 id, and its `output.recordedBy` is the id of the step that recorded it. When no
 Lambda-backed top-level step runs between several exports (a lookup followed directly
 by a fork, whose branch steps record only their own keys, then a switch), they are
-recorded together in one event under the last of those steps. A state machine approved
-before `previousStepId` existed passes none, and its events name no step, as before.
+recorded together in one event under the last of those steps. An invoke that carries
+no `previousStepId` records its exports with no step named.
 
 `test_replay_equivalence.py` checks this property: it compiles a definition, runs the
 state machine in a small ASL interpreter whose tasks call the real step runner against
@@ -479,8 +477,7 @@ words: letters, digits and `_`, starting with a letter, at most 64 characters. A
 default, so it cannot be computed, or a lookup of another field. A parameter that lacks
 what its source needs is a validation issue with a `term.` code (see
 [`validateDraft`](workflows-api.md#validatedraft)). A term that names no source is a
-`document` term, so rule sets written before sources existed validate and run as they
-did.
+`document` term.
 
 **At the lookup that binds the rule set** the step resolves the parameters. `document`
 and `owner` take their value, `lookup` reads its field from that lookup's record and
@@ -528,10 +525,9 @@ The policy service records each delta in the total as an entry keyed by the **vi
 the step's state (`$states.context.State.EnteredTime`, which the compiler passes to every
 accumulate task). Step Functions retries a task inside the same state entry, so a retried
 invoke carries the same entry time and applies nothing twice, while a different
-accumulate step, or the same step reached again, has its own entry and applies. A state
-machine compiled before the entry time was passed sends none; its cases key their one
-entry on the bare case id and apply once per case, as they always did, until a newer
-revision is compiled and activated.
+accumulate step, or the same step reached again, has its own entry and applies. An
+accumulate invoke that carries no entry time keys its entry on the bare case id, so that
+case applies once in all.
 
 **Deltas are final at the accumulate step**: nothing confirms them later, and no later
 step changes them. `reverseCaseVerdict`, an Admin's operation on a case that has reached
@@ -888,7 +884,7 @@ type does not exist. A task type is:
 | `title` | What the task asks for, shown when the step has no `title` of its own |
 | `queue` | The review queue its items wait in, by its id (lowercase letters, digits, `_`, `.`, `-`). Empty means the workflow's own queue, `wf-<workflowId>`. A step's `queue` replaces it |
 | `questionnaire` | The questions, in the host review queues' questionnaire format (`{"questions": [...]}`, snake_case, as [Review queues](review-queues.md#questionnaires) describes). It is checked by the host's own validator, so the question types, keys generated from labels, **Show when** rules and the 64 KB bound are the review queues' own. A task type needs at least one question |
-| `content` | The content part types its tasks show, in order: the review queues' `reason`, `facts`, `line_items`, `citation`, `checks`, `prior_results`, `totals`, `draft` and `document`. `policy_clause`, `prior_cases` and `accumulators`, the names these had first, are accepted for `citation`, `prior_results` and `totals` |
+| `content` | The content part types its tasks show, in order: the review queues' `reason`, `facts`, `line_items`, `citation`, `checks`, `prior_results`, `totals`, `draft` and `document`. `policy_clause`, `prior_cases` and `accumulators` are accepted for `citation`, `prior_results` and `totals` |
 | `sla_seconds` | When a task is due, in seconds after it is created. It is the item's due date, not an expiry: a task expires when its step's `timeoutSeconds` passes. A due date later than the step's timeout is a validation problem |
 | `override` | Optional. `{"when": "{% … %}"}`, a JSONata condition saying when an answer overrides what the workflow routed, evaluated in the state machine once the task is answered, over the context with the answer merged and the task's result as `$output`. True counts a `ReviewerOverride` metric; it changes nothing about the case. See [Workflow API](workflows-api.md#metrics) |
 
@@ -905,7 +901,7 @@ is either a list of parts, each an object with a `type` (written `{type, data}`,
 the part's fields beside its `type`, as the insurance claims extension writes them), or an
 object keyed by part type. The step keeps only the types its task type declares (the
 `task_created` event lists the ones left out), names a part by the review queues' type
-when it has an older name, and refuses content over 200 KB. The content is computed
+when it is written with another accepted name, and refuses content over 200 KB. The content is computed
 once, when the task is created, so a task shows what the case knew at that moment. The
 review item keeps the parts, and Review Studio shows them beside the questionnaire, in
 order. The fields of each part type that it shows are in the review queues module
