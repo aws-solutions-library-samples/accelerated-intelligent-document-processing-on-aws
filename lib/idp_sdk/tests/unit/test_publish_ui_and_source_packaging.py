@@ -1194,3 +1194,189 @@ def test_an_upload_failure_escapes_instead_of_exiting(
 
     with pytest.raises(S3UploadFailedError):
         pub.package_multi_doc_discovery_source()
+
+
+# ---------------------------------------------------------------------------
+# package_workflows_dmn_engine_source
+# ---------------------------------------------------------------------------
+
+
+def _dmn_tree(root):
+    """A repo-shaped DMN engine Maven project, carrying every excluded directory."""
+    engine = root / "nested" / "workflows" / "src" / "dmn_engine"
+    _write(engine / "pom.xml", "<project/>\n")
+    _write(engine / "src" / "main" / "java" / "Engine.java", "class Engine {}\n")
+    _write(engine / "src" / "test" / "resources" / "payable.dmn", "<definitions/>\n")
+    # Maven output and IDE/tooling state: none of it may reach the zip or the hash.
+    _write(engine / "target" / "engine.jar", "jar")
+    _write(engine / "target" / "classes" / "Engine.class", "class")
+    _write(engine / ".idea" / "workspace.xml", "<ide/>")
+    _write(engine / ".mvn" / "wrapper" / "maven-wrapper.properties", "x=1")
+    _write(engine / "src" / "__pycache__" / "stray.pyc", "bytecode")
+    return engine
+
+
+_DMN_MEMBERS = [
+    "nested/workflows/src/dmn_engine/pom.xml",
+    "nested/workflows/src/dmn_engine/src/main/java/Engine.java",
+    "nested/workflows/src/dmn_engine/src/test/resources/payable.dmn",
+]
+
+
+@mock_aws
+def test_dmn_engine_zip_members_exclusions_and_upload(
+    tmp_path, monkeypatch, aws_credentials
+):
+    """The exact member list, under repository paths, and the bytes uploaded.
+
+    The workflows buildspec builds from ``nested/workflows/src/dmn_engine`` inside
+    the unpacked zip, so the archive names must keep the repository path; and a
+    local ``mvn package`` leaves ``target/`` behind, which must not ship.
+    """
+    monkeypatch.chdir(tmp_path)
+    _dmn_tree(tmp_path)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket=_BUCKET)
+    pub = _publisher(s3)
+
+    name = pub.package_workflows_dmn_engine_source()
+
+    assert re.fullmatch(r"workflows-dmn-engine-source-[0-9a-f]{16}\.zip", name)
+    assert name == pub.workflows_dmn_engine_source_zipfile_name()
+    local = os.path.join(".aws-sam", name)
+    assert _zip_names(local) == _DMN_MEMBERS
+    with open(local, "rb") as fh:
+        body = s3.get_object(Bucket=_BUCKET, Key=f"{_PREFIX_AND_VERSION}/{name}")
+        assert body["Body"].read() == fh.read()
+
+
+@mock_aws
+def test_dmn_engine_upload_is_skipped_when_the_content_named_key_exists(
+    tmp_path, monkeypatch, aws_credentials
+):
+    """An object already at the content-addressed key is left alone."""
+    monkeypatch.chdir(tmp_path)
+    _dmn_tree(tmp_path)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket=_BUCKET)
+    pub = _publisher(s3)
+    key = f"{_PREFIX_AND_VERSION}/{pub.workflows_dmn_engine_source_zipfile_name()}"
+    s3.put_object(Bucket=_BUCKET, Key=key, Body=b"the previous publish")
+
+    pub.package_workflows_dmn_engine_source()
+
+    assert (
+        s3.get_object(Bucket=_BUCKET, Key=key)["Body"].read() == b"the previous publish"
+    )
+
+
+def test_dmn_engine_build_hash_moves_with_a_member_and_ignores_maven_output(
+    tmp_path, monkeypatch
+):
+    """BuildHash names the jar the stack stores, so it must follow the source only."""
+    monkeypatch.chdir(tmp_path)
+    engine = _dmn_tree(tmp_path)
+    pub = _publisher()
+    before = pub.workflows_dmn_engine_build_hash()
+
+    _write(engine / "target" / "engine.jar", "a rebuilt jar")
+    _write(engine / ".idea" / "workspace.xml", "<ide changed/>")
+    assert pub.workflows_dmn_engine_build_hash() == before
+
+    _write(engine / "pom.xml", "<project><version>2</version></project>\n")
+    after = pub.workflows_dmn_engine_build_hash()
+    assert after != before
+    assert pub.workflows_dmn_engine_source_zipfile_name() == (
+        f"workflows-dmn-engine-source-{after}.zip"
+    )
+
+
+@mock_aws
+def test_dmn_engine_zip_refuses_an_empty_source_tree(
+    tmp_path, monkeypatch, aws_credentials
+):
+    """No engine source aborts publish, with nothing written locally or to S3.
+
+    Publishing an empty zip would leave the workflows stack's CodeBuild project
+    failing at deploy time instead of here.
+    """
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket=_BUCKET)
+    pub = _publisher(s3)
+
+    with pytest.raises(SystemExit) as exc:
+        pub.package_workflows_dmn_engine_source()
+
+    assert exc.value.code == 1
+    assert not os.path.exists(".aws-sam")
+    assert "Contents" not in s3.list_objects_v2(Bucket=_BUCKET)
+
+
+def test_dmn_engine_zip_aborts_on_a_non_404_existence_check(tmp_path, monkeypatch):
+    """A denied ``head_object`` stops publish instead of being read as "absent"."""
+    from botocore.exceptions import ClientError
+
+    monkeypatch.chdir(tmp_path)
+    _dmn_tree(tmp_path)
+    uploads = []
+
+    def denied_head(**kwargs):
+        raise ClientError({"Error": {"Code": "403"}}, "HeadObject")
+
+    pub = _publisher(
+        type(
+            "DeniedClient",
+            (),
+            {
+                "head_object": staticmethod(denied_head),
+                "upload_file": staticmethod(lambda *a, **k: uploads.append(a)),
+            },
+        )()
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        pub.package_workflows_dmn_engine_source()
+
+    assert exc.value.code == 1
+    assert uploads == []
+
+
+@mock_aws
+def test_dmn_engine_upload_failure_escapes_instead_of_exiting(
+    tmp_path, monkeypatch, aws_credentials
+):
+    """DEFECT pinned: as for the other packaging methods, the upload handler is dead.
+
+    ``package_workflows_dmn_engine_source`` wraps ``upload_file`` in
+    ``except ClientError``, but boto3's managed transfer raises
+    ``S3UploadFailedError``, which is not one (see
+    ``test_an_upload_failure_escapes_instead_of_exiting``). This records the
+    behaviour a real failure produces, rather than covering the handler with a
+    stub that raises something ``upload_file`` never does.
+    """
+    from boto3.exceptions import S3UploadFailedError
+
+    monkeypatch.chdir(tmp_path)
+    _dmn_tree(tmp_path)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket=_BUCKET)
+    real_upload = s3.upload_file
+
+    def upload_after_the_bucket_is_gone(*args, **kwargs):
+        s3.delete_bucket(Bucket=_BUCKET)
+        return real_upload(*args, **kwargs)
+
+    pub = _publisher(
+        type(
+            "OneShotClient",
+            (),
+            {
+                "head_object": staticmethod(s3.head_object),
+                "upload_file": staticmethod(upload_after_the_bucket_is_gone),
+            },
+        )()
+    )
+
+    with pytest.raises(S3UploadFailedError):
+        pub.package_workflows_dmn_engine_source()
