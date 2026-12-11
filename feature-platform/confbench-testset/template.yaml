@@ -402,6 +402,11 @@ Resources:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
                   - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+              # Only ConfBench's own test-set records (PK testset#<id>, every id
+              # starting "confbench"), not the host's document records.
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
       LoggingConfig:
         LogGroup: !Ref PlannerFunctionLogGroup
 
@@ -441,6 +446,11 @@ Resources:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
                   - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+              # Only ConfBench's own test-set records (PK testset#<id>, every id
+              # starting "confbench"), not the host's document records.
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
       LoggingConfig:
         LogGroup: !Ref IngestWorkerFunctionLogGroup
 
@@ -479,6 +489,11 @@ Resources:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
                   - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+              # Only ConfBench's own test-set records (PK testset#<id>, every id
+              # starting "confbench"), not the host's document records.
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
       LoggingConfig:
         LogGroup: !Ref FinalizeFunctionLogGroup
 
@@ -512,6 +527,9 @@ Resources:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
                   - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
             - Effect: Allow
               Action: [kms:Decrypt, kms:DescribeKey, kms:GenerateDataKey]
               Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }

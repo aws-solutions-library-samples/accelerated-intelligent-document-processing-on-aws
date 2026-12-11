@@ -916,7 +916,10 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         """
         monkeypatch.setenv("AWS_REGION", EU_STACK_REGION)
         monkeypatch.delenv("AWS_DEFAULT_REGION")
-        monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+        # `mock_aws` already holds `boto3.DEFAULT_SESSION` at None for the test.
+        # A monkeypatch of it here would record moto's None as the original and
+        # put it back after moto had restored the real session.
+        assert boto3.DEFAULT_SESSION is None
 
         client = IDPClient(stack_name=STACK)
 
@@ -954,7 +957,10 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         """
         monkeypatch.setenv("AWS_REGION", "us-east-1")
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-        monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+        # `mock_aws` already holds `boto3.DEFAULT_SESSION` at None for the test.
+        # A monkeypatch of it here would record moto's None as the original and
+        # put it back after moto had restored the real session.
+        assert boto3.DEFAULT_SESSION is None
         boto3.setup_default_session(region_name=EU_STACK_REGION)
 
         client = IDPClient(stack_name=STACK)

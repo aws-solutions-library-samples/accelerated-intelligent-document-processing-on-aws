@@ -33,7 +33,7 @@ import bisect
 import logging
 import re
 import unicodedata
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from idp_common import s3
 
@@ -1688,6 +1688,163 @@ def _reading_order_key(
 #: One candidate: ``(tier, geometry, geometry_source, ocr_confidence)``.
 _Candidate = Tuple[int, Dict[str, Any], str, Optional[float]]
 
+
+class _RowOccurrence(NamedTuple):
+    """Where one list value falls among the occurrences of that value in its list.
+
+    ``before`` holds, for each earlier item carrying the value, how many of its
+    fields hold it; ``fields`` is that count for this item and ``within`` this
+    field's position among them, in the record's key order; ``others`` holds the
+    carrying items' other values. See :func:`_align_row_occurrence`.
+    """
+
+    before: Tuple[int, ...]
+    fields: int
+    within: int
+    #: For each earlier carrying item and then this one, its other values, the
+    #: evidence :func:`_align_row_occurrence` reads a line as that item's row by.
+    others: Tuple[Tuple[Any, ...], ...] = ()
+    #: Evidence already read for this value, shared by every leaf holding it.
+    cache: Optional[Dict[Any, Any]] = None
+
+
+def _visual_row_numbers(ordered: List[_Candidate]) -> List[int]:
+    """The visual row of each candidate of ``ordered`` (reading order), from 0.
+
+    A candidate joins the current row when it is on the page of the row's first
+    candidate and either its vertical centre lies within that candidate's line or
+    that line's centre lies within its own, the test :func:`_row_evidence` uses.
+    Lines are compared by their line box (:func:`_reading_order_key`), so
+    narrowing does not move a candidate between rows.
+    """
+    numbers: List[int] = []
+    row = -1
+    first: Optional[Tuple[Any, float, float]] = None
+    for candidate in ordered:
+        geometry = candidate[1]
+        box = geometry.get(_ORDER_BOX_KEY) or geometry.get("boundingBox") or {}
+        top = float(box.get("top", 0.0))
+        bottom = top + float(box.get("height", 0.0))
+        page = geometry.get("page", 0)
+        if (
+            first is None
+            or page != first[0]
+            or not (
+                first[1] <= (top + bottom) / 2 <= first[2]
+                or top <= (first[1] + first[2]) / 2 <= bottom
+            )
+        ):
+            row += 1
+            first = (page, top, bottom)
+        numbers.append(row)
+    return numbers
+
+
+def _align_row_occurrence(
+    ordered: List[_Candidate],
+    occurrence: _RowOccurrence,
+    page_data_by_page: Optional[Dict[int, Dict[str, Any]]] = None,
+    norm_value: str = "",
+) -> _Candidate:
+    """The candidate holding ``occurrence``, walking the earlier items' share.
+
+    ``ordered`` is non-empty and in reading order. Each item carrying the value
+    accounts for one candidate, or for one per field holding the value when its
+    visual row (:func:`_visual_row_numbers`) offers that many from where it
+    starts: a row printed as one line holds a price equal to its total once, a
+    row printed cell by cell holds it twice. This item's field is then its
+    ``within``-th candidate on the same test. Past the last candidate, the last.
+
+    An item's share starts at the first candidate from the cursor whose visual
+    row carries all of the item's other values (``occurrence.others``, read by
+    :func:`_row_evidence`), or failing that the first carrying any of them, so a
+    line printing the value that is no row of the list, such as a header, a note
+    above the table or another row printing it in a different column, is passed
+    over rather than counted as this item's. When no later candidate carries any
+    of them (the row's other values are not printed as extracted), nothing is
+    passed over.
+    A field that does not take one line per field of its row takes the line on
+    its visual row printing the value as extracted before a format-bridged one
+    beside it.
+    """
+    numbers = _visual_row_numbers(ordered)
+    cache = occurrence.cache if occurrence.cache is not None else {}
+    others = occurrence.others
+
+    def _needles(item: int) -> List[_RowNeedle]:
+        if page_data_by_page is None or item >= len(others):
+            return []
+        key = ("needles", norm_value, item)
+        if key not in cache:
+            cache[key] = _row_needles(list(others[item]), norm_value)
+        return cache[key]
+
+    def _evidence(k: int, item: int) -> int:
+        key = ("evidence", norm_value, item, _reading_order_key(ordered[k]))
+        if key not in cache:
+            cache[key] = _row_evidence(
+                ordered[k], page_data_by_page or {}, _needles(item)
+            )
+        return cache[key]
+
+    def _start(cursor: int, item: int) -> int:
+        needed = len(_needles(item))
+        if not needed:
+            return cursor
+        first_partial = None
+        first_full = None
+        for k in range(cursor, len(ordered)):
+            found = _evidence(k, item)
+            if found == needed:
+                # A format-bridged line carrying the row ("10kg" read as the 10
+                # of "10.00") gives way to the next such line printing the value
+                # as extracted, the item's own row below it.
+                if first_full is None:
+                    if ordered[k][2] != _SOURCE_NORMALIZED:
+                        return k
+                    first_full = k
+                    continue
+                return k if ordered[k][2] != _SOURCE_NORMALIZED else first_full
+            if found and first_partial is None:
+                first_partial = k
+        if first_full is not None:
+            return first_full
+        return cursor if first_partial is None else first_partial
+
+    def _share(cursor: int, fields: int) -> int:
+        run = 1
+        while (
+            run < fields
+            and cursor + run < len(ordered)
+            and numbers[cursor + run] == numbers[cursor]
+        ):
+            run += 1
+        return fields if run == fields else 1
+
+    # Every leaf holding this value walks the same earlier items over the same
+    # lines, so where the walk stands after each item is kept; without it a leaf
+    # rescans for each earlier item and a long list costs the cube of its rows.
+    walk = ("walk", norm_value, len(ordered))
+    positions: List[int] = cache.setdefault(walk, [])
+    done = min(len(positions), len(occurrence.before))
+    cursor = positions[done - 1] if done else 0
+    for item in range(done, len(occurrence.before)):
+        if cursor < len(ordered):
+            cursor = _start(cursor, item)
+            cursor += _share(cursor, occurrence.before[item])
+        positions.append(cursor)
+    if cursor >= len(ordered):
+        return ordered[-1]
+    cursor = _start(cursor, len(occurrence.before))
+    if _share(cursor, occurrence.fields) > 1:
+        return ordered[cursor + occurrence.within]
+    on_row = [
+        c for c, n in zip(ordered[cursor:], numbers[cursor:]) if n == numbers[cursor]
+    ]
+    verbatim = [c for c in on_row if c[2] != _SOURCE_NORMALIZED]
+    return verbatim[0] if verbatim else ordered[cursor]
+
+
 #: A row value prepared for :func:`_row_evidence`: its normalized surface
 #: forms, its hint and, for a number, its parsed value.
 _RowNeedle = Tuple[List[str], str, Optional[float]]
@@ -1912,6 +2069,7 @@ def match_value_to_geometry(
     occurrence_index: Optional[int] = None,
     schema_hint: Optional[Dict[str, Any]] = None,
     row_values: Optional[List[Any]] = None,
+    row_occurrence: Optional[_RowOccurrence] = None,
 ) -> Optional[Tuple[Dict[str, Any], str, Optional[float]]]:
     """
     Match an extracted value to a real OCR line across the section's pages.
@@ -1922,9 +2080,12 @@ def match_value_to_geometry(
 
     - **Row order** (``occurrence_index`` set — the ``ocr_only`` geometry mode):
       candidates are sorted into document reading order (page, then top, then
-      left) and the one at ``occurrence_index`` is chosen. The i-th assessed list
-      item is the i-th extracted row, and OCR lines read top-to-bottom, so the
-      i-th occurrence of a repeated value is that row's. Needs no LLM box.
+      left) and the one at ``occurrence_index`` is chosen. OCR lines read
+      top-to-bottom, so the i-th occurrence of a repeated value belongs to the
+      i-th of the list items that carry it, which is the index
+      :func:`_ground_node` passes (see :class:`_OccurrenceRanks`), with
+      ``row_occurrence`` saying how many occurrences each earlier item accounts
+      for. Needs no LLM box.
     - **Spatial proximity** (``preferred_geometry`` set, ``occurrence_index`` None —
       the ``llm_grounded`` mode): the candidate whose center is
       nearest the LLM-estimated box wins.
@@ -1940,6 +2101,11 @@ def match_value_to_geometry(
             (used only for spatial disambiguation; ignored when occurrence_index set).
         occurrence_index: 0-based position of this value among repeated occurrences,
             used for row-order disambiguation. Out-of-range clamps to the last.
+        row_occurrence: Where the value falls among its list's occurrences of it
+            (:class:`_RowOccurrence`), when :func:`_ground_node` knows. Row order
+            then counts the earlier items' occurrences on the page rather than
+            taking ``occurrence_index`` as a candidate position; see
+            :func:`_align_row_occurrence`.
         row_values: The other values of the list item this value belongs to (a
             table row's other cells). When the chosen line carries none of them
             on its visual row, a line that does is preferred; see
@@ -2013,7 +2179,9 @@ def match_value_to_geometry(
     best_tier = min(tier for tier, *_ in candidates)
     best = [c for c in candidates if c[0] == best_tier]
 
-    pick = _choose_candidate(best, occurrence_index, ref, norm_value)
+    pick = _choose_candidate(
+        best, occurrence_index, ref, norm_value, row_occurrence, page_data_by_page
+    )
 
     # A row's own values decide between the lines holding a repeated value; see
     # _row_needles. Only consulted when the pick's row lacks some of them.
@@ -2062,6 +2230,8 @@ def _choose_candidate(
     occurrence_index: Optional[int],
     ref: Optional[Tuple[int, float, float]],
     norm_value: str,
+    row_occurrence: Optional[_RowOccurrence] = None,
+    page_data_by_page: Optional[Dict[int, Dict[str, Any]]] = None,
 ) -> Optional[_Candidate]:
     """Pick one of ``best``, candidates at one tier, or None when it is ambiguous.
 
@@ -2120,6 +2290,10 @@ def _choose_candidate(
     # i-th assessed row maps to the i-th occurrence top-to-bottom.
     if occurrence_index is not None:
         ordered = sorted(best, key=_reading_order_key)
+        if row_occurrence is not None:
+            return _align_row_occurrence(
+                ordered, row_occurrence, page_data_by_page, norm_value
+            )
         idx = occurrence_index if occurrence_index < len(ordered) else len(ordered) - 1
         if idx < 0:
             idx = 0
@@ -2182,6 +2356,145 @@ def _item_schema_of(schema_node: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
+#: What makes two values one value for :class:`_OccurrenceRanks`.
+_OccurrenceKey = Tuple[str, Any]
+
+
+def _occurrence_key(value: Any, schema_hint: Any) -> Optional[_OccurrenceKey]:
+    """The identity two list values share when they are the same value, or None.
+
+    Numbers compare by value and dates by the date they name, as the matcher's
+    format variants do (``"100"`` and ``"100.00"``, ``"2024-01-02"`` and
+    ``"01/02/2024"`` find the same lines); anything else compares by its
+    normalized text. None for a value with no text, which is never grounded.
+    """
+    norm = _normalize(value)
+    if not norm:
+        return None
+    hint = _resolve_hint(value, schema_hint)
+    if hint == HINT_NUMBER:
+        number = _parse_number(value)
+        if number is not None:
+            return (HINT_NUMBER, number)
+    elif hint == HINT_DATE:
+        date = _parse_date(value)
+        if date is not None:
+            return (HINT_DATE, date)
+    return (HINT_STRING, norm)
+
+
+def _row_leaves(
+    item: Any, schema_node: Any, path: Tuple[str, ...] = ()
+) -> Iterator[Tuple[Tuple[str, ...], Any, Any]]:
+    """``(path, value, schema fragment)`` for every scalar of one list item.
+
+    A record's scalars and those of the groups inside it belong to the item, in
+    the record's key order; a list inside it is a table of its own and is ranked
+    on its own.
+    """
+    if isinstance(item, dict):
+        for key, child in item.items():
+            child_schema = _field_schema_for(schema_node, key)
+            if isinstance(child, dict):
+                yield from _row_leaves(child, child_schema, path + (key,))
+            elif not isinstance(child, list):
+                yield path + (key,), child, child_schema
+    elif not isinstance(item, list):
+        yield path, item, schema_node
+
+
+class _OccurrenceRanks:
+    """Which occurrence of a repeated value each item of one list is.
+
+    Row order maps the i-th occurrence of a value, in reading order, to the item
+    holding the i-th occurrence among the items. So the index a list item's value
+    is given is its **rank among the items that carry that value**, not the item's
+    position in the list: in rows ``A, X, A`` the third row holds the second
+    ``A``, and the list position 2 points one occurrence past the last ``A`` on
+    the page. An item carries a value when any of its scalars (see
+    :func:`_row_leaves`) is that value by :func:`_occurrence_key`, in any field,
+    because a line printing it is a candidate whichever column it sits in: with a
+    debit column and a credit column, a ``100.00`` debit above a ``100.00`` credit
+    are the first and second lines holding ``100.00``.
+
+    An item holding the value in two fields (a unit price equal to the line
+    total) is one occurrence when OCR prints its row as one line and two when it
+    prints each cell as a line of its own. The matcher tells the two apart on the
+    page, so the item's per-field counts are passed to it (:class:`_RowOccurrence`)
+    rather than resolved here.
+
+    A value that is none of its item's scalars is a fragment of one of them (a
+    decomposed string; see :func:`_ground_node`), and an earlier item carries it
+    when one of its scalars holds it as a piece (:func:`_is_piece_of`).
+    """
+
+    def __init__(self, items: List[Any], item_schema: Any) -> None:
+        self._leaves: List[List[Tuple[Tuple[str, ...], _OccurrenceKey]]] = []
+        self._values: List[List[Any]] = []
+        self._caches: Dict[_OccurrenceKey, Dict[Any, Any]] = {}
+        self._texts: List[List[str]] = []
+        self._rows_by_key: Dict[_OccurrenceKey, List[Tuple[int, int]]] = {}
+        for row, item in enumerate(items):
+            leaves: List[Tuple[Tuple[str, ...], _OccurrenceKey]] = []
+            texts: List[str] = []
+            values: List[Any] = []
+            for path, value, schema in _row_leaves(item, item_schema):
+                key = _occurrence_key(value, schema)
+                if key is None:
+                    continue
+                leaves.append((path, key))
+                texts.append(_normalize(value))
+                values.append(value)
+            fields: Dict[_OccurrenceKey, int] = {}
+            for _path, key in leaves:
+                fields[key] = fields.get(key, 0) + 1
+            for key, count in fields.items():
+                self._rows_by_key.setdefault(key, []).append((row, count))
+            self._leaves.append(leaves)
+            self._texts.append(texts)
+            self._values.append(values)
+
+    def __len__(self) -> int:
+        return len(self._leaves)
+
+    def rank(
+        self, row: int, path: Tuple[str, ...], value: Any, schema_hint: Any
+    ) -> Tuple[int, Optional[_RowOccurrence]]:
+        """``(items before row carrying value, where it falls among them)``.
+
+        ``path`` names the field from the item down. A value at a path that is
+        not one of the item's scalars is a fragment, and the second is None for
+        it, as its fields are not counted.
+        """
+        leaves = self._leaves[row]
+        position = next((i for i, (p, _k) in enumerate(leaves) if p == path), None)
+        if position is not None:
+            key = leaves[position][1]
+            carriers = self._rows_by_key[key]
+            rank = bisect.bisect_left(carriers, (row, 0))
+            occurrence = _RowOccurrence(
+                before=tuple(count for _r, count in carriers[:rank]),
+                fields=carriers[rank][1],
+                within=sum(k == key for _p, k in leaves[:position]),
+                others=tuple(
+                    tuple(
+                        v
+                        for (_p, k), v in zip(self._leaves[r], self._values[r])
+                        if k != key
+                    )
+                    for r, _count in carriers[: rank + 1]
+                ),
+                cache=self._caches.setdefault(key, {}),
+            )
+            return rank, occurrence
+        earlier = sum(
+            1
+            for texts in self._texts[:row]
+            if any(_is_piece_of(value, text, schema_hint) for text in texts)
+        )
+        return earlier, None
+
+
 def _ground_node(
     assessment_node: Any,
     extraction_node: Any,
@@ -2191,6 +2504,8 @@ def _ground_node(
     schema_node: Optional[Dict[str, Any]] = None,
     skip_grounded: bool = False,
     row_values: Optional[List[Any]] = None,
+    row_ranks: Optional[_OccurrenceRanks] = None,
+    row_path: Tuple[str, ...] = (),
 ) -> None:
     """
     Recursively walk an assessment subtree, grounding leaf geometries in place.
@@ -2199,8 +2514,12 @@ def _ground_node(
     ``confidence`` key is a leaf assessment; otherwise it is a group; lists are
     walked element-wise alongside the parallel extraction list. ``occurrence_index``
     is the position of the current item within its parent list (None at the top
-    level / for scalars), used for ocr_only row-order disambiguation of repeated
-    values. ``schema_node`` is the JSON-Schema fragment for the current node (its
+    level / for scalars), ``row_ranks`` that list's :class:`_OccurrenceRanks` and
+    ``row_path`` the keys from the item down to the current node: a leaf is
+    matched by its value's rank among the items carrying it, which is what
+    row-order disambiguation of a repeated value needs (the position itself is
+    used only when the list has no parallel extraction list to rank).
+    ``schema_node`` is the JSON-Schema fragment for the current node (its
     ``format``/``type`` give the format-matching hint), descended in parallel.
     ``skip_grounded`` leaves already-grounded leaves untouched (see
     :func:`ground_assessment_geometry`). ``row_values`` are the scalar values of
@@ -2212,6 +2531,11 @@ def _ground_node(
         if "confidence" in assessment_node:
             if skip_grounded and assessment_node.get("geometry_source"):
                 return
+            row_occurrence = None
+            if row_ranks is not None and occurrence_index is not None:
+                occurrence_index, row_occurrence = row_ranks.rank(
+                    occurrence_index, row_path, extraction_node, schema_node
+                )
             _ground_leaf(
                 assessment_node,
                 extraction_node,
@@ -2220,6 +2544,7 @@ def _ground_node(
                 occurrence_index,
                 schema_node,
                 row_values,
+                row_occurrence,
             )
             return
         # Group: descend into each child alongside the matching extraction value.
@@ -2259,18 +2584,26 @@ def _ground_node(
                 _field_schema_for(schema_node, key),
                 skip_grounded,
                 row_values,
+                row_ranks,
+                row_path + (key,),
             )
     elif isinstance(assessment_node, list):
         item_schema = _item_schema_of(schema_node)
+        ranks = (
+            _OccurrenceRanks(extraction_node, item_schema)
+            if isinstance(extraction_node, list)
+            else None
+        )
         for idx, item in enumerate(assessment_node):
             item_extraction = (
                 extraction_node[idx]
                 if isinstance(extraction_node, list) and idx < len(extraction_node)
                 else None
             )
-            # The list index IS the occurrence index for row-order disambiguation;
-            # list items share the array's ``items`` schema fragment. An item
-            # that is a record passes its scalar values down as the row's.
+            # The list index is ranked into an occurrence index at each leaf (see
+            # _OccurrenceRanks); list items share the array's ``items`` schema
+            # fragment. An item that is a record passes its scalar values down as
+            # the row's.
             item_row_values = (
                 [v for v in item_extraction.values() if not isinstance(v, (dict, list))]
                 if isinstance(item_extraction, dict)
@@ -2285,6 +2618,7 @@ def _ground_node(
                 item_schema,
                 skip_grounded,
                 item_row_values,
+                ranks if ranks is not None and idx < len(ranks) else None,
             )
 
 
@@ -2296,6 +2630,7 @@ def _ground_leaf(
     occurrence_index: Optional[int] = None,
     schema_node: Optional[Dict[str, Any]] = None,
     row_values: Optional[List[Any]] = None,
+    row_occurrence: Optional[_RowOccurrence] = None,
 ) -> None:
     """Ground a single leaf assessment (has a ``confidence`` key) in place."""
     existing_geometry = leaf.get("geometry")
@@ -2305,7 +2640,13 @@ def _ground_leaf(
         # NOT used as a reference — repeated values are disambiguated by row order
         # via occurrence_index. Match found -> real OCR box; no match -> no box.
         match = match_value_to_geometry(
-            value, page_data_by_page, None, occurrence_index, schema_node, row_values
+            value,
+            page_data_by_page,
+            None,
+            occurrence_index,
+            schema_node,
+            row_values,
+            row_occurrence,
         )
         if match is None:
             # No OCR match: drop any stray LLM-provided box so we never emit

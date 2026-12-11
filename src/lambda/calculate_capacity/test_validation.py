@@ -300,10 +300,12 @@ class TestGetValidatedEnvVars:
     """Tests for caching of validated environment variables."""
 
     @pytest.fixture(autouse=True)
-    def reset_cache(self):
-        """Reset the global cache before each test."""
+    def reset_cache(self, monkeypatch):
+        """Reset the global cache for each test, and restore it afterwards, so the
+        env vars cached by the last test here do not reach later tests."""
         import validation
-        validation._validated_env_vars = None
+
+        monkeypatch.setattr(validation, "_validated_env_vars", None)
 
     def test_get_validated_env_vars_caches_result(self, valid_env_vars):
         """Test that validated env vars are cached."""
