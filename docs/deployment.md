@@ -514,5 +514,5 @@ done
 3. If the **Welcome** page opens, choose **Enter IDP Console**
 4. Open **Upload Documents** from the **Documents** section of the side navigation. Uploading is open to the Admin and Author groups; the user the stack creates for `AdminEmail` is an Admin, and a Viewer, Reviewer or Annotator has no Upload Documents page (see [Upload Documents](web-ui.md#upload-documents))
 5. Under **Document source**, choose **From my computer** and select a file of one of the [accepted file types](web-ui.md#accepted-file-types), such as [samples/lending_package.pdf](../samples/lending_package.pdf), or choose **Sample documents** and select a bundled sample
-6. Choose **Upload**, then follow the document's processing in the **Document List**
+6. Choose **Upload** (**Process sample** for a bundled sample), then follow the document's processing in the **Document List**
 7. View the extraction results once processing is complete
