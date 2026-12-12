@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
 from unittest.mock import MagicMock, patch
 
 import pypdfium2 as pdfium
-import pypdfium2.raw as pdfium_c
 import pytest
 import yaml
 from botocore.exceptions import ClientError
@@ -35,6 +35,7 @@ from idp_common.ocr.page_count import (
     PAGE_COUNT_PROBLEMS,
     PageCountError,
     ocr_page_count,
+    opened_pdf,
 )
 from idp_common.ocr.recovery import REQUIRED_PAGE_FILES, completed_pages
 from idp_common.ocr.service import OcrService
@@ -61,6 +62,48 @@ FEATURE_KEYS = [
         "OCR/textract/analyze_document-Tables+Forms",
     ),
 ]
+
+
+def hand_pdf(objects: List[bytes], trailer: bytes = b"") -> bytes:
+    """A PDF written object by object, for shapes pypdfium2 cannot save."""
+    body = b"%PDF-1.4\n"
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(body))
+        body += b"%d 0 obj\n" % number + obj + b"\nendobj\n"
+    xref = len(body)
+    body += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    body += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    body += b"trailer\n<< /Size %d /Root 1 0 R " % (len(objects) + 1)
+    return body + trailer + b" >>\nstartxref\n%d\n%%%%EOF\n" % xref
+
+
+#: Encrypted with the standard handler and a user password, which pdfium refuses.
+ENCRYPTED_PDF = hand_pdf(
+    [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        b"<< /Filter /Standard /V 1 /R 2 /O <"
+        + b"11" * 32
+        + b"> /U <"
+        + b"22" * 32
+        + b"> /P -4 >>",
+    ],
+    b"/Encrypt 4 0 R /ID [<" + b"33" * 16 + b"> <" + b"33" * 16 + b">]",
+)
+#: A page tree with no leaves.
+NO_PAGES_PDF = hand_pdf(
+    [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [] /Count 0 >>"]
+)
+DAMAGED_PDF = b"%PDF-1.4 truncated"
+
+
+def _problem(source: Any, name: str = "a.pdf") -> Any:
+    try:
+        return ocr_page_count(source, name)
+    except PageCountError as error:
+        return error.problem
 
 
 def make_pdf(pages: int) -> bytes:
@@ -341,16 +384,32 @@ def test_an_unrouted_type_is_refused(name):
     assert raised.value.problem == "unsupported-type"
 
 
-def test_a_pdf_that_cannot_be_opened_is_damaged():
+@pytest.mark.parametrize(
+    "content",
+    [
+        DAMAGED_PDF,
+        b"",
+        b"%PDF-1.4 /Type /Pages /Count 0",
+        b"%PDF-1.4\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    ],
+    ids=["truncated", "empty", "no-node", "pages-declared"],
+)
+def test_a_pdf_that_cannot_be_opened_is_damaged(content):
     with pytest.raises(PageCountError) as raised:
-        ocr_page_count(b"%PDF-1.4 truncated", "a.pdf")
+        ocr_page_count(content, "a.pdf")
     assert raised.value.problem == "damaged"
 
 
-def test_a_pdf_with_no_pages_has_no_pages():
-    """pdfium will not open a saved PDF with no pages (that is ``damaged``), so the
-    open is made to succeed with an empty document, as a page tree with no leaves
-    does."""
+@pytest.mark.parametrize(
+    "content", [NO_PAGES_PDF, make_pdf(0)], ids=["hand-written", "saved"]
+)
+def test_a_pdf_with_no_pages_has_no_pages(content):
+    """pdfium refuses to open a PDF with no pages, so the page tree says why."""
+    assert _problem(content) == "no-pages"
+
+
+def test_an_opened_pdf_with_no_pages_has_no_pages():
+    """Should pdfium ever open a PDF with no pages, it is still refused."""
     empty = MagicMock()
     empty.__len__.return_value = 0
     with patch("pypdfium2.PdfDocument", return_value=empty):
@@ -360,25 +419,62 @@ def test_a_pdf_with_no_pages_has_no_pages():
     empty.close.assert_called_once_with()
 
 
-def test_a_saved_pdf_with_no_pages_does_not_open():
-    with pytest.raises(PageCountError) as raised:
-        ocr_page_count(make_pdf(0), "a.pdf")
-    assert raised.value.problem == "damaged"
+def test_an_encrypted_pdf_is_password_protected(tmp_path):
+    path = tmp_path / "locked.pdf"
+    path.write_bytes(ENCRYPTED_PDF)
+    assert _problem(ENCRYPTED_PDF) == "password-protected"
+    assert _problem(path) == "password-protected"
 
 
-@pytest.mark.parametrize(
-    "code", [pdfium_c.FPDF_ERR_PASSWORD, pdfium_c.FPDF_ERR_SECURITY]
-)
-def test_an_encrypted_pdf_is_password_protected(code):
-    """pypdfium2 cannot write an encrypted PDF, so the open is made to fail the way
-    it fails on one: a ``PdfiumError`` carrying the password or security code."""
+def test_pdfiums_last_error_does_not_leak_into_the_next_answer():
+    """pdfium leaves the password error of one failed open in place, and a later
+    failed open reports it again; in one process, in this order, each file still
+    gets its own answer."""
+    assert _problem(ENCRYPTED_PDF) == "password-protected"
+    assert _problem(make_pdf(2)) == 2
+    assert _problem(NO_PAGES_PDF) == "no-pages"
+    assert _problem(make_pdf(0)) == "no-pages"
+    assert _problem(DAMAGED_PDF) == "damaged"
 
+
+def test_a_password_error_code_is_not_taken_as_encryption():
     def refuse(_source: Any) -> None:
-        raise pdfium.PdfiumError("Failed to load document", err_code=code)
+        raise pdfium.PdfiumError("Failed to load document", err_code=4)
 
     with patch("pypdfium2.PdfDocument", side_effect=refuse):
-        with pytest.raises(PageCountError) as raised:
-            ocr_page_count(b"%PDF-1.7", "a.pdf")
+        assert _problem(make_pdf(1)) == "damaged"
+
+
+def test_counting_from_many_threads_gets_every_answer_right(tmp_path):
+    """pdfium is not thread-safe: unlocked, most of these concurrent counts fail as
+    ``damaged``. Each file is read from disk, as guided mode's upload inspector
+    reads its downloads, and the module's lock makes every answer the serial one."""
+    contents = [
+        *((make_pdf(pages), pages) for pages in (30, 1, 7, 12, 3)),
+        (ENCRYPTED_PDF, "password-protected"),
+        (DAMAGED_PDF, "damaged"),
+        (NO_PAGES_PDF, "no-pages"),
+    ]
+    files = []
+    for number, (content, want) in enumerate(contents):
+        path = tmp_path / f"{number}.pdf"
+        path.write_bytes(content)
+        files.append((path, want))
+    jobs = [files[index % len(files)] for index in range(2000)]
+    with ThreadPoolExecutor(8) as pool:
+        answers = list(pool.map(lambda job: _problem(job[0]), jobs))
+    wrong = [(want, got) for (_, want), got in zip(jobs, answers) if got != want]
+    assert wrong == []
+
+
+def test_an_opened_pdf_is_read_once_and_closed(tmp_path):
+    path = tmp_path / "a.pdf"
+    path.write_bytes(make_pdf(3))
+    with opened_pdf(path) as (pages, document):
+        assert (pages, len(document)) == (3, 3)
+    with pytest.raises(PageCountError) as raised:
+        with opened_pdf(ENCRYPTED_PDF):
+            pass
     assert raised.value.problem == "password-protected"
 
 

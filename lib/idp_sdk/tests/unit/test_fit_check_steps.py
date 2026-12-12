@@ -181,6 +181,76 @@ def test_an_unreadable_pdf_is_accepted_with_unknown_pages(tmp_path):
     )
 
 
+def _hand_pdf(objects: list, trailer: bytes = b"") -> bytes:
+    """A PDF written object by object, for shapes pypdfium2 cannot save."""
+    body = b"%PDF-1.4\n"
+    offsets = []
+    for number, obj in enumerate(objects, start=1):
+        offsets.append(len(body))
+        body += b"%d 0 obj\n" % number + obj + b"\nendobj\n"
+    xref = len(body)
+    body += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    body += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    body += b"trailer\n<< /Size %d /Root 1 0 R " % (len(objects) + 1)
+    return body + trailer + b" >>\nstartxref\n%d\n%%%%EOF\n" % xref
+
+
+@pytest.mark.unit
+def test_a_pdf_with_no_pages_has_zero_pages(tmp_path):
+    path = tmp_path / "empty.pdf"
+    path.write_bytes(
+        _hand_pdf(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [] /Count 0 >>",
+            ]
+        )
+    )
+    sample = inputs.inspect_file(path)
+    assert (sample.refused, sample.pages, sample.text_layer_scripts) == (None, 0, {})
+
+
+@pytest.mark.unit
+def test_an_encrypted_pdf_is_accepted_with_unknown_pages(tmp_path):
+    path = tmp_path / "locked.pdf"
+    path.write_bytes(
+        _hand_pdf(
+            [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+                b"<< /Filter /Standard /V 1 /R 2 /O <"
+                + b"11" * 32
+                + b"> /U <"
+                + b"22" * 32
+                + b"> /P -4 >>",
+            ],
+            b"/Encrypt 4 0 R /ID [<" + b"33" * 16 + b"> <" + b"33" * 16 + b">]",
+        )
+    )
+    sample = inputs.inspect_file(path)
+    assert (sample.refused, sample.pages, sample.text_layer_scripts) == (None, None, {})
+
+
+@pytest.mark.unit
+def test_a_pdf_whose_text_layer_cannot_be_read_has_unknown_pages(tmp_path):
+    path = _pdf(tmp_path / "a.pdf", "Invoice total")
+    with patch.object(inputs, "count_scripts", side_effect=RuntimeError("bad text")):
+        sample = inputs.inspect_file(path)
+    assert (sample.pages, sample.text_layer_scripts) == (None, {})
+
+
+@pytest.mark.unit
+def test_a_pdf_is_opened_once(tmp_path):
+    import pypdfium2 as pdfium
+
+    path = _pdf(tmp_path / "a.pdf", "Invoice total")
+    with patch("pypdfium2.PdfDocument", wraps=pdfium.PdfDocument) as opened:
+        sample = inputs.inspect_file(path)
+    assert sample.pages == 1 and sample.text_layer_scripts.get("Latin")
+    assert opened.call_count == 1
+
+
 @pytest.mark.unit
 def test_a_file_with_no_extension_is_refused_and_a_missing_folder_raises(tmp_path):
     path = tmp_path / "README"

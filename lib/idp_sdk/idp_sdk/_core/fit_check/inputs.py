@@ -47,38 +47,28 @@ class SampleFile:
 
 
 def _pdf_pages_and_scripts(path: Path) -> tuple[Optional[int], Dict[str, int]]:
-    """Page count and text-layer script counts, or ``(None, {})`` if unreadable."""
-    try:
-        import pypdfium2 as pdfium
+    """Page count and text-layer script counts, from one open of the PDF.
 
-        from idp_common.ocr.page_count import PageCountError, ocr_page_count
+    A PDF with no pages is ``(0, {})``; one that cannot be read is ``(None, {})``.
+    """
+    try:
+        from idp_common.ocr.page_count import PageCountError, opened_pdf
     except ImportError:
         return None, {}
     try:
-        pages = ocr_page_count(path, path.name)
+        with opened_pdf(path) as (pages, pdf):
+            text = []
+            for index in range(min(pages, _TEXT_LAYER_PAGES)):
+                page = pdf[index]
+                textpage = page.get_textpage()
+                text.append(textpage.get_text_range())
+                textpage.close()
+                page.close()
+            return pages, count_scripts("\n".join(text))
     except PageCountError as error:
-        if error.problem != "no-pages":
-            return None, {}
-        pages = 0
+        return (0, {}) if error.problem == "no-pages" else (None, {})
     except Exception:
         return None, {}
-    try:
-        pdf = pdfium.PdfDocument(str(path))
-    except Exception:
-        return None, {}
-    try:
-        text = []
-        for index in range(min(pages or 0, _TEXT_LAYER_PAGES)):
-            page = pdf[index]
-            textpage = page.get_textpage()
-            text.append(textpage.get_text_range())
-            textpage.close()
-            page.close()
-        return pages, count_scripts("\n".join(text))
-    except Exception:
-        return None, {}
-    finally:
-        pdf.close()
 
 
 def inspect_file(path: Path) -> SampleFile:
