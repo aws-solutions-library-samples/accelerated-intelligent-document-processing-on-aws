@@ -30,16 +30,19 @@ Features = Optional[Union[bool, Iterable[str]]]
 
 
 def _feature_set(features: Features) -> frozenset[str]:
-    if isinstance(features, (bool, str)) or features is None:
-        return frozenset()
-    return frozenset(features)
+    """The features requested: those of a non-empty list, as ``OcrService`` reads
+    ``enhanced_features``; anything else, a tuple or a string included, is none."""
+    if isinstance(features, list) and features:
+        return frozenset(features)
+    return frozenset()
 
 
 def textract_api_name(features: Features) -> str:
     """``analyze_document`` when any feature is requested, else ``detect_document_text``.
 
     ``features`` is ``OcrService.enhanced_features``: a list of Textract feature
-    names, or ``False`` or empty for none.
+    names. Any other value, including an empty list, a tuple, a string or
+    ``False``, requests none, as it does in ``OcrService``.
     """
     return "analyze_document" if _feature_set(features) else "detect_document_text"
 

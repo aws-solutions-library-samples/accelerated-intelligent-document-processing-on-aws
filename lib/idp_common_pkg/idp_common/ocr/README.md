@@ -158,7 +158,7 @@ caller that prices, counts or retries OCR agrees with the step that runs:
 
 | Module | Answers | Used by |
 |---|---|---|
-| `metering.py` | `textract_metering_key(features)`: the key a Textract page is recorded under, `OCR/textract/<api><features>` (for example `OCR/textract/analyze_document-Layout`), with `textract_api_name` and `textract_feature_combo` | `OcrService` itself, and any caller that prices OCR before running it |
+| `metering.py` | `textract_metering_key(features)`: the key a Textract page is recorded under, `OCR/textract/<api><features>` (for example `OCR/textract/analyze_document-Layout`), with `textract_api_name` and `textract_feature_combo`. Only a non-empty list of feature names requests features, as in `OcrService`; a tuple, a string, `False` or an empty list requests none | `OcrService` itself, and any caller that prices OCR before running it |
 | `page_count.py` | `ocr_page_count(path_or_bytes, file_name)`: the pages `OcrService` reads and bills. A PDF has pypdfium2's page count; an image is one page (a multi-page TIFF too, because only its first frame is read); text, CSV, Excel and Word files are `None`, because they are converted into pages. `PageCountError.problem` is `unsupported-type`, `damaged`, `password-protected` or `no-pages` | the SDK's fit check, and upload counting before OCR |
 | `recovery.py` | `completed_pages(output_bucket, input_key)`: the pages an earlier attempt finished, each with an `image.*` and every file in `REQUIRED_PAGE_FILES` | the pipeline's OCR Lambda (`discover_existing_ocr_pages`), and any caller that retries OCR |
 

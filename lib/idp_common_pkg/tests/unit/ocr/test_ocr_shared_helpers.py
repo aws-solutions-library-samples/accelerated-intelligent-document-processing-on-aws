@@ -168,6 +168,13 @@ def test_the_metering_key_for_each_feature_set(features, key):
     assert textract_feature_combo(features) == (f"-{combo}" if combo else "")
 
 
+@pytest.mark.parametrize("features", [("TABLES", "FORMS"), "TABLES", "LAYOUT"])
+def test_only_a_list_requests_features(features):
+    """``OcrService`` reads ``enhanced_features`` as features only when it is a
+    non-empty list, so a tuple or a string requests none here too."""
+    assert textract_metering_key(features) == "OCR/textract/detect_document_text"
+
+
 def test_the_context_is_the_prefix():
     assert textract_metering_key(["LAYOUT"], context="Guided") == (
         "Guided/textract/analyze_document-Layout"
@@ -192,7 +199,8 @@ def test_the_service_records_the_key_the_function_names(store, features, key):
 
 
 @pytest.mark.parametrize(
-    "features", [None, False, [], ["LAYOUT"], ["TABLES", "FORMS"], ("TABLES",), True]
+    "features",
+    [None, False, [], ["LAYOUT"], ["TABLES", "FORMS"], ("TABLES",), "TABLES", True],
 )
 def test_the_service_methods_still_answer_as_before(features):
     """The private methods other code may call read the same as the public ones,
