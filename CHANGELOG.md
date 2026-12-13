@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The seller entitlement service emits its `ActivationAttempt` metric, and logs allow-listed activations, at its default log level.** The metric record is written to the function's standard output instead of through the logger, which the service's default `WARN` level filtered out, and an activation through `AllowedAccounts` is logged at `WARN`. See [the service README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/feature-platform/seller-entitlement-service/README.md).
+
 ## [0.6.17]
 
 ### Added
