@@ -1518,3 +1518,45 @@ def test_a_wait_condition_handle_is_not_compared(parity):
     assert report.refused == []
     assert report.compared == 0
     assert report.ok
+
+
+def test_a_failed_template_read_leaves_custom_attributes_as_differences(parity):
+    """The template is read for a custom resource's attributes only in a stack
+    that holds one; a read that fails there does not stop the run, and the
+    values holding the attribute are reported rather than hidden."""
+
+    class Denied(SchemaCfn):
+        def get_template(self, StackName, TemplateStage):
+            raise ClientError("AccessDenied")
+
+    rows = generated_rows()
+    cfn = Denied({}, {}, read_only=GENERATED_SCHEMAS)
+    lines = []
+    report = parity.compare(
+        *sides(rows),
+        ReadingCloudControl(pair_props(rows)),
+        Lambda(),
+        [],
+        log=lines.append,
+        cfn=cfn,
+    )
+    assert [(who, p) for who, p, _ in report.differences] == [
+        ("OCRFunction", ".Environment.Variables.BDA_OCR_PROJECT_ARN")
+    ]
+    assert any("template of the main stack not read" in line for line in lines)
+    # A stack with no custom resource on both sides has its template not read.
+    asked = []
+
+    class Counting(SchemaCfn):
+        def get_template(self, StackName, TemplateStage):
+            asked.append(StackName)
+            return super().get_template(StackName, TemplateStage)
+
+    no_custom = [r for r in rows if not r[1].startswith("Custom::")]
+    compare_with(
+        parity,
+        *sides(no_custom),
+        pair_props(no_custom),
+        cfn=Counting({}, {"idp": {}}, read_only=GENERATED_SCHEMAS),
+    )
+    assert asked == []
