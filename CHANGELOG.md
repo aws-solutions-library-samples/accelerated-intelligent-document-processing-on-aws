@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Adding a zip to a test set skips documents already in the set, with their baselines from the archive, instead of writing over them; to replace a document, remove it and add it again. Labels in a zip upload are recorded as uploaded: any `labelSource` or `_editHistory` they carry is removed. See [Adding documents to existing test sets](docs/test-studio.md#adding-documents-to-existing-test-sets).
+
 ## [0.6.17]
 
 ### Added
