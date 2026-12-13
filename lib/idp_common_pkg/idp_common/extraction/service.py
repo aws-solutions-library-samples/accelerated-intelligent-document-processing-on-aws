@@ -7945,6 +7945,21 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         self._class_schema,
                         skip_grounded=True,
                     )
+                    # Only when the alert paths index the merged rows: shard-local
+                    # alerts cannot be matched to a merged path, and each shard
+                    # already reconciled its own rows (_ground_shard_assessment).
+                    if alert_rows_are_global:
+                        from idp_common.assessment.repeated_text_confidence import (
+                            apply_reconciled_alerts,
+                            reconcile_repeated_text_confidence,
+                        )
+
+                        merged_assessment_alerts = apply_reconciled_alerts(
+                            merged_assessment_alerts,
+                            reconcile_repeated_text_confidence(
+                                grounded, extracted_fields, page_data_by_page
+                            ),
+                        )
             except Exception as e:  # noqa: BLE001 - grounding is advisory
                 logger.warning(
                     "OCR geometry grounding failed for in-shard assessment "
@@ -9258,7 +9273,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
                 shard_assessment = result.get("assessment") or {}
                 if ground_in_shard:
-                    self._ground_shard_assessment(
+                    reconciled = self._ground_shard_assessment(
                         assessment=shard_assessment,
                         extracted_fields=extraction_results,
                         payload=payload,
@@ -9266,6 +9281,17 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                         section_info=section_info,
                         geometry_mode=geometry_mode,
                     )
+                    if reconciled:
+                        # The shard's alerts index the shard's own rows, as the
+                        # reconciled paths do, so they are rebuilt here, before
+                        # the merge offsets either.
+                        from idp_common.assessment.repeated_text_confidence import (
+                            apply_reconciled_alerts,
+                        )
+
+                        result["alerts"] = apply_reconciled_alerts(
+                            result.get("alerts"), reconciled
+                        )
                 # Prune assessment rows for phantom DATA rows in lockstep with
                 # what the merge drops from the data, so the persisted (already
                 # grounded) per-shard assessment stays index-aligned with the
@@ -9294,7 +9320,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         document: Document,
         section_info: SectionInfo,
         geometry_mode: str,
-    ) -> None:
+    ) -> list[dict[str, Any]]:
         """Ground ONE shard's per-field assessment against ONLY its own pages.
 
         Loads OCR ``pageData.json`` for just the shard's page slice (keyed by the
@@ -9305,9 +9331,14 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         appear on its own pages, so cross-page false matches are avoided. Row-order
         disambiguation of repeated values is naturally scoped to the shard's rows.
         Best-effort: grounding never fails the shard's assessment.
+
+        Then reconciles list-row scores the model read off another line with the
+        same text (``reconcile_repeated_text_confidence``) and returns those
+        records, so the caller can rebuild the shard's alerts to match; an empty
+        list when nothing was reconciled or grounding did not run.
         """
         if not assessment:
-            return
+            return []
         try:
             from idp_common.assessment.ocr_grounding import (
                 ground_assessment_geometry,
@@ -9325,7 +9356,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 document.pages, shard_page_ids, page_offset=page_start
             )
             if not page_data_by_page:
-                return
+                return []
             # Observability: grounding is pure-CPU value→OCR-line matching; on a
             # large table it used to run for minutes SILENTLY (the exact-index fast
             # path now keeps it ~seconds, but log the size + duration so a
@@ -9352,6 +9383,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 time.time() - _t0,
                 geometry_mode,
             )
+            from idp_common.assessment.repeated_text_confidence import (
+                reconcile_repeated_text_confidence,
+            )
+
+            return reconcile_repeated_text_confidence(
+                assessment, extracted_fields, page_data_by_page
+            )
         except Exception as e:  # noqa: BLE001 - grounding is advisory
             logger.warning(
                 "In-shard OCR grounding failed for pages %s-%s (keeping ungrounded): %s",
@@ -9359,6 +9397,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 payload.get("page_end"),
                 e,
             )
+            return []
 
     def _assess_single_agent(
         self,
