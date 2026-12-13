@@ -721,3 +721,183 @@ class TestConfigurationVersion:
         assert response["statusCode"] == 200
         body = json.loads(response["body"])
         assert body["configurationVersion"] is None
+
+
+class TestErrorResponsesCarryNoServiceDetail:
+    """A server-side failure is answered with a fixed message and the request id.
+
+    The underlying error text (which for a botocore ClientError can name ARNs,
+    resource names and the account id) is logged, never returned to the client.
+    """
+
+    ACCOUNT_ID = "123456789012"
+    ROLE_ARN = f"arn:aws:sts::{ACCOUNT_ID}:assumed-role/EXAMPLE-ApiHandlerRole/EXAMPLE"
+    TABLE_ARN = f"arn:aws:dynamodb:us-east-1:{ACCOUNT_ID}:table/EXAMPLE-TrackingTable"
+    REQUEST_ID = "c0ffee00-0000-4000-8000-000000000000"
+
+    @pytest.fixture
+    def request_context(self):
+        context = MagicMock()
+        context.aws_request_id = self.REQUEST_ID
+        return context
+
+    def _client_error(self, operation: str):
+        from botocore.exceptions import ClientError
+
+        return ClientError(
+            {
+                "Error": {
+                    "Code": "AccessDeniedException",
+                    "Message": (
+                        f"User: {self.ROLE_ARN} is not authorized to perform: "
+                        f"dynamodb:{operation} on resource: {self.TABLE_ARN}"
+                    ),
+                }
+            },
+            operation,
+        )
+
+    def _assert_generic(self, response, status: int):
+        assert response["statusCode"] == status
+        raw = response["body"]
+        assert self.ACCOUNT_ID not in raw
+        assert "arn:" not in raw
+        assert "EXAMPLE" not in raw
+        assert "AccessDenied" not in raw
+        body = json.loads(raw)
+        assert self.REQUEST_ID in body["message"]
+        return body
+
+    @staticmethod
+    def _post_event():
+        return {
+            "httpMethod": "POST",
+            "path": "/jobs",
+            "body": json.dumps({"fileName": "archive.zip"}),
+        }
+
+    @staticmethod
+    def _get_event():
+        return {
+            "httpMethod": "GET",
+            "path": "/jobs/test-uuid",
+            "pathParameters": {"job_id": "test-uuid"},
+        }
+
+    def test_create_job_presign_client_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        mock_s3.generate_presigned_post.side_effect = self._client_error("PutObject")
+        body = self._assert_generic(handler(self._post_event(), request_context), 500)
+        assert body["message"].startswith("Internal server error")
+
+    def test_create_job_record_client_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        job_svc.create_job_record.side_effect = self._client_error("PutItem")
+        try:
+            self._assert_generic(handler(self._post_event(), request_context), 500)
+        finally:
+            job_svc.create_job_record.side_effect = None
+
+    def test_create_job_unexpected_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        mock_s3.generate_presigned_post.side_effect = RuntimeError(
+            f"endpoint for {self.TABLE_ARN} unavailable"
+        )
+        self._assert_generic(handler(self._post_event(), request_context), 500)
+
+    def test_create_job_library_value_error_is_not_echoed(
+        self, mock_s3, job_svc, request_context
+    ):
+        """A Pydantic ValidationError (a ValueError) keeps 400 but not its text."""
+        from index import handler
+
+        mock_s3.generate_presigned_post.return_value = {
+            "url": "https://test-bucket.s3.amazonaws.com",
+            "fields": {"x-amz-credential": {"arn": self.ROLE_ARN}},
+        }
+        body = self._assert_generic(
+            handler(self._post_event(), request_context), 400
+        )
+        assert "validation error" not in body["message"].lower()
+
+    def test_create_job_own_validation_message_is_kept(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        event = self._post_event()
+        event["body"] = json.dumps({"fileName": "document.pdf"})
+        response = handler(event, request_context)
+        assert response["statusCode"] == 400
+        assert "Only .zip files are supported" in json.loads(response["body"])["message"]
+
+    def test_create_job_http_error_is_reraised_unchanged(
+        self, mock_s3, job_svc, request_context
+    ):
+        from aws_lambda_powertools.event_handler.exceptions import NotFoundError
+        from index import handler
+
+        job_svc.create_job_record.side_effect = NotFoundError("Configuration v9 not found")
+        try:
+            response = handler(self._post_event(), request_context)
+        finally:
+            job_svc.create_job_record.side_effect = None
+        assert response["statusCode"] == 404
+        assert json.loads(response["body"])["message"] == "Configuration v9 not found"
+
+    def test_get_job_record_client_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        job_svc.get_job_record.side_effect = self._client_error("GetItem")
+        try:
+            body = self._assert_generic(handler(self._get_event(), request_context), 500)
+        finally:
+            job_svc.get_job_record.side_effect = None
+        assert body["message"].startswith("Internal server error")
+
+    def test_get_job_download_presign_client_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        job_svc.get_job_record.return_value = {
+            "Files": {"a.pdf": Status.COMPLETED},
+            "CreatedAt": "2026-01-23T10:00:00Z",
+            "UpdatedAt": "2026-01-23T10:10:00Z",
+            "ResultsReady": True,
+        }
+        mock_s3.generate_presigned_url.side_effect = self._client_error("GetObject")
+        self._assert_generic(handler(self._get_event(), request_context), 500)
+
+    def test_get_job_library_value_error_is_not_echoed(
+        self, mock_s3, job_svc, request_context
+    ):
+        """A stored value an enum rejects keeps 400 but is not echoed to the client."""
+        from index import handler
+
+        job_svc.get_job_record.side_effect = ValueError(
+            f"'{self.TABLE_ARN}' is not a valid Status"
+        )
+        try:
+            self._assert_generic(handler(self._get_event(), request_context), 400)
+        finally:
+            job_svc.get_job_record.side_effect = None
+
+    def test_get_job_not_found_still_404(self, mock_s3, job_svc, request_context):
+        from index import handler
+
+        job_svc.get_job_record.return_value = None
+        response = handler(self._get_event(), request_context)
+        assert response["statusCode"] == 404
+        assert json.loads(response["body"])["message"] == "Job test-uuid not found"
