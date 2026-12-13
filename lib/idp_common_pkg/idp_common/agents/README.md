@@ -590,6 +590,10 @@ lines that name the key itself rather than a longer key holding it
 (`_names_document`), which is how the pipeline's log lines name a document
 (`Document.id` is the input object key). A requested `hours_back`, `max_log_groups` or `max_log_events` is
 clamped to the advertised maximum (168, 50, 50), as the configured defaults are.
+`analyze_system_performance` clamps its `hours_back` to `[1, MAX_HOURS_BACK]` (24),
+reads at most `MAX_TRACE_SUMMARY_PAGES` pages of trace summaries and returns
+`traces_truncated: true` when X-Ray still has more, and reports the windows it used
+(`hours_analyzed`, and the service map's own, which `xray_analysis_hours` bounds).
 
 A new tool that reads documents, logs or traces calls one of these before it reads.
 Its tests run under a caller: `tests/unit/agents/error_analyzer/conftest.py` records

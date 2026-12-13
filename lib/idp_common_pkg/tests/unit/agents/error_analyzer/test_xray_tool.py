@@ -32,6 +32,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from idp_common.agents.error_analyzer.tools.xray_tool import (
+    MAX_HOURS_BACK,
+    MAX_TRACE_SUMMARY_PAGES,
     _analyze_service_performance,
     _analyze_stack_traces,
     _analyze_trace_segments,
@@ -656,6 +658,59 @@ class TestAnalyzeStackTraces:
         )
         assert sorted(result["services_involved"]) == ["Extract", "OCR"]
 
+    def test_a_single_page_is_complete(self):
+        result = _analyze_stack_traces(
+            self._client([{}, {}]),
+            "MyStack",
+            datetime.now(timezone.utc),
+            datetime.now(timezone.utc),
+        )
+        assert result["traces_found"] == 2
+        assert result["truncated"] is False
+
+    def test_further_pages_are_read_with_the_next_token(self):
+        client = MagicMock()
+        client.get_trace_summaries.side_effect = [
+            {"TraceSummaries": [{"HasError": True}], "NextToken": "t1"},
+            {"TraceSummaries": [{}]},
+        ]
+        result = _analyze_stack_traces(
+            client, "MyStack", datetime.now(timezone.utc), datetime.now(timezone.utc)
+        )
+        assert client.get_trace_summaries.call_count == 2
+        second = client.get_trace_summaries.call_args_list[1].kwargs
+        assert second["NextToken"] == "t1"
+        assert result["traces_found"] == 2
+        assert result["total_errors"] == 1
+        assert result["truncated"] is False
+
+    def test_paging_stops_at_the_page_limit_and_marks_the_counts_partial(self):
+        # A long window's summaries can run to many pages. Reading only some of
+        # them is fine; presenting their counts as the window's total is not.
+        client = MagicMock()
+        client.get_trace_summaries.return_value = {
+            "TraceSummaries": [{"HasError": True}],
+            "NextToken": "more",
+        }
+        result = _analyze_stack_traces(
+            client, "MyStack", datetime.now(timezone.utc), datetime.now(timezone.utc)
+        )
+        assert client.get_trace_summaries.call_count == MAX_TRACE_SUMMARY_PAGES
+        assert result["traces_found"] == MAX_TRACE_SUMMARY_PAGES
+        assert result["truncated"] is True
+
+    def test_empty_pages_with_more_to_read_are_not_reported_as_complete(self):
+        client = MagicMock()
+        client.get_trace_summaries.return_value = {
+            "TraceSummaries": [],
+            "NextToken": "more",
+        }
+        result = _analyze_stack_traces(
+            client, "MyStack", datetime.now(timezone.utc), datetime.now(timezone.utc)
+        )
+        assert result["traces_found"] == 0
+        assert result["truncated"] is True
+
     def test_an_xray_failure_reports_zero_traces_with_the_error(self):
         client = MagicMock()
         client.get_trace_summaries.side_effect = RuntimeError("Throttled")
@@ -690,17 +745,30 @@ class TestAnalyzeServicePerformance:
         }
 
     def test_no_services_reports_zero_with_a_message(self):
+        end = datetime.now(timezone.utc)
         with _fixed_thresholds():
             result = _analyze_service_performance(
                 self._client([]),
-                datetime.now(timezone.utc) - timedelta(hours=1),
-                datetime.now(timezone.utc),
+                end - timedelta(hours=1),
+                end,
                 stack_name="MyStack",
             )
         assert result == {
             "services_found": 0,
+            "hours_analyzed": 1.0,
             "message": "No service map data available",
         }
+
+    def test_the_window_actually_read_is_reported(self):
+        # The trace half and the service-map half are bounded separately, so a
+        # response has to say which window each describes.
+        client = self._client([self._service()])
+        end = datetime.now(timezone.utc)
+        with _fixed_thresholds(xray_analysis_hours=3):
+            result = _analyze_service_performance(
+                client, end - timedelta(hours=24), end, stack_name="MyStack"
+            )
+        assert result["hours_analyzed"] == 3.0
 
     def test_each_service_is_summarised(self):
         with _fixed_thresholds():
@@ -1077,6 +1145,85 @@ class TestAnalyzeSystemPerformance:
             analyze_system_performance(hours_back=4)
         start, end = service.call_args.args[1], service.call_args.args[2]
         assert end - start == timedelta(hours=4)
+
+    def _windows(self, hours_back):
+        with (
+            patch(f"{MODULE}.boto3.client"),
+            patch(
+                f"{MODULE}._analyze_stack_traces",
+                return_value={"traces_found": 2, "truncated": False},
+            ) as traces,
+            patch(
+                f"{MODULE}._analyze_service_performance",
+                return_value={"services_found": 1},
+            ) as service,
+        ):
+            result = analyze_system_performance(hours_back=hours_back)
+        t_start, t_end = traces.call_args.args[2], traces.call_args.args[3]
+        s_start, s_end = service.call_args.args[1], service.call_args.args[2]
+        return result, t_end - t_start, s_end - s_start
+
+    def test_a_window_past_the_cap_is_read_as_the_cap(self):
+        # The argument comes from the model's tool call. Passed through, a very
+        # long window either fails at X-Ray (reported as no traces) or is read
+        # as one partial page.
+        result, trace_window, service_window = self._windows(10_000)
+        assert trace_window == timedelta(hours=MAX_HOURS_BACK)
+        assert service_window == timedelta(hours=MAX_HOURS_BACK)
+        assert result["hours_analyzed"] == MAX_HOURS_BACK
+
+    @pytest.mark.parametrize("hours_back", [0, -5])
+    def test_an_empty_or_inverted_window_is_read_as_one_hour(self, hours_back):
+        # StartTime at or after EndTime is refused by X-Ray, and the refusal
+        # would read as "no traces found".
+        result, trace_window, service_window = self._windows(hours_back)
+        assert trace_window == timedelta(hours=1)
+        assert service_window == timedelta(hours=1)
+        assert result["hours_analyzed"] == 1
+
+    @pytest.mark.parametrize("hours_back", ["4", 4.7])
+    def test_a_numeric_value_of_another_type_is_used_as_whole_hours(self, hours_back):
+        _, trace_window, _ = self._windows(hours_back)
+        assert trace_window == timedelta(hours=4)
+
+    @pytest.mark.parametrize("hours_back", [None, "two", float("inf")])
+    def test_a_value_that_is_not_a_number_falls_back_to_one_hour(self, hours_back):
+        _, trace_window, _ = self._windows(hours_back)
+        assert trace_window == timedelta(hours=1)
+
+    def test_partial_trace_counts_are_marked_in_the_response(self):
+        with (
+            patch(f"{MODULE}.boto3.client"),
+            patch(
+                f"{MODULE}._analyze_stack_traces",
+                return_value={"traces_found": 500, "truncated": True},
+            ),
+            patch(
+                f"{MODULE}._analyze_service_performance",
+                return_value={"services_found": 1},
+            ),
+        ):
+            result = analyze_system_performance(hours_back=24)
+        assert result["traces_truncated"] is True
+
+    def test_a_failed_trace_read_is_kept_in_the_service_map_response(self):
+        # Zero traces because the read failed is not zero traces; the agent
+        # needs the error to avoid reporting the stack as quiet.
+        with (
+            patch(f"{MODULE}.boto3.client"),
+            patch(
+                f"{MODULE}._analyze_stack_traces",
+                return_value={"traces_found": 0, "error": "Throttled"},
+            ),
+            patch(
+                f"{MODULE}._analyze_service_performance",
+                return_value={"services_found": 1},
+            ),
+        ):
+            result = analyze_system_performance()
+        assert result["analysis_type"] == "stack_service_map"
+        assert result["performance_issues"]["stack_traces"]["error"] == "Throttled"
+        assert result["traces_truncated"] is False
 
     def test_the_default_window_is_one_hour(self):
         with (
