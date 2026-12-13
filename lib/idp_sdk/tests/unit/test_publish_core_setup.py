@@ -667,6 +667,15 @@ def _patch_prereq_env(
     python=(3, 13),
 ):
     fake_sub = _fake_subprocess(sam_stdout, raise_called)
+    # The PYTHON export for makefile builds is exercised in
+    # test_publish_pinned_linters.py; here it would write os.environ and probe a
+    # pip the fake `sys` below has no executable for.
+    fake_sub.exported = []
+    monkeypatch.setattr(
+        IDPPublisher,
+        "_export_build_python",
+        lambda self: fake_sub.exported.append(True),
+    )
     monkeypatch.setattr(publish_mod, "shutil", types.SimpleNamespace(which=which))
     monkeypatch.setattr(publish_mod, "subprocess", fake_sub)
     monkeypatch.setattr(
@@ -687,6 +696,8 @@ def test_check_prerequisites_passes_and_asks_sam_for_its_version(monkeypatch):
     pub.check_prerequisites()
 
     assert fake_sub.calls == [["sam", "--version"]]
+    # Once the version checks pass, the interpreter is handed to makefile builds.
+    assert fake_sub.exported == [True]
 
 
 @pytest.mark.parametrize("missing", ["aws", "sam", "uv"])

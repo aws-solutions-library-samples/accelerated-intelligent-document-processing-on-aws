@@ -27,10 +27,19 @@
 #
 # ARTIFACTS_DIR is supplied by SAM. Lambda puts a layer's `python/` directory on
 # sys.path, so the module must land at $(ARTIFACTS_DIR)/python/variants.py.
+
+# The interpreter that runs pip (and any helper script) below. The publisher
+# exports PYTHON as the interpreter it is itself running under, which it has
+# already checked is Python 3.12 or newer with pip, so the build does not depend
+# on what a bare `python3` resolves to on PATH: on some hosts that is an older
+# interpreter with no pip, or no such command at all. Run `sam build` directly
+# and it falls back to `python3`, as before.
+PYTHON ?= python3
+
 build-SharedLayer:
 	mkdir -p "$(ARTIFACTS_DIR)/python"
 	cp python/variants.py "$(ARTIFACTS_DIR)/python/variants.py"
-	python3 -m pip install \
+	$(PYTHON) -m pip install \
 		--requirement requirements.txt \
 		--target "$(ARTIFACTS_DIR)/python" \
 		--platform manylinux_2_28_aarch64 \
@@ -39,4 +48,4 @@ build-SharedLayer:
 		--only-binary=:all: \
 		--no-compile \
 		--upgrade
-	python3 prune_layer.py "$(ARTIFACTS_DIR)"
+	$(PYTHON) prune_layer.py "$(ARTIFACTS_DIR)"

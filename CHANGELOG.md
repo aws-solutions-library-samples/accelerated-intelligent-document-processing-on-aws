@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Publishing runs the linter versions the repository pins, and no longer reports a lint it did not run as passed.** `publish.py` and `idp-cli publish` run ruff and cfn-lint at the `Makefile`'s pinned versions, through `uv tool run` when the copy on `PATH` is another version or is missing, and fail with both versions named when neither works, where they used to run whichever ruff came first on `PATH` and skip cfn-lint when it was not installed. The publisher also passes its own interpreter to the components built with a makefile, which ran a bare `python` or `python3` and failed on hosts where that has no pip or does not exist. `--lint off` still skips linting. The SDK's live integration suite accepts every document state the SDK can report and downloads results from a batch waiting for review, and the security snapshot's `MANIFEST.md` keeps the Continuum row inside its results table. See [Release runbook](docs/release-runbook.md#13-local-toolchain).
+
 ## [0.6.17]
 
 ### Added

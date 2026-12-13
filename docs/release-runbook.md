@@ -139,10 +139,17 @@ Python 3.12 or later. It also needs tools it does not check for in advance:
 
 - **Node.js and npm.** The publish builds the Web UI with `npm ci` and `npm run build`,
   and fails if that build fails.
-- **`ruff`.** The publish runs `ruff check` and `ruff format --check` and fails on
-  findings.
-- **`cfn-lint`.** If it is not installed, the publish skips CloudFormation linting
-  without failing. Run `make cfn-lint` yourself on the release commit.
+- **`ruff` and `cfn-lint`, at the versions the `Makefile` pins** (`RUFF_VERSION`,
+  `CFN_LINT_VERSION`). The publish runs `ruff check`, `ruff format --check` and
+  `cfn-lint` on the packaged templates, and fails on findings. It uses the copy on
+  `PATH` when its version matches the pin and otherwise runs the pinned version
+  through `uv tool run`, which needs network access the first time. When neither
+  works the publish fails and names both versions; `--lint off` skips both linters
+  explicitly.
+- **An interpreter with pip.** Components built with `BuildMethod: makefile` run
+  `$(PYTHON) -m pip`, and the publisher sets `PYTHON` to the interpreter it runs
+  under when that interpreter has pip, so run the publish with a Python 3.12 or
+  later that does.
 
 Docker is not needed. Container images are built by CodeBuild when a stack deploys.
 
