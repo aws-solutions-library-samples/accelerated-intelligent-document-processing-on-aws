@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A Terraform deployment of 0.6.16 or 0.6.17 upgrades without `Error: Cycle`.** Upgrading a 0.6.16 deployment to 0.6.17 failed at `terraform plan` with a dependency cycle when a role lost an inline policy in the same plan that replaced the role's IAM-propagation wait. That wait is now a new resource, `time_sleep.<role>_iam_wait`, so the upgrade destroys the old one instead of replacing it, and a move onto a policy that gained a condition lands on its `[0]` instance rather than deleting the policy and creating it again under the same name. **Action:** none; the upgrade recreates each role's 10-second wait once. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
+
 ## [0.6.17]
 
 ### Added
