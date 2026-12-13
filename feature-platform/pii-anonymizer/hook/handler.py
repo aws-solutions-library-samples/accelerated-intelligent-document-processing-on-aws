@@ -850,8 +850,12 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         #    the document from one mapping an admin typed.
         #
         # The same value is what the re-entrancy guard at step (3) recognises
-        # the copy by when it comes back.
-        "submission-source": _SUBMISSION_SOURCE,
+        # the copy by when it comes back (``_SUBMISSION_SOURCE``). It is spelled
+        # as a literal here, not as that constant, because
+        # scripts/tests/test_internal_submission_sources.py derives the set of
+        # values producers write by reading literal ``submission-source`` writes
+        # from source; tests/test_handler.py holds the two spellings equal.
+        "submission-source": "pii-anonymizer",
     }
     # The original's caller-supplied attributes, by sidecar or inline (nothing
     # when it has none). See _carry_attributes.
