@@ -20,6 +20,7 @@ its own suite in ``idp_common``.
 """
 
 import importlib
+import json
 import sys
 from pathlib import Path
 from unittest import mock
@@ -525,43 +526,170 @@ class TestMultiDocumentSourceScope:
         assert admin["status"] == "QUEUED"
 
 
-class TestZipKey:
-    def test_a_zip_start_takes_its_key_from_the_name(self, index):
-        _call(
-            index,
-            "startMultiDocDiscovery",
-            {"configVersion": "staging", "zipFileName": "My docs.zip"},
-            groups=("Admin",),
-        )
-        sfn_input = index.sfn_client.start_execution.call_args.kwargs["input"]
-        assert '"prefix": "multi-doc-discovery/uploads/My_docs.zip"' in sfn_input
+CALLER_SUB = "11111111-2222-3333-4444-555555555555"
+OTHER_SUB = "99999999-8888-7777-6666-555555555555"
 
-    def test_the_returned_object_key_is_accepted(self, index):
-        _call(
-            index,
-            "startMultiDocDiscovery",
+
+def _event_as(field, arguments, sub, groups=("Author",)):
+    event = _event(field, arguments, groups)
+    event["identity"]["claims"]["sub"] = sub
+    return event
+
+
+class TestZipKey:
+    """A zip upload's key is new per upload, sits under the uploader's ``sub``, and
+    is the only key a zip start accepts from that caller."""
+
+    @pytest.fixture(autouse=True)
+    def unscoped(self, index, monkeypatch):
+        monkeypatch.setattr(
+            index, "resolve_allowed_config_versions", mock.MagicMock(return_value=None)
+        )
+
+    @pytest.fixture
+    def presign(self, index, monkeypatch):
+        presign = mock.MagicMock(return_value="https://presigned")
+        monkeypatch.setattr(index.s3_client, "generate_presigned_url", presign)
+        return presign
+
+    def _upload(self, index, sub, file_name="docs.zip", groups=("Author",)):
+        return index.handler(
+            _event_as(
+                "uploadMultiDocDiscoveryZip",
+                {"fileName": file_name, "configVersion": "staging"},
+                sub,
+                groups,
+            ),
+            None,
+        )["objectKey"]
+
+    def _start(self, index, sub, arguments, groups=("Author",)):
+        return index.handler(
+            _event_as(
+                "startMultiDocDiscovery",
+                {"configVersion": "staging", **arguments},
+                sub,
+                groups,
+            ),
+            None,
+        )
+
+    def test_the_same_file_name_from_two_callers_gets_two_keys(self, index, presign):
+        mine = self._upload(index, CALLER_SUB)
+        theirs = self._upload(index, OTHER_SUB)
+        again = self._upload(index, CALLER_SUB)
+        assert mine.startswith(f"multi-doc-discovery/uploads/{CALLER_SUB}/")
+        assert theirs.startswith(f"multi-doc-discovery/uploads/{OTHER_SUB}/")
+        assert mine.endswith("/docs.zip") and theirs.endswith("/docs.zip")
+        assert len({mine, theirs, again}) == 3
+        signed = [c.kwargs["Params"]["Key"] for c in presign.call_args_list]
+        assert signed == [mine, theirs, again]
+
+    def test_the_returned_object_key_starts_the_run(self, index, presign):
+        key = self._upload(index, CALLER_SUB, file_name="My docs.zip")
+        assert key.endswith("/My_docs.zip")
+        self._start(index, CALLER_SUB, {"zipFileName": "My docs.zip", "s3Prefix": key})
+        sfn_input = json.loads(
+            index.sfn_client.start_execution.call_args.kwargs["input"]
+        )
+        assert sfn_input["prefix"] == key
+        assert sfn_input["bucket"] == DISCOVERY_BUCKET
+        assert sfn_input["isZipUpload"] is True
+
+    @pytest.mark.parametrize("groups", [("Author",), ("Admin",)])
+    def test_another_callers_key_is_refused(self, index, presign, groups):
+        theirs = self._upload(index, OTHER_SUB)
+        with pytest.raises(ValueError, match="s3Prefix must be the objectKey"):
+            self._start(
+                index,
+                CALLER_SUB,
+                {"zipFileName": "docs.zip", "s3Prefix": theirs},
+                groups,
+            )
+        index.sfn_client.start_execution.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"zipFileName": "docs.zip"},
             {
-                "configVersion": "staging",
                 "zipFileName": "docs.zip",
                 "s3Prefix": "multi-doc-discovery/uploads/docs.zip",
             },
-            groups=("Admin",),
-        )
-        index.sfn_client.start_execution.assert_called_once()
-
-    def test_another_key_is_refused_for_every_caller(self, index):
-        with pytest.raises(ValueError, match="s3Prefix must be omitted"):
-            _call(
-                index,
-                "startMultiDocDiscovery",
-                {
-                    "configVersion": "staging",
-                    "zipFileName": "docs.zip",
-                    "s3Prefix": "multi-doc-discovery/uploads/someone-elses.zip",
-                },
-                groups=("Admin",),
+            {
+                "zipFileName": "docs.zip",
+                "s3Prefix": f"multi-doc-discovery/uploads/{CALLER_SUB}/docs.zip",
+            },
+            {
+                "zipFileName": "docs.zip",
+                "s3Prefix": f"multi-doc-discovery/uploads/{CALLER_SUB}/"
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/other.zip",
+            },
+            {
+                "zipFileName": "docs.zip",
+                "s3Prefix": f"multi-doc-discovery/uploads/{CALLER_SUB}/"
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/docs.zip/../x.zip",
+            },
+            {
+                "zipFileName": "docs.zip",
+                "s3Prefix": f"multi-doc-discovery/uploads/{CALLER_SUB}/"
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/docs.zip\n",
+            },
+        ],
+        ids=[
+            "name-only",
+            "name-derived",
+            "no-upload-id",
+            "other-name",
+            "suffix",
+            "trailing-newline",
+        ],
+    )
+    def test_a_start_without_the_callers_key_is_refused(
+        self, index, arguments, monkeypatch
+    ):
+        clear = mock.MagicMock()
+        monkeypatch.setattr(index, "_clear_version_schema", clear)
+        with pytest.raises(ValueError, match="s3Prefix must be the objectKey"):
+            self._start(
+                index, CALLER_SUB, {**arguments, "saveMode": "replace"}, ("Admin",)
             )
+        clear.assert_not_called()
         index.sfn_client.start_execution.assert_not_called()
+
+    def test_a_caller_with_no_sub_gets_no_key(self, index, presign):
+        with pytest.raises(PermissionError, match="identity could not be verified"):
+            self._upload(index, "")
+        presign.assert_not_called()
+
+    def test_the_job_row_records_the_caller(self, index, presign, monkeypatch):
+        table = mock.MagicMock()
+        monkeypatch.setenv("DISCOVERY_TRACKING_TABLE", "jobs")
+        monkeypatch.setattr(index.dynamodb, "Table", lambda name: table)
+        key = self._upload(index, CALLER_SUB)
+        self._start(index, CALLER_SUB, {"zipFileName": "docs.zip", "s3Prefix": key})
+        item = table.put_item.call_args.kwargs["Item"]
+        assert item["createdBy"] == CALLER_SUB
+        assert item["version"] == "staging"
+
+
+class TestASingleDocumentJobRecordsItsCreator:
+    def test_the_job_row_records_the_callers_sub(self, index, monkeypatch):
+        table = mock.MagicMock()
+        table.get_item.return_value = {}
+        monkeypatch.setenv("DISCOVERY_TRACKING_TABLE", "jobs")
+        monkeypatch.setattr(index.dynamodb, "Table", lambda name: table)
+        monkeypatch.setattr(
+            index, "resolve_allowed_config_versions", mock.MagicMock(return_value=None)
+        )
+        _call(
+            index,
+            "uploadDiscoveryDocument",
+            {"fileName": "a.pdf", "bucket": DISCOVERY_BUCKET, "version": "staging"},
+        )
+        item = table.put_item.call_args.kwargs["Item"]
+        assert item["createdBy"] == CALLER_SUB
+        assert item["version"] == "staging"
 
 
 class TestMultiDocDiscoveryNamesOnlyADeploymentBucket:

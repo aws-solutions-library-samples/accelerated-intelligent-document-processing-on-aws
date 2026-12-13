@@ -393,15 +393,14 @@ def test_discovery_auto_detect_logs_the_response_at_debug_only(caplog):
         service = ClassesDiscovery(
             input_bucket="b", input_prefix="d.pdf", region="us-west-2", version="v1"
         )
-    # A section without "end" is rejected, and the rejection must not quote it.
+    # A section without "end" is dropped, and nothing above DEBUG quotes it.
     answer = json.dumps([{"start": 1, "type": MODEL_OUTPUT_TEXT}])
     with (
         patch("idp_common.bedrock.extract_text_from_response", return_value=answer),
         caplog.at_level(logging.DEBUG),
-        pytest.raises(Exception) as excinfo,
     ):
-        service.auto_detect_sections("b", "d.pdf", file_bytes=b"x")
-    assert MODEL_OUTPUT_TEXT not in str(excinfo.value)
+        result = service.auto_detect_sections("b", "d.pdf", file_bytes=b"x")
+    assert result == []
     assert _levels_quoting(caplog, MODEL_OUTPUT_TEXT) == {"DEBUG"}
 
 

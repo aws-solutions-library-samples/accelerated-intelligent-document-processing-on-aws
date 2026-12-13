@@ -6,6 +6,7 @@
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -206,6 +207,15 @@ def _caller_email(event):
     """The verified caller's email, recorded on the revisions discovery cuts."""
     claims = (event.get("identity") or {}).get("claims") or {}
     return caller_email_from_claims(claims) or None
+
+
+def _caller_sub(event):
+    """The verified caller's Cognito ``sub``, or ``""`` when the claims carry none.
+
+    Read from the verified claims only, never from the request arguments.
+    """
+    claims = (event.get("identity") or {}).get("claims") or {}
+    return caller_sub_from_claims(claims)
 
 
 def _assert_replace_allowed(version):
@@ -482,12 +492,14 @@ def handle_upload_discovery_document(event, context):
                 for i, page_range in enumerate(page_ranges):
                     job_id = str(uuid.uuid4())
                     page_label = page_labels[i] if i < len(page_labels) else None
-                    create_discovery_job(job_id, object_key, gt_object_key, version, page_range=page_range, class_name_hint=page_label)
+                    create_discovery_job(job_id, object_key, gt_object_key, version, page_range=page_range, class_name_hint=page_label,
+                                         created_by=_caller_sub(event) or None)
             else:
                 job_id = str(uuid.uuid4())
                 create_discovery_job(
                     job_id, object_key, gt_object_key, version, discovery_type=discovery_type,
                     policy_group=policy_group, policy_group_mode=group_mode, superseded_rules=superseded_rules,
+                    created_by=_caller_sub(event) or None,
                 )
         else:
             logger.info("skipJobCreation=True — returning presigned URL only, no jobs created")
@@ -641,7 +653,7 @@ def create_s3_signed_post_url(bucket_name, content_type, file_name, file_type, p
 
 
 def create_discovery_job(job_id, document_key, ground_truth_key, version, discovery_type='classes', page_range=None, class_name_hint=None, policy_group=None,
-                         policy_group_mode='append', superseded_rules=None):
+                         policy_group_mode='append', superseded_rules=None, created_by=None):
     """
     Create a new discovery job entry in DynamoDB.
     
@@ -655,6 +667,9 @@ def create_discovery_job(job_id, document_key, ground_truth_key, version, discov
         policy_group (str, optional): Validated policy group for a rules job
         policy_group_mode (str): ``append``, ``replace`` or ``supersede``
         superseded_rules (list, optional): Rule names a ``supersede`` removes
+        created_by (str, optional): The caller's verified Cognito ``sub``, recorded
+            on a new row as ``createdBy``. Recorded only; nothing reads it to
+            decide access.
     """
     try:
         table_name = os.environ.get('DISCOVERY_TRACKING_TABLE')
@@ -674,6 +689,8 @@ def create_discovery_job(job_id, document_key, ground_truth_key, version, discov
                 'updatedAt': datetime.now().isoformat(),
                 'ExpiresAfter': int((datetime.now(timezone.utc) + timedelta(days=1)).timestamp())
             }
+            if created_by:
+                item['createdBy'] = created_by
         else:
             item['updatedAt'] = datetime.now().isoformat()
             document_key = item.get('documentKey', document_key)
@@ -830,11 +847,14 @@ def handle_start_multi_doc_discovery(event, context):
 
     _assert_source_in_scope(event, s3_bucket, s3_prefix, bool(zip_file_name))
 
-    # The zip's key is rebuilt from zipFileName below, so the name gets the same
-    # plain-file-name rule the upload applied. Checked before the replace-mode
-    # clear, so a refused name changes nothing.
+    # A zip start names the key uploadMultiDocDiscoveryZip returned, and that key
+    # must be one minted for this caller and this file name. The Prepare step
+    # extracts the zip and then deletes it, so a key the caller did not upload
+    # would read, and remove, another upload. Checked before the replace-mode
+    # clear, so a refused start changes nothing.
     if zip_file_name:
         s3_targets.assert_object_name(zip_file_name, what="zipFileName")
+        _assert_own_zip_key(event, s3_prefix, zip_file_name)
 
     # Replace mode: clear the version's classes before the Step Functions
     # pipeline runs, so the Save step (which merges each discovered class via
@@ -850,25 +870,9 @@ def handle_start_multi_doc_discovery(event, context):
     is_zip_upload = bool(zip_file_name)
     prefix = s3_prefix
 
-    # For zip uploads, the prefix is the zip file key in the discovery bucket.
-    # If the caller passed the objectKey returned by uploadMultiDocDiscoveryZip
-    # back as s3Prefix, use it verbatim. Otherwise reconstruct the SAME
-    # deterministic key the upload mutation used (multi_doc_zip_key) — the web
-    # UI only passes zipFileName here, so inventing a job-id-based path would
-    # point at a location where nothing was uploaded and the Prepare step
-    # would 404.
+    # For a zip upload the prefix is the zip's key in the discovery bucket, which
+    # _assert_own_zip_key has already matched to this caller and this file name.
     if is_zip_upload:
-        # The zip's key is derived from its name, never taken from the caller: the
-        # Prepare step deletes the zip once it is extracted, so a caller-chosen key
-        # would name another upload for deletion. A caller passing back the
-        # objectKey uploadMultiDocDiscoveryZip returned passes the same key.
-        expected = multi_doc_zip_key(zip_file_name)
-        if prefix and prefix != expected:
-            raise ValueError(
-                "s3Prefix must be omitted for a zip upload, or be the objectKey "
-                "uploadMultiDocDiscoveryZip returned for this zipFileName"
-            )
-        prefix = expected
         bucket = os.environ.get('DISCOVERY_BUCKET', '')
 
     logger.info(
@@ -892,6 +896,9 @@ def handle_start_multi_doc_discovery(event, context):
             'updatedAt': now.isoformat(),
             'ExpiresAfter': int((now + timedelta(days=7)).timestamp()),
         }
+        created_by = _caller_sub(event)
+        if created_by:
+            item['createdBy'] = created_by
         if s3_bucket:
             item['documentKey'] = f"s3://{bucket}/{prefix}"
         if zip_file_name:
@@ -929,25 +936,76 @@ def handle_start_multi_doc_discovery(event, context):
     }
 
 
-def multi_doc_zip_key(file_name):
-    """
-    Build the deterministic S3 key for a multi-doc discovery zip upload.
+MULTI_DOC_UPLOAD_PREFIX = "multi-doc-discovery/uploads/"
 
-    The upload mutation (uploadMultiDocDiscoveryZip) and the start mutation
-    (startMultiDocDiscovery) must agree on this key: the UI uploads the zip in
-    one call, then starts the pipeline in a separate call passing only
-    zipFileName. Deriving the key purely from the sanitized file name lets both
-    sides reconstruct the same location without threading the object key
-    through the UI.
+# A Cognito ``sub`` is a UUID; anything else is not used to build a key.
+_SUB_PATTERN = re.compile(r"[A-Za-z0-9-]{1,128}")
+_UPLOAD_ID_PATTERN = r"[0-9a-f-]{36}"
+
+#: The refusal for a zip start whose s3Prefix is not this caller's upload.
+ZIP_KEY_REFUSAL = (
+    "s3Prefix must be the objectKey uploadMultiDocDiscoveryZip returned to you "
+    "for this zipFileName"
+)
+
+
+def _sanitized_zip_name(file_name):
+    return file_name.replace(' ', '_')
+
+
+def _verified_upload_sub(event):
+    """The caller's verified ``sub`` for a zip key, or a refusal.
+
+    An upload key is bound to its uploader, so a request whose claims carry no
+    usable ``sub`` gets no key and starts nothing.
+    """
+    caller_sub = _caller_sub(event)
+    if not _SUB_PATTERN.fullmatch(caller_sub):
+        logger.warning("Refusing multi-document zip request: the caller has no verified sub")
+        raise PermissionError("Unauthorized: your identity could not be verified")
+    return caller_sub
+
+
+def multi_doc_zip_key(caller_sub, file_name, upload_id=None):
+    """
+    Build the S3 key for one multi-document discovery zip upload.
+
+    ``multi-doc-discovery/uploads/<caller sub>/<upload id>/<file name>``: one key
+    per upload, under the uploader's ``sub``, so two uploads with the same file
+    name, by the same user or by different users, never share a key.
+    uploadMultiDocDiscoveryZip returns the key as ``objectKey`` and
+    startMultiDocDiscovery takes it back as ``s3Prefix``
+    (see :func:`_assert_own_zip_key`).
 
     Args:
+        caller_sub (str): The uploader's verified Cognito ``sub``.
         file_name (str): Original zip file name from the UI.
+        upload_id (str, optional): A UUID; a new one is generated when omitted.
 
     Returns:
         str: S3 object key under the discovery bucket.
     """
-    sanitized = file_name.replace(' ', '_')
-    return f"multi-doc-discovery/uploads/{sanitized}"
+    upload_id = upload_id or str(uuid.uuid4())
+    return f"{MULTI_DOC_UPLOAD_PREFIX}{caller_sub}/{upload_id}/{_sanitized_zip_name(file_name)}"
+
+
+def _assert_own_zip_key(event, s3_prefix, zip_file_name):
+    """Refuse a zip start unless ``s3Prefix`` is a key minted for this caller.
+
+    The key must be exactly ``multi_doc_zip_key(<caller sub>, zipFileName, <uuid>)``.
+    A start naming only ``zipFileName``, another user's key, or any other key is
+    refused for every caller, Admin included: the Prepare step deletes the zip it
+    extracts, so the key decides whose upload is consumed.
+    """
+    caller_sub = _verified_upload_sub(event)
+    pattern = (
+        re.escape(f"{MULTI_DOC_UPLOAD_PREFIX}{caller_sub}/")
+        + _UPLOAD_ID_PATTERN
+        + re.escape(f"/{_sanitized_zip_name(zip_file_name)}")
+    )
+    if not isinstance(s3_prefix, str) or not re.fullmatch(pattern, s3_prefix):
+        logger.warning("Refusing multi-document discovery: s3Prefix is not the caller's zip upload")
+        raise ValueError(ZIP_KEY_REFUSAL)
 
 
 def handle_upload_multi_doc_discovery_zip(event, context):
@@ -956,8 +1014,9 @@ def handle_upload_multi_doc_discovery_zip(event, context):
 
     The UI uploads with an HTTP PUT (fetch(url, {method: 'PUT', body: file})),
     so this returns a plain presigned PUT URL — not a presigned POST form.
-    The object key is deterministic (see multi_doc_zip_key) so the subsequent
-    startMultiDocDiscovery call locates the same object.
+    The object key is new for every upload and sits under the caller's ``sub``
+    (see multi_doc_zip_key); the caller passes it back to startMultiDocDiscovery
+    as ``s3Prefix``.
 
     Args:
         event (dict): Resolver event with arguments fileName, fileSize,
@@ -973,8 +1032,8 @@ def handle_upload_multi_doc_discovery_zip(event, context):
     file_size = arguments.get('fileSize', 0)
     config_version = arguments.get('configVersion')
 
-    # A file name, not a path: the key below is built from it, and
-    # startMultiDocDiscovery rebuilds the same key from the same name.
+    # A file name, not a path: the key below ends in it, and
+    # startMultiDocDiscovery checks the key against the same name.
     s3_targets.assert_object_name(file_name)
     if not file_name.lower().endswith('.zip'):
         raise ValueError("File must be a .zip file")
@@ -987,7 +1046,7 @@ def handle_upload_multi_doc_discovery_zip(event, context):
     _assert_may_write_profile(event, config_version)
 
     bucket = os.environ.get('DISCOVERY_BUCKET', '')
-    object_key = multi_doc_zip_key(file_name)
+    object_key = multi_doc_zip_key(_verified_upload_sub(event), file_name)
     s3_targets.assert_relative_key(object_key, what="fileName")
     s3_targets.assert_write_target_allowed(
         bucket, object_key, ALLOWED_BUCKETS, logger=logger
