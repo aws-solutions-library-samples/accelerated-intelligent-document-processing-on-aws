@@ -173,3 +173,113 @@ def test_an_admin_sends_any_run_to_review_without_a_scope_lookup(index):
     _stored_run(index, "globex-invoices")
     index.handler(_review_event(groups=("Admin",)), None)
     index.resolve_allowed_config_versions.assert_not_called()
+
+
+# --- Runs the Test Studio resolver starts on a user's behalf -----------------------
+#
+# generateDraftLabels and reextractTestSetDocument invoke this function with no
+# `identity` and an `onBehalfOf` object the resolver builds from the caller's
+# verified claims. With no profile named the run resolves the ACTIVE profile here,
+# so this is the only place the effective profile can be checked.
+
+
+def _on_behalf_event(profile=None, *, groups=("Author",), exempt=None):
+    event = _event(profile, identity=False)
+    event["onBehalfOf"] = {
+        "claims": {
+            "cognito:groups": list(groups),
+            "email": "author@example.com",
+            "sub": "sub-1",
+        },
+        "exemptProfile": exempt,
+    }
+    return event
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("profile", ["globex-invoices", None])
+def test_a_run_on_behalf_of_a_scoped_author_is_held_to_their_scope(index, profile):
+    # `None` is the draft-label run with no profile named: the active profile
+    # (globex-default) is resolved here and is outside the caller's scope.
+    _scope(index, ["acme-*"])
+    with pytest.raises(PermissionError, match="not in your allowed scope"):
+        index.handler(_on_behalf_event(profile), None)
+    index._store_test_run_metadata.assert_not_called()
+    index.sqs.send_message.assert_not_called()
+    claims = index.resolve_allowed_config_versions.call_args
+    assert claims.args[0] == "author@example.com"
+    assert claims.kwargs["caller_sub"] == "sub-1"
+
+
+@pytest.mark.unit
+def test_a_run_on_behalf_of_a_scoped_author_may_use_their_own_profile(index):
+    _scope(index, ["acme-*"])
+    index.handler(_on_behalf_event("acme-invoices"), None)
+    index._store_test_run_metadata.assert_called()
+
+
+@pytest.mark.unit
+def test_the_sets_own_profile_is_exempt_on_a_run_on_behalf_of_a_caller(index):
+    # The set is governed by allowedTestSets, which the resolver already checked.
+    index.resolve_allowed_config_versions = MagicMock(
+        side_effect=AssertionError("the set's own profile is not scope-checked")
+    )
+    index.handler(_on_behalf_event(exempt="globex-default"), None)
+    index._store_test_run_metadata.assert_called()
+
+
+@pytest.mark.unit
+def test_the_exemption_covers_only_the_sets_own_profile(index):
+    _scope(index, ["acme-*"])
+    with pytest.raises(PermissionError, match="globex-default"):
+        index.handler(_on_behalf_event(exempt="globex-other"), None)
+    index._store_test_run_metadata.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_run_on_behalf_of_an_admin_is_not_looked_up(index):
+    index.resolve_allowed_config_versions = MagicMock(
+        side_effect=AssertionError("an Admin must not be scope-checked")
+    )
+    index.handler(_on_behalf_event("globex-invoices", groups=("Admin",)), None)
+    index._store_test_run_metadata.assert_called()
+
+
+@pytest.mark.unit
+def test_an_unevaluable_scope_refuses_a_run_on_behalf_of_a_caller(index):
+    index.resolve_allowed_config_versions = MagicMock(
+        side_effect=ScopeLookupError("table unreadable")
+    )
+    with pytest.raises(PermissionError, match="could not be verified"):
+        index.handler(_on_behalf_event(), None)
+    index._store_test_run_metadata.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("on_behalf_of", ["author@example.com", {}, {"claims": "x"}])
+def test_a_malformed_on_behalf_of_refuses_the_run(index, on_behalf_of):
+    _scope(index, None)
+    event = _event(identity=False)
+    event["onBehalfOf"] = on_behalf_of
+    with pytest.raises(PermissionError, match="could not be verified"):
+        index.handler(event, None)
+    index._store_test_run_metadata.assert_not_called()
+
+
+@pytest.mark.unit
+def test_on_behalf_of_is_ignored_when_the_event_has_an_identity(index):
+    # A REST request always reaches this function with an `identity`, so whatever
+    # else the event carries cannot replace the caller's own scope: neither an
+    # exemption nor an Admin group asserted inside `onBehalfOf` is honoured.
+    _scope(index, ["acme-*"])
+    event = _event("globex-invoices")
+    event["onBehalfOf"] = {
+        "claims": {"cognito:groups": ["Admin"], "email": "admin@example.com"},
+        "exemptProfile": "globex-invoices",
+    }
+    with pytest.raises(PermissionError, match="not in your allowed scope"):
+        index.handler(event, None)
+    index._store_test_run_metadata.assert_not_called()
+    assert index.resolve_allowed_config_versions.call_args.args[0] == (
+        "author@example.com"
+    )

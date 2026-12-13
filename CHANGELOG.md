@@ -3,6 +3,14 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Draft-label and re-extract runs check the caller's configuration-profile scope.** A run that names no profile uses the active one, and that profile is now held to the caller's `allowedConfigVersions` as on `startTestRun`, unless it is the test set's own profile. **What changes for you:** a user with a profile scope that excludes the active profile names an in-scope profile for these runs; Admins and unrestricted users see no change. See [Role-based access control](docs/rbac.md).
+- **Opening an annotation session no longer changes a published version's labels.** A version published while its set had no labels keeps no stored labels, so a run pinned to it continues to score the set's current labels, as [Test Studio](docs/test-studio.md) describes.
+- **Test set names accept only the documented characters.** A name with a trailing newline, a tab or a non-ASCII space is refused; letters, digits, spaces, hyphens and underscores are accepted as before.
+
 ## [0.6.17]
 
 ### Added
