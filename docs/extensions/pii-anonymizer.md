@@ -63,7 +63,11 @@ for how it is kept in sync with upstream.
    that fits neither is dropped, and the Redaction Report shows both (see below).
 3. That upload re-triggers processing: the redacted copy is processed under the
    companion profile (which has preprocessing switched off, so it is not
-   redacted again — a `(REDACTED)`-marker guard prevents any loop).
+   redacted again). If the hook does run on a copy, it recognises the copy by
+   metadata it wrote on it and skips it, so there is no loop. A file name does not
+   exempt a document: an upload named `report(REDACTED).pdf` under the initiating
+   profile is redacted like any other, and its copy is named
+   `report(REDACTED)(REDACTED).pdf`.
 4. Depending on the **mode**, the original is either deleted or also processed.
 
 ⚠️ **Document attributes are not redacted.** They are identifiers the producer
@@ -84,8 +88,17 @@ personal data in attributes.
 PDFs are **redacted PDF-in / PDF-out**: every PDF goes through the image path
 (pages rasterized, PII boxed/replaced, flattened) so the redacted copy is a real
 PDF with **no leaked text layer**. Images (JPG/PNG/TIFF/BMP/WEBP), TXT, and CSV
-are also supported. Office formats (DOCX/XLSX) are processed but lower-fidelity;
+are also supported. Office formats (DOCX/XLSX/XLS) are processed but lower-fidelity;
 audio is out of scope in v1.
+
+**A document in any other format cannot be redacted**, and what happens to it
+depends on the mode. In **Redact copy and stop** the document fails with a message
+naming its extension and the supported types, so it is not processed unredacted, and
+the original is kept rather than deleted. In **Redact copy and continue** the original
+is processed as that mode always does, no redacted copy is made, and the hook's log
+records a warning. Legacy binary Word (`.doc`) cannot be redacted either; re-save it
+as `.docx`. The stop-mode failure relies on the hook's **On error** setting being
+`fail`, which the Config Pairing wizard and the shipped preset both set for that mode.
 
 The input bucket is versioned, so deleting the original purges every version and
 delete marker of its key: the un-redacted upload is not kept as a noncurrent version
