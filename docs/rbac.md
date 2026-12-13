@@ -230,8 +230,9 @@ the Annotator role.
   happens after its review finished; the set's assignee rule applies there instead.
   For every role, `completeSectionReview` and `processChanges` refuse documents that
   are in a production review queue (`QUEUE_MANAGED`), and `uploadDocument` refuses a
-  section result of such a document (`<document>/sections/<id>/result.json` in the
-  Output bucket). For a Reviewer who is not an Admin, `processChanges` also requires
+  page's text of such a document (`<document>/pages/<n>/result.json` in the Output
+  bucket). `uploadDocument` never writes a section result, in any state; section
+  results are written through `saveDocumentSectionEdits`. For a Reviewer who is not an Admin, `processChanges` also requires
   owning the document's open review, refuses a finished review or a document that is
   still processing, and applies the caller's `allowedConfigVersions`.
   `getProcessChangesPlan`, the read behind the confirmation of **Process Changes**
@@ -1190,7 +1191,7 @@ enforcement itself is Layer 2.
 | `updatePricing`, `restoreDefaultPricing` | Admin |
 | `updateModelConfigLimits`, `restoreDefaultModelConfigLimits` | Admin |
 | `deleteDocument`, `updateConfiguration`, `setActiveVersion` | Admin, Author |
-| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. It refuses a section result of a document in a review queue (`QUEUE_MANAGED`). `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
+| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in BDA mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
 | `getReprocessOptions` | Admin, Author. The steps each named document can be reprocessed from; scope-checked like `reprocessDocument`, and it reads only |
 | `getProcessChangesPlan` | Admin, Reviewer. What `processChanges` would run for the document as saved: the step the run starts at, its steps and the sections extracted again. It starts no run and writes nothing. A caller who is not an Admin passes the same review-ownership, review-state, document-status and configuration-scope checks as for `processChanges`; a document in a review queue is refused (`QUEUE_MANAGED`) |
 | `sendBackReviewItem` | Admin, Annotator, Reviewer. The item's holder, or an Admin, within their configuration scope |

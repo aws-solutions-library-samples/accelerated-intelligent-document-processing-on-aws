@@ -725,8 +725,8 @@ its queue item:
   that the document is in a review queue, and **Start Review** isn't offered; skip
   queue items in bulk from the queue's page or the Document List's **Review** menu.
   A direct upload of the
-  document's section results (`uploadDocument`) is refused as well, with
-  `QUEUE_MANAGED`.
+  document's page text (`uploadDocument`) is refused as well, with
+  `QUEUE_MANAGED`; `uploadDocument` never writes section results.
 - In the document list, the **In Review** status links to the document's edit page
   for Admins and Annotators.
 

@@ -41,7 +41,12 @@ Two input routes at S3 intake, both read by :func:`read_object_attributes`:
    :data:`SIDECAR_SUFFIX` (:func:`sidecar_key_for`), so a document can carry only
    the sidecar written beside it. It is read once, at intake, up to :data:`MAX_TOTAL_BYTES`. The suffix is what
    stops the queue sender processing the sidecar as a document of its own
-   (:func:`is_sidecar_key`). An inline attribute with the same key wins.
+   (:func:`is_sidecar_key`). An inline attribute with the same key wins. When the
+   object also carries ``x-amz-meta-idp-attributes-sha256``
+   (:data:`SIDECAR_SHA256_METADATA_KEY`), the sidecar is used only if its bytes
+   hash to that value, so a sidecar written later at the same key for another
+   upload is dropped rather than taken. ``uploadDocument`` signs that field into
+   every POST that uses a sidecar; an object without it is read as before.
 
 At intake there is no caller to answer, so an attribute that breaks a rule is
 **dropped** and the document still processes;
@@ -55,6 +60,8 @@ input with :class:`AttributeValidationError` instead.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -96,6 +103,11 @@ MAX_FLOAT_MAGNITUDE = 1e15
 METADATA_PREFIX = "idp-attr-"
 #: S3 user-metadata name holding the sidecar's ``s3://`` URI.
 SIDECAR_URI_METADATA_KEY = "idp-attributes-uri"
+#: S3 user-metadata name holding the SHA-256 (lower-case hex) of the sidecar the
+#: upload was signed with (:func:`sidecar_sha256`). Optional: when present, intake
+#: uses the sidecar only if its bytes hash to it, which binds a sidecar to the upload
+#: it accompanies rather than only to the document's key.
+SIDECAR_SHA256_METADATA_KEY = "idp-attributes-sha256"
 #: Required key suffix of a sidecar. The queue sender does not process an object
 #: whose key ends in it.
 SIDECAR_SUFFIX = ".idp-attributes.json"
@@ -295,10 +307,19 @@ def _parse_sidecar_uri(
     return key, None
 
 
+def sidecar_sha256(body: bytes) -> str:
+    """The value of :data:`SIDECAR_SHA256_METADATA_KEY` for a sidecar ``body``."""
+    return hashlib.sha256(body).hexdigest()
+
+
 def _read_sidecar(
-    s3_client: Any, bucket: str, key: str
+    s3_client: Any, bucket: str, key: str, expected_sha256: Optional[str] = None
 ) -> Tuple[Optional[Dict[Any, Any]], Optional[str]]:
-    """The sidecar's JSON object, or ``(None, reason)``. Reads at most the bound."""
+    """The sidecar's JSON object, or ``(None, reason)``. Reads at most the bound.
+
+    With ``expected_sha256`` the bytes read must hash to it, or the sidecar is
+    rejected: it is not the one the upload was signed with.
+    """
     try:
         response = s3_client.get_object(
             Bucket=bucket, Key=key, Range=f"bytes=0-{MAX_TOTAL_BYTES}"
@@ -308,6 +329,10 @@ def _read_sidecar(
         return None, f"sidecar could not be read ({type(e).__name__})"
     if len(body) > MAX_TOTAL_BYTES:
         return None, f"sidecar larger than {MAX_TOTAL_BYTES} bytes"
+    if expected_sha256 is not None and not hmac.compare_digest(
+        sidecar_sha256(body), expected_sha256.strip().lower()
+    ):
+        return None, "sidecar does not match the upload it accompanies"
     try:
         data = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -350,7 +375,12 @@ def _read_object_attributes(
         key, problem = _parse_sidecar_uri(uri, bucket, document_key)
         data = None
         if key is not None:
-            data, problem = _read_sidecar(s3_client, bucket, key)
+            data, problem = _read_sidecar(
+                s3_client,
+                bucket,
+                key,
+                expected_sha256=metadata.get(SIDECAR_SHA256_METADATA_KEY),
+            )
         if data is not None:
             candidate.update(data)
         else:
