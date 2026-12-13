@@ -61,6 +61,8 @@ SPDX-License-Identifier: MIT-0
 
 - **Knowledge Base answers follow the Test Studio run-document rule, and API error responses carry a fixed message.** For a caller without Test Studio (a Viewer or a Reviewer), an answer that cites a document a Test Studio run submitted is withheld and that reference removed, as every other read of those documents already is. Errors API Gateway returns itself, before a request reaches the API, now carry only their status and error type. See [Test Studio run documents](docs/rbac.md#test-studio-run-documents).
 
+- **The agent capability manifest describes the current release.** `scripts/tests/agent_capabilities.yaml`, which records what each model in the solution can read, receive and send and which code limits it, was re-verified against the code and now matches it, including the Error Analyzer's stack and log-line matching, Knowledge Base answer handling and section auto-detection. The two tests that read it bound the reporting and MCP content buckets as document buckets and pin the Agent Processor's configuration revision grants. See [Testing](docs/testing.md).
+
 ## [0.6.17]
 
 ### Added

@@ -86,6 +86,8 @@ DOCUMENT_BUCKETS = {
     "WorkingBucket",
     "TestSetBucket",
     "DiscoveryBucket",
+    "ReportingBucket",
+    "MCPContentBucket",
 }
 
 #: Per role, the S3 object access its code uses: ``(kind, bucket, key pattern)`` with
