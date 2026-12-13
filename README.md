@@ -217,6 +217,7 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Custom MCP Agent](./docs/custom-MCP-agent.md) - Integrating external MCP servers for custom tools and capabilities
 - [Configuration](./docs/configuration.md) - Configuration and customization options
 - [JSON Schema Migration](./docs/json-schema-migration.md) - JSON Schema format guide and legacy migration details
+- [v0.6.17 → v0.6.18 Migration](./docs/migration-v0617-to-v0618.md) - What to do when upgrading to v0.6.18, including the narrowed upload, discovery, label and Test Studio behaviour
 - [v0.6.16 → v0.6.17 Migration](./docs/migration-v0616-to-v0617.md) - What to do when upgrading to v0.6.17, including the renamed review operations
 - [v0.6.15 → v0.6.16 Migration](./docs/migration-v0615-to-v0616.md) - What changes when upgrading to v0.6.16, including review routing and run plans
 - [Discovery](./docs/discovery.md) - Pattern-neutral discovery process and BDA blueprint automation

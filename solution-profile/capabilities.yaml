@@ -424,6 +424,8 @@ capabilities:
       compared, restored and pinned for a test run, and each document records the
       revision it ran under. The last 20 revisions per profile are kept, plus the
       current, labelled and test-pinned ones; the cap is not an operator setting.
+      An Author can label an unlabelled revision, but only an Admin can clear or
+      replace a label, or label a revision of default or a stack-managed profile.
       Revision bodies expire with the configuration bucket's retention, 365 days by
       default, so a revision needed for longer should be downloaded. The former name
       of profiles was configuration versions, and API field names still use it.
@@ -431,6 +433,7 @@ capabilities:
       - docs/configuration-profiles.md#revision-history
       - docs/configuration-profiles.md#retention
       - docs/configuration-versions.md
+      - docs/rbac.md#profiles-only-an-admin-writes
     related:
       - capability:configuration-profiles
       - capability:test-studio
@@ -503,10 +506,13 @@ capabilities:
       invoices; OmniAI-OCR-Benchmark, 293 images; DocSplit-Poly-Seq, 500 packets;
       Fake-W2-Tax-Forms, 2,000 W-2 images), each with a managed configuration profile.
       With the Test Set Generator extension installed it can also generate labelled
-      synthetic test sets.
+      synthetic test sets. Adding a zip to an existing test set skips the documents
+      the set already holds; a document is replaced by removing it and adding it
+      again.
     evidence:
       - docs/test-studio.md
       - docs/test-studio.md#pre-deployed-test-sets
+      - docs/test-studio.md#adding-documents-to-existing-test-sets
       - docs/creating-custom-test-sets.md
     tags: [preset:realkie-fcc-verified, preset:ocr-benchmark, preset:docsplit, preset:fake-w2]
     related:
@@ -987,7 +993,8 @@ capabilities:
       the Documents list, within the caller's configuration scope, and can map an
       attribute value to the configuration profile a document is processed under.
       An uploaded object whose key ends in .idp-attributes.json is treated as a
-      sidecar and not processed.
+      sidecar and not processed. A sidecar written by the upload API is signed into
+      that upload, and intake uses it only if it still matches.
     evidence:
       - docs/document-attributes.md
       - docs/document-attributes.md#including-attributes-in-prompts
