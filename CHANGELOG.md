@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A repeated list value no longer lands on the row the previous item took when that row prints it twice.** On a form where a row of a list shares its band with another box printing the same value, or with a label letter equal to a code, the next item carrying that value was given the band's other line instead of its own row. It now starts on the next row that carries all of its values; on the W-2 of the lending sample, box 12's second `A $500.00` lands on 12c rather than 12a. See [Extraction and confidence](docs/extraction-and-confidence.md#ocr_only-default--ocr-grounding-via-pagedatajson).
+
 ## [0.6.17]
 
 ### Added

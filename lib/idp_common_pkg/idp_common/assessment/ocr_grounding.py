@@ -1762,7 +1762,11 @@ def _align_row_occurrence(
     above the table or another row printing it in a different column, is passed
     over rather than counted as this item's. When no later candidate carries any
     of them (the row's other values are not printed as extracted), nothing is
-    passed over.
+    passed over. An item does not start on the visual row the previous item's
+    share ended on when a later row carries all of its other values: that row
+    already belongs to the previous item, and its other line printing the value
+    (another box of a form on the same band, a label letter beside a code) carries
+    the item's values only because the row does.
     A field that does not take one line per field of its row takes the line on
     its visual row printing the value as extracted before a format-bridged one
     beside it.
@@ -1788,6 +1792,24 @@ def _align_row_occurrence(
         return cache[key]
 
     def _start(cursor: int, item: int) -> int:
+        # A visual row holding the value twice for one field is one row of the
+        # list printing it once in its own column and once elsewhere (a form's
+        # other box on the same band, a label letter beside a code). The earlier
+        # item's share took one of them, and the other carries this item's values
+        # only because the row does, so a later row carrying them all is this
+        # item's. With none, two items sharing a row (a list printed side by side)
+        # keep the row.
+        if 0 < cursor < len(ordered) and numbers[cursor] == numbers[cursor - 1]:
+            later = cursor
+            while later < len(ordered) and numbers[later] == numbers[cursor - 1]:
+                later += 1
+            if later < len(ordered):
+                k = _start_at(later, item)
+                if _needles(item) and _evidence(k, item) == len(_needles(item)):
+                    return k
+        return _start_at(cursor, item)
+
+    def _start_at(cursor: int, item: int) -> int:
         needed = len(_needles(item))
         if not needed:
             return cursor
