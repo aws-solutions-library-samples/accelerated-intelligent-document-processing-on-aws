@@ -2298,6 +2298,70 @@ class TestRevisionHelpers:
 
         assert manager.list_revisions("a")[0]["label"] is None
 
+    @pytest.mark.parametrize("requested", ["", "other"])
+    def test_without_may_replace_label_an_existing_label_is_kept(
+        self, monkeypatch, requested
+    ):
+        """Clearing a label would let retention delete the revision, which only
+        an Admin may do, so a caller who is not one may not clear or replace it."""
+        _make_table(with_bucket=True)
+        manager = _manager(monkeypatch, with_bucket=True)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="x"), version="a"
+        )
+        manager.label_revision("a", 1, label="keepme")
+
+        with pytest.raises(PermissionError, match="only an Admin"):
+            manager.label_revision("a", 1, label=requested, may_replace_label=False)
+
+        assert manager.list_revisions("a")[0]["label"] == "keepme"
+
+    def test_without_may_replace_label_an_unlabelled_revision_is_labelled(
+        self, monkeypatch
+    ):
+        _make_table(with_bucket=True)
+        manager = _manager(monkeypatch, with_bucket=True)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="x"), version="a"
+        )
+
+        assert manager.label_revision("a", 1, label="mine", may_replace_label=False)
+        assert manager.label_revision(
+            "a", 1, label="mine", notes="same label", may_replace_label=False
+        )
+
+        entry = manager.list_revisions("a")[0]
+        assert (entry["label"], entry["notes"]) == ("mine", "same label")
+
+    def test_the_label_rule_reads_the_label_inside_the_guarded_write(self, monkeypatch):
+        """A label set between the read and the write must still be seen: the
+        write is conditional on the index, so it retries on a fresh read, and the
+        rule is decided again on the entry that write would replace."""
+        _make_table(with_bucket=True)
+        manager = _manager(monkeypatch, with_bucket=True)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="x"), version="a"
+        )
+        original = manager.revisions._read_index_item
+        state = {"labelled": False}
+
+        def read_after_a_concurrent_label(profile):
+            item = original(profile)
+            if not state["labelled"]:
+                # The copy returned is unlabelled; the stored entry is not.
+                state["labelled"] = True
+                manager.label_revision("a", 1, label="set meanwhile")
+            return item
+
+        monkeypatch.setattr(
+            manager.revisions, "_read_index_item", read_after_a_concurrent_label
+        )
+
+        with pytest.raises(PermissionError):
+            manager.label_revision("a", 1, label="", may_replace_label=False)
+
+        assert manager.list_revisions("a")[0]["label"] == "set meanwhile"
+
     def test_label_revision_with_nothing_to_change_reports_false_and_writes_nothing(
         self, monkeypatch
     ):

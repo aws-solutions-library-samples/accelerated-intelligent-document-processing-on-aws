@@ -155,8 +155,25 @@ class TestHappyPath:
             None,
         )
         assert result["success"] is True
+        # An Author's label follows the profile's write rule, and may not clear
+        # or replace an existing label.
+        manager.profile_write_refusal.assert_called_once_with("lending")
         manager.label_revision.assert_called_once_with(
-            "lending", 1, label="known good", notes="n"
+            "lending", 1, label="known good", notes="n", may_replace_label=False
+        )
+
+    def test_an_admin_label_skips_the_write_rule_and_may_replace(self, manager):
+        result = index.handler(
+            _event(
+                "labelConfigProfileRevision",
+                {"profileName": "lending", "revision": 1, "label": "x"},
+            ),
+            None,
+        )
+        assert result["success"] is True
+        manager.profile_write_refusal.assert_not_called()
+        manager.label_revision.assert_called_once_with(
+            "lending", 1, label="x", notes=None, may_replace_label=True
         )
 
     def test_delete_succeeds_for_admin(self, manager):
