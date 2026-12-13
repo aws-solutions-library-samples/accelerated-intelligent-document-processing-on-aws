@@ -1612,7 +1612,11 @@ operations:
       why the gap stays open rather than being retired here. ownership: the
       sessionId argument continues a Bedrock session only for the caller it is
       recorded against (verified sub, in ChatSessionOwnersTable); another
-      caller's session id is refused.
+      caller's session id is refused. Test Studio run documents: for a caller
+      holding none of Admin, Author and Annotator, an answer citing a document a
+      Test Studio run submitted is withheld and that reference removed, and the
+      session is not continued; a citation that cannot be checked withholds it
+      too. Unit-tested, not asserted live (the allowed-role call is skipped).
 
   # ==========================================================================
   # Inbox (idp_common.notifications) — self-scoped by verified identity

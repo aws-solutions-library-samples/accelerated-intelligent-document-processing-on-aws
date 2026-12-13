@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Knowledge Base answers follow the Test Studio run-document rule, and API error responses carry a fixed message.** For a caller without Test Studio (a Viewer or a Reviewer), an answer that cites a document a Test Studio run submitted is withheld and that reference removed, as every other read of those documents already is. Errors API Gateway returns itself, before a request reaches the API, now carry only their status and error type. See [Test Studio run documents](docs/rbac.md#test-studio-run-documents).
+
 ## [0.6.17]
 
 ### Added
