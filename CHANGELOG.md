@@ -19,6 +19,7 @@ SPDX-License-Identifier: MIT-0
 - **Revision labels follow the profile's write rule.** Labelling a revision of `default`, of a stack-managed profile or of a profile that does not exist is Admin-only, as saving and restoring them already were. See [Profiles only an Admin writes](docs/rbac.md#profiles-only-an-admin-writes).
 - **Deleting a profile removes only a BDA project the deployment created for it.** A linked project that was created for another profile, or that another profile also links, is left in place and the response says so; a project delete that fails is reported as a warning rather than as deleted.
 - **Profile names with a trailing newline, or made only of periods, are refused.**
+- Adding a zip to a test set skips documents already in the set, with their baselines from the archive, instead of writing over them; to replace a document, remove it and add it again. Labels in a zip upload are recorded as uploaded: any `labelSource` or `_editHistory` they carry is removed. See [Adding documents to existing test sets](docs/test-studio.md#adding-documents-to-existing-test-sets).
 
 ## [0.6.17]
 
