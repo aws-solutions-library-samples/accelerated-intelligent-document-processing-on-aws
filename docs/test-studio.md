@@ -1650,8 +1650,10 @@ edit screen (which has no Edit history tab) — the same view as the edit screen
 > [configuration-profiles.md](configuration-profiles.md#terminology-which-word-means-what).
 
 Confirming labels with no edits is recorded too: the sign-off is itself the
-auditable event. The history lives inside the label, so it travels with a published
-version.
+auditable event. A confirmation straight after the same person's confirmation from
+the same place is not recorded twice, and when the history reaches its limit the
+oldest confirmations are dropped before any entry that changed a value.
+The history lives inside the label, so it travels with a published version.
 
 This covers "who approved these labels and when". Multi-stage approval chains
 (preparer / reviewer / approver with separate sign-offs) are not implemented.
