@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The Workflow API documentation states the IAM route's network and tenancy scope.** The IAM route is a Regional endpoint under every `ApiGatewayVisibility` setting, and Strict tenant isolation does not partition workflows or cases, which are authorized by group or service role only; a template test now pins the route's SigV4 authorization, account-only resource policy and endpoint type. See [Workflow API: who the caller is](docs/workflows-api.md#who-the-caller-is) and [Strict mode](docs/multi-tenancy.md#strict-mode).
+
 ## [0.6.17]
 
 ### Added
