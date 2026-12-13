@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.1 |
+| **Document Version** | 1.2 |
 | **Last Updated** | 2026-12-13 |
 | **Applies to release** | v0.6.17 |
 | **Feature** | `feature-platform/seller-entitlement-service/` — activation endpoint deployed in an AWS Marketplace **seller** account |
@@ -149,9 +149,9 @@ seller account → AWS Marketplace. The buyer is **semi-trusted**: authenticated
 | **Likelihood** | Low (requires deliberate abuse and an AWS account traceable to the attacker) |
 | **Severity** | Medium (degradation, bounded by the buyer-side grace period; no data or key compromise) |
 | **Affected Components** | `ActivationApi`, `ActivateFunction`, Marketplace Agreement API quota |
-| **Mitigations** | Stage throttling (25 rps / 50 burst) **and a Lambda concurrency reservation** cap blast radius — the reservation matters independently, because without it a flood would consume the seller account's entire Lambda pool and take unrelated seller-side functions down with it — activation is a once-per-TTL-per-install call, so this is generous for legitimate traffic. Every attempt is attributed to a **verified AWS account** in the access log and roster, so abuse is identifiable and actionable (AWS abuse report / block by account). `NotEntitledActivations`, a metric filter on the API access log, counts every 403 and makes a probing pattern visible; the per-product `ActivationAttempt` metric is written as an INFO-level log record, so it is produced only when `LogLevel` is `INFO` or `DEBUG` (the template default is `WARN`). The buyer-side **grace period on the last-known-good token** is the control that keeps paying customers working through an outage. Body size is capped at 4 KB before parsing. |
+| **Mitigations** | Stage throttling (25 rps / 50 burst) **and a Lambda concurrency reservation** cap blast radius — the reservation matters independently, because without it a flood would consume the seller account's entire Lambda pool and take unrelated seller-side functions down with it — activation is a once-per-TTL-per-install call, so this is generous for legitimate traffic. Every attempt is attributed to a **verified AWS account** in the access log and roster, so abuse is identifiable and actionable (AWS abuse report / block by account). `NotEntitledActivations`, a metric filter on the API access log, counts every 403 and makes a probing pattern visible; the per-product `ActivationAttempt` metric is written to the function's standard output, so it is produced at every `LogLevel`, including the default `WARN`. The buyer-side **grace period on the last-known-good token** is the control that keeps paying customers working through an outage. Body size is capped at 4 KB before parsing. |
 | **Status** | **Partially mitigated / accepted.** No per-caller rate limit exists. Recommended if abuse is ever observed, in order: (1) a WAF rate-based rule on the stage; (2) move repeat abusers to an explicit `Deny` principal list in the resource policy; (3) issue usage-plan API keys to known customers at first activation and require them thereafter. |
-| **Evidence** | `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_api_is_throttled`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_activation_function_has_reserved_concurrency`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_oversized_body_is_rejected_before_parsing`; UNVERIFIED: the citations have not been matched to each listed mitigation |
+| **Evidence** | `feature-platform/seller-entitlement-service/tests/test_activate.py::test_activation_metric_is_emitted_at_the_default_log_level`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_activation_metric_is_valid_emf`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_api_is_throttled`; `feature-platform/seller-entitlement-service/tests/test_template_security.py::test_activation_function_has_reserved_concurrency`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_oversized_body_is_rejected_before_parsing`; UNVERIFIED: the citations have not been matched to each listed mitigation |
 
 ### SELL.T05: Signing-Key Compromise or Trust Re-Pointing
 
@@ -245,9 +245,9 @@ seller account → AWS Marketplace. The buyer is **semi-trusted**: authenticated
 | **Likelihood** | Medium (classic test-flag-left-on) |
 | **Severity** | Medium |
 | **Affected Components** | `AllowedAccounts` parameter, `handler()` |
-| **Mitigations** | Documented in the parameter description, the README, and the code comment as "every entry here is an account getting your paid product for free — keep it empty in production". Use of the path is recorded in the roster with `lastDetail = "allow-listed account"`, so it is visible in `seller-service activations` output rather than invisible; the INFO log line it also writes is emitted only when `LogLevel` is `INFO` or `DEBUG` (default `WARN`). Default is empty. |
+| **Mitigations** | Documented in the parameter description, the README, and the code comment as "every entry here is an account getting your paid product for free — keep it empty in production". Use of the path is recorded in the roster with `lastDetail = "allow-listed account"`, so it is visible in `seller-service activations` output rather than invisible, and logged at `WARN` with the account id, so it appears at the default `LogLevel`. Default is empty. |
 | **Status** | **Accepted with detective controls.** Recommend a CI/deploy assertion that `AllowedAccounts` is empty for the production stack, and periodic review of roster rows whose detail is `allow-listed account`. |
-| **Evidence** | `feature-platform/seller-entitlement-service/tests/test_activate.py::test_allow_listed_account_bypasses_the_check`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_allow_listed_account_gets_FULL_capability_not_free_tier`; UNVERIFIED: the citations have not been matched to each listed mitigation |
+| **Evidence** | `feature-platform/seller-entitlement-service/tests/test_activate.py::test_allow_listed_activation_is_logged_at_the_default_log_level`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_allow_listed_account_bypasses_the_check`; `feature-platform/seller-entitlement-service/tests/test_activate.py::test_allow_listed_account_gets_FULL_capability_not_free_tier`; UNVERIFIED: the citations have not been matched to each listed mitigation |
 
 ## 4. Security Controls Summary
 
@@ -268,7 +268,7 @@ seller account → AWS Marketplace. The buyer is **semi-trusted**: authenticated
 | **Fail-closed here, grace-period there** | Service denies on error; extension caches last-good token | SELL.T08 |
 | **Update-only roster grant** | Function cannot read or delete the customer list | SELL.T09 |
 | **Roster fail-open** | Bookkeeping failure never causes a refusal | SELL.T08 |
-| **Attribution** | Verified account in the API access log and the roster; in the Lambda log at `LogLevel` `INFO` or `DEBUG` | SELL.T04, SELL.T10 |
+| **Attribution** | Verified account in the API access log and the roster; allow-listed activations in the Lambda log at the default `LogLevel` | SELL.T04, SELL.T10 |
 | **Static template tests** | `test_template_security.py`: auth, IAM, key spec, encryption, concurrency, caching, log-group encryption; mutation-verified | SELL.T02, T03, T05, T09 |
 | **Live activation test** | Unsigned→403, oracle equality, malformed→400, oversized→413, signature verifies | SELL.T02, T06, T07 |
 
