@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The Jobs API answers a server error with a generic message and a request id instead of the underlying service error.** The full error is written to the function's log, where the request id finds it. The HTTP status codes are unchanged. See [Error responses](docs/govcloud-batch-api.md#error-responses).
+
 ## [0.6.17]
 
 ### Added
