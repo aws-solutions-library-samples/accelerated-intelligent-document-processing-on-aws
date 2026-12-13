@@ -27,11 +27,16 @@ a paired resource, which is a read-only property in the type's schema (a
 CloudFront domain, a function URL, a stream ARN, a REST API's root resource id)
 or an attribute of a custom resource that the template reads with ``GetAtt``
 (Cloud Control cannot read a custom resource, so the value is recognised where
-the template uses it). A CloudFormation stack ARN ends in ``<STACK-ID>``, whether
-it carried CloudFormation's stack id or the ``terraform`` the Terraform bridge
-sends. JSON text is parsed, lists are sorted, a KMS key ARN becomes its key id,
-an empty ``VpcConfig`` is dropped, a map holding only empty strings is dropped
-as an empty string is, and tags each tool adds itself are dropped.
+the template uses it). Through an ``Fn::If`` that attribute is recognised only
+when the branch taken is known: the condition evaluated from the CloudFormation
+stack's parameters, or an alternative that is a literal, which reads the same on
+both sides. A value that is already a paired physical id is never given an
+attribute's placeholder. A CloudFormation stack ARN ends in ``<STACK-ID>``,
+whether it carried CloudFormation's stack id or the ``terraform`` the Terraform
+bridge sends. JSON text is parsed, lists are sorted, a KMS key ARN becomes its
+key id before any name is replaced, an empty ``VpcConfig`` is dropped, a map
+holding only empty strings or nulls is dropped as an empty string is, and tags
+each tool adds itself are dropped.
 
 A list of objects that each carry a distinct key (``Id``, ``PolicyName``,
 ``Name``, ``StatusCode``, ... in ``LIST_KEYS``) is compared element by element,
@@ -331,13 +336,17 @@ def _is_empty_vpc_config(value: Any) -> bool:
     return isinstance(value, dict) and not any(value.values())
 
 
-def _is_empty_string_map(value: Any) -> bool:
-    """A map whose every value is an empty string (an API Gateway method's
-    ``ResponseTemplates: {application/json: ""}``) holds nothing: an empty
-    string is no value, so a map of them is no map. The translator drops the
-    empty entries and so the map; CloudFormation stores it."""
+def _is_empty_value_map(value: Any) -> bool:
+    """A map whose every value is an empty string or null (an API Gateway
+    method's ``ResponseTemplates: {application/json: ""}``, which Cloud Control
+    reads back from CloudFormation's method as ``{"application/json": null}``)
+    holds nothing: an empty string is no value, so a map of them is no map. The
+    translator drops the empty entries and so the map; CloudFormation stores
+    it."""
     return (
-        isinstance(value, dict) and bool(value) and all(v == "" for v in value.values())
+        isinstance(value, dict)
+        and bool(value)
+        and all(v == "" or v is None for v in value.values())
     )
 
 
@@ -355,7 +364,7 @@ def normalise(value: Any, subs: Substitutions | list[tuple[str, str]]) -> Any:
                     continue
             if k == "VpcConfig" and _is_empty_vpc_config(v):
                 continue
-            if _is_empty_string_map(v):
+            if _is_empty_value_map(v):
                 continue
             out[k] = normalise(v, subs)
         return out
@@ -363,14 +372,17 @@ def normalise(value: Any, subs: Substitutions | list[tuple[str, str]]) -> Any:
         items = [normalise(v, subs) for v in value]
         return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
     if isinstance(value, str):
-        value = STACK_ARN_ID.sub(
-            lambda m: m.group(1) + STACK_ID_PLACEHOLDER, subs.apply(value)
-        )
         key = KMS_KEY_ARN.match(value)
         if key:
             # A key ARN and its key id name the same key; which one a property
-            # holds depends on how it was written, not on the key.
-            return key.group(1)
+            # holds depends on how it was written, not on the key. The ARN is
+            # read as its key id before any name is replaced, so the key's
+            # paired physical id (its key id on both sides) names it whichever
+            # spelling each side holds.
+            return subs.apply(key.group(1))
+        value = STACK_ARN_ID.sub(
+            lambda m: m.group(1) + STACK_ID_PLACEHOLDER, subs.apply(value)
+        )
         if value[:1] in "{[":
             try:
                 return normalise(json.loads(value), subs)
@@ -726,9 +738,105 @@ def _generated_pair(a: Any, b: Any) -> bool:
     )
 
 
-def _custom_attribute(node: Any) -> tuple[str, str] | None:
-    """``(logical id, attribute)`` a template value takes with ``GetAtt``,
-    looking through either branch of an ``Fn::If``."""
+def _condition_operand(node: Any, params: dict[str, str]) -> str | None:
+    """A ``Fn::Equals`` operand's value: a literal, or a ``Ref`` to a parameter
+    or pseudo parameter the stack reports. None for anything else."""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, dict) and len(node) == 1 and isinstance(node.get("Ref"), str):
+        return params.get(node["Ref"])
+    return None
+
+
+def evaluate_condition(
+    expr: Any,
+    conditions: dict,
+    params: dict[str, str],
+    seen: frozenset[str] = frozenset(),
+) -> bool | None:
+    """A template condition's value from the stack's parameters, or None when
+    it cannot be told: an operand that is not a literal or a reported
+    parameter, a function other than ``Fn::Equals``, ``Fn::Not``, ``Fn::And``,
+    ``Fn::Or`` and ``Condition``, or a condition that names itself."""
+    if not isinstance(expr, dict) or len(expr) != 1:
+        return None
+    ((fn, arg),) = expr.items()
+    if fn == "Condition":
+        if not isinstance(arg, str) or arg in seen or arg not in conditions:
+            return None
+        return evaluate_condition(conditions[arg], conditions, params, seen | {arg})
+    if not isinstance(arg, list):
+        return None
+    if fn == "Fn::Equals" and len(arg) == 2:
+        a, b = (_condition_operand(x, params) for x in arg)
+        return None if a is None or b is None else a == b
+    if fn == "Fn::Not" and len(arg) == 1:
+        inner = evaluate_condition(arg[0], conditions, params, seen)
+        return None if inner is None else not inner
+    if fn in ("Fn::And", "Fn::Or") and arg:
+        values = [evaluate_condition(x, conditions, params, seen) for x in arg]
+        # Or is decided by one true operand and And by one false one, whatever
+        # the others are; otherwise one unknown operand leaves it unknown.
+        decisive = fn == "Fn::Or"
+        if decisive in values:
+            return decisive
+        return None if None in values else not decisive
+    return None
+
+
+def resolve_conditions(conditions: Any, params: dict[str, str]) -> dict[str, bool]:
+    """Each condition of a template section that the parameters decide."""
+    if not isinstance(conditions, dict):
+        return {}
+    out: dict[str, bool] = {}
+    for name in conditions:
+        value = evaluate_condition({"Condition": name}, conditions, params)
+        if value is not None:
+            out[name] = value
+    return out
+
+
+def stack_parameters(cfn: Any, stack_name: str) -> dict[str, str]:
+    """A CloudFormation stack's parameter values, by key, and the pseudo
+    parameters its ARN carries. A NoEcho parameter's masked value is left out,
+    so a condition on it stays unknown."""
+    stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]
+    out: dict[str, str] = {}
+    for p in stack.get("Parameters") or []:
+        value = p.get("ResolvedValue", p.get("ParameterValue"))
+        if isinstance(value, str) and value != "****":
+            out[p["ParameterKey"]] = value
+    parts = str(stack.get("StackId", "")).split(":")
+    if len(parts) >= 6 and parts[0] == "arn":
+        out["AWS::Partition"], out["AWS::Region"], out["AWS::AccountId"] = (
+            parts[1],
+            parts[3],
+            parts[4],
+        )
+    return out
+
+
+def _is_literal(node: Any) -> bool:
+    """A template value that reads the same in every deployment."""
+    if isinstance(node, (str, int, float, bool)):
+        return True
+    return node == {"Ref": "AWS::NoValue"}
+
+
+def _custom_attribute(
+    node: Any, conditions: dict[str, bool] | None = None
+) -> tuple[str, str] | None:
+    """``(logical id, attribute)`` a template value takes with ``GetAtt``.
+
+    Through an ``Fn::If`` only the branch the deployment took counts: the one
+    its condition, in ``conditions``, selects. When the condition is not known
+    the ``GetAtt`` branch counts only if the other branch is a literal, which
+    is the same on both sides and so never one of two values that differ. A
+    branch that refers to another resource (``!Ref CustomerManagedEncryptionKey``
+    beside ``!GetAtt CustomerManagedKmsKeyCheck.KeyArn``) makes the attribute
+    unknown, so the values are compared through that resource's own
+    placeholder instead of being named after an attribute nothing read."""
+    conditions = conditions or {}
     if not isinstance(node, dict) or len(node) != 1:
         return None
     if "Fn::GetAtt" in node:
@@ -741,9 +849,23 @@ def _custom_attribute(node: Any) -> tuple[str, str] | None:
         return None
     if "Fn::If" in node:
         branches = node["Fn::If"]
-        if isinstance(branches, list) and len(branches) == 3:
-            return _custom_attribute(branches[1]) or _custom_attribute(branches[2])
+        if not (isinstance(branches, list) and len(branches) == 3):
+            return None
+        name, when_true, when_false = branches
+        taken = conditions.get(name) if isinstance(name, str) else None
+        if taken is not None:
+            return _custom_attribute(when_true if taken else when_false, conditions)
+        for branch, other in ((when_true, when_false), (when_false, when_true)):
+            attr = _custom_attribute(branch, conditions)
+            if attr is not None and _is_literal(other):
+                return attr
     return None
+
+
+def _key_id(value: str) -> str:
+    """A KMS key ARN's key id; any other value as it is."""
+    key = KMS_KEY_ARN.match(value)
+    return key.group(1) if key else value
 
 
 def custom_attribute_values(
@@ -751,12 +873,18 @@ def custom_attribute_values(
     left: Any,
     right: Any,
     is_custom_target: Callable[[str], str | None],
+    conditions: dict[str, bool] | None = None,
+    named: frozenset[str] | set[str] = frozenset(),
 ) -> list[tuple[str, str, str]]:
     """``(cfn value, terraform value, placeholder)`` for each value both reads
     hold where the template takes an attribute of a custom resource: Cloud
     Control cannot read the custom resource, so its attribute (a Bedrock Data
     Automation project ARN) is recognised where the template uses it. Only maps
-    are followed; the two values must differ and both be strings."""
+    are followed; the two values must differ and both be strings. ``conditions``
+    decides which branch of an ``Fn::If`` was taken (``_custom_attribute``). A
+    value that is already a name in ``named`` (a paired physical id, or the key
+    id of a key ARN that is one) keeps that name: it is a resource the
+    comparison knows, not the custom resource's attribute."""
     out: list[tuple[str, str, str]] = []
     if not (isinstance(template_props, dict) and isinstance(left, dict)):
         return out
@@ -765,15 +893,22 @@ def custom_attribute_values(
     for key, node in template_props.items():
         if key not in left or key not in right:
             continue
-        attr = _custom_attribute(node)
+        attr = _custom_attribute(node, conditions)
         if attr is not None:
             identity = is_custom_target(attr[0])
             a, b = left[key], right[key]
-            if identity and _generated_pair(a, b):
+            if (
+                identity
+                and _generated_pair(a, b)
+                and _key_id(a) not in named
+                and _key_id(b) not in named
+            ):
                 out.append((a, b, f"<{identity}.{attr[1]}>"))
             continue
         out.extend(
-            custom_attribute_values(node, left[key], right[key], is_custom_target)
+            custom_attribute_values(
+                node, left[key], right[key], is_custom_target, conditions, named
+            )
         )
     return out
 
@@ -829,6 +964,9 @@ def compare(
             continue  # a stack ARN ends in its id, or in "terraform"
         subs.extend((alias, f"<{a.identity}>") for alias in aliases(a.physical_id))
         subs.extend((alias, f"<{a.identity}>") for alias in aliases(b.physical_id))
+    #: Every name a paired resource already has: a value holding one is that
+    #: resource, never a custom resource's attribute.
+    paired_names = {old for old, _ in subs if old}
     ids_cfn = ids_tf = None
     templates: Callable[[str], dict] = lambda _path: {}  # noqa: E731
     if cfn is not None:
@@ -873,6 +1011,31 @@ def compare(
                 "custom resource attributes in it are compared as written"
             )
             return {}
+
+    condition_values: dict[str, dict[str, bool]] = {}
+
+    def stack_conditions(stack: str) -> dict[str, bool]:
+        """The conditions of the CloudFormation stack at ``stack`` that its
+        parameters decide, for the ``Fn::If`` branches around a custom
+        resource's attribute. The Terraform side is assumed to take the same
+        branches, since the tier deploys both with the same parameters. A read
+        that fails is reported and leaves every condition unknown, which can
+        only leave values compared as written, never hide a difference."""
+        if stack not in condition_values:
+            found: dict[str, bool] = {}
+            section = custom_template(stack).get("Conditions")
+            if section and cfn is not None and stack in cfn_side[1]:
+                try:
+                    params = stack_parameters(cfn, cfn_side[1][stack])
+                except Exception as exc:  # noqa: BLE001 - reported, the run goes on
+                    log(
+                        f"parameters of {stack or 'the main stack'} not read ({exc}); "
+                        "its conditions are treated as unknown"
+                    )
+                else:
+                    found = resolve_conditions(section, params)
+            condition_values[stack] = found
+        return condition_values[stack]
 
     used: set[tuple[str, str]] = set()
     #: (stack, logical id) of each pair compared, and of each queue whose
@@ -943,7 +1106,12 @@ def compare(
         # An attribute of a custom resource, where the template reads it.
         template = custom_template(a.stack).get("Resources", {}).get(a.logical_id)
         for x, y, tag in custom_attribute_values(
-            (template or {}).get("Properties"), left, right, custom_target(a.stack)
+            (template or {}).get("Properties"),
+            left,
+            right,
+            custom_target(a.stack),
+            stack_conditions(a.stack) if template else None,
+            paired_names,
         ):
             subs.extend(((x, tag), (y, tag)))
     names = Substitutions(subs)
