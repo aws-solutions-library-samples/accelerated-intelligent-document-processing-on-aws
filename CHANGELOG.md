@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- The Error Analyzer reports only this stack's services and only the named document's log lines. The performance tool no longer includes another stack whose name merely starts with this one's, and the document log search, when no Lambda request id matches, looks for the document's full object key rather than its file name. The documentation now states that the performance tool is open to every agent user and that the Analytics agent describes tables from the active configuration profile while query rows stay limited to the user's access. See [Agent tools answer as the caller](docs/rbac.md#agent-tools-answer-as-the-caller).
+
 ## [0.6.17]
 
 ### Added

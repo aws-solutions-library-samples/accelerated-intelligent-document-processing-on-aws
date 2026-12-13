@@ -982,6 +982,29 @@ class TestServiceMapIsThisStacksOwn:
         assert not _belongs_to_stack({"Name": "OtherStack-OCR"}, "MyStack")
         assert not _belongs_to_stack({"Name": "MyStack-OCR"}, "")
 
+    def test_a_stack_whose_name_merely_starts_with_this_ones_is_left_out(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("AWS_STACK_NAME", "idp")
+        end = datetime.now(timezone.utc)
+        with _fixed_thresholds():
+            result = _analyze_service_performance(
+                self._client(
+                    ["idp-OCRFunction-abc", "idpx-OCRFunction-def", "idp2-Workflow"]
+                ),
+                end - timedelta(hours=1),
+                end,
+                stack_name="idp",
+            )
+        assert [a["name"] for a in result["service_analysis"]] == [
+            "idp-OCRFunction-abc"
+        ]
+        assert result["services_found"] == 1
+
+    def test_a_node_named_exactly_for_the_stack_is_kept(self):
+        assert _belongs_to_stack({"Name": "idp"}, "idp")
+        assert not _belongs_to_stack({"Name": "idpx"}, "idp")
+
 
 @pytest.mark.unit
 class TestXrayFilterString:

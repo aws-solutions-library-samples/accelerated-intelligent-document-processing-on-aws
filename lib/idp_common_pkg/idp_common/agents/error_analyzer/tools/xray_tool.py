@@ -606,14 +606,23 @@ def xray_filter_string(value: str) -> str:
 def _belongs_to_stack(service: Dict[str, Any], stack_name: str) -> bool:
     """Whether a service-map node is one of this deployment's own.
 
-    CloudFormation names the deployment's functions and state machines with the
-    stack name first (a nested stack's name starts with its parent's), so a node
-    whose name starts with it is the stack's. Anything else in the account,
+    CloudFormation names the deployment's functions and state machines
+    ``<stack>-<LogicalId>-<suffix>`` (a nested stack's name is
+    ``<parent>-<LOGICALID>-<suffix>``), so a node is the stack's when its name is
+    the stack name or starts with the stack name followed by a hyphen. A bare
+    prefix match is not enough: for a stack ``idp`` it would also keep the nodes
+    of ``idpx`` or ``idp2`` in the same account. Anything else in the account,
     including the shared AWS service nodes every application's edges lead to, is
     left out.
+
+    A name rule cannot tell a stack from another whose name extends it with a
+    hyphen: for a stack ``idp``, the nodes of a stack named ``idp-prod`` are
+    kept too.
     """
+    if not stack_name:
+        return False
     name = str(service.get("Name") or "")
-    return bool(stack_name) and name.startswith(stack_name)
+    return name == stack_name or name.startswith(stack_name + "-")
 
 
 def _analyze_service_performance(
