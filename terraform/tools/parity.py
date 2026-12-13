@@ -848,6 +848,32 @@ def compare(
 
         return found
 
+    #: Stacks holding a custom resource on both sides: the only ones whose
+    #: template is read to recognise a custom resource's attributes.
+    custom_stacks = {
+        k[0]
+        for k in both
+        if is_custom(cfn_all[k].cfn_type) and is_custom(tf_all[k].cfn_type)
+    }
+    unread_templates: dict[str, dict] = {}
+
+    def custom_template(stack: str) -> dict:
+        """The stack's template, for its custom resources' attributes. A read
+        that fails is reported and leaves those attributes unrecognised, so
+        the values holding them are reported as differences: a failure here
+        can only add findings, never hide one, and it does not stop the run."""
+        if stack not in custom_stacks or cfn is None or stack in unread_templates:
+            return {}
+        try:
+            return templates(stack)
+        except Exception as exc:  # noqa: BLE001 - reported, the run goes on
+            unread_templates[stack] = {}
+            log(
+                f"template of {stack or 'the main stack'} not read ({exc}); "
+                "custom resource attributes in it are compared as written"
+            )
+            return {}
+
     used: set[tuple[str, str]] = set()
     #: (stack, logical id) of each pair compared, and of each queue whose
     #: policy was read on both sides.
@@ -915,9 +941,9 @@ def compare(
                 tag = f"<{a.identity}.{prop}>"
                 subs.extend(((left[prop], tag), (right[prop], tag)))
         # An attribute of a custom resource, where the template reads it.
-        template = templates(a.stack).get("Resources", {}).get(a.logical_id) or {}
+        template = custom_template(a.stack).get("Resources", {}).get(a.logical_id)
         for x, y, tag in custom_attribute_values(
-            template.get("Properties"), left, right, custom_target(a.stack)
+            (template or {}).get("Properties"), left, right, custom_target(a.stack)
         ):
             subs.extend(((x, tag), (y, tag)))
     names = Substitutions(subs)
