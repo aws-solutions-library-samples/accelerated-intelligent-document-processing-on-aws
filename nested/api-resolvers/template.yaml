@@ -3052,6 +3052,8 @@ Resources:
           # Records which user each knowledge base session belongs to.
           CHAT_SESSION_OWNERS_TABLE: !Ref ChatSessionOwnersTableName
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
+          # Read to tell whether a cited document was submitted by a Test Studio run.
+          TRACKING_TABLE: !Ref TrackingTableName
           GUARDRAIL_ID_AND_VERSION:
             !If [
               HasGuardrail,
@@ -3074,6 +3076,11 @@ Resources:
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ChatSessionOwnersTableName}"
+            # Read a cited document's tracking row and its Test Studio run record.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
             - Effect: Allow
               Action:
                 - "bedrock:InvokeModel"
@@ -4788,6 +4795,18 @@ Resources:
         gatewayresponse.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
         gatewayresponse.header.X-Frame-Options: "'DENY'"
         gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+      # A fixed body naming only the response type (UNAUTHORIZED, ACCESS_DENIED,
+      # THROTTLED, ...). API Gateway's default body is the service's own error
+      # message, which for a signed request repeats the request and the caller's
+      # role. Clients read the status code; the dispatcher's own errors are
+      # integration responses and are not affected. The same body is keyed under
+      # each content type a client may ask for, as on the S3 proxy methods below.
+      ResponseTemplates:
+        application/json: '{"message":"$context.error.responseType"}'
+        application/xml: '{"message":"$context.error.responseType"}'
+        text/xml: '{"message":"$context.error.responseType"}'
+        text/html: '{"message":"$context.error.responseType"}'
+        text/plain: '{"message":"$context.error.responseType"}'
 
   HttpApiGatewayResponse5xx:
     Type: AWS::ApiGateway::GatewayResponse
@@ -4802,6 +4821,13 @@ Resources:
         gatewayresponse.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
         gatewayresponse.header.X-Frame-Options: "'DENY'"
         gatewayresponse.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
+      # A fixed body, for the same reason as HttpApiGatewayResponse4xx.
+      ResponseTemplates:
+        application/json: '{"message":"Internal server error"}'
+        application/xml: '{"message":"Internal server error"}'
+        text/xml: '{"message":"Internal server error"}'
+        text/html: '{"message":"Internal server error"}'
+        text/plain: '{"message":"Internal server error"}'
 
   # ---- Web UI S3 proxy (ServeWebUI=true / WebUIHosting=APIGateway) ----
   # Serve the React SPA from the Web UI bucket directly through this REST API,

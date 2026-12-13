@@ -294,6 +294,15 @@ For a caller without Test Studio:
   whose document row is gone is refused on its key. `getDocument` refuses a missing
   key under a run's folder too, so the answer does not say which test-run documents
   exist.
+- **Knowledge Base answers that draw on them are withheld.** The knowledge base
+  indexes the whole Output bucket, so `queryKnowledgeBase` checks every document an
+  answer cites. When one is a test-run document, its reference is removed and the
+  generated answer is replaced by a message saying it drew on documents the caller
+  does not have access to, because the text was written from them; references to
+  other documents stay. A citation that cannot be checked withholds the answer the
+  same way, and the Bedrock session behind a withheld answer is not continued. The
+  rule reads what the answer cites, so a passage the model used without citing it
+  is not seen.
 - **The web UI follows.** Test Studio is not routed for them, and the Document
   List does not offer its Production / Test Studio source control.
 
@@ -1248,7 +1257,7 @@ enforcement itself is Layer 2.
 | `getTestRun`, `getTestRuns`, `getTestRunStatus`, `compareTestRuns`, `getTestSets`, `validateTestFileName` | Admin, Author |
 | `listFinetuningJobs`, `getFinetuningJob` | All authenticated — whole-deployment job, model and deployment state, with no per-caller scope (the rows record no owner). The UI surfaces them to Admin and Author only. The projection deliberately carries no dataset location, and `finetuning_jobs_resolver/test_projected_keys.py` pins its key set so that cannot change silently |
 | `validateTestSetForFinetuning`, `listAvailableModels` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, so default-deny refuses them to every caller including Admin |
-| `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one |
+| `queryKnowledgeBase` | Any assigned group (`ANY_GROUP`); the resolver itself has no group check (GAP-02), so the dispatcher's floor is the only one. For a caller without Test Studio, an answer citing a Test Studio run document is withheld (see [Test Studio run documents](#test-studio-run-documents)) |
 | `sendChatDocumentMessage` | Any assigned group (`ANY_GROUP`), on the REST route and, from the verified ID token, on the chat Function URL. Both register the session id to the caller or refuse it when another user owns it, and forward the caller's verified claims, from which the processor enforces `allowedConfigVersions` scope on the target document; a scope it cannot evaluate denies the turn. A `modelId` the chat panel does not offer is refused with a 400 (see [Document chat runs on an offered model](#document-chat-runs-on-an-offered-model)) |
 | `onChatDocumentMessageUpdate` | **Not reachable.** Declared in `schema.graphql` and routed from nowhere, and the manifest the dispatcher authorizes against carries no subscription fields at all, so default-deny refuses it to every caller including Admin. Its one UI call site is gated off under the `httpapi` transport; replies arrive over the streaming Function URL instead |
 | `listUsers` | **Admin** — it returns every user's email and role. A non-admin reads their own record through `getMyProfile` instead |
