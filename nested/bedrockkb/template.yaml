@@ -310,6 +310,15 @@ Resources:
         logger = logging.getLogger()
         logger.setLevel(getattr(logging, log_level))
         
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):
             logger.info(event)  
             properties = event['ResourceProperties']
@@ -326,7 +335,7 @@ Resources:
             else:
                 output = output[:32]
             responseData = {'OutputString': output}                                            
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData)
+            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -384,12 +393,21 @@ Resources:
         logger = logging.getLogger()
         logger.setLevel(getattr(logging, log_level))
         
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):
           logger.info(event)
           urls = event['ResourceProperties'].get('WebCrawlerURLs', '').split(',')
           seedUrls = [{'Url': url.strip()} for url in urls]
           responseData = {'SeedUrls': seedUrls}
-          cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData)
+          cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel

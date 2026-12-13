@@ -1224,3 +1224,144 @@ def test_verify_judges_with_the_upgrade_rules_and_the_recorded_roles():
     assert "compare_bucket(" in verify and "tmt.compare_objects(" not in verify
     assert "judge=upgrade_item_change" in verify
     assert 'self.ctx["bucketRoles"]' in inspect.getsource(tut.Run.phase_snapshot_before)
+
+
+# -- a bridge record whose only change is a per-run physical id ---------------
+#
+# A custom-resource handler that chooses no physical id gets the invocation's log
+# stream name from cfnresponse, so the record changes on every Update. The rule is
+# derived from the record's own id before the upgrade rather than from a list of
+# names, so a handler that reports a stable id is still held to it.
+
+LOG_STREAM_IDS = (
+    "2026/12/13/[$LATEST]" + "0123456789abcdef" * 2,
+    "2026/12/13/rv18tfup17-FccDatasetDeployerFunction-AbC123[$LATEST]"
+    + "fedcba9876543210" * 2,
+    "2026/12/13/[7]" + "a" * 32,
+)
+
+
+@pytest.mark.parametrize("stream", LOG_STREAM_IDS)
+def test_a_log_stream_name_is_recognised_as_a_defaulted_id(stream):
+    assert tut.LAMBDA_LOG_STREAM_NAME.fullmatch(stream)
+
+
+@pytest.mark.parametrize(
+    "stable",
+    [
+        "rv18tfup17-FccDatasetDeployment",
+        "s3vectors://bucket/index",
+        "rv18tfup17-ui-build:0b1c2d3e-0000-4000-8000-000000000000",
+        "2026/12/13/[$LATEST]" + "0" * 31,
+    ],
+)
+def test_a_chosen_id_is_not_a_defaulted_one(stable):
+    assert not tut.LAMBDA_LOG_STREAM_NAME.fullmatch(stable)
+
+
+def test_only_a_record_that_held_a_log_stream_name_qualifies():
+    key = "state/s/{}.json"
+    before = {
+        key.format("Fcc"): LOG_STREAM_IDS[1],
+        key.format("Stable"): "s-Stable",
+        key.format("Same"): LOG_STREAM_IDS[0],
+        key.format("Unread"): LOG_STREAM_IDS[2],
+    }
+    after = {
+        key.format("Fcc"): "s-Fcc",
+        key.format("Stable"): "s-Stable-2",
+        key.format("Same"): LOG_STREAM_IDS[0],
+        key.format("Unread"): None,
+    }
+    assert tut.defaulted_physical_id_keys(before, after) == [key.format("Fcc")]
+
+
+def test_compare_bucket_accounts_for_a_defaulted_id_in_a_bridge_bucket_only():
+    role, before, after = _bucket("cfn_bridge:root")
+    key = "state/tfup/FccDatasetDeployment.json"
+    before[key] = {"etag": '"1"', "size": 107}
+    after[key] = {"etag": '"2"', "size": 52}
+
+    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+    cmp = tut.compare_bucket(role, before, after, [key])
+    assert cmp["changed"] == []
+    assert {"key": key, "kind": "changed", "rule": "bridge-log-stream-physical-id"} in (
+        cmp["expectedRewrites"]
+    )
+    assert (
+        key
+        in tut.compare_bucket("configuration_bucket", before, after, [key])["changed"]
+    )
+
+
+class _Body:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self):
+        return self.data
+
+
+class _RecordStore:
+    """An S3 client holding bridge records, recording which keys were read."""
+
+    def __init__(self, ids):
+        self.ids = ids
+        self.read = []
+
+    def get_object(self, Bucket, Key):
+        self.read.append((Bucket, Key))
+        if Key not in self.ids:
+            raise KeyError(Key)
+        return {"Body": _Body(json.dumps({"PhysicalResourceId": self.ids[Key]}))}
+
+
+def test_the_run_reads_the_records_and_finds_the_defaulted_ones(tmp_path):
+    run = tut.Run(_settings(tmp_path))
+    run.ctx["bucketRoles"] = {"bridge": "cfn_bridge", "data": "output_bucket"}
+    fcc, ui = "state/s/FccDatasetDeployment.json", "state/s/Stable.json"
+    snap_before = {
+        "buckets": {
+            "bridge": {
+                fcc: {"etag": '"1"', "size": 1},
+                ui: {"etag": '"1"', "size": 1},
+                "terraform/cfn-resource-directory.json": {"etag": '"1"', "size": 1},
+            },
+            "data": {"state/s/X.json": {"etag": '"1"', "size": 1}},
+        }
+    }
+    store = _RecordStore({fcc: LOG_STREAM_IDS[0], ui: "s-Stable"})
+    run._boto_cache["s3"] = store
+    run.ctx["bridgeRecordIds"] = run.bridge_record_ids(snap_before)
+    # Only bridge records, in bridge buckets, are read.
+    assert run.ctx["bridgeRecordIds"] == {
+        "bridge": {fcc: LOG_STREAM_IDS[0], ui: "s-Stable"}
+    }
+
+    snap_after = json.loads(json.dumps(snap_before))
+    snap_after["buckets"]["bridge"][fcc]["etag"] = '"2"'
+    snap_after["buckets"]["bridge"][ui]["etag"] = '"2"'
+    store.ids = {fcc: "s-FccDatasetDeployment", ui: "s-Stable-new"}
+    store.read = []
+    assert run.defaulted_record_ids(snap_before, snap_after) == {"bridge": [fcc]}
+    # After the upgrade it reads back only the records that changed.
+    assert sorted(k for _b, k in store.read) == sorted([fcc, ui])
+
+
+def test_a_snapshot_without_record_ids_accounts_for_no_defaulted_id(tmp_path):
+    run = tut.Run(_settings(tmp_path))
+    run.ctx["bucketRoles"] = {"bridge": "cfn_bridge"}
+    key = "state/s/FccDatasetDeployment.json"
+    before = {"buckets": {"bridge": {key: {"etag": '"1"', "size": 1}}}}
+    after = {"buckets": {"bridge": {key: {"etag": '"2"', "size": 1}}}}
+    run._boto_cache["s3"] = _RecordStore({})
+    assert run.defaulted_record_ids(before, after) == {}
+
+
+def test_verify_and_the_snapshot_use_the_record_ids():
+    import inspect
+
+    assert "self.defaulted_record_ids(" in inspect.getsource(tut.Run.phase_verify)
+    assert 'self.ctx["bridgeRecordIds"]' in inspect.getsource(
+        tut.Run.phase_snapshot_before
+    )
