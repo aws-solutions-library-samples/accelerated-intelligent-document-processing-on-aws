@@ -59,6 +59,7 @@ from .workflow_fixtures import (
 pytestmark = pytest.mark.unit
 
 INPUT, OUTPUT = "idp-input", "idp-output"
+TEST_SET = "idp-test-set"
 ARN = "arn:aws-test:lambda:us-east-1:111122223333:function:idp-workflow-steps"
 TOKEN = "AQB-secret-task-token-value"
 ADMIN = wf.Principal("user", "sub-admin", frozenset({"Admin"}))
@@ -159,7 +160,7 @@ def aws(monkeypatch):
     monkeypatch.delenv("AWS_REGION", raising=False)
     with mock_aws():
         s3 = boto3.client("s3")
-        for bucket in (INPUT, OUTPUT, "someone-else"):
+        for bucket in (INPUT, OUTPUT, TEST_SET, "someone-else"):
             s3.create_bucket(Bucket=bucket)
         resource = boto3.resource("dynamodb")
         cases = CaseStore(make_table(resource, "cases", gsi=True))
@@ -187,6 +188,7 @@ def aws(monkeypatch):
             input_bucket=INPUT,
             source_buckets=frozenset({INPUT, OUTPUT}),
             profile_exists=profile_exists,
+            test_set_bucket=TEST_SET,
         )
         service = DocumentDynamoDBService(table_name="tracking")
         signal = DocumentSignal(
@@ -327,7 +329,7 @@ def test_identifiers_that_cannot_be_inline_metadata_go_in_a_sidecar(aws):
 @pytest.mark.parametrize(
     ("document", "profile", "status", "needle"),
     [
-        ("s3://someone-else/claim.pdf", "claims", "refer", "bucket this stack"),
+        ("s3://someone-else/claim.pdf", "claims", "refer", "bucket this case"),
         ("https://example.com/claim.pdf", "claims", "refer", "not an s3:// URI"),
         (f"s3://{INPUT}/staging/claim A.pdf", "nope", "refer", "not a configuration"),
         (f"s3://{INPUT}/missing.pdf", "claims", "info_not_found", "does not exist"),
@@ -587,6 +589,39 @@ def test_a_calibration_document_is_a_test_studio_submission(aws):
     assert head["Metadata"]["config-version"] == "claims"
     waiting = aws["cases"].table.get_item(Key=docwait_key(target))["Item"]
     assert waiting["calibration"] == "cr-1"
+
+
+def test_only_a_calibration_case_reads_the_test_set_bucket(aws):
+    aws["s3"].put_object(Bucket=TEST_SET, Key="cases/x.pdf", Body=b"%PDF")
+    document = f"s3://{TEST_SET}/cases/x.pdf"
+    args = {"document": document, "taskToken": TOKEN, "enteredTime": "t1"}
+
+    # A production or test case naming the TestSetBucket is refused like any
+    # bucket outside its sources, and nothing is copied.
+    case = _case(aws["cases"])
+    result = aws["submitter"].submit(case, "read", STEP, args)
+    assert result["status"] == "refer"
+    assert "bucket this case may not read" in result["reason"]
+    assert aws["sfn"].sent[TOKEN] == {"ok": result}
+    error = aws["cases"].events(case["caseId"])[-1]
+    assert error["type"] == "error" and error["output"]["code"] == "DocumentRefused"
+    assert "Contents" not in aws["s3"].list_objects_v2(
+        Bucket=INPUT, Prefix="workflows/"
+    )
+
+    # A calibration case reads the same object.
+    calibrated = _case(aws["cases"])
+    result = aws["submitter"].submit(
+        calibrated,
+        "read",
+        STEP,
+        {**args, "taskToken": "calibration-token"},
+        calibration="run-1",
+    )
+    assert result["status"] == "submitted"
+    target = f"workflows/{calibrated['caseId']}/read/x.pdf"
+    head = aws["s3"].head_object(Bucket=INPUT, Key=target)
+    assert head["Metadata"]["submission-source"] == "test-studio"
 
 
 @pytest.mark.parametrize(
@@ -1128,7 +1163,7 @@ def test_a_refused_document_refers_without_waiting(world):
     assert "read.route" in machine.visited and "read.error" not in machine.visited
     assert output["output"]["verdict"] == "refer"
     reason = output["output"]["reasons"][0]["text"]
-    assert "bucket this stack does not own" in reason
+    assert "bucket this case may not read" in reason
 
 
 # --- metrics ---------------------------------------------------------------------------

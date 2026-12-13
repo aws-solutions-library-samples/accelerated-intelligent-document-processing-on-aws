@@ -299,10 +299,14 @@ class DocumentSubmitter:
     tokens: TaskTokens
     #: The stack's InputBucket: where documents are submitted.
     input_bucket: str
-    #: Every bucket a source may be read from (the InputBucket and the OutputBucket).
+    #: Every bucket any case's source may be read from (the InputBucket and the
+    #: OutputBucket).
     source_buckets: frozenset[str]
     #: Whether a configuration profile (version) of this name exists on the stack.
     profile_exists: Callable[[str], bool]
+    #: The stack's TestSetBucket, a source for calibration cases only. Empty where the
+    #: stack names none.
+    test_set_bucket: str = ""
     clock: Callable[[], float] = field(default=time.time, repr=False)
 
     def submit(
@@ -346,7 +350,9 @@ class DocumentSubmitter:
 
     # --- the source ---------------------------------------------------------------
 
-    def _source(self, step_id: str, document: Any) -> tuple[str, str]:
+    def _source(
+        self, step_id: str, document: Any, calibration: str = ""
+    ) -> tuple[str, str]:
         if document is None or (isinstance(document, str) and not document.strip()):
             raise StepRefusal(
                 f"the document of {step_id} is missing",
@@ -363,10 +369,16 @@ class DocumentSubmitter:
             raise StepRefusal(f"the document of {step_id} is not an s3:// URI")
         else:
             bucket, key = self.input_bucket, text.lstrip("/")
-        if bucket not in self.source_buckets:
+        calibration_source = (
+            bool(calibration)
+            and bool(self.test_set_bucket)
+            and bucket == self.test_set_bucket
+        )
+        if bucket not in self.source_buckets and not calibration_source:
             raise StepRefusal(
-                f"the document of {step_id} is in a bucket this stack does not own; "
-                "a document step reads only the stack's input and output buckets"
+                f"the document of {step_id} is in a bucket this case may not read; "
+                "a document step reads only the stack's input and output buckets, "
+                "and a calibration case also its test set bucket"
             )
         if not key or key.endswith("/"):
             raise StepRefusal(f"the document of {step_id} names no object")
@@ -457,7 +469,7 @@ class DocumentSubmitter:
                 f"{step_id} names profile {profile!r}, which is not a configuration "
                 "profile of this stack"
             )
-        bucket, key = self._source(step_id, args.get("document"))
+        bucket, key = self._source(step_id, args.get("document"), calibration)
         head = self._head(step_id, bucket, key)
         target = workflow_key(case_id, step_id, key)
         entered = str(args.get("enteredTime") or "")

@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Workflow `run_profile` steps read from the Test Set bucket only for calibration cases, and service roles no longer see test cases.** A production or ordinary test case whose document names the Test Set bucket is now refused like any bucket outside the stack's Input and Output buckets, and a `verdict-confirmer` service role gets "not found" from `getCase` and `confirmCaseVerdict` for a test case, as every caller outside Admin and Author already did. Workflows is a preview and off by default. **Action:** none. See [Workflows design](docs/workflows-design.md) and [Workflows API](docs/workflows-api.md).
+
 ## [0.6.17]
 
 ### Added

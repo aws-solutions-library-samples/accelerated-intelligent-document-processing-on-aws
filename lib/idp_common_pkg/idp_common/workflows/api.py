@@ -400,17 +400,20 @@ class Api:
             case = self.cases.get_case(case_id)
         except CaseNotFound as error:
             raise NotFound(f"case {case_id} not found") from error
+        # Test cases (every calibration case among them) are seen only by Admin and
+        # Author, for every kind of principal: no service role sees one, whatever
+        # else its roles admit. Not-found and not-yours answer alike.
+        if case["test"] and not sees_test_cases(principal):
+            raise NotFound(f"case {case_id} not found")
         if principal.kind == "service":
             # A case-starter reads only what it started; a verdict-confirmer reads any
-            # case, because confirming is its purpose and the claim system holds the
-            # case number. Not-found and not-yours answer alike.
+            # production case, because confirming is its purpose and the claim system
+            # holds the case number.
             if (
                 "verdict-confirmer" not in principal.roles
                 and case["startedBy"] != principal.actor()
             ):
                 raise NotFound(f"case {case_id} not found")
-        elif case["test"] and not sees_test_cases(principal):
-            raise NotFound(f"case {case_id} not found")
         return case
 
     # --- handlers ---------------------------------------------------------------------
