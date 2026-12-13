@@ -3440,6 +3440,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-mcp-credential-manager"
       CodeUri: src/lambda/mcp_credential_manager/
@@ -14317,6 +14319,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -14372,6 +14376,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (bucket name, prefix, log level)"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -17886,6 +17892,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (Cognito pool and group IDs)"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12
@@ -18035,6 +18043,7 @@ Resources:
       MemorySize: 512
       Timeout: 60
       Tags:
+        idp:api-resolver: "true"
         # Data plane — per-doc review completion. Fires once per finished
         # legacy review, resubmitting the document to the DocumentQueue for its
         # downstream run. See docs/reporting-sql-layer.md §10.3.
@@ -18688,6 +18697,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningJobsResolver"
