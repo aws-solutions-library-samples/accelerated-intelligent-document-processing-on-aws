@@ -695,6 +695,7 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
+- A stack with a Knowledge Base also keeps two IAM roles, which cost nothing but count against the account's role quota; see [The retained Knowledge Base roles](#the-retained-knowledge-base-roles)
 
 **Force Delete All Behavior:**
 
@@ -944,6 +945,51 @@ buckets with its encryption intact. Once you no longer need any of the retained 
    ```bash
    aws kms schedule-key-deletion --key-id <key-id> --pending-window-in-days 7
    ```
+
+#### The retained Knowledge Base roles
+
+A stack deployed with a Knowledge Base (`DocumentKnowledgeBase` left at
+`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) keeps two IAM roles when it is
+deleted: `StartIngestionJobFunctionRole`, the role of the function that starts the
+Knowledge Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge
+Scheduler uses to start them on a schedule. Both are `DeletionPolicy: Retain` in
+`nested/bedrockkb/template.yaml`, so that deleting the stack does not need the
+deploying principal to hold `iam:DeleteRole`. Nothing uses either role once the stack
+is gone, and they cost nothing, but each deleted stack leaves one pair, and they count
+against the account's IAM role quota. `delete` does not remove them, with or without
+`--force-delete-all`, and a Terraform delete keeps them too and lists them.
+
+To remove a deleted stack's pair:
+
+1. Find the role names. They are the physical ids of the two resources in the
+   stack's `DOCUMENTKB` nested stack, which CloudFormation still answers for about 90
+   days after the delete when given the stack id. Find the deleted root stack's id
+   with `aws cloudformation list-stacks --stack-status-filter DELETE_COMPLETE`, then:
+
+   ```bash
+   aws cloudformation describe-stack-resource --stack-name <root-stack-id> \
+     --logical-resource-id DOCUMENTKB --query StackResourceDetail.PhysicalResourceId
+   aws cloudformation list-stack-resources --stack-name <nested-stack-id> \
+     --query "StackResourceSummaries[?LogicalResourceId=='StartIngestionJobFunctionRole' || LogicalResourceId=='DataSourceSchedulerRole'].PhysicalResourceId"
+   ```
+
+   Run the same two commands before you delete the stack if you want the names in
+   hand first. After the 90 days, the names start with the stack name and contain
+   `StartIngestionJob` or `DataSourceScheduler`; check that no stack with that name
+   exists in any Region you use before deleting a role found that way.
+2. Delete each role's inline policies and detach its managed policy, then delete it:
+
+   ```bash
+   aws iam list-role-policies --role-name <role-name>
+   aws iam delete-role-policy --role-name <role-name> --policy-name <policy-name>
+   aws iam list-attached-role-policies --role-name <role-name>
+   aws iam detach-role-policy --role-name <role-name> --policy-arn <policy-arn>
+   aws iam delete-role --role-name <role-name>
+   ```
+
+A role deployed with a [permissions boundary](./aws-services-and-roles.md#enterprise-deployment-considerations) (`PermissionsBoundaryArn`) names that
+policy, and IAM refuses to delete a policy a role still names, so delete the roles
+before the boundary policy if you are removing both.
 
 #### Deleting a Terraform deployment
 

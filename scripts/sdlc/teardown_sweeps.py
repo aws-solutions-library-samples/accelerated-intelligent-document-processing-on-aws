@@ -1,0 +1,306 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""What a CloudFormation stack delete leaves behind, removed once the stack is gone.
+
+Shared by every live-test driver that deletes an IDP stack it deployed: the
+integration run, the deploy-variant stack tests and the template-transform tests
+(through ``codebuild_deployment.cleanup_stack``) and the Continuum run
+(``continuum_pentest.teardown``). Two kinds of resource outlive a successful
+stack delete:
+
+* **The Knowledge Base helper roles.** ``nested/bedrockkb/template.yaml`` declares
+  ``StartIngestionJobFunctionRole`` and ``DataSourceSchedulerRole``
+  ``DeletionPolicy: Retain``, so that deleting the stack does not need the
+  deployer's ``iam:DeleteRole`` (issue #315). That policy stays as it is; a test
+  driver, which does hold ``iam:DeleteRole``, deletes the two roles afterwards.
+* **Lambda VPC network interfaces.** A VPC-attached function's ENIs can stay in
+  ``available`` state after the function is deleted, and they hold their subnets
+  and security group.
+
+Both are selected by **this stack's own records**, read before the delete by
+:func:`record_stack`: the physical ids of the retained roles, and the names of the
+stack's Lambda functions, which Lambda writes into each ENI's description. Nothing
+is selected by a name prefix, so a same-prefixed stack of another run, or another
+product's resources in the account, cannot be reached. The roles are deleted only
+once every recorded stack id (the root and each nested stack) reads
+``DELETE_COMPLETE``.
+
+The clients are passed in and only boto3's method names are used, so the module
+has no dependency of its own: ``codebuild_deployment`` hands it boto3 clients and
+``continuum_pentest`` hands it adapters over the AWS CLI.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+#: The logical ids of the IAM roles an IDP stack keeps on deletion. Held equal to
+#: the set of `AWS::IAM::Role` resources with `DeletionPolicy: Retain` across the
+#: product templates by test_teardown_sweeps.py, so a role retained later is either
+#: added here or fails that test.
+RETAINED_ROLE_LOGICAL_IDS = frozenset(
+    {"StartIngestionJobFunctionRole", "DataSourceSchedulerRole"}
+)
+
+#: Lambda's description of a VPC network interface it created for a function:
+#: the function name, then a UUID.
+LAMBDA_ENI_DESCRIPTION_RE = re.compile(
+    r"^AWS Lambda VPC ENI-(?P<function>.+)-"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+
+#: How long the ENI sweep waits for a recorded function's interfaces to detach.
+#: Lambda releases them asynchronously after the function is deleted.
+DEFAULT_ENI_WAIT_SECONDS = 600
+ENI_POLL_SECONDS = 30
+
+
+@dataclass
+class StackRecord:
+    """What a stack's teardown sweep needs, read while the stack still exists."""
+
+    stack_name: str
+    #: The root stack's id first, then every nested stack's.
+    stack_ids: List[str] = field(default_factory=list)
+    #: Physical names of the retained roles (RETAINED_ROLE_LOGICAL_IDS).
+    retained_roles: List[str] = field(default_factory=list)
+    #: Physical names of every Lambda function in the stack tree.
+    functions: List[str] = field(default_factory=list)
+    #: True when the stack did not exist, so there is nothing to sweep.
+    absent: bool = False
+
+
+def _error_code(exc: BaseException) -> str:
+    response = getattr(exc, "response", None) or {}
+    return str((response.get("Error") or {}).get("Code") or "")
+
+
+def _is_stack_absent(exc: BaseException) -> bool:
+    """CloudFormation answers a stack that does not exist with ValidationError."""
+    return _error_code(exc) == "ValidationError" or "does not exist" in str(exc)
+
+
+def _is_no_such_entity(exc: BaseException) -> bool:
+    return _error_code(exc) == "NoSuchEntity" or "NoSuchEntity" in str(exc)
+
+
+def _stack_resources(cf: Any, stack: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    kwargs: Dict[str, Any] = {"StackName": stack}
+    while True:
+        page = cf.list_stack_resources(**kwargs)
+        out += page.get("StackResourceSummaries") or []
+        token = page.get("NextToken")
+        if not token:
+            return out
+        kwargs["NextToken"] = token
+
+
+def record_stack(cf: Any, stack_name: str) -> StackRecord:
+    """Read the stack tree's ids, retained roles and functions BEFORE the delete.
+
+    Afterwards the stack's resource list is the only record of which roles and
+    functions were its own, and a deleted stack can be read only by its id, which
+    is therefore recorded too. Raises on anything but a stack that does not exist,
+    which returns ``absent=True``: the caller decides what an unreadable record
+    means, and must not read it as "nothing to sweep".
+    """
+    record = StackRecord(stack_name=stack_name)
+    try:
+        stacks = cf.describe_stacks(StackName=stack_name).get("Stacks") or []
+    except Exception as e:  # noqa: BLE001 - only an absent stack is answered here
+        if _is_stack_absent(e):
+            record.absent = True
+            return record
+        raise
+    if not stacks or stacks[0].get("StackStatus") == "DELETE_COMPLETE":
+        record.absent = True
+        return record
+    pending = [stacks[0].get("StackId") or stack_name]
+    while pending:
+        stack_id = pending.pop(0)
+        record.stack_ids.append(stack_id)
+        for res in _stack_resources(cf, stack_id):
+            kind = res.get("ResourceType")
+            physical = res.get("PhysicalResourceId") or ""
+            if not physical:
+                continue
+            if kind == "AWS::CloudFormation::Stack":
+                pending.append(physical)
+            elif (
+                kind == "AWS::IAM::Role"
+                and res.get("LogicalResourceId") in RETAINED_ROLE_LOGICAL_IDS
+            ):
+                record.retained_roles.append(physical)
+            elif kind == "AWS::Lambda::Function":
+                record.functions.append(physical)
+    return record
+
+
+def _stacks_still_standing(cf: Any, record: StackRecord) -> List[str]:
+    """Each recorded stack id not yet DELETE_COMPLETE, with its status."""
+    standing = []
+    for stack_id in record.stack_ids:
+        try:
+            stacks = cf.describe_stacks(StackName=stack_id).get("Stacks") or []
+        except Exception as e:  # noqa: BLE001 - absent is gone; anything else is unknown
+            if _is_stack_absent(e):
+                continue
+            standing.append(f"{stack_id} (status unreadable: {e})")
+            continue
+        status = stacks[0].get("StackStatus") if stacks else "DELETE_COMPLETE"
+        if status != "DELETE_COMPLETE":
+            standing.append(f"{stack_id} ({status})")
+    return standing
+
+
+def delete_role(iam: Any, role_name: str) -> bool:
+    """Strip a role's attachments and delete it. False when it was already gone."""
+    try:
+        attached = iam.list_attached_role_policies(RoleName=role_name)
+    except Exception as e:  # noqa: BLE001
+        if _is_no_such_entity(e):
+            return False
+        raise
+    for policy in attached.get("AttachedPolicies") or []:
+        iam.detach_role_policy(RoleName=role_name, PolicyArn=policy["PolicyArn"])
+    for name in iam.list_role_policies(RoleName=role_name).get("PolicyNames") or []:
+        iam.delete_role_policy(RoleName=role_name, PolicyName=name)
+    profiles = iam.list_instance_profiles_for_role(RoleName=role_name)
+    for profile in profiles.get("InstanceProfiles") or []:
+        iam.remove_role_from_instance_profile(
+            InstanceProfileName=profile["InstanceProfileName"], RoleName=role_name
+        )
+    iam.delete_role(RoleName=role_name)
+    return True
+
+
+def sweep_retained_roles(
+    record: StackRecord, cf: Any, iam: Any, log: Callable[[str], None] = print
+) -> List[str]:
+    """Delete the stack's retained roles once the whole stack tree is gone.
+
+    Returns findings: a role that would not delete, or roles left because a
+    recorded stack is still standing (a standing stack still owns them).
+    """
+    if not record.retained_roles:
+        return []
+    standing = _stacks_still_standing(cf, record)
+    if standing:
+        return [
+            f"retained roles of {record.stack_name} kept, because the stack is not "
+            f"deleted: {', '.join(standing)}; roles: "
+            f"{', '.join(sorted(record.retained_roles))}"
+        ]
+    findings = []
+    for role in sorted(record.retained_roles):
+        try:
+            if delete_role(iam, role):
+                log(f"[{record.stack_name}] ✅ Deleted retained role: {role}")
+        except Exception as e:  # noqa: BLE001 - reported per role
+            findings.append(f"retained role {role} not deleted: {e}")
+    return findings
+
+
+def _lambda_enis(ec2: Any, functions: List[str]) -> List[Dict[str, Any]]:
+    """The account's Lambda ENIs whose description names one of ``functions``."""
+    wanted = set(functions)
+    out = []
+    kwargs: Dict[str, Any] = {
+        "Filters": [{"Name": "description", "Values": ["AWS Lambda VPC ENI-*"]}]
+    }
+    while True:
+        page = ec2.describe_network_interfaces(**kwargs)
+        for eni in page.get("NetworkInterfaces") or []:
+            match = LAMBDA_ENI_DESCRIPTION_RE.match(eni.get("Description") or "")
+            if match and match.group("function") in wanted:
+                out.append(eni)
+        token = page.get("NextToken")
+        if not token:
+            return out
+        kwargs["NextToken"] = token
+
+
+def sweep_lambda_enis(
+    record: StackRecord,
+    ec2: Any,
+    log: Callable[[str], None] = print,
+    wait_seconds: int = DEFAULT_ENI_WAIT_SECONDS,
+    poll_seconds: int = ENI_POLL_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> List[str]:
+    """Delete the ``available`` Lambda ENIs of this stack's functions.
+
+    An interface still ``in-use`` is waited on for up to ``wait_seconds``, since
+    Lambda detaches it on its own after the function is gone; one still attached
+    at the deadline is reported, not forced. Returns findings.
+    """
+    if not record.functions:
+        return []
+    deadline = clock() + wait_seconds
+    findings: List[str] = []
+    deleted = 0
+    while True:
+        attached = []
+        for eni in _lambda_enis(ec2, record.functions):
+            eni_id = eni["NetworkInterfaceId"]
+            if eni.get("Status") != "available":
+                attached.append(eni_id)
+                continue
+            try:
+                ec2.delete_network_interface(NetworkInterfaceId=eni_id)
+                deleted += 1
+                log(f"[{record.stack_name}] ✅ Deleted detached Lambda ENI {eni_id}")
+            except Exception as e:  # noqa: BLE001 - reported per interface
+                if "InvalidNetworkInterfaceID.NotFound" in str(e):
+                    continue
+                findings.append(f"Lambda ENI {eni_id} not deleted: {e}")
+        if not attached or clock() >= deadline:
+            break
+        sleep(poll_seconds)
+    if attached:
+        findings.append(
+            f"Lambda ENI(s) of {record.stack_name} still attached after "
+            f"{wait_seconds}s: {', '.join(sorted(attached))}"
+        )
+    if deleted:
+        log(f"[{record.stack_name}] swept {deleted} detached Lambda ENI(s)")
+    return findings
+
+
+def sweep_after_delete(
+    record: Optional[StackRecord],
+    cf: Any,
+    iam: Any,
+    ec2: Any,
+    log: Callable[[str], None] = print,
+    eni_wait_seconds: int = DEFAULT_ENI_WAIT_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> List[str]:
+    """Run both sweeps for a stack whose delete has been attempted.
+
+    ``record`` is None when :func:`record_stack` failed; the caller reports that
+    failure itself, so nothing is swept and nothing more is said here. Each sweep
+    runs whatever the other found, so a failed role delete cannot skip the ENIs.
+    """
+    if record is None or record.absent:
+        return []
+    findings: List[str] = []
+    for label, run in (
+        ("retained-role sweep", lambda: sweep_retained_roles(record, cf, iam, log)),
+        (
+            "Lambda ENI sweep",
+            lambda: sweep_lambda_enis(
+                record, ec2, log, wait_seconds=eni_wait_seconds, sleep=sleep
+            ),
+        ),
+    ):
+        try:
+            findings += run()
+        except Exception as e:  # noqa: BLE001 - one sweep failing is one finding
+            findings.append(f"{label} of {record.stack_name} did not run: {e}")
+    return findings
