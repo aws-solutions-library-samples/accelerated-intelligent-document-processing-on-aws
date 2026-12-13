@@ -292,8 +292,11 @@ def get_job(job_id: str) -> GetJobResponse:
         logger.error(f"AWS service error: {str(e)}", exc_info=True)
         raise _server_error()
     except Exception as e:
+        # Includes idp_common's DynamoDBError, which wraps a failed DynamoDB call
+        # and is not a ClientError. Re-raising it reached the caller as API
+        # Gateway's 502 instead of the documented 500 with a request id.
         logger.error(f"Unexpected error getting job: {str(e)}", exc_info=True)
-        raise
+        raise _server_error()
 
 
 def generate_presigned_url(job_id: str):

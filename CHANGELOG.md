@@ -7,6 +7,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **`GET /jobs/{job_id}` answers a failed DynamoDB read with the documented 500.** A failed read of the job record now returns `Internal server error (request id: <id>)`, as `POST /jobs` already did, instead of API Gateway's 502. The full error is still logged. See [Error responses](docs/govcloud-batch-api.md#error-responses).
+
 - **The Jobs API stack test now calls the API instead of only checking that it was deployed.** `make stacktest-jobsapi` and the weekly variant probe create a short-lived Lambda in the stack's private subnets, call the private Jobs API from there with a client-credentials token, and check the create, get, unknown-job, non-zip, server-error and no-token answers, including that a server error returns the fixed message with a request id. The Lambda and its role are deleted afterwards. See [GovCloud Batch Jobs REST API](docs/govcloud-batch-api.md#error-responses) and [Testing](docs/testing.md).
 
 - **The threat model is re-reviewed against 0.6.18, and preparing a release now re-reviews it before the version is stamped.** The model records custom resources keeping their physical id across updates, the fixed error bodies of API Gateway and the Jobs API, and what the agent capability manifest's re-verification found for the Error Analyzer, the opt-in agents and MCP document lookup. Release preparation reviews the model against the release it prepares, because the version bump that follows a release otherwise leaves it two releases behind and fails the threat-model currency check on every branch. See [Threat Model](docs/threat-model.md) and [Release runbook](docs/release-runbook.md#11-branch-and-tree-state).
