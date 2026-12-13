@@ -36,12 +36,12 @@ defect class this repo has hit repeatedly (see the parity gaps listed in
 
 A GitHub Actions status-check *context* is the job's ``name:`` if it declares
 one, otherwise the job **id**. So the mapping is per job, not per workflow and
-not per step. That matters here: eleven of the thirteen gates asserted by
+not per step. That matters here: twelve of the fourteen gates asserted by
 ``test_ci_gate_parity.py``'s ``SHARED_GATES`` live in
 ``.github/workflows/developer-tests.yml``, the SRT scan in ``security-checks.yml``,
 and the dependency audit in ``dep-audit.yml``, which is path-filtered and so never
-requireable. The first two hold six jobs and one, so the thirteen gates produce
-**seven** requireable contexts.
+requireable. The first two hold seven jobs and one, so the fourteen gates produce
+**eight** requireable contexts.
 
 ⚠️ **Requiring only the lint context is weaker than requiring the whole workflow
 once was.** ``developer-tests.yml`` used to be a single job, so requiring the

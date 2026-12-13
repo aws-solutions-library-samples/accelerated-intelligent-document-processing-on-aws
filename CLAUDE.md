@@ -602,7 +602,8 @@ skipped them — the same class of gap as the SRT/dep-audit note below. Now on b
 `make check-coverage-debt-cicd`, the UI vitest suite,
 `scripts/check_first_party_deps.py`,
 `scripts/sdlc/validate_service_role_permissions.py`, `make srt-scan`,
-`scripts/security/dep_audit.py` and `make terraform-check`. The type gate is the
+`scripts/security/dep_audit.py`, `make terraform-check` and `make dmn-engine-test`
+(the workflows DMN engine's Maven build and JUnit suite). The type gate is the
 whole-tree `make typecheck`; `make typecheck-pr` is a developer convenience and runs
 in neither CI.
 
@@ -746,14 +747,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs),
+twelve of the fourteen shared gates live in `developer-tests.yml` (seven parallel jobs),
 the SRT scan in `security-checks.yml` (one), and the dependency audit in
 `dep-audit.yml`, which is path-filtered and so can never be required (see
-[Security Scanning](#security-scanning)). The thirteen shared gates therefore produce
-seven requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
-than it looks** — the test suites and the Terraform gate are their own contexts now, so all
-seven have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-seven so that
+[Security Scanning](#security-scanning)). The fourteen shared gates therefore produce
+eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+than it looks** — the test suites, the Terraform gate and the DMN engine build are their own contexts now, so all
+eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+eight so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic

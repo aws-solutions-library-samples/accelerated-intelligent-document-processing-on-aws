@@ -120,6 +120,11 @@ SHARED_GATES = [
     # sides. Its version pins are asserted by
     # test_terraform_check_binaries_are_pinned_consistently.
     "make terraform-check",
+    # The workflows DMN engine's Maven build and JUnit suite, which the workflows
+    # stack's CodeBuild project otherwise runs for the first time during a
+    # deployment, where a failure rolls the stack back. Its own job on both sides,
+    # in a JDK 21 Maven image.
+    "make dmn-engine-test",
 ]
 
 #: ``Makefile`` section headings every one of whose targets is scanned, because the
