@@ -451,6 +451,15 @@ Conditions:
   CircuitBreakerEnabledCondition: !Equals [!Ref CircuitBreakerEnabled, "true"]
   # True when the main stack passed a Workflow API Lambda (EnableWorkflows=true).
   HasWorkflowsApiFunction: !Not [!Equals [!Ref WorkflowsApiFunctionArn, ""]]
+  # The optional resolvers the dispatcher's invoke grant names; each ARN is empty
+  # when the parent does not create the function.
+  HasMcpCredentialManagerFunction: !Not [!Equals [!Ref McpCredentialManagerFunctionArn, ""]]
+  HasListCatalogFeaturesFunction: !Not [!Equals [!Ref ListCatalogFeaturesFunctionArn, ""]]
+  HasListInstalledFeaturesFunction: !Not [!Equals [!Ref ListInstalledFeaturesFunctionArn, ""]]
+  HasCheckFeatureEntitlementFunction: !Not [!Equals [!Ref CheckFeatureEntitlementFunctionArn, ""]]
+  HasGetFeatureLaunchUrlFunction: !Not [!Equals [!Ref GetFeatureLaunchUrlFunctionArn, ""]]
+  HasSubscribeFeatureFunction: !Not [!Equals [!Ref SubscribeFeatureFunctionArn, ""]]
+  HasUnsubscribeFeatureFunction: !Not [!Equals [!Ref UnsubscribeFeatureFunctionArn, ""]]
   # True when this REST API should also serve the Web UI SPA via S3 proxy
   # (WebUIHosting=APIGateway).
   ServeWebUICondition: !Equals [!Ref ServeWebUI, "true"]
@@ -498,6 +507,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -625,6 +636,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -694,6 +707,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -752,6 +767,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
@@ -862,6 +879,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -995,6 +1014,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with UI polling demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only a table name, log level and stack name - no sensitive data"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1066,6 +1087,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1311,6 +1334,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1680,6 +1705,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1850,6 +1877,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1912,6 +1941,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2039,6 +2070,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.lambda_handler
       Runtime: python3.12
@@ -2123,6 +2156,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.lambda_handler
       Runtime: python3.12
@@ -2201,6 +2236,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2342,6 +2379,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2420,6 +2459,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2572,6 +2613,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2631,6 +2674,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2731,6 +2776,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2788,6 +2835,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -2846,6 +2895,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -3020,6 +3071,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -3148,6 +3201,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -3366,6 +3421,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -3507,6 +3564,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -3632,6 +3691,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12
@@ -3799,6 +3860,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12
@@ -3908,6 +3971,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12
@@ -4073,6 +4138,8 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -4243,6 +4310,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -4313,6 +4382,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: Environment variables contain only non-sensitive configuration values (log levels, table names) - no secrets or PII
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
@@ -4392,6 +4463,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
@@ -4572,34 +4645,63 @@ Resources:
             TableName: !Ref DiscoveryTrackingTableName
         - DynamoDBCrudPolicy:
             TableName: !Ref AgentTableName
-        # Invoke any resolver Lambda in this stack (scoped to the stack's
-        # function name prefix) plus the named main-template resolver ARNs.
-        # NB: the feature-platform UI-field resolvers (listCatalogFeatures, etc.)
-        # live in the FeaturePlatformStack nested stack, whose resources are
-        # named "<MainStackName>-FeaturePlatformStack-...". Since StackName here
-        # is the MAIN stack name, the "${StackName}-*" wildcard already covers
-        # them — no separate ARN entries needed (which would be invalid empty
-        # strings when the feature platform is disabled).
+        # Invoke exactly the functions the field map routes to, named one by one.
+        # A resolver takes its caller from the invocation event, so the grant that
+        # reaches it is the boundary: no role but this one is granted invoke across
+        # the resolvers, and none holds a stack-wide "function:${StackName}-*"
+        # grant (scripts/tests/test_resolver_invoke_grants.py derives this list
+        # from HttpApiFieldFunctionMapParam and fails if the two differ). Optional
+        # functions are named only when their stack creates them, since an empty
+        # ARN is not a valid Resource.
         - Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
               Resource:
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*"
+                - !GetAtt AbortTestRunsResolverFunction.Arn
+                - !GetAtt AbortWorkflowResolverFunction.Arn
+                - !GetAtt TestSetResolverFunction.Arn
+                - !GetAtt DiscoveryUploadResolverFunction.Arn
+                - !GetAtt TestResultsResolverFunction.Arn
+                - !GetAtt CopyToBaselineResolverFunction.Arn
+                - !GetAtt DeleteAgentChatSessionFunction.Arn
+                - !GetAtt DocumentVersionsResolverFunction.Arn
+                - !GetAtt ConfigurationResolverFunction.Arn
+                - !GetAtt DeleteDocumentResolverFunction.Arn
+                - !GetAtt DeleteTestsResolverFunction.Arn
+                - !GetAtt GetAgentChatMessagesFunction.Arn
+                - !If [CircuitBreakerEnabledCondition, !GetAtt CircuitBreakerResolverFunction.Arn, !Ref AWS::NoValue]
+                - !GetAtt ListDocumentsGSIResolverFunction.Arn
+                - !GetAtt GetFileContentsResolverFunction.Arn
+                - !GetAtt BulkReviewResolverFunction.Arn
+                - !GetAtt ReviewQueuesResolverFunction.Arn
+                - !GetAtt GetSampleDocumentResolverFunction.Arn
+                - !GetAtt GetStepFunctionExecutionResolverFunction.Arn
+                - !GetAtt ListAvailableAgentsFunction.Arn
+                - !GetAtt ListAgentChatSessionsFunction.Arn
+                - !GetAtt ListDocumentsByDateRangeResolverFunction.Arn
+                - !GetAtt NotificationsResolverFunction.Arn
+                - !GetAtt ProcessChangesResolverFunction.Arn
+                - !GetAtt QueryKnowledgeBaseResolverFunction.Arn
+                - !GetAtt ReprocessDocumentResolverFunction.Arn
+                - !GetAtt AgentChatResolverFunction.Arn
+                - !GetAtt SendChatDocumentMessageResolverFunction.Arn
+                - !GetAtt TestRunnerFunction.Arn
+                - !GetAtt AgentRequestHandlerFunction.Arn
+                - !GetAtt SyncBdaIdpResolverFunction.Arn
+                - !GetAtt UploadResolverFunction.Arn
                 - !Ref CompleteSectionReviewFunctionArn
                 - !Ref UserManagementFunctionArn
+                - !If [HasMcpCredentialManagerFunction, !Ref McpCredentialManagerFunctionArn, !Ref AWS::NoValue]
                 - !Ref FinetuningJobsResolverFunctionArn
                 - !Ref CalculateCapacityResolverFunctionArn
                 - !Ref VersionCheckResolverFunctionArn
-        # The Workflow API Lambda, granted by its own ARN rather than relied on
-        # to match the "${StackName}-*" prefix above, and only when workflows are
-        # enabled (an empty ARN is not a valid Resource).
-        - !If
-          - HasWorkflowsApiFunction
-          - Statement:
-              - Effect: Allow
-                Action: lambda:InvokeFunction
-                Resource: !Ref WorkflowsApiFunctionArn
-          - !Ref AWS::NoValue
+                - !If [HasListCatalogFeaturesFunction, !Ref ListCatalogFeaturesFunctionArn, !Ref AWS::NoValue]
+                - !If [HasListInstalledFeaturesFunction, !Ref ListInstalledFeaturesFunctionArn, !Ref AWS::NoValue]
+                - !If [HasCheckFeatureEntitlementFunction, !Ref CheckFeatureEntitlementFunctionArn, !Ref AWS::NoValue]
+                - !If [HasGetFeatureLaunchUrlFunction, !Ref GetFeatureLaunchUrlFunctionArn, !Ref AWS::NoValue]
+                - !If [HasSubscribeFeatureFunction, !Ref SubscribeFeatureFunctionArn, !Ref AWS::NoValue]
+                - !If [HasUnsubscribeFeatureFunction, !Ref UnsubscribeFeatureFunctionArn, !Ref AWS::NoValue]
+                - !If [HasWorkflowsApiFunction, !Ref WorkflowsApiFunctionArn, !Ref AWS::NoValue]
         # Read the field->ARN map from SSM at cold start.
         - Statement:
             - Effect: Allow
