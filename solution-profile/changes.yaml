@@ -17,6 +17,50 @@
 # earlier release left in a bad state). `applies_if` is always, or the condition
 # under which the note matters: a feature, setting, extension or integration.
 releases:
+  - version: 0.6.18
+    date: 2026-12-13
+    summary: >-
+      A fix release. Narrows several API behaviours to what the documentation
+      describes: uploadDocument writes only page text below an existing document,
+      multi-document discovery jobs need the upload's key and follow profile scope,
+      revision labels follow the profile write rule, Test Studio draft runs check
+      profile scope and zip appends keep existing documents, the PII Anonymizer's
+      stop mode stops documents it cannot redact, and Jobs API server errors carry a
+      generic message. Fixes custom resources changing physical id on update, the
+      Terraform upgrade cycle from 0.6.16 and 0.6.17, a classification timeout on
+      pages with very long runs of spaces, and list rows grounded on the wrong line.
+    action_required:
+      - text: Call saveDocumentSectionEdits instead of uploadDocument to write section results; uploadDocument now writes only page text below an existing document and refuses section results.
+        kind: action
+        applies_if: "an API caller writes section results through uploadDocument"
+        affects: [capability:web-ui, capability:hitl-review-queues, extension:downstream-integration]
+      - text: Pass the objectKey that uploadMultiDocDiscoveryZip returned, as s3Prefix, when starting a multi-document discovery zip job from a script; zipFileName alone is no longer enough.
+        kind: action
+        applies_if: "a script starts multi-document discovery zip jobs"
+        affects: [capability:discovery]
+      - text: Have an Admin remove or change configuration revision labels, and label revisions of default or a stack-managed profile; an Author can still label an unlabelled revision of other profiles.
+        kind: action
+        applies_if: "Authors remove or change revision labels, or label revisions of default or a stack-managed profile"
+        affects: [capability:configuration-versions, extension:config-profiles-and-versions]
+      - text: Name an in-scope profile for Test Studio draft-label and re-extract runs when the user's profile scope excludes the active profile.
+        kind: action
+        applies_if: "users with allowedConfigVersions run draft-label or re-extract runs"
+        affects: [capability:test-studio, capability:multi-tenancy]
+      - text: Remove a document from a test set and add it again to replace it; adding a zip now skips documents the set already holds.
+        kind: action
+        applies_if: "test set documents are replaced by adding a zip that contains them again"
+        affects: [capability:test-studio]
+      - text: In the PII Anonymizer's Redact copy and stop mode, convert documents to a supported format before uploading; a document the hook cannot redact now fails instead of being processed unredacted.
+        kind: action
+        applies_if: "the PII Anonymizer extension runs in Redact copy and stop mode"
+        affects: [extension:feature-platform-extension, extension:pipeline-hook-preprocessing]
+      - text: Look up the cause of a Jobs API 500 in the API handler's CloudWatch log by its request id; the response message no longer includes the underlying error.
+        kind: action
+        applies_if: "a client or runbook reads the cause of a Jobs API server error from its response"
+        affects: [deployment:headless, extension:downstream-integration]
+    affects: [capability:configuration-versions, capability:test-studio, capability:document-attributes, capability:discovery, capability:error-analyzer, deployment:terraform, deployment:headless, extension:feature-platform-extension]
+    evidence: [CHANGELOG.md, docs/migration-v0617-to-v0618.md]
+
   - version: 0.6.17
     date: 2026-12-11
     summary: >-
