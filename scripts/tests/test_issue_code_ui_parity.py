@@ -106,6 +106,12 @@ DOCUMENT_LEVEL_CODE_SITES = {
         "could not be read at ingest; it appends the issue to "
         "document.processing_issues.",
     ),
+    ("lib/idp_common_pkg/idp_common/ocr/service.py", "'ocr_page_degenerate'"): (
+        1,
+        "OcrService._degenerate_page_issue, the warning that a Bedrock OCR page "
+        "stayed degenerate after its retry; process_document appends it to "
+        "document.processing_issues, because OCR runs before any section exists.",
+    ),
 }
 
 

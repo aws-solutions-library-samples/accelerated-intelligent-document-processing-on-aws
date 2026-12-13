@@ -1,0 +1,11 @@
+{
+  "description": "Page 3 of the benchmark corpus document longdesc_100.pdf as transcribed by the Bedrock OCR backend (Nova 2 Lite) in a run where the transcription ran away: the text before the runaway, then one run of spaces to the 10,000-token output cap. Stored trimmed (the run as a length) and rebuilt by the tests; sha256 is of the full page text as stored in pages/3/result.json.",
+  "model_id": "us.amazon.nova-2-lite-v1:0",
+  "stop_reason": "max_tokens",
+  "output_tokens": 10000,
+  "head": "| Date       | Description",
+  "run_char": " ",
+  "run_length": 959424,
+  "chars": 959450,
+  "sha256": "c5815944f9564471517bea6c6ee3fd3e4cc1b2c705c83d32845196c5e5bb9e20"
+}

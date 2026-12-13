@@ -226,6 +226,76 @@ and does not fail the page. A skipped page with no record, such as one written
 before the record existed, adds nothing and is logged (a missing record and an
 unreadable one are logged differently); it is not processed again.
 
+### Degenerate LLM OCR pages
+
+An LLM transcribing a page can fall into a loop and repeat one token until its
+output cap stops it. With Nova 2 Lite on a synthetic bank-statement page this
+returned a table header followed by 959,424 spaces: 17 non-whitespace characters
+in 959,450, from a call that stopped on its 10,000-token cap. Left alone, such a page is the input of
+classification and extraction: on the four-page document it came from, extraction
+read about 69,800 input tokens instead of about 11,400, the document cost about
+2.5 times as much, and in two of three runs it was split into two sections.
+
+`OcrService` therefore checks every Bedrock answer (pages, image files, and images
+embedded in Word documents) with `idp_common.ocr.degenerate_page`, against the
+limits in `ocr.degenerate_page` (`DegeneratePageConfig`):
+
+| Signal | Fires when | Measured on real pages |
+|---|---|---|
+| `whitespace_run` | one whitespace run is longer than `max_whitespace_run` (1000) | widest run under 300 |
+| `low_text_density` | a page of at least `min_chars` (10,000) is less than `min_non_whitespace_ratio` (0.05) non-whitespace | 0.28 or more |
+| `repetition` | a page of at least `min_chars` compresses by more than `max_compression_ratio` (50) **and** its call stopped on the output cap | ratio under 10 |
+
+The real-page figures come from every saved page result available when the
+limits were set (Textract, BDA and Bedrock OCR, 114 pages), so each limit has
+several times that headroom. The `repetition` signal also needs the output-cap
+stop reason, so a page that is repetitive by nature, such as a blank ledger,
+ends on its own and is not flagged. A response with no stop reason (a LambdaHook
+that omits it) is never judged on that signal. Every check is a single linear
+pass, because the input it exists for is a megabyte of spaces.
+
+A degenerate answer is handled in three steps:
+
+1. **Retry once** (`retry: true`), at `retry_temperature` 0.5 and `retry_top_p`
+   0.9 instead of the page call's 0.0 and 0.1. The runaway is nondeterministic but
+   strongly correlated between consecutive identical calls: on the page above,
+   26 of 40 identical calls ran away, and an identical request sent straight after
+   a runaway repeated it in 10 of 13 trials, while the warmer retry was clean in
+   10 of 15. If the retry is clean, its text and raw response are used and nothing is
+   recorded on the document beyond a log line. Its text can differ slightly from a
+   temperature-0 transcription of the same page.
+2. **Repair.** If the retry is degenerate too, or fails, or `retry` is off, the
+   attempt with the most non-whitespace text is kept and every whitespace run
+   longer than `max_whitespace_run` is replaced by a single space, or a single
+   line break if the run contained one. No other character is changed, so real
+   text is never dropped. A `repetition` answer is reported and left as returned,
+   because which repeats are real cannot be decided from the text. The repaired
+   text is what `result.json` and `pageData.json` hold; `rawText.json` keeps the
+   model's response as returned.
+3. **Flag.** The document gets a document-level `ProcessingIssue` with
+   `stage: "ocr"`, `severity: "warning"` and `code: "ocr_page_degenerate"`, whose
+   `details` carry the page id, the signals, the measurements, the stop reason,
+   the number of calls and the repaired length. It is shown in the Web UI's
+   Document Details panel and stored with the document's processing issues. The
+   repaired page is still incomplete: the model stopped before transcribing the
+   rest of the page.
+
+Every call is metered, so a retried page reports the usage of both calls.
+
+**Why the runaway is not stopped earlier.** The call runs to `ocr.max_tokens`
+(10,000 by default), which at Nova 2 Lite's price is about $0.025 and 25 to 30
+seconds per runaway call. A whitespace stop sequence would end it within a few
+tokens, but Bedrock rejects one (`The stop sequence value at
+inferenceConfig.stopSequences.0 is blank`). Lowering `max_tokens` would shorten
+the runaway but truncate dense pages, which legitimately need several thousand
+output tokens, so it is left alone; the downstream cost, which is the larger
+one, is what the repair removes.
+
+**Limitations.** A page recovered by a retried OCR step (see "Pages recovered by
+a retry are still metered") is not checked again, so a warning recorded by the
+failed attempt is not carried to the retry. `enabled: false` turns the checks
+off and keeps every answer as returned.
+
 ### Legacy Pattern (Deprecated)
 
 ```python
@@ -274,6 +344,16 @@ ocr:
   max_tokens: "10000"
   system_prompt: "You are an OCR system..."
   task_prompt: "Extract all text from this image..."
+  # Runaway-page checks on each Bedrock OCR answer. See "Degenerate LLM OCR pages".
+  degenerate_page:
+    enabled: true
+    retry: true
+    retry_temperature: 0.5
+    retry_top_p: 0.9
+    max_whitespace_run: 1000
+    min_chars: 10000
+    min_non_whitespace_ratio: 0.05
+    max_compression_ratio: 50
 ```
 
 ### Memory-Optimized Image Extraction
