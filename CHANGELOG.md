@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A page holding a very long run of spaces no longer times out classification.** Removing the `(HANDWRITING)` markers from page text, which classification, page-number reading, the table parser and page-content regexes do on every page whether or not `ocr.mark_handwriting` is on, took time quadratic in the length of a run of spaces or tabs, so a page where a model used as the OCR engine emitted about a million spaces ran the classification Lambda past its 900-second timeout and failed the document. It now takes linear time and produces the same text as before. **Action:** none. See [Marking handwriting in the page text](docs/configuration.md#marking-handwriting-in-the-page-text) ([#2505](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/2505)).
+
 ## [0.6.17]
 
 ### Added
