@@ -2834,7 +2834,7 @@ a validator**, not a copy-pasted deploy/validate/cleanup function.
 | **APIGateway hosting (GLOBAL)** | `apigw` | `WebUIHosting=APIGateway`, `ApiGatewayVisibility=GLOBAL` | no | REST API is **REGIONAL**, `ApplicationWebURL` is the execute-api `/api` URL, **HTTP GET → 200** (internet-reachable, so a real end-to-end UI fetch) |
 | **WAF-enabled (IP allow-list)** | `waf` | `WAFAllowedIPv4Ranges` set (+ APIGateway/GLOBAL hosting to have a stage) | no | REGIONAL WebACL `{stack}-api-acl` **exists and is associated** with an API-Gateway stage |
 | **APIGateway hosting (PRIVATE)** | `apigwpriv` | `WebUIHosting=APIGateway`, `ApiGatewayVisibility=PRIVATE` | yes | REST API endpoint type is **PRIVATE** and carries a **resource policy** (VPC-only → structural check; CodeBuild can't fetch a private endpoint) |
-| **Jobs API** | `jobsapi` | `EnableJobsApi=true` | yes | stack exposes the **`ApiGatewayEndpoint`** output and its REST API exists (private → structural check) |
+| **Jobs API** | `jobsapi` | `EnableJobsApi=true` | yes | stack exposes the **`ApiGatewayEndpoint`** output and its REST API exists, then the API is **called from inside the VPC** by a throwaway Lambda (`scripts/sdlc/jobs_api_probe.py`): create a job (200 + presigned upload), get it (200, `PENDING_UPLOAD`), unknown job (404, documented body), non-zip file (400), a failed `PutItem` (500, the fixed message with a request id and none of the underlying error), no token (401). The Lambda and its role are deleted afterwards |
 | **ZAP DAST scan** | `zapdast` | *(default hosting)* | no | authenticated **OWASP ZAP** dynamic scan of the deployed UI API — injection/headers/TLS/info-leak classes; **WARN-only** (reports, does not gate yet) |
 | **Tenant isolation (Strict)** | `tenancy` | `TenantIsolationMode=Strict` | no | the live tenant-isolation harness passes every row: cross-tenant reads and uploads refused, strict-mode ingest refusals, generated access points confine each tenant's uploader (see below) |
 
@@ -3520,10 +3520,12 @@ additions.
 - [x] **Jobs API deploy e2e (deploy + feature-smoke).** A deployment-variant
       probe (`jobsapi`): deploys the STANDARD template with `EnableJobsApi=true`
       against the persistent test VPC and asserts the Jobs API deployed
-      (`validate_jobs_api`). *Deploy + smoke only* — the private Jobs API isn't
-      call-tested from CodeBuild (not in-VPC), and full doc-processing through
-      the Jobs API path is still not exercised, so the deeper
-      `scripts/e2e_test_headless.py` flow remains a follow-up. NOTE: this probe
+      (`validate_jobs_api`), then calls the private API from inside the VPC
+      through a throwaway Lambda (`scripts/sdlc/jobs_api_probe.py`), which
+      checks the create, get, not-found, bad-request, server-error and
+      no-token answers. *Deploy + API smoke only* — nothing is uploaded, so
+      doc-processing through the Jobs API path is still not exercised, and the
+      deeper `scripts/e2e_test_headless.py` flow remains a follow-up. NOTE: this probe
       exercises the additive `EnableJobsApi` CFN parameter, **not** the
       `idp-cli deploy --headless` template transform — a `--headless` *deploy*
       probe is a separate follow-up (see below).
