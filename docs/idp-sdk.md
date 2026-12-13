@@ -1767,7 +1767,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `clean_build` (bool, optional): If `True`, delete all checksum files to force a full rebuild. Default: `False`.
 - `no_validate` (bool, optional): If `True`, skip CloudFormation template validation. Default: `False`.
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
-- `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint. Default: `True`.
+- `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
 
 **Returns:** `PublishResult` with:

@@ -30,6 +30,15 @@
 # ARTIFACTS_DIR is supplied by SAM and becomes the function's deployment package,
 # so hand-authored source must be copied in as well as the dependencies —
 # PythonPipBuilder used to do the copying for us.
+
+# The interpreter that runs pip (and any helper script) below. The publisher
+# exports PYTHON as the interpreter it is itself running under, which it has
+# already checked is Python 3.12 or newer with pip, so the build does not depend
+# on what a bare `python3` resolves to on PATH: on some hosts that is an older
+# interpreter with no pip, or no such command at all. Run `sam build` directly
+# and it falls back to `python3`, as before.
+PYTHON ?= python3
+
 build-PiiAnonymizerHookFunction:
 	cp handler.py "$(ARTIFACTS_DIR)/"
 	cp -r vendor "$(ARTIFACTS_DIR)/"
@@ -37,7 +46,7 @@ build-PiiAnonymizerHookFunction:
 	# built for the developer's interpreter/arch, not the arm64 Lambda runtime,
 	# so shipping them is dead weight at best.
 	find "$(ARTIFACTS_DIR)/vendor" -name __pycache__ -type d -prune -exec rm -rf {} +
-	python3 -m pip install \
+	$(PYTHON) -m pip install \
 		--requirement requirements.txt \
 		--target "$(ARTIFACTS_DIR)" \
 		--platform manylinux2014_aarch64 \

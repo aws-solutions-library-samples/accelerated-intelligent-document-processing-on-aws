@@ -125,6 +125,106 @@ WORKFLOWS_DMN_ENGINE_ZIP_PREFIX = "workflows-dmn-engine-source-"
 WORKFLOWS_DMN_ENGINE_INPUTS_DEP = "workflows DMN engine inputs (BuildHash)"
 
 
+# ---------------------------------------------------------------------------
+# Pinned linters.
+#
+# The publisher's lint steps run the same checks as CI, and both linters' results
+# are a property of their version: a newer ruff formats differently and fails a
+# tree CI passes, and a different cfn-lint reports a different rule set. The
+# versions are pinned once, in the repository Makefile (RUFF_VERSION and
+# CFN_LINT_VERSION), so the publisher reads them from there and runs exactly that
+# version: the one on PATH when it matches, otherwise through `uv tool run`, which
+# is already a publish prerequisite. When neither can provide the pinned version
+# the lint step fails and says why, rather than running a different version or
+# skipping and reporting success.
+# ---------------------------------------------------------------------------
+
+#: (tool, PyPI package, Makefile variable holding its pinned version)
+RUFF_TOOL = ("ruff", "ruff", "RUFF_VERSION")
+CFN_LINT_TOOL = ("cfn-lint", "cfn-lint", "CFN_LINT_VERSION")
+
+_VERSION_RE = r"(\d+\.\d+(?:\.\d+)?[0-9A-Za-z.\-+]*)"
+
+
+class PinnedToolUnavailable(Exception):
+    """The pinned version of a linter cannot be run on this host."""
+
+
+def read_makefile_pin(variable: str, makefile: str = "Makefile"):
+    """The value of ``<variable> := <version>`` in ``makefile``, or None.
+
+    None means there is no pin to honour (no Makefile in the working directory,
+    or one that does not define the variable), not that the tool is optional.
+    """
+    import re
+
+    try:
+        with open(makefile, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.search(
+        rf"^{re.escape(variable)}\s*:?=\s*([0-9][0-9A-Za-z.\-+]*)\s*$", text, re.M
+    )
+    return m.group(1) if m else None
+
+
+def _tool_version(command):
+    """The version ``<command> --version`` prints, or None if it cannot run."""
+    import re
+
+    try:
+        result = subprocess.run(
+            [*command, "--version"], capture_output=True, text=True, timeout=600
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    m = re.search(_VERSION_RE, result.stdout or "")
+    return m.group(1) if m else None
+
+
+def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefile"):
+    """The command prefix that runs ``tool`` at version ``pin``, and how.
+
+    Returns ``(command, description)``. Raises `PinnedToolUnavailable`, naming
+    the version found and the version pinned, when the pinned version cannot be
+    run. With no pin (``pin is None``) the tool on PATH is used as it is.
+    """
+    on_path = shutil.which(tool)
+    if pin is None:
+        if on_path:
+            return [tool], f"{tool} on PATH (no pinned version found in Makefile)"
+        raise PinnedToolUnavailable(f"{tool} is not installed")
+
+    found = _tool_version([tool]) if on_path else None
+    if found == pin:
+        return [tool], f"{tool} {pin}"
+
+    if shutil.which("uv"):
+        command = ["uv", "tool", "run", "--from", f"{package}=={pin}", tool]
+        if _tool_version(command) == pin:
+            have = f"PATH has {found}" if found else f"{tool} is not on PATH"
+            return command, f"{tool} {pin} through `uv tool run` ({have})"
+
+    have = (
+        f"the {tool} on PATH is {found}"
+        if found
+        else (
+            f"the {tool} on PATH did not report a version"
+            if on_path
+            else f"{tool} is not installed"
+        )
+    )
+    raise PinnedToolUnavailable(
+        f"This repository pins {tool} {pin} ({pin_source}), but "
+        f"{have}, and `uv tool run --from {package}=={pin} {tool}` could not "
+        f"provide it. Install it with `pip install '{package}=={pin}'`, or pass "
+        "`--lint off` (`--no-lint` for idp-cli) to skip validation explicitly."
+    )
+
+
 class IDPPublisher:
     def __init__(self, verbose=False):
         self.console = Console()
@@ -638,6 +738,50 @@ STDERR:
                 f"[red]Error: Python version >= {min_python_version} is required. (Installed version is {python_version})[/red]"
             )
             sys.exit(1)
+
+        self._export_build_python()
+
+    def _export_build_python(self):
+        """Hand the SAM makefile builds this interpreter, as ``PYTHON``.
+
+        Several components build through ``BuildMethod: makefile``, and their
+        recipes run ``$(PYTHON) -m pip``, defaulting to a bare ``python`` or
+        ``python3``. What those resolve to on PATH is not something publishing
+        has checked: on a stock host ``python3`` can be an older interpreter with
+        no pip, and ``python`` may not exist at all. This interpreter has passed
+        the version check above, so when it also has pip it is exported for
+        ``sam build`` (which passes its environment to ``make``) to use. A
+        ``PYTHON`` already in the environment is respected.
+        """
+        if os.environ.get("PYTHON"):
+            self.console.print(
+                f"[dim]Makefile builds use PYTHON={os.environ['PYTHON']} "
+                "from the environment[/dim]"
+            )
+            return
+        try:
+            has_pip = (
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                ).returncode
+                == 0
+            )
+        except (OSError, subprocess.SubprocessError):
+            has_pip = False
+        if has_pip:
+            os.environ["PYTHON"] = sys.executable
+            self.console.print(
+                f"[dim]Makefile builds use PYTHON={sys.executable}[/dim]"
+            )
+        else:
+            self.console.print(
+                f"[yellow]⚠️  {sys.executable} has no pip, so Makefile builds use "
+                "`python`/`python3` from PATH; set PYTHON to a Python 3.12+ "
+                "interpreter with pip if they fail.[/yellow]"
+            )
 
     def version_compare(self, version1, version2):
         """Compare two version strings. Returns -1 if v1 < v2, 0 if equal, 1 if v1 > v2"""
@@ -3611,6 +3755,25 @@ STDERR:
                         return False
         return True
 
+    def _resolve_lint_tool(self, spec):
+        """The command that runs a pinned linter, or None after reporting why not.
+
+        ``spec`` is ``(tool, package, Makefile variable)``; see
+        `resolve_pinned_tool`.
+        """
+        tool, package, variable = spec
+        pin = read_makefile_pin(variable)
+        try:
+            command, how = resolve_pinned_tool(
+                tool, package, pin, pin_source=f"{variable} in the Makefile"
+            )
+        except PinnedToolUnavailable as e:
+            self.console.print(f"[red]❌ Cannot run {tool}:[/red]")
+            self.console.print(str(e), style="red", markup=False)
+            return None
+        self.console.print(f"[dim]Using {how}[/dim]")
+        return command
+
     def _validate_python_linting(self):
         """Validate Python linting"""
         if not self.lint_enabled:
@@ -3618,8 +3781,12 @@ STDERR:
 
         self.console.print("[cyan]🔍 Running Python linting...[/cyan]")
 
+        ruff = self._resolve_lint_tool(RUFF_TOOL)
+        if ruff is None:
+            return False
+
         # Run ruff check (same as GitLab CI lint-cicd)
-        result = subprocess.run(["ruff", "check"], capture_output=True, text=True)
+        result = subprocess.run([*ruff, "check"], capture_output=True, text=True)
         if result.returncode != 0:
             self.console.print("[red]❌ Ruff linting failed![/red]")
             self.console.print(result.stdout, style="red", markup=False)
@@ -3627,7 +3794,7 @@ STDERR:
 
         # Run ruff format check (same as GitLab CI lint-cicd)
         result = subprocess.run(
-            ["ruff", "format", "--check"], capture_output=True, text=True
+            [*ruff, "format", "--check"], capture_output=True, text=True
         )
         if result.returncode != 0:
             self.console.print("[red]❌ Code formatting check failed![/red]")
@@ -3646,13 +3813,12 @@ STDERR:
             "[cyan]🔍 Running CloudFormation linting (cfn-lint) on packaged templates...[/cyan]"
         )
 
-        # Check if cfn-lint is installed
-        if not shutil.which("cfn-lint"):
-            self.console.print(
-                "[yellow]⚠️  cfn-lint not installed, skipping CloudFormation linting[/yellow]"
-            )
-            self.console.print("[dim]Install with: pip install cfn-lint[/dim]")
-            return True
+        # A linter that is not there is a failure, not a skip: reporting success
+        # over a check that never ran is what made a missing cfn-lint invisible
+        # in a publish log. `--lint off` is the explicit way to skip it.
+        cfn_lint = self._resolve_lint_tool(CFN_LINT_TOOL)
+        if cfn_lint is None:
+            return False
 
         all_errors = []
         all_warnings = []
@@ -3721,7 +3887,7 @@ STDERR:
             self.log_verbose(f"Linting {template_name}: {template_path}")
 
             result = subprocess.run(
-                ["cfn-lint", template_path], capture_output=True, text=True
+                [*cfn_lint, template_path], capture_output=True, text=True
             )
 
             if result.returncode != 0:

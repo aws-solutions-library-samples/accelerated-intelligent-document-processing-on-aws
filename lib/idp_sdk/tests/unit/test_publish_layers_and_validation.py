@@ -1774,6 +1774,7 @@ def test_python_linting_runs_ruff_check_then_ruff_format_check(monkeypatch, tmp_
     to CI.
     """
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(publish_mod, "shutil", _ShutilShim("/usr/local/bin/ruff"))
     shim = _SubprocessShim(lambda cmd: _Completed(returncode=0))
     monkeypatch.setattr(publish_mod, "subprocess", shim)
 
@@ -1790,6 +1791,7 @@ def test_a_ruff_check_failure_stops_before_the_format_check(monkeypatch, tmp_pat
     and the operator would see two failures for one cause.
     """
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(publish_mod, "shutil", _ShutilShim("/usr/local/bin/ruff"))
     shim = _SubprocessShim(
         lambda cmd: _Completed(returncode=1, stdout="app.py:1:1: F401 unused import")
     )
@@ -1805,6 +1807,7 @@ def test_a_format_check_failure_is_reported_separately_from_a_lint_failure(
     monkeypatch, tmp_path
 ):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(publish_mod, "shutil", _ShutilShim("/usr/local/bin/ruff"))
 
     def handler(cmd):
         if cmd == ["ruff", "check"]:
@@ -1883,12 +1886,12 @@ def test_cfn_lint_lints_the_packaged_templates_it_can_find_and_nothing_else(
     assert "4 templates checked" in _text(pub)
 
 
-def test_cfn_lint_is_skipped_when_the_linter_is_not_installed(monkeypatch, tmp_path):
-    """A missing `cfn-lint` is a skip with an install hint, not a failure.
+def test_cfn_lint_fails_when_the_linter_is_not_installed(monkeypatch, tmp_path):
+    """A missing `cfn-lint` is a failure that says how to proceed, never a pass.
 
-    The publisher runs on developer machines that may not have it; failing would
-    make the tool unusable, so the gate degrades. Worth knowing when reading a
-    green publish log: "passed" and "not installed" are different lines.
+    It used to print "not installed, skipping" and return success, so a publish
+    log read as validated when no template had been linted. `--lint off` is the
+    explicit way to skip the check.
     """
     monkeypatch.chdir(tmp_path)
     _packaged_template_tree(tmp_path)
@@ -1897,9 +1900,11 @@ def test_cfn_lint_is_skipped_when_the_linter_is_not_installed(monkeypatch, tmp_p
     monkeypatch.setattr(publish_mod, "shutil", _ShutilShim(None))
 
     pub = _publisher()
-    assert pub._validate_cfn_lint() is True
+    assert pub._validate_cfn_lint() is False
     assert shim.calls == []
-    assert "cfn-lint not installed" in _text(pub)
+    text = _text(pub)
+    assert "cfn-lint is not installed" in text
+    assert "linting passed" not in text
 
 
 def test_cfn_lint_passes_vacuously_when_no_packaged_template_exists(
