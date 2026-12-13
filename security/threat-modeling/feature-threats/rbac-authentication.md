@@ -6,7 +6,7 @@
 |-------|-------|
 | **Document Version** | 3.7 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Role-Based Access Control & Authentication |
 | **Classification** | Internal |
 

@@ -116,6 +116,14 @@ While packaging, the publisher replaces tokens in `template.yaml`:
   version, with the template URLs for each region you publish. The procedures are in
   `.claude/skills/prepare-changelog/SKILL.md` and `.claude/skills/cut-release-changelog/SKILL.md`.
   The URLs return 404 until the publish completes.
+- **The threat model must have been re-reviewed against the version you are releasing.**
+  `make check-threat-model-currency`, which `make lint` and both CIs run, fails when the
+  `Last reviewed against version` field in `security/threat-modeling/README.md` is more
+  than one release behind `VERSION`. The release's last step bumps `develop` to the next
+  `.dev1` version, and a model last reviewed against the previous release is then two
+  behind, which turns every branch and the nightly red. Do the review before you stamp
+  the version, following "Re-reviewing for currency" in
+  [the threat model's README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/security/threat-modeling/README.md#re-reviewing-for-currency).
 - The working tree must be clean and checked out at the commit you intend to tag. The
   publisher reads the working tree and `./VERSION` relative to the current directory, so
   whatever is checked out is what ships.
@@ -188,8 +196,8 @@ earlier copy of an overwritten key if you ever need to.
 
 ### Step 1 — Stamp the version
 
-`.claude/skills/prep-develop-for-release/SKILL.md` runs Steps 1 and 2 and the checks in
-1.2 in one request, and stops before Step 3.
+`.claude/skills/prep-develop-for-release/SKILL.md` runs the threat-model review in 1.1,
+Steps 1 and 2 and the checks in 1.2 in one request, and stops before Step 3.
 
 ```bash
 make version V=<x.y.z>

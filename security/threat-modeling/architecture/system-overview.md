@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.7 |
+| **Document Version** | 3.8 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 | **System Name** | GenAI Intelligent Document Processing (IDP) Accelerator |
 
@@ -639,6 +639,7 @@ to the whole Output bucket.
   (`selectActiveTenant`). Admins are cross-tenant in every mode. Threats: TEN.T01–T05 in
   [`tenant-isolation.md`](../feature-threats/tenant-isolation.md)
 - **Infrastructure as Code**: `template.yaml` + nested stacks (`api-resolvers`, `bedrockkb`, `multi-doc-discovery`, feature-platform, and `workflows` with `EnableWorkflows=true`); feature-platform extensions install as CloudFormation stacks under either deployment route
+- **Custom resources across updates**: every first-party custom-resource function reports the physical id it was sent on an update, and on a create one built from the stack name and the logical id (the vendored `cfnresponse.py` beside each packaged handler, and a `physical_id` helper in each inline one). CloudFormation, and the Terraform bridge (§7.2), read a changed id on an update as a replacement and then send a Delete for the old id. Before 0.6.18 a function that chose no id reported its log stream name, which changes between runs, so an update that ran it again could be followed by its Delete step: for `TestSetBucketAutoDeleteFunction` that empties the Test Set bucket, for `TestSetBucketNotificationFunction` it clears the bucket's notification, and for `WebUIClientOAuthUrlsFunction` it removes the web UI's sign-in URLs from the app client. A stack updated to 0.6.18 keeps the id it already holds. `scripts/tests/test_custom_resource_physical_ids.py` asserts that every inline function in every discovered template passes an id on every response
 
 ### 7.1 Deployment-time privilege
 
@@ -702,7 +703,10 @@ route adds to the trust model:
   Lambda (`<stack>-cfn-bridge`) that calls each handler as CloudFormation would. Its
   own policy grants no `lambda:InvokeFunction`; each handler grants it through a
   resource policy naming the bridge role. Its bucket is SSE-KMS with the stack key,
-  TLS-only and public-access-blocked.
+  TLS-only and public-access-blocked. The bridge records each resource's physical
+  id and treats a new id on an update as CloudFormation does, as a replacement
+  followed by a delete for the old id, so the stable ids described in §7 keep an
+  update from running a handler's delete step.
 - **The read-only label stack** (`stack_name`, one `WaitConditionHandle`, tags
   `ManagedBy=Terraform` and `ReadOnly=true`) lets `idp-cli` and the SDK address the
   deployment by `--stack-name`. Its parameters' allowed values are exactly their

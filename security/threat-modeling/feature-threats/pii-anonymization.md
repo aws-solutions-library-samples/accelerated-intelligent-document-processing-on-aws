@@ -6,7 +6,7 @@
 |-------|-------|
 | **Document Version** | 1.3 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | `preprocessing` pipeline hook + bundled PII Anonymization extension |
 | **Classification** | Internal |
 

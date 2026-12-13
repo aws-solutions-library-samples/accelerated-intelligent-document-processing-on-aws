@@ -6,7 +6,7 @@
 |-------|-------|
 | **Document Version** | 1.2 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Tenant declarations, `TenantIsolationMode`, `TenantGrantSource`, per-tenant S3 Access Points, tenant grants to users and to MCP service credentials |
 | **Classification** | Internal |
 

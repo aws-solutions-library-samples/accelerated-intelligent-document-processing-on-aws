@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.4 |
+| **Document Version** | 3.5 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 
 ## 1. Overview
@@ -93,7 +93,7 @@ and mapped to the specific threats they address.
 |---------|---------------|
 | **Authentication** | API Gateway Cognito User Pools authorizer (authenticate only) |
 | **Authorization** | Default-deny group floor in the dispatcher, then per-object checks (scope, ownership, queue eligibility) **inside each resolver Lambda** |
-| **Error disclosure** | Unexpected errors answer a generic 500 `InternalError` with a request id; the detail is logged server-side only |
+| **Error disclosure** | Unexpected errors answer a generic 500 `InternalError` with a request id; the detail is logged server-side only. Errors API Gateway returns itself, before a request reaches the dispatcher, carry a fixed body naming only their response type (`HttpApiGatewayResponse4xx`) or `Internal server error` (`HttpApiGatewayResponse5xx`), instead of the service's message, which for a signed request repeats the request and the caller's role. The Jobs API answers a failed AWS call or an unexpected error the same way, with a fixed message and the request id, and returns only its own validation text |
 | **Input-shape validation** | Dispatcher validates `arguments` against a build-time spec generated from `schema.graphql`; rejects unknown/missing/wrong-typed/out-of-enum args with HTTP 400 |
 | **Network posture** | Optional `ApiGatewayVisibility=PRIVATE` + VPCe resource policy; optional WAFv2 default-Block IP allow-list on the stage |
 | **Rate limiting** | API Gateway account-level throttling (the template sets no stage limit) and the optional WAFv2 IP allow-list; the dispatcher has no reserved concurrency |

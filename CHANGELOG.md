@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The threat model is re-reviewed against 0.6.18, and preparing a release now re-reviews it before the version is stamped.** The model records custom resources keeping their physical id across updates, the fixed error bodies of API Gateway and the Jobs API, and what the agent capability manifest's re-verification found for the Error Analyzer, the opt-in agents and MCP document lookup. Release preparation reviews the model against the release it prepares, because the version bump that follows a release otherwise leaves it two releases behind and fails the threat-model currency check on every branch. See [Threat Model](docs/threat-model.md) and [Release runbook](docs/release-runbook.md#11-branch-and-tree-state).
+
 ## [0.6.18]
 
 Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow documented behaviour for API callers, scripts and some roles; read [v0.6.17 → v0.6.18 Migration](docs/migration-v0617-to-v0618.md) before upgrading if any applies to you.
