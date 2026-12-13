@@ -117,6 +117,78 @@ global_settings:
         SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2 from
         cdn.sheetjs.com — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
+    # The entries below twin allowlist entries marked "unmapped": GitHub has not
+    # yet tied these advisories to a package, so a scanner matching by package
+    # reports them only once it does. The full reasons are in the allowlist.
+    - rule_id: 'GHSA-6xp2-w4qm-823q'
+      path: 'src/ui/**'
+      reason: >-
+        node-fetch cross-port redirect keeps credentials. Dev-only, under
+        @graphql-codegen/cli's loaders; codegen reads a local schema file, so no
+        request is made. No fix published.
+    - rule_id: 'GHSA-rwww-8p95-xc5h'
+      path: 'src/ui/**'
+      expiration: '2026-12-18'
+      reason: >-
+        form-data CRLF in part headers. The web UI bundle uses the browser build
+        (window.FormData), not the Node code. Fix 4.0.7 is inside the release-age
+        window; bump on expiry.
+    - rule_id: 'GHSA-c283-v27w-33x5'
+      path: 'lib/idp_common_pkg/**'
+      reason: >-
+        setuptools exclusion patterns and NFD file names. No tracked file name is
+        non-ASCII and nothing uses exclude_package_data. No fix published.
+    - rule_id: 'GHSA-wgr2-f5gv-87rx'
+      path: 'lib/idp_common_pkg/**'
+      reason: >-
+        bleach object data URI. Only via nbconvert in the dev extra; no
+        first-party code imports bleach. No fix published.
+    - rule_id: 'GHSA-fxr6-p9fv-8hh3'
+      path: 'docs-site/**'
+      reason: >-
+        domutils getFeed memory exhaustion. Docs build time only; nothing in
+        docs-site parses feeds. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-7qxh-jj2g-65rc'
+      path: 'docs-site/**'
+      reason: >-
+        domutils removeSubsets CPU. Docs build time only; svgo replaces
+        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-gvm7-35px-v4r9'
+      path: 'docs-site/**'
+      reason: >-
+        domutils findOne recursion. Docs build time only; svgo replaces
+        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-2ww3-39g3-hf3x'
+      path: 'docs-site/**'
+      reason: >-
+        domutils find/findAll quadratic time. Docs build time only; svgo replaces
+        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-446c-3835-9qww'
+      path: 'docs-site/**'
+      reason: >-
+        domutils getText recursion. Docs build time only; svgo replaces
+        css-select's domutils adapter with its own. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-2882-6qf8-39v6'
+      path: 'docs-site/**'
+      reason: >-
+        domutils compareDocumentPosition quadratic time. Docs build time only;
+        svgo replaces css-select's domutils adapter. No fix svgo 4.1.0 can install.
+    - rule_id: 'GHSA-q489-h3j7-j39m'
+      path: '**'
+      reason: >-
+        PyYAML base-60 integer quadratic time in safe_load. Reachable with model
+        output but bounded (0.8 s for a 180 KB scalar), one request at a time.
+        No fix published.
+    - rule_id: 'GHSA-xf29-59h2-f9gj'
+      path: '**'
+      reason: >-
+        picomatch ** and newlines. Build and test tooling over the repository's
+        own paths only, none containing a newline. No fix published.
+    - rule_id: 'GHSA-fmhg-jj2c-g77v'
+      path: '**'
+      reason: >-
+        Pillow ImageMath INT32_MIN / -1. No first-party code or installed
+        dependency calls ImageMath. No fix published.
 
 # NOT suppressed, deliberately:
 #

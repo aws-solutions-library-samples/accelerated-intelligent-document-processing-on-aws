@@ -510,10 +510,16 @@ it. The one GitHub workflow that does run it is the daily dependency steward
 (`.github/workflows/dep-steward.yml`), which acts on these advisories before they
 are mapped; that is one run a day against the same shared budget.
 
-An advisory in that list is not allowlisted: there is no OSV finding for the entry
-to suppress, so it would fail the audit as stale. Once reviewed it needs no
-record; it leaves the list when it is 60 days old or when GitHub maps it to a
-package, at which point OSV reports it normally.
+An advisory in that list is triaged the same way as any other: bump the package
+if a fix can be installed, and otherwise add an allowlist entry, marked
+`"unmapped": true`, whose reason names the vulnerable code and why it is not
+reached here. The marked entry moves the advisory into a separate allowlisted
+list, and it keeps suppressing the advisory once GitHub maps it and OSV reports
+it. The audit reads a marked entry's advisory by id on every run, whatever its
+age, and fails the entry as stale once the advisory no longer names a pinned
+version. On a run that does not read it, such as GitHub's `--no-unmapped` run,
+the entry is listed as not checked rather than stale. An entry without the marker
+does not match an unmapped advisory.
 
 Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),
