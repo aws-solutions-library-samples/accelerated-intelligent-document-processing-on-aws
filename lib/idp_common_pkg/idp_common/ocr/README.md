@@ -296,6 +296,12 @@ a retry are still metered") is not checked again, so a warning recorded by the
 failed attempt is not carried to the retry. `enabled: false` turns the checks
 off and keeps every answer as returned.
 
+**Rolling back.** A stack update writes the `ocr.degenerate_page` block into the
+stored default configuration. The previous release has no such field and ignores
+the block, logging it as an unknown nested key (checked against the published
+0.6.18 code: configuration reads, the default-configuration update and validation
+all accept it), so a rollback or downgrade runs as before, without the checks.
+
 ### Legacy Pattern (Deprecated)
 
 ```python

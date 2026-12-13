@@ -378,3 +378,66 @@ class TestService:
         # It survives the Step Functions hand-off.
         restored = Document.from_dict(document.to_dict())
         assert restored.processing_issues[0].details["page_id"] == "3"
+
+
+# --- rollback safety ---------------------------------------------------------
+
+
+class TestRollbackSafety:
+    """A stack update stores ``ocr.degenerate_page``; a rollback then runs the
+    previous release's code over that record.
+
+    ``UpdateDefaultConfig`` writes the system defaults into ``Config#default`` on
+    every stack update, and a CloudFormation rollback (or a downgrade) reverts the
+    code without reverting that record. A value the old models cannot parse wedges
+    the rollback (``test_rollback_safe_serialization.py`` holds the earlier
+    instances). Verified directly against the published 0.6.18 tree: its
+    ``get_configuration``, ``get_merged_configuration``, ``UpdateDefaultConfig``'s
+    merge-and-save and ``validate_config`` all accept a record carrying this block
+    (it is logged and ignored as an unknown nested key). These tests pin the
+    properties that verdict rests on, so a later change cannot quietly remove them.
+    """
+
+    def test_older_ocr_model_ignores_the_block(self):
+        # The previous release's OCRConfig is this one without the field: same
+        # extra policy, same everything else.
+        from pydantic import create_model
+
+        from idp_common.config.models import OCRConfig
+
+        fields = {
+            name: (info.annotation, info)
+            for name, info in OCRConfig.model_fields.items()
+            if name != "degenerate_page"
+        }
+        previous = create_model(
+            "PreviousOCRConfig", __config__=OCRConfig.model_config, **fields
+        )
+        stored = IDPConfig(ocr={"backend": "bedrock"}).model_dump(mode="json")["ocr"]
+        assert "degenerate_page" in stored
+        loaded = previous.model_validate(stored)
+        assert not hasattr(loaded, "degenerate_page")
+
+    def test_the_models_on_the_path_do_not_forbid_unknown_keys(self):
+        from idp_common.config.models import OCRConfig
+
+        for model in (IDPConfig, OCRConfig):
+            assert model.model_config.get("extra") != "forbid", model.__name__
+
+    def test_no_default_is_a_value_older_validators_reject(self):
+        # None and integer 0 are the two shapes that wedged earlier rollbacks.
+        for name, info in degenerate_page_config_fields().items():
+            default = info.get_default(call_default_factory=True)
+            assert default is not None and default != 0, name
+
+    def test_a_record_written_by_the_previous_release_gets_the_defaults(self):
+        # Downgrade then upgrade: the record has no block at all.
+        cfg = IDPConfig(ocr={"backend": "bedrock", "max_tokens": "10000"})
+        limits = DegeneratePageLimits.from_config(cfg.ocr.degenerate_page)
+        assert limits == DegeneratePageLimits()
+
+
+def degenerate_page_config_fields() -> Dict[str, Any]:
+    from idp_common.config.models import DegeneratePageConfig
+
+    return dict(DegeneratePageConfig.model_fields)
