@@ -585,11 +585,16 @@ the validation below is:
    resource, which is a read-only property in the type's schema (a CloudFront domain
    in the buckets' CORS origins, a function URL, a stream ARN, a REST API's root
    resource id) or a custom resource's attribute where the template reads it with
-   `GetAtt` (a Bedrock Data Automation project ARN). A CloudFormation stack ARN ends
+   `GetAtt` (a Bedrock Data Automation project ARN). Under an `Fn::If` that attribute
+   counts only when the branch the deployment took is known, from the condition
+   evaluated against the CloudFormation stack's parameters or because the other
+   branch is a literal, and a value that is already a paired physical id keeps that
+   resource's name; so with no customer key supplied, a bucket's key reads as the
+   stack's own key on both sides. A CloudFormation stack ARN ends
    in one placeholder on both sides, whether it carries CloudFormation's stack id or
-   the `terraform` the bridge sends. A KMS key ARN is read as its key id, an empty
-   `VpcConfig` as none, a map holding only empty strings as none, and the tags each
-   tool adds itself are dropped. A list of objects with a distinct key (`Id`,
+   the `terraform` the bridge sends. A KMS key ARN is read as its key id before any
+   name is replaced, an empty `VpcConfig` as none, a map holding only empty strings
+   or nulls as none, and the tags each tool adds itself are dropped. A list of objects with a distinct key (`Id`,
    `PolicyName`, `Name`, `StatusCode`, ...) is compared element by element, so a
    difference inside one EventBridge target or inline policy is reported at that
    element's path (`.Targets[Id=x].RetryPolicy`). Custom resources and wait

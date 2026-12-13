@@ -1560,3 +1560,296 @@ def test_a_failed_template_read_leaves_custom_attributes_as_differences(parity):
         cfn=Counting({}, {"idp": {}}, read_only=GENERATED_SCHEMAS),
     )
     assert asked == []
+
+
+def test_a_map_of_nulls_is_no_map(parity):
+    """Cloud Control reads CloudFormation's OPTIONS method back with
+    ``ResponseTemplates: {"application/json": null}`` where the template wrote
+    ``""`` (the 0.6.18 full-stack run); the translator drops the map."""
+
+    def method(templates=None):
+        response = {"StatusCode": "200"}
+        if templates is not None:
+            response["ResponseTemplates"] = templates
+        return {"Integration": {"Type": "MOCK", "IntegrationResponses": [response]}}
+
+    assert (
+        parity.diff(
+            parity.normalise(method({"application/json": None}), []),
+            parity.normalise(method(), []),
+        )
+        == []
+    )
+    # A map holding one real template beside a null is still a map.
+    found = parity.diff(
+        parity.normalise(method({"application/json": None, "text/plain": "x"}), []),
+        parity.normalise(method(), []),
+    )
+    assert [p for p, _ in found] == [
+        ".Integration.IntegrationResponses[StatusCode=200].ResponseTemplates"
+    ]
+
+
+KEY_CHOICE = {
+    "Fn::If": [
+        "UseSuppliedKmsKey",
+        {"Fn::GetAtt": ["CustomerManagedKmsKeyCheck", "KeyArn"]},
+        {"Ref": "CustomerManagedEncryptionKey"},
+    ]
+}
+KEY_TEMPLATE = {
+    "Conditions": {
+        "UseSuppliedKmsKey": {
+            "Fn::Not": [{"Fn::Equals": [{"Ref": "CustomerManagedKmsKeyArn"}, ""]}]
+        }
+    },
+    "Resources": {
+        "McpCallerSigningSecret": {
+            "Type": "AWS::SecretsManager::Secret",
+            "Properties": {"KmsKeyId": KEY_CHOICE},
+        },
+        **{
+            name: {
+                "Type": "AWS::S3::Bucket",
+                "Properties": {
+                    "BucketEncryption": {
+                        "ServerSideEncryptionConfiguration": [
+                            {
+                                "ServerSideEncryptionByDefault": {
+                                    "SSEAlgorithm": "aws:kms",
+                                    "KMSMasterKeyID": KEY_CHOICE,
+                                }
+                            }
+                        ]
+                    }
+                },
+            }
+            for name in ("InputBucket", "OutputBucket")
+        },
+    },
+}
+SUPPLIED_KEY_ARN = (
+    f"arn:aws:kms:us-west-2:{ACCOUNT}:key/9999aaaa-8888-bbbb-7777-cccc6666dddd"
+)
+
+
+class KeyCfn(SchemaCfn):
+    """The template above, and the main stack's parameters as DescribeStacks
+    reports them (``None``: DescribeStacks fails)."""
+
+    def __init__(self, supplied="", parameters=True):
+        super().__init__({}, {"idp": KEY_TEMPLATE})
+        self.supplied, self.parameters = supplied, parameters
+
+    def describe_stacks(self, StackName):
+        if not self.parameters:
+            raise ClientError("AccessDenied")
+        assert StackName == "idp"
+        return {
+            "Stacks": [
+                {
+                    "StackName": "idp",
+                    "StackId": f"{ARN}/idp/aee9b820-f5be-11f1-ba7c-06dc508105f1",
+                    "Parameters": [
+                        {
+                            "ParameterKey": "CustomerManagedKmsKeyArn",
+                            "ParameterValue": self.supplied,
+                        }
+                    ],
+                }
+            ]
+        }
+
+
+def key_rows(cfn_key=KEY_ID, tf_key=f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"):
+    """The 0.6.18 run's shape: CloudFormation's ``!Ref`` of the stack's key
+    stores its key id, the Terraform side stores the key ARN, in a secret's
+    ``KmsKeyId`` and in every bucket's default encryption."""
+
+    def bucket(key):
+        default = {"SSEAlgorithm": "aws:kms"}
+        if key is None:
+            default = {"SSEAlgorithm": "AES256"}
+        else:
+            default["KMSMasterKeyID"] = key
+        return {
+            "BucketEncryption": {
+                "ServerSideEncryptionConfiguration": [
+                    {
+                        "BlockedEncryptionTypes": {"EncryptionType": ["SSE-C"]},
+                        "BucketKeyEnabled": False,
+                        "ServerSideEncryptionByDefault": default,
+                    }
+                ]
+            }
+        }
+
+    tf_secret_key = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"
+    return [
+        (
+            "CustomerManagedEncryptionKey",
+            "AWS::KMS::Key",
+            KEY_ID,
+            TF_KEY_ID,
+            {"KeyId": KEY_ID},
+            {"KeyId": TF_KEY_ID},
+        ),
+        (
+            "CustomerManagedKmsKeyCheck",
+            "Custom::CustomerManagedKmsKeyCheck",
+            "kms-key-check-idp",
+            "kms-key-check-tfidp",
+            {},
+            {},
+        ),
+        (
+            "McpCallerSigningSecret",
+            "AWS::SecretsManager::Secret",
+            f"arn:aws:secretsmanager:us-west-2:{ACCOUNT}:secret:idp-signing-AbCdEf",
+            f"arn:aws:secretsmanager:us-west-2:{ACCOUNT}:secret:tfidp-signing-GhIjKl",
+            {"KmsKeyId": KEY_ID},
+            {"KmsKeyId": tf_secret_key},
+        ),
+        (
+            "InputBucket",
+            "AWS::S3::Bucket",
+            "idp-in",
+            "tfidp-in",
+            bucket(cfn_key),
+            bucket(tf_key),
+        ),
+        (
+            "OutputBucket",
+            "AWS::S3::Bucket",
+            "idp-out",
+            "tfidp-out",
+            bucket(cfn_key),
+            bucket(tf_key),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "parameters", [True, False], ids=["condition-read", "condition-unknown"]
+)
+def test_the_stacks_own_key_reads_the_same_whichever_spelling_each_side_holds(
+    parity, parameters
+):
+    """The 0.6.18 full-stack run reported every bucket's default encryption:
+    the secret's ``KmsKeyId`` sits under ``!If [UseSuppliedKmsKey, !GetAtt
+    CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]``,
+    and the GetAtt branch was taken as authoritative although the stack took
+    the other one, so the Terraform key ARN was named after the custom
+    resource's attribute while CloudFormation's key id kept the key's own
+    placeholder. Whether the condition is read from the parameters or cannot
+    be, the default configuration compares equal."""
+    rows = key_rows()
+    report = compare_with(
+        parity, *sides(rows), pair_props(rows), cfn=KeyCfn(parameters=parameters)
+    )
+    assert report.differences == []
+    assert report.compared == 4
+
+
+def test_a_supplied_key_reads_the_same_on_both_sides(parity):
+    rows = key_rows(cfn_key=SUPPLIED_KEY_ARN, tf_key=SUPPLIED_KEY_ARN)
+    for row in rows:
+        if row[0] == "McpCallerSigningSecret":
+            row[4]["KmsKeyId"] = row[5]["KmsKeyId"] = SUPPLIED_KEY_ARN
+    report = compare_with(
+        parity, *sides(rows), pair_props(rows), cfn=KeyCfn(supplied=SUPPLIED_KEY_ARN)
+    )
+    assert report.differences == []
+
+
+@pytest.mark.parametrize(
+    "tf_key",
+    [SUPPLIED_KEY_ARN, None],
+    ids=["another-key", "sse-s3"],
+)
+@pytest.mark.parametrize(
+    "parameters", [True, False], ids=["condition-read", "condition-unknown"]
+)
+def test_a_real_encryption_difference_is_still_reported(parity, tf_key, parameters):
+    """A bucket encrypted with a different key, or with SSE-S3 rather than
+    KMS, on the Terraform side is a finding at its own path."""
+    rows = key_rows()
+    rows[-1] = rows[-1][:5] + (key_rows(tf_key=tf_key)[-1][5],)
+    report = compare_with(
+        parity, *sides(rows), pair_props(rows), cfn=KeyCfn(parameters=parameters)
+    )
+    assert [(who, p) for who, p, _ in report.differences] == [
+        ("OutputBucket", ".BucketEncryption.ServerSideEncryptionConfiguration")
+    ]
+
+
+def test_an_if_branch_counts_only_when_the_deployment_took_it(parity):
+    attr = ("CustomerManagedKmsKeyCheck", "KeyArn")
+    assert parity._custom_attribute(KEY_CHOICE, {"UseSuppliedKmsKey": True}) == attr
+    assert parity._custom_attribute(KEY_CHOICE, {"UseSuppliedKmsKey": False}) is None
+    # Unknown, beside a reference to another resource: not the attribute.
+    assert parity._custom_attribute(KEY_CHOICE, {}) is None
+    # Unknown, beside a literal (identical on both sides): the attribute.
+    literal = {"Fn::If": ["C", "", {"Fn::GetAtt": ["P", "ProjectArn"]}]}
+    assert parity._custom_attribute(literal, {}) == ("P", "ProjectArn")
+    assert parity._custom_attribute(literal, {"C": True}) is None
+
+
+def test_conditions_are_evaluated_from_the_parameters(parity):
+    section = {
+        "Supplied": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Key"}, ""]}]},
+        "East": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
+        "Both": {"Fn::And": [{"Condition": "Supplied"}, {"Condition": "East"}]},
+        "Either": {"Fn::Or": [{"Condition": "Supplied"}, {"Condition": "Masked"}]},
+        "Masked": {"Fn::Equals": [{"Ref": "Secret"}, "x"]},
+        "Loop": {"Condition": "Loop"},
+    }
+    params = {"Key": "", "AWS::Region": "us-west-2"}
+    assert parity.resolve_conditions(section, params) == {
+        "Supplied": False,
+        "East": False,
+        "Both": False,
+    }
+    params = {"Key": "arn", "AWS::Region": "us-east-1"}
+    assert parity.resolve_conditions(section, params) == {
+        "Supplied": True,
+        "East": True,
+        "Both": True,
+        "Either": True,
+    }
+
+
+def test_a_key_arn_is_its_key_id_before_any_name_is_replaced(parity):
+    """A key ARN that some other substitution names must still read as the
+    key it is."""
+    arn = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"
+    subs = parity.Substitutions(
+        [(KEY_ID, "<Key>"), (TF_KEY_ID, "<Key>"), (arn, "<Other.KeyArn>")]
+    )
+    assert parity.normalise(arn, subs) == parity.normalise(KEY_ID, subs) == "<Key>"
+
+
+def test_a_paired_physical_id_is_never_renamed_as_an_attribute(parity):
+    """Even when the condition says the GetAtt branch was taken (the Terraform
+    side's parameters may differ), a value that is a paired resource's own id,
+    or the ARN of a key whose id is one, keeps that resource's name."""
+    arn = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"
+    found = parity.custom_attribute_values(
+        {"KmsKeyId": KEY_CHOICE},
+        {"KmsKeyId": KEY_ID},
+        {"KmsKeyId": arn},
+        lambda _lid: "CustomerManagedKmsKeyCheck",
+        {"UseSuppliedKmsKey": True},
+        {KEY_ID, TF_KEY_ID},
+    )
+    assert found == []
+    other = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{SUPPLIED_KEY_ARN[-36:]}"
+    found = parity.custom_attribute_values(
+        {"KmsKeyId": KEY_CHOICE},
+        {"KmsKeyId": SUPPLIED_KEY_ARN},
+        {"KmsKeyId": other.replace("9999", "8888")},
+        lambda _lid: "CustomerManagedKmsKeyCheck",
+        {"UseSuppliedKmsKey": True},
+        {KEY_ID, TF_KEY_ID},
+    )
+    assert [tag for *_, tag in found] == ["<CustomerManagedKmsKeyCheck.KeyArn>"]
