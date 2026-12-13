@@ -48,6 +48,7 @@ from idp_common.config import configuration_manager as cm
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
     _is_full_config,
+    label_change_refusal,
 )
 from idp_common.config.constants import (
     ACTIVE_POINTER_KEY,
@@ -1264,6 +1265,125 @@ class TestBdaProjectTracking:
 # ---------------------------------------------------------------------------
 # delete_configuration
 # ---------------------------------------------------------------------------
+
+
+OTHER_ARN = ARN + "-other"
+
+
+@pytest.mark.unit
+@mock_aws
+class TestBdaProjectOwnedBy:
+    """Deleting a profile deletes its linked BDA project only when this is True."""
+
+    def _seed(self, monkeypatch):
+        table = _make_table()
+        manager = _manager(monkeypatch)
+        for profile in ("a", "b"):
+            manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=profile)
+        table.put_item(Item={"Configuration": "BdaProject#a", "ProjectArn": ARN})
+        manager.set_bda_project_arn("a", ARN)
+        return manager, table
+
+    def test_owned_when_the_row_names_it_and_no_other_profile_links_it(
+        self, monkeypatch
+    ):
+        manager, _ = self._seed(monkeypatch)
+        assert manager.bda_project_owned_by("a", ARN) is True
+
+    def test_not_owned_while_another_profile_links_it(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        manager.set_bda_project_arn("b", ARN)
+        assert manager.bda_project_owned_by("a", ARN) is False
+
+    def test_not_owned_by_a_profile_with_no_tracking_row(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        manager.set_bda_project_arn("b", ARN)
+        assert manager.bda_project_owned_by("b", ARN) is False
+
+    def test_not_owned_when_the_row_names_another_project(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        assert manager.bda_project_owned_by("a", OTHER_ARN) is False
+
+    def test_an_empty_arn_is_never_owned_and_reads_nothing(self):
+        mock_table = Mock()
+        manager = _mock_table_manager(mock_table)
+        assert manager.bda_project_owned_by("a", "") is False
+        mock_table.get_item.assert_not_called()
+
+    def test_every_page_is_read_before_answering(self):
+        """A link from another profile on a later page must still be seen."""
+        mock_table = Mock()
+        mock_table.get_item.return_value = {
+            "Item": {"Configuration": "BdaProject#a", "ProjectArn": ARN}
+        }
+        mock_table.scan.side_effect = [
+            {
+                "Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#a"}],
+                "LastEvaluatedKey": {"Configuration": "k1"},
+            },
+            {"Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#b"}]},
+        ]
+        manager = _mock_table_manager(mock_table)
+
+        assert manager.bda_project_owned_by("a", ARN) is False
+        assert mock_table.scan.call_count == 2
+        second = mock_table.scan.call_args_list[1].kwargs
+        assert second["ExclusiveStartKey"] == {"Configuration": "k1"}
+        assert second["ConsistentRead"] is True
+
+    def test_owned_after_reading_every_page(self):
+        mock_table = Mock()
+        mock_table.get_item.return_value = {
+            "Item": {"Configuration": "BdaProject#a", "ProjectArn": ARN}
+        }
+        mock_table.scan.side_effect = [
+            {"Items": [], "LastEvaluatedKey": {"Configuration": "k1"}},
+            {"Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#a"}]},
+        ]
+        manager = _mock_table_manager(mock_table)
+
+        assert manager.bda_project_owned_by("a", ARN) is True
+        assert mock_table.scan.call_count == 2
+
+    @pytest.mark.parametrize("failing", ["get_item", "scan"])
+    def test_a_failed_read_raises_rather_than_answering(self, failing):
+        """An unreadable answer must never read as owned."""
+        mock_table = Mock()
+        mock_table.get_item.return_value = {
+            "Item": {"Configuration": "BdaProject#a", "ProjectArn": ARN}
+        }
+        mock_table.scan.return_value = {"Items": []}
+        getattr(mock_table, failing).side_effect = _client_error(
+            "ProvisionedThroughputExceededException"
+        )
+        manager = _mock_table_manager(mock_table)
+
+        with pytest.raises(ClientError):
+            manager.bda_project_owned_by("a", ARN)
+
+
+@pytest.mark.unit
+class TestLabelChangeRefusal:
+    @pytest.mark.parametrize(
+        "stored, requested",
+        [(None, "new"), ("", "new"), ("keep", "keep"), (None, None)],
+    )
+    def test_allowed(self, stored, requested):
+        assert label_change_refusal(stored, requested) is None
+
+    @pytest.mark.parametrize("requested", [None, "other"])
+    def test_clearing_or_replacing_an_existing_label_is_refused(self, requested):
+        assert "only an Admin" in (label_change_refusal("keep", requested) or "")
+
+
+@pytest.mark.unit
+class TestResolveAgainstDefaultWithNothingToReturn:
+    def test_no_default_and_no_unresolved_configuration_answers_none(self, caplog):
+        manager = _mock_table_manager(Mock())
+        with caplog.at_level("WARNING"):
+            result = manager._resolve_against_default("p", {}, None, lambda: None)
+        assert result == (None, False)
+        assert "cannot create merged config" in caplog.text
 
 
 @pytest.mark.unit
