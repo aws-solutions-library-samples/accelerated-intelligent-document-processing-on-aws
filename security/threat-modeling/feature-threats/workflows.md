@@ -6,7 +6,7 @@
 |-------|-------|
 | **Document Version** | 1.1 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Workflows preview (`EnableWorkflows=true`, default `false`): workflow definitions (`idp-workflow/1`) and rule sets (`idp-ruleset/1`), compile and activation, cases and their steps, the DMN engine, human tasks as review-queue items, calibration, S3 and SQS triggers, the Workflow API on the stack's REST API and on a SigV4-only IAM API, and workflow service roles registered by extensions or by an Admin |
 | **Classification** | Internal |
 

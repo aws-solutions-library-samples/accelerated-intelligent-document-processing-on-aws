@@ -6,7 +6,7 @@
 |-------|-------|
 | **Document Version** | 3.4 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Document Knowledge Base Query (Bedrock Knowledge Base, RAG) |
 | **Classification** | Internal |
 

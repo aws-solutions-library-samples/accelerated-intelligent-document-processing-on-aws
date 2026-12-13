@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.3 |
+| **Document Version** | 3.4 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 | **Processing Mode** | Pipeline (`use_bda: false`) |
 
@@ -110,7 +110,7 @@ Each step is independently configurable via the YAML configuration:
 | **Severity** | Medium |
 | **Affected Components** | OCR Lambda, Amazon Textract |
 | **Mitigations** | Document format validation, image quality checks, confidence score thresholds, multi-pass OCR comparison |
-| **Residual risk** | With `ocr.mark_handwriting` on (Textract only, off by default), runs of handwritten words are marked `(HANDWRITING)` in the page text the models read. Printed text that reads `(HANDWRITING)` cannot be told apart from the marker in that text, so a field description that prefers printed values relies on the document not imitating it. Stored OCR output is unchanged. |
+| **Residual risk** | With `ocr.mark_handwriting` on (Textract only, off by default), runs of handwritten words are marked `(HANDWRITING)` in the page text the models read. Printed text that reads `(HANDWRITING)` cannot be told apart from the marker in that text, so a field description that prefers printed values relies on the document not imitating it. Stored OCR output is unchanged. Marker removal runs on every page whether or not the option is on, and since v0.6.18 it takes time linear in the page text; before that a page holding a very long run of spaces, such as a model used as the OCR engine can emit, took quadratic time and ran classification past its timeout, failing the document. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### PM.T03: Model Output Manipulation

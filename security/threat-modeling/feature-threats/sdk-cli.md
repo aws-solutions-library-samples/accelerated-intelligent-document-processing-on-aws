@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 4.1 |
+| **Document Version** | 4.2 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | IDP SDK & CLI (Programmatic Access) |
 | **Classification** | Internal |
 
@@ -159,8 +159,8 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | Critical |
 | **Affected Components** | `idp_sdk._core.terraform_deploy` (`protected_addresses`, `protected_deletions`, `refuse_protected_deletions`), `idp_sdk._core.terraform_migrate`, `idp_sdk.operations.terraform` |
-| **Mitigations** | `deploy --terraform` saves a plan, refuses it when it would delete or replace any address the installed or new module lists as retained or stateful, and applies exactly that saved plan; only `--terraform-allow-replace-stateful` overrides the refusal. Every migration phase that changes something is a dry run unless given `--apply`; the plan refuses an old-state resource of a stateful type it has no verdict for, `check_apply_plan` requires every adopted resource to be imported with none replaced or destroyed, `check_destroy` requires that the old deployment's destroy plan deletes nothing adopted, and state and configuration are backed up before they are changed. Inline role policies are named by policy name, so adding one does not rename the others, and a deploy whose post-apply plan would still create one says so and asks for another deploy. **Residual:** `--terraform-allow-replace-stateful` applies such a plan, by design |
-| **Evidence** | `lib/idp_sdk/tests/unit/test_terraform_deploy.py::TestRetainedResourceGuard::test_a_plan_replacing_a_retained_bucket_is_refused_and_not_applied`; `lib/idp_sdk/tests/unit/test_terraform_deploy.py::TestStatefulResourceGuard::test_replacing_a_stateful_resource_that_is_not_retained_is_refused`; `lib/idp_sdk/tests/unit/test_terraform_migrate.py::TestFreeze::test_a_dry_run_lists_the_rule_and_leaves_it_enabled`; `lib/idp_sdk/tests/unit/test_terraform_migrate.py::TestFixConfig::test_apply_backs_up_then_removes_the_counters`; UNVERIFIED: the citations have not been matched to each listed mitigation |
+| **Mitigations** | `deploy --terraform` saves a plan, refuses it when it would delete or replace any address the installed or new module lists as retained or stateful, and applies exactly that saved plan; only `--terraform-allow-replace-stateful` overrides the refusal. Every migration phase that changes something is a dry run unless given `--apply`; the plan refuses an old-state resource of a stateful type it has no verdict for, `check_apply_plan` requires every adopted resource to be imported with none replaced or destroyed, `check_destroy` requires that the old deployment's destroy plan deletes nothing adopted, and state and configuration are backed up before they are changed. Inline role policies are named by policy name, so adding one does not rename the others, and a deploy whose post-apply plan would still create one says so and asks for another deploy. Custom resources keep their physical id across an apply (v0.6.18): the bridge reads a changed id as a replacement and sends a delete for the old one, and every first-party handler now reports the id it was sent, so re-running one on an update no longer runs its delete step, which for three of them empties the Test Set bucket, clears that bucket's notification or removes the web UI's sign-in URLs. **Residual:** `--terraform-allow-replace-stateful` applies such a plan, by design |
+| **Evidence** | `lib/idp_sdk/tests/unit/test_terraform_deploy.py::TestRetainedResourceGuard::test_a_plan_replacing_a_retained_bucket_is_refused_and_not_applied`; `lib/idp_sdk/tests/unit/test_terraform_deploy.py::TestStatefulResourceGuard::test_replacing_a_stateful_resource_that_is_not_retained_is_refused`; `lib/idp_sdk/tests/unit/test_terraform_migrate.py::TestFreeze::test_a_dry_run_lists_the_rule_and_leaves_it_enabled`; `lib/idp_sdk/tests/unit/test_terraform_migrate.py::TestFixConfig::test_apply_backs_up_then_removes_the_counters`; `scripts/tests/test_custom_resource_physical_ids.py::test_every_send_passes_a_physical_id`; UNVERIFIED: the citations have not been matched to each listed mitigation |
 
 ### SDK.T09: MCP Credentials Managed with AWS Credentials
 

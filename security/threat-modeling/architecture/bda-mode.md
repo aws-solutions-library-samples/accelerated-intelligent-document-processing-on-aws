@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.1 |
+| **Document Version** | 3.2 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 | **Processing Mode** | BDA (`use_bda: true`) |
 
@@ -102,7 +102,7 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | Amazon BDA project, BDA Invoke Lambda |
-| **Mitigations** | IAM policies restricting BDA project modification; RBAC: the profile's BDA project and the BDA sync (`syncBdaIdp`, which accepts only the stack's own resources) are Admin/Author operations, scope-checked, with Authors refused on `default` and stack-managed profiles; CloudTrail logging of BDA API calls, BDA project versioning. **Per-stack project isolation (v0.6.1)**: the BDA-as-OCR project is now a stack-owned `Custom::BDAOCRProject` resource named `<stackname>_OCR_StdOutput`, created and deleted with the stack, so tampering is confined to the stack whose IAM boundary the actor already holds — cross-stack interference via a shared account-global project is eliminated. |
+| **Mitigations** | IAM policies restricting BDA project modification; RBAC: the profile's BDA project and the BDA sync (`syncBdaIdp`, which accepts only the stack's own resources) are Admin/Author operations, scope-checked, with Authors refused on `default` and stack-managed profiles; CloudTrail logging of BDA API calls, BDA project versioning. **Per-stack project isolation (v0.6.1)**: the BDA-as-OCR project is now a stack-owned `Custom::BDAOCRProject` resource named `<stackname>_OCR_StdOutput`, created and deleted with the stack, so tampering is confined to the stack whose IAM boundary the actor already holds — cross-stack interference via a shared account-global project is eliminated. **Profile deletion (v0.6.18)**: deleting a configuration profile deletes its linked BDA project only when this deployment created that project for the profile and no other profile links it (`ConfigurationManager.bda_project_owned_by`); a project another profile links, or one the deployment did not create for it, is unlinked and left in place, and a failed project delete is reported as a warning. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### BDA.T04: BDA Service Availability

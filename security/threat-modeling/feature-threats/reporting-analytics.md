@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.2 |
+| **Document Version** | 3.3 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Reporting Database, Analytics, Evaluation |
 | **Classification** | Internal |
 
@@ -125,7 +125,7 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | High |
 | **Affected Components** | Discovery Lambda, Amazon Bedrock, Configuration S3 |
-| **Mitigations** | RBAC (Admin/Author required; an Author discovers only into an existing profile that is neither `default` nor stack-managed; a multi-document discovery zip is stored under a key of its own and its job starts only on a key the upload returned to the same user; `listDiscoveryJobs` and `deleteDiscoveryJob` follow the caller's configuration-profile scope); generated class schemas are validated and saved into the profile the caller names, and discovery does not change which profile is active; evaluation testing before production use. **Residual:** a saved result applies to documents processed under that profile from then on, with no separate approval step |
+| **Mitigations** | RBAC (Admin/Author required; an Author discovers only into an existing profile that is neither `default` nor stack-managed; a multi-document discovery zip is stored under a key of its own and its job starts only on a key the upload returned to the same user; `listDiscoveryJobs` and `deleteDiscoveryJob` follow the caller's configuration-profile scope); generated class schemas are validated and saved into the profile the caller names, and discovery does not change which profile is active; section auto-detection returns only a page map (`normalize_detected_sections`: page ranges within the document, each with a label reduced to class-name characters and cut to 64 of them, a bounded number of entries, and every other key the model wrote dropped); evaluation testing before production use. **Residual:** a saved result applies to documents processed under that profile from then on, with no separate approval step |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### RPT.T06: Test Studio — Uncontrolled Processing Costs

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.1 |
+| **Document Version** | 1.2 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Jobs REST API (`EnableJobsApi=true`) |
 | **Classification** | Internal |
 
@@ -108,6 +108,7 @@ flowchart TD
 | **Short-lived access tokens** | Cognito `client_credentials` token TTL | JOB.T03 |
 | **Deploy-variant stack test** | `make stacktest-jobsapi` confirms the Jobs API deploys; it does not exercise authorization | JOB.T02 |
 | **Audit logging** | CloudTrail; the handler logs each job it creates or reads and each principal mismatch | All |
+| **Error disclosure** | A failed AWS call or an unexpected error answers with a fixed message and the Lambda request id, and the full error goes to the function's log only; a library `ValueError` keeps its 400 status with a fixed message, and only the handler's own validation text is returned (`src/lambda/api_handler/test_index.py::TestErrorResponsesCarryNoServiceDetail`) | JOB.T01 |
 
 ## 5. Open Items
 

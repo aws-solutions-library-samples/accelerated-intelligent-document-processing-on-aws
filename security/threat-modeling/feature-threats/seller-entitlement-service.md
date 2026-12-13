@@ -6,7 +6,7 @@
 |-------|-------|
 | **Document Version** | 1.2 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | `feature-platform/seller-entitlement-service/` — activation endpoint deployed in an AWS Marketplace **seller** account |
 | **Classification** | Internal |
 

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.6 |
+| **Document Version** | 3.7 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 
 > **v3.0 update.** All UI flows were rewritten: AppSync GraphQL + subscriptions
@@ -883,6 +883,10 @@ sequenceDiagram
 - `idp-cli` and the SDK resolve a Terraform deployment's resources through the
   resource directory object, so its integrity rests on write access to the bridge
   bucket.
+- The bridge reads a changed physical id on an update as a replacement and sends
+  the handler a delete for the old id, as CloudFormation does. Every first-party
+  custom-resource handler keeps the id it was sent (system overview §7), so an
+  update that runs a handler again does not run its delete step.
 - Feature-platform extensions still install as their own CloudFormation stacks.
 
 **Migration from `genai-idp-terraform`.** `idp-cli terraform

@@ -4,10 +4,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.25 |
+| **Version** | 3.26 |
 | **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
-| **Last reviewed against version** | 0.6.17 |
+| **Applies to release** | v0.6.18 |
+| **Last reviewed against version** | 0.6.18 |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
 | **Architecture** | Unified (Pipeline + BDA modes), API Gateway REST transport |
 | **Methodology** | STRIDE |
@@ -134,6 +134,24 @@ version-pinned historical review
 ([`deliverables/security-review-v0.3.15-to-v0.5.5.md`](deliverables/security-review-v0.3.15-to-v0.5.5.md))
 and the Talos engagement reports are records of their own dates and were not
 re-reviewed.
+
+In the v3.26 currency pass (against 0.6.18) the review read the change set between
+the `v0.6.17` and `v0.6.18` tags (every commit's message, and the diff of each commit
+that changes a control) and the 0.6.18 `CHANGELOG.md` section, and checked each change against the documents whose surface it reaches. That
+is a narrower pass than v3.24's: a document whose row moved to v0.6.18 was checked
+against every 0.6.18 change that reaches it, and the entries those changes touch were
+checked against the templates and source; it was not re-read whole against the code.
+Eighteen documents besides this README moved: the system overview, the data flows,
+the BDA and Pipeline mode documents, the implementation guide, and the agent analysis, Jobs API, MCP,
+Reporting/Analytics, review queues, SDK/CLI, Knowledge Base, PII anonymization, RBAC,
+seller entitlement, tenant isolation, Web UI and Workflows documents. The rest — the
+companion chat, feature platform and Lambda hooks documents, the executive summary,
+the risk matrix, the STRIDE analysis and the glossary — carry forward at v0.6.17,
+because the 0.6.18 changes leave what they state true and no rating or status changed;
+their v3.24 review stands, and the gate lists them as advisory. The same three limits
+as v3.24 apply: nothing was measured against a deployed stack, `Evidence` citations
+were checked to resolve rather than matched to each mitigation, and the Workflows
+paths not yet run on a deployed stack were read from code and tests only.
 
 ## Directory Structure
 
@@ -305,6 +323,17 @@ this model came to be six releases stale in the first place. One release means
 the gate fires exactly once per release cycle, at a point where there is real
 change to review.
 
+**Review against the release while it is being prepared, not after it ships.**
+`VERSION` names the release under development, and the release's own last step
+bumps `develop` to the next `.dev1` version straight after the tag. A model last
+reviewed against the previous release is one behind while a release is prepared
+and two behind once that bump lands, so leaving the review until after the release
+turns every branch and the nightly red the moment the bump is pushed. The
+`prep-develop-for-release` skill (`.claude/skills/prep-develop-for-release/SKILL.md`)
+therefore re-reviews the model against the release it prepares, before it stamps
+the version. The field may name that release before the `CHANGELOG.md` section for
+it is cut: the gate accepts a reviewed version newer than every release heading.
+
 When it fires, the remedy is a review, not an edit:
 
 1. Re-derive [`architecture/system-overview.md`](architecture/system-overview.md)
@@ -331,6 +360,7 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.26 | 2026-12-13 | **Re-reviewed against 0.6.18.** `Last reviewed against version` moves 0.6.17 → 0.6.18; "What reviewed covers" above says what the pass read and which eighteen documents' **Applies to release** rows moved, and the rest carry forward at v0.6.17. The pass read the `v0.6.17..v0.6.18` change set, so it covers what v3.25 recorded and the changes that merged after it. **Custom resources keep their physical id across updates** (0.6.18): before it, a function that chose no id reported its log stream name, an update that ran it again read as a replacement, and CloudFormation or the Terraform bridge then ran its Delete step, which empties the Test Set bucket, clears its notification or removes the web UI's sign-in URLs; recorded in the system overview §7 and §7.2, the Terraform data flow and **SDK.T08**. **Error responses carry no service detail:** errors API Gateway returns itself carry a fixed body, and the Jobs API answers a server error with a fixed message and a request id (implementation guide, Jobs API controls). **From the agent capability manifest's re-verification:** the Error Analyzer's system-performance tool applies no caller check and matches this stack's service-map nodes by name prefix, the other tools answer within the caller's authority, and the `submitAgentQuery` processor holds `config_revisions/` write and delete grants no code path uses (agent analysis); text one opt-in agent returns does not close the other opt-in kind (**AGT.T06**); `lookup_documents`' `more_available` is counted before the scope filters (**MCP.T01**); and section auto-detection returns only a bounded page map (**RPT.T05**). Also recorded: profile deletion removes only a BDA project the deployment created for that profile (**BDA.T03**); handwriting-marker removal in linear time (**PM.T02**); the section save writing the stored review record and recording changes outside the extracted values, and page-edit locations confined to the page's own (**HITL.T07**). Reviewed with no change to the model: the Terraform upgrade cycle fix, the grounding fix for repeated list values, profile and test set name characters, annotation-session labels, the publisher's pinned linters, and the DOMPurify and jackson-databind updates. No threat is added or removed, and no rating or status changes. |
 | 3.25 | 2026-12-13 | **Changes on `develop` for the 0.6.18 release, recorded against 0.6.17** — `Last reviewed against version` stays at 0.6.17. **WF.T01** cites the template tests for the IAM route (`AWS_IAM`, an account-only resource policy, a Regional endpoint under every `ApiGatewayVisibility`); **WF.T02** records that a `run_profile` step reads the Test Set bucket only for a calibration case; **WF.T03** that no service role sees test cases, and with **TEN.T01** that Multi-Tenant Isolation states `Strict` does not partition workflows. **PII.T02** and **PII.T03**: in *redact copy and stop* mode a document the hook cannot redact stops the run, and a file name no longer exempts a document from redaction (extension 0.2.16); the re-entrancy open item is restated. **SELL.T04** and **SELL.T10**: `ActivationAttempt` is emitted, and allow-listed activations logged, at the default `LogLevel`. **KB.T04**: an answer citing a Test Studio run document is withheld from a caller without Test Studio, failing closed, with the uncited-passage residual stated. Mitigation text is updated where these documents already discuss the surface: uploads (UI.T02), revision labels (AUTH.T07), test-set zip labels and section edit history (RPT.T07), discovery uploads and job lists (RPT.T05), draft-label and re-extract runs (RPT.T06), reprocess clearing (TEN.T01) and the Error Analyzer's tools (`agent-analysis.md`). No threat is added or removed, and no rating or status changes. |
 | 3.24 | 2026-12-13 | **Re-reviewed against 0.6.17.** `Last reviewed against version` moves 0.6.16 → 0.6.17, and every document's **Applies to release** row reads v0.6.17; "What reviewed covers" above says what the pass checked and what it did not. **Workflows get their own prefix and document.** The 0.6.17 Workflows preview (`EnableWorkflows=true`) adds a SigV4-only API with principals of its own, state machines built from customer-authored definitions, DMN evaluation, S3 and SQS triggers and case data, so [`workflows.md`](feature-threats/workflows.md) adds **WF.T01** (a service principal admitted to the Workflow IAM API; Low × High = 3), **WF.T02** (a definition directs model calls, queue messages and document processing; 3), **WF.T03** (workflows and cases are not narrowed by configuration-profile or tenant scope; Medium × Medium = 4), **WF.T04** (a DMN model carries code or exhausts the engine; 3), **WF.T05** (untrusted document content and model output decide a verdict; Medium × High = 6), **WF.T06** (intake objects, source queues and records start cases and feed them data; 3) and **WF.T07** (case data and workflow resources outlive their use; 2), all *Partially Mitigated*. The system overview gains trust boundary TB9 and the Workflows IAM route in §5.2, and the data flows gain §5.4. **SDK.T10** (the default artifacts bucket name held by another account; 3, *Mitigated*) records the 0.6.17 owner check. **Mitigations that the code and templates do not implement as described are restated as what they do implement**, in the system overview, the data flows, the executive summary, the implementation guide, the STRIDE analysis and the Pipeline, BDA, hooks, Jobs API, companion chat and Reporting/Analytics documents; the corrections are to the documents' wording, not to the threats' ratings. STRIDE rows for CHAT.T06 and HOOK.T07 now match their *Mitigated* status. **0.6.17 changes recorded on existing entries:** document attributes in prompts, attribute mappings and the attribute index (PM.T10, AUTH.T07, TEN.T01); `identity.idToken` in every resolver event (AUTH.T15, data flows); passive-type content serving (UI.T01, UI.T06); Test Studio run documents hidden from Viewers and Reviewers; review results, reroute, questionnaires and workflow case items (HITL.T01–HITL.T04, HOOK.T02); the run plan of the second review execution (HOOK.T04 and the hook-point table); Knowledge Base conversations bound to their owner (AUTH.T09); the new MCP tools `lookup_documents` and `review_results` and deferred credential tasks (MCP.T01, MCP.T03, MCP.T05, MCP.T06); SDK chat opt-in sessions and operator scope (AGT.T05, AGT.T06); Chat with Document's model check (CHAT.T05); extension help panel, navigation and landing page (FEAT.T01, FEAT.T02); per-principal Jobs API reads (JOB.T01) and what the Jobs API stack test covers (JOB.T02); the PII Config Pairing wizard and which documents are redacted (PII.T01–PII.T03, PII.T05); and Terraform provider upgrades and inline-policy naming (SDK.T07, SDK.T08). HITL.T07 is added to the risk register and glossary, where its row was missing. Measured counts are re-derived: routable operations, tables, buckets, queues, log groups and alarms. Counts move 124 → 132; High 33 → 34, Medium 63 → 69, Low 20 → 21; Mitigated 63 → 64, Partially Mitigated 56 → 63; Spoofing 17 → 19, Tampering 52 → 56, Repudiation 8 → 9, Information Disclosure 50 → 54, Denial of Service 22 → 23, Elevation of Privilege 43 → 46. No status or score of an existing entry changed. |
 | 3.23 | 2026-12-05 | **A control change, not a re-review — `Last reviewed against version` stays at 0.6.16.** **SDK.T07** (`feature-threats/sdk-cli.md`): `idp-cli deploy --terraform` reads an S3 module signed first and, if S3 refuses (`AccessDenied` or 403), unsigned; Terraform now runs the checked zip extracted into the deployment directory's `.idp-module/` instead of downloading it again through the `s3::` getter. The residual "Terraform downloads the module again with no checksum pinned in `source`" is removed, because that download no longer happens. The Attack Vector's window between the SDK's check and Terraform's download is replaced by write access to the deployment directory's `.idp-module/`. Two residuals are added: an explicit S3 `Deny` on a public module, pointer or versions index no longer stops the read, and `.idp-module/` is the directory's only copy of the module. No threat is added or removed, and SDK.T07's rating and status are unchanged. |
