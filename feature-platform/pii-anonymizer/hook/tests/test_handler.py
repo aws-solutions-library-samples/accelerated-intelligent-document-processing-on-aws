@@ -104,6 +104,10 @@ def test_the_guard_value_is_the_one_intake_treats_as_this_hooks():
     mod = _load()
     assert mod._SUBMISSION_SOURCE == SUBMISSION_SOURCE_PII_ANONYMIZER
     assert mod._SUBMISSION_SOURCE in INTERNAL_SUBMISSION_SOURCES
+    # The copy is written with a literal (so the repository's producer scan can
+    # read it); the guard recognises the copy by the constant. They must agree.
+    with open(os.path.join(HOOK_DIR, "handler.py"), encoding="utf-8") as handle:
+        assert f'"submission-source": "{mod._SUBMISSION_SOURCE}"' in handle.read()
 
 
 @pytest.mark.parametrize("mode", ["redactcopy_and_stop", "redactcopy_and_continue"])
