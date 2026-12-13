@@ -14,6 +14,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The Terraform property-parity comparison no longer reports the default stack key as a difference on every bucket, or an empty OPTIONS response template.** `make terraform-parity` now counts a custom resource's attribute under an `Fn::If` only when the branch the deployment took is known, reads a KMS key ARN as its key id before replacing names, never renames a paired resource's own id, and treats a map holding only empty or null values as absent. A bucket encrypted with a different key, or with SSE-S3 instead of KMS, is still reported. See [Terraform deployment](terraform/README.md).
 
+- **A list-row value printed more than once on a page is no longer scored with another line's OCR confidence.** The confidence model reads OCR text and confidence without positions, so on a W-2 it scored the box 12 code `C` with the figure of the "Code" label's letter `C` and sent every W-2 to review. After OCR grounding places the value, a list-row score that equals another identical line's OCR confidence is replaced with the grounded line's, keeping the model's score as `model_confidence`, and the field's threshold alert is rebuilt to match. See [Extraction & Confidence](docs/extraction-and-confidence.md#grounding-in-real-ocr-geometry-pagedatajson).
+
 ## [0.6.18]
 
 Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow documented behaviour for API callers, scripts and some roles; read [v0.6.17 → v0.6.18 Migration](docs/migration-v0617-to-v0618.md) before upgrading if any applies to you.
