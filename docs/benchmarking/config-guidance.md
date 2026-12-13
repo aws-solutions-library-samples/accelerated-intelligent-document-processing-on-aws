@@ -125,10 +125,11 @@ Headline results at v0.6.16:
 
 1. **Advanced (agentic) extraction is now the cheaper mode on table-heavy documents.** On the
    19-cell × 7-document grid at the control model, Textract TABLES with advanced extraction
-   costs **$0.3020 per document against simple mode's $0.5592**, and BDA **$0.3022 against
+   costs **$0.3020 per document against simple mode's $0.5592**, and the BDA-labelled cell,
+   which ran the same pipeline (see [§1](#configuration-axes-measured)), **$0.3022 against
    $0.5561**, both at recall 1.000 and cell accuracy 1.000 over 4,410 `cells_compared`, and
    the advanced cells are also the faster ones. At the shipped default on one 400-row
-   document the TABLES and BDA advanced cells cost **$0.252 and $0.246 against simple's
+   document the TABLES and BDA-labelled advanced cells cost **$0.252 and $0.246 against simple's
    $0.536**, means of five repeats each. The exceptions are Textract LAYOUT, which produces no Markdown tables for the
    tool to parse and where advanced mode is still **1.9×** simple's cost, and
    `integrated` confidence on the agentic path (§2, §3, §4).
@@ -233,7 +234,7 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
 ### Configuration axes measured
 | Axis | Values |
 |------|--------|
-| OCR | Textract LAYOUT, Textract TABLES, BDA, Bedrock-LLM |
+| OCR | Textract LAYOUT, Textract TABLES, BDA (ran the pipeline — see below), Bedrock-LLM |
 | Extraction mode | simple (1 call) · advanced (agentic sharding + table tool) |
 | Assessment | off · separate (Nova Lite pass) · integrated (inline) |
 | Enforcement | `off` · `warn` (shipped default) · `escalate` |
@@ -253,6 +254,16 @@ See `benchmarks/matrices/METHODOLOGY.md` for the full protocol. In brief:
 granularity, modality and strategy are held at the shipped default — `page` granularity,
 text and images, `combined` — in every pipeline cell of §2–§5.5; §5.6 is the only place
 they vary, on a different corpus and through a different driver.
+
+⚠️ **The BDA rows in this guide are Pipeline-mode results, not BDA results.** The BDA cells
+(`core-bda-*`, shown as "BDA / …" in the tables) set `use_bda: true`, and no BDA project was
+linked to their configuration profiles on the benchmark stacks, so the product processed
+every one of their runs in Pipeline mode. Every one of those runs metered the pipeline's
+OCR, classification and extraction phases and none metered BDA pages. Read them as one more
+pipeline configuration, not as a measurement of BDA, and do not choose between BDA
+and Textract on the strength of them. The benchmark harness now links a BDA project to a BDA
+cell before running it and excludes any run that took the pipeline from that cell's figures;
+see [BDA cells](index.md#bda-cells).
 
 ---
 

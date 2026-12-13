@@ -124,6 +124,11 @@ def score_all(run_dir):
         # committed baselines are keyed that way, so changing it would break
         # release pairing. Reference rows do the opposite; see score_reference_run.
         rows.append({**_key(r), **sc})
+    for row in rows:
+        # Stated on every row, so the artifact says which branch each run was meant
+        # to take and whether it did, without re-deriving it from the matrix.
+        row["requested_path"] = requested_path(row.get("resolved"))
+        row["path_mismatch"] = path_mismatch(row)
     return rm, rows
 
 
@@ -195,6 +200,8 @@ CSV_COLS = [
     "repeat",
     "status",
     "success",
+    "processing_path",
+    "path_mismatch",
     "page_count",
     "completeness_recall",
     "truncation_prefix",
@@ -458,6 +465,109 @@ def cell_issues(rs):
     }
 
 
+_MATRIX_AXES = None
+
+
+def _matrix_axes():
+    """``axes`` of ``benchmarks/matrices/config_matrix.yaml``, read once."""
+    global _MATRIX_AXES
+    if _MATRIX_AXES is None:
+        import yaml
+
+        path = os.path.join(BENCH, "matrices", "config_matrix.yaml")
+        _MATRIX_AXES = (yaml.safe_load(open(path)) or {}).get("axes") or {}
+    return _MATRIX_AXES
+
+
+def requested_path(resolved, axes=None):
+    """The branch a cell's configuration asks for: ``"bda"`` when one of its axis
+    values sets ``use_bda: true`` (the ``ocr: bda`` value does), else ``"pipeline"``.
+
+    Read from the axis definitions rather than from the cell id, so a renamed cell
+    or a new axis value that selects BDA mode is covered without a list here.
+    """
+    axes = _matrix_axes() if axes is None else axes
+    for axis, value in (resolved or {}).items():
+        if not isinstance(value, str):
+            continue
+        spec = (axes.get(axis) or {}).get(value)
+        if isinstance(spec, dict) and spec.get("use_bda") is True:
+            return lib.PATH_BDA
+    return lib.PATH_PIPELINE
+
+
+def row_processing_path(row):
+    """The branch a row's run took: the scored ``processing_path`` when the row has
+    one, else the phases its ``cost_by_phase`` / ``tokens_by_phase`` name.
+
+    The fallback is what classifies a summary scored before ``processing_path``
+    existed: those keys are the metering phases, and each branch meters phases the
+    other does not (``lib.processing_path_of_metering``).
+    """
+    if row.get("processing_path") in (lib.PATH_BDA, lib.PATH_PIPELINE):
+        return row["processing_path"]
+    phases = {}
+    for key in ("cost_by_phase", "tokens_by_phase"):
+        phases.update(dict.fromkeys(row.get(key) or {}))
+    return lib.processing_path_of_metering(phases)
+
+
+def path_mismatch(row, axes=None):
+    """Why this successful row does not measure the branch its cell is named for, or
+    ``None``.
+
+    Only a cell asking for BDA mode can be mismatched in a way that matters: the
+    product runs a ``use_bda: true`` profile with no BDA project linked through the
+    pipeline, completes it, and the run scores like any other. So a BDA-requesting
+    row that ran the pipeline, or whose branch cannot be read at all, is not a BDA
+    measurement and must not be reported as one.
+    """
+    if not row.get("success"):
+        return None
+    want = requested_path(row.get("resolved"), axes)
+    if want != lib.PATH_BDA:
+        return None
+    got = row_processing_path(row)
+    if got == lib.PATH_BDA:
+        return None
+    if got is None:
+        return (
+            "the cell asks for BDA mode and the branch this run took could not be "
+            f"read ({row.get('processing_path_unread') or 'no path recorded'})"
+        )
+    return (
+        "the cell asks for BDA mode and this run took the pipeline branch, which "
+        "is what a use_bda profile with no BDA project linked does"
+    )
+
+
+def path_mismatch_counts(rows, axes=None):
+    """``{cell: (n_mismatched, n_success)}`` over the cells with any mismatched row."""
+    out = {}
+    for r in rows:
+        if not r.get("success"):
+            continue
+        n_bad, n_ok = out.get(r["cell"], (0, 0))
+        out[r["cell"]] = (n_bad + (1 if path_mismatch(r, axes) else 0), n_ok + 1)
+    return {c: v for c, v in out.items() if v[0]}
+
+
+def _print_path_mismatches(counts, side=""):
+    if not counts:
+        return
+    label = f" [{side}]" if side else ""
+    print(
+        f"\n=== NOT MEASURED AS LABELLED — BDA cells that did not run BDA "
+        f"({len(counts)}){label} ==="
+    )
+    for cell, (n_bad, n_ok) in sorted(counts.items()):
+        print(
+            f"  {cell}{label}: {n_bad} of {n_ok} successful run(s) did not take the "
+            "BDA branch, so their figures are pipeline-mode figures and are excluded "
+            "from this cell's statistics"
+        )
+
+
 def cell_stats(rows):
     """Per-cell roll-up across docs×repeats: cost/accuracy/recall mean±stdev+CV, plus
     a repeats count so cost-variance is measurable and comparable between configs.
@@ -468,12 +578,21 @@ def cell_stats(rows):
         by.setdefault(r["cell"], []).append(r)
     out = {}
     for cell, rs in by.items():
-        succ = [r for r in rs if r.get("success")]
+        all_succ = [r for r in rs if r.get("success")]
+        # A run that did not take the branch its cell is named for measures another
+        # configuration, so it contributes to none of the statistics below — the
+        # same treatment as a run whose sections did not read. Counted, not dropped
+        # silently: `n_path_mismatch` says how many, and a BDA cell whose every run
+        # fell back to the pipeline therefore publishes no figure at all.
+        mismatched = [r for r in all_succ if path_mismatch(r)]
+        succ = [r for r in all_succ if not path_mismatch(r)]
         out[cell] = {
             "resolved": rs[0].get("resolved", {}),
             "n_runs": len(rs),
-            "n_success": len(succ),
-            "n_fail": len(rs) - len(succ),
+            "n_success": len(all_succ),
+            "n_fail": len(rs) - len(all_succ),
+            "requested_path": requested_path(rs[0].get("resolved", {})),
+            "n_path_mismatch": len(mismatched),
             # Successful runs whose metering could not be READ, so their cost is null
             # and `cost` below is a mean over fewer runs than `n_success` (#1079).
             # Without this the shrinking denominator is the only trace, and `_stats`
@@ -748,6 +867,15 @@ def write_summary(rm, rows, out):
             "do not read a mean over no observations as a score of nan. Each row says "
             "so in `scored_against` / `exact_truth_unavailable`."
         )
+    # Before the numbers are written: a BDA cell whose runs took the pipeline is the
+    # one result in this summary that is labelled as something it is not.
+    _print_path_mismatches(path_mismatch_counts(rows))
+    if rm.get("cells_skipped_bda_project"):
+        print(
+            "⚠ INCOMPLETE GRID — no BDA project could be linked for "
+            f"{rm.get('bda_project_failed_versions')}, so these BDA cells were "
+            f"never launched: {rm['cells_skipped_bda_project']}."
+        )
     cells = cell_stats(rows)
     dump_summary(
         {"meta": _meta(rm), "rows": rows, "cell_stats": cells},
@@ -838,6 +966,12 @@ def _meta(rm):
         # no uploaded configuration and were never launched.
         "config_upload_failed_versions": rm.get("config_upload_failed_versions"),
         "cells_skipped_config_upload": rm.get("cells_skipped_config_upload"),
+        # BDA-mode cells need a BDA project linked to their profile or the product
+        # runs them through the pipeline; run_matrix links one before launching and
+        # records what it linked and what it could not.
+        "bda_projects": rm.get("bda_projects"),
+        "bda_project_failed_versions": rm.get("bda_project_failed_versions"),
+        "cells_skipped_bda_project": rm.get("cells_skipped_bda_project"),
         "docs_missing_truth": rm.get("docs_missing_truth"),
         # NOTE: `commit` is the LOCAL repo HEAD at scoring time, which is not
         # necessarily the code that ran — a run against a published template, or a
@@ -877,7 +1011,13 @@ def _stack_version(stack_name):
 def _cells(summary):
     """Return cell_stats from a summary dict, recomputing from rows if absent
     (back-compat with summaries written before cell_stats existed)."""
-    return summary.get("cell_stats") or cell_stats(summary.get("rows", []))
+    rows = summary.get("rows", [])
+    # Recomputed when any row did not take the branch its cell is named for: a
+    # stored block written before `n_path_mismatch` existed averages those runs in,
+    # which is how pipeline-mode figures were published under BDA cell names.
+    if path_mismatch_counts(rows):
+        return cell_stats(rows)
+    return summary.get("cell_stats") or cell_stats(rows)
 
 
 def _unverified_row_shortfall_counts(summary):
@@ -1221,6 +1361,10 @@ def compare_cells(summary_path, baseline_path):
         "current": _unverified_row_shortfall_counts(cur_summary),
     }
     paired = _paired_quality_deltas(cur_summary, base_summary)
+    _print_path_mismatches(
+        path_mismatch_counts(base_summary.get("rows", [])), "baseline"
+    )
+    _print_path_mismatches(path_mismatch_counts(cur_summary.get("rows", [])), "current")
     reg, imp, weak = [], [], []
     unread = {}
     unread_runs = []
@@ -1446,8 +1590,15 @@ def compare(summary_path, baseline_path):
     motivated this: a one-off agentic failure and a 0.143 accuracy dip both
     appeared as regressions in a repeats=1 grid and neither reproduced.
     """
-    cur = _by_cell_doc(json.load(open(summary_path))["rows"])
-    base = _by_cell_doc(json.load(open(baseline_path))["rows"])
+    cur_rows = json.load(open(summary_path))["rows"]
+    base_rows = json.load(open(baseline_path))["rows"]
+    # A run that did not take the branch its cell names is compared with nothing:
+    # pairing a pipeline-mode run with a BDA-mode one reports a mode change as a
+    # release delta. Named first so the exclusion is never silent.
+    _print_path_mismatches(path_mismatch_counts(base_rows), "baseline")
+    _print_path_mismatches(path_mismatch_counts(cur_rows), "current")
+    cur = _by_cell_doc([r for r in cur_rows if not path_mismatch(r)])
+    base = _by_cell_doc([r for r in base_rows if not path_mismatch(r)])
     regressions, improvements = [], []
     for k, cs in cur.items():
         bs = base.get(k)
