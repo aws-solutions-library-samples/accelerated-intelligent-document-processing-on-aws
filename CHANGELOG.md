@@ -20,6 +20,9 @@ SPDX-License-Identifier: MIT-0
 - **Deleting a profile removes only a BDA project the deployment created for it.** A linked project that was created for another profile, or that another profile also links, is left in place and the response says so; a project delete that fails is reported as a warning rather than as deleted.
 - **Profile names with a trailing newline, or made only of periods, are refused.**
 - Adding a zip to a test set skips documents already in the set, with their baselines from the archive, instead of writing over them; to replace a document, remove it and add it again. Labels in a zip upload are recorded as uploaded: any `labelSource` or `_editHistory` they carry is removed. See [Adding documents to existing test sets](docs/test-studio.md#adding-documents-to-existing-test-sets).
+- **Draft-label and re-extract runs check the caller's configuration-profile scope.** A run that names no profile uses the active one, and that profile is now held to the caller's `allowedConfigVersions` as on `startTestRun`, unless it is the test set's own profile. **What changes for you:** a user with a profile scope that excludes the active profile names an in-scope profile for these runs; Admins and unrestricted users see no change. See [Role-based access control](docs/rbac.md).
+- **Opening an annotation session no longer changes a published version's labels.** A version published while its set had no labels keeps no stored labels, so a run pinned to it continues to score the set's current labels, as [Test Studio](docs/test-studio.md) describes.
+- **Test set names accept only the documented characters.** A name with a trailing newline, a tab or a non-ASCII space is refused; letters, digits, spaces, hyphens and underscores are accepted as before.
 
 ## [0.6.17]
 
