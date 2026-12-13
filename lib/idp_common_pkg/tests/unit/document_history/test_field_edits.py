@@ -17,7 +17,9 @@ from idp_common.document_history.field_edits import (
     build_edit_entry,
     diff_fields,
     entry_to_history,
+    other_changed_keys,
     save_section_edits,
+    server_edit,
     sha256_hex,
     with_server_history,
 )
@@ -260,3 +262,169 @@ class TestSaveSectionEdits:
         assert saved.history_recorded is False
         assert saved.base_hash == sha256_hex(self.body)
         assert history_items(self.table, OBJECT_KEY) == []
+
+
+# ------------------------------------------------ server-owned review, other keys
+
+FORGED_REVIEW = {"confirmed": True, "cycle_id": "forged-cycle"}
+GENUINE_REVIEW = {"confirmed": False, "cycle_id": "cycle-1", "reviewer": "rev"}
+
+
+@pytest.mark.unit
+class TestSaveKeepsTheStoredReview:
+    """``review`` is written only by a finished review queue cycle, so a save writes
+    the stored record, never a posted one (engine: moto S3)."""
+
+    def setup_method(self):
+        self.mock = mock_aws()
+        self.mock.start()
+        self.s3 = boto3.client("s3", region_name=REGION)
+        self.s3.create_bucket(Bucket=OUTPUT)
+        self.table = create_tracking_table()
+        put_row(self.table, OBJECT_KEY, expires_after=1_900_000_000)
+        self.store = DocumentHistoryStore(TRACKING_TABLE)
+
+    def teardown_method(self):
+        self.mock.stop()
+
+    def _put(self, stored):
+        self.body = json.dumps(stored, indent=2).encode()
+        self.s3.put_object(Bucket=OUTPUT, Key=KEY, Body=self.body)
+
+    def _save(self, edited):
+        return save_section_edits(
+            s3=self.s3,
+            store=self.store,
+            bucket=OUTPUT,
+            key=KEY,
+            edited=json.dumps(edited),
+            actor="alice",
+            base_hash=sha256_hex(self.body),
+            object_key=OBJECT_KEY,
+            section_id="1",
+        )
+
+    def _written(self):
+        return json.loads(self.s3.get_object(Bucket=OUTPUT, Key=KEY)["Body"].read())
+
+    def test_a_posted_review_is_not_written_where_none_is_stored(self):
+        self._put(_result("10"))
+        self._save({**_result("12"), "review": FORGED_REVIEW})
+        written = self._written()
+        assert written["inference_result"]["Total"] == "12"
+        assert "review" not in written
+
+    def test_the_stored_review_is_kept_over_a_posted_one(self):
+        self._put({**_result("10"), "review": GENUINE_REVIEW})
+        self._save({**_result("12"), "review": FORGED_REVIEW})
+        written = self._written()
+        assert written["inference_result"]["Total"] == "12"
+        assert written["review"] == GENUINE_REVIEW
+
+    def test_an_ordinary_edit_keeps_the_stored_review(self):
+        # The editor posts the whole object back, review included.
+        self._put({**_result("10"), "review": GENUINE_REVIEW})
+        self._save({**_result("12"), "review": GENUINE_REVIEW})
+        assert self._written()["review"] == GENUINE_REVIEW
+
+    def test_a_review_only_change_writes_and_records_nothing(self):
+        self._put(_result("10"))
+        saved = self._save({**_result("10"), "review": FORGED_REVIEW})
+        assert "review" not in self._written()
+        assert saved.history_recorded is False
+        assert history_items(self.table, OBJECT_KEY) == []
+
+    def test_a_class_change_beside_a_field_is_recorded(self):
+        self._put({**_result("10"), "document_class": {"type": "invoice"}})
+        saved = self._save({**_result("12"), "document_class": {"type": "receipt"}})
+        written = self._written()
+        assert written["document_class"] == {"type": "receipt"}
+        entry = written["_editHistory"][-1]
+        assert entry["predictionEdits"]["otherChangedKeys"] == ["document_class"]
+        assert entry["predictionEdits"]["changedFields"] == ["Total"]
+        (item,) = history_items(self.table, OBJECT_KEY)
+        assert item["Details"]["other_changed_keys"] == ["document_class"]
+        assert saved.history_recorded is True
+
+    def test_a_metadata_only_change_is_written_and_recorded(self):
+        self._put({**_result("10"), "metadata": {"pages": 1}})
+        saved = self._save({**_result("10"), "metadata": {"pages": 9}})
+        written = self._written()
+        assert written["metadata"] == {"pages": 9}
+        entry = written["_editHistory"][-1]
+        assert entry["predictionEdits"]["otherChangedKeys"] == ["metadata"]
+        assert entry["predictionEdits"]["changeCount"] == 0
+        (item,) = history_items(self.table, OBJECT_KEY)
+        assert item["Event"] == "field_edited"
+        assert item["Details"]["other_changed_keys"] == ["metadata"]
+        assert saved.history_recorded is True
+
+
+@pytest.mark.unit
+class TestServerEdit:
+    """The legacy section review's write (``complete_section_review``)."""
+
+    def _edit(self, stored, edited):
+        return server_edit(
+            stored,
+            edited,
+            edited_by="rev",
+            section_id="1",
+            base_tag="etag-1",
+            source="section-review",
+        )
+
+    def test_a_posted_review_is_not_written_where_none_is_stored(self):
+        saved, entry = self._edit(
+            _result("10"), {**_result("12"), "review": FORGED_REVIEW}
+        )
+        assert "review" not in saved
+        assert entry is not None
+
+    def test_the_stored_review_is_kept_over_a_posted_one(self):
+        saved, _ = self._edit(
+            {**_result("10"), "review": GENUINE_REVIEW},
+            {**_result("10"), "review": FORGED_REVIEW},
+        )
+        assert saved["review"] == GENUINE_REVIEW
+
+    def test_a_class_only_change_returns_an_entry(self):
+        saved, entry = self._edit(
+            {**_result("10"), "document_class": {"type": "invoice"}},
+            {**_result("10"), "document_class": {"type": "receipt"}},
+        )
+        assert entry is not None
+        assert entry["predictionEdits"]["otherChangedKeys"] == ["document_class"]
+        assert saved["_editHistory"][-1] == entry
+
+    def test_no_change_returns_no_entry(self):
+        stored = {**_result("10"), "metadata": {"pages": 1}}
+        saved, entry = self._edit(stored, json.loads(json.dumps(stored)))
+        assert entry is None
+        assert "_editHistory" not in saved
+
+
+@pytest.mark.unit
+class TestOtherChangedKeys:
+    def test_keys_outside_the_extracted_values_and_server_keys(self):
+        before = {
+            "inference_result": {"a": 1},
+            "_editHistory": [1],
+            "review": {"confirmed": False},
+            "metadata": {"x": 1},
+            "explainability_info": [{"a": 0.5}],
+            "gone": True,
+        }
+        after = {
+            "inference_result": {"a": 2},
+            "_editHistory": [2],
+            "review": {"confirmed": True},
+            "metadata": {"x": 1},
+            "explainability_info": [{"a": 0.9}],
+            "added": None,
+        }
+        assert other_changed_keys(before, after) == [
+            "added",
+            "explainability_info",
+            "gone",
+        ]

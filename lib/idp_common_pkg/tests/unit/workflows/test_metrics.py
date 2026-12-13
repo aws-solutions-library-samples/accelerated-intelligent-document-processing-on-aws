@@ -625,8 +625,16 @@ def _approve(stack, definition: dict) -> None:
 
 
 def _no_identifier_in(lines: list[dict], *secrets: str) -> None:
-    """No emitted line carries any of the case's identifiers anywhere."""
-    text = json.dumps(lines)
+    """No emitted line carries any of the case's identifiers anywhere.
+
+    The EMF ``_aws.Timestamp`` is the emit time in epoch milliseconds, not case
+    data, and a short secret such as an amount can occur inside it by chance, so
+    it is left out of the search.
+    """
+    scrubbed = copy.deepcopy(lines)
+    for line in scrubbed:
+        line.get("_aws", {}).pop("Timestamp", None)
+    text = json.dumps(scrubbed)
     for secret in secrets:
         assert secret and secret not in text, secret
 

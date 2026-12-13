@@ -577,11 +577,23 @@ the validation below is:
    [REGION=<region>]` (`tools/parity.py`). It reads every resource of both, main and
    nested stacks, the Terraform side through the label stack's resource directory,
    through Cloud Control (functions also through the Lambda API, queues' policies
-   through SQS), and diffs them after replacing the names that necessarily differ:
-   stack names, every paired physical id and the name inside a paired ARN or queue
-   URL, each only where it is a whole token of a value. A KMS key ARN is read as its
-   key id, an empty `VpcConfig` as none, and the tags each tool adds itself are
-   dropped. A type whose Cloud Control identifier is compound (`UserPoolId|GroupName`)
+   through SQS), and diffs them after replacing the names that necessarily differ,
+   each only where it is a whole token of a value: stack names; nested stack names,
+   as `<STACK>-<logical id>` on both sides (CloudFormation's carry a random suffix and
+   Terraform's do not) and lowercased as well; every paired physical id and the name
+   inside a paired ARN or queue URL; and every generated attribute of a paired
+   resource, which is a read-only property in the type's schema (a CloudFront domain
+   in the buckets' CORS origins, a function URL, a stream ARN, a REST API's root
+   resource id) or a custom resource's attribute where the template reads it with
+   `GetAtt` (a Bedrock Data Automation project ARN). A CloudFormation stack ARN ends
+   in one placeholder on both sides, whether it carries CloudFormation's stack id or
+   the `terraform` the bridge sends. A KMS key ARN is read as its key id, an empty
+   `VpcConfig` as none, a map holding only empty strings as none, and the tags each
+   tool adds itself are dropped. A list of objects with a distinct key (`Id`,
+   `PolicyName`, `Name`, `StatusCode`, ...) is compared element by element, so a
+   difference inside one EventBridge target or inline policy is reported at that
+   element's path (`.Targets[Id=x].RetryPolicy`). Custom resources and wait
+   condition handles are not compared. A type whose Cloud Control identifier is compound (`UserPoolId|GroupName`)
    is read with one built from its schema's primary identifier and the template;
    one the template does not give enough to build is listed with the types Cloud
    Control cannot read, and one Cloud Control refuses is listed and fails the
@@ -590,7 +602,7 @@ the validation below is:
    its queues' and roles' policies, and counts as compared only when every target
    its template names was. A difference fails it unless
    `tools/parity_baseline.json` explains it, one entry per type and property path
-   with its reason; so does a resource on one side only and an entry that explained
+   with its reason, where `[*]` stands for any one element; so does a resource on one side only and an entry that explained
    nothing. It is a release-validation tier
    (`.claude/skills/release-validation/SKILL.md`).
 7. `terraform destroy`, and check for leftovers: CodeBuild creates
@@ -857,8 +869,10 @@ translation that passes offline is not a deployment that passes.
 
 - No merge gate runs a live Terraform tier. The scheduled Terraform run can run
   `make terraform-parity`'s comparison against a CloudFormation twin
-  (`IDP_TERRAFORM_PARITY=true`), but the tool has not yet been run against the full
-  stack; the parity numbers above are from the prototype run on one nested stack.
+  (`IDP_TERRAFORM_PARITY=true`). Run against two full-stack 0.6.17 deployments, it
+  reported differences that were all gaps in the tool rather than in the translator;
+  the tool now handles them, verified offline only, so a full-stack run has not yet
+  passed. The parity numbers above are from the prototype run on one nested stack.
 - An apply of the `--headless` and `--govcloud` modules; they are validated offline
   only. The feature-platform extensions install as their own CloudFormation stacks.
 - An apply with a deploying role scoped to a role-name prefix and a required

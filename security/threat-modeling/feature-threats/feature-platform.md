@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.2 |
-| **Last Updated** | 2026-11-24 |
-| **Applies to release** | v0.6.16 |
+| **Document Version** | 1.3 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Feature** | Feature Platform (installable Extension Features) |
 | **Classification** | Internal |
 
@@ -60,8 +60,17 @@ flowchart TD
 
 - The bundle URL is normalized to a **same-origin absolute path**
   (`/<uiBundlePath>/ui-bundle.js`) and injected as a `<script>` tag.
-- The host pre-exposes `React`, `ReactDOM`, Cloudscape, `aws-amplify`, and
-  `react-router-dom` on `window` so the UMD bundle can resolve them.
+- The host pre-exposes `React`, `ReactDOM`, Cloudscape, `aws-amplify`,
+  `aws-amplify/api`, Recharts and React Router (assembled from the host's
+  `react-router` and `react-router/dom`) on `window` so the UMD bundle can resolve
+  them; a bundle may be up to 1 MiB.
+- The rendered component receives `setToolsContent` and `openTools`, which fill and
+  open the host's help panel while its page is mounted; every URL below
+  `#/features/<featureId>/` reaches it, and its registration can declare
+  side-navigation entries.
+- An extension's registration can also declare `workflowServicePrincipals`, roles
+  of its own stack that the Workflows IAM API then admits with the declared service
+  roles; see WF.T01.
 - The host exposes `window.IdpFeatureHost.generateClient` — a REST-backed,
   GraphQL-shaped client that calls `POST /op/{field}` **with the current user's
   credentials**.
@@ -76,7 +85,7 @@ flowchart TD
 |-----------|-------|
 | **Threat ID** | FEAT.T01 |
 | **Category** | STRIDE: Tampering, Information Disclosure, Elevation of Privilege |
-| **Description** | An installed feature's `ui-bundle.js` is loaded via `document.createElement('script')` from the **host's own origin** and executes with the full privileges of the host SPA in the visiting user's browser. It is not isolated by an iframe, a worker, a separate origin, or CSP: both hosting modes send a policy with `default-src 'self'` and `script-src 'self' https://cdn.jsdelivr.net/npm/` (UI.T01, UI.T07), and the bundle is same-origin, so `'self'` admits it regardless of how narrow the other directives are. The bundle can read the DOM and any in-memory/session-storage tokens, call `POST /op/{field}` as the user via the host-provided `IdpFeatureHost.generateClient`, and reach any origin the CSP `connect-src` allows. Installing a feature therefore grants that feature's code the **effective privilege of every user who loads the UI**, including Admins. |
+| **Description** | An installed feature's `ui-bundle.js` is loaded via `document.createElement('script')` from the **host's own origin** and executes with the full privileges of the host SPA in the visiting user's browser. It is not isolated by an iframe, a worker, a separate origin, or CSP: both hosting modes send a policy with `default-src 'self'` and `script-src 'self' https://cdn.jsdelivr.net/npm/` (UI.T01, UI.T07), and the bundle is same-origin, so `'self'` admits it regardless of how narrow the other directives are. The bundle can read the DOM and any in-memory/session-storage tokens, call `POST /op/{field}` as the user via the host-provided `IdpFeatureHost.generateClient`, and reach any origin the CSP `connect-src` allows. Installing a feature therefore grants that feature's code the **effective privilege of every user who loads the UI**, including Admins. A bundle runs when its page is first opened, except that the bundle of the extension named by `DefaultFeatureId` is loaded as soon as the installed list names it, so it runs for every signed-in user on every page, and that extension is the landing page after sign-in. |
 | **Attack Vector** | (a) A malicious or backdoored third-party feature is installed by an Admin who evaluated its *documented* behavior, not its bundle contents. (b) A legitimate feature's build/supply chain is compromised upstream, and the published bundle differs from what was reviewed. (c) An attacker who obtains write access to the feature's prefix in the Web UI bucket (or to the ui-deployer's role) replaces the bundle. |
 | **Impact** | Full compromise of the Web UI session for every user: exfiltration of document content and extracted PII via authorized API calls, silent configuration tampering (which redirects all subsequent document processing — PM.T06), privilege abuse as an Admin visitor, credential/token theft. |
 | **Likelihood** | Low (requires an Admin install decision or a supply-chain compromise) |
@@ -92,7 +101,7 @@ flowchart TD
 |-----------|-------|
 | **Threat ID** | FEAT.T02 |
 | **Category** | STRIDE: Information Disclosure |
-| **Description** | `listInstalledFeatures`, `listCatalogFeatures`, and `checkFeatureEntitlement` are readable by **any authenticated user** (`groups: ANY`). They disclose which extensions are installed, their versions, and their `uiBundlePath`s. |
+| **Description** | `listInstalledFeatures`, `listCatalogFeatures`, and `checkFeatureEntitlement` are readable by **any authenticated user** (`groups: ANY`). They disclose which extensions are installed, their versions and `uiBundlePath`s, and for each its stack name, stack id and Region, feature API endpoint, generation queue ARN and the installing principal's ARN, which carry the account id. |
 | **Attack Vector** | A low-privileged authenticated user calls `listInstalledFeatures` to inventory the deployment's extensions and versions. |
 | **Impact** | Reconnaissance: an attacker learns which features (and versions) are present, enabling targeting of a known-vulnerable feature version. Low direct impact — no document data is exposed. |
 | **Likelihood** | Medium (trivially callable) |

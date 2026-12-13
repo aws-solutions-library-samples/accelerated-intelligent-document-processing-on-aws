@@ -374,6 +374,46 @@ def test_main_writes_continuum_and_the_manifest_row(monkeypatch, tmp_path, capsy
     assert "1 confirmed, 1 fixed, 1 accepted of 2 not false positive" in manifest
 
 
+def _results_table(manifest: str) -> list[str]:
+    """The contiguous block of table lines that starts at the Results header.
+
+    Markdown ends a table at the first line that is not a row, so a row after a
+    blank line renders as a stray paragraph. Reading the block the way a renderer
+    does is what makes that visible here.
+    """
+    lines = manifest.splitlines()
+    start = lines.index("| Test | Gate | Detail |")
+    block = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        block.append(line)
+    return block
+
+
+@pytest.mark.parametrize("with_export", [True, False])
+def test_the_continuum_row_is_inside_the_results_table(
+    monkeypatch, tmp_path, with_export
+):
+    argv = ["--date", "2026-12-03", "--version", "9.9.9"]
+    if with_export:
+        argv += ["--continuum-dir", str(_three(tmp_path))]
+    assert _run_main(monkeypatch, tmp_path, argv) == 0
+    manifest = (tmp_path / "results" / "9.9.9" / "MANIFEST.md").read_text()
+
+    table = _results_table(manifest)
+    tests_in_table = [row.split("|")[1].strip() for row in table[2:]]
+    assert any("AWS Continuum" in t for t in tests_in_table), table
+    # Every result row in the file is in the one table: none is stranded below it.
+    every_row = [
+        line
+        for line in manifest.splitlines()
+        if line.startswith("| [") and "](./" in line
+    ]
+    assert every_row, "no result rows found; the probe is reading the wrong text"
+    assert every_row == table[2:]
+
+
 def test_main_without_an_export_writes_the_not_run_stub(monkeypatch, tmp_path):
     rc = _run_main(
         monkeypatch, tmp_path, ["--date", "2026-12-03", "--version", "9.9.9"]

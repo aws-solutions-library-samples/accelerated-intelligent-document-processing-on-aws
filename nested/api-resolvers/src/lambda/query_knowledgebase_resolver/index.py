@@ -12,8 +12,17 @@ import urllib.parse
 import boto3
 from botocore.exceptions import ClientError
 from idp_common.api_adapter import caller_safe_error_message
-from idp_common.chat_session_owner import claim_chat_session, recorded_owner
+from idp_common.chat_session_owner import (
+    OWNER_ATTRIBUTE,
+    claim_chat_session,
+    recorded_owner,
+)
 from idp_common.config_scope import unscoped_is_denied
+from idp_common.document_scope import assert_not_hidden_test_run_document
+from idp_common.testrun_documents import (
+    groups_from_claims,
+    may_read_test_run_documents,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_common.utils.settings_helper import get_setting
 
@@ -59,6 +68,21 @@ OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
 DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
 
 _dynamodb = boto3.resource("dynamodb")
+
+# The tracking table, read to tell whether a cited document was submitted by a Test
+# Studio run (see _apply_test_run_rule).
+TRACKING_TABLE = os.environ.get("TRACKING_TABLE", "")
+
+#: Returned in place of an answer that drew on a document the caller cannot open.
+WITHHELD_ANSWER = (
+    "This answer is not shown because it drew on documents you do not have "
+    "access to. Try rephrasing your question."
+)
+#: Returned when the cited documents could not be checked.
+UNCHECKED_ANSWER = (
+    "This answer is not shown because the documents it drew on could not be "
+    "checked. Please try again."
+)
 
 
 class SessionNotOwned(PermissionError):
@@ -346,6 +370,123 @@ def _record_session(event, kb_response, continued):
         kb_response.pop("sessionId", None)
 
 
+def _tracking_table():
+    if not TRACKING_TABLE:
+        raise RuntimeError("TRACKING_TABLE is not configured")
+    return _dynamodb.Table(TRACKING_TABLE)
+
+
+def _cited_s3_uris(kb_response):
+    """Every retrieved reference in the response, with its S3 URI or ``None``."""
+    for citation in kb_response.get("citations") or []:
+        for reference in citation.get("retrievedReferences") or []:
+            uri = ((reference.get("location") or {}).get("s3Location") or {}).get("uri")
+            yield reference, uri
+
+
+def _apply_test_run_rule(event, kb_response):
+    """Withhold an answer that cites a Test Studio run document from a caller without Test Studio.
+
+    A caller holding none of the groups that have Test Studio (a Viewer or a
+    Reviewer) is not shown the documents a Test Studio run submitted and cannot
+    read one (``docs/rbac.md``). The knowledge base indexes the whole Output
+    bucket, run documents included, so the answer Bedrock generates may draw on
+    them. When any cited reference is such a document, the references to those
+    documents are removed and the generated text is withheld, because it was
+    written from them; the citations' generated-text spans go with it. A
+    reference that cannot be decided (no S3 location, or a tracking-table read
+    that fails) withholds the answer too.
+
+    Returns ``True`` when the answer was withheld. An invocation with no
+    ``identity`` is the IAM-gated backend path and is not checked; a caller who
+    holds a Test Studio group returns at once, with no read.
+    """
+    identity = event.get("identity")
+    if identity is None:
+        return False
+    claims = (identity.get("claims") if isinstance(identity, dict) else None) or {}
+    if may_read_test_run_documents(groups_from_claims(claims)):
+        return False
+    references = list(_cited_s3_uris(kb_response))
+    if not references:
+        return False
+
+    hidden_ids = set()
+    decided = {}
+    message = None
+    try:
+        for reference, uri in references:
+            if not uri:
+                raise LookupError("a cited reference has no S3 location")
+            document_id = extract_document_id(uri)
+            if document_id not in decided:
+                try:
+                    assert_not_hidden_test_run_document(
+                        claims, document_id, tracking_table=_tracking_table
+                    )
+                    decided[document_id] = False
+                except PermissionError:
+                    decided[document_id] = True
+            if decided[document_id]:
+                hidden_ids.add(id(reference))
+        if hidden_ids:
+            message = WITHHELD_ANSWER
+    except Exception as e:  # fail closed: an undecided citation withholds the answer
+        logger.error(
+            "Could not check the documents a knowledge base answer cites: %s",
+            type(e).__name__,
+        )
+        hidden_ids = {id(reference) for reference, _ in references}
+        message = UNCHECKED_ANSWER
+    if message is None:
+        return False
+
+    logger.warning(
+        "Withheld a knowledge base answer: it cites a document submitted by a "
+        "Test Studio run, or one that could not be checked, and the caller has "
+        "no Test Studio role."
+    )
+    kept = []
+    for citation in kb_response.get("citations") or []:
+        remaining = [
+            reference
+            for reference in citation.get("retrievedReferences") or []
+            if id(reference) not in hidden_ids
+        ]
+        if remaining:
+            kept.append({"retrievedReferences": remaining})
+    kb_response["citations"] = kept
+    kb_response.pop("output", None)
+    kb_response["systemMessage"] = message
+    return True
+
+
+def _retire_session(event, continued):
+    """Stop a continued session from continuing after a withheld answer.
+
+    Bedrock keeps the withheld answer in the session's history, so a later
+    question in it could bring the text back. The owner row is left naming no
+    owner, which matches no caller (``recorded_owner``), so the next question
+    with that id starts a new session. A failure is logged; the id is not
+    handed back either way.
+    """
+    if not continued or not OWNERS_TABLE:
+        return
+    caller_sub = _verified_sub(event)
+    if not caller_sub:
+        return
+    try:
+        _dynamodb.Table(OWNERS_TABLE).update_item(
+            Key={"sessionId": _owner_key(continued)},
+            UpdateExpression="SET #owner = :none",
+            ConditionExpression="#owner = :caller",
+            ExpressionAttributeNames={"#owner": OWNER_ATTRIBUTE},
+            ExpressionAttributeValues={":none": "", ":caller": caller_sub},
+        )
+    except ClientError as e:
+        logger.error("Could not retire a knowledge base session: %s", e)
+
+
 def handler(event, context):
     # Log a redacted copy — the raw event contains identity.claims and the
     # user's natural-language query, which is left out.
@@ -357,7 +498,13 @@ def handler(event, context):
     query = event["arguments"]["input"]
     sessionId = _session_to_continue(event, event["arguments"].get("sessionId") or None)
     kb_response = get_kb_response(query, sessionId, context)
-    _record_session(event, kb_response, sessionId)
+    if _apply_test_run_rule(event, kb_response):
+        # The withheld answer stays in the Bedrock session, so the session is
+        # neither handed back nor left continuable.
+        kb_response.pop("sessionId", None)
+        _retire_session(event, sessionId)
+    else:
+        _record_session(event, kb_response, sessionId)
     kb_response["markdown"] = markdown_response(kb_response)
     # KB response contains LLM output + document snippets. Truncate for logs
     # to limit log volume and avoid writing large PII-bearing documents

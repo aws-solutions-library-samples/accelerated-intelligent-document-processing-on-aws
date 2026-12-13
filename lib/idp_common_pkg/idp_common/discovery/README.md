@@ -88,8 +88,19 @@ sections = discovery.auto_detect_sections(
     input_bucket="my-bucket",
     input_prefix="documents/packet.pdf"
 )
-# Returns: [{"start": 1, "end": 3, "type": "W2 Form"}, {"start": 4, "end": 6, "type": "Invoice"}]
+# Returns: [{"start": 1, "end": 3, "type": "W2-Form"}, {"start": 4, "end": 6, "type": "Invoice"}]
 ```
+
+The model's reply is reduced to a page map by `normalize_detected_sections()`
+before it is returned. Each section carries exactly `start`, `end` and `type`:
+`start` and `end` are page numbers with `1 <= start <= end`, and `end` lies within
+the PDF's page count when pypdfium2 can read it (otherwise within
+`MAX_AUTO_DETECT_PAGE`). `type` is reduced to letters, digits, hyphens and
+underscores (`sanitize_class_name`) and cut to 64 characters. Any other key is
+dropped, and a section with no usable page range or label is dropped whole, as
+is everything after the first `MAX_AUTO_DETECTED_SECTIONS` sections. A custom
+`auto_split.user_prompt` therefore changes how sections are found, not what shape
+the answer takes.
 
 ### Class Name Hint
 

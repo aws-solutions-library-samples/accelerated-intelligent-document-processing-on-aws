@@ -781,7 +781,7 @@ You can incrementally add documents to a COMPLETED test set — useful for build
 The same **Add documents** menu is available in two places: on the Test Sets table (select one COMPLETED set, then **Actions → Add documents**) and on the set's own page (open the set, then **Add documents** above its document list). It offers these sources; **Generate synthetic documents** appears only on the set's own page:
 
 - **From files in a bucket** (Admin only): Select a bucket, enter a file pattern, and optionally filter by modification time. Matching a pattern searches the whole bucket, so this source is not offered to Authors
-- **From a zip upload**: Upload a zip file containing new documents and, optionally, their baselines. A zip with only `input/` adds unlabeled documents; a set that was fully labeled then shows as unlabeled until those documents are draft-labeled or reviewed
+- **From a zip upload**: Upload a zip file containing new documents and, optionally, their baselines. A document already in the set is skipped, with its baselines in the archive. Labels in the archive are recorded as uploaded ground truth: any `labelSource` or `_editHistory` they carry is removed, because only the server writes those. A zip with only `input/` adds unlabeled documents; a set that was fully labeled then shows as unlabeled until those documents are draft-labeled or reviewed
 - **From processed documents**: Pick documents that have finished processing from a list of completed Production documents, newest first, with their configuration profile, a filter, and **Load older documents** for earlier ones. Each is copied into the set with any ground truth already saved for it in the evaluation baseline bucket. A document with **no** ground truth is added **unlabeled** rather than skipped, and the dialog names those documents before you confirm. If the set is labeled or draft-labeled, the dialog instead warns that one unlabeled document is enough to make the whole set read as `unlabeled` until you run **Generate draft labels**; its existing labels are kept. A document already in the set is skipped rather than copied again, so labels reviewed in the set are never overwritten. Available to Admins and Authors. Every selected document is checked on the server before anything is copied: it must have finished processing under a configuration profile the caller may access, so a user scoped to certain profiles cannot add documents outside them. If any selected document fails that check, the whole request is refused with one message that does not say which document or why. Admins can also open this dialog from the Document List: select documents there and choose **Add to test set**, then pick the set (see [Adding documents to a test set](web-ui.md#adding-documents-to-a-test-set)).
 - **Generate synthetic documents**: Opens the generator already pointed at this set (requires the synthetic data generator extension)
 
@@ -790,7 +790,7 @@ On the table, the set shows an "Updating..." status while files are being added 
 
 **Key behaviors:**
 - **Documents without ground truth arrive unlabeled**: From the Input Bucket, by pattern or **From processed documents**, a file with no matching baseline data in the evaluation bucket is added without labels rather than skipped. Adding one to a labeled or draft-labeled set makes the set read as `unlabeled` until you run **Generate draft labels**; its existing labels are kept. From the Test Set Bucket, every matching file must still have a baseline folder, or the add fails.
-- **Existing documents are kept**: Adding from a bucket or from processed documents skips a document already in the set, so labels drafted or reviewed in the set are never overwritten by the copy in the bucket. A zip upload still writes over the input and baseline files it contains. To take a newer copy of a document's ground truth from the evaluation baseline bucket, remove the document from the set and add it again. File counts are always recounted from S3 for accuracy.
+- **Existing documents are kept**: Adding from a bucket, from processed documents or from a zip upload skips a document already in the set, so labels drafted or reviewed in the set are never overwritten by the copy being added. A zip upload skips such a document's input file and every baseline file for it in the archive, and adds the archive's other documents. To replace a document with a newer copy, or to take a newer copy of its ground truth from the evaluation baseline bucket, remove the document from the set and add it again. File counts are always recounted from S3 for accuracy.
 - **Prepopulated file pattern**: The file pattern field is pre-filled with the pattern used to create the test set, so you can reuse or adjust it.
 - **Time filter**: Use the "Modified after" filter — choose a preset (Last 1 hour, 4 hours, 24 hours, 7 days, 30 days) or select "Custom date/time" with a date picker to specify an exact cutoff, read as UTC; a date or time that is not real is refused beside the field. **Add Documents** copies against the cutoff **Check Files** counted with, so a file counted under a window such as "Last 24 hours" is not left out because it aged out of the window before you pressed **Add Documents**. This makes it easy to pick up recently reviewed documents without crafting complex patterns. It picks up documents new to the set only: a document already in the set keeps its copy even if its ground truth was reviewed again since.
 
@@ -821,6 +821,9 @@ my-test-set/
 - These rules apply to a zip upload exactly as they do to folders found in the bucket: the
   zip extractor accepts an archive with no `baseline/` folder as an unlabeled set and still
   rejects one whose baselines do not line up with its inputs.
+- A `result.json` in a zip upload, for a new set or an append, is stored without any
+  `labelSource` or `_editHistory` it carries, so its labels count as uploaded ground
+  truth rather than as reviewed in the set.
 
 ### Label state
 
@@ -1647,8 +1650,10 @@ edit screen (which has no Edit history tab) — the same view as the edit screen
 > [configuration-profiles.md](configuration-profiles.md#terminology-which-word-means-what).
 
 Confirming labels with no edits is recorded too: the sign-off is itself the
-auditable event. The history lives inside the label, so it travels with a published
-version.
+auditable event. A confirmation straight after the same person's confirmation from
+the same place is not recorded twice, and when the history reaches its limit the
+oldest confirmations are dropped before any entry that changed a value.
+The history lives inside the label, so it travels with a published version.
 
 This covers "who approved these labels and when". Multi-stage approval chains
 (preparer / reviewer / approver with separate sign-offs) are not implemented.

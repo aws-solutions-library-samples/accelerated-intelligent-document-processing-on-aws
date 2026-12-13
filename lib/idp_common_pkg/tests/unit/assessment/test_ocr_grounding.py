@@ -9,6 +9,8 @@ fuzzy / no-match), repeated-value spatial disambiguation, 0-1 coordinate correct
 graceful fallback when geometry is absent, and the full tree-walking enrichment.
 """
 
+import json
+from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 
@@ -4106,4 +4108,88 @@ class TestRowOrderCountsOnlyLinesThatAreTheItemsRows:
         boxes = _ground_list(rows, {1: lines}, fields=["Amount"])
         assert [b["Amount"][1:] for b in boxes] == [
             (0.75, pytest.approx(0.1 + 0.1 * i)) for i in range(4)
+        ]
+
+
+#: The OCR of the W-2 page of ``samples/lending_package.pdf`` (pageData.json as the
+#: OCR step writes it, ids and polygons dropped). Box 12 lists four code/amount
+#: rows, ``A $500.00`` twice. Each box prints its "Code" label vertically, and OCR
+#: reads its letters as one-character lines (``C``, ``a``, ``d``, ``e``) at the
+#: left of the code; box 6 prints a ``$500.00`` on the same band as box 12a.
+_W2_PAGE = Path(__file__).resolve().parents[2] / (
+    "resources/ocr_grounding_w2_box12_page.json"
+)
+
+
+class TestAnItemDoesNotStartOnThePreviousItemsRow:
+    """A visual row printing a value twice for one field is one row of the list
+    printing it in its own column and once more somewhere else. The earlier item
+    takes one of them; the other carries the next item's values only because the
+    row does, so the next item starts on a later row carrying them all."""
+
+    def test_the_w2_box_12_rows_each_land_on_their_own_row(self):
+        page = json.loads(_W2_PAGE.read_text())
+        rows = [
+            {"code": "A", "amount": "$500.00"},
+            {"code": "C", "amount": "$1500.00"},
+            {"code": "A", "amount": "$500.00"},
+            {"code": "B", "amount": "$1000.00"},
+        ]
+        assessment: dict = {
+            "codes": [{f: {"confidence": 0.9} for f in r} for r in rows]
+        }
+        g.ground_assessment_geometry(
+            assessment, {"codes": rows}, {1: page}, geometry_mode="ocr_only"
+        )
+        # The printed rows of box 12a-12d, and the code and amount columns.
+        row_tops = [0.2277, 0.2609, 0.2958, 0.3248]
+        for i, leaf in enumerate(assessment["codes"]):
+            for field, left in (("code", 0.78), ("amount", 0.85)):
+                box = leaf[field]["geometry"][0]["boundingBox"]
+                assert box["top"] == pytest.approx(row_tops[i], abs=0.004), (i, field)
+                assert left <= box["left"] <= left + 0.03, (i, field)
+
+    def test_a_second_line_on_the_previous_items_row_is_passed_over(self):
+        rows = [{"N": "Ann", "S": "Open"}, {"N": "Ann", "S": "Open"}]
+        lines = [
+            _line("Open", 0.1, 0.1),
+            _line("Ann", 0.4, 0.1),
+            _line("Open", 0.7, 0.1),
+            _line("Ann", 0.4, 0.2),
+            _line("Open", 0.7, 0.2),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert boxes[1]["S"][2] == pytest.approx(0.2)
+
+    def test_items_printed_side_by_side_keep_the_row(self):
+        # No later row carries the second item's values: it is the row's other
+        # line, a list laid out across the page.
+        rows = [
+            {"N": "Ann", "C": "Rome", "S": "Open"},
+            {"N": "Bea", "C": "Oslo", "S": "Open"},
+        ]
+        lines = [
+            _line("Ann Rome Open", 0.1, 0.1, width=0.3),
+            _line("Bea Oslo Open", 0.6, 0.1, width=0.3),
+            _line("Bea Open", 0.1, 0.3, width=0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines}, fields=["S"])
+        assert [b["S"][1:] for b in boxes] == [
+            (0.1, pytest.approx(0.1)),
+            (0.6, pytest.approx(0.1)),
+        ]
+
+    def test_without_row_values_the_row_is_not_passed_over(self):
+        # Nothing says which row is the second item's, so the walk keeps taking
+        # lines in reading order.
+        rows = [{"S": "Open"}, {"S": "Open"}]
+        lines = [
+            _line("Open", 0.1, 0.1),
+            _line("Open", 0.6, 0.1),
+            _line("Open", 0.1, 0.3),
+        ]
+        boxes = _ground_list(rows, {1: lines})
+        assert [b["S"][1:] for b in boxes] == [
+            (0.1, pytest.approx(0.1)),
+            (0.6, pytest.approx(0.1)),
         ]

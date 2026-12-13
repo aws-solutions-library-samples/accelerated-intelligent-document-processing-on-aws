@@ -423,7 +423,7 @@ idp-cli deploy [OPTIONS]
 **Headless mode:**
 
 - `--headless` can be combined with `--from-code .` (builds both variants and deploys the headless one) or used standalone against a pre-published template (the CLI downloads, transforms to headless, uploads to `idp-accelerator-artifacts-<account>-<region>` in your account, and deploys). `--govcloud` without `--from-code` works the same way, in the regions that have a pre-published template. That bucket is the one `idp-cli publish` uses; if it does not exist yet, the deploy creates it the same way publish does (versioned, with the `EnforceSSLOnly` policy), and if a bucket of that name exists but belongs to another account, the deploy stops before uploading. This path always uses that default bucket name; `--bucket-basename` applies only with `--from-code`.
-- When `--headless` or `--govcloud` is used without `--from-code`, the region **must** have a pre-published `idp-main.yaml`. For GovCloud (`us-gov-*`) or any unsupported region, add `--from-code .`.
+- When `--headless` or `--govcloud` is used without `--from-code`, the region **must** have a pre-published `idp-main.yaml`. If no template is published for your region, add `--from-code .`. For GovCloud deployments, use the supported region, `us-gov-west-1`.
 - GovCloud regions are auto-detected and receive GovCloud-appropriate configuration defaults (ARN partition fixes, GovCloud Bedrock models, `lending-package-sample-govcloud` configuration preset).
 - See the [Headless Deployment Guide](./headless-deployment.md) and [GovCloud Deployment Guide](./govcloud-deployment.md) for details.
 
@@ -605,7 +605,7 @@ idp-cli publish [OPTIONS]
 - `--max-workers`: Maximum concurrent build workers (default: auto-detect)
 - `--clean-build`: Force full rebuild by deleting all checksum files
 - `--no-validate`: Skip CloudFormation template validation
-- `--lint / --no-lint`: Enable/disable ruff linting and cfn-lint (default: enabled)
+- `--lint / --no-lint`: Enable/disable ruff linting and cfn-lint (default: enabled). Both run at the versions the repository `Makefile` pins, through `uv tool run` when the copy on `PATH` is a different version or absent; a linter that cannot be run at its pinned version fails the publish rather than being skipped
 - `--verbose`, `-v`: Enable verbose build output
 - `--terraform`: After the CloudFormation publish, translate the published main template into a Terraform module (nested templates are fetched by their `TemplateURL`) and upload it to the same bucket and prefix: `<prefix>/<version>/terraform/idp-terraform-<version>.zip`, its `.zip.sha256`, an entry in the [versions index](./terraform.md#the-versions-index) `<prefix>/terraform/idp-terraform-versions.json`, and the pointer `<prefix>/terraform/idp-terraform-latest.json` (`{"version", "moduleUrl", "sha256"}`). The zip is deterministic, so republishing unchanged files gives the same checksum. Prints the module's HTTPS URL. With `--headless` and/or `--govcloud` as well, each variant template is also translated and published as its own module, named `idp-terraform-<variant>-<version>.zip` (plus `.sha256`) with its own index `idp-terraform-<variant>-versions.json` and pointer `<prefix>/terraform/idp-terraform-<variant>-latest.json`; if a variant's translation fails, the publish fails and names the variant. Needs the source checkout's `terraform/translator`. See [Terraform deployments](#terraform-deployments).
 

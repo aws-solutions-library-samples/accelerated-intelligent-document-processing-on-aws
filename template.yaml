@@ -1990,6 +1990,15 @@ Resources:
         import cfnresponse
         import time
         import json
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):
             print(json.dumps(event))
             input = event['ResourceProperties'].get('InputString', '')
@@ -2002,7 +2011,7 @@ Resources:
                 reason = f"Stack Name ({input}) length ({len(input)}) too long - max length {max_length} - FAILED"
             else:
               print(f"Request type is {event['RequestType']} - skipping")
-            cfnresponse.send(event, context, status, {}, reason=reason)
+            cfnresponse.send(event, context, status, {}, reason=reason, physicalResourceId=physical_id(event))
       Environment:
         Variables:
           LOG_LEVEL: INFO
@@ -2433,6 +2442,15 @@ Resources:
         logger = logging.getLogger()
         logger.setLevel(logging.INFO)
 
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):
             logger.info(json.dumps(event))
 
@@ -2489,19 +2507,19 @@ Resources:
                     logger.info(f"Successfully copied {copied_count} configuration files")
                     cfnresponse.send(event, context, cfnresponse.SUCCESS, {
                         'CopiedFiles': copied_count
-                    }, reason=f"Successfully copied {copied_count} configuration files")
+                    }, reason=f"Successfully copied {copied_count} configuration files", physicalResourceId=physical_id(event))
         
                 elif event['RequestType'] == 'Delete':
                     # For delete, we don't need to clean up the configuration files
                     # as they may be needed by other resources
                     logger.info("Delete request - no action needed for configuration files")
                     cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, 
-                                   reason="Delete completed - configuration files retained")
+                                   reason="Delete completed - configuration files retained", physicalResourceId=physical_id(event))
         
             except Exception as e:
                 logger.error(f"Error: {str(e)}")
                 cfnresponse.send(event, context, cfnresponse.FAILED, {}, 
-                               reason=f"Error copying configuration files: {str(e)}")
+                               reason=f"Error copying configuration files: {str(e)}", physicalResourceId=physical_id(event))
 
       Environment:
         Variables:
@@ -4179,6 +4197,10 @@ Resources:
     Properties:
       Description: !Sub "Encrypts the data of IDP stack ${AWS::StackName}; kept when the stack is deleted"
       EnableKeyRotation: true
+      # CI teardown uses this tag after CloudFormation removes the key's alias.
+      Tags:
+        - Key: idp:stack-name
+          Value: !Ref AWS::StackName
       KeyPolicy:
         Version: "2012-10-17"
         Statement:
@@ -4889,6 +4911,15 @@ Resources:
         logger = logging.getLogger()
         logger.setLevel(logging.INFO)
 
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):
             logger.info(json.dumps(event))
             
@@ -4904,7 +4935,7 @@ Resources:
                     bucket.object_versions.all().delete()
                     logger.info(f"Successfully emptied bucket {bucket_name}")
                 
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
                 
             except Exception as e:
                 logger.error(f"Error: {str(e)}")
@@ -4912,9 +4943,9 @@ Resources:
                 # to avoid blocking stack deletion
                 if event['RequestType'] == 'Delete':
                     cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, 
-                                   reason=f"Bucket cleanup attempted: {str(e)}")
+                                   reason=f"Bucket cleanup attempted: {str(e)}", physicalResourceId=physical_id(event))
                 else:
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
       LoggingConfig:
         LogGroup: !Ref TestSetBucketAutoDeleteFunctionLogGroup
       Policies:
@@ -15114,6 +15145,15 @@ Resources:
         PLACEHOLDER = "https://localhost/apigw-placeholder"
         cognito = boto3.client("cognito-idp")
 
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def _apply(pool_id, client_id, base_url, remove=False):
             # base_url ends with '/api'; register both with and without trailing
             # slash to tolerate browser/OAuth-lib normalisation differences.
@@ -15162,14 +15202,14 @@ Resources:
                 else:
                     if base_url:
                         _apply(pool_id, client_id, base_url, remove=False)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
             except Exception as e:  # noqa: BLE001
                 # Never block stack delete on a best-effort URL cleanup.
                 if event["RequestType"] == "Delete":
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
                 else:
                     print(f"Error: {e}")
-                    cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)})
+                    cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)}, physicalResourceId=physical_id(event))
 
   WebUIClientOAuthUrlsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -15248,9 +15288,18 @@ Resources:
       InlineCode: |
         import cfnresponse
         import boto3
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):
             if event['RequestType'] == 'Delete':
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
                 return
             try:
                 secret_arn = event['ResourceProperties']['SecretArn']
@@ -15259,9 +15308,9 @@ Resources:
                 # Return secret value as a custom resource attribute (NoEcho by design)
                 cfnresponse.send(event, context, cfnresponse.SUCCESS, {
                     'SecretValue': response['SecretString']
-                })
+                }, physicalResourceId=physical_id(event))
             except Exception as e:
-                cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e))
+                cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e), physicalResourceId=physical_id(event))
 
   ResolveOIDCClientSecretFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -15490,6 +15539,15 @@ Resources:
       InlineCode: |
         import cfnresponse
         import time
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def handler(event, context):                                                    
             lowercase = event['ResourceProperties'].get('InputString', '').lower()
             lowercaseWithTimestamp = f"{lowercase}-{time.time_ns()}" # make unique
@@ -15497,7 +15555,7 @@ Resources:
               'Lowercase': lowercase, 
               'OutputString': lowercaseWithTimestamp, # don't change key - avoid UserPool update errors
             }                                            
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData)
+            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
       Policies:
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
@@ -16265,6 +16323,15 @@ Resources:
                            'TooManyRequests'}
 
 
+        def physical_id(event):
+            # The id CloudFormation sent, else one fixed per stack and resource. A new
+            # id on an Update reads as a replacement, and CloudFormation then sends a
+            # Delete for the old one.
+            parts = str(event.get('StackId', '')).split('/')
+            stack = parts[1] if len(parts) > 2 else ''
+            logical = event.get('LogicalResourceId', '')
+            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
+
         def put_notification_with_retry(s3_client, bucket_name, notification_config):
             """PutBucketNotificationConfiguration, retrying transient conflicts."""
             last_error = None
@@ -16332,7 +16399,7 @@ Resources:
                     # Remove bucket notification
                     put_notification_with_retry(s3_client, bucket_name, {})
 
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
 
             except Exception as e:
                 logger.error(f"Error: {str(e)}")
@@ -16345,10 +16412,10 @@ Resources:
                     # best-effort-succeed behavior of
                     # TestSetBucketAutoDeleteFunction.
                     cfnresponse.send(event, context, cfnresponse.SUCCESS, {},
-                                     reason=f"Notification cleanup attempted: {str(e)}")
+                                     reason=f"Notification cleanup attempted: {str(e)}", physicalResourceId=physical_id(event))
                 else:
                     cfnresponse.send(event, context, cfnresponse.FAILED, {},
-                                     reason=f"Error configuring bucket notification: {str(e)}")
+                                     reason=f"Error configuring bucket notification: {str(e)}", physicalResourceId=physical_id(event))
       Policies:
         - Statement:
             - Effect: Allow

@@ -385,6 +385,10 @@ export default defineConfig({
           label: "Migration",
           items: [
             {
+              label: "v0.6.17 → v0.6.18 Migration",
+              slug: "migration-v0617-to-v0618",
+            },
+            {
               label: "v0.6.16 → v0.6.17 Migration",
               slug: "migration-v0616-to-v0617",
             },
@@ -408,6 +412,15 @@ export default defineConfig({
             },
           ],
         },
+        // AUTO-SIDEBAR-START
+        {
+          label: "New & Uncategorized",
+          items: [
+            { label: "Workflows Api", slug: "workflows-api" },
+            { label: "Workflows Design", slug: "workflows-design" },
+          ],
+        },
+        // AUTO-SIDEBAR-END
       ],
     }),
   ],

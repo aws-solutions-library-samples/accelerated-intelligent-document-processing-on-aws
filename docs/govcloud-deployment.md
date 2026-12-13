@@ -7,9 +7,11 @@ SPDX-License-Identifier: MIT-0
 
 # GovCloud Deployment Guide
 
-Deploy the GenAI IDP Accelerator to AWS GovCloud (`us-gov-west-1` /
-`us-gov-east-1`) with a single `idp-cli` command. There are two deployment
-paths — pick one:
+The GenAI IDP Accelerator officially supports AWS GovCloud (US-West)
+(`us-gov-west-1`). Deployments to AWS GovCloud (US-East) (`us-gov-east-1`)
+may work and are outside official support.
+
+In `us-gov-west-1`, choose either of these `idp-cli` deployment paths.
 
 | | **Web UI: `--govcloud`** (recommended) | **Headless: `--headless`** |
 |---|---|---|

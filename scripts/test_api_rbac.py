@@ -2308,6 +2308,7 @@ RESOLVED_AT_RUNTIME = "__resolved-at-runtime__"
 AUTHOR_PROFILE_ARGS = {
     "updateConfiguration": "versionName",
     "restoreConfigProfileRevision": "profileName",
+    "labelConfigProfileRevision": "profileName",
     "syncBdaIdp": "versionName",
     "uploadMultiDocDiscoveryZip": "configVersion",
 }

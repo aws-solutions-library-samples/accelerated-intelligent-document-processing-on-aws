@@ -24,12 +24,21 @@ from idp_common.run_plan.steps import UnknownStep, step_ids
 pytestmark = pytest.mark.unit
 
 BUCKET = "clearing-output"
+INPUT_BUCKET = "clearing-input"
 KEY = "packet.pdf"
+#: A separate document stored beneath this one's rule validation folder.
+NESTED = f"{KEY}/rule_validation/other.pdf"
 
 
 def _document() -> Document:
     """A fully processed two-section document."""
-    document = Document(id=KEY, input_key=KEY, output_bucket=BUCKET, num_pages=2)
+    document = Document(
+        id=KEY,
+        input_key=KEY,
+        input_bucket=INPUT_BUCKET,
+        output_bucket=BUCKET,
+        num_pages=2,
+    )
     for page_id in ("1", "2"):
         document.pages[page_id] = Page(
             page_id=page_id,
@@ -166,6 +175,8 @@ def bucket(monkeypatch):
     with mock_aws():
         client = boto3.client("s3", region_name="us-east-1")
         client.create_bucket(Bucket=BUCKET)
+        client.create_bucket(Bucket=INPUT_BUCKET)
+        client.put_object(Bucket=INPUT_BUCKET, Key=KEY, Body=b"%PDF")
         for key in (
             f"{KEY}/pages/1/result.json",
             f"{KEY}/sections/1/result.json",
@@ -533,6 +544,17 @@ class TestTheOtherTwo:
         assert not [k for k in _keys(bucket) if k.startswith(f"{KEY}/rule_validation/")]
         assert _state(document) == {**_FULL, "policy": False}
 
+    def test_without_an_input_bucket_nothing_is_deleted(self, bucket):
+        """Documents stored beneath the key cannot be told apart, so none is purged."""
+        document = _document()
+        document.input_bucket = None
+        before = _keys(bucket)
+
+        clear_policy_rule_validation(document, s3=bucket)
+
+        assert document.rule_validation_result is None
+        assert _keys(bucket) == before
+
     def test_clear_policy_rule_validation_without_a_bucket_clears_the_field(self):
         document = _document()
         document.output_bucket = None
@@ -549,3 +571,48 @@ class TestTheOtherTwo:
 
         assert _state(document) == _AFTER["policy_rule_validation"]
         assert _keys(bucket) == before
+
+
+class TestADocumentStoredBeneath:
+    """A document stored under another's ``rule_validation/`` folder keeps its own
+    outputs when the other one's rule validation is cleared."""
+
+    NESTED_OUTPUTS = (
+        f"{NESTED}/pages/1/result.json",
+        f"{NESTED}/sections/1/result.json",
+        f"{NESTED}/runs/r1/manifest.json",
+    )
+
+    @pytest.fixture
+    def nested(self, bucket):
+        bucket.put_object(Bucket=INPUT_BUCKET, Key=NESTED, Body=b"%PDF")
+        for key in self.NESTED_OUTPUTS:
+            bucket.put_object(Bucket=BUCKET, Key=key, Body=b"{}")
+        return bucket
+
+    @pytest.mark.parametrize(
+        "start",
+        ["classification", "extraction", "assessment", "policy_rule_validation"],
+    )
+    def test_only_the_documents_own_files_are_deleted(self, nested, start):
+        clear_for_start(_document(), start, s3=nested)
+
+        keys = _keys(nested)
+        own = [
+            k
+            for k in keys
+            if k.startswith(f"{KEY}/rule_validation/")
+            and not k.startswith(f"{NESTED}/")
+        ]
+        assert own == []
+        for key in self.NESTED_OUTPUTS:
+            assert key in keys
+
+    def test_without_an_input_bucket_the_nested_document_is_untouched(self, nested):
+        document = _document()
+        document.input_bucket = None
+        before = _keys(nested)
+
+        clear_for_start(document, "policy_rule_validation", s3=nested)
+
+        assert _keys(nested) == before

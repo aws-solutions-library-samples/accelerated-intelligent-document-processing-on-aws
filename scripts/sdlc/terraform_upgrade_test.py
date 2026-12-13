@@ -211,7 +211,9 @@ UPGRADE_REWRITES = (
         "changes only when the id does, and for an Update the bridge then deletes "
         "the old physical resource. Only the custom resources in "
         "BRIDGE_PER_RUN_PHYSICAL_IDS are covered: each returns a new id per run "
-        "and owns nothing that persists. Any other record that changed is reported",
+        "and owns nothing that persists. A record whose old id was a Lambda log "
+        "stream name is accounted for by defaulted_physical_id_keys instead. Any "
+        "other record that changed is reported",
     ),
     UpgradeRewrite(
         "bridge-resource-directory",
@@ -256,6 +258,50 @@ UPGRADE_REWRITES = (
 )
 
 
+#: A bridge record: ``state/<stack>/<LogicalId>.json`` holding the physical id.
+BRIDGE_RECORD = re.compile(r"state/[^/]+/[^/]+\.json")
+
+#: The name of a Lambda invocation's log stream: ``YYYY/MM/DD/[<version>]<32 hex>``,
+#: with the function's name before the bracket when the function logs to a group
+#: of its own choosing. ``cfnresponse`` sends it as the physical id when the
+#: handler chooses none, and it changes with every new execution environment.
+LAMBDA_LOG_STREAM_NAME = re.compile(
+    r"\d{4}/\d{2}/\d{2}/[^\s\[\]/]*\[(?:\$LATEST|\d+)\][0-9a-f]{32}"
+)
+
+#: The rule name :func:`compare_bucket` reports a record under when the record's
+#: id before the upgrade was a log stream name.
+DEFAULTED_PHYSICAL_ID_RULE = "bridge-log-stream-physical-id"
+
+
+def defaulted_physical_id_keys(
+    before_ids: Dict[str, Any], after_ids: Dict[str, Any]
+) -> List[str]:
+    """The bridge records whose only change is a per-run physical id.
+
+    ``before_ids`` and ``after_ids`` map a record's key to the physical id it
+    held (:meth:`Run.bridge_record_ids`). A record qualifies when its id before
+    the upgrade was a Lambda log stream name, which means its handler never
+    chose one: such an id names no resource, so the Delete the bridge sends for
+    it after the Update cannot be pointed at anything by it, and what that
+    Delete did to the deployment's data is in the rest of the snapshot. Derived
+    from the records rather than listed by name, so a handler that reports a
+    stable id (every packaged custom resource since the vendored
+    ``cfnresponse`` defaults to one) is held to it: its record changing is
+    still reported."""
+    keys = []
+    for key, before in sorted(before_ids.items()):
+        after = after_ids.get(key)
+        if (
+            isinstance(before, str)
+            and isinstance(after, str)
+            and before != after
+            and LAMBDA_LOG_STREAM_NAME.fullmatch(before)
+        ):
+            keys.append(key)
+    return keys
+
+
 def upgrade_rewrite(
     role: str, key: str, kind: str, added: Sequence[str]
 ) -> Optional[UpgradeRewrite]:
@@ -278,11 +324,16 @@ def upgrade_rewrite(
 
 
 def compare_bucket(
-    role: str, before: Dict[str, Dict[str, Any]], after: Dict[str, Dict[str, Any]]
+    role: str,
+    before: Dict[str, Dict[str, Any]],
+    after: Dict[str, Dict[str, Any]],
+    defaulted_ids: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """``tmt.compare_objects``, with each change :data:`UPGRADE_REWRITES` accounts
     for moved out of ``missing``/``changed`` into ``expectedRewrites`` under the
-    rule's name, so the report still shows it."""
+    rule's name, so the report still shows it. ``defaulted_ids`` are the bridge
+    records :func:`defaulted_physical_id_keys` found, accounted for in a bridge
+    bucket only."""
     cmp = tmt.compare_objects(before, after)
     added = [k for k in after if k not in before]
     expected = []
@@ -294,6 +345,10 @@ def compare_bucket(
                 added.remove(next(k for k in added if rule.pattern.fullmatch(k)))
             if rule:
                 expected.append({"key": key, "kind": kind, "rule": rule.name})
+            elif kind == "changed" and role == "cfn_bridge" and key in defaulted_ids:
+                expected.append(
+                    {"key": key, "kind": kind, "rule": DEFAULTED_PHYSICAL_ID_RULE}
+                )
             else:
                 unexplained.append(key)
         cmp[kind] = unexplained
@@ -814,6 +869,60 @@ class Run(tmt.Run):
         self.save()
         return self.ctx["names"]
 
+    def bridge_record_ids(
+        self, snap: Dict[str, Any], keys: Optional[Sequence[str]] = None
+    ) -> Dict[str, Dict[str, Any]]:
+        """Bridge bucket -> record key -> the physical id the record holds, for
+        every record in ``snap`` (or only ``keys``). A record that cannot be
+        read or parsed maps to None, which no rule accepts."""
+        roles = self.ctx.get("bucketRoles") or {}
+        s3 = self.boto("s3")
+        out: Dict[str, Dict[str, Any]] = {}
+        for bucket, objects in snap["buckets"].items():
+            if roles.get(bucket) != "cfn_bridge":
+                continue
+            ids: Dict[str, Any] = {}
+            for key in objects:
+                if not BRIDGE_RECORD.fullmatch(key) or (
+                    keys is not None and key not in keys
+                ):
+                    continue
+                try:
+                    body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+                    ids[key] = json.loads(body).get("PhysicalResourceId")
+                except Exception:  # noqa: BLE001 - an unread record is reported
+                    ids[key] = None
+            out[bucket] = ids
+        return out
+
+    def defaulted_record_ids(
+        self, before: Dict[str, Any], after: Dict[str, Any]
+    ) -> Dict[str, List[str]]:
+        """Bridge bucket -> the changed records whose only change is a per-run
+        physical id (:func:`defaulted_physical_id_keys`). Reads back only the
+        records that changed. A work directory whose snapshot predates the
+        recorded ids has none, so each such record is reported, as before."""
+        before_ids = self.ctx.get("bridgeRecordIds") or {}
+        changed = {
+            bucket: [
+                k
+                for k in tmt.compare_objects(objects, after["buckets"].get(bucket, {}))[
+                    "changed"
+                ]
+                if k in (before_ids.get(bucket) or {})
+            ]
+            for bucket, objects in before["buckets"].items()
+        }
+        wanted = [k for keys in changed.values() for k in keys]
+        after_ids = self.bridge_record_ids(after, wanted) if wanted else {}
+        return {
+            bucket: defaulted_physical_id_keys(
+                {k: before_ids[bucket][k] for k in keys}, after_ids.get(bucket) or {}
+            )
+            for bucket, keys in changed.items()
+            if keys
+        }
+
     def bucket(self, resource_name: str) -> str:
         for inst in tmt.state_instances(self.state()):
             if inst["type"] == "aws_s3_bucket" and inst["name"] == resource_name:
@@ -1166,6 +1275,7 @@ class Run(tmt.Run):
         state = self.state()
         self.ctx["tableKinds"] = table_kinds(state)
         self.ctx["bucketRoles"] = bucket_roles(state)
+        self.ctx["bridgeRecordIds"] = self.bridge_record_ids(snap)
         objects = sum(len(v) for v in snap["buckets"].values())
         items = sum(len(v) for v in snap["tables"].values())
         return (
@@ -1295,9 +1405,13 @@ class Run(tmt.Run):
         kinds = self.ctx.get("tableKinds") or {}
         roles = self.ctx["bucketRoles"]
         report: Dict[str, Any] = {"buckets": {}, "tables": {}}
+        defaulted = self.defaulted_record_ids(before, after)
         for bucket, objects in before["buckets"].items():
             cmp = compare_bucket(
-                roles.get(bucket, "unknown"), objects, after["buckets"].get(bucket, {})
+                roles.get(bucket, "unknown"),
+                objects,
+                after["buckets"].get(bucket, {}),
+                defaulted.get(bucket, []),
             )
             report["buckets"][bucket] = cmp
             if cmp["missing"] or cmp["changed"]:

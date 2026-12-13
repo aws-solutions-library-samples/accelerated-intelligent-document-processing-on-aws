@@ -120,6 +120,12 @@ DEPLOYMENT_ROLE_TEMPLATES: dict[str, str] = {
         "CodePipeline bootstrap stack for the SDLC account, applied by hand. "
         "Not referenced by template.yaml or any pattern stack."
     ),
+    "scripts/sdlc/cfn/govcloud-runner.yml": (
+        "GitLab deployment role for the dedicated GovCloud integration-test "
+        "account. Authorized project runners create and remove the temporary "
+        "test stack's IAM roles and policies. Product runtime roles cannot "
+        "assume it."
+    ),
 }
 
 # `scratch/` and `.claude/` are the repo's gitignored local-work directories, and both

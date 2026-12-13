@@ -114,8 +114,14 @@ def test_saves_and_completes_when_uri_resolves(mod):
             "doc/key.pdf", "sec-1", edited_data='{"x": 1}', username="rev"
         )
 
-    # No inference_result changed, so the data is written with no edit entry.
-    save_mock.assert_called_once_with("s3://bucket/sec1.json", {"x": 1})
+    # No inference_result changed, but the top-level key "x" did, so the data is
+    # written with an edit entry naming it.
+    save_mock.assert_called_once()
+    uri, written = save_mock.call_args.args
+    assert uri == "s3://bucket/sec1.json"
+    assert written["x"] == 1
+    (entry,) = written["_editHistory"]
+    assert entry["predictionEdits"]["otherChangedKeys"] == ["x"]
     service.update_document.assert_called_once()
     reproc_mock.assert_not_called()  # sec-2 still pending
     assert result == {"ObjectStatus": "ok"}

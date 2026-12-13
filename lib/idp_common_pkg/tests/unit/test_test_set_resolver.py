@@ -5153,6 +5153,38 @@ class TestTestSetResolver:
         assert version["snapshotObjectCount"] == 0
         assert version["hasStoredLabels"] is False
 
+    def test_opening_a_draft_does_not_fill_a_version_published_with_no_labels(
+        self, labeling_env
+    ):
+        """A count of 0 is what publishing froze, not a version that predates snapshots.
+
+        A version published while the set held no labels has no stored labels, and a
+        run pinned to it falls back to the set's current labels with the picker saying
+        so. Opening an annotation draft after labels were written must leave it that
+        way; filling the empty prefix then would freeze labels written after the
+        version was published.
+        """
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=1)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/a.pdf", Body=b"x")
+        test_set_index.publish_test_set_version({"input": {"testSetId": "ts1"}})
+
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "written-later"}}).encode(),
+        )
+        result = test_set_index.open_test_set_annotation_draft(
+            {"input": {"testSetId": "ts1"}}
+        )
+
+        assert (result["baseVersion"], result["draftVersion"]) == (1, 2)
+        assert result["snapshotObjectCount"] == 0
+        assert self._baseline_keys(s3, "ts1/versions/1/baseline/") == []
+        [version] = test_set_index.get_test_set_versions({"testSetId": "ts1"})
+        assert version["snapshotObjectCount"] == 0
+        assert version["hasStoredLabels"] is False
+
     def test_an_oversize_set_is_refused_at_publish_with_no_version_written(
         self, labeling_env, monkeypatch
     ):
@@ -15276,3 +15308,216 @@ class TestReviewEffortSizing:
                     "fileCount": count,
                 }
             )
+
+
+class TestTestSetNameValidation:
+    @pytest.mark.parametrize("name", ["my set", "set-1", "Set_2", "a" * 50])
+    def test_an_ordinary_name_is_accepted(self, name):
+        assert test_set_index.validate_test_set_name(name) is True
+
+    @pytest.mark.parametrize(
+        "name",
+        ["set\n", "a\tb", "a b", "a\nb", "a" * 51, "", "a/b"],
+        ids=[
+            "trailing-newline",
+            "tab",
+            "nbsp",
+            "newline",
+            "too-long",
+            "empty",
+            "slash",
+        ],
+    )
+    def test_a_name_outside_the_documented_characters_is_refused(self, name):
+        assert not test_set_index.validate_test_set_name(name)
+
+
+_RUNNER_ENV = {
+    "CONFIG_TABLE": "config",
+    "FILE_COPY_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/123456789012/q",
+}
+
+
+def _load_test_runner():
+    """The deployed test runner, so the resolver's payload is checked by its reader."""
+    with patch.dict(os.environ, _RUNNER_ENV):
+        runner_spec = importlib.util.spec_from_file_location(
+            "test_runner_for_draft_scope",
+            os.path.join(
+                os.path.dirname(__file__),
+                "../../../../nested/api-resolvers/src/lambda/test_runner/index.py",
+            ),
+        )
+        assert runner_spec is not None and runner_spec.loader is not None
+        runner = importlib.util.module_from_spec(runner_spec)
+        runner_spec.loader.exec_module(runner)
+    runner.sqs = MagicMock()
+    runner.dynamodb = MagicMock()
+    runner._get_test_set = MagicMock(
+        return_value={"name": "ts1", "fileCount": 1, "latestVersion": 0}
+    )
+    runner._active_config_version = MagicMock(return_value="p-b")
+    runner._require_profile = MagicMock()
+    runner._capture_config = MagicMock(return_value={"Config": {"notes": "x"}})
+    runner._published_revision = MagicMock(return_value=1)
+    runner._store_test_run_metadata = MagicMock()
+    return runner
+
+
+class TestDraftRunsAreHeldToTheCallersProfileScope:
+    """A draft-label or re-extract run with no profile named runs the ACTIVE profile.
+
+    The resolver checks a profile the caller names; only the runner resolves the
+    active one, so the caller's scope travels to it in ``onBehalfOf`` and is checked
+    there, as ``startTestRun`` checks it. The set's own profile stays exempt, as the
+    resolver serves it unchecked. The resolver's payload is handed to the real
+    runner, so both halves of the contract are exercised together.
+    """
+
+    @staticmethod
+    def _event(field, input_data, groups=("Author",)):
+        return {
+            "info": {"fieldName": field},
+            "arguments": {"input": input_data},
+            "identity": {
+                "claims": {
+                    "cognito:groups": list(groups),
+                    "email": "author@example.com",
+                    "sub": "sub-1",
+                }
+            },
+        }
+
+    def _run(self, event, scope=("p-a",), lookup=None):
+        runner = _load_test_runner()
+        lookup = lookup or MagicMock(return_value=list(scope))
+        runner.resolve_allowed_config_versions = lookup
+
+        def invoke(**kwargs):
+            # As Lambda reports it: an unhandled exception becomes a FunctionError
+            # response naming the exception type, not an exception in the caller.
+            try:
+                out = runner.handler(json.loads(kwargs["Payload"]), None)
+            except Exception as e:  # noqa: BLE001 - re-shaped as Lambda does
+                body = {"errorType": type(e).__name__, "errorMessage": str(e)}
+                return {
+                    "FunctionError": "Unhandled",
+                    "Payload": Mock(read=lambda: json.dumps(body).encode()),
+                }
+            return {"Payload": Mock(read=lambda: json.dumps(out).encode())}
+
+        lambda_client = MagicMock()
+        lambda_client.invoke.side_effect = invoke
+        with (
+            patch.dict(os.environ, _RUNNER_ENV),
+            patch.object(test_set_index, "resolve_allowed_config_versions", lookup),
+            patch.object(test_set_index.boto3, "client", return_value=lambda_client),
+        ):
+            result = test_set_index.handler(event, None)
+        return result, runner, lambda_client
+
+    @staticmethod
+    def _seed(table, s3, **meta):
+        _seed_test_set(table, "ts1", fileCount=1, **meta)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/a.pdf", Body=b"x")
+
+    @staticmethod
+    def _no_job(table):
+        items = table.query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :sk)",
+            ExpressionAttributeValues={":pk": "testset#ts1", ":sk": "labeljob#"},
+        )["Items"]
+        assert items == []
+
+    def test_draft_labels_with_no_profile_named_are_refused_the_active_profile(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        with pytest.raises(
+            test_set_index.ResourceAccessDenied, match="'p-b' is not in your allowed"
+        ):
+            self._run(self._event("generateDraftLabels", {"testSetId": "ts1"}))
+        self._no_job(table)
+
+    def test_a_reextract_with_no_profile_named_is_refused_the_active_profile(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                {"labelSource": "draft-machine", "inference_result": {"f": 1}}
+            ).encode(),
+        )
+        with pytest.raises(
+            test_set_index.ResourceAccessDenied, match="'p-b' is not in your allowed"
+        ):
+            self._run(
+                self._event(
+                    "reextractTestSetDocument",
+                    {"testSetId": "ts1", "objectKey": "a.pdf"},
+                )
+            )
+        self._no_job(table)
+
+    def test_the_sets_own_profile_is_allowed_when_none_is_named(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3, configVersion="p-b")
+        result, runner, lambda_client = self._run(
+            self._event("generateDraftLabels", {"testSetId": "ts1"})
+        )
+        runner._store_test_run_metadata.assert_called()
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert payload["onBehalfOf"]["exemptProfile"] == "p-b"
+        assert "identity" not in payload
+        assert result["status"] == "RUNNING"
+
+    def test_an_in_scope_active_profile_is_allowed(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        _, runner, _ = self._run(
+            self._event("generateDraftLabels", {"testSetId": "ts1"}), scope=("p-*",)
+        )
+        runner._store_test_run_metadata.assert_called()
+
+    def test_an_admin_is_not_looked_up(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        lookup = MagicMock(side_effect=AssertionError("an Admin is not scope-checked"))
+        _, runner, lambda_client = self._run(
+            self._event("generateDraftLabels", {"testSetId": "ts1"}, groups=["Admin"]),
+            lookup=lookup,
+        )
+        runner._store_test_run_metadata.assert_called()
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert payload["onBehalfOf"]["exemptProfile"] is None
+
+    def test_the_payload_carries_only_the_claims_the_scope_lookup_reads(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        self._seed(table, s3, configVersion="p-a")
+        event = self._event("generateDraftLabels", {"testSetId": "ts1"})
+        event["identity"]["claims"]["custom:extra"] = "not forwarded"
+        _, _, lambda_client = self._run(event, scope=("p-*",))
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert payload["onBehalfOf"]["claims"] == {
+            "email": "author@example.com",
+            "sub": "sub-1",
+            "cognito:groups": ["Author"],
+        }
+
+    def test_a_direct_invocation_sends_no_caller_scope(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        lambda_client = MagicMock()
+        lambda_client.invoke.return_value = {
+            "Payload": Mock(read=lambda: b'{"testRunId": "ts1-run"}')
+        }
+        with patch.object(test_set_index.boto3, "client", return_value=lambda_client):
+            test_set_index.generate_draft_labels({"input": {"testSetId": "ts1"}})
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert "onBehalfOf" not in payload

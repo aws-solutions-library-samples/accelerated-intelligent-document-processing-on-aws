@@ -1618,7 +1618,15 @@ Key behaviors:
   none of the row's values and is passed over rather than taking the first rank,
   and another row printing the value in a different column carries a different
   item's values. When no later line carries any of the item's values (nothing it
-  holds besides this value is printed as extracted), nothing is passed over. Two
+  holds besides this value is printed as extracted), nothing is passed over. An
+  item also does not start on the visual row where the previous item's share ended
+  when a later line's row carries all of its values: that row is the previous
+  item's, and its other line printing the value carries the item's values only
+  because the row does. On the W-2 of `samples/lending_package.pdf`, box 12 lists
+  `A $500.00` twice, and its 12a band also holds a `$500.00` from box 6 and the
+  `a` of the vertical "Code" label, so without this rule the second `A $500.00`
+  took that band's other lines instead of 12c. When no later row carries all of
+  the item's values (items printed side by side), the row is kept. Two
   rules settle a line that carries the row and prints the value only in another
   form, which the matcher ranks equal to one printing it as extracted: the first
   such line gives way to the next line carrying the row that prints the value as

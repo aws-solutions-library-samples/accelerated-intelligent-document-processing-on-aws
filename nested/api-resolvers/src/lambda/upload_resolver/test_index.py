@@ -8,6 +8,7 @@ Covers listSampleDocuments (manifest read) and uploadSampleDocument
 InputBucket, including config-version metadata and batch expansion).
 """
 
+import hashlib
 import importlib
 import json
 import os
@@ -1018,6 +1019,11 @@ SECTION = {
     "prefix": "in/a b.pdf/sections/1",
     "bucket": OUTPUT,
 }
+PAGE = {
+    "fileName": "result.json",
+    "prefix": "in/a b.pdf/pages/1",
+    "bucket": OUTPUT,
+}
 
 
 @pytest.fixture
@@ -1039,7 +1045,7 @@ def _tracking_row(table, status):
 
 
 @pytest.mark.unit
-class TestASectionResultUnderReviewIsRefused:
+class TestAPageTextUnderReviewIsRefused:
     def test_an_in_review_document_is_refused_and_no_url_is_minted(
         self, guarded, monkeypatch
     ):
@@ -1053,7 +1059,7 @@ class TestASectionResultUnderReviewIsRefused:
         )
 
         with pytest.raises(ValueError) as excinfo:
-            index.handler(_event("uploadDocument", SECTION))
+            index.handler(_event("uploadDocument", PAGE))
 
         assert str(excinfo.value).startswith("QUEUE_MANAGED:")
         assert minted == []
@@ -1063,30 +1069,28 @@ class TestASectionResultUnderReviewIsRefused:
         index, table = guarded
         _tracking_row(table, status)
 
-        result = index.handler(_event("uploadDocument", SECTION))
+        result = index.handler(_event("uploadDocument", PAGE))
 
-        assert result["objectKey"] == "in/a b.pdf/sections/1/result.json"
+        assert result["objectKey"] == "in/a b.pdf/pages/1/result.json"
 
     def test_a_document_with_no_tracking_row_is_refused(self, guarded):
-        """A section result belongs to a tracked document. With no row for any
+        """A page's text belongs to a tracked document. With no row for any
         ancestor of the key there is no document it belongs to, so no URL is minted
         (see TestADocumentArtifactUploadIsScopedToItsDocument)."""
         index, _ = guarded
 
         with pytest.raises(PermissionError) as excinfo:
-            index.handler(_event("uploadDocument", SECTION))
+            index.handler(_event("uploadDocument", PAGE))
 
         assert str(excinfo.value).startswith("Unauthorized")
 
-    def test_an_unset_tracking_table_refuses_section_results(
-        self, guarded, monkeypatch
-    ):
+    def test_an_unset_tracking_table_refuses_page_text(self, guarded, monkeypatch):
         index, _ = guarded
         monkeypatch.delenv("TRACKING_TABLE")
         importlib.reload(index)
 
         with pytest.raises(PermissionError) as excinfo:
-            index.handler(_event("uploadDocument", SECTION))
+            index.handler(_event("uploadDocument", PAGE))
 
         assert str(excinfo.value).startswith("Unauthorized")
 
@@ -1103,23 +1107,93 @@ class TestASectionResultUnderReviewIsRefused:
         monkeypatch.setattr(index._tracking_table, "get_item", fail)
 
         with pytest.raises(ClientError):
-            index.handler(_event("uploadDocument", SECTION))
+            index.handler(_event("uploadDocument", PAGE))
 
-    def test_other_keys_and_buckets_are_unaffected(self, guarded):
+    def test_a_new_document_upload_is_unaffected(self, guarded):
         index, table = guarded
         _tracking_row(table, "in_review")
 
-        # A page of the same in-review document, in the Output bucket.
-        page = {
-            "fileName": "result.json",
-            "prefix": "in/a b.pdf/pages/1",
-            "bucket": OUTPUT,
-        }
-        assert index.handler(_event("uploadDocument", page))["presignedUrl"]
-        # A document upload to the Input bucket.
         assert index.handler(_event("uploadDocument", {"fileName": "x.pdf"}))[
             "presignedUrl"
         ]
+
+
+def _in_scope_row(index, table):
+    """A completed document no queue holds, in the Author caller's scope, so a
+    refusal below is about the key and not about scope."""
+    table.put_item(
+        Item={
+            "PK": "doc#in/a b.pdf",
+            "SK": "none",
+            "ConfigVersion": "finance-prod",
+            "HITLStatus": "complete",
+        }
+    )
+    _scope("finance-prod")
+    index._user_scope_cache.clear()
+
+
+@pytest.mark.unit
+class TestTheOutputBucketTakesOnlyAPagesText:
+    """Below a tracked, in-scope, not-queued document, ``uploadDocument`` writes a
+    page's text and nothing else in the Output bucket."""
+
+    @pytest.mark.parametrize(
+        ("prefix", "file_name"),
+        [
+            ("in/a b.pdf/pages/1", "result.json"),
+            ("in/a b.pdf/pages/3", "parsedResult.json"),
+        ],
+        ids=["ocr", "bda"],
+    )
+    def test_a_pages_text_is_accepted(self, guarded, prefix, file_name):
+        index, table = guarded
+        _in_scope_row(index, table)
+
+        result = index.handler(
+            _event(
+                "uploadDocument",
+                {"fileName": file_name, "prefix": prefix, "bucket": OUTPUT},
+                groups=("Author",),
+            )
+        )
+
+        assert result["objectKey"] == f"{prefix}/{file_name}"
+
+    @pytest.mark.parametrize(
+        "relative",
+        [
+            "sections/1/result.json",
+            "review/status.json",
+            "review/drafts/c/1/000001.json",
+            "pages/1/metering.json",
+            "runs/r1/other.json",
+            "summary/summary.json",
+        ],
+    )
+    @pytest.mark.parametrize("groups", [("Admin",), ("Author",)])
+    def test_every_other_object_of_the_document_is_refused(
+        self, guarded, monkeypatch, relative, groups
+    ):
+        """Including a section result of a COMPLETED document no queue holds:
+        section results are written through saveDocumentSectionEdits only."""
+        index, table = guarded
+        _in_scope_row(index, table)
+        minted = _spy_mint(index, monkeypatch)
+        prefix, _, file_name = f"in/a b.pdf/{relative}".rpartition("/")
+
+        with pytest.raises(PermissionError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": file_name, "prefix": prefix, "bucket": OUTPUT},
+                    groups=groups,
+                )
+            )
+
+        assert isinstance(excinfo.value, index.s3_targets.ResourceAccessDenied)
+        assert str(excinfo.value) == index._ARTIFACT_REFUSAL
+        assert minted == []
 
 
 @pytest.mark.unit
@@ -1554,9 +1628,85 @@ class TestADocumentArtifactUploadIsScopedToItsDocument:
         index._user_scope_cache.clear()
 
         with pytest.raises(PermissionError) as excinfo:
-            index.handler(_event("uploadDocument", SECTION, groups=("Author",)))
+            index.handler(_event("uploadDocument", PAGE, groups=("Author",)))
 
         assert str(excinfo.value) == index._ARTIFACT_REFUSAL
+
+
+def _baseline(prefix):
+    return {"fileName": "result.json", "prefix": prefix, "bucket": BASELINE}
+
+
+@pytest.mark.unit
+class TestATestRunDocumentsBaselineIsNotWritable:
+    """A Test Studio run document's ground truth is its test set's; copyToBaseline
+    refuses it for every role, and so does a direct baseline upload."""
+
+    @pytest.mark.parametrize("groups", [("Admin",), ("Author",)])
+    def test_a_document_in_a_runs_folder_is_refused(
+        self, artifacts, monkeypatch, groups
+    ):
+        index, table = artifacts
+        _document(table, "run-1/doc.pdf")
+        table.put_item(Item={"PK": "testrun#run-1", "SK": "metadata"})
+        _scope("finance-prod")
+        index._user_scope_cache.clear()
+        minted = _spy_mint(index, monkeypatch)
+
+        with pytest.raises(ValueError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    _baseline("run-1/doc.pdf/sections/1"),
+                    groups=groups,
+                )
+            )
+
+        assert str(excinfo.value) == index._TEST_RUN_BASELINE_REFUSAL
+        assert minted == []
+
+    @pytest.mark.parametrize("groups", [("Admin",), ("Author",)])
+    def test_a_document_marked_with_a_test_set_is_refused(
+        self, artifacts, monkeypatch, groups
+    ):
+        index, table = artifacts
+        table.put_item(
+            Item={
+                "PK": "doc#in/labelled.pdf",
+                "SK": "none",
+                "ConfigVersion": "finance-prod",
+                "TestSetId": "set-1",
+            }
+        )
+        _scope("finance-prod")
+        index._user_scope_cache.clear()
+        minted = _spy_mint(index, monkeypatch)
+
+        with pytest.raises(ValueError) as excinfo:
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    _baseline("in/labelled.pdf/sections/1"),
+                    groups=groups,
+                )
+            )
+
+        assert str(excinfo.value) == index._TEST_RUN_BASELINE_REFUSAL
+        assert minted == []
+
+    def test_a_folder_that_is_not_a_run_is_still_accepted(self, artifacts):
+        index, table = artifacts
+        _document(table, "run-1/doc.pdf")
+
+        result = index.handler(
+            _event(
+                "uploadDocument",
+                _baseline("run-1/doc.pdf/sections/1"),
+                groups=("Author",),
+            )
+        )
+
+        assert result["objectKey"] == "run-1/doc.pdf/sections/1/result.json"
 
 
 @pytest.mark.unit
@@ -1646,11 +1796,32 @@ class TestUploadDocumentAttributes:
         metadata = self._signed_metadata(fields, policy)
 
         sidecar_key = "inbox/x.pdf.idp-attributes.json"
-        assert metadata == {"idp-attributes-uri": f"s3://{INPUT_BUCKET}/{sidecar_key}"}
         body = s3.get_object(Bucket=INPUT_BUCKET, Key=sidecar_key)["Body"].read()
+        # The hash is of the body actually written, and it is signed: every
+        # metadata field here is pinned by an exact-match condition.
+        assert metadata == {
+            "idp-attributes-uri": f"s3://{INPUT_BUCKET}/{sidecar_key}",
+            "idp-attributes-sha256": hashlib.sha256(body).hexdigest(),
+        }
         assert json.loads(body) == attributes
         intake = self._arrive(s3, metadata, result["objectKey"])
         assert intake.attributes == attributes and intake.dropped == []
+
+    def test_a_later_mint_for_the_same_key_does_not_supply_this_uploads_attributes(
+        self, resolver
+    ):
+        """Two mints for one key: the first POST's signed hash no longer matches
+        the sidecar the second wrote, so the first upload arrives without
+        attributes and with the drop recorded, instead of with the second's."""
+        index, s3 = resolver
+        first = self._upload(index, {"name": "Zoë"}, prefix="inbox")
+        self._upload(index, {"name": "Chloë"}, prefix="inbox")
+
+        metadata = self._signed_metadata(*self._post(first))
+        intake = self._arrive(s3, metadata, first["objectKey"])
+
+        assert intake.attributes == {}
+        assert [key for key, _ in intake.dropped] == ["(sidecar)"]
 
     def test_the_configuration_keys_count_toward_the_inline_limit(self, resolver):
         # 2,020 bytes inline on its own, so it fits; beside config-version and a

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.5 |
-| **Last Updated** | 2026-11-17 |
-| **Applies to release** | v0.6.16 |
+| **Document Version** | 3.6 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
 
 > **v3.0 update.** All UI flows were rewritten: AppSync GraphQL + subscriptions
@@ -23,8 +23,9 @@
 > deployment code in `lib/idp_sdk`. They include the optional malware gate at
 > ingest (§2.1), decision models (§2.2), both human-review paths, bulk review and
 > the finalize execution (§2.4), the Inbox and the review status object as an
-> outbound interface (§2.6), the MCP server (§4.4) and the Terraform deployment
-> route (§5.3). In-flight fixes are cited by issue
+> outbound interface (§2.6), the MCP server (§4.4), the Terraform deployment
+> route (§5.3) and the Workflows preview (`nested/workflows`, `EnableWorkflows=true`;
+> §5.4). In-flight fixes are cited by issue
 > number and marked **pending**; nothing marked pending is a control today.
 
 ## 1. Overview
@@ -76,6 +77,8 @@ sequenceDiagram
 - SQS encryption at rest with the stack's **KMS customer-managed key** (`KmsMasterKeyId: CustomerManagedEncryptionKey` on every queue and DLQ) — not SSE-SQS
 - Step Functions input validated by Queue Processor Lambda
 - Under `TenantIsolationMode=Strict`, `queue_sender.enforce_tenant_boundary` refuses a document whose key and resolved profile belong to different tenants, and fails closed when the declarations cannot be read (`TenantIsolationLookupFailedAlarm`); a tenant uploader may also write through a per-tenant S3 Access Point, which the Input bucket policy delegates to (TEN.T01, TEN.T02, TEN.T05)
+- With `EnableWorkflows=true` the queue sender does not process objects under `workflow-intake/` (they start workflow cases) or under `workflow-records/` (JSON records that lookup steps read); a case's `run_profile` step submits documents under `workflows/`, which are processed and malware-gated like any upload (WF.T06)
+- A document waiting for its malware-scan verdict can be aborted; a later clean verdict does not start it, and a threat verdict still quarantines it (PM.T09)
 - **Admission control** bounds concurrent processing (below)
 
 **Admission control, in detail.** This is the control that prevents an upload
@@ -271,14 +274,24 @@ sequenceDiagram
 > execution ends `HITL_IN_PROGRESS`, nothing that produces final output runs on
 > unreviewed data, and a second (finalize) execution — started by the
 > review-queues resolver through `DocumentQueue` and named from a single-use
-> token — applies the reviewer's drafts or ends the document `REJECTED`. The four
-> hooks before the review point run in both executions; rule validation,
-> summarization, evaluation and the post-review hooks run in the finalize
-> execution only. Queue operations are `Admin` + `Annotator` (eligibility per
-> queue) with supervision `Admin` only (HITL.T02). The **legacy** flow
+> token — applies the reviewer's drafts or ends the document `REJECTED`. The
+> second execution starts from the step its run plan names (Apply Review Changes,
+> or, in Pipeline mode, extraction for the sections the review added, re-paged or
+> left without a result), so `preprocessing`, `postOcr` and `postClassification`
+> run in the first execution only, `postRuleValidation` runs in both, `postExtraction`
+> runs again for re-extracted sections, and summarization, evaluation and the
+> post-review hooks run in the finalize execution only; a rejected document's second
+> execution only records `REJECTED` (HOOK.T04). Queue operations admit `Admin`,
+> `Reviewer` and `Annotator` — an Annotator works the queues that list them as
+> eligible, and a Reviewer every Production queue — with supervision `Admin` only
+> (HITL.T02). The **legacy** flow
 > marks sections pending while the workflow continues, and is reviewed through
-> `claimReview`, `completeSectionReview` and `skipAllSectionsReview` under the
-> `Admin`/`Reviewer` groups; those operations refuse a document a queue manages.
+> `claimReview`, `completeSectionReview` and `skipAllSectionsReview` under
+> `Admin` and `Reviewer`, with `Annotator` also admitted to `claimReview`,
+> `completeSectionReview` and `releaseReview` for test-set documents in their
+> `allowedTestSets` only; `completeSectionReview` refuses a finished production
+> review and a non-Admin who does not own the review, and those operations refuse a
+> document a queue manages.
 >
 > **Bulk review** (`bulk_review_resolver`, `Admin`/`Reviewer`) skips many pending
 > reviews at once, with a required reason, or sends finished production documents
@@ -300,7 +313,7 @@ sequenceDiagram
 
     Report->>S3: Read final result objects
     Report->>DDB: create_document_run: manifest of pinned S3 versionIds
-    Note over DDB: Immutable run record (Pages, FileCount,<br/>ConfidenceThresholdAlerts, ProcessingIssues)
+    Note over DDB: Immutable run record (manifest URI, file and page counts,<br/>profile and revision, metering, report URIs, alerts)
     Report->>DDB: Retain for DataRetentionInDays
 ```
 
@@ -308,10 +321,11 @@ sequenceDiagram
 results — each run is retained as an immutable snapshot addressed by pinned S3
 object versions. This **increases data retention surface**: deleted-then-
 reprocessed content remains readable through version history until retention
-expires. `deleteDocumentVersion` is Admin-only; `listDocumentVersions` requires an
-assigned group, and within that has no per-document scope. Version bytes are fetched via
-`getFilePresignedUrl` with an explicit `versionId` — see UI.T02/UI.T06 for the
-key-scoping gap that applies to those reads.
+expires. `deleteDocumentVersion` is Admin-only; `listDocumentVersions`,
+`getDocumentVersion` and `compareDocumentVersions` require an assigned group and
+check the document's profile against the caller's `allowedConfigVersions`. Version
+bytes are fetched via `getFilePresignedUrl` with an explicit `versionId`, under the
+same document scope (UI.T06).
 
 ### 2.6 Inbox and the Review Status Object
 
@@ -327,8 +341,8 @@ sequenceDiagram
 
     WT->>Cog: Expand group recipients at post time
     WT->>NT: One row per recipient (assignment, release, take-over, reminder, items waiting)
-    WT->>Out: Write <document>/review/status.json (in_review, then complete or rejected, last)
-    Out-->>Bus: Every Output-bucket object event (no consumer in the stack)
+    WT->>Out: Write <document>/review/status.json (in_review, then complete, rejected or not_reviewed, last)
+    Out-->>Bus: Every Output-bucket object event (consumed in the stack only by the workflows stack's DocumentResultRule)
     UI->>NR: listInboxMessages / mark / delete (POST /op/{field})
     NR->>NT: Query the caller's own partition (key from verified claims)
     NR-->>UI: Messages; body rendered as sanitized markdown, link only as an in-app route
@@ -342,10 +356,14 @@ sequenceDiagram
   from Cognito at that moment; the "items waiting" announcement is addressed to the
   whole `Annotator` and `Admin` groups rather than to a queue's eligible Annotators
   (HITL.T03).
-- `status.json` carries the reviewer's email and any reject note, and is readable
-  through the scope-checked object reads by any caller whose scope covers the
-  document; the Output bucket's EventBridge configuration has no per-prefix filter,
-  so every object key in that bucket reaches the account's default bus.
+- `status.json` carries the review result, reason, reviewer's email and review
+  note (which may hold personal data), any questionnaire results, and the routing
+  reason (which can hold extracted values). It is readable through the scope-checked
+  object reads by any caller whose scope covers the document. Skip review publishes
+  it as `not_reviewed`; withdrawal deletes it. The Output bucket's EventBridge
+  configuration has no per-prefix filter, so every object key in that bucket reaches
+  the account's default bus, where with `EnableWorkflows=true` the workflows stack
+  consumes run manifests, `review/status.json` and `cases/` objects.
 
 **Trust boundary crossings**: TB3 internal (Cognito read, DynamoDB, S3, EventBridge);
 TB3→TB1 (messages to the browser).
@@ -372,11 +390,12 @@ sequenceDiagram
     Browser->>WAF: POST /op/{field} + Bearer JWT
     WAF->>APIGW: (allow-listed IP only; default Block)
     APIGW->>APIGW: Cognito authorizer: AUTHENTICATE only (401 if invalid)
-    APIGW->>Disp: Normalized event {field, arguments, identity}
+    APIGW->>Disp: Proxy event (verified claims + Authorization header)
+    Disp->>Disp: Build identity from verified claims + identity.idToken; refuse an asserted identity (403); group floor (403)
     Disp->>Disp: Validate arguments vs schema-derived spec (400 on bad shape)
     Disp->>Resolver: Invoke mapped resolver
     Resolver->>Resolver: Check cognito:groups -> PermissionError = 403
-    Resolver->>Resolver: Check allowedConfigVersions scope -> in-band 200 deny
+    Resolver->>Resolver: Check allowedConfigVersions scope -> deny, or rows filtered
     Resolver-->>Browser: Result
 ```
 
@@ -398,6 +417,9 @@ operation: the per-object checks — scope, ownership, review-queue eligibility 
 are inside the resolvers and are opt-in per resolver. The 403 mapping still keys
 partly on error-message prefixes, so a reworded bare `Exception` becomes a 500,
 which now answers a generic `InternalError` with a request id. See AUTH.T16.
+Every resolver event carries the caller's raw validated ID token as
+`identity.idToken`, which a custom resolver that logs its whole event would log, and
+an invocation that brings its own `identity` is not taken as the caller.
 
 Two mechanical details are load-bearing when reading resolver code: the REST
 authorizer places claims at `requestContext.authorizer.claims` and flattens
@@ -430,7 +452,10 @@ sequenceDiagram
 now bounded by the poll interval, and each poll is a fully re-authorized
 request — removing the class of threat where a long-lived subscription outlives
 the authorization decision that established it. The trade-off is request volume;
-throttling is handled by API Gateway stage limits and Lambda concurrency.
+the template sets no stage-level throttling, so the account's API Gateway limits and
+the optional WAF are what bound it. Paged listings return sealed page tokens, bound
+to the operation, the verified caller and the listing, and accepted for one hour
+(`idp_common.page_tokens`).
 
 ### 3.3 Configuration Management Flow
 
@@ -456,7 +481,7 @@ sequenceDiagram
     Lambda-->>Browser: Confirmation
 ```
 
-**Security note**: Configuration includes model IDs, prompts, extraction schemas, and processing parameters. Malicious configuration could influence all subsequent document processing (PM.T06). On this flow the config-version scope lookup **fails closed**: a missing IAM grant, an unwired UsersTable or a claims set carrying no `email` all refuse the request rather than reading as "this caller has no restriction". An *empty page* — no UsersTable row for the caller — still means unrestricted, which is the opt-in-scoping default. One shared implementation is used by every REST consumer, with `scripts/tests/test_scope_lookup_fail_closed.py` gating key provenance and failure handling across the class; AUTH.T07 records what that gate does not cover, including the one module it discovers and suppresses.
+**Security note**: Creating a profile, and writing `default` or a stack-managed profile, is Admin-only on every route. Configuration includes model IDs, prompts, extraction schemas, and processing parameters. Malicious configuration could influence all subsequent document processing (PM.T06). On this flow the config-version scope lookup **fails closed**: a missing IAM grant, an unwired UsersTable or a claims set carrying no `email` all refuse the request rather than reading as "this caller has no restriction". An *empty page* — no UsersTable row for the caller — still means unrestricted, which is the opt-in-scoping default. One shared implementation is used by every REST consumer, with `scripts/tests/test_scope_lookup_fail_closed.py` gating key provenance and failure handling across the class; AUTH.T07 records what that gate does not cover, including the one module it discovers and suppresses.
 
 ### 3.4 Document Upload Flow (UI)
 
@@ -595,7 +620,7 @@ sequenceDiagram
 | Session ownership | **Enforced.** The route registers the session id to the caller's verified `sub` in `ChatSessionOwnersTable`, or answers 403 when another user owns it; the agent processor checks again and keys memory on the `sub` (CHAT.T03) |
 | Caller identity available | **Verified.** The browser sends its Cognito ID token in `x-idp-id-token`; the endpoint verifies it against the user pool's key set and answers 401 without it. Nothing identity-like is read from the request body (CHAT.T06) |
 | CORS | `AllowOrigins: "*"`, `AllowCredentials: false` (safe: SigV4 in headers, no cookies) |
-| Covered by `make api-test` | Cells exist (`run_chat_session_idor_suite`) and have not yet been run against a deployment |
+| Covered by `make api-test` | Cells exist (`run_chat_session_idor_suite` in `scripts/api_security_cases.py`); they report only when the suite runs against a deployment |
 | Covered by the WAF / stage throttling | **No** — the WebACL is associated with the REST API stage; Lambda concurrency is the bound here |
 
 See CHAT.T03 (streaming-path authorization) and CHAT.T06 (caller identity) for the
@@ -647,7 +672,7 @@ sequenceDiagram
     Analytics-->>Lambda: Analysis result
 ```
 
-**Security note**: Natural language → SQL translation creates SQL injection risk. AgentCore code execution is sandboxed but executes AI-generated code.
+**Security note**: Natural language → SQL translation creates SQL injection risk; the Analytics agent's queries return only rows in the signed-in user's configuration scope, and a query that cannot be limited is refused (AGT.T05). AgentCore code execution is sandboxed but executes AI-generated code.
 
 ### 4.3 External MCP Agents (outbound, from chat)
 
@@ -701,8 +726,9 @@ sequenceDiagram
 **Security-relevant characteristics**:
 - MCP tools act as the principal behind the token, with that principal's role and
   configuration scope: `process`/`reprocess` Admin or Author, `status`/`get_results`
-  Admin, Author, Reviewer or Viewer, `search` Admin, Author or Viewer and only for an
-  unscoped caller (the reporting tables cannot be filtered per row). Annotator
+  Admin, Author, Reviewer or Viewer, `lookup_documents` Admin, Author or Viewer,
+  filtered by scope, `search` Admin, Author or Viewer and only for an unscoped
+  caller, `review_results` Admin only and only for an unscoped caller. Annotator
   reaches no tool. `process` from an S3 location reads with the handler's own role,
   so it is limited to unscoped callers.
 - Service credentials are created, narrowed, rotated with overlap and revoked by an
@@ -730,20 +756,21 @@ its model). See MCP.T01–T06.
 ```mermaid
 sequenceDiagram
     participant CLI as SDK/CLI Client
-    participant Cognito as Cognito User Pool
-    participant APIGW as API Gateway REST
+    participant AWS as AWS APIs (IAM credentials)
     participant S3 as S3 Buckets
+    participant Resolver as API resolver Lambdas
+    participant DDB as Tracking / configuration tables
 
-    CLI->>Cognito: Authenticate (SRP / username+password)
-    Cognito-->>CLI: JWT tokens
-    CLI->>APIGW: POST /op/{field} operations (config, status, etc.)
-    CLI->>S3: Upload documents (presigned URLs)
+    CLI->>AWS: Operator's AWS credentials (boto3 chain)
+    CLI->>S3: Upload documents / read results
+    CLI->>Resolver: lambda:InvokeFunction (identity: null)
+    CLI->>DDB: Read tracking and configuration records
     loop Monitor
-        CLI->>APIGW: Poll document status
+        CLI->>DDB: Poll document status
     end
 ```
 
-**Security note**: SDK/CLI stores credentials locally on developer machines. Tokens are short-lived but refresh tokens provide extended access. The CLI is subject to exactly the same resolver-side group/scope checks as the browser — there is no privileged CLI bypass.
+**Security note**: The SDK and CLI act with the operator's own AWS credentials. They call AWS APIs directly and invoke API resolver Lambdas directly with an event carrying no `identity`, which those resolvers treat as an IAM-authorized service call, so the Cognito group and configuration-scope checks for signed-in users do not apply and IAM is the control (SDK.T01, SDK.T02). The agents in `idp-cli chat` and the SDK chat run as the operator. Only commands that must act as a user, such as `idp-cli tenancy verify`, sign in through Cognito.
 
 ### 5.1 Jobs API Flow (machine-to-machine, `EnableJobsApi=true`)
 
@@ -870,6 +897,67 @@ module's key policy replaces the adopted key's. Each phase is a dry run until
 runtime control), TB7→TB1 (state and working files on the operator's machine or
 backend), TB3→TB1 (resource directory read by `idp-cli`/SDK).
 
+### 5.4 Workflows Flow (preview, `EnableWorkflows=true`)
+
+```mermaid
+sequenceDiagram
+    participant User as Signed-in person
+    participant Svc as Service (extension role or customer system)
+    participant Disp as Host dispatcher
+    participant IamApi as WorkflowsIamApi (AWS_IAM)
+    participant Api as Workflow API Lambda
+    participant SFN as Workflow state machine (StackName-wf-*)
+    participant Steps as Workflow steps Lambda
+    participant Dmn as DMN engine Lambda
+    participant In as Input bucket
+    participant Out as Output bucket
+    participant Sig as Document signal Lambda
+    participant HITL as HITLTable
+
+    User->>Disp: POST /op/{workflow op} (+ ID token)
+    Disp->>Api: identity.idToken (group floor applied)
+    Api->>Api: Verify ID token (key set, issuer, client, token_use, expiry)
+    Svc->>IamApi: POST /op/{op} (SigV4)
+    IamApi->>Api: Proxy event (requestContext.apiId, userArn)
+    Api->>Api: apiId must be this stack's; service role from registrations
+    Api->>SFN: compile / activate (create state machine) / startCase
+    SFN->>Steps: Each step
+    Steps->>Dmn: Evaluate decision (engine has no service grants)
+    Steps->>In: Submit document under workflows/
+    Out-->>Sig: Run manifest / review/status.json / cases/ result (EventBridge)
+    Sig->>SFN: SendTaskSuccess / SendTaskFailure
+    Steps->>HITL: Review item under CASE# keys
+    Steps->>Steps: Agent step: one inference profile; SQS send to tagged queues
+```
+
+**Security-relevant characteristics**:
+- Two routes reach one function. On the Cognito route the function verifies the
+  forwarded ID token itself and ignores `identity.claims`. On the IAM route the
+  caller is the SigV4 principal, admitted only with a registered service role and
+  only on events naming the stack's own IAM API id.
+- Registrations come from an extension's install (its own stack's roles, within its
+  catalog entry's declared service roles; `pending` for an install from source until
+  an Admin approves) or from an Admin. Changes take effect within 60 seconds, and a
+  read failure admits nothing.
+- Workflows and cases are scoped by group, not by `allowedConfigVersions` or tenant,
+  in this release (WF.T03).
+- Triggers are objects under `workflow-intake/` and messages on account queues
+  tagged `idp:workflow-source=true`, mapped at activation. Actions send only to
+  queues tagged `idp:workflow-target=true` (WF.T02, WF.T06).
+- Records under `workflow-records/` are data: they are not processed as documents.
+- The DMN engine refuses models that name code, and its role grants nothing beyond
+  logs and X-Ray. Agent steps invoke only `WorkflowsAgentModelId`, with the stack
+  guardrail when one is configured (WF.T02, WF.T04).
+- Workflow state machines and event source mappings are created by the Workflow
+  API, not by CloudFormation, and outlive a stack deletion (WF.T07).
+- The state machines log errors without execution data, and metrics in
+  `IDP/Workflows` carry no case data. Workflow functions run outside a VPC.
+
+**Trust boundary crossings**: TB1→TB3 (Cognito route); in-account service
+principal→TB9 (IAM route); TB9→TB3 (Input and Output reads, Test Set reads for calibration cases, `workflows/`
+submissions, `HITLTable` case items, tracking and configuration reads); TB9→TB4
+(agent steps); TB9→customer queues (actions and triggers). See WF.T01–WF.T07.
+
 ## 6. Reporting & Analytics Data Flow
 
 ```mermaid
@@ -892,23 +980,26 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant Lambda as KB Lambda
-    participant S3 as S3 KB Source Bucket
+    participant Sched as EventBridge schedule
+    participant S3 as S3 Output Bucket
     participant BedrockKB as Bedrock Knowledge Base
-    participant OpenSearch as OpenSearch Serverless
-    participant Pipeline as Processing Pipeline
+    participant Vector as OpenSearch Serverless / S3 Vectors
+    participant User as Signed-in user
+    participant Resolver as queryKnowledgeBase resolver
 
-    Lambda->>S3: Upload reference documents
-    Lambda->>BedrockKB: Trigger data source sync
-    BedrockKB->>S3: Read source documents
-    BedrockKB->>BedrockKB: Chunk, embed documents
-    BedrockKB->>OpenSearch: Store vector embeddings
+    Sched->>BedrockKB: Data source sync (every 30 minutes)
+    BedrockKB->>S3: Read processed documents
+    BedrockKB->>BedrockKB: Chunk and embed
+    BedrockKB->>Vector: Store embeddings
 
-    Pipeline->>BedrockKB: RAG query (retrieve relevant context)
-    BedrockKB->>OpenSearch: Vector similarity search
-    OpenSearch-->>BedrockKB: Matching chunks
-    BedrockKB-->>Pipeline: Retrieved context for augmented prompts
+    User->>Resolver: queryKnowledgeBase (any assigned group; conversation bound to its owner)
+    Resolver->>BedrockKB: RetrieveAndGenerate
+    BedrockKB-->>Resolver: Answer and citations
 ```
+
+The processing pipeline does not query the Knowledge Base; users do, through
+`queryKnowledgeBase`. Under `TenantIsolationMode=Strict` or an external
+`TenantGrantSource` that operation is Admin-only (TEN.T01). See KB.T01–KB.T04.
 
 ## 8. Lambda Hook Data Flows
 
@@ -916,14 +1007,14 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant SFN as Step Functions
+    participant Fn as Pipeline Lambda (classification / extraction / assessment)
     participant Hook as Customer Lambda Hook
     participant ExtModel as External Model / API
 
-    SFN->>Hook: Invoke with document data + context
+    Fn->>Hook: Invoke with document data + context
     Hook->>ExtModel: Custom inference call
     ExtModel-->>Hook: Model results
-    Hook-->>SFN: Results in expected format
+    Hook-->>Fn: Results in expected format
 ```
 
 `LambdaHook` inference and decision models (§2.2) share one control: the pipeline
@@ -936,19 +1027,19 @@ this stack.
 
 ```mermaid
 sequenceDiagram
-    participant SFN as Step Functions
+    participant EB as EventBridge
     participant Decomp as Decompressor Lambda
     participant Hook as Customer Lambda Hook
     participant ExtSys as External System
 
-    SFN->>Decomp: Invoke with compressed results
+    EB->>Decomp: Execution SUCCEEDED (skipped for HITL_IN_PROGRESS and REJECTED)
     Decomp->>Decomp: Decompress document data
     Decomp->>Hook: Invoke with full document results
     Hook->>ExtSys: Push results to external system
     Hook-->>Decomp: Acknowledgment
 ```
 
-**Trust boundary crossings**: TB3→TB6. Customer-managed Lambda hooks receive full document processing results and can send data to arbitrary external systems.
+**Trust boundary crossings**: TB3→TB6. The function is whatever `PostProcessingLambdaHookFunctionArn` names, and the decompressor's invoke grant is that ARN only. Customer-managed Lambda hooks receive full document processing results and can send data to arbitrary external systems.
 
 > **Failure containment across hook points.** `onError: fail` stops the workflow
 > at every hook point. At `preprocessing` any error is caught to a terminal
@@ -972,11 +1063,11 @@ sequenceDiagram
 | **UI API operations** | TB1 | TB3 | High | JWT authn at gateway; default-deny group floor at the dispatcher; scope, ownership and queue-eligibility checks in resolver Lambdas; input-shape validation; optional WAF |
 | **Chat streaming (SSE)** | TB1 | TB3→TB4 | Medium | SigV4 on a public Function URL plus a verified Cognito ID token; group checks, session ownership and document-chat scope enforced from it (CHAT.T03, CHAT.T06); not covered by the WAF. Under `Strict` or an external `TenantGrantSource` the UI does not use it |
 | **Malware verdict** (optional) | GuardDuty | TB3 | Low (verdict only) | EventBridge rule filtered to the Input bucket; unknown verdicts refuse unless both the config and the stack ceiling allow unscannable files (PM.T09) |
-| **Review-queue work** | TB1 | TB3 | High (production document data, reviewer edits) | Group floor (`Admin` + `Annotator`; supervision `Admin`); per-item eligibility and profile scope, fail closed, with listings filtered by each item's own profile (HITL.T01); holder-only conditional writes (HITL.T02) |
+| **Review-queue work** | TB1 | TB3 | High (production document data, reviewer edits) | Group floor (`Admin`, `Reviewer`, `Annotator`; supervision `Admin`); per-item eligibility and profile scope, fail closed, with listings filtered by each item's own profile (HITL.T01); holder-only conditional writes (HITL.T02) |
 | **Bulk review** | TB1 | TB3 | High (finishes reviews no one checked) | `Admin`/`Reviewer`; per-document profile scope, by-profile requests refused outside it; required reason and dry run; Reviewers see and cancel only their own jobs |
-| **Review finalize** | TB3 | TB3 | High | Server-built `DocumentQueue` message; token-named execution; hooks before the review point run twice (HOOK.T04) |
+| **Review finalize** | TB3 | TB3 | High | Server-built `DocumentQueue` message; token-named execution; `postRuleValidation`, and `postExtraction` for re-extracted sections, run in both executions (HOOK.T04) |
 | **Inbox** | TB3 | TB1 | Low-Medium (queue, profile, file and user names) | Partition from verified claims; no posting operation; in-app links only; sanitized rendering; group-addressed announcements reach whole groups (HITL.T03) |
-| **Review status object and Output-bucket events** | TB3 | TB3 (account bus) | Medium (reviewer email, reject note; object keys on the bus) | `status.json` readable through the scope-checked object reads; every Output-bucket event reaches the default bus with no in-stack consumer (HITL.T03) |
+| **Review status object and Output-bucket events** | TB3 | TB3 (account bus) | Medium (reviewer email, review note, questionnaire answers; object keys on the bus) | `status.json` readable through the scope-checked object reads; every Output-bucket event reaches the default bus, consumed in the stack only by the workflows stack when enabled (HITL.T03) |
 | Chat messages (REST path) | TB1 | TB3→TB4 | Medium-High | Group check + `ownerSub` ownership check |
 | **Jobs API submission** | TB1 | TB3 | High | Separate Cognito pool, OAuth scopes, PRIVATE endpoint + VPCe resource policy (JOB.T01) |
 | **Feature UI bundle** | TB6 | TB1 | High (runs as the user) | Admin-gated install, prefix-scoped S3 write; **no SRI/signature, same-origin, unsandboxed** (FEAT.T01) |
@@ -986,13 +1077,17 @@ sequenceDiagram
 | **MCP service credentials** | TB3 | TB1 (secret shown once) | Restricted (client secrets) | Admin-only operations; a scoped Admin grants only profiles inside their own scope and one tenant; secrets in Secrets Manager under the stack CMK; expiry with a daily revocation sweep; revoked when MCP is switched off |
 | **Decision model calls** | TB3 | TB6 | High (page images, class descriptions, extraction questions) | Invoke grant limited to `GENAIIDP-*` and the same prefix checked in `idp_common.decision_model.invoker`; refusal or failure fails the section, never falls back to an LLM; what the function does with the images is the customer's responsibility |
 | Lambda hooks | TB3 | TB6 | High (full processing results) | IAM, invocation-only permissions |
-| Analytics queries | TB3 | TB5 | High (aggregated processing data) | Athena workgroup, IAM |
-| KB retrieval | TB3 | TB4→TB5 | Medium (reference doc chunks) | IAM, encryption |
-| SDK/CLI auth | TB1 | TB2 | High (credentials) | SRP protocol, short-lived tokens |
+| Analytics queries | TB3 | TB5 | High (aggregated processing data) | IAM; the account's `primary` Athena workgroup; agent queries limited to the caller's rows (AGT.T05) |
+| KB retrieval | TB1 | TB3→TB4/TB5 | Medium (processed document chunks) | Group floor on `queryKnowledgeBase`, conversation bound to its owner; Admin-only under `Strict` or an external grant source; IAM, encryption |
+| SDK/CLI calls | Operator | TB3 | High | The operator's IAM credentials; no Cognito group or profile scope |
 | **Terraform deployment and state** | TB7 | TB3, and the operator's disk or backend | Restricted (state holds every setting and client secret in clear) | Deploying credentials or an assumed role; `PermissionsBoundaryArn` on every created role; owner-only working files; stateful-replacement refusal in `idp-cli`; module checksum checked by `idp-cli` only; backend protection is the operator's |
 | Configuration | TB1 | TB3 | Medium (prompts, schemas) | Auth, schema validation, config-version scope |
 | **Presigned object reads** | TB3 | TB1 | High (any document object) | Bucket allow-list, plus key scoping for the two per-user-partitioned buckets (`allowedConfigVersions` on `config_revisions/`, `allowedTestSets` on the Test Set bucket), plus document scoping on the Input/Output buckets (the owning document's `ConfigVersion` against `allowedConfigVersions`). The browser's Identity Pool role grants no S3, so there is no path around them. **No ownership axis** — the profile check narrows a scoped caller only (UI.T06) |
 | **Configuration revision bodies** | TB3 | TB1 | High (prompts, few-shot examples, every profile's history) | `config_revisions/<profile>/<nnnnnn>.json.gz` in the Configuration bucket. Read only through `getConfigProfileRevision` or `getFileContents`/`getFilePresignedUrl`, both of which match the profile against the caller's `allowedConfigVersions` and fail closed; the bucket is not on the browser's Identity Pool role, so there is no direct-S3 path |
 | **Tenant grant (IdP claim or API push)** | External IdP / entitlement system | TB3 (UsersTable) | High (decides a user's tenant) | Linked provider and fresh sign-in only; exactly one tenant or none; failure fails the sign-in or the call; Admin edits refused (TEN.T03, TEN.T04) |
 | **Tenant upload via access point** (`Strict`) | TB1 / tenant system | TB3 (Input bucket) | High (customer docs) | Per-tenant access point policy with explicit principal and prefix denies; bucket delegation admits any access point the account owns (TEN.T02); ingest tenant check (TEN.T01) |
+| **Workflow API, Cognito route** (`EnableWorkflows=true`) | TB1 | TB9 | High (cases, policies, verdicts) | Dispatcher group floor; ID token verified again by the Workflow API function; group-only scope (WF.T03) |
+| **Workflow API, IAM route** | Account principal | TB9 | High | SigV4; account-only resource policy; registered service role; own-API-id check (WF.T01) |
+| **Workflow triggers and actions** | Customer queue / Input `workflow-intake/` | TB9 → customer queues | High | Tag-conditioned SQS grants (`idp:workflow-source`, `idp:workflow-target`); intake read limited to the prefix (WF.T02, WF.T06) |
+| **Workflow steps to documents and review** | TB9 | TB3 | High | Reads of the stack's own buckets; puts only under `workflows/`; `HITLTable` writes limited to `CASE#` keys (WF.T02) |
 | **Test-set ground truth writes** | TB1 | TB3 | Medium (evaluation baselines) | Admin, Author or assigned Annotator on authored ground truth, Admin or assigned Annotator on a document with a review copy; server-built `_editHistory` provenance (RPT.T07) |

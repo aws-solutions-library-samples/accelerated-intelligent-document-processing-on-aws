@@ -49,8 +49,10 @@ import test_agent_capabilities as capabilities  # noqa: E402
 #: are all cited; it must never be raised to admit a new unverified row silently.
 # The eleven entries added in the 0.6.16 review, and the three added after it
 # (HITL.T06, PM.T10, FEAT.T06), carry UNVERIFIED markers, as does HITL.T07 (the
-# document history, IDP-0015), whose live behaviour is not yet exercised.
-PINNED_UNVERIFIED_MITIGATIONS = 123
+# document history, IDP-0015), whose live behaviour is not yet exercised. The 0.6.17
+# review adds eight entries (WF.T01-WF.T07 and SDK.T10), each with an UNVERIFIED
+# marker naming what its citations do not cover, so the pin rises by eight.
+PINNED_UNVERIFIED_MITIGATIONS = 131
 
 _CITATION = re.compile(r"`([^`]+)`")
 _UNVERIFIED = "UNVERIFIED:"

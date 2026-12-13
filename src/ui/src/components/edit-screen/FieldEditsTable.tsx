@@ -9,7 +9,9 @@
 // label editor, which has no document history, passes the open section instead: its
 // rows come from the section's `_editHistory`, which the review API writes for a label
 // (as `baselineEdits`: the label is ground truth). An entry that changed no field (a
-// label confirmed as correct) is not a field edit.
+// label confirmed as correct) is not a field edit. A save that changed a top-level key
+// of the section result outside its extracted values (`otherChangedKeys`, such as
+// `document_class`) lists that key as the field, with no values.
 import React from 'react';
 import { Box, Table } from '@cloudscape-design/components';
 import type { TableProps } from '@cloudscape-design/components';
@@ -105,6 +107,8 @@ interface EditSide {
   changedFields?: string[];
   changeCount?: number;
   diffs?: Record<string, { originalValue?: unknown; newValue?: unknown }>;
+  /** Top-level keys of the section result, outside `inference_result`, that the save changed. */
+  otherChangedKeys?: string[];
 }
 
 interface EditEntry {
@@ -149,7 +153,7 @@ const rowsOf = (entry: EditEntry, index: string, side: EditSide | undefined, app
   const base = { at: entry.timestamp ?? '', by: entry.editedByEmail || entry.editedBy || null, appliesTo };
   const diffs = side.diffs ?? {};
   const fields = Object.keys(diffs).length > 0 ? Object.keys(diffs) : (side.changedFields ?? []);
-  return fields.map((field) => ({
+  const fieldRows = fields.map((field) => ({
     ...base,
     id: `${index}-${appliesTo}-${field}`,
     field,
@@ -157,7 +161,23 @@ const rowsOf = (entry: EditEntry, index: string, side: EditSide | undefined, app
     to: diffs[field]?.newValue,
     hasValues: field in diffs,
   }));
+  return [...fieldRows, ...otherKeyRows(side.otherChangedKeys, base, `${index}-${appliesTo}`)];
 };
+
+/** One row, with no values, per top-level key a save changed outside the extracted values. */
+export const otherKeyRows = (
+  keys: unknown,
+  base: Pick<FieldEditRow, 'at' | 'by' | 'appliesTo' | 'section'>,
+  idPrefix: string,
+): FieldEditRow[] =>
+  (Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string' && k !== '') : []).map((key) => ({
+    ...base,
+    id: `${idPrefix}-key-${key}`,
+    field: key,
+    from: undefined,
+    to: undefined,
+    hasValues: false,
+  }));
 
 /**
  * The field edit rows of a section, newest first, from its prediction's and its

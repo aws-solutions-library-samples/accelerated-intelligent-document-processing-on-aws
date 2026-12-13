@@ -23,6 +23,8 @@ from idp_common.api_arguments import (  # type: ignore
     require_choice,
 )
 from idp_common.config_scope import (  # type: ignore
+    SCOPE_KEY_CLAIM,
+    SCOPE_SUB_CLAIM,
     ScopeLookupError,
     caller_email_from_claims,
     caller_sub_from_claims,
@@ -123,10 +125,15 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def validate_test_set_name(name):
-    """Validate test set name: alphanumeric, spaces, hyphens, underscores only, max 50 chars"""
+    """Validate test set name: alphanumeric, spaces, hyphens, underscores only, max 50 chars
+
+    ``fullmatch`` rather than ``match`` with ``$``, which also matches before a trailing
+    newline, and a literal space rather than ``\\s``, which admits tabs, newlines and
+    Unicode spaces such as U+00A0.
+    """
     if not name or not isinstance(name, str):
         return False
-    return re.match(r"^[a-zA-Z0-9\s_-]+$", name) and len(name) <= 50
+    return bool(re.fullmatch(r"[a-zA-Z0-9 _-]+", name)) and len(name) <= 50
 
 
 # Document class names come from a config's `classes`. All 120 shipped across
@@ -1799,6 +1806,20 @@ def publish_test_set_version(args, event=None):
     return result
 
 
+def _version_needs_backfill(test_set_id, version):
+    """Whether ``version`` was published before publishing copied anything.
+
+    That is a version row with no ``snapshotObjectCount`` attribute. A row that has
+    the attribute recorded what its publish froze, and a count of zero is an answer,
+    not a gap. A missing row is not backfilled either: there is no version to
+    describe.
+    """
+    row = db_client.get_item(
+        {"PK": f"testset#{test_set_id}", "SK": _version_sk(version)}
+    )
+    return bool(row) and "snapshotObjectCount" not in row
+
+
 def _version_snapshot_exists(test_set_bucket, test_set_id, version):
     """Whether ``{id}/versions/{version}/baseline/`` already holds objects.
 
@@ -1964,6 +1985,12 @@ def open_test_set_annotation_draft(args, event=None):
     if published is not None:
         # The publish above froze the baselines as part of recording the version.
         copied = int(published.get("snapshotObjectCount") or 0)
+    elif not _version_needs_backfill(test_set_id, base_version):
+        # Publishing recorded what it froze, zero objects included: a version published
+        # while the set held no labels has no stored labels by design, and a pinned run
+        # of it falls back to the current labels with the picker saying so. Filling it
+        # here would freeze labels written after it was published.
+        copied = 0
     elif _version_snapshot_exists(test_set_bucket, test_set_id, base_version):
         # Already frozen, by the publish that created it. Re-copying here would replace
         # the version's labels with the current ones.
@@ -2266,6 +2293,43 @@ def _documents_needing_labels(test_set_id):
     return needs, already
 
 
+def _runner_on_behalf_of(event, test_set_id, meta):
+    """The caller's scope, for the test runner to check the profile it resolves.
+
+    A draft-label or re-extract run that names no profile runs the ACTIVE one, which
+    only the runner resolves, so the scope check on that profile has to happen there.
+    The resolver invokes the runner with no ``identity`` (which would also re-apply
+    the runner's own group map), so it passes the caller's verified claims here
+    instead: only what ``resolve_allowed_config_versions`` reads, under a ``claims``
+    key so the runner's event log redacts them.
+
+    ``exemptProfile`` is the set's own profile, which ``_assert_named_profile_in_scope``
+    serves unchecked because the set is governed by ``allowedTestSets``.
+
+    Returns None for a caller with no ``identity`` (a direct IAM invocation of this
+    resolver), which the runner then treats as it does any direct invocation. A
+    request through the REST API always carries an ``identity``.
+    """
+    identity = (event or {}).get("identity")
+    if identity is None:
+        return None
+    claims = identity.get("claims") or {}
+    groups = claims.get("cognito:groups") or []
+    if isinstance(groups, str):
+        groups = [groups]
+    exempt = None
+    if "Admin" not in groups:
+        exempt = _resolve_set_config_version(test_set_id, meta)[0]
+    return {
+        "claims": {
+            SCOPE_KEY_CLAIM: caller_email_from_claims(claims),
+            SCOPE_SUB_CLAIM: caller_sub_from_claims(claims),
+            "cognito:groups": list(groups),
+        },
+        "exemptProfile": exempt,
+    }
+
+
 def generate_draft_labels(
     args,
     event=None,
@@ -2377,18 +2441,31 @@ def generate_draft_labels(
     if forced_sections:
         run_input["documentSections"] = forced_sections
 
+    runner_event = {
+        "info": {"fieldName": "startTestRun"},
+        "arguments": {"input": run_input},
+    }
+    on_behalf_of = _runner_on_behalf_of(event, test_set_id, meta)
+    if on_behalf_of is not None:
+        runner_event["onBehalfOf"] = on_behalf_of
+
     lambda_client = boto3.client("lambda")
     response = lambda_client.invoke(
         FunctionName=runner_arn,
         InvocationType="RequestResponse",
-        # No 'identity' key: a trusted service-to-service invoke, already
-        # authorized for generateDraftLabels above.
-        Payload=json.dumps(
-            {"info": {"fieldName": "startTestRun"}, "arguments": {"input": run_input}}
-        ).encode("utf-8"),
+        # No 'identity' key: a service-to-service invoke, already authorized for
+        # generateDraftLabels by group above. The caller's profile scope travels in
+        # 'onBehalfOf', so the runner checks the profile it actually resolves.
+        Payload=json.dumps(runner_event).encode("utf-8"),
     )
     payload = json.loads(response["Payload"].read() or b"{}")
     if response.get("FunctionError"):
+        if isinstance(payload, dict) and payload.get("errorType") == "PermissionError":
+            # The runner refused the caller's scope on the profile it resolved, so
+            # this is an access refusal (403), not a failure to start the run.
+            raise ResourceAccessDenied(
+                payload.get("errorMessage") or "Access denied by the test runner"
+            )
         raise Exception(f"Failed to start labeling run: {payload}")
 
     test_run_id = payload["testRunId"]

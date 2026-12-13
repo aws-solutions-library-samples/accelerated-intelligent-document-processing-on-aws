@@ -164,6 +164,14 @@ To call the IAM route, a principal needs both of the following:
 An IAM policy alone is not enough. A principal that is allowed by IAM but has no
 registered service role is refused with `Unauthorized`.
 
+The IAM route is a Regional API Gateway endpoint in every configuration, including
+`ApiGatewayVisibility=PRIVATE`. That parameter makes the web UI's REST API private and
+does not apply to the IAM route. The route admits only SigV4-signed requests from
+principals of the stack's own account, and the function then admits only principals
+registered with a service role. A deployment that needs the IAM route reachable only from
+a VPC restricts its callers with IAM, for example with an `aws:SourceVpce` condition on
+the `execute-api:Invoke` statement in each calling role's identity policy.
+
 ### Exports
 
 The workflows nested stack publishes these values as host exports, in the namespace the

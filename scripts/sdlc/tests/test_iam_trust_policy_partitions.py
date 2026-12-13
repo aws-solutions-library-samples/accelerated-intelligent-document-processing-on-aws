@@ -512,6 +512,49 @@ def test_service_role_docs_list_the_same_iam_actions():
     )
 
 
+def test_govcloud_runner_can_clean_up_retained_keys_by_stack_tag():
+    runner = load_template(REPO_ROOT / "scripts/sdlc/cfn/govcloud-runner.yml")
+    key = load_template(REPO_ROOT / "template.yaml")["Resources"][
+        "CustomerManagedEncryptionKey"
+    ]
+    policies = runner["Resources"]["RunnerRole"]["Properties"]["Policies"]
+    cleanup = next(
+        policy["PolicyDocument"]["Statement"][0]
+        for policy in policies
+        if policy["PolicyName"] == "IDPGovCloudRetainedTestKeyCleanup"
+    )
+
+    assert key["DeletionPolicy"] == "Retain"
+    assert {"Key": "idp:stack-name", "Value": {"Ref": "AWS::StackName"}} in key[
+        "Properties"
+    ]["Tags"]
+    assert set(cleanup["Action"]) == {"kms:DescribeKey", "kms:ScheduleKeyDeletion"}
+    assert cleanup["Condition"] == {
+        "StringLike": {"aws:ResourceTag/idp:stack-name": "idp-????-??????-govcloud"}
+    }
+
+
+def test_govcloud_runner_can_invoke_only_test_stack_lookup_functions():
+    runner = load_template(REPO_ROOT / "scripts/sdlc/cfn/govcloud-runner.yml")
+    policies = runner["Resources"]["RunnerRole"]["Properties"]["Policies"]
+    grants = [
+        statement
+        for policy in policies
+        for statement in policy["PolicyDocument"]["Statement"]
+        if "lambda:InvokeFunction" in statement["Action"]
+    ]
+
+    assert len(grants) == 1
+    assert grants[0]["Effect"] == "Allow"
+    assert grants[0]["Action"] == "lambda:InvokeFunction"
+    assert grants[0]["Resource"] == {
+        "Fn::Sub": (
+            "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:"
+            "function:idp-????-??????-govcloud-LookupFunction-*"
+        )
+    }
+
+
 # ---------------------------------------------------------------------------
 # Finding from review: the AWS_PARTITION env-var wiring had nothing pinning it.
 #

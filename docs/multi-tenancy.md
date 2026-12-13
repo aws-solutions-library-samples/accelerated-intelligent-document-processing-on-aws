@@ -90,6 +90,7 @@ behaviour.
 | Document chat | Streams through the chat Function URL | The web UI is not given the Function URL and uses the REST path. Both paths scope the turn from the caller's verified identity: the Function URL verifies the Cognito ID token the browser presents and refuses a request without one |
 | Agent Chat, agent queries and Knowledge Base queries, which read across documents | Available to their usual groups | **Admin only** |
 | MCP tools | Available to the caller's role, within their configuration scope | Scoped like the UI: a signed-in user sees only their tenant's documents; `search` is **Admin only**; the stack-created client-credentials client is created **disabled** until an Admin gives it one tenant's profiles |
+| [Workflows and cases](workflows-api.md#who-the-caller-is) | Authorized by Cognito group or registered service role only, with no tenant or configuration-version scope | **Unchanged**: Strict mode does not partition workflows or cases. On a shared stack, enable workflows only if every holder of a workflow group may see every case |
 
 The ingest rule is a single comparison: **the tenant that owns the object key must
 be the tenant that owns the profile the document resolves to.** It does not depend

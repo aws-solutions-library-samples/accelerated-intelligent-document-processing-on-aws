@@ -374,7 +374,9 @@ def plan_moves(
             if not handled:
                 dst = _counterpart(old_addr, old, new)
             if dst is None:
-                if old_addr not in live:
+                # A sleep holds nothing, and a role's changed label on purpose
+                # (aws_mappers.ROLE_SLEEP_SUFFIX): its old one is destroyed.
+                if old_addr not in live and _split(old_addr)[1] != "time_sleep":
                     result.warnings.append(
                         f"{identity(old)}: {old_addr} has no counterpart in "
                         f"{identity(new)} ({how}); it will be destroyed"
@@ -597,6 +599,64 @@ def place_moves(
             out.setdefault(path[:-1], []).append(
                 (_with_key(local, was), _with_key(local, now))
             )
+    return out
+
+
+_RESOURCE_BLOCK = re.compile(
+    r'^resource "([a-z0-9_]+)" "([a-z0-9_]+)" \{\n(.*?)^\}', re.M | re.S
+)
+_FOR_EACH = re.compile(r"^  for_each\s*=", re.M)
+
+
+def instance_kinds(text: str, prefix: str = "") -> dict[str, str]:
+    """``{address: "count" | "for_each" | "single"}`` for every resource block
+    in ``text``, read from the block's top-level meta-arguments."""
+    out = {}
+    for rtype, label, body in _RESOURCE_BLOCK.findall(text):
+        kind = (
+            "count"
+            if _COUNT.search(body)
+            else "for_each"
+            if _FOR_EACH.search(body)
+            else "single"
+        )
+        out[f"{prefix}{rtype}.{label}"] = kind
+    return out
+
+
+def instance_key_moves(
+    moves: list[tuple[str, str]], kinds: dict[str, str]
+) -> list[tuple[str, str]]:
+    """A second move for each resource a move ends at, from the instance key it
+    does not have to the one it has.
+
+    A move between resources moves each instance under its own key, so a
+    resource that gained ``count`` since the release its source was in lands at
+    the key it no longer has: Terraform destroys that instance and creates
+    ``[0]``, and does not infer the move it infers when there is no explicit
+    one (measured on Terraform 1.7.5 and 1.17.2). Where the two share a name in
+    AWS (an inline policy, keyed by its role and name), the destroy can run
+    after the create and delete what it wrote. The source's keying is not
+    known for a move carried from an older release, so the destination's
+    decides: ``y -> y[0]`` for a resource with ``count``, ``y[0] -> y`` for one
+    with neither ``count`` nor ``for_each``. Terraform chains it after the move
+    that reaches ``y``, and a state already keyed that way has nothing at the
+    source, so the block is a no-op there. A ``for_each`` resource's keys are
+    its own and are left alone."""
+    sources = {src for src, _ in moves}
+    out: list[tuple[str, str]] = []
+    for _, dst in moves:
+        if dst in sources or _is_call(dst):
+            continue
+        kind = kinds.get(dst)
+        if kind == "count":
+            move = (dst, f"{dst}[0]")
+        elif kind == "single":
+            move = (f"{dst}[0]", dst)
+        else:
+            continue
+        if move not in out:
+            out.append(move)
     return out
 
 

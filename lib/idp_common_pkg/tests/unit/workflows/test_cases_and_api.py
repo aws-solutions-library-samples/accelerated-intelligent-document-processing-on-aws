@@ -659,6 +659,47 @@ def test_test_cases_are_listed_only_when_asked_for_by_an_author_or_admin(api):
     )
 
 
+def test_a_verdict_confirmer_does_not_see_test_cases(api):
+    confirmer = wf.Principal(
+        "service",
+        "aws:111122223333:claims-role",
+        roles=frozenset({"verdict-confirmer"}),
+    )
+    _draft(api)
+    test_case = api.call(
+        AUTHOR,
+        "startCase",
+        {
+            "workflowId": "pet-reimbursement",
+            "test": True,
+            "inputs": {"policy_number": "x"},
+        },
+    )
+    # Not found, as a case that does not exist is: neither read nor confirmed.
+    with pytest.raises(wf.NotFound):
+        api.call(confirmer, "getCase", {"caseId": test_case["caseId"]})
+    with pytest.raises(wf.NotFound):
+        api.call(confirmer, "confirmCaseVerdict", {"caseId": test_case["caseId"]})
+    # A production case it still reads, whoever started it.
+    _approve(api)
+    production = api.call(
+        STARTER,
+        "startCase",
+        {"workflowId": "pet-reimbursement", "inputs": {"policy_number": "x"}},
+    )
+    assert (
+        api.call(confirmer, "getCase", {"caseId": production["caseId"]})["caseId"]
+        == production["caseId"]
+    )
+    # A case-starter is unaffected: it reads its own case and nobody's test case.
+    assert (
+        api.call(STARTER, "getCase", {"caseId": production["caseId"]})["caseId"]
+        == production["caseId"]
+    )
+    with pytest.raises(wf.NotFound):
+        api.call(STARTER, "getCase", {"caseId": test_case["caseId"]})
+
+
 def test_a_service_cannot_start_a_test_case(api):
     _draft(api)
     with pytest.raises(wf.Unauthorized):

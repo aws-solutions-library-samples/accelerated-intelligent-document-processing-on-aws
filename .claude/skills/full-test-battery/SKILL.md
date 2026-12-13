@@ -51,11 +51,31 @@ failure in this repo turns out to be.
    therefore not what CI measures, and "it passes in CI because CI is on a different
    Python" is a claim to check against those three files, not to assume.
 3. **`publish.py` must run in a CLEAN env** — the venv on `PATH` breaks SAM's
-   OpenSSL (`OPENSSL_3.4.0 not found` / `_sha2`). Build with:
+   OpenSSL (`OPENSSL_3.4.0 not found` / `_sha2`). Keep the venv off `PATH`, but
+   name its interpreter by absolute path: the login `PATH`'s `python3` can be an
+   older interpreter with no pip and none of the publisher's dependencies (it is
+   3.9 on the EC2 devbox). Put the command in a script under `scratch/` and run
+   it with a login shell:
    ```bash
-   env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default bash -lc \
-     'python3 publish.py <bucket-basename> idp us-west-2 --clean-build'
+   # scratch/run-publish.sh
+   cd <checkout>
+   <checkout>/.venv/bin/python3 publish.py <bucket-basename> idp us-west-2 --clean-build
    ```
+   ```bash
+   env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default \
+     bash -l scratch/run-publish.sh > scratch/publish.log 2>&1
+   ```
+   Nothing else needs to be on `PATH` beyond `aws`, `sam` and `uv`. The publisher
+   runs the ruff and cfn-lint versions the `Makefile` pins (`RUFF_VERSION`,
+   `CFN_LINT_VERSION`): the copy on `PATH` when its version matches, otherwise
+   through `uv tool run`, which needs network access the first time. A newer ruff
+   in `~/.local/bin` is therefore not used, and a linter it cannot run at the
+   pinned version fails the publish with a message naming both versions, rather
+   than being skipped. It also exports its own interpreter as `PYTHON` for the
+   `BuildMethod: makefile` components, whose recipes run `$(PYTHON) -m pip`, so a
+   missing `python` or a pip-less `python3` on `PATH` no longer breaks the build.
+   Check the log for the `Using ruff …`, `Using cfn-lint …` and `Makefile builds
+   use PYTHON=…` lines: they say what actually ran.
 
 ## The CI gate set in one command: `make premerge`
 
