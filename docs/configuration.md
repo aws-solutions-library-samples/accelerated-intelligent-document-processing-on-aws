@@ -2055,7 +2055,7 @@ for one page. Unchecked, that text becomes the input of classification and extra
 document it came from cost about 2.5 times as much and was sometimes split into two
 sections.
 
-Every Bedrock OCR answer is checked against `ocr.degenerate_page`:
+Every Bedrock OCR answer is checked against `ocr.degenerate_page`, which the configuration editor shows under **OCR → Runaway page checks** when the backend is `bedrock`:
 
 | Setting | Default | What it does |
 |---|---|---|
