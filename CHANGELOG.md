@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Section edits keep the stored review record, and edit history records every change a save makes.** A section save writes the section's stored `review` record rather than one sent with the save. A save that changes a part of the section result outside its extracted values, such as `document_class`, `metadata` or `explainability_info`, is now written and recorded in the edit history, which names the changed keys; the **History › Field Edits** tab lists them. A Test Studio label's edit history no longer records the same person's repeated confirmation twice, and drops confirmations before changes when it reaches its limit. A page text edit accepts a text or confidence location only under that page's own location in the output bucket. **Action:** none. See [Document History](docs/human-review.md#review-history) and [Edit history](docs/test-studio.md#edit-history).
+
 ## [0.6.17]
 
 ### Added

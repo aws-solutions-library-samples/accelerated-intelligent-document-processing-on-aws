@@ -185,6 +185,30 @@ describe('the document History dialog', () => {
     expect(rows[2]).toMatch(/Address\.City.*\(empty\).*Paris/);
   });
 
+  it('lists a key a save changed outside the extracted values, with no values', async () => {
+    listDocumentHistory.mockResolvedValue(
+      page([
+        entry('h1', '2026-10-20T09:00:00Z', 'field_edited', {
+          source: 'edit',
+          details: JSON.stringify({
+            section_id: '1',
+            changes: [{ field: 'Total', from: 10, to: 12 }],
+            change_count: 1,
+            other_changed_keys: ['document_class'],
+          }),
+        }),
+      ]),
+    );
+    renderReport();
+    act(() => tabs().findTabLinkByIndex(2)!.click());
+    await waitFor(() => expect(table().findRows()).toHaveLength(2));
+    const rows = table()
+      .findRows()
+      .map((r) => r.getElement().textContent ?? '');
+    expect(rows[0]).toMatch(/1.*Total.*10.*12/);
+    expect(rows[1]).toMatch(/1.*document_class.*-.*-.*ann@example\.com/);
+  });
+
   it('lists the review results, the latest and the earlier ones, with their notes', async () => {
     const review = (result: string, note: string, at: string) => ({
       review_result: result,
