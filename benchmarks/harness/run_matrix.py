@@ -285,6 +285,19 @@ def prepare_native_configs(cells, release):
     return prepared, problems
 
 
+def _first_party_pythonpath():
+    """Every first-party package root of THIS checkout, joined for ``PYTHONPATH``.
+
+    So idp-cli migrates, validates and syncs with the code of the tree under test
+    rather than whichever checkout the installed console script points at.
+    """
+    return ":".join(
+        os.path.join(REPO, "lib", d)
+        for d in sorted(os.listdir(os.path.join(REPO, "lib")))
+        if os.path.exists(os.path.join(REPO, "lib", d, "pyproject.toml"))
+    )
+
+
 def upload_config(stack, version, path, res=None, native=False):
     """Upload a config version. Default path uses idp-cli (which migrates the
     config to the current storage format). With ``native`` — the mapping returned
@@ -317,15 +330,7 @@ def upload_config(stack, version, path, res=None, native=False):
         except Exception as e:
             print(f"    native upload error: {e}")
             return False
-    # Every first-party package root of THIS checkout, so idp-cli migrates and
-    # validates with the configuration model of the tree under test rather than
-    # whichever checkout the installed console script points at; and the caller's
-    # profile, defaulting to `default` as before.
-    first_party = ":".join(
-        os.path.join(REPO, "lib", d)
-        for d in sorted(os.listdir(os.path.join(REPO, "lib")))
-        if os.path.exists(os.path.join(REPO, "lib", d, "pyproject.toml"))
-    )
+    first_party = _first_party_pythonpath()
     profile = os.environ.get("AWS_PROFILE", "default")
     r = sh(
         f'PYTHONPATH="{first_party}" AWS_PROFILE={profile} idp-cli config-upload '
@@ -369,7 +374,96 @@ def upload_all_configs(stack, cells, res=None, native=False):
     return failed
 
 
-def plan_after_upload_failures(pairs, ref_pairs, cells, failed_versions):
+def config_requests_bda(path):
+    """Whether the config file at ``path`` selects BDA mode (``use_bda: true``)."""
+    try:
+        cfg = yaml.safe_load(open(path)) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(cfg, dict) and cfg.get("use_bda") is True
+
+
+def linked_bda_project(res, version):
+    """The BDA project ARN linked to profile ``version``, or ``None``.
+
+    Read from the ``Config#<version>`` row's ``BdaProjectArn``, which is the value
+    the queue processor routes by: with it absent a ``use_bda: true`` profile runs
+    the pipeline.
+    """
+    item = (
+        lib.ddb()
+        .get_item(
+            TableName=res["config_table"],
+            Key={"Configuration": {"S": f"Config#{version}"}},
+            ProjectionExpression="BdaProjectArn",
+            ConsistentRead=True,
+        )
+        .get("Item")
+        or {}
+    )
+    arn = item.get("BdaProjectArn", {}).get("S")
+    return arn or None
+
+
+def link_bda_project(stack, version, res):
+    """Create (or reuse) and sync the BDA project for profile ``version``.
+
+    Runs ``idp-cli config-sync-bda --direction idp-to-bda``, the same operation the
+    Web UI's Sync to BDA button and ``config-activate`` perform: it creates the
+    profile's own project when none is recorded, pushes each document class to a
+    blueprint, and links the project to the profile. Returns ``(arn, None)`` on
+    success and ``(None, reason)`` otherwise. Success is read from the exit code
+    and then from the profile row itself, because a sync that exits 0 and links
+    nothing would leave the cell running the pipeline under a BDA label.
+    """
+    profile = os.environ.get("AWS_PROFILE", "default")
+    r = sh(
+        f'PYTHONPATH="{_first_party_pythonpath()}" AWS_PROFILE={profile} '
+        f"idp-cli config-sync-bda --stack-name {stack} --config-profile {version} "
+        f"--direction idp-to-bda --mode replace --region {lib.REGION}"
+    )
+    if r.returncode != 0:
+        tail = ((r.stdout or "") + (r.stderr or "")).strip()[-300:]
+        return None, f"config-sync-bda exited {r.returncode}: {tail}"
+    try:
+        arn = linked_bda_project(res, version)
+    except Exception as e:  # noqa: BLE001 - reported as the reason, never as success
+        return None, f"could not read the linked BDA project: {type(e).__name__}: {e}"
+    if not arn:
+        return None, (
+            f"config-sync-bda exited 0 but Config#{version} has no BdaProjectArn, "
+            "so the product would run this profile through the pipeline"
+        )
+    return arn, None
+
+
+def link_all_bda_projects(stack, cells, res, skip_versions=(), link=None):
+    """Link a BDA project to every uploaded version whose config selects BDA mode.
+
+    Returns ``(linked, failed)``: ``{version: project_arn}`` and
+    ``{version: reason}``. A version that is not linked must not be launched — the
+    product would complete it on the pipeline and the grid would record
+    pipeline-mode figures under a BDA cell name — so the caller skips its cells.
+    """
+    link = link or link_bda_project
+    linked, failed = {}, {}
+    for c in {cc["version"]: cc for cc in cells}.values():
+        version = c["version"]
+        if version in skip_versions or not config_requests_bda(c.get("path")):
+            continue
+        arn, reason = link(stack, version, res)
+        if arn:
+            linked[version] = arn
+            print(f"  BDA project for {version}: {arn}")
+        else:
+            failed[version] = reason
+            print(f"  BDA project for {version}: FAIL — {reason}")
+    return linked, failed
+
+
+def plan_after_upload_failures(
+    pairs, ref_pairs, cells, failed_versions, what="config upload"
+):
     """Drop the (cell, doc, repeat) work whose configuration never landed.
 
     Returns ``(pairs, ref_pairs, skipped_cells)``. Deliberately does NOT exit when
@@ -396,7 +490,7 @@ def plan_after_upload_failures(pairs, ref_pairs, cells, failed_versions):
     pairs = [p for p in pairs if p[0]["version"] not in failed_versions]
     ref_pairs = [p for p in ref_pairs if p[0]["version"] not in failed_versions]
     print(
-        f"  ⚠ config upload FAILED for {sorted(failed_versions)}; skipping "
+        f"  ⚠ {what} FAILED for {sorted(failed_versions)}; skipping "
         f"{len(skipped_cells)} cell(s): {skipped_cells}"
     )
     return pairs, ref_pairs, skipped_cells
@@ -417,7 +511,9 @@ def assert_something_launchable(pairs, ref_pairs, failed_versions):
         )
 
 
-def exit_status_for_grid(failed_versions, skipped_cells, runmap):
+def exit_status_for_grid(
+    failed_versions, skipped_cells, runmap, bda_failed=None, bda_skipped=None
+):
     """Raise ``SystemExit`` if the grid is incomplete or measured nothing.
 
     Called after the drain, so the arms that did land are finished and scoreable,
@@ -439,6 +535,13 @@ def exit_status_for_grid(failed_versions, skipped_cells, runmap):
             f"so {len(skipped_cells)} cell(s) were never launched: {skipped_cells}. "
             f"The runs that did launch are valid and scoreable; do NOT report this "
             f"grid as covering the whole suite."
+        )
+    if bda_failed:
+        sys.exit(
+            f"incomplete grid: no BDA project could be linked for "
+            f"{sorted(bda_failed)}, so {len(bda_skipped or [])} BDA cell(s) were "
+            f"never launched: {bda_skipped}. Reasons: {bda_failed}. Launching them "
+            f"would have run the pipeline under a BDA cell name."
         )
     if runmap and not any(r.get("run_id") for r in runmap):
         sys.exit(
@@ -1039,6 +1142,18 @@ def main():
         pairs, ref_pairs, cells + ref_cells, failed_versions
     )
 
+    # A cell whose config selects BDA mode needs a BDA project linked to its
+    # profile, or the product runs it through the pipeline and it completes like
+    # any other run: every BDA-labelled row this suite published before this step
+    # existed was a pipeline-mode run. So link one, as the product's own sync does,
+    # and skip the cell loudly when that fails.
+    bda_projects, bda_failed = link_all_bda_projects(
+        a.stack, cells + ref_cells, res, skip_versions=failed_versions
+    )
+    pairs, ref_pairs, bda_skipped = plan_after_upload_failures(
+        pairs, ref_pairs, cells + ref_cells, set(bda_failed), what="BDA project link"
+    )
+
     # Synthetic docs are scored against exact local ground truth; without the
     # .truth.json beside the PDF, aggregate.py silently falls back to the stack's
     # own evaluation, which is a different scorer and not comparable. Recorded
@@ -1128,6 +1243,12 @@ def main():
                 # existed, which is "unknown", not "nothing failed".
                 "config_upload_failed_versions": sorted(failed_versions),
                 "cells_skipped_config_upload": skipped_cells,
+                # BDA-mode versions and the project linked to each; a version in
+                # `bda_project_failed_versions` had none, and its cells are in
+                # `cells_skipped_bda_project` and were not launched.
+                "bda_projects": bda_projects,
+                "bda_project_failed_versions": bda_failed,
+                "cells_skipped_bda_project": bda_skipped,
                 # Synthetic docs with no local .pdf.truth.json: scored by the
                 # stack's own evaluation instead of exact ground truth.
                 "docs_missing_truth": missing_truth,
@@ -1142,7 +1263,9 @@ def main():
     # Previously runmap.json first appeared after the first successful launch, so a
     # grid that launched nothing left no artifact at all.
     _write_runmap()
-    assert_something_launchable(pairs, ref_pairs, failed_versions)
+    assert_something_launchable(
+        pairs, ref_pairs, sorted(set(failed_versions) | set(bda_failed))
+    )
 
     # Reference corpora first: they are the longest runs (n documents each), so
     # starting them early keeps the in-flight cap busy while the one-page
@@ -1228,7 +1351,13 @@ def main():
     # Non-zero exit AFTER the drain, so the arms that did land are completed and
     # scoreable, but an unattended invocation (or a wrapper script) still sees
     # that this grid is incomplete rather than reading exit 0 as a full matrix.
-    exit_status_for_grid(failed_versions, skipped_cells, runmap)
+    exit_status_for_grid(
+        failed_versions,
+        skipped_cells,
+        runmap,
+        bda_failed=bda_failed,
+        bda_skipped=bda_skipped,
+    )
 
 
 if __name__ == "__main__":

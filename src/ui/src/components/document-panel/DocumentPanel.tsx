@@ -446,10 +446,11 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
           </Box>
         )}
         {/*
-          Document-level issues, all of them ingest warnings, shown beside the
-          configuration because most say how it was chosen (the prefix mappings
-          could not be read, so none was applied); the other says intake dropped
-          some of the document's attributes.
+          Document-level issues, shown beside the configuration because most say
+          how it was chosen or applied: the prefix mappings could not be read, so
+          none was applied; or the profile selects BDA mode with no BDA project
+          linked, so the document ran in pipeline mode. The other says intake
+          dropped some of the document's attributes.
         */}
         {(item.documentProcessingIssues ?? []).map((issue) => (
           <Box

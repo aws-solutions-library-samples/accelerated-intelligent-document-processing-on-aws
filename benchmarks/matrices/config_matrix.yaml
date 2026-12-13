@@ -934,6 +934,14 @@ suites:
   # 90 runs per side. Do not raise the broad grids (core/coresynth/full) to match —
   # those include the 400/800-row docs and the spend is not comparable.
   corefast: {cells: "core_cells", docs: "corefast", repeats: 3}
+  # bdacheck: the two BDA-mode cells alone, on the corefast documents. Proves a BDA
+  # cell runs the BDA branch on a stack: run_matrix links a BDA project to each
+  # cell's profile before launching, and aggregate.py reports every run that took
+  # the pipeline instead under "NOT MEASURED AS LABELLED". Before that link existed
+  # no BDA cell ever ran BDA. In BDA mode BDA itself extracts, so the extraction
+  # mode the two cells differ by is not read and they measure one configuration
+  # (measured: identical cost per document in both cells on a v0.6.18 stack).
+  bdacheck: {cells: [core-bda-simple-sep, core-bda-adv-sep], docs: "corefast", repeats: 1}
   # simplegrid: the simple-mode decision cells of the core grid, over the synthetic docs.
   # For a model that cannot run the agentic path (Nova Lite/Pro: hundreds of
   # "invalid sequence as part of ToolUse" stream errors, each retried — #895) the full

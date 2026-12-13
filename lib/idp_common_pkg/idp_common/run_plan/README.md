@@ -607,6 +607,18 @@ revision, and `fell_back` (the profile asks for BDA mode and no project is
 linked, so the run takes Pipeline mode). It never raises: a configuration that
 cannot be read gives Pipeline mode with no configuration, and a WARNING.
 
+A fallback is deliberate — a document sent to BDA with no project would fail —
+and it is recorded on the document as well as logged. `record_mode_issue(issues,
+mode, version)` returns the document's issue list with one document-level warning,
+code `ISSUE_BDA_PROJECT_NOT_LINKED` (`routing_bda_project_not_linked`, built by
+`bda_fallback_issue(version)`), when `mode.fell_back` is true, and without it
+otherwise, so a resubmitted document never carries a stale or duplicated copy. The
+queue processor calls it before it serializes the document into the workflow
+input, so the pipeline steps carry the issue and the first whole-document write
+that includes sections stores it on the tracking row. A run that fails before
+classification produces no sections and so never stores it; the queue processor's
+WARNING, which names the document and the profile, is the record then.
+
 ## Exceptions
 
 `RunPlanError` is a `ValueError`. `UnknownStep` and `StepNotInMode` derive from it.

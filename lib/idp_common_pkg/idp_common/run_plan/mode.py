@@ -14,12 +14,18 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal, Optional
+from typing import Any, List, Literal, Optional
+
+from idp_common.models import ProcessingIssue
 
 logger = logging.getLogger(__name__)
 
 PIPELINE = "pipeline"
 BDA = "bda"
+
+#: The ``ProcessingIssue`` code recorded on a document whose profile selects BDA
+#: mode and has no BDA project linked, so the run took Pipeline mode instead.
+ISSUE_BDA_PROJECT_NOT_LINKED = "routing_bda_project_not_linked"
 
 
 @dataclass(frozen=True)
@@ -115,3 +121,41 @@ def resolve_processing_mode(
             exc_info=True,
         )
         return ProcessingMode(PIPELINE, None, None, False)
+
+
+def bda_fallback_issue(version: str) -> ProcessingIssue:
+    """The document-level warning for a run that fell back to Pipeline mode.
+
+    Recorded when the profile ``version`` sets ``use_bda: true`` and no BDA project
+    is linked to it. The run still completes, through Pipeline mode, so without
+    this nothing on the document says it was not processed the way its
+    configuration asks. The code is ``ISSUE_BDA_PROJECT_NOT_LINKED``.
+    """
+    return ProcessingIssue(
+        stage="routing",
+        severity="warning",
+        code=ISSUE_BDA_PROJECT_NOT_LINKED,
+        message=(
+            f"The configuration profile '{version}' selects BDA mode, but no BDA "
+            "project is linked to it, so this document was processed in Pipeline "
+            "mode. Sync the profile to BDA (Sync to BDA on the Configuration page, "
+            "or idp-cli config-sync-bda) and reprocess the document to process it "
+            "with BDA."
+        ),
+        details={"config_version": version},
+    )
+
+
+def record_mode_issue(
+    issues: List[ProcessingIssue], mode: ProcessingMode, version: str
+) -> List[ProcessingIssue]:
+    """``issues`` with the BDA fallback warning set to match ``mode``.
+
+    Any earlier copy is dropped first, so a resubmitted document carries the
+    warning only when this run fell back too, and never twice; every other issue
+    is kept in order.
+    """
+    kept = [i for i in issues if i.code != ISSUE_BDA_PROJECT_NOT_LINKED]
+    if mode.fell_back:
+        kept.append(bda_fallback_issue(version))
+    return kept
