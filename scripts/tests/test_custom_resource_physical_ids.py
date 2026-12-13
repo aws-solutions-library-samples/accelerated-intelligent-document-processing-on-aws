@@ -16,6 +16,9 @@ inline function cannot: CloudFormation's own module is the one it imports. So
 every inline function that imports ``cfnresponse`` must pass a physical id on every
 ``send``, which this file asserts over every template discovery finds by content,
 and the ``physical_id`` helper each of them carries is run here on real events.
+
+Handlers built on ``crhelper`` choose their id differently, through the value their
+create, update or poll function returns, and are covered at the end of this file.
 """
 
 from __future__ import annotations
@@ -146,3 +149,177 @@ def test_the_helper_keeps_an_incoming_id_and_derives_a_stable_one(template, lid,
         assert physical_id(update) == incoming
     # Never raises inside an except branch, whatever the event lacks.
     assert physical_id({"LogicalResourceId": "R"}) == "R"
+
+
+# --------------------------------------------------------------------------- #
+# crhelper handlers
+#
+# A handler built on ``crhelper`` reports, as its physical id, what its create or
+# update function returns, or with polling what its poll function returns when it
+# finishes. crhelper keeps the incoming id only when that value is falsy, and
+# generates ``<stack>_<logical id>_<8 random characters>`` when it is ``True``. So a
+# poll function that finishes with ``return True`` reports a new id on every
+# Update, and CloudFormation then deletes the old one. ``start_codebuild`` did that
+# for ``Custom::CodeBuildRun``, ``Custom::DockerBuild`` and
+# ``Custom::ECRRepositoryCleanup``, whose Delete empties the ECR repository.
+#
+# The rule asserted here is the narrow one the source can show: no function that
+# reports the id returns a constant other than ``None`` or a string, or a local
+# name bound only to such constants. A poll function returns ``None`` to poll
+# again, so for a poller only a non-``None`` answer is the id. What it cannot see
+# is a computed value that is ``True`` at run time (``return x > 0``) or an
+# id that changes between runs while being a string; the behaviour of each
+# handler on an Update is pinned by that handler's own suite. A content-derived
+# id (``nested/workflows/src/engine_build``, the jar key) passes on purpose: it
+# changes only when the jar does, and its Delete removes the jar it replaced.
+# --------------------------------------------------------------------------- #
+
+
+def _crhelper_handlers() -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-files", "*.py"],
+        cwd=REPO,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    found = []
+    for rel in out.split():
+        name = Path(rel).name
+        if name.startswith("test_") or "/tests/" in f"/{rel}":
+            continue
+        path = REPO / rel
+        if not path.is_file():
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(
+            isinstance(n, ast.ImportFrom) and n.module == "crhelper"
+            for n in ast.walk(tree)
+        ):
+            found.append(rel)
+    return found
+
+
+CRHELPER = _crhelper_handlers()
+
+
+def _decorated(tree: ast.AST, names: set[str]) -> list[ast.FunctionDef]:
+    return [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef)
+        and any(
+            isinstance(d, ast.Attribute) and d.attr in names for d in n.decorator_list
+        )
+    ]
+
+
+def _own_returns(func: ast.FunctionDef) -> list[ast.Return]:
+    """The function's returns, not those of a function nested inside it."""
+    found: list[ast.Return] = []
+    stack: list[ast.AST] = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Return):
+            found.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _constant_bindings(func: ast.FunctionDef) -> dict[str, list[Any]]:
+    """Each local name to the constants assigned to it, or ``[...]`` when any
+    assignment to it is not a constant (so it is not judged)."""
+    out: dict[str, list[Any]] = {}
+    for node in ast.walk(func):
+        targets: list[ast.expr] = []
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets, value = [node.target], node.value
+        elif isinstance(node, ast.NamedExpr):
+            targets, value = [node.target], node.value
+        for target in targets:
+            if isinstance(target, ast.Name):
+                if isinstance(value, ast.Constant) and not isinstance(
+                    node, ast.AugAssign
+                ):
+                    out.setdefault(target.id, []).append(value.value)
+                else:
+                    out.setdefault(target.id, []).append(...)
+    return out
+
+
+def _not_an_id(value: ast.expr | None, func: ast.FunctionDef) -> bool:
+    """A returned value crhelper would not keep as an id: a constant other than
+    ``None`` or a string, or a local name only ever bound to such constants."""
+
+    def bad(constant: Any) -> bool:
+        return constant is not None and not isinstance(constant, str)
+
+    if isinstance(value, ast.Constant):
+        return bad(value.value)
+    if isinstance(value, ast.Name):
+        bound = _constant_bindings(func).get(value.id, [...])
+        return all(c is not ... and bad(c) for c in bound)
+    return False
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "return True",
+        "return 1",
+        "done = True\n    return done",
+        "done: bool = True\n    return done",
+    ],
+)
+def test_the_rule_rejects_a_non_string_answer(source):
+    """The guard itself can go red, on the spellings of 'finished' it judges."""
+    func = ast.parse(f"def f(event, _):\n    {source}\n").body[0]
+    assert isinstance(func, ast.FunctionDef)
+    assert any(_not_an_id(r.value, func) for r in _own_returns(func))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "return None",
+        "return",
+        'return event["PhysicalResourceId"]',
+        "key = 'a'\n    return key",
+        "return physical_id(event)",
+    ],
+)
+def test_the_rule_accepts_an_id_or_poll_again(source):
+    func = ast.parse(f"def f(event, _):\n    {source}\n").body[0]
+    assert isinstance(func, ast.FunctionDef)
+    assert not any(_not_an_id(r.value, func) for r in _own_returns(func))
+
+
+def test_the_derivation_finds_the_crhelper_handlers():
+    """Non-vacuity: the handler this rule was written for is among them."""
+    assert "src/lambda/start_codebuild/index.py" in CRHELPER
+    assert len(CRHELPER) >= 4
+
+
+@pytest.mark.parametrize("rel", CRHELPER)
+def test_no_crhelper_handler_reports_a_non_string_as_its_id(rel):
+    tree = ast.parse((REPO / rel).read_text(encoding="utf-8"))
+    pollers = _decorated(tree, {"poll_create", "poll_update"})
+    reporting = pollers or _decorated(tree, {"create", "update"})
+    assert reporting, f"{rel} imports crhelper but registers no create or update"
+    bad = [
+        (func.name, ret.lineno)
+        for func in reporting
+        for ret in _own_returns(func)
+        if _not_an_id(ret.value, func)
+    ]
+    assert not bad, (
+        f"{rel}: {bad} return a non-string where crhelper reads the physical id; "
+        "True makes it generate a new random id, so every Update reports a "
+        "replacement and CloudFormation deletes the old id. Return the incoming "
+        "PhysicalResourceId on Update and a stable id on Create"
+    )
