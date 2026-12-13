@@ -18,19 +18,35 @@ every nested stack:
 Resources are paired by nested-stack path and logical id. Each pair is read
 through Cloud Control (``GetResource``) on both sides, and functions also
 through the Lambda API (Cloud Control returns no code location), then
-normalised: the names that necessarily differ (stack names, nested stack names,
-every paired physical id, and the name inside a paired ARN or queue URL) become
-placeholders wherever they are a whole token of a value, JSON text is parsed,
-lists are sorted, a KMS key ARN becomes its key id, an empty ``VpcConfig`` is
-dropped, and tags each tool adds itself are dropped. What still differs is a
-finding, unless ``parity_baseline.json`` explains it: one entry per (type,
-property path), with its reason. An entry that explained nothing in the run is
-reported as stale.
+normalised: the names that necessarily differ become placeholders wherever they
+are a whole token of a value. Those are the stack names; the nested stack names,
+each as ``<STACK>-<logical id>`` on both sides (CloudFormation's carries a random
+suffix, Terraform's does not) and in lower case too; every paired physical id
+and the name inside a paired ARN or queue URL; and every generated attribute of
+a paired resource, which is a read-only property in the type's schema (a
+CloudFront domain, a function URL, a stream ARN, a REST API's root resource id)
+or an attribute of a custom resource that the template reads with ``GetAtt``
+(Cloud Control cannot read a custom resource, so the value is recognised where
+the template uses it). A CloudFormation stack ARN ends in ``<STACK-ID>``, whether
+it carried CloudFormation's stack id or the ``terraform`` the Terraform bridge
+sends. JSON text is parsed, lists are sorted, a KMS key ARN becomes its key id,
+an empty ``VpcConfig`` is dropped, a map holding only empty strings is dropped
+as an empty string is, and tags each tool adds itself are dropped.
+
+A list of objects that each carry a distinct key (``Id``, ``PolicyName``,
+``Name``, ``StatusCode``, ... in ``LIST_KEYS``) is compared element by element,
+paired by that key, so a difference inside one element is reported at that
+element's path, ``.Targets[Id=Fn].RetryPolicy``, and one-sided elements each at
+their own. What still differs is a finding, unless ``parity_baseline.json``
+explains it: one entry per (type, property path), with its reason, where
+``[*]`` in an entry's path stands for any one element. An entry that explained
+nothing in the run is reported as stale.
 
 It exits 1 on any unexplained difference, on a resource present on one side
 only, on a refused identifier (below), and on a stale entry. Custom resources
-are not compared (they are not resources Cloud Control can read; their effects
-are). A type Cloud Control
+and wait condition handles are not compared (they are not resources Cloud
+Control can read, or hold no configuration; their effects are). A type Cloud
+Control
 cannot read is listed, not compared. A type whose Cloud Control identifier is
 compound (``UserPoolId|GroupName`` for a user pool group, where CloudFormation's
 physical id is the group name alone) is read with that identifier, built from
@@ -120,6 +136,32 @@ REFUSED = "refused"
 #: below this a name is too likely to be an ordinary word.
 MIN_ALIAS_LENGTH = 8
 KMS_KEY_ARN = re.compile(r"^arn:[^:]+:kms:[^:]*:[^:]*:key/(.+)$")
+#: A CloudFormation stack ARN's last part: the stack id CloudFormation assigns,
+#: or ``terraform``, which the Terraform bridge sends as the stack id
+#: (terraform/bridge/index.py). Both become STACK_ID_PLACEHOLDER.
+STACK_ARN_ID = re.compile(
+    r"(arn:[^:\s\"]+:cloudformation:[^:\s\"]*:[^:\s\"]*:stack/[^/\s\"]+/)"
+    r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|terraform)"
+    r"(?![A-Za-z0-9-])"
+)
+STACK_ID_PLACEHOLDER = "<STACK-ID>"
+#: Types that are not compared besides custom resources (is_custom): a wait
+#: condition handle's physical id is a presigned URL and it holds no
+#: configuration. Their ids still become placeholders.
+NOT_COMPARED_TYPES = ("AWS::CloudFormation::WaitConditionHandle",)
+#: The keys a list of objects is paired by, in order of preference: the first
+#: that every element on both sides carries, as a scalar, with no value twice
+#: on one side. A list with none is compared whole.
+LIST_KEYS = (
+    "Id",
+    "PolicyName",
+    "Name",
+    "Key",
+    "StatusCode",
+    "AttributeName",
+    "IndexName",
+    "Sid",
+)
 
 
 @dataclass(frozen=True)
@@ -289,6 +331,16 @@ def _is_empty_vpc_config(value: Any) -> bool:
     return isinstance(value, dict) and not any(value.values())
 
 
+def _is_empty_string_map(value: Any) -> bool:
+    """A map whose every value is an empty string (an API Gateway method's
+    ``ResponseTemplates: {application/json: ""}``) holds nothing: an empty
+    string is no value, so a map of them is no map. The translator drops the
+    empty entries and so the map; CloudFormation stores it."""
+    return (
+        isinstance(value, dict) and bool(value) and all(v == "" for v in value.values())
+    )
+
+
 def normalise(value: Any, subs: Substitutions | list[tuple[str, str]]) -> Any:
     if not isinstance(subs, Substitutions):
         subs = Substitutions(subs)
@@ -303,13 +355,17 @@ def normalise(value: Any, subs: Substitutions | list[tuple[str, str]]) -> Any:
                     continue
             if k == "VpcConfig" and _is_empty_vpc_config(v):
                 continue
+            if _is_empty_string_map(v):
+                continue
             out[k] = normalise(v, subs)
         return out
     if isinstance(value, list):
         items = [normalise(v, subs) for v in value]
         return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
     if isinstance(value, str):
-        value = subs.apply(value)
+        value = STACK_ARN_ID.sub(
+            lambda m: m.group(1) + STACK_ID_PLACEHOLDER, subs.apply(value)
+        )
         key = KMS_KEY_ARN.match(value)
         if key:
             # A key ARN and its key id name the same key; which one a property
@@ -330,7 +386,11 @@ def diff(a: Any, b: Any, path: str = "") -> list[tuple[str, str]]:
         out = []
         for k in sorted(set(a) | set(b)):
             p = f"{path}.{k}"
-            if k not in a:
+            if k not in a and _pairable(b[k]):
+                out.extend(diff([], b[k], p))
+            elif k not in b and _pairable(a[k]):
+                out.extend(diff(a[k], [], p))
+            elif k not in a:
                 out.append((p, f"only in terraform = {json.dumps(b[k])[:200]}"))
             elif k not in b:
                 out.append((p, f"only in cloudformation = {json.dumps(a[k])[:200]}"))
@@ -338,6 +398,22 @@ def diff(a: Any, b: Any, path: str = "") -> list[tuple[str, str]]:
                 out.extend(diff(a[k], b[k], p))
         return out
     if isinstance(a, list) and isinstance(b, list) and a != b:
+        key = list_key(a, b)
+        if key is not None:
+            left = {x[key]: x for x in a}
+            right = {x[key]: x for x in b}
+            out = []
+            for v in sorted(set(left) | set(right), key=str):
+                p = f"{path}[{key}={v}]"
+                if v not in left:
+                    out.append((p, f"only in terraform = {json.dumps(right[v])[:200]}"))
+                elif v not in right:
+                    out.append(
+                        (p, f"only in cloudformation = {json.dumps(left[v])[:200]}")
+                    )
+                else:
+                    out.extend(diff(left[v], right[v], p))
+            return out
         only_a = [x for x in a if x not in b]
         only_b = [x for x in b if x not in a]
         if only_a or only_b:
@@ -360,13 +436,42 @@ def diff(a: Any, b: Any, path: str = "") -> list[tuple[str, str]]:
     return []
 
 
+def _pairable(value: Any) -> bool:
+    """A list one side does not hold at all is compared as an empty list when
+    its elements can be paired by a key, so each is reported at its own path
+    (a role with no other inline policy, against one with a Terraform-only
+    policy)."""
+    return isinstance(value, list) and bool(value) and list_key([], value) is not None
+
+
+def list_key(a: list, b: list) -> str | None:
+    """The LIST_KEYS key two lists of objects are paired by, or None."""
+    items = [*a, *b]
+    if not items or not all(isinstance(x, dict) for x in items):
+        return None
+    for key in LIST_KEYS:
+        if not all(
+            isinstance(x.get(key), (str, int, float)) and not isinstance(x[key], bool)
+            for x in items
+        ):
+            continue
+        if len({x[key] for x in a}) == len(a) and len({x[key] for x in b}) == len(b):
+            return key
+    return None
+
+
+def _entry_pattern(entry_path: str) -> re.Pattern[str]:
+    """A baseline path as a pattern: ``[*]`` is any one list element, and the
+    entry covers its own path and everything below it."""
+    body = re.escape(entry_path).replace(r"\[\*\]", r"\[[^\]]*\]")
+    return re.compile(body + r"(?=$|[.\[])")
+
+
 def explained_by(
     baseline: list[dict], cfn_type: str, path: str
 ) -> tuple[str, str] | None:
     for e in baseline:
-        if e["type"] == cfn_type and (
-            path == e["path"] or path.startswith(e["path"] + ".")
-        ):
+        if e["type"] == cfn_type and _entry_pattern(e["path"]).match(path):
             return (e["type"], e["path"])
     return None
 
@@ -424,19 +529,15 @@ class Identifiers:
         self.cfn, self.cc = cfn, cc
         self.by_key = {(r.stack, r.logical_id): r for r in side[0]}
         self.templates = templates
-        self._schemas: dict[str, list[str] | None] = {}
+        self._schemas: dict[str, dict | None] = {}
         self._attributes: dict[tuple[str, str, str], str | None] = {}
 
-    def primary(self, cfn_type: str) -> list[str] | None:
+    def schema(self, cfn_type: str) -> dict | None:
         if cfn_type not in self._schemas:
             try:
-                schema = json.loads(
+                found = json.loads(
                     self.cfn.describe_type(Type="RESOURCE", TypeName=cfn_type)["Schema"]
                 )
-                found = [
-                    p.removeprefix("/properties/")
-                    for p in schema.get("primaryIdentifier", [])
-                ]
             except Exception as exc:  # noqa: BLE001 - narrowed below
                 # A type with no registry schema is read by its physical id, as
                 # before. Anything else (a denial, a throttle the retries did
@@ -445,8 +546,27 @@ class Identifiers:
                 if _error_code(exc) not in SCHEMA_ABSENT_CODES:
                     raise
                 found = None
-            self._schemas[cfn_type] = found
+            self._schemas[cfn_type] = found if isinstance(found, dict) else None
         return self._schemas[cfn_type]
+
+    def primary(self, cfn_type: str) -> list[str] | None:
+        schema = self.schema(cfn_type)
+        if schema is None:
+            return None
+        return [
+            p.removeprefix("/properties/") for p in schema.get("primaryIdentifier", [])
+        ]
+
+    def read_only(self, cfn_type: str) -> list[str]:
+        """The type's top-level read-only properties: the attributes the service
+        generates (a CloudFront domain, a function URL, a stream ARN)."""
+        schema = self.schema(cfn_type) or {}
+        names = [
+            p.removeprefix("/properties/")
+            for p in schema.get("readOnlyProperties", [])
+            if isinstance(p, str) and p.startswith("/properties/")
+        ]
+        return [n for n in names if "/" not in n]
 
     def resolve(self, stack: str, value: Any) -> str | None:
         if isinstance(value, str):
@@ -562,6 +682,102 @@ def queue_policy(sqs: Any, url: str) -> str | None:
     )
 
 
+def is_custom(cfn_type: str) -> bool:
+    return (
+        cfn_type.startswith("Custom::")
+        or cfn_type == "AWS::CloudFormation::CustomResource"
+    )
+
+
+def nested_placeholder(path: str, lower: bool = False) -> str:
+    """The placeholder for the nested stack at ``path``: ``<STACK>`` followed by
+    each logical id on the path, the shape Terraform's nested names have and
+    CloudFormation's have before their random suffix. So a value the template
+    builds as ``${AWS::StackName}-PATTERNSTACK`` reads the same on both sides as
+    one holding the nested stack's own name. ``lower`` is for names a template
+    lowercases (an S3 vector bucket's)."""
+    parts = path.split("/") if path else []
+    if lower:
+        parts = [p.lower() for p in parts]
+    return "".join(["<STACK>", *(f"-{p}" for p in parts)])
+
+
+def name_substitutions(cfn_names: dict, tf_names: dict) -> list[tuple[str, str]]:
+    """Each side's stack and nested stack names, as given and lowercased, with
+    their placeholders."""
+    out: list[tuple[str, str]] = []
+    for path in sorted(set(cfn_names) | set(tf_names), key=len, reverse=True):
+        for names in (cfn_names, tf_names):
+            name = names.get(path, "")
+            out.append((name, nested_placeholder(path)))
+            if name.lower() != name:
+                out.append((name.lower(), nested_placeholder(path, lower=True)))
+    return out
+
+
+def _generated_pair(a: Any, b: Any) -> bool:
+    """Whether two values of one generated attribute are worth substituting:
+    both strings, different, and each long enough not to be an ordinary word."""
+    return (
+        isinstance(a, str)
+        and isinstance(b, str)
+        and a != b
+        and min(len(a), len(b)) >= MIN_ALIAS_LENGTH
+    )
+
+
+def _custom_attribute(node: Any) -> tuple[str, str] | None:
+    """``(logical id, attribute)`` a template value takes with ``GetAtt``,
+    looking through either branch of an ``Fn::If``."""
+    if not isinstance(node, dict) or len(node) != 1:
+        return None
+    if "Fn::GetAtt" in node:
+        target = node["Fn::GetAtt"]
+        if isinstance(target, str):
+            target = target.split(".", 1)
+        if isinstance(target, list) and len(target) == 2:
+            if all(isinstance(t, str) for t in target):
+                return (target[0], target[1])
+        return None
+    if "Fn::If" in node:
+        branches = node["Fn::If"]
+        if isinstance(branches, list) and len(branches) == 3:
+            return _custom_attribute(branches[1]) or _custom_attribute(branches[2])
+    return None
+
+
+def custom_attribute_values(
+    template_props: Any,
+    left: Any,
+    right: Any,
+    is_custom_target: Callable[[str], str | None],
+) -> list[tuple[str, str, str]]:
+    """``(cfn value, terraform value, placeholder)`` for each value both reads
+    hold where the template takes an attribute of a custom resource: Cloud
+    Control cannot read the custom resource, so its attribute (a Bedrock Data
+    Automation project ARN) is recognised where the template uses it. Only maps
+    are followed; the two values must differ and both be strings."""
+    out: list[tuple[str, str, str]] = []
+    if not (isinstance(template_props, dict) and isinstance(left, dict)):
+        return out
+    if not isinstance(right, dict):
+        return out
+    for key, node in template_props.items():
+        if key not in left or key not in right:
+            continue
+        attr = _custom_attribute(node)
+        if attr is not None:
+            identity = is_custom_target(attr[0])
+            a, b = left[key], right[key]
+            if identity and _generated_pair(a, b):
+                out.append((a, b, f"<{identity}.{attr[1]}>"))
+            continue
+        out.extend(
+            custom_attribute_values(node, left[key], right[key], is_custom_target)
+        )
+    return out
+
+
 def compare(
     cfn_side: tuple[list[Resource], dict],
     tf_side: tuple[list[Resource], dict],
@@ -578,18 +794,12 @@ def compare(
     ``AWS::SQS::QueuePolicy`` is compared; without it a queue policy is a
     resource only in CloudFormation."""
     report = Report()
-    cfn_res = {
-        (r.stack, r.logical_id): r
-        for r in cfn_side[0]
-        if not r.cfn_type.startswith("Custom::")
-        and r.cfn_type != "AWS::CloudFormation::CustomResource"
-    }
-    tf_res = {
-        (r.stack, r.logical_id): r
-        for r in tf_side[0]
-        if not r.cfn_type.startswith("Custom::")
-        and r.cfn_type != "AWS::CloudFormation::CustomResource"
-    }
+
+    def compared_type(r: Resource) -> bool:
+        return not is_custom(r.cfn_type) and r.cfn_type not in NOT_COMPARED_TYPES
+
+    cfn_res = {(r.stack, r.logical_id): r for r in cfn_side[0] if compared_type(r)}
+    tf_res = {(r.stack, r.logical_id): r for r in tf_side[0] if compared_type(r)}
     per_target = [
         cfn_res[k]
         for k in sorted(set(cfn_res) - set(tf_res))
@@ -602,11 +812,7 @@ def compare(
     )
     report.only_tf = sorted(tf_res[k].identity for k in set(tf_res) - set(cfn_res))
     pairs = [(cfn_res[k], tf_res[k]) for k in sorted(set(cfn_res) & set(tf_res))]
-    subs: list[tuple[str, str]] = []
-    for path in sorted(set(cfn_side[1]) | set(tf_side[1]), key=len, reverse=True):
-        tag = f"<STACK:{path}>" if path else "<STACK>"
-        subs.append((cfn_side[1].get(path, ""), tag))
-        subs.append((tf_side[1].get(path, ""), tag))
+    subs = name_substitutions(cfn_side[1], tf_side[1])
     # Every resource both sides hold names a placeholder, custom resources
     # included: they are not compared, but their ids (a knowledge base's, say)
     # appear in the properties of resources that are.
@@ -623,7 +829,6 @@ def compare(
             continue  # a stack ARN ends in its id, or in "terraform"
         subs.extend((alias, f"<{a.identity}>") for alias in aliases(a.physical_id))
         subs.extend((alias, f"<{a.identity}>") for alias in aliases(b.physical_id))
-    names = Substitutions(subs)
     ids_cfn = ids_tf = None
     templates: Callable[[str], dict] = lambda _path: {}  # noqa: E731
     if cfn is not None:
@@ -634,11 +839,24 @@ def compare(
     def ident(side: Identifiers | None, res: Resource) -> str | None:
         return side.identifier(res) if side else res.physical_id
 
+    def custom_target(stack: str) -> Callable[[str], str | None]:
+        def found(logical_id: str) -> str | None:
+            a, b = cfn_all.get((stack, logical_id)), tf_all.get((stack, logical_id))
+            if a and b and is_custom(a.cfn_type):
+                return a.identity
+            return None
+
+        return found
+
     used: set[tuple[str, str]] = set()
     #: (stack, logical id) of each pair compared, and of each queue whose
     #: policy was read on both sides.
     compared_ids: set[tuple[str, str]] = set()
     policy_read: set[tuple[str, str]] = set()
+    #: Every pair read, compared once all are read: a generated attribute of
+    #: one (a CloudFront domain) is a placeholder in the others (a bucket's
+    #: CORS origins), so the substitutions are complete only then.
+    read_pairs: list[tuple[Resource, dict, dict]] = []
     for a, b in pairs:
         if a.cfn_type == STACK_TYPE:
             continue
@@ -690,6 +908,20 @@ def compare(
                 for side, policy in zip((left, right), policies):
                     if policy:
                         side["Policy"] = policy
+        read_pairs.append((a, left, right))
+        # A generated attribute: a read-only property in the type's schema.
+        for prop in ids_cfn.read_only(a.cfn_type) if ids_cfn else []:
+            if _generated_pair(left.get(prop), right.get(prop)):
+                tag = f"<{a.identity}.{prop}>"
+                subs.extend(((left[prop], tag), (right[prop], tag)))
+        # An attribute of a custom resource, where the template reads it.
+        template = templates(a.stack).get("Resources", {}).get(a.logical_id) or {}
+        for x, y, tag in custom_attribute_values(
+            template.get("Properties"), left, right, custom_target(a.stack)
+        ):
+            subs.extend(((x, tag), (y, tag)))
+    names = Substitutions(subs)
+    for a, left, right in read_pairs:
         report.compared += 1
         compared_ids.add((a.stack, a.logical_id))
         found = diff(normalise(left, names), normalise(right, names))
