@@ -527,7 +527,9 @@ entries:
       Resource "*", because X-Ray has no resource-level permissions for them. The
       log groups searched are the stack's own, from its settings parameter, and a
       requested window, group count or event count is clamped to the advertised
-      maximum (168 hours, 50 groups, 50 events).
+      maximum (168 hours, 50 groups, 50 events). analyze_system_performance
+      clamps its trace window to 1-24 hours, reads at most five pages of trace
+      summaries and marks the counts truncated when more remain.
     roles: [AgentChatProcessorFunction, ChatStreamProcessorFunction, AgentProcessorFunction]
     reads: [tracking_and_logs, configuration_profiles]
     inputs: [user_prompt, orchestrator_query, logs_and_records, configuration]

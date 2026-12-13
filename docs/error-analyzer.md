@@ -173,8 +173,11 @@ dispatching router tool between the model and the tools.
      account and Region whose name extends this one's with a hyphen (`idp-prod`
      for a stack `idp`) cannot be told apart by name, and its services are
      reported too
-   - Argument: `hours_back` (a `stack_name` argument is accepted and ignored;
-     the stack is always the one the agent runs in)
+   - Argument: `hours_back`, from 1 to 24 hours (a `stack_name` argument is
+     accepted and ignored; the stack is always the one the agent runs in)
+   - The response states the window it read (`hours_analyzed`), and
+     `traces_truncated` is true when X-Ray held more trace summaries than the
+     tool reads in one call, so its counts are a lower bound rather than a total
 
 **Each tool answers within the signed-in user's authority.** The tools run with
 the processor's role but apply the limits of the user the turn serves, the same
@@ -434,8 +437,14 @@ finished with no recorded start time, and the last 30 minutes for one still in
 progress or with no completion time. `fetch_recent_records`
 counts its `hours_back` back from the end of the requested date rather than from
 now, and keeps its own 24-hour default. `analyze_system_performance` keeps its
-own 1-hour default, because the X-Ray service graph it reads is bounded
-separately (see `xray_analysis_hours` below).
+own 1-hour default and reads traces from at most the last 24 hours: a larger
+request is treated as 24 and zero or less as 1. It reads at most five pages of
+trace summaries and marks the result `traces_truncated` when more remain, so a
+long window over a busy stack reports partial counts as partial. The X-Ray
+service graph it also reads is bounded separately, to `xray_analysis_hours`
+(below), and its part of the response states that window in its own
+`hours_analyzed`. For a longer look-back, ask about the logs, which the
+CloudWatch tools search for up to 168 hours.
 
 #### system_prompt
 
