@@ -194,7 +194,13 @@ def main():
         return 0
     if ok:
         print(f"✅ Stack-test '{test.name}' PASSED")
-        for k in ("zap_alerts", "jobs_url", "web_acl_arn", "tenancy_checks"):
+        for k in (
+            "zap_alerts",
+            "jobs_url",
+            "jobs_api_checks",
+            "web_acl_arn",
+            "tenancy_checks",
+        ):
             if k in result:
                 print(f"   {k}: {result[k]}")
         # Point at the full report file(s) so they're easy to open (the detailed

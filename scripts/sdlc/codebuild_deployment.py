@@ -54,6 +54,7 @@ sys.path.insert(
         "idp_common_pkg",
     ),
 )
+import jobs_api_probe  # noqa: E402
 from failure_agent import (  # noqa: E402
     _update_configuration_module,
     build_evidence_brief,
@@ -11262,14 +11263,18 @@ def validate_apigw_private_hosting(stack_name):
 
 
 def validate_jobs_api(stack_name):
-    """Assert the Jobs REST API deployed (EnableJobsApi=true + VPC).
+    """Assert the Jobs REST API deployed (EnableJobsApi=true + VPC) and answers.
 
-    The Jobs API is a PRIVATE API Gateway reachable only inside the test VPC,
-    so — like the PRIVATE hosting probe — CodeBuild can't call it. Validate
-    structurally that the Jobs API deployment stood up:
+    Structurally first:
       * the stack exposes the ApiGatewayEndpoint output (only present when
         EnableJobsApi=true / the Jobs API + Cognito M2M client deployed), and
       * that output is an execute-api URL for a real REST API.
+    Then by calling it. The Jobs API is a PRIVATE API Gateway reachable only
+    through the stack's VPC endpoint, so CodeBuild cannot call it directly;
+    jobs_api_probe.run deploys a throwaway Lambda into the stack's private
+    subnets, calls the API from there with a client-credentials token, asserts
+    the create, get, not-found, bad-request, server-error and no-token answers,
+    and deletes the Lambda and its role. See jobs_api_probe.py for each check.
     """
     outputs = _stack_outputs(stack_name)
     jobs_url = outputs.get("ApiGatewayEndpoint", "")
@@ -11298,7 +11303,19 @@ def validate_jobs_api(stack_name):
             "error": f"Jobs API {api_id} from ApiGatewayEndpoint not found: {e}",
         }
     print(f"✅ Jobs API deployed: {jobs_url} (restApiId={api.get('id')})")
-    return {"success": True, "jobs_url": jobs_url}
+    print("🔎 Calling the Jobs API from inside the VPC...")
+    try:
+        called = jobs_api_probe.run(stack_name)
+    except Exception as e:  # noqa: BLE001
+        return {
+            "success": False,
+            "jobs_url": jobs_url,
+            "error": f"Jobs API probe could not run: {type(e).__name__}: {e}",
+        }
+    if not called.get("success"):
+        return {"success": False, "jobs_url": jobs_url, **called}
+    print(f"✅ Jobs API answered from the VPC: {called['jobs_api_checks']}")
+    return {"success": True, "jobs_url": jobs_url, **called}
 
 
 def validate_waf_enabled(stack_name):
