@@ -599,6 +599,287 @@ def test_moves_from_a_previous_release_are_written_and_validate(standard, tmp_pa
     assert report["valid"] and not errors, errors[:5]
 
 
+def test_a_move_to_a_resource_that_gained_count_is_followed_to_its_instance():
+    kinds = {
+        "aws_iam_role_policy.r_policy3": "count",
+        "aws_iam_role_policy.r_policy4": "single",
+        "aws_iam_role_policy_attachment.r": "for_each",
+        "aws_x.c": "count",
+    }
+    moves = [
+        ("aws_iam_role_policy.r_3", "aws_iam_role_policy.r_policy3"),
+        ("aws_iam_role_policy.r_4", "aws_iam_role_policy.r_policy4"),
+        ("aws_iam_role_policy_attachment.q", "aws_iam_role_policy_attachment.r"),
+        # Only a chain's last end is keyed.
+        ("aws_x.a", "aws_x.b"),
+        ("aws_x.b", "aws_x.c"),
+        ("module.old", "module.new"),
+    ]
+    assert moved.instance_key_moves(moves, kinds) == [
+        ("aws_iam_role_policy.r_policy3", "aws_iam_role_policy.r_policy3[0]"),
+        ("aws_iam_role_policy.r_policy4[0]", "aws_iam_role_policy.r_policy4"),
+        ("aws_x.c", "aws_x.c[0]"),
+    ]
+
+
+def test_instance_kinds_reads_top_level_meta_arguments_only():
+    text = (
+        'resource "aws_x" "a" {\n  #checkov:skip=X\n  count = 1\n}\n'
+        'resource "aws_x" "b" {\n  for_each = {}\n}\n'
+        'resource "aws_x" "c" {\n  dynamic "d" {\n    for_each = []\n'
+        "    content {\n      count = 1\n    }\n  }\n}\n"
+    )
+    assert moved.instance_kinds(text, "module.m.") == {
+        "module.m.aws_x.a": "count",
+        "module.m.aws_x.b": "for_each",
+        "module.m.aws_x.c": "single",
+    }
+
+
+def test_a_role_sleep_from_an_earlier_release_is_not_moved_or_reported():
+    old = entry(
+        "",
+        "R",
+        "AWS::IAM::Role",
+        ["aws_iam_role.r", "time_sleep.r_iam"],
+    )
+    new = entry(
+        "",
+        "R",
+        "AWS::IAM::Role",
+        ["aws_iam_role.r", "time_sleep.r_iam_wait"],
+    )
+    result = moved.plan_moves({"resources": [old]}, [new], {})
+    assert result.moves == [] and result.warnings == []
+
+
+def _cached_terraform_binaries() -> tuple[list[Path], Path] | None:
+    """Every cached Terraform release, oldest first, and the provider cache."""
+    cached = _cached_terraform()
+    if cached is None:
+        return None
+    _, plugins = cached
+    cache = plugins.parent
+    found = sorted(
+        cache.glob("bin/terraform/*/*/terraform"),
+        key=lambda p: tuple(int(n) for n in p.parents[1].name.split(".")),
+    )
+    return found, plugins
+
+
+def _role_fixture(
+    sleep: str, lifecycle: str, policies: list[str], version: str, forced: bool
+) -> dict[str, str]:
+    """A root module and a role module with the shape the role mapper emits: a
+    ``create_before_destroy`` role, inline policies, the IAM-propagation sleep
+    (``triggers`` over the policies, ``depends_on`` every one of them) and a
+    function waiting on it, the module called with a ``depends_on`` as the
+    nested stacks are. ``terraform_data`` stands in for each AWS resource,
+    which is what lets Terraform plan and apply it offline. ``forced`` adds a
+    ``create_before_destroy`` resource depending on the function, which forces
+    ``create_before_destroy`` onto the sleep: a release whose graph does that
+    for a sleep the previous one did not is what turned an upgrade into a cycle.
+    """
+    pol = "\n".join(
+        f'resource "terraform_data" "{p}" {{\n'
+        f'  input = {{ role = terraform_data.role.output, doc = "{p}-{version}" }}\n}}'
+        for p in policies
+    )
+    refs = ", ".join(f"terraform_data.{p}" for p in policies)
+    outs = ", ".join(f"terraform_data.{p}.output" for p in policies)
+    life = f"\n  {lifecycle}" if lifecycle else ""
+    module = f"""terraform {{
+  required_providers {{
+    time = {{ source = "hashicorp/time" }}
+  }}
+}}
+variable "v" {{}}
+resource "terraform_data" "role" {{
+  input = "role"
+  lifecycle {{ create_before_destroy = true }}
+}}
+{pol}
+resource "time_sleep" "{sleep}" {{
+  create_duration = "0s"
+  triggers        = {{ policies = sha1(jsonencode([{outs}])) }}
+  depends_on      = [terraform_data.role, {refs}]{life}
+}}
+resource "terraform_data" "fn" {{
+  input      = {{ role = terraform_data.role.output, v = var.v }}
+  depends_on = [time_sleep.{sleep}]
+}}
+output "fn" {{ value = terraform_data.fn.output }}
+"""
+    consumer = (
+        'resource "terraform_data" "consumer" {\n  input = module.m.fn\n'
+        "  lifecycle { create_before_destroy = true }\n}\n"
+        if forced
+        else ""
+    )
+    root = f"""terraform {{
+  required_providers {{
+    time = {{ source = "hashicorp/time" }}
+  }}
+}}
+resource "terraform_data" "root_dep" {{ input = "{version}" }}
+module "m" {{
+  source     = "./m"
+  v          = "{version}"
+  depends_on = [terraform_data.root_dep]
+}}
+{consumer}"""
+    return {"main.tf": root, "m/main.tf": module}
+
+
+def _run_terraform(exe: Path, plugins: Path, root: Path, *args: str):
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+    return subprocess.run(  # nosec B603 - fixed argv, no shell
+        [str(exe), *args],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _plan_release(
+    exe: Path, plugins: Path, root: Path, files: dict[str, str], apply: bool
+) -> subprocess.CompletedProcess:
+    """Write ``files`` over ``root`` and plan them against its local state;
+    apply the plan if asked and the plan succeeded."""
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    init = _run_terraform(
+        exe,
+        plugins,
+        root,
+        "init",
+        "-backend=false",
+        "-input=false",
+        "-no-color",
+        f"-plugin-dir={plugins}",
+    )
+    if init.returncode != 0:
+        _no_terraform(
+            f"offline init failed (provider cache incomplete?): {init.stderr}"
+        )
+    plan = _run_terraform(
+        exe, plugins, root, "plan", "-input=false", "-no-color", "-out=release.tfplan"
+    )
+    if plan.returncode == 0 and apply:
+        done = _run_terraform(
+            exe, plugins, root, "apply", "-input=false", "-no-color", "release.tfplan"
+        )
+        assert done.returncode == 0, done.stderr
+    return plan
+
+
+def _upgrade_plans_without_a_cycle(
+    exe: Path, plugins: Path, root: Path, before: dict, after: dict
+) -> subprocess.CompletedProcess:
+    root.mkdir()
+    first = _plan_release(exe, plugins, root, before, apply=True)
+    assert first.returncode == 0, first.stdout + first.stderr
+    return _plan_release(exe, plugins, root, after, apply=False)
+
+
+def test_an_upgrade_removing_a_policy_whose_sleep_is_now_forced_has_no_cycle(
+    tmp_path,
+):
+    """The tier-K failure of the 0.6.17 release validation, on the role
+    mapper's own sleep label and lifecycle. A deployment of 0.6.17 or earlier
+    holds a role sleep labelled ``<role>_iam`` and policies recorded without
+    ``create_before_destroy``; the upgrade drops one policy, changes another,
+    and its graph forces ``create_before_destroy`` onto the sleep. Replacing the
+    sleep at the same label is ``Error: Cycle`` (the first assertion below is
+    that premise, so a Terraform that stops building it is noticed); at the
+    mapper's label the old sleep is an orphan and the plan converges."""
+    cached = _cached_terraform_binaries()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    binaries, plugins = cached
+    from idp_tf.aws_mappers import ROLE_SLEEP_LIFECYCLE, role_sleep_label
+
+    before = _role_fixture("role_iam", "", ["pol_a", "pol_b"], "1", forced=False)
+    for exe in binaries:
+        version = exe.parents[1].name
+        same_label = _role_fixture("role_iam", "", ["pol_a"], "2", forced=True)
+        premise = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"premise-{version}", before, same_label
+        )
+        assert premise.returncode != 0 and "Error: Cycle" in premise.stderr, (
+            f"terraform {version} no longer builds the cycle this test is about:\n"
+            + premise.stdout[-2000:]
+        )
+        mapper = _role_fixture(
+            role_sleep_label("role"), ROLE_SLEEP_LIFECYCLE, ["pol_a"], "2", forced=True
+        )
+        plan = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"upgrade-{version}", before, mapper
+        )
+        assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
+        assert "module.m.terraform_data.pol_b will be destroyed" in plan.stdout
+
+
+def test_a_later_release_removing_a_policy_has_no_cycle(tmp_path):
+    """From the mapper's sleep on: a later release that drops a policy, in a
+    graph that now forces ``create_before_destroy`` onto the sleep when the
+    release before did not. The sleep's own ``create_before_destroy`` is what
+    Terraform records on every policy it waits on, so the dropped policy is
+    destroyed in the sleep's order; without it the plan is a cycle again."""
+    cached = _cached_terraform_binaries()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    binaries, plugins = cached
+    from idp_tf.aws_mappers import ROLE_SLEEP_LIFECYCLE, role_sleep_label
+
+    sleep = role_sleep_label("role")
+    for exe in binaries:
+        version = exe.parents[1].name
+        before = _role_fixture(
+            sleep, ROLE_SLEEP_LIFECYCLE, ["pol_a", "pol_b"], "1", forced=False
+        )
+        after = _role_fixture(sleep, ROLE_SLEEP_LIFECYCLE, ["pol_a"], "2", forced=True)
+        plan = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"later-{version}", before, after
+        )
+        assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
+        assert "module.m.terraform_data.pol_b will be destroyed" in plan.stdout
+
+
+def test_moves_onto_a_counted_resource_land_on_its_instance(tmp_path):
+    """A move whose destination gained ``count`` plans an update of ``[0]``,
+    not a destroy of the unkeyed instance and a create of ``[0]``."""
+    cached = _cached_terraform_binaries()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    binaries, plugins = cached
+    before = {"main.tf": 'resource "terraform_data" "r_3" { input = "kms" }\n'}
+    moves = [("terraform_data.r_3", "terraform_data.r_policy3")]
+    rekeyed = moved.instance_key_moves(moves, {"terraform_data.r_policy3": "count"})
+    after = {
+        "main.tf": 'resource "terraform_data" "r_policy3" {\n  count = 1\n'
+        '  input = "hitl"\n}\n' + moved.moved_tf(moves + rekeyed)
+    }
+    for exe in binaries:
+        version = exe.parents[1].name
+        plan = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"count-{version}", before, after
+        )
+        assert plan.returncode == 0, plan.stderr
+        assert "terraform_data.r_policy3[0] will be updated in-place" in plan.stdout
+        assert "Plan: 0 to add, 1 to change, 0 to destroy." in plan.stdout
+
+
 # --------------------------------------------------------------- D: completeness
 def test_a_value_a_mapper_drops_is_reported(schema):
     """Simulates a mapper that reads a property and writes nothing for one of
@@ -1085,7 +1366,7 @@ def test_inline_policies_are_labelled_by_name(schema):
         block = out[out.index(f'resource "aws_iam_role_policy" "{label}" {{') :]
         assert block.splitlines()[1] == f'  name = "{name}"'
     assert not re.search(r'"aws_iam_role_policy" "sm_role_[0-9]+"', out)
-    sleep = out[out.index('resource "time_sleep" "sm_role_iam"') :]
+    sleep = out[out.index('resource "time_sleep" "sm_role_iam_wait"') :]
     sleep = sleep[: sleep.index("\n}")]
     assert "aws_iam_role_policy.sm_role_policy2" in sleep
 
@@ -1269,7 +1550,7 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
         prefix = "".join(
             f"module.{n}." for n in _module_path(f.relative_to(out).as_posix()) or ()
         )
-        for src, dst in _MOVED.findall(f.read_text()):
+        for src, dst in _moves(f.read_text()):
             moves[prefix + src] = prefix + dst
     assert moves == {new: old for old, new in relabel.items()}
     report = _validate(out)
@@ -1281,6 +1562,18 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
 FIXTURE_0616 = Path(__file__).parent / "fixtures" / "0.6.16-inline-policies.json"
 _MODULE_CALL = re.compile(r'^module "(\w+)" \{\n(.*?)^\}', re.M | re.S)
 _MOVED = re.compile(r"from = (\S+)\n\s*to\s*= (\S+)")
+
+
+def _moves(text: str) -> list[tuple[str, str]]:
+    """The ``moved`` blocks in ``text`` that change an address, without the
+    ones that only change a resource's or module call's instance key
+    (:func:`moved.instance_key_moves`, a call gaining ``count``), which these
+    checks do not model."""
+    return [
+        (src, dst)
+        for src, dst in _MOVED.findall(text)
+        if src != f"{dst}[0]" and dst != f"{src}[0]"
+    ]
 
 
 def _module_path(rel: str) -> tuple[str, ...] | None:
@@ -1318,7 +1611,7 @@ def _applied_target(
     path, local = moved._container(address)
     own = root.joinpath(*[p for n in path for p in ("modules", n)]) / "moved.tf"
     if own.is_file():
-        blocks = dict(_MOVED.findall(own.read_text()))
+        blocks = dict(_moves(own.read_text()))
         seen = set()
         while local in blocks and local not in seen:
             seen.add(local)
@@ -1327,7 +1620,7 @@ def _applied_target(
             return "".join(f"module.{p}." for p in path) + local
     root_moved = root / "moved.tf"
     if root_moved.is_file():
-        blocks = dict(_MOVED.findall(root_moved.read_text()))
+        blocks = dict(_moves(root_moved.read_text()))
         state = moved._keyed(address, old_counted)
         if state in blocks:
             return re.sub(r"\[0\]", "", blocks[state])
@@ -1410,7 +1703,7 @@ def test_no_upgrade_from_0616_destroys_a_policy_name_it_declares(tmp_path):
     # instance key: Terraform would ignore it without an error.
     root_moved = out / "moved.tf"
     if root_moved.is_file():
-        for src, dst in _MOVED.findall(root_moved.read_text()):
+        for src, dst in _moves(root_moved.read_text()):
             for end in (src, dst):
                 assert moved._keyed(re.sub(r"\[0\]", "", end), new_counted) == end
 
@@ -1818,7 +2111,7 @@ def test_the_cli_keys_a_move_by_the_previous_modules_calls(
         str(prev_module),
     ]
     assert main(argv) == 0
-    assert _MOVED.findall((out / "moved.tf").read_text()) == [
+    assert _moves((out / "moved.tf").read_text()) == [
         ("module.oldstack[0].aws_iam_role.sm_role", "aws_iam_role.sm_role")
     ]
 

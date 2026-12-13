@@ -234,6 +234,32 @@ GENERATED_NAME_ROLE_LIFECYCLE = (
 )
 
 
+#: The label of the ``time_sleep`` a role's dependants wait on, after the role
+#: label. Releases up to 0.6.17 labelled it ``<role>_iam``. A deployment of one
+#: of those can hold an inline policy or managed-policy attachment that a later
+#: release removes, recorded without ``create_before_destroy`` because nothing
+#: forced it on when it was applied. When the same plan replaces the sleep
+#: (its ``triggers`` change with the role's policies) and the new release's
+#: graph forces ``create_before_destroy`` onto the sleep, Terraform orders the
+#: removed policy's destroy after the deposed sleep's, the deposed sleep's
+#: after the role's dependants are updated, and those after the updates the
+#: removed policy's destroy must precede: ``Error: Cycle``, before anything is
+#: applied (measured on Terraform 1.7.5 and 1.17.2 upgrading a 0.6.16 module to
+#: 0.6.17). A sleep at a new label is no replacement: the old one is destroyed
+#: as an orphan, which nothing has to wait for, and the plan has no cycle. The
+#: new sleep is ``create_before_destroy`` itself (:data:`ROLE_SLEEP_LIFECYCLE`),
+#: which Terraform records on everything it depends on, so a policy a later
+#: release removes is destroyed in the same order as the sleep that waited on it
+#: and this label never needs to change again.
+ROLE_SLEEP_SUFFIX = "_iam_wait"
+ROLE_SLEEP_LIFECYCLE = "lifecycle {\n  create_before_destroy = true\n}"
+
+
+def role_sleep_label(role_label: str) -> str:
+    """The label of the IAM-propagation sleep of the role labelled ``role_label``."""
+    return f"{role_label}{ROLE_SLEEP_SUFFIX}"
+
+
 def inline_policy_label(role_label: str, role_logical_id: str, policy_name: Any) -> str:
     """The resource label of a role's inline policy, derived from its name.
 
@@ -300,7 +326,7 @@ class IamRoleMapper:
         # service validating the role at create time (Step Functions checks
         # its log destination, Lambda its event source) otherwise sees a role
         # without permissions. CloudFormation absorbs this with internal retries.
-        plan.extra_deps.append(f"time_sleep.{plan.name}_iam")
+        plan.extra_deps.append(f"time_sleep.{role_sleep_label(plan.name)}")
 
     @staticmethod
     def _retained_name(tr: Translator, plan: Plan) -> tuple[str, list[str]]:
@@ -443,7 +469,7 @@ class IamRoleMapper:
         )
         out.append(
             hcl.block(
-                f'resource "time_sleep" "{plan.name}_iam"',
+                f'resource "time_sleep" "{role_sleep_label(plan.name)}"',
                 (
                     [f"count = {tr.cond_ref(plan.condition)} ? 1 : 0"]
                     if plan.condition
@@ -451,7 +477,7 @@ class IamRoleMapper:
                 )
                 + ['create_duration = "10s"']
                 + ([trigger] if trigger else [])
-                + ["depends_on = " + hcl.lst(sleep_deps)],
+                + ["depends_on = " + hcl.lst(sleep_deps), ROLE_SLEEP_LIFECYCLE],
             )
         )
         if self._has_managed(plan):
