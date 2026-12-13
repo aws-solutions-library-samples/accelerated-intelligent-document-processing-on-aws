@@ -3712,6 +3712,110 @@ class OCRFeature(BaseModel):
     name: str = Field(description="Feature name (e.g., LAYOUT, TABLES, FORMS)")
 
 
+class DegeneratePageConfig(BaseModel):
+    """Checks on each page the Bedrock (LLM) OCR backend returns.
+
+    An LLM transcribing a page can loop on one token until its output cap stops
+    it (measured: a table header followed by 959,424 spaces). Such a page is
+    retried once; if it is still degenerate, runs of whitespace longer than
+    ``max_whitespace_run`` are collapsed to one separator (no other character is
+    changed) and the document gets an ``ocr_page_degenerate`` processing issue.
+    See ``idp_common/ocr/degenerate_page.py``. Bedrock backend only.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Check each Bedrock OCR page for runaway output (long whitespace "
+            "runs, near-empty long pages, loops that ran to the output cap)."
+        ),
+    )
+    retry: bool = Field(
+        default=True,
+        description=(
+            "Call the model once more for a degenerate page before repairing it, "
+            "with the sampling below. It costs one more page call."
+        ),
+    )
+    retry_temperature: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Temperature of the retry call. The page calls use 0.0, and a retry "
+            "with the same request repeated the runaway in 10 of 13 measured "
+            "trials; at 0.5 (with retry_top_p 0.9) it was clean in 10 of 15."
+        ),
+    )
+    retry_top_p: float = Field(
+        default=0.9,
+        gt=0.0,
+        le=1.0,
+        description="top_p of the retry call (the page calls use 0.1).",
+    )
+    max_whitespace_run: int = Field(
+        default=1000,
+        gt=0,
+        description=(
+            "Longest run of whitespace characters a page may contain. Real pages "
+            "measure under 300, because a run of spaces is layout and a line is "
+            "only so wide. Longer runs are collapsed by the repair."
+        ),
+    )
+    min_chars: int = Field(
+        default=10000,
+        gt=0,
+        description=(
+            "Pages shorter than this are never judged on text density or "
+            "repetition, only on whitespace runs."
+        ),
+    )
+    min_non_whitespace_ratio: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Lowest share of non-whitespace characters a page of at least "
+            "min_chars may have. Real pages measure 0.28 or more."
+        ),
+    )
+    max_compression_ratio: float = Field(
+        default=50.0,
+        gt=1.0,
+        description=(
+            "A page of at least min_chars that compresses by more than this and "
+            "whose call stopped on the output cap is reported as a repetition "
+            "loop. Real pages measure under 10. Reported only, never edited."
+        ),
+    )
+
+    @field_validator("enabled", "retry", mode="before")
+    @classmethod
+    def parse_flag(cls, v: Any, info: ValidationInfo) -> Any:
+        """None (a cleared value) -> the field default."""
+        return _default_if_none(v, info, cls)
+
+    @field_validator("max_whitespace_run", "min_chars", mode="before")
+    @classmethod
+    def parse_count(cls, v: Any, info: ValidationInfo) -> int:
+        """Whole number; None/empty -> the field default."""
+        return _parse_whole_number(v, info, cls)
+
+    @field_validator(
+        "min_non_whitespace_ratio",
+        "max_compression_ratio",
+        "retry_temperature",
+        "retry_top_p",
+        mode="before",
+    )
+    @classmethod
+    def parse_ratio(cls, v: Any, info: ValidationInfo) -> Any:
+        """None/empty -> the field default."""
+        if isinstance(v, str) and not v.strip():
+            v = None
+        return _default_if_none(v, info, cls)
+
+
 class OCRConfig(BaseModel):
     """OCR configuration"""
 
@@ -3757,6 +3861,13 @@ class OCRConfig(BaseModel):
             "selected model's maximum output limit."
         ),
     )
+    degenerate_page: DegeneratePageConfig = Field(
+        default_factory=DegeneratePageConfig,
+        description=(
+            "Checks for a runaway Bedrock OCR page (bedrock backend only): retry "
+            "once, then collapse runaway whitespace and record a processing issue."
+        ),
+    )
     reasoning_effort: str = Field(
         default="medium",
         description=(
@@ -3794,6 +3905,12 @@ class OCRConfig(BaseModel):
     def parse_max_tokens(cls, v: Any) -> Optional[int]:
         """Parse optional max_tokens (empty/0 -> None = use model max)."""
         return _parse_optional_max_tokens(v)
+
+    @field_validator("degenerate_page", mode="before")
+    @classmethod
+    def parse_degenerate_page(cls, v: Any, info: ValidationInfo) -> Any:
+        """A cleared block (None) -> the default checks."""
+        return _default_if_none(v, info, cls)
 
     @field_validator("max_workers", mode="before")
     @classmethod
