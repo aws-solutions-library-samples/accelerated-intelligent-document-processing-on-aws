@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Multi-document discovery uploads use a key per upload, and discovery job lists follow the caller's configuration-profile scope.** A zip uploaded for multi-document discovery is stored under a key of its own, so two uploads with the same file name no longer share one, and a zip job starts only on a key the upload returned to the same user. `listDiscoveryJobs` shows a user with `allowedConfigVersions` only the jobs for profiles in that scope, and `deleteDiscoveryJob` refuses the others; Admins and unscoped Authors see and delete every job as before. New job rows record the Cognito `sub` of the user who started them. Section auto-detection returns only page ranges and short labels. **Action:** a script that starts a zip job with `zipFileName` alone must also pass the `objectKey` that `uploadMultiDocDiscoveryZip` returned, as `s3Prefix`; the web UI does. See [Role-based access control](docs/rbac.md#scope-enforcement-points).
+
 ## [0.6.17]
 
 ### Added

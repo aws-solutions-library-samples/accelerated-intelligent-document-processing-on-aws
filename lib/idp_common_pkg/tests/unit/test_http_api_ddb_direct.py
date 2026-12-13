@@ -269,6 +269,76 @@ def test_discovery_delete(ddb_env):
     assert out["DiscoveryJobs"] == []
 
 
+def _seed_discovery_rows(ddb):
+    table = ddb.Table("DiscoveryTable")
+    table.put_item(Item={"jobId": "mine", "status": "QUEUED", "version": "acme-a"})
+    table.put_item(Item={"jobId": "other", "status": "QUEUED", "version": "globex"})
+    table.put_item(Item={"jobId": "unstamped", "status": "QUEUED"})
+    return table
+
+
+def _job_ids(mod, event):
+    return sorted(
+        j["jobId"] for j in mod.dispatch("listDiscoveryJobs", event)["DiscoveryJobs"]
+    )
+
+
+def test_a_scoped_author_lists_only_jobs_in_scope(ddb_env):
+    mod, ddb = ddb_env
+    _seed_discovery_rows(ddb)
+    scoped = _ev({}, username="scoped@example.com", groups=("Author",))
+    assert _job_ids(mod, scoped) == ["mine"]
+
+
+def test_admins_and_unscoped_authors_list_every_job(ddb_env):
+    mod, ddb = ddb_env
+    _seed_discovery_rows(ddb)
+    everything = ["mine", "other", "unstamped"]
+    assert _job_ids(mod, _ev({}, username="scoped@example.com")) == everything
+    assert _job_ids(mod, _ev({}, groups=("Author",))) == everything
+
+
+@pytest.mark.parametrize("job_id", ["other", "unstamped", "never-existed"])
+def test_a_scoped_author_cannot_delete_a_job_outside_scope(ddb_env, job_id):
+    mod, ddb = ddb_env
+    table = _seed_discovery_rows(ddb)
+    before = table.get_item(Key={"jobId": job_id}).get("Item")
+    with pytest.raises(PermissionError) as excinfo:
+        mod.dispatch(
+            "deleteDiscoveryJob",
+            _ev({"jobId": job_id}, username="scoped@example.com", groups=("Author",)),
+        )
+    assert str(excinfo.value) == mod.document_scope.REFUSAL
+    assert table.get_item(Key={"jobId": job_id}).get("Item") == before
+
+
+def test_a_scoped_author_deletes_a_job_in_scope(ddb_env):
+    mod, ddb = ddb_env
+    table = _seed_discovery_rows(ddb)
+    assert (
+        mod.dispatch(
+            "deleteDiscoveryJob",
+            _ev({"jobId": "mine"}, username="scoped@example.com", groups=("Author",)),
+        )
+        is True
+    )
+    assert "Item" not in table.get_item(Key={"jobId": "mine"})
+
+
+def test_an_admin_deletes_any_job(ddb_env):
+    mod, ddb = ddb_env
+    table = _seed_discovery_rows(ddb)
+    for job_id in ("mine", "other", "unstamped"):
+        assert (
+            mod.dispatch(
+                "deleteDiscoveryJob",
+                _ev({"jobId": job_id}, username="scoped@example.com"),
+            )
+            is True
+        )
+    assert table.scan()["Items"] == []
+
+
 # ------------------------------ RBAC -------------------------------------- #
 def test_iam_only_ops_reject_cognito_caller(ddb_env):
     """updateDiscoveryJobStatus / updateAgentJobStatus are backend-only; a

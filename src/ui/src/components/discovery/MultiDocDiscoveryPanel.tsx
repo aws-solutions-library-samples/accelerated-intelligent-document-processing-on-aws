@@ -266,7 +266,9 @@ const MultiDocDiscoveryPanel = () => {
     try {
       if (inputMode === 'zip' && zipFile) {
         setUploading(true);
-        await uploadDiscoveryZip(zipFile, selectedVersion.value!);
+        // The upload's key is new for every upload; the start names it, and the
+        // server refuses a zip start that does not.
+        const objectKey = await uploadDiscoveryZip(zipFile, selectedVersion.value!);
         setUploading(false);
 
         const startResponse = await client.graphql({
@@ -275,6 +277,7 @@ const MultiDocDiscoveryPanel = () => {
             configVersion: selectedVersion.value!,
             zipFileName: zipFile.name,
             zipFileSize: zipFile.size,
+            s3Prefix: objectKey,
             saveMode,
           },
         });
