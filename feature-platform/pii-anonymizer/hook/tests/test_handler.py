@@ -6,11 +6,13 @@
 These pin the safety-critical behaviors WITHOUT invoking Bedrock/Textract or
 the vendored redactor (redaction itself is exercised in integration/E2E):
 
-- re-entrancy guard: a redacted-prefix input is skipped (no loop)
+- re-entrancy guard: a redacted copy the hook wrote is skipped (no loop), and a
+  REDACTED marker in a name does not by itself exempt a document
 - halt decision derives from mode (redacted_only -> halt, else continue)
 - redacted copy is written to the Input bucket under the reserved prefix
   with the companion config-version stamped as S3 metadata
-- unsupported formats pass through unredacted (no halt, no crash)
+- an unsupported format stops the run in stop mode, and passes through with a
+  warning in continue mode
 - config precedence: mode/companion come from the document's config version
 - caller-supplied attributes are carried onto the redacted copy by sidecar, or
   inline (by ``encode_for_upload``'s rule) when a sidecar cannot be used,
@@ -48,23 +50,128 @@ def _load():
     return importlib.import_module("handler")
 
 
-def test_reentrancy_guard_skips_redacted_input():
-    mod = _load()
-    # A document whose name already carries the REDACTED marker must be skipped
-    # with halt=false and MUST NOT trigger any redaction.
+def _assert_skipped_without_redacting(mod, document, args=None):
     called = {"redact": False}
     mod._redact_to_scratch = lambda *a, **k: called.__setitem__("redact", True)  # type: ignore
     out = mod.lambda_handler(
-        {
-            "hookPoint": "preprocessing",
-            "document": {"input_key": "foo(REDACTED).pdf", "id": "x"},
-        },
+        {"hookPoint": "preprocessing", "argsMap": args or {}, "document": document},
         None,
     )
     assert out["halt"] is False
     assert out["skipped"] is True
-    assert "already a redacted copy" in out["reason"]
+    assert "redacted copy" in out["reason"]
     assert called["redact"] is False
+
+
+def test_a_copy_carrying_the_hooks_submission_source_is_skipped():
+    # The redacted copy this hook wrote is recognised by the submission-source
+    # metadata it stamps on it, whatever profile's hook arguments are in force
+    # when it comes back, so no pairing of profiles can make it loop.
+    mod = _load()
+    _assert_skipped_without_redacting(
+        mod,
+        {
+            "input_key": "foo(REDACTED).pdf",
+            "id": "x",
+            "config_version": "some_other_profile",
+            "submission_source": "pii-anonymizer",
+        },
+        {"companion_config_version": "base__pii_target"},
+    )
+
+
+def test_an_older_copy_under_the_companion_profile_is_skipped():
+    # A copy written before the hook stamped submission-source: processed under
+    # the companion profile it was stamped with and named with the marker.
+    mod = _load()
+    _assert_skipped_without_redacting(
+        mod,
+        {
+            "input_key": "foo(REDACTED).pdf",
+            "id": "x",
+            "config_version": "base__pii_target",
+        },
+        {"companion_config_version": "base__pii_target"},
+    )
+
+
+def test_the_guard_value_is_the_one_intake_treats_as_this_hooks():
+    from idp_common.config.prefix_mappings import (
+        INTERNAL_SUBMISSION_SOURCES,
+        SUBMISSION_SOURCE_PII_ANONYMIZER,
+    )
+
+    mod = _load()
+    assert mod._SUBMISSION_SOURCE == SUBMISSION_SOURCE_PII_ANONYMIZER
+    assert mod._SUBMISSION_SOURCE in INTERNAL_SUBMISSION_SOURCES
+
+
+@pytest.mark.parametrize("mode", ["redactcopy_and_stop", "redactcopy_and_continue"])
+def test_a_marker_in_the_name_does_not_exempt_an_upload(monkeypatch, mode):
+    """The uploader chooses the name, so under the initiating profile a document
+    named with the REDACTED marker is redacted like any other. This replaces a
+    test that pinned the opposite: any name ending in the marker was skipped and
+    processed unredacted, in either mode."""
+    mod = _load()
+    called = {}
+
+    def _redact(doc, cfg, did):
+        called["key"] = doc["input_key"]
+        return _redaction_stub()
+
+    monkeypatch.setattr(mod, "_redact_to_scratch", _redact)
+    copies = {}
+    monkeypatch.setattr(mod._s3, "copy_object", lambda **kw: copies.update(kw) or {})
+    out = mod.lambda_handler(
+        {
+            "hookPoint": "preprocessing",
+            "argsMap": {"mode": mode, "companion_config_version": "base__pii_target"},
+            "document": {
+                "input_key": "foo(REDACTED).pdf",
+                "id": "foo(REDACTED).pdf",
+                "config_version": "base__pii_stop",
+            },
+        },
+        None,
+    )
+    assert called["key"] == "foo(REDACTED).pdf"
+    assert "skipped" not in out
+    assert out["halt"] is (mode == "redactcopy_and_stop")
+    # The copy gets a second marker and the companion profile, so it is the
+    # companion copy the guard skips when it comes back.
+    assert copies["Key"] == "foo(REDACTED)(REDACTED).pdf"
+    assert copies["Metadata"]["config-version"] == "base__pii_target"
+
+
+def test_an_unmarked_document_under_the_companion_profile_is_redacted(monkeypatch):
+    """When companion_config_version is unset it defaults to ``default``, so a
+    hook registered on ``default`` runs under its own companion profile. The
+    profile alone must not skip the originals there; the copy is told apart by
+    the marker it also carries."""
+    mod = _load()
+    called = {}
+    monkeypatch.setattr(
+        mod,
+        "_redact_to_scratch",
+        lambda doc, cfg, did: (
+            called.setdefault("key", doc["input_key"]) and _redaction_stub()
+        ),
+    )
+    monkeypatch.setattr(mod._s3, "copy_object", lambda **kw: {})
+    out = mod.lambda_handler(
+        {
+            "hookPoint": "preprocessing",
+            "argsMap": {"mode": "redactcopy_and_stop"},
+            "document": {
+                "input_key": "a.pdf",
+                "id": "a.pdf",
+                "config_version": "default",
+            },
+        },
+        None,
+    )
+    assert called["key"] == "a.pdf"
+    assert out["halt"] is True and out["redactedKey"] == "a(REDACTED).pdf"
 
 
 def test_missing_input_key_skips():
@@ -304,20 +411,90 @@ def test_store_mapping_opt_in(monkeypatch):
     assert stored["m"] == {"John Smith": "Jane Doe"}
 
 
-def test_unsupported_format_passes_through(monkeypatch):
+def test_unsupported_format_stops_the_run_in_stop_mode(monkeypatch):
+    """Stop mode processes only a redacted copy, so a document the hook cannot
+    redact must not continue: the hook raises and the preset's onError=fail
+    stops the run. This replaces a test that pinned the opposite (the original
+    passed through unredacted with halt=false)."""
     mod = _load()
     monkeypatch.setattr(mod, "_redact_to_scratch", lambda doc, cfg, did: None)
-    out = mod.lambda_handler(
-        {
-            "hookPoint": "preprocessing",
-            "argsMap": {"mode": "redactcopy_and_stop"},
-            "document": {"input_key": "movie.mp3", "id": "m"},
-        },
-        None,
-    )
+    copies = {}
+    monkeypatch.setattr(mod._s3, "copy_object", lambda **kw: copies.update(kw) or {})
+    with pytest.raises(RuntimeError) as err:
+        mod.lambda_handler(
+            {
+                "hookPoint": "preprocessing",
+                "argsMap": {"mode": "redactcopy_and_stop"},
+                "document": {"input_key": "movie.mp3", "id": "m"},
+            },
+            None,
+        )
+    message = str(err.value)
+    assert "movie.mp3" in message and ".mp3" in message
+    assert "not processed" in message and "Supported:" in message
+    assert copies == {}
+
+
+def test_unknown_mode_with_an_unsupported_format_stops_the_run(monkeypatch):
+    # An unrecognised mode resolves to stop mode, so it fails closed too.
+    mod = _load()
+    monkeypatch.setattr(mod, "_redact_to_scratch", lambda doc, cfg, did: None)
+    with pytest.raises(RuntimeError, match=r"\.mp3"):
+        mod.lambda_handler(
+            {
+                "hookPoint": "preprocessing",
+                "argsMap": {"mode": "banana"},
+                "document": {"input_key": "movie.mp3", "id": "m"},
+            },
+            None,
+        )
+
+
+def test_unsupported_format_passes_through_with_a_warning_in_continue_mode(
+    monkeypatch, caplog
+):
+    # Continue mode processes the original by design; no redacted copy exists.
+    mod = _load()
+    monkeypatch.setattr(mod, "_redact_to_scratch", lambda doc, cfg, did: None)
+    with caplog.at_level(logging.WARNING):
+        out = mod.lambda_handler(
+            {
+                "hookPoint": "preprocessing",
+                "argsMap": {"mode": "redactcopy_and_continue"},
+                "document": {"input_key": "movie.mp3", "id": "m"},
+            },
+            None,
+        )
     assert out["halt"] is False
     assert out["skipped"] is True
     assert "unsupported" in out["reason"]
+    assert any(
+        r.levelno == logging.WARNING and "No redacted copy" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_missing_bucket_environment_stops_the_run_in_stop_mode(monkeypatch):
+    monkeypatch.setenv("WORKING_BUCKET", "")
+    mod = _load()
+    with pytest.raises(RuntimeError, match="WORKING_BUCKET"):
+        mod.lambda_handler(
+            {
+                "hookPoint": "preprocessing",
+                "argsMap": {"mode": "redactcopy_and_stop"},
+                "document": {"input_key": "a.pdf", "id": "a"},
+            },
+            None,
+        )
+    out = _load().lambda_handler(
+        {
+            "hookPoint": "preprocessing",
+            "argsMap": {"mode": "redactcopy_and_continue"},
+            "document": {"input_key": "a.pdf", "id": "a"},
+        },
+        None,
+    )
+    assert out["halt"] is False and out["skipped"] is True
 
 
 def test_unknown_mode_defaults_to_stop(monkeypatch):
@@ -417,6 +594,20 @@ def test_is_redacted_key_guard():
     assert mod._is_redacted_key("foo.pdf") is False
     # marker only counts when it's the stem suffix, not anywhere in the name
     assert mod._is_redacted_key("foo(REDACTED)extra.pdf") is False
+
+
+def test_is_hook_written_copy_signals():
+    mod = _load()
+    copy = mod._is_hook_written_copy
+    # The hook's own metadata is enough on its own, whatever the name or profile.
+    assert copy({"submission_source": "pii-anonymizer"}, "foo.pdf", "t") is True
+    # Any other submission source is not this hook's.
+    assert copy({"submission_source": "test-studio"}, "foo.pdf", "t") is False
+    # The fallback needs both the companion profile and the marker.
+    assert copy({"config_version": "t"}, "foo(REDACTED).pdf", "t") is True
+    assert copy({"config_version": "s"}, "foo(REDACTED).pdf", "t") is False
+    assert copy({"config_version": "t"}, "foo.pdf", "t") is False
+    assert copy({}, "foo(REDACTED).pdf", "t") is False
 
 
 def test_a_failed_sidecar_write_still_writes_the_copy(monkeypatch, caplog):

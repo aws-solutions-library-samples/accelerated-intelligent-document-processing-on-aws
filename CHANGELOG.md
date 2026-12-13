@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **In Redact copy and stop mode the PII Anonymizer stops a document it cannot redact instead of processing it unredacted, and a file name no longer exempts a document from redaction.** A document in a format the hook cannot redact now fails with a message naming its extension and the supported types, and its original is kept; in Redact copy and continue mode the original is still processed and the hook logs that no redacted copy was made. A document whose name ends with the `(REDACTED)` marker is now redacted like any other; the hook recognises its own redacted copies by metadata it writes on them. The extension's version is 0.2.16. See [Formats](docs/extensions/pii-anonymizer.md#formats).
+
 ## [0.6.17]
 
 ### Added
