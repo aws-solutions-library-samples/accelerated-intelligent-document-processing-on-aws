@@ -4,14 +4,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.23 |
-| **Last Updated** | 2026-12-05 |
-| **Applies to release** | v0.6.16 |
-| **Last reviewed against version** | 0.6.16 |
+| **Version** | 3.24 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
+| **Last reviewed against version** | 0.6.17 |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
 | **Architecture** | Unified (Pipeline + BDA modes), API Gateway REST transport |
 | **Methodology** | STRIDE |
-| **Total Threats** | 124 |
+| **Total Threats** | 132 |
 | **Classification** | Internal |
 
 > **`Last reviewed against version` is a gated field.** It records the release
@@ -30,13 +30,13 @@ This directory contains the comprehensive threat model for the GenAI IDP Acceler
 
 | Metric | Value |
 |--------|-------|
-| Threats identified | **124** |
+| Threats identified | **132** |
 | Critical risk (8–9) | 8 |
-| High risk (6–7) | 33 |
-| Medium risk (3–5) | 63 |
-| Low risk (1–2) | 20 |
-| Mitigated | 63 (51%) |
-| Partially mitigated | 56 (45%) |
+| High risk (6–7) | 34 |
+| Medium risk (3–5) | 69 |
+| Low risk (1–2) | 21 |
+| Mitigated | 64 (48%) |
+| Partially mitigated | 63 (48%) |
 | Open (real gap, needs work) | **1 (1%)** |
 | Accepted risk | 4 (3%) |
 
@@ -85,7 +85,7 @@ same mistake as one that reports an intention as a control.
 
 | ID | Threat | Fix in flight | Where |
 |----|--------|---------------|-------|
-| CHAT.T03 | Chat streaming Function URL enforces neither RBAC group nor session ownership | **Closed**: the endpoint verifies the caller's Cognito ID token, applies the group checks from it, and records an owner per session in `ChatSessionOwnersTable`; live cells pending their first run | [companion-chat.md](feature-threats/companion-chat.md) |
+| CHAT.T03 | Chat streaming Function URL enforces neither RBAC group nor session ownership | **Closed**: the endpoint verifies the caller's Cognito ID token, applies the group checks from it, and records an owner per session in `ChatSessionOwnersTable`; live cells in `make api-test` | [companion-chat.md](feature-threats/companion-chat.md) |
 | CHAT.T06 | `/chat/agent` prefers a client-supplied `callerSub` over the SigV4-derived one | **Closed**: no route reads an identity from the request body | [companion-chat.md](feature-threats/companion-chat.md) |
 | HOOK.T07 | `onError: fail` does not halt the workflow at six of the seven hook points | **issue #919** — **closed**: terminal at all seven | [lambda-hooks.md](feature-threats/lambda-hooks.md) |
 | SDK.T05 | The shipped CloudFormation deployment service role is broad by design | **issue #927** — **closed on IAM**: role and policy writes and `iam:PassRole` are confined to the stack-name prefix with a required permissions boundary; `cloudformation:*` and the service-wide wildcards remain | [sdk-cli.md](feature-threats/sdk-cli.md) |
@@ -110,61 +110,37 @@ rule about the *matcher*).
 
 A threat model that claims to have been re-reviewed should say how deeply. Each
 document's **Applies to release** row records the release it was last verified
-against as a whole, and the rows deliberately differ: a blanket version bump across
-every document would assert reviews that did not happen, which is the failure mode
-the currency gate exists to prevent.
+against as a whole, and a row moves only when its document was checked whole: a
+blanket version bump across every document would assert reviews that did not
+happen, which is the failure mode the currency gate exists to prevent.
 
-In the v3.19 currency pass (against 0.6.16, covering the 0.6.15 release and the
-0.6.16 cycle) these documents were checked as a whole against the current
-templates, `scripts/api_rbac_expectations.yaml` and the source they cite, and
-their rows read v0.6.16:
-[`architecture/system-overview.md`](architecture/system-overview.md),
-[`architecture/data-flows.md`](architecture/data-flows.md),
-[`feature-threats/agent-analysis.md`](feature-threats/agent-analysis.md),
-[`feature-threats/companion-chat.md`](feature-threats/companion-chat.md),
-[`feature-threats/feature-platform.md`](feature-threats/feature-platform.md),
-[`feature-threats/knowledge-base.md`](feature-threats/knowledge-base.md),
-[`feature-threats/mcp-integration.md`](feature-threats/mcp-integration.md),
-[`feature-threats/rbac-authentication.md`](feature-threats/rbac-authentication.md),
-[`feature-threats/review-queues.md`](feature-threats/review-queues.md),
-[`feature-threats/sdk-cli.md`](feature-threats/sdk-cli.md),
-[`feature-threats/tenant-isolation.md`](feature-threats/tenant-isolation.md) and
-[`feature-threats/web-ui.md`](feature-threats/web-ui.md).
-
-Inside documents that were otherwise carried forward, named entries were
-re-verified against current code in the same pass, and each document's row stays
-at the release it was last verified against as a whole: HOOK.T06 to HOOK.T10 in
-[`lambda-hooks.md`](feature-threats/lambda-hooks.md); RPT.T01 and RPT.T02 in
-[`reporting-analytics.md`](feature-threats/reporting-analytics.md); and PM.T01,
-PM.T06 and PM.T08 in [`architecture/pipeline-mode.md`](architecture/pipeline-mode.md).
-
-The v3.20 pass (2026-11-24) read the changes merged to `develop` after v3.19 —
-review routing and its DMN import, the new review outcomes and the Apply Review
-Changes step, reprocess start steps, `TenantSelection`, `CustomerManagedKmsKeyArn`
-and the retained stack key, `ManageApiGatewayAccountSettings`, document
-attributes, the input-bucket version purge, the Strands Decider extension, the
-Terraform S3 state backend and versions index, prefix-mapping history and the
-exact-name `submission-source` exemption, and Quick Start's Admin-only and
-server-side switch — against the code and templates. It added HITL.T06, PM.T10
-and FEAT.T06 and updated the entries those changes touch, named in the Version
-History row below. It did not re-verify any document as a whole beyond those
-entries; each document's **Applies to release** row is unchanged by it.
-
-The remaining documents were **carried forward**: their content was reconciled for
-counts, cross-references and any claim contradicted by the documents above, but
-their threat entries were not individually re-verified against source in this
-pass. These are [`architecture/bda-mode.md`](architecture/bda-mode.md),
-[`feature-threats/jobs-api.md`](feature-threats/jobs-api.md),
-[`feature-threats/pii-anonymization.md`](feature-threats/pii-anonymization.md),
-[`feature-threats/seller-entitlement-service.md`](feature-threats/seller-entitlement-service.md),
-the deliverables, the risk matrix, the STRIDE analysis and the glossary.
+In the v3.24 currency pass (against 0.6.17, covering the 0.6.17 release) every
+document that carries the row was checked as a whole — each threat entry, its
+mitigations and residuals, and each stated count, parameter, operation and file
+path — against the templates (`template.yaml` and every nested stack, including
+`nested/workflows`), `scripts/api_rbac_expectations.yaml`, the resolver, library
+and feature-platform source they cite and the 0.6.17 `CHANGELOG.md` section, and
+their rows read v0.6.17. That covers the four architecture documents, the sixteen
+feature-threat documents including the new
+[`feature-threats/workflows.md`](feature-threats/workflows.md), the executive
+summary, the implementation guide, the risk matrix, the STRIDE analysis and the
+glossary. Three things the pass did not do: nothing was measured against a
+deployed stack; the `Evidence` citations were checked to resolve, not matched to
+each mitigation they sit beside, so every row that said `UNVERIFIED` still does;
+and the Workflows paths that the
+[Workflows design](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/docs/workflows-design.md)
+lists as not yet run on a deployed stack were read from code and tests only. The
+version-pinned historical review
+([`deliverables/security-review-v0.3.15-to-v0.5.5.md`](deliverables/security-review-v0.3.15-to-v0.5.5.md))
+and the Talos engagement reports are records of their own dates and were not
+re-reviewed.
 
 ## Directory Structure
 
 ```
 security/threat-modeling/
 ├── README.md                                    ← You are here
-├── threat-id-glossary.md                        ← All 124 threat IDs with cross-references
+├── threat-id-glossary.md                        ← All 132 threat IDs with cross-references
 │
 ├── architecture/                                ← System architecture & data flows
 │   ├── system-overview.md                       ← Unified architecture, components, trust boundaries
@@ -188,7 +164,8 @@ security/threat-modeling/
 │   ├── jobs-api.md                              ← Machine-to-machine Jobs API threats (JOB) [new in 3.0]
 │   ├── pii-anonymization.md                     ← Preprocessing hook + PII redaction (PII)  [new in 3.0]
 │   ├── review-queues.md                         ← HITL review queues, Inbox, finalize (HITL) [new in 3.12]
-│   └── tenant-isolation.md                      ← Tenants sharing one stack (TEN)            [new in 3.16]
+│   ├── tenant-isolation.md                      ← Tenants sharing one stack (TEN)            [new in 3.16]
+│   └── workflows.md                             ← Workflows preview (WF)                     [new in 3.24]
 │
 ├── threat-analysis/                             ← Cross-cutting analysis
 │   ├── stride-analysis.md                       ← Full STRIDE analysis across all components
@@ -238,11 +215,12 @@ security/threat-modeling/
 - **[Seller Entitlement Service](feature-threats/seller-entitlement-service.md)** — Seller-side activation endpoint; identity spoofing, key compromise, wrong-account deploy
 - **[Review Queues](feature-threats/review-queues.md)** — Reviewer-controlled output, Inbox and status-object disclosure, resolver grants
 - **[Tenant Isolation](feature-threats/tenant-isolation.md)** — Cross-tenant access in a shared stack, access-point delegation, external tenant grants
+- **[Workflows](feature-threats/workflows.md)** — Workflow IAM API admission, definitions as code, group-only scope, DMN guards, verdicts from extracted values
 
 ### Cross-Cutting Analysis
 - **[STRIDE Analysis](threat-analysis/stride-analysis.md)** — Full STRIDE across all components
 - **[Risk Matrix](risk-assessment/risk-matrix.md)** — Complete risk register with scoring and recommendations
-- **[Threat ID Glossary](threat-id-glossary.md)** — All 124 threat IDs with quick reference
+- **[Threat ID Glossary](threat-id-glossary.md)** — All 132 threat IDs with quick reference
 
 ### Implementation & Testing
 - **[Implementation Guide](deliverables/implementation-guide.md)** — Security controls, configuration, and checklists
@@ -261,7 +239,7 @@ security/threat-modeling/
 | MCP | MCP Integration | 7 | Critical (8) | [mcp-integration.md](feature-threats/mcp-integration.md) |
 | KB | Knowledge Base | 4 | High (6) | [knowledge-base.md](feature-threats/knowledge-base.md) |
 | AUTH | Authentication/RBAC | 16 | High (6) | [rbac-authentication.md](feature-threats/rbac-authentication.md) |
-| SDK | SDK/CLI | 9 | High (6) | [sdk-cli.md](feature-threats/sdk-cli.md) |
+| SDK | SDK/CLI | 10 | High (6) | [sdk-cli.md](feature-threats/sdk-cli.md) |
 | HOOK | Lambda Hooks | 10 | Critical (8) | [lambda-hooks.md](feature-threats/lambda-hooks.md) |
 | UI | Web UI | 7 | High (6) | [web-ui.md](feature-threats/web-ui.md) |
 | RPT | Reporting/Analytics | 8 | High (6) | [reporting-analytics.md](feature-threats/reporting-analytics.md) |
@@ -271,6 +249,7 @@ security/threat-modeling/
 | SELL | Seller Entitlement Service | 10 | Very High (9) | [seller-entitlement-service.md](feature-threats/seller-entitlement-service.md) |
 | HITL | Review Queues | 7 | Medium (3) | [review-queues.md](feature-threats/review-queues.md) |
 | TEN | Tenant Isolation | 5 | High (6) | [tenant-isolation.md](feature-threats/tenant-isolation.md) |
+| WF | Workflows | 7 | High (6) | [workflows.md](feature-threats/workflows.md) |
 
 ## Top Priority Threats
 
@@ -352,6 +331,7 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.24 | 2026-12-13 | **Re-reviewed against 0.6.17.** `Last reviewed against version` moves 0.6.16 → 0.6.17, and every document's **Applies to release** row reads v0.6.17; "What reviewed covers" above says what the pass checked and what it did not. **Workflows get their own prefix and document.** The 0.6.17 Workflows preview (`EnableWorkflows=true`) adds a SigV4-only API with principals of its own, state machines built from customer-authored definitions, DMN evaluation, S3 and SQS triggers and case data, so [`workflows.md`](feature-threats/workflows.md) adds **WF.T01** (a service principal admitted to the Workflow IAM API; Low × High = 3), **WF.T02** (a definition directs model calls, queue messages and document processing; 3), **WF.T03** (workflows and cases are not narrowed by configuration-profile or tenant scope; Medium × Medium = 4), **WF.T04** (a DMN model carries code or exhausts the engine; 3), **WF.T05** (untrusted document content and model output decide a verdict; Medium × High = 6), **WF.T06** (intake objects, source queues and records start cases and feed them data; 3) and **WF.T07** (case data and workflow resources outlive their use; 2), all *Partially Mitigated*. The system overview gains trust boundary TB9 and the Workflows IAM route in §5.2, and the data flows gain §5.4. **SDK.T10** (the default artifacts bucket name held by another account; 3, *Mitigated*) records the 0.6.17 owner check. **Mitigations that the code and templates do not implement as described are restated as what they do implement**, in the system overview, the data flows, the executive summary, the implementation guide, the STRIDE analysis and the Pipeline, BDA, hooks, Jobs API, companion chat and Reporting/Analytics documents; the corrections are to the documents' wording, not to the threats' ratings. STRIDE rows for CHAT.T06 and HOOK.T07 now match their *Mitigated* status. **0.6.17 changes recorded on existing entries:** document attributes in prompts, attribute mappings and the attribute index (PM.T10, AUTH.T07, TEN.T01); `identity.idToken` in every resolver event (AUTH.T15, data flows); passive-type content serving (UI.T01, UI.T06); Test Studio run documents hidden from Viewers and Reviewers; review results, reroute, questionnaires and workflow case items (HITL.T01–HITL.T04, HOOK.T02); the run plan of the second review execution (HOOK.T04 and the hook-point table); Knowledge Base conversations bound to their owner (AUTH.T09); the new MCP tools `lookup_documents` and `review_results` and deferred credential tasks (MCP.T01, MCP.T03, MCP.T05, MCP.T06); SDK chat opt-in sessions and operator scope (AGT.T05, AGT.T06); Chat with Document's model check (CHAT.T05); extension help panel, navigation and landing page (FEAT.T01, FEAT.T02); per-principal Jobs API reads (JOB.T01) and what the Jobs API stack test covers (JOB.T02); the PII Config Pairing wizard and which documents are redacted (PII.T01–PII.T03, PII.T05); and Terraform provider upgrades and inline-policy naming (SDK.T07, SDK.T08). HITL.T07 is added to the risk register and glossary, where its row was missing. Measured counts are re-derived: routable operations, tables, buckets, queues, log groups and alarms. Counts move 124 → 132; High 33 → 34, Medium 63 → 69, Low 20 → 21; Mitigated 63 → 64, Partially Mitigated 56 → 63; Spoofing 17 → 19, Tampering 52 → 56, Repudiation 8 → 9, Information Disclosure 50 → 54, Denial of Service 22 → 23, Elevation of Privilege 43 → 46. No status or score of an existing entry changed. |
 | 3.23 | 2026-12-05 | **A control change, not a re-review — `Last reviewed against version` stays at 0.6.16.** **SDK.T07** (`feature-threats/sdk-cli.md`): `idp-cli deploy --terraform` reads an S3 module signed first and, if S3 refuses (`AccessDenied` or 403), unsigned; Terraform now runs the checked zip extracted into the deployment directory's `.idp-module/` instead of downloading it again through the `s3::` getter. The residual "Terraform downloads the module again with no checksum pinned in `source`" is removed, because that download no longer happens. The Attack Vector's window between the SDK's check and Terraform's download is replaced by write access to the deployment directory's `.idp-module/`. Two residuals are added: an explicit S3 `Deny` on a public module, pointer or versions index no longer stops the read, and `.idp-module/` is the directory's only copy of the module. No threat is added or removed, and SDK.T07's rating and status are unchanged. |
 | 3.22 | 2026-12-01 | **A control change, not a re-review — `Last reviewed against version` stays at 0.6.16.** **UI.T01** (`feature-threats/web-ui.md`): the Web UI content security policy no longer carries `'unsafe-inline'` or `'unsafe-eval'` in `script-src`, in either hosting mode, so inline script and string evaluation do not run; the residual risk, the CSP control row and the open-items row are updated, and the policy text is corrected wherever it was quoted (`feature-platform.md` FEAT.T01, `system-overview.md`, `data-flows.md`, `implementation-guide.md`, `risk-matrix.md`). UI.T01 stays *Partially Mitigated* at Medium × High = 6: same-origin script, including feature bundles, and the jsDelivr `/npm/` path are still admitted, `style-src` keeps `'unsafe-inline'`, and React escaping remains the control of record. **UI.T06**: the per-document read check now covers the Evaluation Baseline bucket as well as Input and Output, and every allow-listed bucket has a declared read rule. **UI.T02**: `uploadDocument` mints only for the Input, Output and Evaluation Baseline buckets, an Output or Baseline key must belong to a tracked document in the caller's scope, and upload file names must be plain names. **AUTH.T07** and the role tables (`rbac-authentication.md`, `implementation-guide.md`): writing `default`, a stack-managed profile or a new profile is Admin-only on every route that writes one, decided from the stored profile, and a revision a prefix mapping pins cannot be deleted. **TEN.T01**: delete, reprocess, version delete and copy-to-baseline act only on the named document's own objects. **RPT.T04**, **RPT.T05** and **RPT.T07** (`reporting-analytics.md`), and `data-flows.md` and `system-overview.md`: copy-to-baseline refuses a key with no document, a document still processing and a Test Studio run's document; an Author is refused every label write on a test-set document with a review copy; `_editHistory` is built by the server; an Author discovers only into an existing profile other than `default` or a stack-managed one. `review-queues.md` and `data-flows.md`: on a production document `completeSectionReview` refuses a finished review and a non-Admin who does not own the review. No threat is added or removed, and no rating or status changes. |
 | 3.21 | 2026-11-28 | **A control change, not a re-review — `Last reviewed against version` stays at 0.6.16.** **AGT.T06** (`feature-threats/agent-analysis.md`) and **MCP.T01** (`feature-threats/mcp-integration.md`) now credit the opt-in-agent selection and `SessionAgentGate` on every route that builds the orchestrator, not only the two Agent Chat processors: the `submitAgentQuery` processor (`src/lambda/agent_processor`), where selecting an opt-in agent is the opt-in and the gate lasts one job, and the SDK/CLI chat, where the opt-in kinds need `idp-cli chat --enable-code-intelligence` / `--enable-external-mcp-agents` and Quick Start is never included. All routes take both from `orchestrator_selection`. AGT.T06's and MCP.T01's Evidence add `tests/unit/lambdas/test_agent_processor_session_gate.py::test_code_intelligence_is_refused_after_analytics_in_the_same_job` and the SDK's `test_the_orchestrator_gets_the_session_gate`, and MCP.T01's also the `orchestrator_selection` unit test. No threat is added or removed, and no rating changes. |

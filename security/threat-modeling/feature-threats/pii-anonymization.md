@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.1 |
-| **Last Updated** | 2026-09-20 |
-| **Applies to release** | v0.6.3 |
+| **Document Version** | 1.2 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Feature** | `preprocessing` pipeline hook + bundled PII Anonymization extension |
 | **Classification** | Internal |
 
@@ -35,7 +35,11 @@ de-identified content. Two modes:
 - *redact copy and continue* — original + redacted proceed as separate documents,
   partitioned by `allowedConfigVersions` RBAC
 
-A **Config Pairing** wizard clones a config version into a matched pair. A
+A **Config Pairing** wizard builds a matched pair from an existing base profile: an
+initiating profile carrying the preprocessing hook, and a companion profile with the
+base's settings and preprocessing switched off, so the redacted copy does not run a
+hook inherited from `default`. Redaction applies only to documents processed under
+the initiating profile. A
 **Redaction Report** tab shows a metadata-only audit; the original→synthetic PII
 mapping is **opt-in**, stored in a feature-owned encrypted DynamoDB table, and
 RBAC-gated. Flagged **experimental**.
@@ -73,7 +77,7 @@ flowchart TD
 | **Severity** | Medium (exposure is to an AWS-managed AI service inside TB4, not to a third party outside the account) |
 | **Affected Components** | `PiiAnonymizerHookFunction`, Amazon Bedrock / `bedrock-mantle` |
 | **Mitigations** | This limitation is **explicitly documented** in the feature docs and CHANGELOG rather than glossed over ("the redaction step itself uses a Bedrock model to *detect* the PII, so PII does transit that single detection call"). Exposure is to Bedrock within the customer's own AWS account boundary under TLS and IAM, with no training use. Crucially, the reduction is real for the **rest** of the pipeline: classification, extraction, assessment, and summarization — including their prompts, logs, and *stored results* — operate only on de-identified content, so the number of places PII is persisted drops substantially. |
-| **Status** | **Accepted, documented residual exposure.** Recommend deployments with strict vendor constraints pin the detection model explicitly and verify it against their approved-model list. |
+| **Status** | **Accepted, documented residual exposure.** The redacted copy carries the original's document attributes unredacted, so attribute keys a companion profile lists in `classification.prompt_attributes` or `extraction.prompt_attributes` reach the models with their values. Recommend deployments with strict vendor constraints pin the detection model explicitly and verify it against their approved-model list. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### PII.T02: Redaction Loop / Re-Entrancy via Input-Bucket Writeback
@@ -88,8 +92,8 @@ flowchart TD
 | **Likelihood** | Low (guard present) |
 | **Severity** | Medium |
 | **Affected Components** | `PiiAnonymizerHookFunction`, S3 Input Bucket, EventBridge, Queue Sender |
-| **Mitigations** | The redacted copy carries a `(REDACTED)` marker in its name and the hook implements an explicit **re-entrancy guard** against redaction loops. The host's concurrency counter (DynamoDB) and SQS bound total in-flight executions even if a loop began, and CloudWatch alarms surface abnormal execution rates. Trailing-slash pseudo-objects are skipped by the Queue Sender. |
-| **Residual risk** | The guard is **name-based**, which is inherently weaker than a metadata/tag-based check (a user-uploaded file legitimately containing `(REDACTED)` in its name would be treated as already-processed and skipped — a false negative that silently leaves a document un-redacted). Prefer an S3 object tag or metadata key as the authoritative marker, with the filename as a human-readable hint only. |
+| **Mitigations** | The redacted copy is written under the companion profile, whose preprocessing the wizard switches off, so the hook does not run on the copy; the copy also carries `submission-source: pii-anonymizer`, which exempts it from prefix and attribute mappings, so no mapping moves it onto the initiating profile. A `(REDACTED)` marker in the copy's name is a second, filename-based **re-entrancy guard** against redaction loops. The host's concurrency counter (DynamoDB) and SQS bound total in-flight executions even if a loop began, and CloudWatch alarms surface abnormal execution rates. Trailing-slash pseudo-objects are skipped by the Queue Sender. |
+| **Residual risk** | The filename guard is **name-based**, which is inherently weaker than a metadata/tag-based check (a user-uploaded file legitimately containing `(REDACTED)` in its name would be treated as already-processed and skipped — a false negative that silently leaves a document un-redacted). Prefer an S3 object tag or metadata key as the authoritative marker, with the filename as a human-readable hint only. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### PII.T03: Redaction Bypass — Un-Redacted Document Processed on Hook Failure
@@ -104,8 +108,8 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | Pipeline hooks dispatcher, `PiiAnonymizerHookFunction`, workflow state machine |
-| **Mitigations** | **The design is fail-closed**: `onError: fail` is **terminal** — a failed hook stops the execution rather than falling through to processing the un-preprocessed original. This is the correct posture and is the key control for this threat. The hook is provisioned with a deliberately heavy timeout/memory allocation because vision/LLM detection over a multi-page document is expensive, reducing spurious timeouts. `PREPROCESSING` is a distinct, visible document status (abortable like other in-flight statuses), so a stuck document is observable rather than silent. In *redact copy and stop* mode the original is deleted, so there is no un-redacted copy left to process. |
-| **Residual risk** | Fail-closed behavior depends on the hook being configured with `onError: fail`; an operator who sets a permissive `onError` re-opens this. Recommend documenting `onError: fail` as **mandatory** for redaction use cases (as opposed to optional enrichment hooks) and, ideally, validating it at config-import time when the registered hook is the PII feature. |
+| **Mitigations** | **The design is fail-closed**: `onError: fail` is **terminal** — a failed hook stops the execution rather than falling through to processing the un-preprocessed original. This is the correct posture and is the key control for this threat. The hook is provisioned with a deliberately heavy timeout/memory allocation because vision/LLM detection over a multi-page document is expensive, reducing spurious timeouts. `PREPROCESSING` is a distinct, visible document status (abortable like other in-flight statuses), so a stuck document is observable rather than silent. In *redact copy and stop* mode the host deletes the original, every S3 version and its tracking record after the hook halts the run. |
+| **Residual risk** | Fail-closed behavior depends on the hook being configured with `onError: fail`; an operator who sets a permissive `onError` re-opens this. Recommend documenting `onError: fail` as **mandatory** for redaction use cases (as opposed to optional enrichment hooks) and, ideally, validating it at config-import time when the registered hook is the PII feature. Redaction applies only to documents that resolve to the initiating profile and to the formats the feature supports ([Which documents are redacted](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/docs/extensions/pii-anonymizer.md#which-documents-are-redacted)): an upload naming another profile, a prefix or attribute mapping, a Test Studio run, or a reprocess under another profile processes the document without the hook. A reprocess that names no profile keeps each document on the profile it was last processed under, so activating the initiating profile or moving a mapping does not move earlier documents onto it; a reprocess that names the initiating profile in stop mode runs the hook and deletes the original. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### PII.T04: Redaction Mapping Table as a Re-Identification Oracle
@@ -136,8 +140,8 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | Medium |
 | **Affected Components** | Config Pairing wizard, host config APIs, `allowedConfigVersions` |
-| **Mitigations** | The **Config Pairing wizard** clones an existing version into the matched pair via host config APIs rather than requiring manual construction, which removes the most likely source of hand-configuration error. The redacted copy is tagged to re-process under the **companion** version automatically. `allowedConfigVersions` enforcement is server-side and regression-gated (AUTH.T07). Choosing *redact copy and stop* eliminates this threat entirely — the original is deleted. |
-| **Residual risk** | Correctness depends on the operator's group/scope assignments, which the feature cannot validate. Recommend *redact copy and stop* as the default for deployments whose goal is that PII never be readable, reserving *continue* for cases needing the original retained. Note this threat inherits UI.T06: a scoped user can still read out-of-scope **object bytes** via `getFilePresignedUrl`, which bypasses `allowedConfigVersions` — so config-version pairing is **not** a complete boundary until UI.T06 is closed. |
+| **Mitigations** | The **Config Pairing wizard** builds the matched pair from the chosen base profile, with preprocessing off on the companion, through host config APIs rather than requiring manual construction, and rewrites both profiles when run again on the same base, which removes the most likely source of hand-configuration error. The redacted copy is tagged to re-process under the **companion** version automatically. `allowedConfigVersions` enforcement is server-side and regression-gated (AUTH.T07). Choosing *redact copy and stop* eliminates this threat entirely — the original is deleted. |
+| **Residual risk** | Correctness depends on the operator's group/scope assignments, which the feature cannot validate. Recommend *redact copy and stop* as the default for deployments whose goal is that PII never be readable, reserving *continue* for cases needing the original retained. For a caller whose `allowedConfigVersions` is set, the object-read operations apply the same scope to the document owning an Input- or Output-bucket key, so the partition holds for scoped users; a caller with no scope set can read both profiles' documents, which is UI.T06's residual. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ## 4. Security Controls Summary
@@ -154,7 +158,7 @@ flowchart TD
 | **Config Pairing wizard** | Automated companion-version cloning instead of manual setup | PII.T05 |
 | **Visible `PREPROCESSING` status** | Distinct, abortable status makes a stuck/failed hook observable | PII.T03 |
 | **Metadata-only default report** | Redaction Report shows no PII unless the gated mapping view is used | PII.T04 |
-| **Hook tag gating** | Dispatcher only invokes Lambdas tagged `idp:feature-id` | FEAT.T03 |
+| **Hook tag gating** | Dispatcher invokes only same-account, same-Region Lambdas tagged `idp:feature-id` or named `GENAIIDP-*` | FEAT.T03 |
 
 ## 5. Open Items
 
