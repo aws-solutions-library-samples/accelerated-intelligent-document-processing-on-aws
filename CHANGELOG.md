@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Terraform property parity (`make terraform-parity`) no longer reports differences two identical deployments always have.** The comparison now pairs list elements by key (EventBridge targets, inline policies, integration responses) and reports a difference at that element's path, substitutes every generated attribute of a paired resource (a CloudFront domain, function URL, stream ARN, root resource id, custom resource attribute), reads nested stack names and stack ARNs the same on both sides, and skips wait condition handles; the baseline explains the remaining Terraform-by-design differences. See [terraform/README.md](terraform/README.md).
+
 ## [0.6.17]
 
 ### Added
