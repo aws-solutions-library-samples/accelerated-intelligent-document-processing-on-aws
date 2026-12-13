@@ -15,7 +15,7 @@
 Agent Analysis provides a multi-agent AI system for interactive document data analysis. It includes:
 - **Orchestrator Agent**: Routes user queries to specialized agents
 - **Analytics Agent**: Executes SQL queries via Amazon Athena and generates Python visualizations in the AWS-managed Bedrock AgentCore Code Interpreter
-- **Error Analyzer Agent**: Diagnoses processing failures from logs, execution history and tracking records
+- **Error Analyzer Agent**: Diagnoses processing failures from logs, execution history and tracking records. Its tools read this stack's services only and the named document's log lines, and its system-performance tool caps how far back it reads traces, at 24 hours, and marks a result as partial when more remain
 - **Code Intelligence Agent**: Answers questions about the accelerator's code by querying a public DeepWiki endpoint
 - **External MCP Agents**: Tool integrations registered from the `ExternalMCPAgentsSecret` Secrets Manager secret, which send their query to a server outside the deployment
 

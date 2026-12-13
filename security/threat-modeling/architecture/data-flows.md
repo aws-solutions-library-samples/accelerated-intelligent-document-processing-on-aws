@@ -954,7 +954,7 @@ sequenceDiagram
   `IDP/Workflows` carry no case data. Workflow functions run outside a VPC.
 
 **Trust boundary crossings**: TB1→TB3 (Cognito route); in-account service
-principal→TB9 (IAM route); TB9→TB3 (Input, Output and Test Set reads, `workflows/`
+principal→TB9 (IAM route); TB9→TB3 (Input and Output reads, Test Set reads for calibration cases, `workflows/`
 submissions, `HITLTable` case items, tracking and configuration reads); TB9→TB4
 (agent steps); TB9→customer queues (actions and triggers). See WF.T01–WF.T07.
 
