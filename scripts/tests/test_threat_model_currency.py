@@ -277,6 +277,120 @@ class TestEndToEnd:
 
 
 @pytest.mark.unit
+class TestMainOnASyntheticCorpus:
+    """``main()`` end to end, in process, on a corpus this test writes.
+
+    The live tree cannot exercise every branch: after a review that verified every
+    document whole it holds no stale document, and it never holds a broken README.
+    Each case below points the gate's four paths at a throwaway tree and checks the
+    exit code and what is printed.
+    """
+
+    CHANGELOG_TEXT = (
+        "# Changelog\n\n## [Unreleased]\n\n## [0.6.8]\n\n## [0.6.7]\n\n"
+        "## [0.6.6]\n\n## [0.6.5]\n"
+    )
+
+    def _corpus(self, gate, tmp_path, monkeypatch, *, reviewed="0.6.8",
+                version="0.6.9.dev1", docs=None, readme=None):
+        corpus = tmp_path / "security" / "threat-modeling"
+        (corpus / "feature-threats").mkdir(parents=True)
+        if readme is None:
+            readme = (
+                f"| **Applies to release** | v{reviewed} |\n"
+                f"| **Last reviewed against version** | {reviewed} |\n"
+            )
+        (corpus / "README.md").write_text(readme, encoding="utf-8")
+        for name, body in (docs or {}).items():
+            (corpus / "feature-threats" / name).write_text(body, encoding="utf-8")
+        (tmp_path / "VERSION").write_text(version + "\n", encoding="utf-8")
+        (tmp_path / "CHANGELOG.md").write_text(self.CHANGELOG_TEXT, encoding="utf-8")
+        monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(gate, "VERSION_FILE", tmp_path / "VERSION")
+        monkeypatch.setattr(gate, "CHANGELOG", tmp_path / "CHANGELOG.md")
+        monkeypatch.setattr(gate, "THREAT_MODEL_README", corpus / "README.md")
+        return corpus
+
+    def test_a_stale_document_is_listed_and_does_not_fail(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(
+            gate,
+            tmp_path,
+            monkeypatch,
+            docs={
+                "stale.md": "| **Applies to release** | v0.6.5 |\n",
+                "current.md": "| **Applies to release** | v0.6.8 |\n",
+                "no-row.md": "# A document without the row\n",
+                "unreadable.md": "| **Applies to release** | someday |\n",
+            },
+        )
+        assert gate.main() == 0
+        out = capsys.readouterr().out
+        assert "note: 1 threat-model document(s)" in out
+        assert "advisory only" in out
+        assert (
+            "security/threat-modeling/feature-threats/stale.md — last verified "
+            "against 0.6.5, 4 behind"
+        ) in out
+        for skipped in ("current.md", "no-row.md", "unreadable.md"):
+            assert skipped not in out
+        assert "threat model is current: reviewed against 0.6.8" in out
+
+    def test_no_stale_document_prints_no_note(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(
+            gate,
+            tmp_path,
+            monkeypatch,
+            docs={"current.md": "| **Applies to release** | v0.6.8 |\n"},
+        )
+        assert gate.main() == 0
+        out = capsys.readouterr().out
+        assert "advisory only" not in out
+        assert "threat model is current" in out
+
+    def test_a_readme_too_far_behind_fails_and_names_the_skipped_releases(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(gate, tmp_path, monkeypatch, reviewed="0.6.6")
+        assert gate.main() == 1
+        err = capsys.readouterr().err
+        assert "Threat model currency gate FAILED" in err
+        assert "Releases shipped since the last review: 0.6.7, 0.6.8, 0.6.9" in err
+
+    def test_an_uninterpretable_reviewed_version_is_an_error(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(gate, tmp_path, monkeypatch, reviewed="soon")
+        assert gate.main() == 1
+        assert "ERROR:" in capsys.readouterr().err
+
+    def test_an_older_unreleased_reviewed_version_is_a_release_notes_gap(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(gate, tmp_path, monkeypatch, reviewed="0.6.4")
+        assert gate.main() == 1
+        assert "release-notes gap" in capsys.readouterr().err
+
+    def test_a_readme_without_the_field_is_an_error(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(gate, tmp_path, monkeypatch, readme="# no field\n")
+        assert gate.main() == 1
+        assert "Last reviewed against version" in capsys.readouterr().err
+
+    def test_a_missing_input_file_exits_two(
+        self, gate, tmp_path, monkeypatch, capsys
+    ):
+        self._corpus(gate, tmp_path, monkeypatch)
+        (tmp_path / "VERSION").unlink()
+        assert gate.main() == 2
+        assert "not found" in capsys.readouterr().err
+
+
+@pytest.mark.unit
 class TestDiscoverability:
     """The model was unlinked as well as stale. Each assertion below names one
     surface a reader might arrive from; losing any of them puts the corpus back
