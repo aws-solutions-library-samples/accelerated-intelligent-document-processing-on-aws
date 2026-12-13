@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.5 |
-| **Last Updated** | 2026-11-24 |
-| **Applies to release** | v0.6.9 |
+| **Document Version** | 3.6 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
-| **Total Threat IDs** | 124 |
+| **Total Threat IDs** | 132 |
 
 ## 1. Threat ID Naming Convention
 
@@ -33,6 +33,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | **SELL** | Seller Entitlement Service | Seller-account activation endpoint for paid extensions (only doc whose assets belong to the SELLER, not the customer) | [feature-threats/seller-entitlement-service.md](feature-threats/seller-entitlement-service.md) |
 | **HITL** | Review Queues | HITL review queues, the per-user Inbox, the review finalize execution | [feature-threats/review-queues.md](feature-threats/review-queues.md) |
 | **TEN** | Tenant Isolation | Tenants sharing one stack: declarations, `TenantIsolationMode`, `TenantGrantSource`, per-tenant access points | [feature-threats/tenant-isolation.md](feature-threats/tenant-isolation.md) |
+| **WF** | Workflows | Workflows preview: the Workflow API's two routes and service roles, workflow definitions and their steps, DMN decisions, triggers, case data | [feature-threats/workflows.md](feature-threats/workflows.md) |
 
 ## 2. Complete Threat ID Reference
 
@@ -135,7 +136,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 > the threat above. A threat identifier is this model's primary key; two threats
 > sharing one is worse than a renumbering.
 
-### SDK — SDK/CLI (9 threats)
+### SDK — SDK/CLI (10 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -148,6 +149,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | SDK.T07 | Terraform module integrity | Tampering, EoP | 4 (Medium) |
 | SDK.T08 | Destructive Terraform plan or migration | DoS, Tampering | 4 (Medium) |
 | SDK.T09 | MCP credentials managed with AWS credentials | EoP, R | 3 (Medium) |
+| SDK.T10 | The default artifacts bucket name is held by another account | Tampering, ID | 3 (Medium) |
 
 ### HOOK — Lambda Hooks (10 threats)
 
@@ -236,7 +238,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | SELL.T09 | Customer roster disclosure | ID | 4 (Medium) |
 | SELL.T10 | Allow-list bypass left enabled in production | EoP | 4 (Medium) |
 
-### HITL — Review Queues (6 threats)
+### HITL — Review Queues (7 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -246,6 +248,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | HITL.T04 | Resolvers serving Annotator operations hold write grants on authorization and workflow state | EoP | 3 (Medium) |
 | HITL.T05 | Bulk Skip All Reviews releases unreviewed output at scale | Tampering, R, DoS | 3 (Medium) |
 | HITL.T06 | Routing rules and run options decide which documents a person reviews | Tampering, EoP | 3 (Medium) |
+| HITL.T07 | Document history keeps review notes and edited values for the document's retention | ID, Tampering, R | 2 (Low) |
 
 ### TEN — Tenant Isolation (5 threats)
 
@@ -256,6 +259,18 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | TEN.T03 | An external grant source decides tenancy | Spoofing, EoP | 3 (Medium) |
 | TEN.T04 | The sign-in trigger holds UsersTable write under `IdpClaim` | EoP, Tampering | 3 (Medium) |
 | TEN.T05 | Tenant declarations are an authorization input and a single point of failure | Tampering, DoS | 2 (Low) |
+
+### WF — Workflows (7 threats)
+
+| ID | Short Name | STRIDE | Risk |
+|----|-----------|--------|------|
+| WF.T01 | A service principal is admitted to the Workflow IAM API | Spoofing, EoP | 3 (Medium) |
+| WF.T02 | A workflow definition directs model calls, queue messages and document processing | Tampering, ID, EoP | 3 (Medium) |
+| WF.T03 | Workflows and cases are not narrowed by configuration-profile or tenant scope | ID | 4 (Medium) |
+| WF.T04 | A DMN model carries code or exhausts the engine | EoP, DoS | 3 (Medium) |
+| WF.T05 | Untrusted document content and model output decide a case's verdict | Tampering | 6 (High) |
+| WF.T06 | Intake objects, source queues and records start cases and feed them data | Spoofing, Tampering | 3 (Medium) |
+| WF.T07 | Case data and workflow resources outlive their use | ID, R | 2 (Low) |
 
 ## 3. STRIDE Abbreviations
 

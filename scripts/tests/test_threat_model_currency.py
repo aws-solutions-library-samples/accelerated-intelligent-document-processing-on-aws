@@ -232,19 +232,31 @@ class TestEndToEnd:
         assert "build_threat_model.py" in message
         assert "make check-threat-model-currency" in message
 
-    def test_per_document_staleness_is_advisory_only(self, gate):
-        """The corpus deliberately does not claim uniform freshness: most
-        documents were carried forward at the release they were last verified
-        against, and bumping them wholesale would assert reviews that did not
-        happen. So per-document distance is *reported* and must never fail the
-        build — the exit code depends solely on the README's field.
+    def test_per_document_staleness_is_advisory_only(self, gate, tmp_path, monkeypatch):
+        """The corpus deliberately does not claim uniform freshness: a document is
+        carried forward at the release it was last verified against, and bumping
+        documents wholesale would assert reviews that did not happen. So
+        per-document distance is *reported* and must never fail the build — the
+        exit code depends solely on the README's field.
+
+        The reporting half runs on a synthetic corpus rather than on the tree,
+        because whether the tree holds a stale document at all is a property of
+        the latest review: after one that verified every document whole, none is.
         """
-        releases = gate.released_versions(
-            (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        corpus = tmp_path / "security" / "threat-modeling"
+        (corpus / "feature-threats").mkdir(parents=True)
+        (corpus / "README.md").write_text(
+            "| **Applies to release** | v0.6.8 |\n", encoding="utf-8"
         )
-        current = gate.normalize((REPO_ROOT / "VERSION").read_text(encoding="utf-8"))
-        stale = gate.stale_documents(current, releases)
-        assert stale, "expected carried-forward documents to be reported"
+        (corpus / "feature-threats" / "old.md").write_text(
+            "| **Applies to release** | v0.6.5 |\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(gate, "THREAT_MODEL_README", corpus / "README.md")
+        monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+        stale = gate.stale_documents(CURRENT, RELEASES)
+        assert [doc for doc, _, _ in stale] == [
+            "security/threat-modeling/feature-threats/old.md"
+        ]
         assert all(behind > gate.MAX_RELEASES_BEHIND for _, _, behind in stale)
 
         result = subprocess.run(
@@ -254,7 +266,14 @@ class TestEndToEnd:
             cwd=REPO_ROOT,
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "advisory only" in result.stdout
+        live = _load_gate()
+        live_stale = live.stale_documents(
+            live.normalize((REPO_ROOT / "VERSION").read_text(encoding="utf-8")),
+            live.released_versions(
+                (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+            ),
+        )
+        assert ("advisory only" in result.stdout) == bool(live_stale)
 
 
 @pytest.mark.unit

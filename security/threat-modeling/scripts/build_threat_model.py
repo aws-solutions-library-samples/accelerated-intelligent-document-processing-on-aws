@@ -61,6 +61,7 @@ PREFIX_DOCS = {
     "SELL": "Seller Entitlement Service",
     "HITL": "Review Queues",
     "TEN": "Tenant Isolation",
+    "WF": "Workflows",
 }
 
 # Curated per-threat risk + mitigation status. This is the ONLY place status is
@@ -161,6 +162,8 @@ STATUS: dict[str, tuple[int, str]] = {
     "SDK.T07": (4, "Partially Mitigated"),
     "SDK.T08": (4, "Mitigated"),
     "SDK.T09": (3, "Partially Mitigated"),
+    # Low x High: owner-checked requests to the default artifacts bucket.
+    "SDK.T10": (3, "Mitigated"),
     # Hooks
     "HOOK.T01": (4, "Partially Mitigated"),
     "HOOK.T02": (8, "Partially Mitigated"),
@@ -255,6 +258,25 @@ STATUS: dict[str, tuple[int, str]] = {
     # Low x Medium: Admin-only writes, size-bounded index, fail-closed ingest read
     # with an alarm.
     "TEN.T05": (2, "Mitigated"),
+    # Workflows preview (v0.6.17, EnableWorkflows=true). Likelihood x Severity per
+    # entry; every entry is Partially Mitigated on the residual it writes out.
+    # Low x High: account-only SigV4 route, own-API-id check, registered service
+    # roles; direct invoke on the function equals every registered role.
+    "WF.T01": (3, "Partially Mitigated"),
+    # Low x High: Admin-only activation of the compiled draft; tagged queues, one
+    # inference profile, stack buckets only.
+    "WF.T02": (3, "Partially Mitigated"),
+    # Medium x Medium: group-only scope in this release, documented.
+    "WF.T03": (4, "Partially Mitigated"),
+    # Low x High: two DMN guards and an engine role with no service grants; the
+    # engine has default egress.
+    "WF.T04": (3, "Partially Mitigated"),
+    # Medium x High: decisions read values extracted from the submitter's document.
+    "WF.T05": (6, "Partially Mitigated"),
+    # Low x High: bucket and queue write access decides what starts a case.
+    "WF.T06": (3, "Partially Mitigated"),
+    # Low x Medium: production cases do not expire; resources outlive the stack.
+    "WF.T07": (2, "Partially Mitigated"),
 }
 
 BLOCK_RE = re.compile(

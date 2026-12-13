@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **The threat model is re-reviewed against 0.6.17 and covers the Workflows preview.** A new Workflows document records the Workflow API's two routes and service roles, workflow definitions and DMN models, triggers and case data; every document is checked against the 0.6.17 code, and controls that were described differently from how the templates and code implement them are restated as implemented. See [Threat Model](docs/threat-model.md).
+
 ## [0.6.17]
 
 ### Added
