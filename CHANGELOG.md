@@ -11,6 +11,8 @@ SPDX-License-Identifier: MIT-0
 
 - **The Terraform property-parity comparison no longer reports the default stack key as a difference on every bucket, or an empty OPTIONS response template.** `make terraform-parity` now counts a custom resource's attribute under an `Fn::If` only when the branch the deployment took is known, reads a KMS key ARN as its key id before replacing names, never renames a paired resource's own id, and treats a map holding only empty or null values as absent. A bucket encrypted with a different key, or with SSE-S3 instead of KMS, is still reported. See [Terraform deployment](terraform/README.md).
 
+- **The dependency audit can record the triage of an advisory GitHub has not yet tied to a package, and the test-only `reportlab` and `graphql-core` pins move to fixed releases.** An allowlist entry marked `"unmapped": true` moves such an advisory off the review list, is checked by id on every run whatever the advisory's age, and goes stale once the advisory no longer names a pinned version; previously a reviewed advisory could not be recorded and stayed listed beside new ones. The remaining advisories in that list are triaged in the allowlist with their reasons. See [Testing](docs/testing.md).
+
 ## [0.6.18]
 
 Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow documented behaviour for API callers, scripts and some roles; read [v0.6.17 → v0.6.18 Migration](docs/migration-v0617-to-v0618.md) before upgrading if any applies to you.

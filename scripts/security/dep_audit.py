@@ -70,6 +70,14 @@ KNOWN LIMITS
   advisories only, so one that stays unmapped longer than that drops out of the
   report. It needs a GitHub token (the 60-request unauthenticated limit is far
   below what one run uses); without one the section says it was skipped.
+- **An unmapped advisory is triaged with an allowlist entry marked
+  ``"unmapped": true``.** It moves the advisory from the review list to an
+  allowlisted one, and keeps suppressing it once GitHub maps it and OSV reports
+  it. Such an entry is read by id every run, whatever the advisory's age, and is
+  stale when its advisory no longer names a pinned version; on a run that does
+  not read it (``--no-unmapped``, no token, a failed request) it is listed as
+  not checked rather than stale. An unmarked entry never matches an unmapped
+  advisory, since every run that skips the pass would report it stale.
 """
 
 from __future__ import annotations
@@ -414,6 +422,32 @@ def fetch_unreviewed(
     return advisories, sorted(unread)
 
 
+def fetch_unreviewed_by_id(
+    token: str, ids: Iterable[str]
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The unreviewed advisories with these GHSA ids, whatever their age.
+
+    Returns (advisories, unread_ids). This is how an allowlist entry for an
+    unmapped advisory stays checkable once its advisory is older than the
+    ``UNMAPPED_DAYS`` window ``fetch_unreviewed`` reads: without it the entry
+    would match nothing on day 61 and fail as stale although nothing changed.
+    An id that comes back empty is read and absent (withdrawn, or now reviewed,
+    in which case OSV reports it); an id whose request failed is unread, and an
+    unread id is never judged stale.
+    """
+    found: List[Dict[str, Any]] = []
+    unread: List[str] = []
+    for ghsa in sorted(set(ids)):
+        url = f"{GHSA_URL}?type=unreviewed&ghsa_id={ghsa}&per_page=100"
+        try:
+            page, _ = _ghsa_page(url, token)
+        except Exception:  # noqa: BLE001 - any failure costs this id only
+            unread.append(ghsa)
+            continue
+        found.extend(a for a in page if a.get("ghsa_id") == ghsa)
+    return found, unread
+
+
 # "<name> [(aka ...)] [package] [versions] [from <lo>] before|through|<= <hi>" at the
 # start of an advisory summary. Anchoring on the start is what keeps generic package
 # names ("build", "buffer", "requests") from matching the middle of unrelated prose:
@@ -745,22 +779,21 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             elif "allowlist_reason" in f:
                 print(f"    allowlisted: {f['allowlist_reason']}")
 
-    # An entry that suppressed nothing is gating too: its advisory was withdrawn,
-    # or the package was upgraded or removed, and leaving it in place approves the
-    # same id in advance if it is ever reissued or the old version comes back.
-    stale = [
-        {"key": key, **allowlist[key]}
-        for key in sorted(allowlist)
-        if key not in used_keys
-    ]
-
     expiring = [
         {**allowlist[key], "key": key, "expires": date.isoformat()}
         for key, date in sorted(expiry.items())
         if date is not None and 0 <= (date - now).days <= EXPIRY_WARNING_DAYS
     ]
 
-    unmapped: Dict[str, Any] = {"status": "skipped", "findings": []}
+    # Entries marked ``"unmapped": true`` record the triage of an advisory GitHub
+    # has not tied to a package, so only the unmapped pass can find what they
+    # suppress. They are judged stale only by a pass that read their advisory;
+    # anything else (the pass skipped, as GitHub's workflow does, or the
+    # advisory unreadable) leaves them unchecked rather than stale.
+    unmapped_keys = {k for k, e in allowlist.items() if e.get("unmapped")}
+    unchecked_keys = set(unmapped_keys)
+
+    unmapped: Dict[str, Any] = {"status": "skipped", "findings": [], "allowlisted": []}
     if args.no_unmapped:
         unmapped["reason"] = "--no-unmapped"
     else:
@@ -774,18 +807,68 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             # surprise in it must cost the report, never the gate's exit code.
             try:
                 advisories, unread = fetch_unreviewed(token)
-                found, not_affected = match_unmapped(advisories, packages, known)
+                read_ids = {a.get("ghsa_id") for a in advisories}
+                wanted = {
+                    allowlist[k]["id"]
+                    for k in unmapped_keys
+                    if k not in used_keys and allowlist[k]["id"] not in read_ids
+                }
+                extra, unread_ids = (
+                    fetch_unreviewed_by_id(token, wanted) if wanted else ([], [])
+                )
+                found, not_affected = match_unmapped(
+                    advisories + extra, packages, known
+                )
             except Exception as exc:  # noqa: BLE001
                 unmapped["reason"] = f"{type(exc).__name__}: {exc}"
             else:
+                unchecked_keys = {
+                    k for k in unmapped_keys if allowlist[k]["id"] in unread_ids
+                }
+                review, triaged = [], []
+                for f in found:
+                    matched = allowlist_key(
+                        allowlist, f["id"], f["package"], f["ecosystem"]
+                    )
+                    if matched not in unmapped_keys:
+                        # Only a marked entry may suppress one: an unmarked entry
+                        # would read as stale on every run that skips this pass.
+                        review.append(f)
+                        continue
+                    used_keys.add(matched)
+                    reason = allowlist[matched].get("reason", "(no reason given)")
+                    expires = expiry.get(matched)
+                    if expires and now > expires:
+                        # Back on the review list, where the expiry says it belongs.
+                        review.append(
+                            {
+                                **f,
+                                "allowlist_expired": expires.isoformat(),
+                                "allowlist_reason": reason,
+                            }
+                        )
+                    else:
+                        triaged.append({**f, "allowlist_reason": reason})
                 unmapped = {
                     "status": "ran",
                     "days": UNMAPPED_DAYS,
                     "advisories_read": len(advisories),
                     "not_affected": not_affected,
                     "unread_days": unread,
-                    "findings": found,
+                    "unread_allowlisted_ids": sorted(unread_ids),
+                    "findings": review,
+                    "allowlisted": triaged,
                 }
+
+    # An entry that suppressed nothing is gating too: its advisory was withdrawn,
+    # or the package was upgraded or removed, and leaving it in place approves the
+    # same id in advance if it is ever reissued or the old version comes back.
+    stale = [
+        {"key": key, **allowlist[key]}
+        for key in sorted(allowlist)
+        if key not in used_keys and key not in unchecked_keys
+    ]
+    unchecked = sorted(k for k in unchecked_keys if k not in used_keys)
 
     show(f"GATING — at or above {args.severity}", gating)
     if stale:
@@ -797,7 +880,9 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             "    Usually the advisory was withdrawn or the package moved past it;\n"
             "    it can also mean the package dropped out of the generated manifest.\n"
             "    Confirm which on the advisory page, then delete the entry from\n"
-            f"    {ALLOWLIST.relative_to(REPO_ROOT)} and its twin in .ash/.ash.yaml."
+            f"    {ALLOWLIST.relative_to(REPO_ROOT)} and its twin in .ash/.ash.yaml.\n"
+            "    An entry for an advisory listed under UNMAPPED ADVISORIES matches\n"
+            '    only when it carries "unmapped": true.'
         )
     show("ALLOWLISTED (triaged, not gating)", suppressed)
     if expiring:
@@ -830,8 +915,33 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             )
             print(f"    {f['id']} {f['cve']}  {f['match']}")
             print(f"    {f['summary'][:150]}")
+            if "allowlist_expired" in f:
+                print(
+                    f"    allowlist entry EXPIRED on {f['allowlist_expired']}; "
+                    "do what it said, then delete it (and its .ash/.ash.yaml twin):\n"
+                    f"    {f['allowlist_reason']}"
+                )
+        triaged = unmapped["allowlisted"]
+        if triaged:
+            print(f"\nUNMAPPED ADVISORIES — allowlisted ({len(triaged)})")
+            print("-" * 100)
+            for f in triaged:
+                print(
+                    f"  {f['severity']:<14} "
+                    f"{f['ecosystem']}:{f['package']}@{f['version']}"
+                )
+                print(f"    {f['id']} {f['cve']}  {f['summary'][:100]}")
+                print(f"    allowlisted: {f['allowlist_reason']}")
     else:
         print(f"\nUNMAPPED ADVISORIES — not checked: {unmapped['reason']}")
+    if unchecked:
+        print(
+            f"\nALLOWLIST ENTRIES NOT CHECKED — their advisory is unmapped and was "
+            f"not read this run ({len(unchecked)})"
+        )
+        print("-" * 100)
+        for key in unchecked:
+            print(f"  {key}")
 
     report = {
         "packages_audited": len(packages),
@@ -841,6 +951,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         "below_threshold": below,
         "stale_allowlist": stale,
         "expiring_allowlist": expiring,
+        "unchecked_allowlist": unchecked,
         "unmapped": unmapped,
     }
     if args.json:
@@ -853,6 +964,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         f"\nSummary: {len(packages)} packages audited | {len(gating)} gating | "
         f"{len(suppressed)} allowlisted | {len(below)} below {args.severity} | "
         f"{len(stale)} stale allowlist | {len(unmapped['findings'])} unmapped to review"
+        f" | {len(unmapped['allowlisted'])} unmapped allowlisted"
     )
     if stale and not gating:
         print(
