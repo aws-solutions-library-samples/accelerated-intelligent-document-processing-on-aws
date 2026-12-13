@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Document uploads write only page text below an existing document, and the attributes file is bound to the upload it accompanies.** In the Output bucket `uploadDocument` now writes a page's text and nothing else, and refuses that for a document in a review queue. It no longer writes Evaluation Baseline objects of a Test Studio run's document, for any role, as Copy to Baseline already did. When it puts document attributes in a sidecar, it signs the sidecar's SHA-256 into the upload, and intake uses the sidecar only if it still matches. **Action:** an API caller that wrote section results (`<document>/sections/<id>/result.json`) through `uploadDocument` must use `saveDocumentSectionEdits` instead, which the web UI already does; such an upload is now refused. See [Role-based access control](docs/rbac.md) and [Document attributes](docs/document-attributes.md).
+
 ## [0.6.17]
 
 ### Added

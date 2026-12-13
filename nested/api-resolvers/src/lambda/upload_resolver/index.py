@@ -9,7 +9,6 @@ import os
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
 
 from idp_common import s3_targets, testrun_documents
 from idp_common.api_adapter import caller_error_text
@@ -34,16 +33,26 @@ from idp_common.config_scope import (
     scope_allows,
 )
 from idp_common.document_attributes import (
+    SIDECAR_SHA256_METADATA_KEY,
     SIDECAR_URI_METADATA_KEY,
     encode_for_upload,
     sidecar_key_for,
+    sidecar_sha256,
     validate_attributes,
 )
-from idp_common.document_scope import ABSENT, is_absent, tracked_config_version
+from idp_common.document_scope import (
+    CONFIG_VERSION_ATTRIBUTES,
+    DOCUMENT_PK_PREFIX,
+    DOCUMENT_SK,
+    config_version_of_item,
+    is_absent,
+    tracked_config_version,
+)
 from idp_common.document_versions import output_namespace_in_use
 from idp_common.review_queues.section_writes import (
-    assert_section_result_writable,
-    section_result_document,
+    PAGE_TEXT,
+    artifact_shape,
+    assert_not_in_review,
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -110,9 +119,9 @@ ALLOWED_BUCKETS = s3_targets.resolve_allowed_buckets()
 
 # The buckets `uploadDocument` writes, by the environment variable naming each. The
 # allow-list above is every bucket this deployment owns; this is the subset the
-# operation is for, which is narrower because the browser uses it for three things
-# only: a new document in the Input bucket, and an edited page text or section result
-# of an existing document in the Output bucket or the Evaluation Baseline bucket. The
+# operation is for: a new document in the Input bucket, an edited page text of an
+# existing document in the Output bucket, and an object of an existing document in
+# the Evaluation Baseline bucket (see _assert_document_artifact_target). The
 # Configuration bucket (its `config_library/` and `samples/` key spaces ship with a
 # deployment) and the Test Set bucket (written by the test-set operations) are not
 # destinations of this operation, and neither is any other bucket.
@@ -151,47 +160,40 @@ def _caller_in_groups(event, allowed):
 
 _dynamodb = boto3.resource("dynamodb")
 _cloudwatch = boto3.client("cloudwatch")
-# The tracking table, for the in-review check on section-result uploads. Optional:
-# without it, section results are refused (see _assert_section_result_writable).
+# The tracking table: the owner of a document-artifact upload, its scope and review
+# state, and the placement checks on a new document. Optional: without it every
+# document-artifact upload is refused (see _assert_document_artifact_target).
 TRACKING_TABLE = os.environ.get("TRACKING_TABLE")
 _tracking_table = _dynamodb.Table(TRACKING_TABLE) if TRACKING_TABLE else None
 METRIC_NAMESPACE = os.environ.get("METRIC_NAMESPACE", "IDP")
 
+# What a document-artifact upload reads from each candidate owner's tracking row: its
+# profile (the scope check), its Test Studio markers (a run document's baseline is its
+# test set's) and its review state (a queued document is edited through its item).
+_OWNER_ROW_ATTRIBUTES = (
+    "PK",
+    *CONFIG_VERSION_ATTRIBUTES,
+    *testrun_documents.MARKER_ATTRIBUTES,
+    "HITLStatus",
+)
 
-def _assert_section_result_writable(bucket_name, object_key):
-    """Refuse an upload of a section result for a document in a review queue.
+# The same refusal, word for word, that copyToBaseline gives for such a document.
+_TEST_RUN_BASELINE_REFUSAL = (
+    "A Test Studio run's document cannot be used as an evaluation "
+    "baseline; edit the test set's ground truth instead"
+)
 
-    Applies to ``<document>/sections/<id>/result.json`` in the Output bucket only.
-    Fails closed: with no tracking table configured such an upload is refused, and a
-    tracking read error propagates, so no URL is minted on an unknown state.
-    """
-    output_bucket = os.environ.get("OUTPUT_BUCKET")
-    if bucket_name != output_bucket or section_result_document(object_key) is None:
-        return
-    if _tracking_table is None:
-        logger.warning(
-            "Rejecting a section-result upload: TRACKING_TABLE is not configured"
-        )
-        raise PermissionError(
-            "Unauthorized: section results can't be uploaded on this deployment"
-        )
-    try:
-        assert_section_result_writable(
-            _tracking_table,
-            bucket=bucket_name,
-            key=object_key,
-            output_bucket=output_bucket,
-        )
-    except ClientError:
-        logger.error(
-            "Could not read the tracking row for a section-result upload",
-            exc_info=True,
-        )
-        raise
+
+def _owner_row(candidate):
+    """The tracking row of ``candidate``, projected, or None when it has none."""
+    return _tracking_table.get_item(
+        Key={"PK": f"{DOCUMENT_PK_PREFIX}{candidate}", "SK": DOCUMENT_SK},
+        ProjectionExpression=", ".join(_OWNER_ROW_ATTRIBUTES),
+    ).get("Item")
 
 
 def _assert_document_artifact_target(event, bucket_name, object_key):
-    """Refuse an Output- or Evaluation-Baseline-bucket write outside a document.
+    """Refuse an Output- or Evaluation-Baseline-bucket write the operation does not serve.
 
     Objects in those buckets live under the key of the document they belong to
     (``<ObjectKey>/pages/<n>/...``, ``<ObjectKey>/sections/<id>/...``), and
@@ -202,6 +204,19 @@ def _assert_document_artifact_target(event, bucket_name, object_key):
     write that belongs to no document has no purpose this operation serves. An
     owner outside the caller's configuration scope refuses too, with the same
     message, so the refusal does not say which documents exist.
+
+    Below an in-scope owner:
+
+    * **Output bucket**: only a page's text (``section_writes.PAGE_TEXT``), which is
+      what the Edit Page Text dialog saves. Every other object there (section
+      results, review drafts and status, recorded usage, summaries, run objects) is
+      refused with the same message; section results are written through
+      ``saveDocumentSectionEdits``. A document in a review queue is refused its page
+      text too (``QUEUE_MANAGED``, a 400), after the scope check so that answer is
+      given only for a document the caller may write.
+    * **Evaluation Baseline bucket**: refused for a Test Studio run's document, for
+      every group, with the refusal ``copyToBaseline`` gives; that document's ground
+      truth is its test set's.
 
     Fails closed on an unwired tracking table. A read failure propagates as a 5xx,
     which mints nothing.
@@ -231,24 +246,45 @@ def _assert_document_artifact_target(event, bucket_name, object_key):
         )
         raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
 
-    owner_profile = ABSENT
+    owner = owner_row = None
     for candidate in candidates:
-        owner_profile = tracked_config_version(_tracking_table, candidate)
-        if not is_absent(owner_profile):
+        owner_row = _owner_row(candidate)
+        if owner_row:
+            owner = candidate
             break
-    if is_absent(owner_profile):
+    if owner is None:
         logger.warning(
             "Rejecting a document-artifact upload: no tracked document owns the key"
         )
         raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
 
     scope = _allowed_config_versions(event)
-    if scope is not None and not scope_allows(scope, owner_profile):
+    if scope is not None and not scope_allows(scope, config_version_of_item(owner_row)):
         logger.warning(
             "Rejecting a document-artifact upload: the owning document's "
             "configuration profile is outside the caller's scope"
         )
         raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+
+    if bucket_name == os.environ.get("OUTPUT_BUCKET"):
+        if artifact_shape(owner, object_key) != PAGE_TEXT:
+            logger.warning(
+                "Rejecting a document-artifact upload: the key is not a page's "
+                "text of the owning document"
+            )
+            raise s3_targets.ResourceAccessDenied(_ARTIFACT_REFUSAL)
+        # Raises ValueError (QUEUE_MANAGED) -> 400.
+        assert_not_in_review(owner_row)
+        return
+
+    if testrun_documents.is_test_run_document(
+        owner, owner_row, testrun_documents.RunRecordLookup(_tracking_table)
+    ):
+        logger.warning(
+            "Rejecting an Evaluation Baseline upload: the owning document is a "
+            "Test Studio run's"
+        )
+        raise ValueError(_TEST_RUN_BASELINE_REFUSAL)
 
 
 _PLACEMENT_REFUSAL = "Unauthorized: that location is reserved and cannot be written to."
@@ -680,7 +716,8 @@ def _attribute_metadata(bucket_name, object_key, attributes, base_metadata):
     sidecar. The sidecar is written here, with this function's role, at the one key
     intake accepts for this document (``sidecar_key_for``), *before* the URL is
     returned, so it exists by the time the browser's upload is processed. Only its
-    URI goes into the POST, and the URI is signed like every other field.
+    URI and the SHA-256 of its body go into the POST, both signed like every other
+    field; intake drops a sidecar whose bytes no longer match that hash.
     """
     metadata, sidecar_body = encode_for_upload(attributes, base_metadata)
     if sidecar_body is not None:
@@ -695,6 +732,10 @@ def _attribute_metadata(bucket_name, object_key, attributes, base_metadata):
             ContentType="application/json",
         )
         metadata[SIDECAR_URI_METADATA_KEY] = f"s3://{bucket_name}/{sidecar_key}"
+        # Binds the sidecar to this POST: intake uses it only if its bytes still
+        # hash to this value, so a later mint for the same key cannot supply the
+        # attributes of this upload.
+        metadata[SIDECAR_SHA256_METADATA_KEY] = sidecar_sha256(sidecar_body)
         logger.info("Wrote the document attributes sidecar for %s", object_key)
     return metadata
 
@@ -858,19 +899,12 @@ def _handle_upload_document(event):
             )
 
         # Which of the deployment's buckets this operation writes, and, in the two
-        # whose objects belong to a document, that the key is under a tracked
-        # document inside the caller's scope.
+        # whose objects belong to a document, that the key is one this operation
+        # serves, under a tracked document inside the caller's scope.
         s3_targets.assert_destination_bucket(
             bucket_name, UPLOAD_DOCUMENT_DESTINATIONS, logger=logger
         )
         _assert_document_artifact_target(event, bucket_name, object_key)
-
-        # A document in a review queue is edited only through its queue item, whose
-        # finalize run writes over its section results. Raises ValueError -> 400.
-        # After the owner check, so this answers only for a document the caller may
-        # write: its distinct 400 would otherwise say whether an out-of-scope
-        # document is in a review queue.
-        _assert_section_result_writable(bucket_name, object_key)
 
         if bucket_name == input_bucket:
             # A new document may not land in a test run's folder or inside
