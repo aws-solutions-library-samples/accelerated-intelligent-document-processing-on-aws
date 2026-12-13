@@ -895,11 +895,37 @@ def _bucket(label):
     )
 
 
+#: The recorded run's records of the CodeBuild run resources. The fixture holds
+#: each object's ETag and size, not the id inside it, so the run's verify phase is
+#: what found these to be crhelper-generated ids (``tut.crhelper_generated_id``):
+#: on both sides of that run, ``src/lambda/start_codebuild``'s poller finished with
+#: ``return True``, which is what makes crhelper generate one.
+RECORDED_GENERATED_ID_RECORDS = (
+    "state/tfup/CodeBuildRun.json",
+    "state/tfup-PATTERNSTACK/DockerBuildRun.json",
+    "state/tfup-MULTIDOCDISCOVERYSTACK/DockerBuildRun.json",
+)
+
+
+def _defaulted(before):
+    return [k for k in RECORDED_GENERATED_ID_RECORDS if k in before]
+
+
 @pytest.mark.parametrize("label", sorted(FIXTURE["buckets"]))
 def test_the_recorded_upgrades_bucket_rewrites_are_each_accounted_for(label):
     role, before, after = _bucket(label)
-    cmp = tut.compare_bucket(role, before, after)
+    cmp = tut.compare_bucket(role, before, after, _defaulted(before))
     assert (cmp["missing"], cmp["changed"]) == ([], [])
+
+
+def test_the_recorded_build_run_records_are_the_ones_that_changed():
+    """Non-vacuity for ``RECORDED_GENERATED_ID_RECORDS``: each one changed."""
+    changed = [
+        k
+        for label in FIXTURE["buckets"]
+        for k in tmt.compare_objects(*_bucket(label)[1:])["changed"]
+    ]
+    assert set(RECORDED_GENERATED_ID_RECORDS) <= set(changed)
 
 
 def test_without_the_rules_the_recorded_run_reports_what_it_reported():
@@ -986,7 +1012,9 @@ def test_a_changed_record_of_a_custom_resource_that_owns_data_is_reported():
     key = "state/tfup/S3VectorBucketAndIndex.json"
     before[key] = {"etag": '"1"', "size": 80}
     after[key] = {"etag": '"2"', "size": 80}
-    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+    assert tut.compare_bucket(role, before, after, _defaulted(before))["changed"] == [
+        key
+    ]
 
 
 def test_one_new_label_template_accounts_for_one_missing_one():
@@ -1282,16 +1310,66 @@ def test_compare_bucket_accounts_for_a_defaulted_id_in_a_bridge_bucket_only():
     before[key] = {"etag": '"1"', "size": 107}
     after[key] = {"etag": '"2"', "size": 52}
 
-    assert tut.compare_bucket(role, before, after)["changed"] == [key]
-    cmp = tut.compare_bucket(role, before, after, [key])
+    assert tut.compare_bucket(role, before, after, _defaulted(before))["changed"] == [
+        key
+    ]
+    cmp = tut.compare_bucket(role, before, after, [key, *_defaulted(before)])
     assert cmp["changed"] == []
-    assert {"key": key, "kind": "changed", "rule": "bridge-log-stream-physical-id"} in (
+    assert {"key": key, "kind": "changed", "rule": "bridge-defaulted-physical-id"} in (
         cmp["expectedRewrites"]
     )
     assert (
         key
         in tut.compare_bucket("configuration_bucket", before, after, [key])["changed"]
     )
+
+
+# -- a record whose old id was crhelper's random one -------------------------
+#
+# Before 0.6.19 the CodeBuild run resources reported crhelper's generated id,
+# ``<stack>_<logical id>_<8 characters>``, which is new on every run. A record
+# holding one may change; a stable id may not.
+
+
+@pytest.mark.parametrize("lid", ["CodeBuildRun", "DockerBuildRun"])
+def test_a_crhelper_generated_id_qualifies_and_a_stable_one_does_not(lid):
+    key = f"state/rv18-PATTERNSTACK/{lid}.json"
+    generated = f"rv18-PATTERNSTACK_{lid}_7UZV3D04"
+    assert tut.crhelper_generated_id(key, generated)
+    assert tut.defaulted_physical_id_keys(
+        {key: generated}, {key: f"rv18-PATTERNSTACK_{lid}_Q2W3E4R5"}
+    ) == [key]
+    stable = f"rv18-PATTERNSTACK-{lid}"
+    assert not tut.crhelper_generated_id(key, stable)
+    assert tut.defaulted_physical_id_keys({key: stable}, {key: generated}) == []
+
+
+@pytest.mark.parametrize(
+    "key,physical_id",
+    [
+        # another resource's generated id
+        ("state/s/CodeBuildRun.json", "s_DockerBuildRun_7UZV3D04"),
+        # another stack's
+        ("state/s/CodeBuildRun.json", "t_CodeBuildRun_7UZV3D04"),
+        # the wrong suffix
+        ("state/s/CodeBuildRun.json", "s_CodeBuildRun_7uzv3d04"),
+        ("state/s/CodeBuildRun.json", "s_CodeBuildRun_7UZV3D0"),
+        ("state/s/CodeBuildRun.json", "s_CodeBuildRun"),
+        # not a bridge record
+        ("terraform/cfn-resource-directory.json", "s_CodeBuildRun_7UZV3D04"),
+    ],
+)
+def test_only_the_records_own_generated_id_is_recognised(key, physical_id):
+    assert not tut.crhelper_generated_id(key, physical_id)
+
+
+def test_the_build_runs_are_no_longer_accepted_by_name():
+    """A changed record of either is now judged by its old id, not waved through."""
+    assert not {"CodeBuildRun", "DockerBuildRun"} & tut.BRIDGE_PER_RUN_PHYSICAL_IDS
+    role, before, after = _bucket("cfn_bridge:root")
+    key = "state/tfup/CodeBuildRun.json"
+    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+    assert tut.compare_bucket(role, before, after, [key])["changed"] == []
 
 
 class _Body:
