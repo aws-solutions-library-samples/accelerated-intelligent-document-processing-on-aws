@@ -2925,6 +2925,13 @@ Resources:
             BucketName: !Ref OutputBucketName
         - S3CrudPolicy:
             BucketName: !Ref WorkingBucketName
+        # List only, on the Input bucket: clearing a document's rule validation
+        # files lists the keys stored beneath the document's own, so the outputs
+        # of a document stored there are kept. Reads no object.
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}"
         # saveDocumentSectionEdits reads and conditionally rewrites the baseline
         # copy of the section it saves. The SAM template, as the Copy-to-Baseline
         # resolver holds it, so a missing baseline object answers 404 (ListBucket)

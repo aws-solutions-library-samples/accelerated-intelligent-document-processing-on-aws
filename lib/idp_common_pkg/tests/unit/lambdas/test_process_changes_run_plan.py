@@ -32,6 +32,7 @@ from idp_common.run_plan.models import RUN_PLAN_ATTRIBUTE, RunKind, decode
 from idp_common.run_plan.steps import display_order
 
 from .test_process_changes_caller_checks import (
+    INPUT_BUCKET,
     OBJECT_KEY,
     OUTPUT_BUCKET,
     WORKING_BUCKET,
@@ -393,6 +394,29 @@ class TestWhatIsCleared:
         assert _keys(f"{OBJECT_KEY}/sections/") == {
             f"{OBJECT_KEY}/sections/2/result.json"
         }
+
+    @pytest.mark.parametrize(
+        "changes",
+        [NO_CHANGES, _reclassify("1", 1)],
+        ids=["rule-validation", "extraction"],
+    )
+    def test_a_document_stored_beneath_keeps_its_outputs(self, env, changes):
+        """A separate document stored under this one's rule validation folder keeps
+        its outputs and run history; only this document's own files are cleared."""
+        _seed_processed(env)
+        nested = f"{OBJECT_KEY}/rule_validation/other.pdf"
+        s3 = boto3.client("s3")
+        s3.put_object(Bucket=INPUT_BUCKET, Key=nested, Body=b"%PDF")
+        nested_outputs = {
+            f"{nested}/pages/1/result.json",
+            f"{nested}/runs/r1/manifest.json",
+        }
+        for key in nested_outputs:
+            s3.put_object(Bucket=OUTPUT_BUCKET, Key=key, Body=b"{}")
+
+        _admin(env, changes)
+
+        assert _keys(f"{OBJECT_KEY}/rule_validation/") == nested_outputs
 
 
 class TestReviewed:

@@ -337,6 +337,7 @@ The solution creates various IAM roles to run different components of the system
   * `dynamodb:GetItem`, `dynamodb:Scan` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix: the processing mode of the configuration a document is pinned to. No write
   * `sqs:SendMessage` on the DocumentQueue
   * SAM `S3CrudPolicy` on the Output and Working buckets
+  * `s3:ListBucket` on the Input bucket (list only, no object access): clearing a document's rule validation files before a run lists the documents stored beneath its key, whose outputs share its output prefix and are left alone
   * SAM `S3CrudPolicy` on the Evaluation Baseline bucket: `saveDocumentSectionEdits` rewrites the baseline copy of the section when the editor saves the baseline too
   * `dynamodb:Query`, `dynamodb:GetItem` on the Users table and its indexes (the caller's test-set and configuration scope)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
