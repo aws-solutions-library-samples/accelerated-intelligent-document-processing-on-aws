@@ -32,6 +32,7 @@ _REPO_ROOT = os.path.join(os.path.dirname(__file__), "../../../../..")
 TRACKING = "pc-caller-checks-tracking"
 USERS = "pc-caller-checks-users"
 CONFIG = "pc-caller-checks-config"
+INPUT_BUCKET = "pc-input-bucket"
 OUTPUT_BUCKET = "pc-output-bucket"
 WORKING_BUCKET = "pc-working-bucket"
 OBJECT_KEY = "packet.pdf"
@@ -49,7 +50,7 @@ _ENV = {
     # The processing-mode read. Left empty here, which is pipeline mode;
     # test_process_changes_bda_mode.py seeds BDA profiles into it.
     "CONFIGURATION_TABLE_NAME": CONFIG,
-    "INPUT_BUCKET": "pc-input-bucket",
+    "INPUT_BUCKET": INPUT_BUCKET,
     "OUTPUT_BUCKET": OUTPUT_BUCKET,
     "WORKING_BUCKET": WORKING_BUCKET,
 }
@@ -139,8 +140,11 @@ def process_changes_env():
                 BillingMode="PAY_PER_REQUEST",
             )
             s3 = boto3.client("s3")
-            for bucket in (OUTPUT_BUCKET, WORKING_BUCKET):
+            for bucket in (INPUT_BUCKET, OUTPUT_BUCKET, WORKING_BUCKET):
                 s3.create_bucket(Bucket=bucket)
+            # The uploaded document: clearing its rule validation files lists the
+            # input bucket beneath its key.
+            s3.put_object(Bucket=INPUT_BUCKET, Key=OBJECT_KEY, Body=b"%PDF")
             s3.put_object(Bucket=OUTPUT_BUCKET, Key=RESULT_KEY, Body=b'{"a": 1}')
             queue_url = boto3.client("sqs").create_queue(QueueName="pc-doc-queue")[
                 "QueueUrl"

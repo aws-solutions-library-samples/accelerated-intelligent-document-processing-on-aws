@@ -955,7 +955,8 @@ document with no recorded profile is assigned one the way a new upload is, mappi
 included. On such a reprocess from the beginning, a document whose recorded profile
 has since been deleted is refused, with a result naming the profile
 (`PROFILE_NOT_FOUND`), while the other documents in the request still run; name a
-profile to reprocess it. A reprocess from a later step, a send-back and a restart of
+profile to reprocess it. A reprocess from the beginning that names a profile that
+does not exist is refused the same way, before anything about the document changes. A reprocess from a later step, a send-back and a restart of
 a failed run also keep the document's profile, but they are not checked this way:
 on a deleted profile they are queued and fail when the run loads its configuration. The MCP `reprocess` tool takes no
 profile, so it cannot move a document to another profile.

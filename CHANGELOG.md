@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Reprocessing from a later step clears only the reprocessed document's own rule validation files**, leaving the outputs and run history of any document stored beneath its key in place, and a purge before a run never deletes a run manifest. The Process Changes resolver role gains `s3:ListBucket` on the Input bucket for this. A reprocess from the beginning that names a configuration profile that does not exist is refused with `PROFILE_NOT_FOUND` before anything is written. See [Document versions](docs/document-versions.md) and [Reprocessing](docs/configuration-profiles.md#reprocessing).
+
 ## [0.6.17]
 
 ### Added
