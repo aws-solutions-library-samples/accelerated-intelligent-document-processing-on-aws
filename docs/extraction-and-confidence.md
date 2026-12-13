@@ -1895,7 +1895,9 @@ holding it in two fields, such as a unit price equal to the line total, gets one
 line per field when OCR prints each cell on its own line and shares one line when
 it prints the row as one. A line counts towards a row only when it also carries
 that row's other values, so a header, a note or a summary line above the table
-that prints the same value is passed over. That needs the row to have other
+that prints the same value is passed over, and so is a second line printing
+the value on the row an earlier item already took (another box of a form on the
+same band), when a later row carries all of the item's values. That needs the row to have other
 values on the page: in a list whose items hold only the repeated value, such a
 line still shifts the rows below it. Two fields of one row holding the same value
 are matched to its lines in the order the schema lists them, so a page printing

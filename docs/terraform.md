@@ -1163,7 +1163,10 @@ Three things in the module do what CloudFormation does implicitly on an update:
   in the module tree), and only a move between modules is in the root `moved.tf`.
   A nested stack that a release starts or stops creating conditionally gets a
   block too, because its module call changes between `module.<name>` and
-  `module.<name>[0]`, which Terraform does not follow on its own.
+  `module.<name>[0]`, which Terraform does not follow on its own. A resource a
+  move ends at that has gained or lost `count` since gets a second block, from
+  the instance key it no longer has to the one it has, so the move lands on that
+  instance instead of destroying it and creating another under the same name.
   Terraform applies them as part of the plan; there is nothing to run.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a
@@ -1177,6 +1180,16 @@ Three things in the module do what CloudFormation does implicitly on an update:
   Where the result is known to be stable, the module keeps the stored value and
   replaces the resource only when one of its other inputs changes, which is when
   CloudFormation would.
+
+Each role has a `time_sleep.<role>_iam_wait` that its dependants wait on while IAM
+propagates its policies, replaced when the role's policies change. Modules up to
+0.6.17 called it `<role>_iam`. An upgrade from one of those destroys each
+`<role>_iam` and creates the `<role>_iam_wait` in its place, each a 10-second wait
+and nothing else, because replacing the old sleep in the same plan as removing a
+policy it waited on is a dependency cycle Terraform refuses before applying
+anything (`Error: Cycle`). The new sleep is `create_before_destroy`, which Terraform
+then records on the role's policies, so a later release that removes a policy plans
+without one.
 
 A role's inline policies are named in the module by policy name, as IAM identifies
 them: the address is `aws_iam_role_policy.<role>_<name>`, where `<role>` is the

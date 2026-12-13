@@ -304,3 +304,100 @@ class TestDeletingAPinnedRevision:
 
         assert result["success"] is True, result
         assert stack.get_revision(PROFILE, int(old)) is None
+
+
+def _label(profile, revision, group, label=None, notes=None):
+    args = {"profileName": profile, "revision": int(revision)}
+    if label is not None:
+        args["label"] = label
+    if notes is not None:
+        args["notes"] = notes
+    return index.handler(_event("labelConfigProfileRevision", args, group), None)
+
+
+def _entry(manager, profile, revision):
+    return manager.revisions.get_entry(profile, int(revision))
+
+
+class TestLabellingARevision:
+    """A label exempts a revision from retention, and deleting a revision is
+    Admin-only, so labelling follows the profile's write rule and only an Admin
+    may clear or replace an existing label."""
+
+    @pytest.mark.parametrize("version", ["default", MANAGED])
+    def test_an_author_label_on_an_admin_only_profile_is_refused(self, stack, version):
+        revision = stack.resolve_published_revision(version)
+        before = _entry(stack, version, revision)
+
+        with pytest.raises(PermissionError, match="ROLE:"):
+            _label(version, revision, "Author", label="keep")
+
+        assert _entry(stack, version, revision) == before
+
+    def test_an_author_label_on_a_profile_that_does_not_exist_is_refused(self, stack):
+        with pytest.raises(PermissionError, match="ROLE:"):
+            _label("no-such-profile", 1, "Author", label="keep")
+
+        assert stack.revisions.list("no-such-profile") == []
+
+    @pytest.mark.parametrize("version", ["default", MANAGED])
+    def test_an_admin_labels_an_admin_only_profile(self, stack, version):
+        revision = stack.resolve_published_revision(version)
+
+        assert _label(version, revision, "Admin", label="keep")["success"] is True
+        assert _entry(stack, version, revision)["label"] == "keep"
+
+    def test_an_author_labels_an_unlabelled_revision(self, stack):
+        revision = stack.resolve_published_revision(PROFILE)
+
+        assert _label(PROFILE, revision, "Author", label="mine")["success"] is True
+        assert _entry(stack, PROFILE, revision)["label"] == "mine"
+
+    @pytest.mark.parametrize("requested", ["", "another label"])
+    def test_an_author_cannot_clear_or_replace_an_existing_label(
+        self, stack, requested
+    ):
+        revision = stack.resolve_published_revision(PROFILE)
+        assert _label(PROFILE, revision, "Admin", label="audit")["success"] is True
+
+        with pytest.raises(PermissionError, match="ROLE: .*only an Admin"):
+            _label(PROFILE, revision, "Author", label=requested)
+
+        assert _entry(stack, PROFILE, revision)["label"] == "audit"
+        # The label is what keeps the revision: it outlives more saves than the
+        # retention cap keeps.
+        for n in range(stack.revisions.cap + 1):
+            stack.save_configuration(
+                CONFIG_TYPE_CONFIG, IDPConfig(notes=f"save {n}"), version=PROFILE
+            )
+        assert int(revision) in [r["revision"] for r in stack.list_revisions(PROFILE)]
+
+    def test_an_author_may_resend_the_label_and_change_the_notes(self, stack):
+        revision = stack.resolve_published_revision(PROFILE)
+        assert _label(PROFILE, revision, "Admin", label="audit")["success"] is True
+
+        result = _label(PROFILE, revision, "Author", label="audit", notes="why")
+
+        assert result["success"] is True
+        entry = _entry(stack, PROFILE, revision)
+        assert (entry["label"], entry["notes"]) == ("audit", "why")
+
+    @pytest.mark.parametrize("requested", ["", "replaced"])
+    def test_an_admin_clears_or_replaces_a_label(self, stack, requested):
+        revision = stack.resolve_published_revision(PROFILE)
+        assert _label(PROFILE, revision, "Author", label="mine")["success"] is True
+
+        assert _label(PROFILE, revision, "Admin", label=requested)["success"] is True
+        assert _entry(stack, PROFILE, revision).get("label") == (requested or None)
+
+
+class TestValidateVersionName:
+    @pytest.mark.parametrize(
+        "name", ["__active\n", "lending\n", ".", "..", "...", "a" * 51, "a b", ""]
+    )
+    def test_refused(self, name):
+        assert not index.validate_version_name(name)
+
+    @pytest.mark.parametrize("name", ["sample-v0.1.6", "lending", "v1.", "a" * 50])
+    def test_accepted(self, name):
+        assert index.validate_version_name(name)

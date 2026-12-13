@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.4 |
-| **Last Updated** | 2026-11-09 |
-| **Applies to release** | v0.6.9 |
+| **Document Version** | 3.5 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
 
@@ -21,7 +21,7 @@ The GenAI IDP Accelerator automates document processing using generative AI. It 
 - **Pipeline Mode**: Amazon Textract + Amazon Bedrock foundation models
 - **BDA Mode**: Amazon Bedrock Data Automation (integrated processing)
 
-The system includes a web UI, multi-agent AI assistant, SDK/CLI for automation, human-in-the-loop review, extensibility via Lambda hooks and MCP integrations, and comprehensive analytics/reporting.
+The system includes a web UI, multi-agent AI assistant, SDK/CLI for automation, human-in-the-loop review, extensibility via Lambda hooks and MCP integrations, comprehensive analytics/reporting, and — as an off-by-default preview — Workflows, which compile customer-authored definitions and DMN rule sets into Step Functions state machines reachable through a Cognito route and a SigV4-only IAM API.
 
 ### Key Metrics
 
@@ -29,9 +29,9 @@ The system includes a web UI, multi-agent AI assistant, SDK/CLI for automation, 
 |--------|-------|
 | **AWS Services Used** | 15+ (Bedrock incl. Data Automation/AgentCore, Textract, Lambda, Step Functions, DynamoDB, S3, **API Gateway**, Cognito, Athena, Glue, OpenSearch, CloudFront, WAF, SQS, EventBridge, CloudWatch) |
 | **Lambda Functions** | 130+ |
-| **DynamoDB Tables** | 15 (parent and nested stacks) |
-| **S3 Buckets** | 13 |
-| **UI API operations** | 168 (single `POST /op/{field}` route) |
+| **DynamoDB Tables** | 17 across the parent and nested stacks (20 with Workflows enabled) |
+| **S3 Buckets** | 13 (14 with Workflows enabled) |
+| **UI API operations** | 243 declared on the single `POST /op/{field}` route, 42 of them the Workflow API's and routable only with Workflows enabled |
 | **Processing Modes** | 2 (Pipeline, BDA) |
 | **RBAC Roles** | 5 (Admin, Author, Reviewer, Annotator, Viewer) + separate M2M OAuth realm for the Jobs API |
 | **UI hosting modes** | 2 (CloudFront, API Gateway S3 proxy) |
@@ -42,31 +42,31 @@ The system includes a web UI, multi-agent AI assistant, SDK/CLI for automation, 
 
 | Category | Count |
 |----------|-------|
-| **Total threats identified** | **124** |
+| **Total threats identified** | **132** |
 | Critical risk (score 8-9) | 8 |
-| High risk (score 6-7) | 33 |
-| Medium risk (score 3-5) | 63 |
-| Low risk (score 1-2) | 20 |
+| High risk (score 6-7) | 34 |
+| Medium risk (score 3-5) | 69 |
+| Low risk (score 1-2) | 21 |
 
 ### 3.2 STRIDE Distribution
 
 | STRIDE Category | Count | Key Concern |
 |----------------|-------|-------------|
-| **Tampering** | 52 | Prompt injection, configuration manipulation, data/ground-truth poisoning, reviewer-controlled output, routing that decides what is reviewed |
-| **Information Disclosure** | 50 | Data exfiltration via extensibility points, object-read scoping, review metadata, token/credential exposure, Terraform state on local disk |
-| **Elevation of Privilege** | 43 | RBAC bypass, hook/feature privilege escalation, deployment-role breadth, per-object authorization that is opt-in per resolver, parser exploits |
-| **Denial of Service** | 22 | Resource exhaustion, cost escalation, redaction loops, service dependency |
-| **Spoofing** | 17 | Token theft, caller-identity spoofing, credential compromise |
-| **Repudiation** | 8 | Insufficient audit trail, BDA opacity, review history that is not tamper-evident |
+| **Tampering** | 56 | Prompt injection, configuration manipulation, data/ground-truth poisoning, reviewer-controlled output, routing that decides what is reviewed |
+| **Information Disclosure** | 54 | Data exfiltration via extensibility points, object-read scoping, review metadata, token/credential exposure, Terraform state on local disk |
+| **Elevation of Privilege** | 46 | RBAC bypass, hook/feature privilege escalation, deployment-role breadth, per-object authorization that is opt-in per resolver, parser exploits |
+| **Denial of Service** | 23 | Resource exhaustion, cost escalation, redaction loops, service dependency |
+| **Spoofing** | 19 | Token theft, caller-identity spoofing, credential compromise |
+| **Repudiation** | 9 | Insufficient audit trail, BDA opacity, review history that is not tamper-evident |
 
-> Counts sum to more than 124 because a threat may carry multiple STRIDE categories.
+> Counts sum to more than 132 because a threat may carry multiple STRIDE categories.
 
 ### 3.3 Mitigation Status
 
 | Status | Count | Percentage |
 |--------|-------|------------|
-| **Mitigated** | 63 | 51% |
-| **Partially Mitigated** | 56 | 45% |
+| **Mitigated** | 64 | 48% |
+| **Partially Mitigated** | 63 | 48% |
 | **Open** (real gap, needs work) | **1** | **1%** |
 | **Accepted** | 4 | 3% |
 
@@ -125,9 +125,11 @@ The API Gateway Cognito authorizer only authenticates the JWT. Group evaluation 
 
 HITL review queues (v0.6.13) add 40 operations and give the `Annotator` group production documents in the queues it is eligible for; their per-item operations check eligibility and profile scope and fail closed, the listings and a scoped caller's queue counts filter each item by its own profile (HITL.T01), and only an item's holder can write it (HITL.T02).
 
+Workflows (v0.6.17 preview, off by default) add a second API — `WorkflowsIamApi`, SigV4 only, admitting extension roles and customer systems that hold a registered service role — and run customer-authored definitions as Step Functions state machines that call one configured model, send to tagged SQS queues and evaluate DMN decisions in an engine with no service grants. Workflows and cases are scoped by group only, not by configuration profile or tenant (WF.T03), and a case's verdict rests on values extracted from the submitter's document (WF.T05). See [`workflows.md`](../feature-threats/workflows.md).
+
 Tenant isolation (v0.6.14) lets several tenants share one stack. Tenant declarations tie Input-bucket prefixes to a profile name pattern and are enforced when mappings, tenants and scopes are written. `TenantIsolationMode=Strict` makes isolation fail closed, and `TenantGrantSource` moves who grants a user's tenant to the identity provider's claim or an entitlement system. Isolation is enforced by the application rather than by IAM, Admins are cross-tenant, and the defaults (`Off`, `Manual`) leave an unscoped non-Admin unrestricted, so a shared stack should run `Strict` (TEN.T01). Under `Strict` the bucket policies delegate to every S3 Access Point the account owns, so restricting access point creation is a prerequisite the template cannot enforce (TEN.T02).
 
-**Mitigations**: A default-deny group floor at the dispatcher and per-operation resolver authorization for all 168 routable operations, config-version scope checks, object-level ownership checks, and — because the boundary is now imperative code rather than a declarative gateway rule — an **automated authorization test harness** (`make api-test` / `make api-test-static`) that fails the CI gate on any missing or regressed check. Cognito advanced security features.
+**Mitigations**: A default-deny group floor at the dispatcher and per-operation resolver authorization for every declared operation, config-version scope checks, object-level ownership checks, and — because the boundary is now imperative code rather than a declarative gateway rule — an **automated authorization test harness** (`make api-test` / `make api-test-static`) that fails the CI gate on any missing or regressed check. Cognito threat protection (advanced security) is not configured by the template; a deployment can enable it on the user pool.
 
 The dispatcher now denies an undeclared operation by default (**issue #928**,
 closed), but that floor decides only which groups may call an operation. Every
@@ -141,13 +143,14 @@ work, so the harness remains what catches a missing one (AUTH.T16).
 
 1. **Run the live authorization cells for the chat streaming Function URL
    (CHAT.T03, CHAT.T06)** — the endpoint verifies the caller's ID token and the
-   session owner, and `make api-test` has cells for it that have not yet been run
-   against a deployment
+   session owner, and `make api-test` has cells for it that report only when the
+   suite runs against a deployment
 2. **Plan where Terraform state lives (SDK.T06)** — `idp-cli deploy --terraform`
-   writes `terraform.tfstate` unencrypted to a local working directory with no
-   backend, and that state holds account IDs, ARNs and secrets such as the MCP
-   client secrets; configure an encrypted, locked remote backend before the first
-   apply
+   writes `terraform.tfstate` unencrypted to the local working directory by
+   default, and that state holds account IDs, ARNs and secrets such as the MCP
+   client secrets; `--terraform-state s3` writes an idp-cli-managed S3 backend
+   (public access blocked, versioned, encrypted, TLS-only) with a lock table —
+   choose it, or your own backend, before the first apply
 3. **Make per-object authorization structural (AUTH.T16)** — the
    dispatcher's default deny (**issue #928**, closed) covers the group floor only;
    scope, ownership and review-queue eligibility are hand-written per resolver, and
@@ -194,4 +197,4 @@ The threat model has been developed using:
 | [STRIDE Analysis](../threat-analysis/stride-analysis.md) | Full STRIDE analysis across all components |
 | [Risk Matrix](../risk-assessment/risk-matrix.md) | Complete risk register with scoring |
 | [Implementation Guide](implementation-guide.md) | Security controls implementation details |
-| [Threat ID Glossary](../threat-id-glossary.md) | All 124 threat IDs with cross-references |
+| [Threat ID Glossary](../threat-id-glossary.md) | All 132 threat IDs with cross-references |

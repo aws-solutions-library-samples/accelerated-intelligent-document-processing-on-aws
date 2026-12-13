@@ -256,6 +256,17 @@ def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
     return out
 
 
+def tree_instance_kinds(tr: Translator, prefix: str = "") -> dict[str, str]:
+    """How every resource of the tree is keyed (:func:`moved.instance_kinds`),
+    by its address from the root module."""
+    out: dict[str, str] = {}
+    for text in tr.emitted.values():
+        out.update(moved.instance_kinds(text, prefix))
+    for name, child in tr.children.items():
+        out.update(tree_instance_kinds(child, f"{prefix}module.{name}."))
+    return out
+
+
 def called_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
     """Every module path the tree calls, with ``count`` or without."""
     out: set[tuple] = set()
@@ -509,8 +520,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if errors else 0
         if errors:
             raise TranslationError("\n".join(errors))
+        # Derived from this tree on every release, so not kept in the manifest.
+        rekeyed = moved.instance_key_moves(moves, tree_instance_kinds(tr))
         placed = moved.place_moves(
-            moves, counted_modules(tr), previous_calls, called_modules(tr)
+            moves + rekeyed, counted_modules(tr), previous_calls, called_modules(tr)
         )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])

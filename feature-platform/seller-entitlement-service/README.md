@@ -346,7 +346,9 @@ Bookkeeping must never be the reason an entitled customer is refused.
 **2. CloudWatch metrics.** `ActivationAttempt` in namespace
 `IDPSellerEntitlement`, dimensioned by `ProductId` + `Outcome`
 (`granted`/`refused`) — emitted via Embedded Metric Format, so no extra IAM and no
-added latency on the activation path. Alarm on a rising `refused` count.
+added latency on the activation path. The record is written straight to the
+function's standard output rather than through the logger, so it is emitted at
+every `LogLevel`, including the default `WARN`. Alarm on a rising `refused` count.
 (`NotEntitledActivations`, from the API access log, additionally counts 403s that
 never reached the Lambda.)
 
@@ -407,7 +409,9 @@ theatre.
   every issued token and make previously-issued ones unverifiable.
 - `AllowedAccounts` bypasses the subscription check entirely. Every entry is an
   account getting your paid product for free — use it for your own test
-  deployments and keep it empty in production.
+  deployments and keep it empty in production. Each activation through the
+  allow-list is logged at `WARN` in the activation function's log group, so it is
+  visible at the default `LogLevel`.
 
 ## Metering (not included, but design it together)
 

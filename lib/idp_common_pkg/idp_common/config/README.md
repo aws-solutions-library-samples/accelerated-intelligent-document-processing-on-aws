@@ -308,7 +308,7 @@ to compare, so this gate says nothing about it.
 |------|---------|
 | `models.py` | Typed `IDPConfig` Pydantic models (per-service config: OCR, classification, extraction, assessment, summarization, evaluation, chat, discovery, …). The source of truth for config field defaults and validation. |
 | `merge_utils.py` | Merge user config with system defaults, diff/strip helpers, and `validate_config()` with its enhanced validators. |
-| `configuration_manager.py` | `ConfigurationManager` — CRUD against the DynamoDB Configuration Table (Default + Custom records), compression, versioning. Takes an optional `region`; see [Region for the underlying clients](#region-for-the-underlying-clients). Also `bda_routing(manager, version, raise_errors, config_revision)`: whether a document under a profile goes down the BDA branch — `use_bda` is set **and** a BDA project is linked to the profile, an unpinned document taking the active profile. `use_bda` is read from the revision the document is pinned to, or from the profile head when it has none; an unreadable pinned revision falls back to the head, as the queue processor's routing does, unless `raise_errors` is set, when it raises. The queue processor's routing rule, stated once for the `processChanges` resolver, which refuses a section or page change to a BDA-mode document. |
+| `configuration_manager.py` | `ConfigurationManager` — CRUD against the DynamoDB Configuration Table (Default + Custom records), compression, versioning. Takes an optional `region`; see [Region for the underlying clients](#region-for-the-underlying-clients). Also `bda_routing(manager, version, raise_errors, config_revision)`: whether a document under a profile goes down the BDA branch — `use_bda` is set **and** a BDA project is linked to the profile, an unpinned document taking the active profile. `use_bda` is read from the revision the document is pinned to, or from the profile head when it has none; an unreadable pinned revision falls back to the head, as the queue processor's routing does, unless `raise_errors` is set, when it raises. The queue processor's routing rule, stated once for the `processChanges` resolver, which refuses a section or page change to a BDA-mode document. `bda_project_owned_by(version, arn)`: whether this deployment created the BDA project `arn` for `version` (its `BdaProject#<version>` row names it) and no other profile's head links it. A profile's `BdaProjectArn` alone can name any project in the account, so deleting a profile deletes its linked project only when this is True; a failed read raises. |
 | `migration.py` | Migration of legacy configuration formats to the current JSON-Schema-based format. |
 | `migrations/` | The `config_format_version` hop chain, applied by `migrate_config()` on every read. See [Config format migrations](#config-format-migrations). |
 | `prefix_mappings.py` | Config prefix mappings — which profile a document processes under, decided by its Input-bucket prefix. See [Config prefix mappings](#config-prefix-mappings--prefix_mappingspy). |
@@ -577,7 +577,12 @@ Four decisions worth knowing before changing this code:
 - **Metadata is one index item per profile.** Listing history is a single `get_item`,
   not a scan. Appends use DynamoDB's native `list_append` (which cannot lose a
   concurrent append); the rare read-modify-write paths (label, delete, prune) are
-  guarded by an `IndexSeq` counter with one retry.
+  guarded by an `IndexSeq` counter with one retry. `update_entry` takes an optional
+  `guard` that sees the entry as stored inside that guarded write and may raise to
+  refuse it: `label_revision(..., may_replace_label=False)` uses it so a caller who
+  is not an Admin may label an unlabelled revision but not clear or replace an
+  existing label (`label_change_refusal`), since a labelled revision is exempt from
+  pruning and deleting a revision is Admin-only. It raises `PermissionError`.
 - **`ConfigRevIndex#` deliberately does not match `begins_with(Configuration,
   "Config#")`.** That filter lists profiles and feeds the scope-filtered dropdowns; a
   revision leaking into it would look like a profile with no configuration.

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.4 |
-| **Last Updated** | 2026-11-24 |
-| **Applies to release** | v0.6.16 |
+| **Document Version** | 3.5 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Feature** | Agent Companion Chat / Chat-with-Document / Quick Start |
 | **Classification** | Internal |
 
@@ -76,7 +76,7 @@ flowchart TD
 | **Likelihood** | High |
 | **Severity** | High |
 | **Affected Components** | Chat Stream Processor, Agent Chat Processor, Chat-with-Document processor, Amazon Bedrock, web UI markdown rendering |
-| **Mitigations** | When the stack is deployed with `BedrockGuardrailId`, `GUARDRAIL_ID_AND_VERSION` is set on every Lambda that invokes a model and the guardrail is applied to the agents' Strands models (`strands_guardrail_kwargs` in `idp_common/agents/common/strands_bedrock_model.py`), to Chat-with-Document's direct `converse_stream` call (`guardrail_config_from_env` in `idp_common/bedrock/guardrail.py`), and to `BedrockClient` calls. Tool-level authorization bounds what an injected instruction can reach: the analytics tools check every statement and every piece of Python (AGT.T01, AGT.T02), opt-in external agents are absent from sessions holding data results (AGT.T06), and the Agent Chat group check applies on both transports. Model output reaches the page only through `SafeMarkdown`, whose policy (`src/ui/src/components/common/safe-markdown-policy.ts`) loads images only from the app's own origins, shows any other image as a link and drops embedded `<style>` blocks, and the web UI's content policy names specific sources for every fetch directive |
+| **Mitigations** | When the stack is deployed with `BedrockGuardrailId`, `GUARDRAIL_ID_AND_VERSION` is set on every Lambda that invokes a model and the guardrail is applied to the agents' Strands models (`strands_guardrail_kwargs` in `idp_common/agents/common/strands_bedrock_model.py`), to Chat-with-Document's direct `converse_stream` call (`guardrail_config_from_env` in `idp_common/bedrock/guardrail.py`), and to `BedrockClient` calls. Tool-level authorization bounds what an injected instruction can reach: the analytics tools check every statement and every piece of Python (AGT.T01, AGT.T02), the Analytics agent's queries return only rows in the signed-in user's scope (AGT.T05), opt-in external agents are absent from sessions holding data results (AGT.T06), and the Agent Chat group check applies on both transports. Model output reaches the page only through `SafeMarkdown`, whose policy (`src/ui/src/components/common/safe-markdown-policy.ts`) loads images only from the app's own origins, shows any other image as a link and drops embedded `<style>` blocks, and the web UI's content policy names specific sources for every fetch directive |
 | **Residual risk / recommendation** | The guardrail applies only when `BedrockGuardrailId` is set, and OpenAI GPT-5.x models reached through the Responses route do not receive it (a warning is logged). Neither a guardrail nor the tool checks can establish that a model ignored an injected instruction. |
 | **Evidence** | `scripts/tests/test_model_call_guardrail.py::test_every_model_call_is_accounted_for`; `scripts/tests/test_model_call_guardrail.py::test_every_model_invoking_lambda_gets_the_guardrail`; `lib/idp_common_pkg/tests/unit/bedrock/test_guardrail_routes.py::test_the_strands_factory_applies_the_guardrail`; `src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorGuardrail::test_configured_guardrail_is_sent`; `src/ui/src/components/common/__tests__/SafeMarkdown.test.tsx`; `scripts/tests/test_csp_policies_in_sync.py::test_every_fetch_directive_names_specific_sources`; UNVERIFIED: the citations cover where the guardrail is attached and how model output is rendered; system-prompt hardening and the guardrail's effect on a live injection are not covered |
 
@@ -156,9 +156,9 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | Medium |
 | **Affected Components** | Chat Stream Processor, Agent Chat Processor, Amazon Bedrock, Amazon Athena |
-| **Mitigations** | Lambda timeout limits (`ChatStreamProcessorFunction` 900 s, `AgentChatProcessorFunction` 600 s), per-request Bedrock token limits, conversation history bounded by `MAX_CONVERSATION_TURNS` and context trimmed by `DropAndSlideConversationManager`, Pydantic length limits on the streaming request fields (`prompt` up to 100,000 characters). The REST path is covered by API Gateway stage throttling and, when enabled, the WAF |
+| **Mitigations** | Lambda timeout limits (`ChatStreamProcessorFunction` 900 s, `AgentChatProcessorFunction` 600 s), per-request Bedrock token limits, conversation history bounded by `MAX_CONVERSATION_TURNS` and context trimmed by `DropAndSlideConversationManager`, Pydantic length limits on the streaming request fields (`prompt` up to 100,000 characters). The REST path is bounded by the account's API Gateway limits (the template sets no stage-level throttling) and, when enabled, the WAF. Chat with Document runs only a model the chat panel offers (the schema's chat models or the profile's own); any other is refused by the REST resolver and the streaming route before the turn starts, and again by the processor |
 | **Residual risk** | Rate limiting on the **streaming transport** is weaker than on the REST transport: a Function URL has no API Gateway stage throttling and is **not** covered by the WebACL, which is associated with the REST API stage only. The chat functions declare no reserved concurrency, so the account's regional Lambda concurrency is the effective bound, shared with the rest of the stack. Cost-amplification abuse via `/chat/agent` is therefore cheaper to mount than via `/op`. |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Evidence** | `src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorModelChoice::test_an_unoffered_model_is_refused_and_bedrock_is_not_called`; `src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream`; UNVERIFIED: the other listed mitigations cite no test |
 
 ## 4. Security Controls Summary
 

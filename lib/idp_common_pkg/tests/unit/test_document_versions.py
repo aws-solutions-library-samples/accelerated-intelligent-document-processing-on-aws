@@ -10,9 +10,11 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from idp_common.document_versions import (
+    RUN_MANIFEST_PATTERN,
     build_run_id,
     delete_current_output_objects,
     delete_run_artifacts,
+    is_run_manifest,
     list_current_output_versions,
     load_run_manifest,
     manifest_version_map,
@@ -172,6 +174,52 @@ class TestDeleteCurrentOutputObjects:
         assert "doc.pdf/sections/1/result.json" in keys
         # The version-history manifest must survive the purge.
         assert "doc.pdf/runs/r1/manifest.json" not in keys
+
+    def test_a_run_manifest_at_any_depth_is_kept(self):
+        """A broad purge given no input bucket cannot see documents stored beneath
+        the key, so the run manifests among their outputs are kept regardless."""
+        s3 = MagicMock()
+        s3.get_paginator.return_value = _paginator_returning(
+            [
+                {
+                    "Contents": [
+                        {"Key": "doc.pdf/rule_validation/result.json"},
+                        {"Key": "doc.pdf/rule_validation/b.pdf/pages/1/result.json"},
+                        {"Key": "doc.pdf/rule_validation/b.pdf/runs/r1/manifest.json"},
+                        {"Key": "doc.pdf/sub/c.pdf/runs/r2/deeper/manifest.json"},
+                    ]
+                }
+            ]
+        )
+
+        deleted = delete_current_output_objects(s3, "out-bucket", "doc.pdf")
+
+        keys = [
+            o["Key"] for o in s3.delete_objects.call_args.kwargs["Delete"]["Objects"]
+        ]
+        assert deleted == 2
+        assert keys == [
+            "doc.pdf/rule_validation/result.json",
+            "doc.pdf/rule_validation/b.pdf/pages/1/result.json",
+        ]
+
+    def test_the_manifest_rule_is_the_upload_write_once_rule(self):
+        """One definition of a run manifest, for purges and for upload refusals."""
+        from idp_common.s3_targets import WRITE_ONCE_KEY_RULES, write_once_reason
+
+        patterns = [pattern.pattern for pattern, _ in WRITE_ONCE_KEY_RULES]
+        assert RUN_MANIFEST_PATTERN.pattern in patterns
+        written = f"{runs_prefix('doc.pdf')}r1/manifest.json"
+        assert write_once_reason(written) is not None
+        assert is_run_manifest(written)
+
+    def test_is_run_manifest_matches_the_shape_runs_are_written_at(self):
+        assert is_run_manifest(f"{runs_prefix('doc.pdf')}r1/manifest.json")
+        assert is_run_manifest("a/b.pdf/runs/r1/manifest.json")
+        assert not is_run_manifest("doc.pdf/runs/r1/other.json")
+        assert not is_run_manifest("doc.pdf/sections/1/result.json")
+        # Another write-once store is not a run manifest.
+        assert not is_run_manifest("config_revisions/p/1.json")
 
     def test_empty_prefix_is_noop(self):
         """First-time upload: nothing to delete, and no delete_objects call."""

@@ -226,11 +226,15 @@ def test_iam_role_splits_policies_and_dependents_wait_for_them(schema):
     fn = out[out.index('resource "aws_lambda_function"') :]
     # Dependants wait on the role's propagation wait, which itself waits on
     # every policy and attachment of the role.
-    assert "time_sleep.r_iam" in fn
-    sleep = out[out.index('resource "time_sleep" "r_iam"') :]
+    assert "time_sleep.r_iam_wait" in fn
+    sleep = out[out.index('resource "time_sleep" "r_iam_wait"') :]
     sleep = sleep[: sleep.index("\n}")]
     assert "aws_iam_role_policy.r_p" in sleep
     assert "aws_iam_role_policy_attachment.r" in sleep
+    # The label releases up to 0.6.17 used, which an upgrade must not replace
+    # in place (aws_mappers.ROLE_SLEEP_SUFFIX).
+    assert 'resource "time_sleep" "r_iam" ' not in out
+    assert "create_before_destroy = true" in sleep
     # A function name is required by the provider and absent here.
     assert "function_name = " in fn
 

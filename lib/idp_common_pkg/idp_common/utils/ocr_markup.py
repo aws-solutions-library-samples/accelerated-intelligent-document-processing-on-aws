@@ -51,16 +51,28 @@ _OCR_NOTE_HEADER_RE = re.compile(
     + r")[ \t]*$",
     re.M,
 )
-_HANDWRITING_MARKER_RE = re.compile(r"[ \t]*" + re.escape(HANDWRITING_MARKER))
 # The legend exactly as the OCR step appends it: after a blank line.
 _HANDWRITING_LEGEND_BLOCK = f"\n\n{HANDWRITING_LEGEND}"
 
 
 def without_handwriting_markers(text: str) -> str:
-    """The text with every in-line handwriting marker removed."""
-    if not text:
+    """The text with every in-line handwriting marker removed.
+
+    Each marker goes together with the spaces and tabs directly before it, which
+    is what ``re.sub(r"[ \\t]*" + re.escape(HANDWRITING_MARKER), "", text)``
+    removes. That regex is not used because it is quadratic in the length of a
+    run of spaces or tabs that no marker follows: the search tries a match from
+    every position in the run and each attempt scans the rest of it. A model
+    used as the OCR engine can emit a page holding a run of a million spaces,
+    which took that search past a 900-second Lambda timeout. Splitting on the
+    marker and stripping the end of each piece reads every character a bounded
+    number of times. The marker holds no space or tab, so the run a piece ends
+    with is exactly the run the regex would have matched.
+    """
+    if not text or HANDWRITING_MARKER not in text:
         return text
-    return _HANDWRITING_MARKER_RE.sub("", text)
+    pieces = text.split(HANDWRITING_MARKER)
+    return "".join(piece.rstrip(" \t") for piece in pieces[:-1]) + pieces[-1]
 
 
 def without_handwriting_markup(text: str) -> str:

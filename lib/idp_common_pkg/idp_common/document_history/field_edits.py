@@ -10,8 +10,15 @@ the document history entry recording the same edit), and the list is capped. The
 entry has the shape the web UI's field edits table reads::
 
     {"timestamp", "editedBy", "predictionEdits": {"changedFields", "changeCount",
-     "diffs": {path: {"originalValue", "newValue"}}}, "baselineEdits": {…},
-     "historyId", "source", "cycleId"?}
+     "diffs": {path: {"originalValue", "newValue"}}, "otherChangedKeys"?},
+     "baselineEdits": {…}, "historyId", "source", "cycleId"?}
+
+Two keys of a section result are server-owned: ``_editHistory`` (above) and
+``review``, the record a finished review queue cycle writes
+(``review_queues.apply_review``). A save never writes either from the posted
+object; the stored values are kept. A save that changes top-level keys other than
+``inference_result`` (``document_class``, ``metadata``, ``explainability_info``, …)
+is written and recorded too, with those keys named in ``otherChangedKeys``.
 
 :func:`save_section_edits` is the direct save of ``saveDocumentSectionEdits``: the
 stored object must still be the one the editor loaded (``base_hash``, the sha256
@@ -36,6 +43,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "EDIT_HISTORY_KEY",
     "MAX_EDIT_HISTORY_ENTRIES",
+    "REVIEW_KEY",
     "STALE_EDIT_MESSAGE",
     "SavedSection",
     "StaleEditError",
@@ -43,6 +51,7 @@ __all__ = [
     "diff_fields",
     "edit_history_id",
     "entry_to_history",
+    "other_changed_keys",
     "save_section_edits",
     "server_edit",
     "sha256_hex",
@@ -52,6 +61,9 @@ __all__ = [
 
 #: The attribute of a section result that holds its edits.
 EDIT_HISTORY_KEY = "_editHistory"
+#: The attribute of a section result holding its review record, which only a
+#: finished review queue cycle writes.
+REVIEW_KEY = "review"
 #: A section result keeps at most this many edit entries (the newest).
 MAX_EDIT_HISTORY_ENTRIES = 100
 #: The refusal of a save whose base is no longer the stored object.
@@ -135,12 +147,38 @@ def diff_fields(before: Any, after: Any) -> dict[str, dict[str, Any]]:
     }
 
 
-def _side(diffs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    return {
+#: Top-level keys :func:`other_changed_keys` does not report: the extracted values
+#: (diffed leaf by leaf instead) and the two server-owned keys.
+_NOT_OTHER_KEYS = frozenset({_INFERENCE_RESULT, EDIT_HISTORY_KEY, REVIEW_KEY})
+
+
+def other_changed_keys(before: Any, after: Any) -> list[str]:
+    """The sorted top-level keys, other than ``inference_result``, ``_editHistory``
+    and ``review``, whose values differ between the two results. A key only one
+    side has differs. Keys rather than leaf paths, because some of these values
+    (``explainability_info``) are large and a leaf diff of them would swamp the
+    trail."""
+    a = before if isinstance(before, Mapping) else {}
+    b = after if isinstance(after, Mapping) else {}
+    missing = object()
+    return sorted(
+        str(key)
+        for key in set(a) | set(b)
+        if key not in _NOT_OTHER_KEYS and a.get(key, missing) != b.get(key, missing)
+    )
+
+
+def _side(
+    diffs: Mapping[str, Mapping[str, Any]], other_keys: Optional[list[str]] = None
+) -> dict[str, Any]:
+    side: dict[str, Any] = {
         "changedFields": list(diffs),
         "changeCount": len(diffs),
         "diffs": {path: dict(change) for path, change in diffs.items()},
     }
+    if other_keys:
+        side["otherChangedKeys"] = list(other_keys)
+    return side
 
 
 def edit_history_id(section_id: str, base_tag: str) -> str:
@@ -157,12 +195,16 @@ def build_edit_entry(
     source: str,
     cycle_id: Optional[str] = None,
     timestamp: Optional[str] = None,
+    other_keys: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    """One ``_editHistory`` entry, in the shape the web UI's field edits table reads."""
+    """One ``_editHistory`` entry, in the shape the web UI's field edits table reads.
+
+    ``other_keys`` names the prediction's changed top-level keys outside
+    ``inference_result`` (:func:`other_changed_keys`)."""
     entry: dict[str, Any] = {
         "timestamp": timestamp or _now_iso(),
         "editedBy": edited_by or "unknown",
-        "predictionEdits": _side(prediction),
+        "predictionEdits": _side(prediction, other_keys),
         "baselineEdits": _side(baseline or {}),
         "historyId": history_id,
         "source": source,
@@ -193,6 +235,23 @@ def with_server_history(
     return out
 
 
+def _with_server_owned(
+    stored: Any, edited: Mapping[str, Any], entry: Optional[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """:func:`with_server_history`, with the stored ``review`` record in place of
+    any the posted object carries (none when the stored result has none).
+
+    Not part of :func:`with_server_history` itself: a review queue's finalize
+    writes through that with a draft that has no ``review``, deliberately
+    dropping the base's record of an earlier cycle before the new one is written.
+    """
+    out = with_server_history(stored, edited, entry)
+    out.pop(REVIEW_KEY, None)
+    if isinstance(stored, Mapping) and REVIEW_KEY in stored:
+        out[REVIEW_KEY] = stored[REVIEW_KEY]
+    return out
+
+
 def server_edit(
     stored: Any,
     edited: Mapping[str, Any],
@@ -204,22 +263,25 @@ def server_edit(
 ) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
     """``edited`` as the server writes it over ``stored``, and its edit entry.
 
-    The server's ``_editHistory`` (:func:`with_server_history`) plus one entry for
-    the changes over ``inference_result``; no entry when nothing changed.
-    ``base_tag`` names the stored object (its ETag), for the entry's id. For a
-    save that has no base check (the legacy section review); the direct save is
-    :func:`save_section_edits`.
+    The server's ``_editHistory`` (:func:`with_server_history`) and the stored
+    ``review`` record, plus one entry for the changes over ``inference_result``
+    and to any other top-level key (:func:`other_changed_keys`); no entry when
+    nothing changed. ``base_tag`` names the stored object (its ETag), for the
+    entry's id. For a save that has no base check (the legacy section review);
+    the direct save is :func:`save_section_edits`.
     """
     diffs = diff_fields(stored, edited)
-    if not diffs:
-        return with_server_history(stored, edited, None), None
+    other_keys = other_changed_keys(stored, edited)
+    if not diffs and not other_keys:
+        return _with_server_owned(stored, edited, None), None
     entry = build_edit_entry(
         edited_by=edited_by,
         prediction=diffs,
         history_id=edit_history_id(section_id, base_tag),
         source=source,
+        other_keys=other_keys,
     )
-    return with_server_history(stored, edited, entry), entry
+    return _with_server_owned(stored, edited, entry), entry
 
 
 def _changes(side: Any) -> list[dict[str, Any]]:
@@ -259,7 +321,9 @@ def entry_to_history(
 
     The changes are the prediction's; an entry that changed only the baseline (a
     Test Studio label) gives the baseline's. ``baseline`` says whether the
-    baseline was changed too.
+    baseline was changed too. ``other_changed_keys`` (present when the entry has
+    any) names the prediction's changed top-level keys outside
+    ``inference_result``.
     """
     prediction = edit_entry.get("predictionEdits")
     baseline = edit_entry.get("baselineEdits")
@@ -269,6 +333,18 @@ def entry_to_history(
         changes = _changes(baseline)
         count = _count(baseline, changes)
     history_id = str(source_id or edit_entry.get("historyId") or "")
+    details: dict[str, Any] = {
+        "section_id": str(section_id),
+        "changes": changes,
+        "change_count": count,
+        "history_id": history_id,
+        "baseline": bool(_changes(baseline)),
+    }
+    other_keys = (
+        prediction.get("otherChangedKeys") if isinstance(prediction, Mapping) else None
+    )
+    if isinstance(other_keys, list) and other_keys:
+        details["other_changed_keys"] = [str(key) for key in other_keys]
     return DocumentHistoryEntry.new(
         object_key,
         "field_edited",
@@ -276,13 +352,7 @@ def entry_to_history(
         source_id=history_id,
         actor=edit_entry.get("editedByEmail") or edit_entry.get("editedBy") or None,
         cycle_id=edit_entry.get("cycleId") or None,
-        details={
-            "section_id": str(section_id),
-            "changes": changes,
-            "change_count": count,
-            "history_id": history_id,
-            "baseline": bool(_changes(baseline)),
-        },
+        details=details,
         legacy=legacy,
         now_ms=_ms_of(edit_entry.get("timestamp")),
     )
@@ -363,10 +433,12 @@ def save_section_edits(
        :class:`StaleEditError`, and nothing is written. With no
        ``baseline_base_hash`` the baseline is written over the object read here
        (or only where there is none).
-    2. The changes are diffed over ``inference_result``. With none, nothing is
-       written and nothing is recorded.
+    2. The changes are diffed over ``inference_result``, and the prediction's
+       other top-level keys compared (:func:`other_changed_keys`). With no
+       change, nothing is written and nothing is recorded.
     3. The result is written with the server's ``_editHistory`` and one new
-       entry, conditional on the stored ETag; then the baseline (in
+       entry, and the stored ``review`` record (a posted one is never written),
+       conditional on the stored ETag; then the baseline (in
        ``baseline_bucket`` at the same key), with the same entry, conditional on
        its ETag, or on there being none.
     4. One ``field_edited`` entry is recorded in ``store`` (best-effort; ``None``
@@ -405,6 +477,7 @@ def save_section_edits(
         stored_baseline = json.loads(baseline_bytes) if baseline_bytes else None
 
     prediction_diffs = diff_fields(stored, edited_data)
+    other_keys = other_changed_keys(stored, edited_data)
     baseline_diffs = (
         diff_fields(stored_baseline or {}, baseline_data)
         if baseline_data is not None
@@ -414,7 +487,8 @@ def save_section_edits(
     saved_hash = sha256_hex(stored_bytes)
     baseline_text = baseline_bytes.decode("utf-8") if baseline_bytes else None
     baseline_hash = sha256_hex(baseline_bytes) if baseline_bytes else None
-    if not prediction_diffs and not baseline_diffs:
+    prediction_changed = bool(prediction_diffs or other_keys)
+    if not prediction_changed and not baseline_diffs:
         return SavedSection(
             section_id=section_id,
             saved_data=saved_text,
@@ -429,9 +503,10 @@ def save_section_edits(
         baseline=baseline_diffs,
         history_id=edit_history_id(section_id, str(etag or saved_hash)),
         source=source,
+        other_keys=other_keys,
     )
-    if prediction_diffs:
-        body = _encode(with_server_history(stored, edited_data, entry))
+    if prediction_changed:
+        body = _encode(_with_server_owned(stored, edited_data, entry))
         _put(s3, bucket, key, body, etag)
         saved_text, saved_hash = body.decode("utf-8"), sha256_hex(body)
     if baseline_diffs:
@@ -444,9 +519,11 @@ def save_section_edits(
     if store is not None:
         recorded = store.record(entry_to_history(object_key, section_id, entry))
     logger.info(
-        "event=section_edits_saved section=%s fields=%d baseline_fields=%d",
+        "event=section_edits_saved section=%s fields=%d other_keys=%d "
+        "baseline_fields=%d",
         section_id,
         len(prediction_diffs),
+        len(other_keys),
         len(baseline_diffs),
     )
     return SavedSection(

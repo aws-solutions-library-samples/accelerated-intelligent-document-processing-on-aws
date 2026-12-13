@@ -98,6 +98,20 @@ def test_a_run_profile_event_submits_the_document(env):
     assert head["Metadata"]["config-version"] == "claims"
 
 
+def test_the_test_set_bucket_is_a_calibration_source_only(env):
+    monkeypatch, _ = env
+    monkeypatch.setenv("INPUT_BUCKET", "idp-in")
+    monkeypatch.setenv("OUTPUT_BUCKET", "idp-out")
+    monkeypatch.setenv("TEST_SET_BUCKET", "idp-test-set")
+    monkeypatch.setenv("CONFIGURATION_TABLE", "configuration")
+    module = _load()
+    documents = module._RUNNER.documents
+    # Every case's sources are the Input and Output buckets; the TestSetBucket is
+    # held apart so that only a calibration case can name it.
+    assert documents.source_buckets == frozenset({"idp-in", "idp-out"})
+    assert documents.test_set_bucket == "idp-test-set"
+
+
 def test_a_record_lookup_reads_the_input_bucket_the_function_names(env):
     monkeypatch, _ = env
     monkeypatch.setenv("INPUT_BUCKET", "idp-in")

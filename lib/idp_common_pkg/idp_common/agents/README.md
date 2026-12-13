@@ -487,6 +487,15 @@ data are bounded in code rather than by the prompt:
   limit the caller needs, and a statement the rewrite cannot read are refused, and
   nothing runs. An unrestricted caller's statement is sent as written. The result
   reports the agent's own query, not the rewritten one.
+- **`get_database_overview` and `get_table_info` describe the active profile's
+  tables, whoever the caller is.** `analytics/schema_provider.py` reads the
+  configuration with `get_config(as_model=True)` and no version, which is the active
+  Configuration Profile, and lists its document classes, their
+  `document_sections_*` tables and the attribute names and descriptions behind each
+  column. That description is schema metadata, not document data: the rows a query
+  returns are still limited by `query_scope`. A scoped caller whose profiles are not
+  the active one therefore sees the active profile's classes described, and not
+  their own profiles' classes.
 - **`write_query_results_to_code_sandbox`** takes no arguments. It copies the result
   object of the agent's most recent successful query, at the location Athena
   reported for it, into the Code Interpreter session as `query_results.csv`. The
@@ -558,15 +567,33 @@ read:
 | `fetch_document_record`, `retrieve_document_context`, `analyze_workflow_execution`, `analyze_document_trace`, `search_cloudwatch_logs` with a `document_id` | `authorize_document` |
 | `fetch_recent_records`, `search_cloudwatch_logs` with no `document_id`, `search_performance_issues` | `authorize_stack_wide_read` |
 | `fetch_pipeline_configuration` | `authorize_profile` |
+| `analyze_system_performance` | none: any agent caller, and a turn with no recorded caller too |
+
+`analyze_system_performance` returns this stack's aggregate trace counts, error and
+throttle rates and the names of its functions and state machines, and no
+document's content, record or log lines, so it applies no caller check.
 
 Their AWS reads are this stack's own. A document's trace id comes from this stack's
 tracking row only; an `annotation.document_id` query matches every deployment in
 the account, so none is run. `analyze_system_performance` analyses the stack named
 by `AWS_STACK_NAME` and ignores a `stack_name` argument, refuses to run without it,
-and keeps only service-map nodes whose names start with that stack name
-(`_belongs_to_stack`), since CloudFormation names the stack's functions and state
-machines that way. A requested `hours_back`, `max_log_groups` or `max_log_events` is
+and keeps only service-map nodes whose name is the stack name or starts with the
+stack name followed by a hyphen (`_belongs_to_stack`), since CloudFormation names
+the stack's functions and state machines `<stack>-<LogicalId>-<suffix>`. A bare
+prefix match would also keep the nodes of `idpx` or `idp2` for a stack `idp`; the
+hyphen rule still keeps those of a stack named `idp-prod`, which no rule on the name
+alone can separate. When `search_cloudwatch_logs` finds no log lines by the
+document's Lambda request ids, `search_by_document_fallback`
+(`idp_common.monitoring.cloudwatch_logs_service`) searches for the document's full
+object key as one quoted phrase (`document_phrase_pattern`) and keeps only error
+lines that name the key itself rather than a longer key holding it
+(`_names_document`), which is how the pipeline's log lines name a document
+(`Document.id` is the input object key). A requested `hours_back`, `max_log_groups` or `max_log_events` is
 clamped to the advertised maximum (168, 50, 50), as the configured defaults are.
+`analyze_system_performance` clamps its `hours_back` to `[1, MAX_HOURS_BACK]` (24),
+reads at most `MAX_TRACE_SUMMARY_PAGES` pages of trace summaries and returns
+`traces_truncated: true` when X-Ray still has more, and reports the windows it used
+(`hours_analyzed`, and the service map's own, which `xray_analysis_hours` bounds).
 
 A new tool that reads documents, logs or traces calls one of these before it reads.
 Its tests run under a caller: `tests/unit/agents/error_analyzer/conftest.py` records

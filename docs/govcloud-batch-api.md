@@ -198,6 +198,24 @@ curl ${API_GATEWAY_ENDPOINT}/jobs/{job_id} \
 | `ABORTED` | All files aborted |
 | `FAILED` | All files failed or in failed/aborted states |
 
+### Error responses
+
+An error is returned as a JSON body with `statusCode` and `message`:
+
+| Status | When | `message` |
+|---|---|---|
+| `400` | `POST /jobs` names a file that is not a `.zip` | The reason, for example `Unsupported file type. Only .zip files are supported` |
+| `400` | The request could not be processed for another reason | `The request could not be processed (request id: <id>)` |
+| `404` | The job does not exist, or belongs to another API client (see [Authorization model](#authorization-model)) | `Job <job_id> not found` |
+| `422` | The request body is not valid JSON or does not match the request schema | The validation errors for the request body |
+| `500` | A server-side error, such as a failed call to another AWS service | `Internal server error (request id: <id>)` |
+
+The `message` of a `500` never includes the underlying error. The request id is the
+Lambda request id of the `ApiHandlerFunction` invocation that handled the call; an
+operator can search the function's CloudWatch log group for it to find the full error.
+An error the function does not handle itself is answered by API Gateway, which returns
+`502` with the body `{"message": "Internal server error"}`.
+
 
 ## Private API Access via Bastion Tunnel
 

@@ -14,6 +14,7 @@ from idp_common import bedrock, image
 from idp_common.bedrock.client import document_blocks_unsupported_reason
 from idp_common.config import ConfigurationReader
 from idp_common.config.class_names import (
+    MAX_DISCOVERED_CLASS_NAME_CHARS,
     is_valid_class_name,
     sanitize_class_name,
     with_uri_safe_schema_ids,
@@ -39,6 +40,89 @@ MISSING_VERSION_MESSAGE = (
     "Class discovery needs the configuration profile to save into: pass version=. "
     "There is no fallback to the active profile."
 )
+
+#: The highest page number an auto-detected section may name when the document's
+#: page count cannot be read (an image, or a PDF pypdfium2 cannot open).
+MAX_AUTO_DETECT_PAGE = 10_000
+
+#: The most sections one auto-detect reply may report, whatever the page count.
+MAX_AUTO_DETECTED_SECTIONS = 1_000
+
+
+def _as_page_number(value: Any) -> Optional[int]:
+    """``value`` as a positive page number, or None when it is not one.
+
+    Accepts an int, an integral float and a string of digits, which are the shapes
+    a model writes a page number in. ``bool`` is an ``int`` subclass and is refused.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float) and value.is_integer():
+        number = int(value)
+    elif isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+    else:
+        return None
+    return number if number >= 1 else None
+
+
+def normalize_detected_sections(
+    sections: list, page_count: Optional[int] = None
+) -> list:
+    """Reduce a model's auto-detect reply to page ranges and short labels.
+
+    Each returned entry is exactly ``{"start": int, "end": int, "type": str}``:
+
+    * ``start`` and ``end`` are page numbers with ``1 <= start <= end``, and
+      ``end`` within ``page_count`` when it is known (else within
+      :data:`MAX_AUTO_DETECT_PAGE`);
+    * ``type`` is reduced to the class-name alphabet (``[A-Za-z0-9_-]``) by
+      :func:`sanitize_class_name` and cut to
+      :data:`MAX_DISCOVERED_CLASS_NAME_CHARS` characters.
+
+    Any other key the model wrote is dropped, and an entry that is not a dict, has
+    no usable page range, or has no usable label is dropped whole. At most
+    :data:`MAX_AUTO_DETECTED_SECTIONS` entries are returned. What reaches the
+    caller is therefore a page map, never free text from the document.
+    """
+    last_page = page_count if page_count and page_count > 0 else MAX_AUTO_DETECT_PAGE
+    detected = []
+    for section in sections:
+        if len(detected) >= MAX_AUTO_DETECTED_SECTIONS:
+            break
+        if not isinstance(section, dict):
+            continue
+        start = _as_page_number(section.get("start"))
+        end = _as_page_number(section.get("end"))
+        if start is None or end is None or start > end or end > last_page:
+            continue
+        raw_type = section.get("type")
+        if not isinstance(raw_type, str):
+            continue
+        label = sanitize_class_name(raw_type)[:MAX_DISCOVERED_CLASS_NAME_CHARS]
+        label = label.strip("-")
+        if not label:
+            continue
+        detected.append({"start": start, "end": end, "type": label})
+    return detected
+
+
+def _pdf_page_count(pdf_bytes: bytes) -> Optional[int]:
+    """The PDF's page count, or None when it cannot be read here."""
+    try:
+        import pypdfium2 as pdfium  # Lazy import — not in every Lambda environment
+    except ImportError:
+        return None
+    try:
+        pdf_doc = pdfium.PdfDocument(pdf_bytes)
+    except Exception:  # noqa: BLE001 — an unreadable PDF leaves the bound unknown
+        return None
+    try:
+        return len(pdf_doc)
+    finally:
+        pdf_doc.close()
 
 
 def _reject_model_without_document_blocks(model_id: Optional[str]) -> None:
@@ -302,6 +386,9 @@ class ClassesDiscovery:
 
         Returns:
             list of dicts: [{"start": 1, "end": 3, "type": "W2-Form"}, ...]
+            Each entry carries exactly those three keys, normalized by
+            :func:`normalize_detected_sections`: the model's reply is a page
+            map and a short label per section, never anything else.
 
         Raises:
             Exception: If auto-detection fails
@@ -374,19 +461,20 @@ class ClassesDiscovery:
                     f"Expected a JSON array, got: {type(sections).__name__}"
                 )
 
-            # Validate each section
-            for section in sections:
-                if not isinstance(section, dict):
-                    raise ValueError(
-                        f"Each section must be a dict, got: {type(section).__name__}"
-                    )
-                if "start" not in section or "end" not in section:
-                    raise ValueError(
-                        f"Section missing 'start' or 'end' (keys: {sorted(section)})"
-                    )
+            page_count = (
+                _pdf_page_count(file_in_bytes) if file_extension == "pdf" else None
+            )
+            detected = normalize_detected_sections(sections, page_count=page_count)
 
-            logger.info(f"Auto-detected {len(sections)} sections")
-            return sections
+            logger.info(
+                f"Auto-detected {len(detected)} sections"
+                + (
+                    f" ({len(sections) - len(detected)} model entries dropped)"
+                    if len(detected) != len(sections)
+                    else ""
+                )
+            )
+            return detected
 
         except Exception as e:
             logger.error(f"Error auto-detecting sections: {e}", exc_info=True)
