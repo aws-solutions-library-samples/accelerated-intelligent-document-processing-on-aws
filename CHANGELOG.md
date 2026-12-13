@@ -3,6 +3,18 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Only an Admin can clear or replace a configuration revision's label.** A label keeps a revision from retention pruning, so an Author can still label an unlabelled revision, re-send its label and change its notes, but removing or changing an existing label is now refused to an Author. See [Profiles only an Admin writes](docs/rbac.md#profiles-only-an-admin-writes).
+
+### Fixed
+
+- **Revision labels follow the profile's write rule.** Labelling a revision of `default`, of a stack-managed profile or of a profile that does not exist is Admin-only, as saving and restoring them already were. See [Profiles only an Admin writes](docs/rbac.md#profiles-only-an-admin-writes).
+- **Deleting a profile removes only a BDA project the deployment created for it.** A linked project that was created for another profile, or that another profile also links, is left in place and the response says so; a project delete that fails is reported as a warning rather than as deleted.
+- **Profile names with a trailing newline, or made only of periods, are refused.**
+
 ## [0.6.17]
 
 ### Added

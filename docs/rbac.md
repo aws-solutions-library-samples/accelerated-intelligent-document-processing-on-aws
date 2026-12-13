@@ -398,8 +398,10 @@ Claim/Release review, Complete section review: an Annotator only on a document o
 Regroup pages, Claim/Release review, Complete section review, Skip all section reviews, Process changes: a Reviewer who is not also an Admin, Author or Annotator only on a production document, never one in a test set
 Work Production queues: list, open, claim, save, skip, finish, send back and reject the items of a Production review queue. A Reviewer works every Production queue and an Annotator the queues that list them; saving, skipping, finishing and rejecting need the claim
 Work Test Studio queues: open a test set's queue and label its documents. An Annotator works only the queues that list them and the sets in their allowedTestSets, and saves or skips only a document assigned to them. Taking a document (claimTestSetDocument) is the Annotator's alone: Admins assign test-set documents, and Admins and Authors label them without taking them. Listing the Test Studio queues (listTestSetQueues) is for Admins and Annotators; an Author opens a set's queue from Test Studio
-Edit configuration, Restore a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
+Edit configuration, Restore a revision, Label a revision, Sync BDA, List/run discovery jobs: an Author writes only a profile that already exists and is neither default nor stack-managed; writing default, a stack-managed profile or a new profile is Admin-only on every route (see Profiles only an Admin writes below)
 Delete a revision: refused for a revision a configuration prefix mapping pins, as well as for the profile's current revision
+Label a revision: a label keeps a revision from retention pruning, so an Author may label an unlabelled revision but only an Admin may clear or replace an existing label
+Delete config profile: a linked BDA project is deleted with the profile only when this deployment created it for that profile and no other profile links it; otherwise the profile is unlinked and the project left in place
 View config profiles: getConfigVersions answers a Reviewer or an Annotator with the profiles in their scope, for the profile pickers of the pages they work on (Skip All Reviews by profile, a document's page, the test-set item editor); each row carries a profile's name, description, timestamps, BDA sync state and write rule, never its configuration, and the Configuration page itself stays closed to them
 View configuration: getConfigVersion answers a Reviewer or an Annotator with the class names and descriptions only, for the annotation class dropdown; a Viewer gets the read-only Configuration page
 Chat with agent, Code intelligence: Reviewers and Annotators are refused on the REST API and on the chat-streaming Function URL, which verifies the caller's ID token (see the Agent Chat note below)
@@ -444,7 +446,8 @@ Every revision operation resolves its profile first and applies the same scope c
 used by `updateConfiguration`, so there is exactly one rule to get right.
 
 This is also why an Author scoped to a profile may **restore** and **label** its
-revisions but still may not create a new profile: moving content inside a profile
+revisions (within [Profiles only an Admin writes](#profiles-only-an-admin-writes),
+and without clearing or replacing an existing label) but still may not create a new profile: moving content inside a profile
 they already own is ordinary authoring, while minting a profile creates a new
 access-control object and stays Admin-only. Before revisions existed, keeping a
 previous configuration *required* creating a new profile (`saveAsVersion`), which is
@@ -1278,7 +1281,8 @@ them: `default`, a stack-managed profile, and a profile that does not exist yet
 (writing one creates it, and only an Admin creates a profile). The rule is decided
 from the stored profile rather than from the request, so it holds on every route
 that writes a profile's configuration: `updateConfiguration` in every mode,
-`restoreConfigProfileRevision`, `syncBdaIdp` (every direction, since
+`restoreConfigProfileRevision`, `labelConfigProfileRevision` (a label keeps a
+revision from retention pruning), `syncBdaIdp` (every direction, since
 `cleanup_orphaned` records the profile's BDA link too), and discovery
 (`uploadDiscoveryDocument` when it creates a
 job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
@@ -1286,6 +1290,12 @@ checked before any upload URL is issued and before **Replace** clears anything.
 A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
 in-band `Unauthorized` result. The rule is enforced in
 `ConfigurationManager.profile_write_refusal`.
+
+On a profile an Author may write, an Author may set a label on an unlabelled
+revision, re-send its label and change its notes, but clearing or replacing an
+existing label is Admin-only, because a revision that loses its label can be
+pruned and deleting a revision is Admin-only. A refusal is a **403**; the rule is
+enforced in `ConfigurationManager.label_revision`.
 
 `getConfigVersions` reports the same decision for each listed profile as
 `adminOnlyWrite`, which the Discovery panels' profile pickers read to offer a

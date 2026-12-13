@@ -658,7 +658,9 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: *cfg
-    args: { profileName: "__nope__", revision: 1 }
+    args: { profileName: "__resolved-at-runtime__", revision: 999999 }
+    note: >-
+      A label keeps a revision from retention, so labelling follows the profile's write rule: an Author is refused on `default`, a stack-managed profile and a profile that does not exist, and may not clear or replace an existing label. The `args` profile is replaced with the harness profile as for restoreConfigProfileRevision; the revision is one it does not retain, so an allowed role gets a NotFound and nothing is labelled.
   deleteConfigProfileRevision:
     groups: [Admin]
     kind: mutation

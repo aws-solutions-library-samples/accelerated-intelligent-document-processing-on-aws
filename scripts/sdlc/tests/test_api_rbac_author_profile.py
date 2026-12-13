@@ -324,6 +324,18 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["error"]["type"] == "ValidationError"
         assert _stored(h.AUTHOR_PROFILE) == before
 
+    def test_label_config_profile_revision(self, stack):
+        before = _stored(h.AUTHOR_PROFILE)
+        args = _sent("labelConfigProfileRevision")
+
+        result = stack.handler(
+            _event("labelConfigProfileRevision", args, "Author"), None
+        )
+
+        assert not _refused(result)
+        assert result["error"]["type"] == "NotFound"
+        assert _stored(h.AUTHOR_PROFILE) == before
+
     def test_upload_multi_doc_discovery_zip(self, stack, monkeypatch):
         sys.path.insert(0, str(RESOLVERS / "discovery_upload_resolver"))
         try:
