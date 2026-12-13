@@ -401,13 +401,13 @@ workflows are path-filtered, and `Test Results` is a check run an action creates
 so none of them reports on every PR and requiring one would leave a check pending
 forever and block every merge.
 
-Three details are worth knowing about what it reads. Eleven of the thirteen shared gates
+Three details are worth knowing about what it reads. Twelve of the fourteen shared gates
 live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
 dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
-required; because a context is a *job*, and the first two workflows hold six jobs
-and one, the thirteen gates produce seven requireable contexts. ⚠️ **Requiring only
+required; because a context is a *job*, and the first two workflows hold seven jobs
+and one, the fourteen gates produce eight requireable contexts. ⚠️ **Requiring only
 the lint context is therefore weaker than it looks**: the test suites are their own
-contexts, so all seven have to be required
+contexts, so all eight have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic

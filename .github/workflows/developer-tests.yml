@@ -520,3 +520,39 @@ jobs:
 
       - name: Translate offline, then init and validate with each binary
         run: make terraform-check
+
+  # The workflows DMN engine (Java): compile, run its JUnit suite and build the jar,
+  # the same `mvn -B -q package` the workflows stack's CodeBuild project runs during
+  # deployment, where a failing test rolls the stack back. Before this job nothing
+  # built the engine before a deployment did, so a dependency bump that broke it
+  # (one Jackson module moved without the others) merged green. No path filter, so
+  # Dependabot's Maven pull requests run it and the context is always produced.
+  # Mirrors GitLab's `dmn_engine_checks`.
+  dmn_engine_checks:
+    name: DMN Engine Build and Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    container:
+      image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21
+
+    steps:
+      # First: the Amazon Linux image ships neither make nor git, and
+      # actions/checkout needs git for a real clone.
+      - name: Install make and git
+        run: dnf install -y make git
+
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4.3.1
+
+      - name: Cache the Maven repository
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/m2
+          key: dmn-engine-m2-${{ hashFiles('nested/workflows/src/dmn_engine/pom.xml') }}
+
+      - name: Build and test the DMN engine
+        run: make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$GITHUB_WORKSPACE/.cache/m2"
