@@ -438,3 +438,78 @@ def test_causepath_fail_states_only_read_paths_their_catchers_guarantee():
         "the catcher a ResultPath that matches what the Cause reads, or use a "
         "static Cause at that Fail state."
     )
+
+
+# --------------------------------------------------------------------------
+# A dispatch that did not complete must not skip an `onError: fail` gate.
+# --------------------------------------------------------------------------
+
+
+def _policy_route(hook_state: str):
+    """(policy-check Task, its Choice, sibling states) behind a post-step state."""
+    state, siblings = POST_STEP_HOOK_STATES[hook_state]
+    catch_all = next(
+        c for c in state["Catch"] if "States.ALL" in (c.get("ErrorEquals") or [])
+    )
+    check = siblings.get(catch_all["Next"], {})
+    decision = siblings.get(check.get("Next", ""), {})
+    return state, catch_all, check, decision, siblings
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hook_state", sorted(POST_STEP_HOOK_STATES))
+def test_an_incomplete_dispatch_asks_whether_a_gate_is_configured(hook_state):
+    """`States.ALL` at a post-step point reaches a policy check, not the next step.
+
+    `States.ALL` there means the dispatch timed out, crashed or could not read its
+    configuration, so nothing says whether a gating hook ran. Routing straight to
+    the next step (the shape before this check) let a hook that declared
+    `onError: fail` be skipped by a dispatcher timeout: for a PII tokenizer at
+    `postOcr`, untokenized text then reached every model.
+    """
+    state, catch_all, check, _decision, _siblings = _policy_route(hook_state)
+    payload = (check.get("Parameters") or {}).get("Payload") or {}
+    assert check.get("Type") == "Task" and payload.get("policyCheck") is True, (
+        f"{hook_state}'s States.ALL catcher routes to {catch_all['Next']!r}, which "
+        f"is not a dispatcher policy check (policyCheck: true)"
+    )
+    assert payload.get("hookPoint") == state["Parameters"]["Payload"]["hookPoint"]
+    assert check["Parameters"]["FunctionName"] == state["Parameters"]["FunctionName"]
+    assert payload.get("document.$") == state["Parameters"]["Payload"]["document.$"]
+    assert payload.get("dispatchError.$") == catch_all.get("ResultPath"), (
+        f"the policy check for {hook_state} does not receive the caught error, so "
+        f"the execution history would lose what went wrong"
+    )
+    # The result lands where the hook's would, so the Apply state reads it.
+    assert check.get("ResultPath") == state.get("ResultPath")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hook_state", sorted(POST_STEP_HOOK_STATES))
+def test_the_policy_check_fails_closed_and_otherwise_continues_as_before(hook_state):
+    state, _catch_all, check, decision, siblings = _policy_route(hook_state)
+
+    def _is_fail(name):
+        return siblings.get(name, {}).get("Type") == "Fail"
+
+    check_catchers = check.get("Catch") or []
+    assert check_catchers and all(_is_fail(c["Next"]) for c in check_catchers), (
+        f"the policy check behind {hook_state} must fail the run when it cannot "
+        f"answer: with the configuration unreadable, assuming no gate is the one "
+        f"answer that can be wrong in the dangerous direction"
+    )
+    assert decision.get("Type") == "Choice"
+    flag = f"{state['ResultPath']}.Payload.failClosed"
+    rules = decision.get("Choices") or []
+    assert len(rules) == 1, rules
+    conditions = rules[0].get("And") or []
+    assert {"Variable": flag, "IsPresent": True} in conditions
+    assert {"Variable": flag, "BooleanEquals": True} in conditions
+    assert _is_fail(rules[0]["Next"]), (
+        f"a configured gate at {hook_state} must reach a Fail state"
+    )
+    assert decision.get("Default") == state["Next"], (
+        f"with no gate configured, {hook_state}'s policy route must continue through "
+        f"{state['Next']!r}, the state a successful dispatch reaches, so the "
+        f"document handed on is the unmodified one exactly as before"
+    )

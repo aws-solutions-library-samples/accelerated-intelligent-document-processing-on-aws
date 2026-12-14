@@ -115,7 +115,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
-from hook_errors import HookFatalError
+from hook_errors import HookConfigUnreadable, HookFatalError
 from hook_point_reachability import unreachable_hook_points
 from review_results import event_fields_or_error as review_result_fields_or_error
 
@@ -348,10 +348,13 @@ _lambda = _LazyClient(
 _s3 = _LazyClient(lambda: boto3.client("s3"))
 
 
-def _decompress_item(item: Dict[str, Any]) -> Dict[str, Any]:
+def _decompress_item(item: Dict[str, Any], strict: bool = False) -> Dict[str, Any]:
     """Inline mirror of idp_common.config.configuration_manager._decompress_item.
     Returns the config payload as a plain dict, regardless of whether the
     DDB row was stored compressed (gzip+base64) or inline.
+
+    ``strict`` raises :class:`HookConfigUnreadable` where the lenient form returns
+    ``{}``: a row that exists but cannot be decoded is not a row with no hooks.
     """
     storage = item.get("_config_storage")
     compressed = item.get("_compressed_config")
@@ -366,6 +369,8 @@ def _decompress_item(item: Dict[str, Any]) -> Dict[str, Any]:
                 return parsed
         except Exception as exc:  # noqa: BLE001
             logger.warning("Config decompress failed: %s", exc)
+            if strict:
+                raise HookConfigUnreadable(f"Config decompress failed: {exc}") from exc
             return {}
     return {
         k: v
@@ -374,7 +379,9 @@ def _decompress_item(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
+def _resolve_active_version(
+    table: Any, pinned: Optional[str], strict: bool = False
+) -> Optional[str]:
     """Determine which config version's hooks the dispatcher should read.
 
     Order: explicit pin from the document → IsActive=true row → default.
@@ -390,6 +397,11 @@ def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
     registered hook while the workflow still succeeds: the exact
     growth-triggered failure in issue #599, observed live with the active row
     at scan position 33 of 35.
+
+    ``strict`` raises :class:`HookConfigUnreadable` when the scan itself fails,
+    instead of falling back to ``default``: a failed read says nothing about
+    which version is active, and guessing ``default`` skips the hooks of every
+    other version.
     """
     if pinned:
         return pinned
@@ -422,6 +434,8 @@ def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
             scan_kwargs["ExclusiveStartKey"] = last_key
     except Exception as exc:  # noqa: BLE001
         logger.warning("Active-version scan failed: %s", exc)
+        if strict:
+            raise HookConfigUnreadable(f"Active-version scan failed: {exc}") from exc
         return _FALLBACK_VERSION
     # A full scan found no IsActive row. Distinct from the common no-op of
     # "the active version simply has no hooks for this point", so log it at
@@ -521,23 +535,34 @@ def _normalize_hook(h: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-def _load_config_payload(table: Any, version: str) -> Dict[str, Any]:
+def _load_config_payload(
+    table: Any, version: str, strict: bool = False
+) -> Dict[str, Any]:
     """The whole Config#<version> payload as a plain dict ({} if unreadable).
 
     One GetItem. The `preprocessing` invocation makes two calls here — one for its
     own hooks via :func:`_read_hooks_from_config` and one for the unreachable-hook
     audit, which needs sections that read does not cover (see
     :func:`_unreachable_hook_report`). Every other hook point makes one.
+
+    ``strict`` raises :class:`HookConfigUnreadable` on a failed read or an
+    undecodable row. The dispatch path and the policy check read strictly, so an
+    unreadable row cannot be mistaken for one with no hooks; the unreachable-hook
+    audit reads leniently, because it reports and never gates.
     """
     try:
         resp = table.get_item(Key={"Configuration": f"Config#{version}"})
     except Exception as exc:  # noqa: BLE001
         logger.warning("Config row read failed for version=%s: %s", version, exc)
+        if strict:
+            raise HookConfigUnreadable(
+                f"Config row read failed for version={version}: {exc}"
+            ) from exc
         return {}
     item = resp.get("Item") or {}
     if not item:
         return {}
-    return _decompress_item(item)
+    return _decompress_item(item, strict=strict)
 
 
 def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, Any]]:
@@ -571,10 +596,12 @@ def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, A
 
 
 def _read_hooks_from_config(
-    table: Any, version: str, point: str
+    table: Any, version: str, point: str, strict: bool = False
 ) -> List[Dict[str, Any]]:
     """Read the enabled, normalized hooks for `point` from Config#<version>."""
-    return _hooks_from_payload(_load_config_payload(table, version), point)
+    return _hooks_from_payload(
+        _load_config_payload(table, version, strict=strict), point
+    )
 
 
 def _coerce_bool(raw: Any) -> Optional[bool]:
@@ -1033,6 +1060,52 @@ def _run_fields(execution_input: Any) -> Dict[str, Any]:
     }
 
 
+def _policy_check(
+    table: Any, point: str, version: Optional[str], event: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Answer one question for the state machine: does a gate live at `point`?
+
+    Invoked (with ``policyCheck: true``) only from the ``States.ALL`` catcher of a
+    post-step hook state, i.e. after the dispatch itself timed out, crashed or
+    could not read its configuration. In that state nothing says whether the
+    hooks ran, so the state machine needs to know whether any of them had
+    declared ``onError: fail``: if one did, the document must not go on as
+    though it had passed (a PII tokenizer at ``postOcr`` is the case that makes
+    this a disclosure rather than an inconvenience); if none did, routing
+    forward is the documented fail-open behaviour for an observer.
+
+    Reads strictly. A failure here propagates, the policy-check state retries it,
+    and exhausting the retries fails the execution: with the configuration
+    unreadable twice, assuming no gate was configured is the one answer that
+    can be wrong in the dangerous direction.
+
+    The inbound ``document`` is echoed unchanged, so the forward route can pass
+    through the point's ``Apply<Point>HookDocument`` state exactly as a hook
+    run that changed nothing would, and ``dispatchError`` (the error the hook
+    state caught) is echoed so the execution history keeps it.
+    """
+    hooks = (
+        _read_hooks_from_config(table, version, point, strict=True) if version else []
+    )
+    gating = [h["featureId"] for h in hooks if h["onError"] == "fail"]
+    if gating:
+        logger.error(
+            "Dispatch at %s did not complete and hooks %s declare onError=fail; "
+            "the execution will fail closed",
+            point,
+            gating,
+        )
+    return {
+        "hookPoint": point,
+        "policyCheck": True,
+        "configVersion": version,
+        "failClosed": bool(gating),
+        "failClosedHooks": gating,
+        "dispatchError": event.get("dispatchError"),
+        "document": event.get("document"),
+    }
+
+
 def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     point = event.get("hookPoint")
     inbound_document = event.get("document")
@@ -1046,12 +1119,16 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     table = _dynamodb.Table(_CONFIG_TABLE)
     document = inbound_document or {}
     pinned = document.get("config_version") if isinstance(document, dict) else None
-    version = _resolve_active_version(table, pinned)
+    # Strict: a failed read raises HookConfigUnreadable rather than reading as
+    # "no hooks", so an `onError: fail` gate cannot be skipped by a read error.
+    version = _resolve_active_version(table, pinned, strict=True)
+    if event.get("policyCheck") is True:
+        return _policy_check(table, point, version, event)
     if not version:
         logger.info("No config version resolvable; returning no-hooks")
         return _noop(point, inbound_document)
 
-    hooks = _read_hooks_from_config(table, version, point)
+    hooks = _read_hooks_from_config(table, version, point, strict=True)
 
     # `preprocessing` is the only point ahead of the BDA/pipeline routing Choice,
     # so it is the only one guaranteed to run whichever branch this document
