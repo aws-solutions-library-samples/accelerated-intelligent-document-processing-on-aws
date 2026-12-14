@@ -125,7 +125,7 @@ def test_pinned_config_version_from_document_is_honored(monkeypatch):
 
     # Fail the test if the active-version scan is ever consulted: a pinned
     # version must short-circuit before any table scan.
-    def _no_scan(table, pinned):
+    def _no_scan(table, pinned, strict=False):
         assert pinned == "pinned-v1.0.0"
         return pinned
 
@@ -134,7 +134,7 @@ def test_pinned_config_version_from_document_is_honored(monkeypatch):
 
     seen_versions = []
 
-    def _read(table, version, point):
+    def _read(table, version, point, strict=False):
         seen_versions.append(version)
         return [{"featureId": "f", "arn": "arn:f", "order": 1, "onError": "continue"}]
 
@@ -2207,3 +2207,168 @@ def test_every_hook_at_the_point_gets_the_run_fields(monkeypatch):
     assert [(p["runKind"], p["startStep"], p["reviewed"]) for p in payloads] == [
         ("saved_edits", "extraction", True)
     ] * 2
+
+
+# ---------------------------------------------------------------------------
+# A dispatch that does not complete must not skip an `onError: fail` gate.
+# ---------------------------------------------------------------------------
+
+
+class _ConfigTable:
+    """A ConfigurationTable stub holding one postOcr hook list, or failing."""
+
+    def __init__(self, hooks=None, fail=False):
+        self.hooks = hooks or []
+        self.fail = fail
+
+    def get_item(self, Key, **_kwargs):
+        if self.fail:
+            raise RuntimeError("ProvisionedThroughputExceededException")
+        return {
+            "Item": {
+                "Configuration": Key["Configuration"],
+                "ocr": {"postHook": self.hooks},
+            }
+        }
+
+
+def _policy_env(monkeypatch, table):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    monkeypatch.setattr(mod._dynamodb, "Table", lambda name: table)
+    invoked = []
+    monkeypatch.setattr(
+        mod, "_invoke_hook", lambda h, p: invoked.append(h) or {"ok": True}
+    )
+    return mod, invoked
+
+
+_DOC_WITH_VERSION = {"compressed": True, "config_version": "v1", "s3_uri": "s3://w/d"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "on_error, expected",
+    [("fail", True), ("continue", False), ("skip-remaining", False)],
+)
+def test_policy_check_reports_whether_a_gate_is_configured(
+    monkeypatch, on_error, expected
+):
+    table = _ConfigTable(
+        hooks=[{"featureId": "pii", "arn": "arn:pii", "onError": on_error}]
+    )
+    mod, invoked = _policy_env(monkeypatch, table)
+
+    out = mod.lambda_handler(
+        {
+            "hookPoint": "postOcr",
+            "policyCheck": True,
+            "document": _DOC_WITH_VERSION,
+            "dispatchError": {"Error": "States.Timeout", "Cause": "x"},
+        },
+        None,
+    )
+
+    assert out["failClosed"] is expected
+    assert out["failClosedHooks"] == (["pii"] if expected else [])
+    # Echoed so the forward route can pass through Apply<Point>HookDocument.
+    assert out["document"] == _DOC_WITH_VERSION
+    assert out["dispatchError"] == {"Error": "States.Timeout", "Cause": "x"}
+    assert invoked == [], "a policy check must not invoke any hook"
+
+
+@pytest.mark.unit
+def test_policy_check_ignores_a_disabled_gate(monkeypatch):
+    table = _ConfigTable(
+        hooks=[
+            {"featureId": "pii", "arn": "arn:pii", "onError": "fail", "enabled": False}
+        ]
+    )
+    mod, _ = _policy_env(monkeypatch, table)
+    out = mod.lambda_handler(
+        {"hookPoint": "postOcr", "policyCheck": True, "document": _DOC_WITH_VERSION},
+        None,
+    )
+    assert out["failClosed"] is False
+
+
+@pytest.mark.unit
+def test_policy_check_raises_when_the_configuration_cannot_be_read(monkeypatch):
+    mod, _ = _policy_env(monkeypatch, _ConfigTable(fail=True))
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod.lambda_handler(
+            {
+                "hookPoint": "postOcr",
+                "policyCheck": True,
+                "document": _DOC_WITH_VERSION,
+            },
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_an_unreadable_configuration_is_not_read_as_no_hooks(monkeypatch):
+    """The dispatch path used to log the read error and return a no-op.
+
+    That made a throttled or failed GetItem indistinguishable from "nothing is
+    registered here", so an `onError: fail` gate was skipped while the document
+    went on. It now raises, which the hook state's States.ALL catcher routes to
+    the policy check.
+    """
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable(fail=True))
+    with pytest.raises(mod.HookConfigUnreadable, match="Config row read failed"):
+        mod.lambda_handler(
+            {"hookPoint": "postOcr", "document": _DOC_WITH_VERSION}, None
+        )
+    assert invoked == []
+
+
+@pytest.mark.unit
+def test_an_undecodable_configuration_row_is_not_read_as_no_hooks(monkeypatch):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    item = {"_config_storage": "compressed", "_compressed_config": "not-base64-gzip"}
+    assert mod._decompress_item(item) == {}
+    with pytest.raises(mod.HookConfigUnreadable, match="decompress"):
+        mod._decompress_item(item, strict=True)
+
+
+@pytest.mark.unit
+def test_a_failed_active_version_scan_raises_on_the_strict_path(monkeypatch):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+
+    class _Broken:
+        def get_item(self, **_kwargs):
+            raise RuntimeError("pointer read failed")
+
+        def scan(self, **_kwargs):
+            raise RuntimeError("scan failed")
+
+    # Lenient form keeps its documented fallback for the audit path.
+    assert mod._resolve_active_version(_Broken(), None) == "default"
+    with pytest.raises(mod.HookConfigUnreadable, match="scan failed"):
+        mod._resolve_active_version(_Broken(), None, strict=True)
+
+
+@pytest.mark.unit
+def test_the_policy_check_error_name_is_the_one_the_state_machine_retries():
+    """The policy-check states retry `HookConfigUnreadable` by name."""
+    with open(
+        os.path.join(LAMBDA_DIR, "..", "..", "statemachine", "workflow.asl.json"),
+        encoding="utf-8",
+    ) as f:
+        asl = f.read()
+    hook_errors = importlib.import_module("hook_errors")
+    assert hook_errors.HookConfigUnreadable.__name__ == "HookConfigUnreadable"
+    assert asl.count('"HookConfigUnreadable"') >= 6
+
+
+@pytest.mark.unit
+def test_policy_check_refuses_when_no_version_can_be_named(monkeypatch):
+    """No resolvable version is not "no gate configured"."""
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable())
+    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
+    with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
+        mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
+    assert invoked == []
