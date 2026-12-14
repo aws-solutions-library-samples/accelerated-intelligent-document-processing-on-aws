@@ -49,7 +49,7 @@ Detector = Callable[[str], List[Span]]
 #: tokenized address of a bank statement came back null). Only ``result.json``
 #: carries it: ``pageData.json`` is what bounding boxes are matched against, and
 #: ``textConfidence.json`` is a per-line table.
-TOKEN_NOTE = (
+PLACEHOLDER_NOTE = (
     "[Note: text of the form [PII_<TYPE>_<NNNN>] is a placeholder for a personal "
     "value removed before this document was shared. Each placeholder stands for one "
     "real value. Where that value answers a field, copy the placeholder exactly, "
@@ -420,9 +420,9 @@ def tokenize_page(
     if (
         isinstance(text, str)
         and TOKEN_RE.search(text)
-        and not text.startswith(TOKEN_NOTE)
+        and not text.startswith(PLACEHOLDER_NOTE)
     ):
-        new_parsed["text"] = f"{TOKEN_NOTE}\n\n{text}"
+        new_parsed["text"] = f"{PLACEHOLDER_NOTE}\n\n{text}"
 
     result = PageResult(
         raw_text=raw,
