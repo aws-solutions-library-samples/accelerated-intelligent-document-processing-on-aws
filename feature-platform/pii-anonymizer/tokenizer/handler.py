@@ -19,6 +19,7 @@ import os
 from typing import Any, Dict
 
 import boto3
+from botocore.config import Config
 from pii_tokenize import review
 from pii_tokenize.service import (
     Buckets,
@@ -32,6 +33,15 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 _s3 = boto3.client("s3")
+# Signs the original page image URLs the reveal returns. S3 refuses a SigV2 URL for a
+# KMS-encrypted object (InvalidArgument), and the default client can sign SigV2
+# against the global endpoint, so pin SigV4 and the regional endpoint, as the host's
+# own presign client does (get_file_contents_resolver).
+_presign_s3 = boto3.client(
+    "s3",
+    region_name=os.environ.get("AWS_REGION"),
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 _dynamodb = boto3.resource("dynamodb")
 _comprehend = boto3.client("comprehend")
 _bedrock = boto3.client("bedrock-runtime")
@@ -64,7 +74,7 @@ def _review_action(event: Dict[str, Any]) -> Dict[str, Any]:
     if event["action"] == "reveal":
         return review.reveal(
             event,
-            s3=_s3,
+            s3=_presign_s3,
             vault_table=clients.vault_table,
             audit_table=audit_table,
             restricted_bucket=os.environ["RESTRICTED_BUCKET"],
