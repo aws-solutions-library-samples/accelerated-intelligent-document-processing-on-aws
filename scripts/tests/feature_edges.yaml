@@ -476,6 +476,11 @@ edges:
     tests:
       - nested/api-resolvers/src/lambda/value_protection_resolver/test_index.py
       - feature-platform/pii-anonymizer/tokenizer/tests/test_review.py
+    ux_gap: >-
+      No story or flow reveals real values. Flow 5.1 lists the section editor, but it
+      edits a document that holds no tokens and signs in a user outside PiiRevealer,
+      so the Show real values toggle is never offered. Covering it needs a
+      tokenize-mode document and a reviewer in that group.
 
   pipeline-hooks:
     between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
