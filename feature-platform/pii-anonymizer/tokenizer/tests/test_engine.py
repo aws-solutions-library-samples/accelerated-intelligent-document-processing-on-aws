@@ -429,3 +429,17 @@ def test_a_single_part_address_stays_one_token():
     detector, _ = _comprehend([("PO Box 12", "ADDRESS")])
     _, vault = _run({"1": page}, [detector])
     assert [r.first_spelling for r in vault.by_token.values()] == ["PO Box 12"]
+
+
+def test_token_patterns_stay_fast_on_crafted_input():
+    """Many ``PII_A`` starts once made matching polynomial (CodeQL py/polynomial-redos)."""
+    import time
+
+    from pii_tokenize.vault import BARE_TOKEN_RE
+
+    crafted = "PII_A" * 20000
+    started = time.perf_counter()
+    assert not TOKEN_RE.search("[" + crafted)
+    assert not BARE_TOKEN_RE.search(crafted)
+    assert time.perf_counter() - started < 1.0
+    assert TOKEN_RE.fullmatch("[PII_CREDIT_DEBIT_NUMBER_0001]")

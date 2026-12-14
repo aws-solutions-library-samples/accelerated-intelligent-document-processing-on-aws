@@ -27,7 +27,8 @@ export const PII_REVEALER_GROUP = 'PiiRevealer';
 /** The roles the reveal operations admit, on top of PII_REVEALER_GROUP. */
 export const REVEAL_ROLES = ['Admin', 'Author', 'Reviewer'];
 
-const TOKEN = /\[PII_[A-Z][A-Z0-9_]*?_\d{4,}\]/;
+// Bounded like the tokenizer's TOKEN_RE: an entity type is at most 40 characters.
+const TOKEN = /\[PII_[A-Z][A-Z0-9_]{0,39}?_\d{4,9}\]/;
 
 const messages = defineMessages<{
   showRealValues: NoMessageValues;
