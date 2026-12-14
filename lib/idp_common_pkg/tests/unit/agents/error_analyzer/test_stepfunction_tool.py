@@ -1138,7 +1138,12 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
         """
         catches = self._catches()
         to_fail = sorted({c["state"] for c in catches if c["target_type"] == "Fail"})
-        assert len(to_fail) == 9, (
+        # 15: the nine original states plus one policy step per post-step hook
+        # point, whose catch fails the run when the policy cannot be read. Their
+        # failure is the last TaskFailed in the history, so `failing_state`
+        # attributes it to the policy step (or, on the Choice route, to the hook
+        # state whose dispatch faulted), which is where it happened.
+        assert len(to_fail) == 15, (
             "the set of states whose caught failure ends the execution changed; "
             f"if that is intended, update this count. Currently: {to_fail}"
         )

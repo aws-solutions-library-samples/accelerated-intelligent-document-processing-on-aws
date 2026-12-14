@@ -655,9 +655,25 @@ because the dispatcher is deliberately packaged boto3-only and cannot import
 catches that error name **before** its `States.ALL` catcher and routes to a
 terminal Fail state — `PreprocessingHookFailed`, `PostStepHookFailed`, or, inside
 the `ProcessSections` Map, `PostExtractionHookFailed`. The execution ends FAILED
-and no later step runs. Any other dispatcher fault (timeout, throttle, bug) still
-falls to `States.ALL`, which at the post-step points routes forward on purpose so
-a non-gating hook fault cannot discard an otherwise-good document.
+and no later step runs.
+
+Any other dispatcher fault (a timeout, a crash, or a configuration row the
+dispatcher could not read) falls to `States.ALL`. At the post-step points that
+catcher routes to a **policy check**: a second, cheap dispatcher call
+(`policyCheck: true`) that invokes no hook and only reads whether any enabled hook
+at that point declares `onError: fail`. If one does, nothing says the gate ran, so
+the execution ends at `PostStepHookUnconfirmedFailed` (inside the Map,
+`PostExtractionHookUnconfirmedFailed`) with error `HookFailClosed`. If none does, the
+document continues unmodified through the point's `Apply<Point>HookDocument` state,
+so a fault in a hook that only observes still cannot discard an otherwise-good
+document. If the policy check itself cannot read the configuration after its
+retries, the execution fails too, because assuming no gate was configured is the
+one answer that can be wrong in the dangerous direction. The caught error is kept
+at `$.HookResults.<point>.Payload.dispatchError` in the execution history.
+
+A configuration row that cannot be read is never treated as "no hooks registered":
+the dispatcher raises `HookConfigUnreadable` instead, which reaches the policy check
+above.
 
 Two consequences for hook authors. First, the caught name is the exception
 class's `__name__` as the Lambda runtime reports it in the function-error

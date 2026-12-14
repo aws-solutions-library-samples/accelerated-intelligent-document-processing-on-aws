@@ -22,7 +22,7 @@ was ignored. A name of its own lets those states catch the fail policy FIRST and
 route to a terminal Fail state, while still absorbing everything else.
 """
 
-__all__ = ["HookFatalError"]
+__all__ = ["HookConfigUnreadable", "HookFatalError"]
 
 
 class HookFatalError(Exception):
@@ -30,4 +30,19 @@ class HookFatalError(Exception):
 
     Raised ONLY for that policy. ``continue`` and ``skip-remaining`` never raise:
     they are recorded in the dispatcher's result and the pipeline proceeds.
+    """
+
+
+class HookConfigUnreadable(Exception):
+    """The configuration naming this point's hooks could not be read.
+
+    Raised instead of treating an unreadable row as "no hooks registered", which
+    is how an ``onError: fail`` gate used to be skipped without trace whenever the
+    ConfigurationTable read failed: the dispatcher logged a warning, returned a
+    no-op, and the document went on as though nothing were configured.
+
+    The state machine does not catch this name specifically. It reaches the
+    ``States.ALL`` catcher of a post-step hook state, which routes to that point's
+    policy check; the check reads the same row strictly, so a second failure fails
+    the execution rather than guessing that no gate was configured.
     """

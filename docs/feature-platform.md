@@ -664,10 +664,17 @@ processing mode actually reaches** — the dispatcher raises a distinct
 `HookFatalError`, and each hook state in the state machine catches that error
 *before* its `States.ALL` catcher and routes to a terminal `Fail` state
 (`PreprocessingHookFailed`, `PostStepHookFailed`, or
-`PostExtractionHookFailed`). The document ends FAILED and no later step runs. A
-dispatcher fault that is *not* the fail policy — a timeout, a throttle, a bug —
-still follows the `States.ALL` catcher, which for the post-step points routes
-forward so a non-gating hook fault cannot discard an otherwise-good document.
+`PostExtractionHookFailed`). The document ends FAILED and no later step runs.
+
+A dispatcher fault that is *not* the fail policy (a timeout, a crash, or a
+configuration row it could not read) follows the `States.ALL` catcher. At the
+post-step points that catcher asks the dispatcher whether any hook at that point
+declares `onError: fail`. If one does, the document fails with `HookFailClosed`,
+because nothing confirms the gate ran. If none does, the document continues
+unmodified, so a fault in a hook that only observes cannot discard an
+otherwise-good document. See the
+[developer guide](feature-platform-developer-guide.md#optional-pipeline-hooks) for the states
+involved.
 
 ⚠️ **"Every hook point" means every point that exists in the mode you are
 running.** In BDA mode (`use_bda: true`) the state machine has no `postOcr`,
