@@ -5,9 +5,10 @@
 
 Two image modes:
 
-* ``text_only`` (the default): the page image is replaced by a plain placeholder.
-  No model receives page pixels, and the configuration check refuses a prompt
-  that would send an image.
+* ``text_only`` (the default): the page image is replaced by a plain placeholder,
+  so a prompt that still sends ``{DOCUMENT_IMAGE}`` sends only that placeholder and
+  no model receives page pixels. Nothing refuses such a prompt; removing the
+  placeholder from the prompts only saves the tokens it costs.
 * ``masked``: the page image is blacked out over every tokenized word, every
   Textract ``SIGNATURE`` block and every ``LAYOUT_FIGURE`` block, placed with the
   OCR geometry. Anything the mask misses — a value no method detected, text in a
