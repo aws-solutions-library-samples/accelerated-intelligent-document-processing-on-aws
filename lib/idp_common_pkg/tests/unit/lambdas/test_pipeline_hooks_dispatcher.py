@@ -2286,7 +2286,8 @@ def test_policy_check_ignores_a_disabled_gate(monkeypatch):
     )
     mod, _ = _policy_env(monkeypatch, table)
     out = mod.lambda_handler(
-        {"hookPoint": "postOcr", "policyCheck": True, "document": _DOC_WITH_VERSION}, None
+        {"hookPoint": "postOcr", "policyCheck": True, "document": _DOC_WITH_VERSION},
+        None,
     )
     assert out["failClosed"] is False
 
@@ -2296,7 +2297,11 @@ def test_policy_check_raises_when_the_configuration_cannot_be_read(monkeypatch):
     mod, _ = _policy_env(monkeypatch, _ConfigTable(fail=True))
     with pytest.raises(mod.HookConfigUnreadable):
         mod.lambda_handler(
-            {"hookPoint": "postOcr", "policyCheck": True, "document": _DOC_WITH_VERSION},
+            {
+                "hookPoint": "postOcr",
+                "policyCheck": True,
+                "document": _DOC_WITH_VERSION,
+            },
             None,
         )
 
@@ -2312,7 +2317,9 @@ def test_an_unreadable_configuration_is_not_read_as_no_hooks(monkeypatch):
     """
     mod, invoked = _policy_env(monkeypatch, _ConfigTable(fail=True))
     with pytest.raises(mod.HookConfigUnreadable, match="Config row read failed"):
-        mod.lambda_handler({"hookPoint": "postOcr", "document": _DOC_WITH_VERSION}, None)
+        mod.lambda_handler(
+            {"hookPoint": "postOcr", "document": _DOC_WITH_VERSION}, None
+        )
     assert invoked == []
 
 
