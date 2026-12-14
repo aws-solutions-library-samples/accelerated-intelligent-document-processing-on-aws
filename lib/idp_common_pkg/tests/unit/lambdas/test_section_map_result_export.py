@@ -1,16 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The section Maps export their results to S3, and the assembly reads them there.
+"""A large document's section Maps export their results to S3; the assembly reads them.
 
-``ProcessSections`` is a Distributed Map with a ``ResultWriter`` (#2498): its output
-is the Map Run ARN and the location of a manifest, not the result array, because an
-array of about 470 bytes per section passes the 256 KiB state payload limit at
-around 500 sections. ``idp_common.s3.read_map_results`` turns either shape back into
-the list the assembly step has always iterated. These tests write the export the
-way Step Functions documents it (a ``manifest.json`` listing ``SUCCEEDED_n.json``
-files whose entries carry each child's output as a JSON string) and check that the
-assembly gives the same document from it as from the inline list.
+``ProcessSectionsDistributed``, which runs a document of more than 40 sections
+(#2498), has a ``ResultWriter``: its output is the Map Run ARN and the location of a
+manifest, not the result array, because an array of about 470 bytes per section
+passes the 256 KiB state payload limit at around 500 sections. The INLINE
+``ProcessSections`` that runs any smaller document returns the array.
+``idp_common.s3.read_map_results`` turns either shape back into the list the assembly
+step has always iterated. These tests write the export the way Step Functions
+documents it (a ``manifest.json`` listing ``SUCCEEDED_n.json`` files whose entries
+carry each child's output as a JSON string) and check that the assembly gives the
+same document from it as from the inline list.
 """
 
 from __future__ import annotations

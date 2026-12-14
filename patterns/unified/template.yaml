@@ -8540,15 +8540,18 @@ Resources:
         - LambdaInvokePolicy:
             FunctionName: !Ref PipelineHooksDispatcherFunction
         - CloudWatchLogsFullAccess
-        # Distributed Maps over this state machine's own child workflows:
-        # ProcessSections and ValidatePolicyRulesBySection run one child
-        # execution per section, and ExtractionShardMap runs one per shard
-        # inside a section's child. The Map Runs start, describe and stop those
-        # executions as this role. A child execution reports the labelled state
-        # machine ARN (`stateMachine:<name>/<label>`), so a Map Run started
-        # inside a child (ExtractionShardMap) may be authorized against that
-        # form; the `/*` form is granted beside the bare one for it. Both name
-        # this one state machine and nothing else.
+        # Distributed Maps over this state machine's own child workflows. For a
+        # document of more than 40 sections, ProcessSectionsDistributed and
+        # ValidatePolicyRulesBySectionDistributed run one child execution per
+        # section, and ChildExtractionShardMap runs one per shard inside a
+        # section's child. For a smaller one the INLINE ProcessSections and
+        # ValidatePolicyRulesBySection start no child, and ExtractionShardMap
+        # runs one per shard from the document's execution. The Map Runs start,
+        # describe and stop those executions as this role. A child execution
+        # reports the labelled state machine ARN (`stateMachine:<name>/<label>`),
+        # so a Map Run started inside a child (ChildExtractionShardMap) may be
+        # authorized against that form; the `/*` form is granted beside the bare
+        # one for it. Both name this one state machine and nothing else.
         - Statement:
             - Effect: Allow
               Action:
@@ -8567,9 +8570,10 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${WorkingBucket}"
                 - !Sub "arn:${AWS::Partition}:s3:::${WorkingBucket}/*"
-            # ResultWriter on the two section Maps exports their results to
-            # map_results/ in the working bucket with a multipart upload, which
-            # needs the two multipart actions beside PutObject and GetObject.
+            # ResultWriter on the two DISTRIBUTED section Maps exports their
+            # results to map_results/ in the working bucket with a multipart
+            # upload, which needs the two multipart actions beside PutObject and
+            # GetObject.
             - Effect: Allow
               Action:
                 - s3:ListMultipartUploadParts

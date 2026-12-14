@@ -125,12 +125,6 @@ SFN_TRANSIENT_ERRORS = frozenset(
 #: Errors that say only that a child failed, so the cause is not visible here: a
 #: Map Run's own errors, and the Fail states the workflow catches a failed Map Run
 #: into, each named by its ``Error``.
-#: How many child executions of one Map Run the probe reads, and how many history
-#: pages of each. The probe's documents are a few hundred sections at most, so the
-#: bound is above every Map Run it starts, and exists for a run against a larger one.
-CHILD_LIMIT = 1000
-CHILD_HISTORY_MAX_PAGES = 5
-
 OPAQUE_ERRORS = frozenset(
     {
         "states.exceedtoleratedfailurethreshold",
@@ -140,6 +134,12 @@ OPAQUE_ERRORS = frozenset(
         "validatepolicyrulesbysectionfailed",
     }
 )
+
+#: How many child executions of one Map Run the probe reads, and how many history
+#: pages of each. The probe's documents are a few hundred sections at most, so the
+#: bound is above every Map Run it starts, and exists for a run against a larger one.
+CHILD_LIMIT = 1000
+CHILD_HISTORY_MAX_PAGES = 5
 
 TASK_SCHEDULED = ("TaskScheduled", "LambdaFunctionScheduled")
 TASK_FAILED = (

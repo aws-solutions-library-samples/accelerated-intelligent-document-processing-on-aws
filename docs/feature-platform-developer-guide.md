@@ -685,8 +685,10 @@ it runs in both modes; the BDA branch (`CheckExistingBdaData`) reaches only
 `PostRuleValidationHook`, `PostSummarizationHook` and `PostprocessingHook`; the
 Pipeline branch (`OCRStep`) additionally reaches `PostOcrHook`,
 `PostClassificationHook` and — inside the `ProcessSections` Map —
-`PostExtractionHook`. In BDA mode there is no state to invoke the dispatcher for
-those three points, so nothing raises `HookFatalError` and no catcher fires.
+`PostExtractionHook`, which for a document of more than 40 sections is
+`PostChildExtractionHook` inside `ProcessSectionsDistributed`. In BDA mode there is
+no state to invoke the dispatcher for those three points, so nothing raises
+`HookFatalError` and no catcher fires.
 
 Because nothing runs at those points, nothing there can report the problem
 either, so the host does it from the places that do run. Both hook-install paths

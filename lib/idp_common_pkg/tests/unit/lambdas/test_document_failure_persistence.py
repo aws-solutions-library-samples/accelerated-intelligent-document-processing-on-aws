@@ -921,11 +921,12 @@ def test_orchestration_passes_this_runs_section_uris_to_consolidation():
 def test_orchestration_reads_the_section_maps_s3_export_in_document_order(monkeypatch):
     """The same URIs, in the same order, when the Map exports its results (#2498).
 
-    ``ValidatePolicyRulesBySection`` is a Distributed Map with a ``ResultWriter``, so
-    the consolidation state receives the Map Run ARN and a manifest location instead
-    of the result array. The export does not promise the item order, and the order of
-    ``section_uris`` is the order consolidation reads the sections in, so the handler
-    puts them back in the document's order. The results are written here in reverse.
+    ``ValidatePolicyRulesBySectionDistributed``, which runs a document of more than 40
+    sections, has a ``ResultWriter``, so after it the consolidation state receives the
+    Map Run ARN and a manifest location instead of the result array. The export does
+    not promise the item order, and the order of ``section_uris`` is the order
+    consolidation reads the sections in, so the handler puts them back in the
+    document's order. The results are written here in reverse.
     """
     import boto3
     from moto import mock_aws
@@ -994,10 +995,12 @@ def test_orchestration_passes_an_empty_list_not_none_when_no_section_wrote_outpu
     full — the worst case of #1143 rather than an edge of it.
 
     The reachable shape is a Map over **zero** sections, not a run whose sections all
-    failed: ``ValidatePolicyRulesBySection`` tolerates zero failures and its only
-    ``Catch`` ends the run at a ``Fail`` state, and ``PolicyRuleValidationStep`` inside it
-    has no ``Catch``, so one failed iteration fails the Map and
-    ``PolicyRuleConsolidationStep`` never runs.
+    failed: one failed iteration fails the Map on either branch, so
+    ``PolicyRuleConsolidationStep`` never runs. The INLINE
+    ``ValidatePolicyRulesBySection`` has no ``Catch`` or tolerated-failure setting,
+    ``ValidatePolicyRulesBySectionDistributed`` tolerates zero failures and its only
+    ``Catch`` ends the run at a ``Fail`` state, and the validation step inside each
+    has no ``Catch``.
     This test drives the handler directly, which is why it can present a shape the
     workflow itself would not produce.
     """

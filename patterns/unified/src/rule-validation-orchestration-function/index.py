@@ -155,16 +155,17 @@ def handler(event, context):
         # plausibly rather than visibly wrong: a rule whose verdict changed between
         # runs is reported at the stale value and the compliance decision follows
         # it. The list below is what THIS run wrote, so the cleanup stops being
-        # load-bearing. `PolicyRuleConsolidationStep` is reachable only from the
-        # section Map, whose `ResultPath` is `$.RuleValidationResults`, so the list
+        # load-bearing. `PolicyRuleConsolidationStep` is reachable only from the two
+        # section Maps, both with `ResultPath` `$.RuleValidationResults`, so the list
         # is always available here; an empty one means this run produced no section
         # output, which is a reason to consolidate nothing rather than to fall back
         # to reading the prefix.
         #
         # An empty list is reachable as a Map over ZERO sections. It is not reachable
-        # as a run whose sections all failed: the Map tolerates zero failures and its
-        # only `Catch` ends the run at a `Fail` state, so one failed iteration fails
-        # the Map and this state never runs.
+        # as a run whose sections all failed: one failed iteration fails the Map on
+        # either branch. The INLINE Map has no `Catch` or tolerated-failure setting,
+        # and the DISTRIBUTED twin tolerates zero failures and catches only into a
+        # `Fail` state, so this state never runs after a failed section.
         section_uris = [r["section_uri"] for r in section_results]
         logger.info(f"Consolidating rule validation results for {len(document.sections)} section(s)")
         updated_document = summarization_service.consolidate_and_save(

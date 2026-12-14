@@ -222,13 +222,25 @@ def test_map_enumeration_is_not_vacuous(definition):
     """The Map gate below must actually have Maps to check."""
     maps = _map_states(definition)
     assert len(maps) >= 3, f"only found {len(maps)} Map states: {sorted(maps)}"
-    assert "ProcessSections/ExtractionShardMap" in maps, (
-        "the nested shard Map is not being enumerated, so the only Map in this "
-        "definition that retries a failure threshold is exempt from the rule below"
+    shard_maps = {
+        "ProcessSections/ExtractionShardMap",
+        "ProcessSectionsDistributed/ChildExtractionShardMap",
+    }
+    assert shard_maps <= set(maps), (
+        f"nested shard Maps not enumerated: {sorted(shard_maps - set(maps))}, so "
+        "the Maps in this definition that retry a failure threshold are exempt "
+        "from the rule below"
     )
-    assert {"ProcessSections", "ValidatePolicyRulesBySection"} <= set(maps), (
-        "a section Map is not being enumerated; both are DISTRIBUTED (#2498), so a "
-        "retrier added to either would re-run every failed section's own ladder"
+    section_maps = {
+        "ProcessSections",
+        "ProcessSectionsDistributed",
+        "ValidatePolicyRulesBySection",
+        "ValidatePolicyRulesBySectionDistributed",
+    }
+    assert section_maps <= set(maps), (
+        f"section Maps not enumerated: {sorted(section_maps - set(maps))}. The "
+        "DISTRIBUTED twins tolerate no failed child (#2498), so a retrier added to "
+        "either would re-run every failed section's own ladder"
     )
 
 
