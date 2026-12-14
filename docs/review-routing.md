@@ -69,6 +69,11 @@ A profile that has never been edited routes as the
 section whose extraction failed, with confidence alerts or with missing required
 fields goes to the Default queue.
 
+Routing rules that send a packet with a bank check to a Fraud check queue and a low
+gross pay to an Underwriting queue, and the review that follows (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
+
 ## When a document is held
 
 A routing rule can hold a document only when all of these are true. When one of

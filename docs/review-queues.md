@@ -62,6 +62,11 @@ is held. While it is on and the Default queue is off, documents keep the
 document-page review flow (see
 [When the Default queue is off](./human-review.md#when-the-default-queue-is-off)).
 
+Setting up two Production queues with a questionnaire and reasons, routing documents
+to them, and an Annotator working them (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
+
 ## How a document reaches a queue
 
 1. The document is processed as usual (OCR, classification, extraction,
