@@ -181,17 +181,6 @@ https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
 ---
 
-### Human-in-the-Loop (HITL) Review
-Built-in review portal for validating and correcting extracted information with role-based access control.
-
-**Duration**: ~3 minutes
-
-https://github.com/user-attachments/assets/0bf14b62-99dc-4538-a015-d8b89fa2f1f0
-
-**Related Documentation**: [Human Review Documentation](./human-review.md)
-
----
-
 ### Chat with Document Feature
 Interactive document Q&A using Nova Pro model to answer questions about specific documents.
 

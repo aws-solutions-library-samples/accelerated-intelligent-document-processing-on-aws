@@ -44,10 +44,6 @@ Review queues, routing rules and an Annotator working a queue, end to end (~6 mi
 
 https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
-The review portal:
-
-https://github.com/user-attachments/assets/0bf14b62-99dc-4538-a015-d8b89fa2f1f0
-
 **Supported processing modes:** both.
 - BDA mode: Amazon Bedrock Data Automation processing with HITL review
 - Pipeline mode: Textract or LLM-based OCR + Bedrock processing with HITL review
