@@ -671,8 +671,10 @@ configuration row it could not read) follows the `States.ALL` catcher. At the
 post-step points that catcher asks the dispatcher whether any hook at that point
 declares `onError: fail`. If one does, the document fails with `HookFailClosed`,
 because nothing confirms the gate ran. If none does, the document continues
-unmodified, so a fault in a hook that only observes cannot discard an
-otherwise-good document. See the
+unmodified, so a fault in a hook that only observes does not discard an
+otherwise-good document. That check is itself a dispatcher call: if it cannot
+complete after its retries, the document fails at every post-step point, with or
+without a gate, because whether a gate exists is then unknown. See the
 [developer guide](feature-platform-developer-guide.md#optional-pipeline-hooks) for the states
 involved.
 

@@ -665,10 +665,12 @@ at that point declares `onError: fail`. If one does, nothing says the gate ran, 
 the execution ends at `PostStepHookUnconfirmedFailed` (inside the Map,
 `PostExtractionHookUnconfirmedFailed`) with error `HookFailClosed`. If none does, the
 document continues unmodified through the point's `Apply<Point>HookDocument` state,
-so a fault in a hook that only observes still cannot discard an otherwise-good
-document. If the policy check itself cannot read the configuration after its
-retries, the execution fails too, because assuming no gate was configured is the
-one answer that can be wrong in the dangerous direction. The caught error is on the
+so a fault in a hook that only observes does not discard an otherwise-good
+document. The policy step retries transient Lambda errors and `HookConfigUnreadable`;
+if it still cannot complete — the configuration unreadable, or the dispatcher failing
+again — the execution fails at every post-step point, gated or not, because assuming
+no gate was configured is the one answer that can be wrong in the dangerous
+direction. The caught error is on the
 hook state's `TaskFailed` event in the execution history, and at every point but
 `postSummarization` (where `$` is the document itself and must stay unmodified) also as
 `dispatchError` in that point's `HookResults` entry.
