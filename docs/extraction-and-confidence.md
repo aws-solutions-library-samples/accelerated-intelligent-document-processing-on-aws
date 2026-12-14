@@ -2128,7 +2128,31 @@ For each assessed leaf field, the service:
 ```
 
 - **`geometry_source`** — `"ocr"` (grounded in a real OCR line), `"ocr-paragraph"` (grounded in a paragraph-level box shared by sibling lines, as the Mistral hook produces), `"ocr-normalized"` / `"ocr-fuzzy"` (format-bridged / Levenshtein matches), `"ocr-weak"` (the matched line covers less than half the value — the weakest evidence of location, used only when nothing better matched, so treat the highlight as approximate), or `"llm"` (kept the LLM-estimated box).
-- **`ocr_confidence`** — the matched OCR line's confidence (0–1), when available. **Informational only**; the LLM `confidence`/`confidence_reason` are never overwritten, so HITL triggering and threshold alerts are unaffected.
+- **`ocr_confidence`** — the matched OCR line's confidence (0–1), when available. It is informational, with the one exception described next: the LLM `confidence`/`confidence_reason` are otherwise left as the model returned them.
+
+**Repeated text in a list row.** The OCR confidence table the confidence model
+reads (`{OCR_TEXT_CONFIDENCE}`) lists each line's text and confidence but not
+where the line is. When a short value is printed more than once with different
+OCR confidences, the model cannot tell which line is the value and can copy the
+wrong line's figure. On a W-2, box 12's vertical "Code" label is read as
+single-letter lines beside the codes, and the code `C` (OCR 98.9) was scored
+0.786, the label letter `C`'s figure, which put it under the review threshold.
+Grounding does know which line a list row's value is on, so after grounding the
+service replaces a list-row field's `confidence` with the grounded line's OCR
+confidence when all three of these hold:
+
+- the grounded line's text is the value exactly (not a case-insensitive or fuzzy match);
+- another line on the section's pages has the same text with a different OCR confidence;
+- the model's score is that other line's confidence as the table prints it (78.6 as 0.786) or that figure at two decimals (0.79 or 0.78), is none of those for the grounded line, and is below 1.0.
+
+The model's score is kept as `model_confidence`, the field is tagged
+`confidence_source: "ocr_grounded_line"`, a `confidence_reason` the model gave is
+replaced with one saying what happened, and the field's threshold alert is
+rebuilt from the new score, so the review queue and the stored alerts agree. A
+score can move down as well as up. Single (non-list) fields are left alone:
+without a row there is no positional evidence for choosing between two
+occurrences of a scalar. Over 2,558 scored fields in 15 saved runs of the lending
+package, the only field this changed was the W-2 `codes[1].code` above.
 
 **Safe fallback (backward compatibility).** Grounding degrades to exactly the
 prior LLM-only behavior — the worst case is no change:

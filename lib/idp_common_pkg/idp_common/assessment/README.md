@@ -1747,8 +1747,35 @@ Key behaviors:
   (`"ocr"`/`"ocr-paragraph"`/`"ocr-normalized"`/`"ocr-fuzzy"`/`"ocr-weak"`/`"llm"`) and, when available,
   `ocr_confidence` (0–1). `"ocr-weak"` marks a box whose matched line covers less than
   half the value, which is how to count such boxes in a stored artifact without
-  re-deriving the tiers. The LLM `confidence`/`confidence_reason` are never modified,
-  so HITL and confidence alerts are unaffected.
+  re-deriving the tiers. Grounding itself never modifies the LLM
+  `confidence`/`confidence_reason`; the one step that may, run after it, is the
+  repeated-text reconciliation below.
+- **Repeated-text reconciliation** (`repeated_text_confidence.py`): the confidence
+  prompt's `{OCR_TEXT_CONFIDENCE}` table has no positions, so when a short value is
+  printed more than once with different OCR confidences the model can copy the
+  wrong line's figure (the W-2 box-12 code `C` at 98.9 scored 0.786, the figure of
+  the vertical "Code" label's `C`). `reconcile_repeated_text_confidence` runs after
+  `ground_assessment_geometry` over the same `page_data_by_page` and replaces a
+  **list-row** leaf's `confidence` with its grounded line's OCR confidence only when
+  the grounded line's text is the value verbatim, another line on the scope's pages
+  has that text with a different confidence, and the model's score is that other
+  line's figure as the table prints it (78.6 as 0.786) or at two decimals, rounded or
+  cut (0.79, 0.78) — Nova Lite was measured writing both 0.786 and 0.78 for the same
+  field on identical requests — is no spelling of the grounded line's figure, and is
+  below 1.0. The leaf keeps the model's score as `model_confidence` and gets
+  `confidence_source: "ocr_grounded_line"`; a `confidence_reason` is replaced. A leaf
+  with no `confidence_threshold` is skipped. It returns one record per change, and
+  `apply_reconciled_alerts` rebuilds those paths' threshold alerts so the stored
+  alerts match the stored scores. Scalars are skipped because `ocr_only` grounding
+  has no positional evidence for picking between two occurrences of a scalar; a
+  case-insensitive match (`"A"` boxed on the label letter `"a"`) is not evidence
+  either. It is called at all three grounding sites: the standalone step
+  (`process_document_section`), each shard (`_ground_shard_assessment`, whose records
+  the shard runner applies to the shard's own alerts) and the merge
+  (`_attach_explainability`, only when the alert paths index the merged rows, since
+  shard-local paths cannot be matched). Replayed over 2,558 scored leaves in 15
+  saved runs of the lending package it changed only that W-2 leaf. Tests:
+  `tests/unit/assessment/test_repeated_text_confidence.py`.
 - **Config gate**: `extraction.geometry.mode` (`ocr_only` default | `llm_grounded` | `llm` | `off`). The legacy `assessment.ground_geometry_in_ocr: false` maps to `llm`; old configs are migrated on read.
 - **Safe fallback**: absent `pageData.json`, `geometryAvailable: false`, or no value match →
   keep the LLM-estimated box (identical to prior behavior). `pageData.json` is read from S3, so

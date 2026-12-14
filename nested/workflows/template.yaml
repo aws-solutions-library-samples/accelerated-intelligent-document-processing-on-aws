@@ -745,6 +745,8 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Scales with API requests"
     # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name and the log level"
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       # Named, so the main stack can give the host dispatcher this ARN without
       # depending on this stack; that is what lets this stack depend on the

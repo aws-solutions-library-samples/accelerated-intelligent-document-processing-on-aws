@@ -581,6 +581,8 @@ Resources:
   ListInstalledFeaturesFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       Architectures: [arm64]
       CodeUri: ./lambdas/list_installed_features/
       Handler: index.handler
@@ -610,6 +612,8 @@ Resources:
   ListCatalogFeaturesFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       Architectures: [arm64]
       CodeUri: ./lambdas/list_catalog_features/
       Handler: index.handler
@@ -711,6 +715,8 @@ Resources:
   GetFeatureLaunchUrlFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       Architectures: [arm64]
       CodeUri: ./lambdas/get_feature_launch_url/
       Handler: index.handler
@@ -744,6 +750,8 @@ Resources:
   CheckFeatureEntitlementFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       Architectures: [arm64]
       CodeUri: ./lambdas/check_feature_entitlement/
       Handler: index.handler
@@ -806,6 +814,8 @@ Resources:
   SubscribeFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       Architectures: [arm64]
       CodeUri: ./lambdas/subscribe_feature/
       Handler: index.handler
@@ -840,6 +850,8 @@ Resources:
   UnsubscribeFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Tags:
+        idp:api-resolver: "true"
       Architectures: [arm64]
       CodeUri: ./lambdas/unsubscribe_feature/
       Handler: index.handler

@@ -1268,6 +1268,23 @@ test-circuit-breaker: ## Run only circuit breaker tests
 	    src/lambda/queue_processor/test_check_circuit_breaker.py \
 	    src/lambda/workflow_tracker/test_notify_circuit_breaker.py
 
+# The workflows DMN engine (Java): compile, run its JUnit suite (golden answers
+# included) and build the jar, the same `mvn -B -q package` the workflows stack's
+# CodeBuild project runs during deployment. A failure here is a stack that rolls
+# back on create or update with EnableWorkflows=true, so both CIs run it on every
+# change, including Dependabot's Maven bumps. CI runs it in a JDK 21 Maven image;
+# without `mvn` on the PATH it falls back to the container form in
+# nested/workflows/Makefile, which needs Docker. DMN_ENGINE_MAVEN_REPO points Maven
+# at a cached local repository (CI sets it).
+DMN_ENGINE_MAVEN_REPO ?=
+.PHONY: dmn-engine-test
+dmn-engine-test: ## Build and test the workflows DMN engine (Maven + JDK 21, or Docker)
+	@if command -v mvn >/dev/null 2>&1; then \
+		cd nested/workflows/src/dmn_engine && mvn -B -q $(if $(DMN_ENGINE_MAVEN_REPO),-Dmaven.repo.local=$(DMN_ENGINE_MAVEN_REPO),) package; \
+	else \
+		$(MAKE) --no-print-directory -C nested/workflows dmn-engine; \
+	fi
+
 # api-test-static is the OFFLINE half (tier 1, CI-safe) — it stays in this
 # pytest group. The full api-test (tier 3, needs a live stack) lives in the
 # "Stack tests" group below, alongside its `stacktest-rbac` alias.

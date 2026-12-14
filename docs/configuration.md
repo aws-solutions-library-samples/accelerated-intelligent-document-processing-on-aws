@@ -1810,6 +1810,17 @@ ocr:
   model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
   system_prompt: "You are an OCR expert..."
   task_prompt: "Extract all text from this document..."
+  # Bedrock backend only. Checks each page for runaway output, retries it once
+  # and repairs it. See "Runaway pages from Bedrock OCR".
+  degenerate_page:
+    enabled: true
+    retry: true
+    retry_temperature: 0.5
+    retry_top_p: 0.9
+    max_whitespace_run: 1000
+    min_chars: 10000
+    min_non_whitespace_ratio: 0.05
+    max_compression_ratio: 50
 ```
 
 ### When to choose BDA vs Textract for OCR
@@ -2034,6 +2045,39 @@ never sends page images to a model.
   from the ones OCR added. A document could therefore make printed text look
   handwritten, or the other way round. Do not rely on the marker as a security
   control; the signature-detection note has the same property.
+
+### Runaway pages from Bedrock OCR
+
+A model transcribing a page with the `bedrock` backend can fall into a loop and
+repeat one token until `ocr.max_tokens` stops it. The case measured with Nova 2 Lite
+was a table header followed by almost a million spaces, on 26 of 40 identical calls
+for one page. Unchecked, that text becomes the input of classification and extraction: the
+document it came from cost about 2.5 times as much and was sometimes split into two
+sections.
+
+Every Bedrock OCR answer is checked against `ocr.degenerate_page`, which the configuration editor shows under **OCR → Runaway page checks** when the backend is `bedrock`:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | Turns the checks on. When off, every answer is kept as returned. |
+| `retry` | `true` | Reads a degenerate page once more, which costs one more page call. |
+| `retry_temperature` | `0.5` | Temperature of that retry. The page call uses 0.0, and the same request sent again usually runs away again (10 of 13 measured retries); at 0.5 the retry was clean in 10 of 15. |
+| `retry_top_p` | `0.9` | `top_p` of that retry (the page call uses 0.1). |
+| `max_whitespace_run` | `1000` | Longest run of whitespace a page may contain. Real pages measure under 300. |
+| `min_chars` | `10000` | Pages shorter than this are judged on whitespace runs only. |
+| `min_non_whitespace_ratio` | `0.05` | Lowest non-whitespace share a long page may have. Real pages measure 0.28 or more. |
+| `max_compression_ratio` | `50` | A long page that compresses more than this and ran to the output cap is reported as a repetition loop. Real pages measure under 10. |
+
+If the retry is clean, it is used. If it is not, whitespace runs longer than
+`max_whitespace_run` are collapsed to one separator, with every other character
+kept, and the document gets an `ocr_page_degenerate` warning naming the page, shown
+in the Document Details panel. The page is still incomplete, because the model
+stopped before the rest of it, so check it against its image or reprocess the
+document. A repetition loop is reported but its text is left as returned.
+
+The runaway call itself still runs to `ocr.max_tokens`, because Bedrock does not
+accept a whitespace stop sequence. The details and measurements are in the
+[OCR module README](../lib/idp_common_pkg/idp_common/ocr/README.md#degenerate-llm-ocr-pages).
 
 ### Bedrock OCR Benefits
 

@@ -626,6 +626,33 @@ terraform_checks:
   script:
     - make terraform-check
 
+# The workflows DMN engine (Java): compile, run its JUnit suite and build the jar —
+# the same `mvn -B -q package` the workflows stack's CodeBuild project runs during
+# deployment, where a failing test rolls the stack back. Before this job nothing
+# built the engine before a deployment did, so a dependency bump that broke it
+# (one Jackson module moved without the others) merged green. Unfiltered, like
+# every fast_checks job, so Dependabot's Maven bumps run it. Mirrors GitHub's
+# `dmn_engine_checks`. No Python and no AWS: a JDK 21 Maven image plus make.
+dmn_engine_checks:
+  <<: *fast_check_job
+  image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21
+  tags:
+    - arch:amd64
+
+  cache:
+    key:
+      prefix: dmn-engine-m2
+      files:
+        - nested/workflows/src/dmn_engine/pom.xml
+    paths:
+      - .cache/m2/
+
+  before_script:
+    - dnf install -y make
+
+  script:
+    - make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$CI_PROJECT_DIR/.cache/m2"
+
 deployment_validation:
   variables:
     # code.aws.dev max pod size (32 CPU / 64Gi) for test speed

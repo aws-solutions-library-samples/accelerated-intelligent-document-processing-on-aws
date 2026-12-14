@@ -901,3 +901,76 @@ class TestErrorResponsesCarryNoServiceDetail:
         response = handler(self._get_event(), request_context)
         assert response["statusCode"] == 404
         assert json.loads(response["body"])["message"] == "Job test-uuid not found"
+
+    def test_get_job_record_dynamodb_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        """idp_common wraps a failed GetItem in DynamoDBError, not a ClientError.
+
+        It must be answered like any other server error, not re-raised to become
+        API Gateway's 502. This module replaces idp_common with mocks, so the
+        exception is a stand-in of the same shape; the premise that the real
+        class is a plain Exception rather than a ClientError is read from its
+        source.
+        """
+        import ast
+        from pathlib import Path
+
+        from index import handler
+
+        source = (
+            Path(__file__).resolve().parents[3]
+            / "lib/idp_common_pkg/idp_common/dynamodb/client.py"
+        ).read_text()
+        real = next(
+            node
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.ClassDef) and node.name == "DynamoDBError"
+        )
+        assert [ast.unparse(b) for b in real.bases] == ["Exception"]
+
+        class DynamoDBError(Exception):
+            def __init__(self, message, error_code=None):
+                super().__init__(message)
+                self.error_code = error_code
+
+        job_svc.get_job_record.side_effect = DynamoDBError(
+            f"Get item failed: User: {self.ROLE_ARN} is not authorized to perform: "
+            f"dynamodb:GetItem on resource: {self.TABLE_ARN}",
+            "AccessDeniedException",
+        )
+        try:
+            body = self._assert_generic(handler(self._get_event(), request_context), 500)
+        finally:
+            job_svc.get_job_record.side_effect = None
+        assert body == {
+            "statusCode": 500,
+            "message": f"Internal server error (request id: {self.REQUEST_ID})",
+        }
+
+    def test_get_job_unexpected_error_is_generic_500(
+        self, mock_s3, job_svc, request_context
+    ):
+        from index import handler
+
+        job_svc.get_job_record.side_effect = RuntimeError(
+            f"endpoint for {self.TABLE_ARN} unavailable"
+        )
+        try:
+            self._assert_generic(handler(self._get_event(), request_context), 500)
+        finally:
+            job_svc.get_job_record.side_effect = None
+
+    def test_get_job_http_error_is_reraised_unchanged(
+        self, mock_s3, job_svc, request_context
+    ):
+        from aws_lambda_powertools.event_handler.exceptions import NotFoundError
+        from index import handler
+
+        job_svc.get_job_record.side_effect = NotFoundError("Job test-uuid not found")
+        try:
+            response = handler(self._get_event(), request_context)
+        finally:
+            job_svc.get_job_record.side_effect = None
+        assert response["statusCode"] == 404
+        assert json.loads(response["body"])["message"] == "Job test-uuid not found"

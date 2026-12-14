@@ -179,13 +179,16 @@ class UpgradeRewrite:
 
 #: Custom resources whose physical id is the id of the run they start, so an
 #: upgrade that runs them again records a new one, and whose old physical
-#: resource is nothing that persists: a finished build or a file copy.
+#: resource is nothing that persists: a file copy or a settings write.
+#: ``CodeBuildRun`` and ``DockerBuildRun`` are not here: from 0.6.19 their handler
+#: (``src/lambda/start_codebuild``) keeps its id on an Update, and the random id
+#: crhelper generated for them before that is accounted for by
+#: :func:`defaulted_physical_id_keys`, so an upgrade to a release that still
+#: rotates it is not reported while a stable id is held to.
 BRIDGE_PER_RUN_PHYSICAL_IDS = frozenset(
     (
-        "CodeBuildRun",
         "CopyConfigurationFiles",
         "CopySampleFiles",
-        "DockerBuildRun",
         "UpdateSettingsValues",
     )
 )
@@ -212,8 +215,9 @@ UPGRADE_REWRITES = (
         "the old physical resource. Only the custom resources in "
         "BRIDGE_PER_RUN_PHYSICAL_IDS are covered: each returns a new id per run "
         "and owns nothing that persists. A record whose old id was a Lambda log "
-        "stream name is accounted for by defaulted_physical_id_keys instead. Any "
-        "other record that changed is reported",
+        "stream name or a crhelper-generated id is accounted for by "
+        "defaulted_physical_id_keys instead. Any other record that changed is "
+        "reported",
     ),
     UpgradeRewrite(
         "bridge-resource-directory",
@@ -269,9 +273,28 @@ LAMBDA_LOG_STREAM_NAME = re.compile(
     r"\d{4}/\d{2}/\d{2}/[^\s\[\]/]*\[(?:\$LATEST|\d+)\][0-9a-f]{32}"
 )
 
+#: The id crhelper generates when a handler reports none, or reports ``True``:
+#: ``<stack name>_<logical id>_<8 characters of A-Z0-9>``. Releases before 0.6.19
+#: reported it for ``Custom::CodeBuildRun`` and ``Custom::DockerBuild`` on every
+#: run. Matched against the record's own stack and logical id, so a chosen id
+#: that happens to contain underscores is not mistaken for one.
+CRHELPER_GENERATED_SUFFIX = re.compile(r"_[A-Z0-9]{8}")
+
 #: The rule name :func:`compare_bucket` reports a record under when the record's
-#: id before the upgrade was a log stream name.
-DEFAULTED_PHYSICAL_ID_RULE = "bridge-log-stream-physical-id"
+#: id before the upgrade was one the handler did not choose.
+DEFAULTED_PHYSICAL_ID_RULE = "bridge-defaulted-physical-id"
+
+
+def crhelper_generated_id(key: str, physical_id: str) -> bool:
+    """Whether ``physical_id`` is the id crhelper generates for the resource
+    whose bridge record is ``key`` (``state/<stack>/<LogicalId>.json``)."""
+    parts = key.split("/")
+    if len(parts) != 3 or parts[0] != "state" or not parts[2].endswith(".json"):
+        return False
+    prefix = f"{parts[1]}_{parts[2][: -len('.json')]}"
+    return physical_id.startswith(prefix) and bool(
+        CRHELPER_GENERATED_SUFFIX.fullmatch(physical_id[len(prefix) :])
+    )
 
 
 def defaulted_physical_id_keys(
@@ -281,14 +304,15 @@ def defaulted_physical_id_keys(
 
     ``before_ids`` and ``after_ids`` map a record's key to the physical id it
     held (:meth:`Run.bridge_record_ids`). A record qualifies when its id before
-    the upgrade was a Lambda log stream name, which means its handler never
+    the upgrade was a Lambda log stream name, or the random id crhelper
+    generates (:func:`crhelper_generated_id`), which means its handler never
     chose one: such an id names no resource, so the Delete the bridge sends for
     it after the Update cannot be pointed at anything by it, and what that
     Delete did to the deployment's data is in the rest of the snapshot. Derived
     from the records rather than listed by name, so a handler that reports a
     stable id (every packaged custom resource since the vendored
-    ``cfnresponse`` defaults to one) is held to it: its record changing is
-    still reported."""
+    ``cfnresponse`` defaults to one, and every crhelper handler since 0.6.19)
+    is held to it: its record changing is still reported."""
     keys = []
     for key, before in sorted(before_ids.items()):
         after = after_ids.get(key)
@@ -296,7 +320,10 @@ def defaulted_physical_id_keys(
             isinstance(before, str)
             and isinstance(after, str)
             and before != after
-            and LAMBDA_LOG_STREAM_NAME.fullmatch(before)
+            and (
+                LAMBDA_LOG_STREAM_NAME.fullmatch(before)
+                or crhelper_generated_id(key, before)
+            )
         ):
             keys.append(key)
     return keys

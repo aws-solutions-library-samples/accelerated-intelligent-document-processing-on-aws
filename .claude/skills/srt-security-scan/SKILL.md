@@ -59,8 +59,11 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   unreviewed GitHub advisories with no package mapping whose summary names a pinned
   package and a range including its version — the class a commercial scanner
   reports and OSV cannot. Confirm each one by hand before acting. "not checked"
-  means no GitHub token was available. Do not allowlist an unmapped advisory: with
-  no OSV finding to suppress, the entry would fail the audit as stale.
+  means no GitHub token was available. To record a reviewed one, add an allowlist
+  entry marked `"unmapped": true` with its own reason: the audit re-reads that
+  advisory by id on every run, lists it as allowlisted, keeps suppressing it once
+  OSV maps it, and fails the entry as stale when the advisory no longer names a
+  pinned version. An unmarked entry never matches an unmapped advisory.
 - **The dependency steward usually gets there first.** The daily
   `.github/workflows/dep-steward.yml` runs `scripts/security/dep_steward.py` over
   the audit report, unmapped advisories included: it merges transitive npm bumps

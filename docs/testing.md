@@ -401,13 +401,13 @@ workflows are path-filtered, and `Test Results` is a check run an action creates
 so none of them reports on every PR and requiring one would leave a check pending
 forever and block every merge.
 
-Three details are worth knowing about what it reads. Eleven of the thirteen shared gates
+Three details are worth knowing about what it reads. Twelve of the fourteen shared gates
 live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
 dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
-required; because a context is a *job*, and the first two workflows hold six jobs
-and one, the thirteen gates produce seven requireable contexts. ⚠️ **Requiring only
+required; because a context is a *job*, and the first two workflows hold seven jobs
+and one, the fourteen gates produce eight requireable contexts. ⚠️ **Requiring only
 the lint context is therefore weaker than it looks**: the test suites are their own
-contexts, so all seven have to be required
+contexts, so all eight have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic
@@ -510,10 +510,16 @@ it. The one GitHub workflow that does run it is the daily dependency steward
 (`.github/workflows/dep-steward.yml`), which acts on these advisories before they
 are mapped; that is one run a day against the same shared budget.
 
-An advisory in that list is not allowlisted: there is no OSV finding for the entry
-to suppress, so it would fail the audit as stale. Once reviewed it needs no
-record; it leaves the list when it is 60 days old or when GitHub maps it to a
-package, at which point OSV reports it normally.
+An advisory in that list is triaged the same way as any other: bump the package
+if a fix can be installed, and otherwise add an allowlist entry, marked
+`"unmapped": true`, whose reason names the vulnerable code and why it is not
+reached here. The marked entry moves the advisory into a separate allowlisted
+list, and it keeps suppressing the advisory once GitHub maps it and OSV reports
+it. The audit reads a marked entry's advisory by id on every run, whatever its
+age, and fails the entry as stale once the advisory no longer names a pinned
+version. On a run that does not read it, such as GitHub's `--no-unmapped` run,
+the entry is listed as not checked rather than stale. An entry without the marker
+does not match an unmapped advisory.
 
 Published, redacted snapshots of the four security tests per release live in
 [`security/test-results/<version>/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/test-results),

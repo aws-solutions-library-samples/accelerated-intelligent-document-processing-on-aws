@@ -22,6 +22,7 @@ from idp_common.run_plan.mode import (
     BDA,
     PIPELINE,
     ProcessingMode,
+    record_mode_issue,
     resolve_processing_mode,
 )
 from idp_common.run_plan.models import RUN_PLAN_ATTRIBUTE, RunPlan, RunPlanError, decode
@@ -1472,6 +1473,25 @@ def start_workflow(
             "CONFIG_TABLE env var not set. Cannot determine use_bda flag. Defaulting to pipeline mode."
         )
         mode = ProcessingMode(PIPELINE, None, None, False)
+
+    # A profile that selects BDA mode with no BDA project linked runs in pipeline
+    # mode and completes normally, so record that on the document, where the
+    # Document Details panel shows it, rather than only in this function's log.
+    # Before serializing, so the steps that write the document carry it.
+    if mode.fell_back:
+        logger.warning(
+            f"Document {document.id}: configuration profile "
+            f"'{document.config_version}' sets use_bda but no BDA project is linked "
+            "to it, so the document is processed in pipeline mode"
+        )
+    current_issues = list(getattr(document, "processing_issues", None) or [])
+    mode_issues = record_mode_issue(
+        current_issues,
+        mode,
+        getattr(document, "config_version", None) or "default",
+    )
+    if mode_issues != current_issues:
+        document.processing_issues = mode_issues
 
     # Each run reports only its own usage (see docs/reporting-database.md). A
     # resubmitted document (processChanges, review finalize, the SDK rerun,

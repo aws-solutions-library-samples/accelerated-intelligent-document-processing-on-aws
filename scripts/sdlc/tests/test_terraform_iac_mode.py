@@ -585,6 +585,7 @@ def faked_cleanup(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "run_command", _run)
     monkeypatch.setattr(cbd, "cancel_bedrock_ingestion_jobs", lambda s: None)
     monkeypatch.setattr(cbd, "_terraform_retained_resources", _retained)
+    monkeypatch.setattr(cbd, "_terraform_lambda_functions", lambda _t: [])
     monkeypatch.setattr(
         cbd,
         "_sweep_terraform_retained",

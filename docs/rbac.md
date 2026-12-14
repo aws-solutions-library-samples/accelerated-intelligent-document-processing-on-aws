@@ -1332,6 +1332,37 @@ an IAM permission of the deployment's operators) is the authorisation:
 A request that arrives through the REST API cannot claim to be a direct invocation:
 the fields a direct caller passes are read only when the event carries no identity.
 
+#### Which roles in the deployment can invoke a resolver
+
+A resolver takes its caller from the invocation event. Through the REST API that is
+the identity API Gateway's Cognito authorizer verified, but a principal that invokes
+the function directly writes the whole event itself, including the identity or its
+absence. So who holds `lambda:InvokeFunction` on the resolver functions is part of the
+authorization model, and the deployment keeps that set narrow:
+
+- The REST API's dispatcher is the only role granted invoke across the resolvers, and
+  its grant names each function its field map routes to. No role holds a stack-wide
+  `function:<StackName>-*` invoke grant.
+- The other roles that invoke a resolver name the one function they call: the MCP
+  handler's reprocess tool, a review queue send-back, deleting or aborting a Test
+  Studio run, starting a run from a test set, and two resolvers that re-invoke
+  themselves asynchronously.
+- Every resolver carries the tag `idp:api-resolver=true`, and the roles whose invoke
+  grants are patterns — the pipeline's `GENAIIDP-*` decision-model and custom-prompt
+  Lambdas, and the pipeline-hook dispatcher's `GENAIIDP-*` and `idp:feature-id` tag
+  grants — are denied every function carrying that tag, whatever the stack is named.
+
+`scripts/tests/test_resolver_invoke_grants.py` derives the resolver set from the
+dispatcher's field map, reads every invoke grant in the parent template, the nested
+stacks and the feature stacks, and fails if a role not on its list can reach a
+resolver.
+
+⚠️ This bounds the roles the deployment creates. An IAM principal of the account that
+an operator grants `lambda:InvokeFunction` on these functions, directly or through a
+broad policy, can still invoke a resolver with an event of its own making, which is
+how the SDK and CLI paths above work. Grant that permission only to principals you
+would trust with the operations those functions perform.
+
 #### The status a refusal arrives with, and why it matters operationally
 
 The dispatcher runs each resolver in a separate Lambda, so only two things survive
