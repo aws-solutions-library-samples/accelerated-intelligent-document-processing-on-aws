@@ -34,9 +34,14 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from .normalize import normalize_value
 
-TOKEN_RE = re.compile(r"\[PII_([A-Z][A-Z0-9_]*?)_(\d{4,})\]")
+#: Bounded on purpose: an entity type is at most 40 characters and a number at most
+#: nine digits, and unbounded repetition here makes matching polynomial on crafted
+#: input (many ``PII_A`` starts), which the reveal action receives from callers.
+TOKEN_RE = re.compile(r"\[PII_([A-Z][A-Z0-9_]{0,39}?)_(\d{4,9})\]")
 #: A token with its brackets dropped, which a model sometimes returns.
-BARE_TOKEN_RE = re.compile(r"(?<![\w\[])PII_([A-Z][A-Z0-9_]*?)_(\d{4,})(?![\w\]])")
+BARE_TOKEN_RE = re.compile(
+    r"(?<![\w\[])PII_([A-Z][A-Z0-9_]{0,39}?)_(\d{4,9})(?![\w\]])"
+)
 #: Anything that still looks like part of a token once valid tokens are removed.
 TOKEN_REMNANT_RE = re.compile(r"PII[_ \-]?[A-Z]{2,}|\[PII", re.IGNORECASE)
 
