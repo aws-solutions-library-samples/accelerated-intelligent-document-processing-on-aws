@@ -36,7 +36,9 @@ from .normalize import normalize_value
 
 #: Bounded on purpose: an entity type is at most 40 characters and a number at most
 #: nine digits, and unbounded repetition here makes matching polynomial on crafted
-#: input (many ``PII_A`` starts), which the reveal action receives from callers.
+#: input (many ``PII_A`` starts; CodeQL py/polynomial-redos). The text these run over
+#: is model-returned extraction output derived from an untrusted document. Pinned by
+#: tests/test_engine.py::test_token_patterns_stay_fast_on_crafted_input.
 TOKEN_RE = re.compile(r"\[PII_([A-Z][A-Z0-9_]{0,39}?)_(\d{4,9})\]")
 #: A token with its brackets dropped, which a model sometimes returns.
 BARE_TOKEN_RE = re.compile(
@@ -52,9 +54,21 @@ def key_hash(document_id: str, normalized: str) -> str:
     return hashlib.sha256(f"{document_id}\x00{normalized}".encode("utf-8")).hexdigest()
 
 
+def token_label(entity_type: str) -> str:
+    """The label a token carries: ``TOKEN_RE``'s shape, whatever the detector said.
+
+    A label starts with a letter and is at most 40 characters, so every minted token
+    can be matched again when values are restored; an LLM detector's free-text type
+    (``1099_FORM_ID``, or a long phrase) would otherwise mint a token nothing finds.
+    """
+    label = re.sub(r"[^A-Z0-9_]", "_", str(entity_type).upper()).strip("_")
+    if not label or not label[0].isalpha():
+        label = f"PII_{label}" if label else "PII"
+    return label[:40].rstrip("_") or "PII"
+
+
 def format_token(entity_type: str, number: int) -> str:
-    label = re.sub(r"[^A-Z0-9_]", "_", entity_type.upper()) or "PII"
-    return f"[PII_{label}_{number:04d}]"
+    return f"[PII_{token_label(entity_type)}_{number:04d}]"
 
 
 @dataclass
