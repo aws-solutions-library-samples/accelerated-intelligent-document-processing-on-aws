@@ -3162,6 +3162,13 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
+  # Converts values typed in the real-values view back to tokens before the draft
+  # is saved: edits is a list of {value, previous}, previous being the token the
+  # field held. Same checks as revealProtectedValues.
+  protectReviewEdits(objectKey: String!, edits: AWSJSON!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer"]
+    )
   saveReviewDraft(objectKey: String!, cycleId: String!, sectionId: String!, data: AWSJSON!, baseRevision: Int): ReviewDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
@@ -3522,6 +3529,16 @@ type Query @aws_cognito_user_pools @aws_iam {
   # allowedConfigVersions must cover the execution's config version) stay on top of
   # it — the second one is inert for a caller no UsersTable row matches, who is
   # deliberately unrestricted on that axis.
+  # The review screen's real-values view for a document whose profile has value
+  # protection (PII tokenize-and-restore mode): content is the section JSON the
+  # screen shows, returned with each token replaced by its value, with short-lived
+  # URLs for the original images of pageIds. Needs a review role AND the
+  # PiiRevealer group (checked in the resolver), and the document in scope. Every
+  # call is audited by the provider.
+  revealProtectedValues(objectKey: String!, content: AWSJSON!, pageIds: [String]): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer"]
+    )
   getStepFunctionExecution(executionArn: String!): StepFunctionExecutionResponse
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]

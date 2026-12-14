@@ -69,12 +69,19 @@ for env_key, cognito_group in [
     ("REVIEWER_GROUP_NAME", "Reviewer"),
     ("ANNOTATOR_GROUP_NAME", "Annotator"),
     ("VIEWER_GROUP_NAME", "Viewer"),
+    # A permission, not a role: never a persona (see _PERSONA_ORDER).
+    ("PIIREVEALER_GROUP_NAME", "PiiRevealer"),
 ]:
     idp_group = os.environ.get(env_key, "").strip()
     if idp_group:
         GROUP_MAPPING[idp_group] = cognito_group
 
 COGNITO_GROUPS = set(GROUP_MAPPING.values())
+
+# Groups that grant a permission rather than a role. They are synced like any
+# mapped group, but they are never a persona and never count as "the claim maps
+# to a role": a user whose claim maps only to one of them can use nothing.
+CAPABILITY_GROUPS = frozenset({"PiiRevealer"})
 
 # Name of the Cognito identity provider whose assertions may grant groups. Set
 # from the ExternalIdPName stack parameter. Empty means no provider is trusted,
@@ -311,7 +318,13 @@ def handler(event, context):
     ]
 
     if grant_from_claim:
-        apply_claim_grant(user_attributes, username, idp_groups, target_groups, tenants)
+        apply_claim_grant(
+            user_attributes,
+            username,
+            idp_groups,
+            target_groups - CAPABILITY_GROUPS,
+            tenants,
+        )
 
     # Name every discarded claim value. Without this a claim carrying one mapped
     # name plus an unmapped one produced no diagnostic at all: the warning below

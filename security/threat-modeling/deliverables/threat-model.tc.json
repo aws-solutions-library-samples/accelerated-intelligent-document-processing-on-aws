@@ -1309,7 +1309,7 @@
       "affectedComponents": "`TokenVaultTable`, `RestrictedBucket`, `PiiTokenizerFunction`",
       "status": "Partially Mitigated",
       "mitigations": "Both stores are **feature-owned** and outside the host's buckets, so the host's object-read operations (UI.T06) cannot reach them; only the tokenizer's role is granted them. Both are encrypted with the main stack's customer-managed key; the bucket denies non-TLS access, blocks public access and logs server access to a separate bucket. Both expire after `TokenizeRetentionDays`, one parameter for all of them, and the vault has **no point-in-time recovery** so an expired value cannot be restored from a backup. Error messages name tokens, never values.",
-      "residualRisk": "No user-facing operation reveals real values yet; when one is added it must be scope-checked and audited. A principal with the tokenizer role's permissions can read everything here.",
+      "residualRisk": "Reviewers reveal real values through `revealProtectedValues` and `protectReviewEdits`, which require a review role **and** the `PiiRevealer` capability group (kept out of `ANY_GROUP`, so it admits nothing alone), the document in the caller's profile scope, and a profile naming the provider; the provider records each call without values. The original page images it signs are bearer URLs for 300 seconds. A principal with the tokenizer role's permissions can read everything here.",
       "source": "feature-threats/pii-anonymization.md"
     },
     {

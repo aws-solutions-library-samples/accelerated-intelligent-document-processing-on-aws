@@ -697,7 +697,8 @@
         "test_results_resolver/index.py": 12.17,
         "test_runner/index.py": 65.4,
         "test_set_resolver/index.py": 15.0,
-        "upload_resolver/index.py": 93.27
+        "upload_resolver/index.py": 93.27,
+        "value_protection_resolver/index.py": 95.8
       }
     },
     "idp_sdk": {

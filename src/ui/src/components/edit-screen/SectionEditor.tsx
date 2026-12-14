@@ -43,6 +43,7 @@ import {
 import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import PageImageViewer from '../common/PageImageViewer';
 import FormFieldRenderer from '../document-viewer/FormFieldRenderer';
+import { useProtectedValues } from './protected-values';
 import JSONEditorTab from '../document-viewer/JSONEditorTab';
 import { valueSourceLabel } from '../common/labels';
 import { SectionClassEvaluation } from '../common/ClassMismatchIndicator';
@@ -566,6 +567,25 @@ const SectionEditor = ({
     return pages;
   }, [pages, splitPageIndices, sectionPageIds]);
   const pageIds = useMemo(() => sectionPages.map((p) => p.Id), [sectionPages]);
+  // "Show real values" for a tokenized section. The working copy (localData), which is
+  // what is saved, keeps the tokens; the hook holds the revealed copy.
+  const protectedPageIds = useMemo(() => pageIds.map(String), [pageIds]);
+  const protectedValues = useProtectedValues({
+    objectKey,
+    sectionId: selectedSection?.sectionId ?? null,
+    data: localData,
+    setData: setLocalData,
+    pageIds: protectedPageIds,
+    readOnly: isReadOnly,
+  });
+  const shownInference = protectedValues.shown
+    ? ((protectedValues.data?.inference_result as Record<string, unknown> | undefined) ?? null)
+    : inferenceResult;
+  const updateShownInference = (newValue: Record<string, unknown>) => {
+    if (!protectedValues.shown) return updateInferenceResult(newValue);
+    if (isReadOnly || !protectedValues.data) return;
+    protectedValues.setData({ ...protectedValues.data, inference_result: newValue });
+  };
 
   const documentClassType = (localData?.document_class as Record<string, unknown> | undefined)?.type as string | undefined;
 
@@ -762,6 +782,7 @@ const SectionEditor = ({
   const filterValues: FilterValue[] = ['none', 'confidence-alerts', ...(evaluation?.available ? (['eval-mismatches'] as const) : [])];
   const widgetButtons = (
     <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+      {protectedValues.controls}
       {evaluation?.available && (
         <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
           <Toggle
@@ -836,9 +857,10 @@ const SectionEditor = ({
           </Box>
         )}
         {pagesNotice}
-        {!pagesLoading && sectionPages.length > 0 && (
-          <PageImageViewer pageIds={pageIds} documentPages={sectionPages} activeFieldGeometry={activeFieldGeometry} />
-        )}
+        {protectedValues.originalPages ??
+          (!pagesLoading && sectionPages.length > 0 && (
+            <PageImageViewer pageIds={pageIds} documentPages={sectionPages} activeFieldGeometry={activeFieldGeometry} />
+          ))}
         {noGeometry && (
           <Box variant="small" color="text-body-secondary">
             {noGeometry}
@@ -862,6 +884,7 @@ const SectionEditor = ({
                 label: intl.formatMessage(messages.tabVisual),
                 content: (
                   <SpaceBetween size="s">
+                    {protectedValues.notice}
                     {classSlot && classSlot(ctx)}
                     {/* The class comparison is shown whenever a baseline exists: the
                           per-field comparison stays behind Show Evaluation. */}
@@ -907,8 +930,8 @@ const SectionEditor = ({
                         )}
                         <FormFieldRenderer
                           fieldKey="Document Data"
-                          value={inferenceResult}
-                          onChange={updateInferenceResult}
+                          value={shownInference}
+                          onChange={updateShownInference}
                           isReadOnly={isReadOnly}
                           onFieldFocus={handleFieldFocus}
                           onFieldDoubleClick={handleFieldFocus}
@@ -949,9 +972,9 @@ const SectionEditor = ({
                 label: intl.formatMessage(messages.tabJson),
                 content: (
                   <JSONEditorTab
-                    predictionData={localData}
+                    predictionData={protectedValues.shown ? protectedValues.data : localData}
                     baselineData={baselineData}
-                    isReadOnly={isReadOnly}
+                    isReadOnly={isReadOnly || protectedValues.shown}
                     onPredictionChange={(data) => setLocalData(data)}
                     onBaselineChange={canEditBaseline && evaluation ? (data) => evaluation.setBaseline(data) : undefined}
                     showBaseline={comparing}

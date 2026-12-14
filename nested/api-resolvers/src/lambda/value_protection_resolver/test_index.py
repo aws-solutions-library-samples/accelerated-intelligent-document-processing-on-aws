@@ -1,0 +1,223 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The value-protection resolver: who may reveal, and what reaches the provider."""
+
+import io
+import json
+import os
+
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-west-2")
+os.environ.setdefault("AWS_REGION", "us-west-2")
+os.environ.setdefault("AWS_ACCOUNT_ID", "111122223333")
+os.environ.setdefault("TRACKING_TABLE", "tracking")
+
+import index  # noqa: E402
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+ARN = "arn:aws:lambda:us-west-2:111122223333:function:IDP1-feature-pii-PiiTokenizer-abc"
+
+
+def _event(field, groups, **arguments):
+    return {
+        "info": {"fieldName": field},
+        "identity": {
+            "username": "alice",
+            "claims": {"sub": "s-1", "cognito:groups": groups},
+        },
+        "arguments": arguments,
+    }
+
+
+class _Lambda:
+    def __init__(self, response=None, error=None):
+        self.calls = []
+        self.response = response or {}
+        self.error = error
+
+    def invoke(self, **kwargs):
+        self.calls.append(json.loads(kwargs["Payload"]))
+        out = {"Payload": io.BytesIO(json.dumps(self.response).encode())}
+        if self.error:
+            out["FunctionError"] = self.error
+        return out
+
+
+@pytest.fixture
+def wired(monkeypatch):
+    """Scope allowed, document tracked under profile p1, provider configured."""
+    state = {
+        "scope_checked": [],
+        "config": {"value_protection": {"enabled": True, "arn": ARN}},
+    }
+    monkeypatch.setattr(
+        index.document_scope,
+        "require_document_scope",
+        lambda event, keys, **kw: state["scope_checked"].extend(keys),
+    )
+    monkeypatch.setattr(
+        index.document_scope, "tracked_config_version", lambda table, key: "p1"
+    )
+    monkeypatch.setattr(index, "_tracking_table", lambda: object())
+    monkeypatch.setattr(index, "get_config", lambda version, as_model: state["config"])
+    fake = _Lambda(
+        {"status": "ok", "content": {"name": "Jane"}, "pageImages": {"1": "https://x"}}
+    )
+    monkeypatch.setattr(index, "_lambda", fake)
+    state["lambda"] = fake
+    return state
+
+
+@pytest.mark.parametrize(
+    "groups, message",
+    [
+        (["Reviewer"], "PiiRevealer"),
+        (["PiiRevealer"], "review role"),
+        (["Viewer", "PiiRevealer"], "review role"),
+        ([], "review role"),
+    ],
+)
+def test_reveal_needs_a_review_role_and_the_revealer_group(wired, groups, message):
+    event = _event("revealProtectedValues", groups, objectKey="doc.pdf", content="{}")
+    with pytest.raises(PermissionError, match=message):
+        index.lambda_handler(event, None)
+    assert wired["lambda"].calls == [], "nothing may reach the provider"
+    assert wired["scope_checked"] == []
+
+
+def test_a_scope_refusal_stops_the_reveal(wired, monkeypatch):
+    def refuse(event, keys, **kw):
+        raise PermissionError("Unauthorized: out of scope")
+
+    monkeypatch.setattr(index.document_scope, "require_document_scope", refuse)
+    event = _event(
+        "revealProtectedValues",
+        ["Reviewer", "PiiRevealer"],
+        objectKey="d",
+        content="{}",
+    )
+    with pytest.raises(PermissionError, match="out of scope"):
+        index.lambda_handler(event, None)
+    assert wired["lambda"].calls == []
+
+
+def test_reveal_sends_the_content_and_returns_the_providers_answer(wired):
+    event = _event(
+        "revealProtectedValues",
+        ["Reviewer", "PiiRevealer"],
+        objectKey="doc.pdf",
+        content=json.dumps({"name": "[PII_NAME_0001]"}),
+        pageIds=["1"],
+    )
+    out = index.lambda_handler(event, None)
+    assert out == {
+        "status": "ok",
+        "content": {"name": "Jane"},
+        "pageImages": {"1": "https://x"},
+        "detokenization": None,
+    }
+    (call,) = wired["lambda"].calls
+    assert call == {
+        "action": "reveal",
+        "documentId": "doc.pdf",
+        "content": {"name": "[PII_NAME_0001]"},
+        "pageIds": ["1"],
+        "caller": {"sub": "s-1", "username": "alice"},
+    }
+    assert wired["scope_checked"] == ["doc.pdf"]
+
+
+def test_a_profile_without_value_protection_reveals_nothing(wired):
+    wired["config"] = {"value_protection": {"enabled": False}}
+    event = _event(
+        "revealProtectedValues", ["Admin", "PiiRevealer"], objectKey="d", content="{}"
+    )
+    assert index.lambda_handler(event, None) == {"status": "not_protected"}
+    assert wired["lambda"].calls == []
+
+
+@pytest.mark.parametrize(
+    "arn",
+    [
+        "arn:aws:lambda:us-west-2:999999999999:function:elsewhere",
+        "arn:aws:lambda:eu-west-1:111122223333:function:elsewhere",
+        "arn:aws:s3:::bucket",
+        "",
+    ],
+)
+def test_a_provider_outside_this_account_and_region_is_refused(wired, arn):
+    wired["config"] = {"value_protection": {"enabled": True, "arn": arn}}
+    event = _event(
+        "revealProtectedValues", ["Admin", "PiiRevealer"], objectKey="d", content="{}"
+    )
+    with pytest.raises(RuntimeError, match="misconfigured"):
+        index.lambda_handler(event, None)
+    assert wired["lambda"].calls == []
+
+
+def test_a_provider_failure_is_an_error_not_an_empty_answer(wired):
+    wired["lambda"].error = "Unhandled"
+    event = _event(
+        "revealProtectedValues", ["Admin", "PiiRevealer"], objectKey="d", content="{}"
+    )
+    with pytest.raises(RuntimeError, match="provider failed"):
+        index.lambda_handler(event, None)
+
+
+def test_an_untracked_document_is_refused(wired, monkeypatch):
+    monkeypatch.setattr(
+        index.document_scope,
+        "tracked_config_version",
+        lambda t, k: index.document_scope.ABSENT,
+    )
+    event = _event(
+        "revealProtectedValues", ["Admin", "PiiRevealer"], objectKey="d", content="{}"
+    )
+    with pytest.raises(PermissionError, match="no tracked document"):
+        index.lambda_handler(event, None)
+
+
+def test_protect_edits_returns_one_token_per_edit(wired):
+    wired["lambda"].response = {"tokens": ["[PII_NAME_0001]", "[PII_NAME_0002]"]}
+    edits = [{"value": "Jane", "previous": "[PII_NAME_0001]"}, {"value": "Ann"}]
+    event = _event(
+        "protectReviewEdits",
+        ["Reviewer", "PiiRevealer"],
+        objectKey="doc.pdf",
+        edits=json.dumps(edits),
+    )
+    out = index.lambda_handler(event, None)
+    assert out == {"status": "ok", "tokens": ["[PII_NAME_0001]", "[PII_NAME_0002]"]}
+    (call,) = wired["lambda"].calls
+    assert call["action"] == "tokenize"
+    assert call["edits"] == [
+        {"value": "Jane", "previous": "[PII_NAME_0001]"},
+        {"value": "Ann", "previous": ""},
+    ]
+
+
+def test_protect_edits_refuses_a_short_answer(wired):
+    wired["lambda"].response = {"tokens": ["[PII_NAME_0001]"]}
+    edits = [{"value": "Jane"}, {"value": "Ann"}]
+    event = _event(
+        "protectReviewEdits", ["Admin", "PiiRevealer"], objectKey="d", edits=edits
+    )
+    with pytest.raises(RuntimeError, match="wrong number"):
+        index.lambda_handler(event, None)
+
+
+@pytest.mark.parametrize("edits", ["not json", [{"value": 3}], [{}] * 501])
+def test_protect_edits_validates_its_input(wired, edits):
+    event = _event(
+        "protectReviewEdits", ["Admin", "PiiRevealer"], objectKey="d", edits=edits
+    )
+    with pytest.raises(ValueError):
+        index.lambda_handler(event, None)
+    assert wired["lambda"].calls == []
+
+
+def test_an_unknown_field_is_refused():
+    with pytest.raises(ValueError, match="Unknown operation"):
+        index.lambda_handler(_event("somethingElse", ["Admin"]), None)

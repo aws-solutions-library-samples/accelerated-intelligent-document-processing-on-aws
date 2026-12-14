@@ -1,0 +1,174 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The review-time actions: reveal real values, and protect a reviewer's edits.
+
+The host's value-protection resolver invokes these after checking the caller's
+review role, the ``PiiRevealer`` group and the document's scope, so this module
+does not repeat those checks. It owns what only it can do: reading the vault,
+signing URLs for the original page images it keeps, and recording each call.
+
+The audit record names the document, the caller's Cognito ``sub``, the action and
+counts. It never holds a value, a token's value or a page's content.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from .detokenize import DetokenizeReport, detokenize_extraction_result, detokenize_tree
+from .vault import TOKEN_RE, DynamoVaultStore, TokenVault
+
+#: Seconds an original page image URL stays valid.
+PAGE_URL_SECONDS = 300
+#: Days an audit record is kept.
+AUDIT_RETENTION_DAYS = 365
+
+
+def _has_tokens(node: Any) -> bool:
+    if isinstance(node, str):
+        return bool(TOKEN_RE.search(node))
+    if isinstance(node, list):
+        return any(_has_tokens(v) for v in node)
+    if isinstance(node, dict):
+        return any(_has_tokens(v) for v in node.values())
+    return False
+
+
+def _expired(vault: TokenVault, meta_expires_at: Optional[int], now: float) -> bool:
+    """The vault holds nothing, or its retention has passed (TTL deletion lags)."""
+    if not vault.by_token:
+        return True
+    return meta_expires_at is not None and meta_expires_at < now
+
+
+def _meta_expiry(table: Any, document_id: str) -> Optional[int]:
+    item = (
+        table.get_item(Key={"documentId": document_id, "sk": "META"}).get("Item") or {}
+    )
+    value = item.get("expiresAt")
+    return int(value) if value is not None else None
+
+
+def _audit(
+    table: Any, document_id: str, caller: Dict[str, Any], action: str, **counts: int
+) -> None:
+    now = datetime.now(timezone.utc)
+    table.put_item(
+        Item={
+            "documentId": document_id,
+            "at": f"{now.isoformat()}#{uuid.uuid4().hex[:8]}",
+            "action": action,
+            "callerSub": str(caller.get("sub") or ""),
+            "callerUsername": str(caller.get("username") or ""),
+            **{k: int(v) for k, v in counts.items()},
+            "expiresAt": int(time.time()) + AUDIT_RETENTION_DAYS * 86400,
+        }
+    )
+
+
+def reveal(
+    event: Dict[str, Any],
+    *,
+    s3: Any,
+    vault_table: Any,
+    audit_table: Any,
+    restricted_bucket: str,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """The review content with tokens replaced, and the original page images."""
+    document_id = str(event.get("documentId") or "")
+    content = event.get("content")
+    page_ids = [str(p) for p in event.get("pageIds") or []]
+    caller = event.get("caller") or {}
+    now = now if now is not None else time.time()
+
+    vault = DynamoVaultStore(vault_table).load(document_id)
+    expired = _expired(vault, _meta_expiry(vault_table, document_id), now)
+    _audit(
+        audit_table,
+        document_id,
+        caller,
+        "reveal",
+        pages=len(page_ids),
+        expired=int(expired),
+    )
+    if expired:
+        # The values are gone or past retention: show the warning, never a guess.
+        return {
+            "status": "expired" if _has_tokens(content) else "ok",
+            "content": content,
+            "pageImages": {},
+        }
+
+    if isinstance(content, dict) and "inference_result" in content:
+        restored = detokenize_extraction_result(content, vault)
+        report = restored.pop("detokenization")
+    else:
+        detail = DetokenizeReport()
+        restored = detokenize_tree(content, vault, detail)
+        report = detail.to_dict()
+
+    images: Dict[str, str] = {}
+    for page_id in page_ids:
+        key = f"originals/{document_id}/pages/{page_id}/image.jpg"
+        try:
+            s3.head_object(Bucket=restricted_bucket, Key=key)
+        except Exception:  # noqa: BLE001 - absent: text-only page or expired
+            continue
+        images[page_id] = s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": restricted_bucket, "Key": key},
+            ExpiresIn=PAGE_URL_SECONDS,
+        )
+    return {
+        "status": "ok",
+        "content": restored,
+        "pageImages": images,
+        "detokenization": report,
+    }
+
+
+def protect_edits(
+    event: Dict[str, Any],
+    *,
+    vault_table: Any,
+    audit_table: Any,
+    retention_days: int,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """One token per edit: the vault's token for a known value, a new one otherwise.
+
+    A new token takes its entity type from the token the field held before
+    (``previous``), so a corrected name stays a NAME token.
+    """
+    document_id = str(event.get("documentId") or "")
+    edits: List[Dict[str, Any]] = list(event.get("edits") or [])
+    caller = event.get("caller") or {}
+    now = now if now is not None else time.time()
+    store = DynamoVaultStore(vault_table)
+    vault = store.load(document_id)
+    tokens: List[str] = []
+    minted = 0
+    for edit in edits:
+        value = str(edit.get("value") or "")
+        if not value.strip():
+            tokens.append(value)
+            continue
+        existing = vault.lookup(value)
+        if existing:
+            tokens.append(existing)
+            continue
+        previous = vault.record(str(edit.get("previous") or ""))
+        entity_type = previous.entity_type if previous else "PII"
+        tokens.append(vault.token_for(value, entity_type, None))
+        minted += 1
+    if minted:
+        store.save(vault, int(now + retention_days * 86400))
+    _audit(
+        audit_table, document_id, caller, "tokenize", edits=len(edits), minted=minted
+    )
+    return {"tokens": tokens}

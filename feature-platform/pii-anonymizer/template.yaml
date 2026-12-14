@@ -282,6 +282,39 @@ Resources:
           Value: !Ref FeatureId
 
   ###########################################################################
+  # Reveal audit: one record each time a reviewer is shown real values or has
+  # edits converted back to tokens. Names the document, the caller's Cognito sub,
+  # the action and counts; never a value. Kept a year (TTL on expiresAt).
+  ###########################################################################
+  RevealAuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: documentId
+          AttributeType: S
+        - AttributeName: at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: documentId
+          KeyType: HASH
+        - AttributeName: at
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId:
+          'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: 'idp:feature-id'
+          Value: !Ref FeatureId
+
+  ###########################################################################
   # Restricted bucket: the original page images (originals/) and the restored
   # extraction results (detokenized/). Kept out of the host's buckets because
   # the host's object-read operations proxy any Output-bucket key to any
@@ -434,6 +467,7 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           VAULT_TABLE_NAME: !Ref TokenVaultTable
+          REVEAL_AUDIT_TABLE_NAME: !Ref RevealAuditTable
           RESTRICTED_BUCKET: !Ref RestrictedBucket
           RETENTION_DAYS: !Ref TokenizeRetentionDays
           WORKING_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
@@ -444,9 +478,14 @@ Resources:
             - Effect: Allow
               Action:
                 - dynamodb:Query
+                - dynamodb:GetItem
                 - dynamodb:PutItem
                 - dynamodb:BatchWriteItem
               Resource: !GetAtt TokenVaultTable.Arn
+            # One audit record per reveal or edit conversion; write only.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt RevealAuditTable.Arn
             # The preprocessing check reads the document's configuration profile.
             - Effect: Allow
               Action: dynamodb:GetItem
@@ -751,6 +790,8 @@ Outputs:
     Value: !GetAtt PiiTokenizerFunction.Arn
   TokenVaultTableName:
     Value: !Ref TokenVaultTable
+  RevealAuditTableName:
+    Value: !Ref RevealAuditTable
   RestrictedBucketName:
     Value: !Ref RestrictedBucket
   InstalledVersion:

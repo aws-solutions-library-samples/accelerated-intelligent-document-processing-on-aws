@@ -1787,6 +1787,32 @@ operations:
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
       Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
+  revealProtectedValues:
+    groups: [Admin, Annotator, Author, Reviewer]
+    kind: read
+    enforced_in: nested/api-resolvers/src/lambda/value_protection_resolver/index.py
+    document_scope_checked: true
+    scope_enforced_in: reveal
+    args: { objectKey: "__sectest-nonexistent__", content: "{}", pageIds: [] }
+    note: >-
+      Returns protected values (PII tokens restored) for the review screen. On top
+      of the group floor above, the resolver requires the PiiRevealer group, which
+      is a capability group and therefore never part of any group floor, then the
+      document in the caller's scope, then a profile with value_protection
+      enabled. The provider it invokes must be tagged idp:feature-id and records
+      every call.
+  protectReviewEdits:
+    groups: [Admin, Annotator, Author, Reviewer]
+    kind: mutation
+    alias_of: revealProtectedValues
+    enforced_in: nested/api-resolvers/src/lambda/value_protection_resolver/index.py
+    document_scope_checked: true
+    scope_enforced_in: protect_edits
+    args: { objectKey: "__sectest-nonexistent__", edits: "[]" }
+    note: >-
+      Converts values typed in the real-values view back to tokens before a draft
+      is saved; same checks as revealProtectedValues. Mints a token for a value the
+      vault does not hold, so the provider writes, which is why it is a mutation.
   saveReviewDraft:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation

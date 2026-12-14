@@ -36,6 +36,7 @@ ENV_VARS = {
     "REVIEWER_GROUP_NAME": "IdP-Reviewers",
     "ANNOTATOR_GROUP_NAME": "IdP-Annotators",
     "VIEWER_GROUP_NAME": "IdP-Viewers",
+    "PIIREVEALER_GROUP_NAME": "IdP-PiiRevealers",
     "EXTERNAL_IDP_NAME": IDP_NAME,
     "LOG_LEVEL": "DEBUG",
 }
@@ -917,7 +918,64 @@ class TestCognitoGroupCoverage:
             assert "Annotator" not in mod.COGNITO_GROUPS
             assert "Annotator" not in set(mod.GROUP_MAPPING.values())
             # The others are unaffected.
-            assert mod.COGNITO_GROUPS == {"Admin", "Author", "Reviewer", "Viewer"}
+            assert mod.COGNITO_GROUPS == {
+                "Admin",
+                "Author",
+                "Reviewer",
+                "Viewer",
+                "PiiRevealer",
+            }
+
+
+@pytest.mark.unit
+class TestPiiRevealerIsAPermissionNotARole:
+    """PiiRevealer is synced from the claim but never counts as a role."""
+
+    def test_it_is_a_capability_group(self):
+        mod = load_standalone_copy(ENV_VARS)
+        assert mod.GROUP_MAPPING["IdP-PiiRevealers"] == "PiiRevealer"
+        assert "PiiRevealer" in mod.CAPABILITY_GROUPS
+        assert "PiiRevealer" not in mod._PERSONA_ORDER
+
+    def test_the_tenant_grant_sees_role_groups_only(self, monkeypatch):
+        mod = load_standalone_copy(ENV_VARS)
+        seen = {}
+        monkeypatch.setattr(mod, "grants_tenants_from_claim", lambda: True)
+        monkeypatch.setattr(mod, "load_tenants", lambda: [])
+        monkeypatch.setattr(
+            mod,
+            "apply_claim_grant",
+            lambda attrs, user, idp_groups, target_groups, tenants: seen.update(
+                target=set(target_groups)
+            ),
+        )
+        cognito = MagicMock()
+        cognito.admin_get_user.return_value = {
+            "UserAttributes": [
+                {
+                    "Name": "identities",
+                    "Value": json.dumps([{"providerName": IDP_NAME}]),
+                }
+            ]
+        }
+        cognito.admin_list_groups_for_user.return_value = {"Groups": []}
+        monkeypatch.setattr(mod, "cognito", cognito)
+        event = {
+            "triggerSource": "TokenGeneration_Authentication",
+            "userPoolId": "pool",
+            "userName": "okta_reviewer",
+            "request": {
+                "userAttributes": {
+                    "custom:idp_groups": '["IdP-Reviewers", "IdP-PiiRevealers"]',
+                    "email": "r@example.com",
+                    "sub": "s-1",
+                }
+            },
+        }
+        out = mod.handler(event, None)
+        assert seen["target"] == {"Reviewer"}
+        override = out["response"]["claimsOverrideDetails"]["groupOverrideDetails"]
+        assert set(override["groupsToOverride"]) == {"Reviewer", "PiiRevealer"}
 
 
 @pytest.mark.unit

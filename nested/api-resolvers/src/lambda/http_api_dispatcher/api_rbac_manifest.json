@@ -713,6 +713,12 @@
       "Admin",
       "Reviewer"
     ],
+    "protectReviewEdits": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer"
+    ],
     "publishTestSetVersion": [
       "Admin",
       "Author"
@@ -817,6 +823,12 @@
     ],
     "retireRevision": [
       "Admin"
+    ],
+    "revealProtectedValues": [
+      "Admin",
+      "Annotator",
+      "Author",
+      "Reviewer"
     ],
     "reverseCaseVerdict": [
       "Admin"

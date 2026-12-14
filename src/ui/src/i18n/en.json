@@ -8347,6 +8347,54 @@
     "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, release the item or reject the document, and give the reason.",
     "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
   },
+  "editScreen.protectedValues.applyEdits": {
+    "defaultMessage": "Apply edits",
+    "description": "Button beside the Show real values toggle. Converts the edits made while real values are shown back to tokens and applies them to the section, which then saves as usual."
+  },
+  "editScreen.protectedValues.errorBody": {
+    "defaultMessage": "Nothing was changed. Try again, or ask an administrator to check your access.",
+    "description": "Body of the error shown when fetching real values, or converting edits back to tokens, failed."
+  },
+  "editScreen.protectedValues.errorHeader": {
+    "defaultMessage": "Real values could not be shown",
+    "description": "Header of the error shown when fetching real values, or converting edits back to tokens, failed."
+  },
+  "editScreen.protectedValues.expiredBody": {
+    "defaultMessage": "This document's real values were removed when their retention period ended. The fields show tokens.",
+    "description": "Body of the warning shown when a tokenized document's real values have passed their retention period."
+  },
+  "editScreen.protectedValues.expiredHeader": {
+    "defaultMessage": "Real values are no longer available",
+    "description": "Header of the warning shown when a tokenized document's real values have passed their retention period."
+  },
+  "editScreen.protectedValues.originalPageAlt": {
+    "defaultMessage": "Original page {page}",
+    "description": "Alternative text of an original page image shown while real values are shown. {page} is the page number."
+  },
+  "editScreen.protectedValues.originalPagesHeader": {
+    "defaultMessage": "Original pages",
+    "description": "Heading above the original page images shown while real values are shown."
+  },
+  "editScreen.protectedValues.revealedBody": {
+    "defaultMessage": "Opening this view was recorded. Edits you make here are turned back into tokens when you choose Apply edits or turn real values off; real values are never saved.",
+    "description": "Body of the notice shown while real values are shown in place of PII tokens."
+  },
+  "editScreen.protectedValues.revealedHeader": {
+    "defaultMessage": "Real values are shown",
+    "description": "Header of the notice above the fields while real values are shown in place of PII tokens."
+  },
+  "editScreen.protectedValues.revealing": {
+    "defaultMessage": "Loading real values",
+    "description": "Spinner text while the real values of a tokenized section are fetched."
+  },
+  "editScreen.protectedValues.showRealValues": {
+    "defaultMessage": "Show real values",
+    "description": "Toggle in the header of the edit page's section editor, shown only to a user allowed to see real values and only when the section holds PII tokens. Switches the fields and page images from tokens such as [PII_NAME_0001] to the original values."
+  },
+  "editScreen.protectedValues.unresolvedBody": {
+    "defaultMessage": "Some fields hold a token that could not be restored, so they show the token.",
+    "description": "Extra line in the real-values notice when a model altered a token and it could not be matched to a value."
+  },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
     "description": "Hint in the Visual Editor tab of the edit page's section editor while Show Evaluation is off and the document has an evaluation baseline. <b>Show Evaluation</b> names the toggle in the editor's header."

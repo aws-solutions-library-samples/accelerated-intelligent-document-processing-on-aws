@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `APP_GROUPS` must be every group the stack creates.
+ * `APP_GROUPS` must be every role group the stack creates.
  *
  * It is no longer only a filter for the federated-refresh heuristic. `hasNoRole` is
  * computed from it and gates the **entire application**, so a group omitted here is
@@ -41,7 +41,11 @@ const templateGroupNames = (): string[] => {
     // belongs to a group ATTACHMENT, not a group, and does not match.
     const after = text.slice(match.index);
     const group = /^\s*GroupName:\s*([A-Za-z]\w*)\s*$/m.exec(after);
-    if (group) names.push(group[1]);
+    // A capability group (`idp:group-kind: capability`) grants a permission, not a
+    // role, so it is not in APP_GROUPS: holding only it is having no role. Same rule
+    // as generate_api_rbac_manifest.cognito_group_names.
+    const capability = group && /^\s+idp:group-kind:\s*capability\s*$/m.test(after.slice(0, group.index));
+    if (group && !capability) names.push(group[1]);
     match = marker.exec(text);
   }
   return names.sort();

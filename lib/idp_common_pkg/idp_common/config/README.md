@@ -928,6 +928,27 @@ from the value the same configuration hashes to now. The curve keys are unaffect
 anything that compares *stored* index fingerprints must treat a mismatch on a
 pre-normalization revision as "unknown" rather than "changed".
 
+## Value protection — the `value_protection` section
+
+`ValueProtectionConfig` (`models.py`) names the provider that restores protected values
+for review. A profile whose documents hold tokens in place of values (the PII
+Anonymization extension's tokenize-and-restore mode) sets it:
+
+```yaml
+value_protection:
+  enabled: true
+  arn: <provider Lambda ARN, tagged idp:feature-id>
+  featureId: pii-anonymizer
+```
+
+`enabled: true` without an `arn` is refused. The section is declared on `IDPConfig` for
+the same reason as the flat hook sections: `IDPConfig` ignores undeclared keys, so an
+undeclared block would be dropped on every save. Nothing in the pipeline reads it; the
+value-protection resolver (`nested/api-resolvers/src/lambda/value_protection_resolver/`)
+reads it from the document's profile before invoking the provider for the review
+screen's real-values view, after checking the caller's role, the `PiiRevealer` group and
+the document's scope.
+
 ## Review routing — the `routing` section
 
 `IDPConfig.routing` (`routing_models.RoutingConfig`) holds a profile's review routing
