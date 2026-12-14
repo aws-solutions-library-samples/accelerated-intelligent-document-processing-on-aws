@@ -82,6 +82,7 @@ personal data in attributes.
 |------|-------------------|---------------|-------------|
 | **Redact copy and stop** | **Deleted** (S3, every version, + tracking) so it no longer appears | Processed | PII must never reach the model, and the original should not be retained |
 | **Redact copy and continue** | Processed normally | Processed | You need two result sets; scope each to different users |
+| **Tokenize and restore** | Processed once, as tokens; restored results written at the end | None | No original content may reach a model, and the real values are needed in the results. See [Tokenize and restore mode](#tokenize-and-restore-mode) |
 
 ### Formats
 
@@ -233,10 +234,17 @@ in the Input bucket under the host's own retention.
 
 ### Setting up a profile
 
-Installing the extension does not create a tokenize-mode profile, and the Config
-Pairing wizard builds only the two redaction modes. Build the profile from the feature
-stack's outputs as below. A profile runs one mode: its `preprocessing` section holds a
-single hook, which in this mode is the tokenizer.
+The **Config Pairing** wizard builds it: choose a base profile and the mode **Tokenize
+and restore**, the detection methods, the page-image mode and any custom patterns. It
+creates one non-active profile, `<base>__pii_tokens`, with no companion. The wizard
+checks custom patterns as you type (valid JSON, each pattern compiles, no nested
+quantifiers); the tokenizer repeats those checks with timing probes when a document is
+processed. It warns about what it overrides in the base: BDA mode, another OCR backend,
+another feature's `preprocessing` or `postprocessing` hook. Other post-OCR hooks are kept
+and run after the tokenizer, so they see tokens only.
+
+A profile runs one mode: its `preprocessing` section holds a single hook, which in this
+mode is the tokenizer. To build the profile by hand instead, it needs the entries below.
 
 A tokenize-mode profile needs three hook entries, each with the tokenizer
 function's ARN (the feature stack's `PiiTokenizerFunctionArn` output),
