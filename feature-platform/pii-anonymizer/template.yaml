@@ -43,6 +43,15 @@ Parameters:
       report.pdf -> report(REDACTED).pdf. The hook refuses to run on any object
       whose stem already ends with this marker (infinite-loop guard).
 
+  TokenizeRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 3650
+    Description: Tokenize-and-restore mode only. Days the token vault, the original
+      page images and the restored extraction results are kept before they expire.
+      One value for all three so none outlives the others.
+
   PermissionsBoundaryArn:
     Type: String
     Default: ''
@@ -232,6 +241,280 @@ Resources:
                 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
       LoggingConfig:
         LogGroup: !Ref PiiAnonymizerHookFunctionLogGroup
+
+  ###########################################################################
+  # Tokenize-and-restore mode. The token vault maps each token to the values
+  # it replaced, so it is a re-identification key: feature-owned, encrypted
+  # with the main stack's customer-managed key, and expired by TTL after
+  # TokenizeRetentionDays. Point-in-time recovery is off on purpose: it would
+  # keep expired values restorable for 35 days past the retention a
+  # deployment chose.
+  ###########################################################################
+  TokenVaultTable:
+    Type: AWS::DynamoDB::Table
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_28
+            comment: "Point-in-time recovery would keep expired re-identification values restorable past TokenizeRetentionDays."
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: documentId
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: documentId
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId:
+          'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
+      Tags:
+        - Key: 'idp:feature-id'
+          Value: !Ref FeatureId
+
+  ###########################################################################
+  # Restricted bucket: the original page images (originals/) and the restored
+  # extraction results (detokenized/). Kept out of the host's buckets because
+  # the host's object-read operations proxy any Output-bucket key to any
+  # signed-in user; only this feature's roles can read here. Objects expire
+  # after TokenizeRetentionDays, noncurrent versions with them.
+  ###########################################################################
+  RestrictedBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID:
+                'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Ref RestrictedBucketAccessLogs
+        LogFilePrefix: restricted/
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAfterRetention
+            Status: Enabled
+            ExpirationInDays: !Ref TokenizeRetentionDays
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: 'idp:feature-id'
+          Value: !Ref FeatureId
+
+  RestrictedBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RestrictedBucket
+      PolicyDocument:
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt RestrictedBucket.Arn
+              - !Sub '${RestrictedBucket.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+
+  RestrictedBucketAccessLogs:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W35
+            reason: "This is the access-log destination for RestrictedBucket; it does not log to itself."
+      security-matrix:
+        rules_to_suppress:
+          - id: S3-001
+            reason: "This is the access-log destination for RestrictedBucket; it does not log to itself."
+    # checkov:skip=CKV_AWS_18: "This is the access-log destination for RestrictedBucket; it does not log to itself."
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAccessLogs
+            Status: Enabled
+            ExpirationInDays: 365
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+      Tags:
+        - Key: 'idp:feature-id'
+          Value: !Ref FeatureId
+
+  RestrictedBucketAccessLogsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RestrictedBucketAccessLogs
+      PolicyDocument:
+        Statement:
+          - Sid: AllowServerAccessLogs
+            Effect: Allow
+            Principal:
+              Service: !Sub 'logging.s3.${AWS::URLSuffix}'
+            Action: s3:PutObject
+            Resource: !Sub '${RestrictedBucketAccessLogs.Arn}/restricted/*'
+            Condition:
+              ArnLike:
+                'aws:SourceArn': !GetAtt RestrictedBucket.Arn
+              StringEquals:
+                'aws:SourceAccount': !Ref AWS::AccountId
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt RestrictedBucketAccessLogs.Arn
+              - !Sub '${RestrictedBucketAccessLogs.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+
+  ###########################################################################
+  # Tokenizer hook — one function at three hook points of a tokenize-mode
+  # profile: preprocessing (refuse a profile this mode cannot protect),
+  # postOcr (tokenize the OCR artifacts, protect the page images) and
+  # postprocessing (write the restored extraction results). Each is
+  # registered with onError: fail. Tagged idp:feature-id, which the host
+  # dispatcher's invoke policy requires.
+  ###########################################################################
+  PiiTokenizerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      CodeUri: tokenizer/
+      Handler: handler.lambda_handler
+      # 870, not 900: the dispatcher invoking it is capped at 900s and must be
+      # able to return this function's failure cleanly.
+      Timeout: 870
+      MemorySize: 2048
+      Tags:
+        'idp:feature-id': !Ref FeatureId
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          VAULT_TABLE_NAME: !Ref TokenVaultTable
+          RESTRICTED_BUCKET: !Ref RestrictedBucket
+          RETENTION_DAYS: !Ref TokenizeRetentionDays
+          WORKING_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+          OUTPUT_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-OutputBucketName' }
+          CONFIGURATION_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:BatchWriteItem
+              Resource: !GetAtt TokenVaultTable.Arn
+            # The preprocessing check reads the document's configuration profile.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableArn' }
+            # The compressed document the dispatcher passes by reference.
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Bucket}/*'
+                - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+            # Read and rewrite a document's page artifacts, and delete the
+            # versions a rewrite replaces (the Output bucket is versioned, so
+            # the originals would otherwise survive as noncurrent versions).
+            # Section results are read for restoring.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObjectVersion
+              Resource: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Bucket}/*/pages/*'
+                - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-OutputBucketName' }
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Bucket}/*/sections/*'
+                - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-OutputBucketName' }
+            - Effect: Allow
+              Action: s3:ListBucketVersions
+              Resource: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Bucket}'
+                - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-OutputBucketName' }
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource:
+                - !Sub '${RestrictedBucket.Arn}/originals/*'
+                - !Sub '${RestrictedBucket.Arn}/detokenized/*'
+            # DetectPiiEntities has no resource-level permissions: the service
+            # authorization reference lists no resource type for it, so '*' is
+            # the only resource it accepts.
+            - Effect: Allow
+              Action: comprehend:DetectPiiEntities
+              Resource: '*'
+            # Optional LLM detection method, text only.
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/*'
+                - !Sub 'arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*'
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+                - kms:DescribeKey
+              Resource:
+                'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
+      LoggingConfig:
+        LogGroup: !Ref PiiTokenizerFunctionLogGroup
+
+  PiiTokenizerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/PiiTokenizerFunction'
+      RetentionInDays: 30
+      KmsKeyId:
+        'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
 
   ###########################################################################
   # Feature API: HttpApi + Lambda, authorized by main stack's Cognito User
@@ -464,5 +747,11 @@ Outputs:
     Value: !Ref RedactionAuditTable
   PiiAnonymizerHookFunctionArn:
     Value: !GetAtt PiiAnonymizerHookFunction.Arn
+  PiiTokenizerFunctionArn:
+    Value: !GetAtt PiiTokenizerFunction.Arn
+  TokenVaultTableName:
+    Value: !Ref TokenVaultTable
+  RestrictedBucketName:
+    Value: !Ref RestrictedBucket
   InstalledVersion:
     Value: '<FEATURE_VERSION_TOKEN>'

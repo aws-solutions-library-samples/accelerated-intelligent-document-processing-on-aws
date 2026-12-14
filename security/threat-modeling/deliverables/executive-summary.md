@@ -42,10 +42,10 @@ The system includes a web UI, multi-agent AI assistant, SDK/CLI for automation, 
 
 | Category | Count |
 |----------|-------|
-| **Total threats identified** | **132** |
+| **Total threats identified** | **134** |
 | Critical risk (score 8-9) | 8 |
-| High risk (score 6-7) | 34 |
-| Medium risk (score 3-5) | 69 |
+| High risk (score 6-7) | 35 |
+| Medium risk (score 3-5) | 70 |
 | Low risk (score 1-2) | 21 |
 
 ### 3.2 STRIDE Distribution
@@ -53,20 +53,20 @@ The system includes a web UI, multi-agent AI assistant, SDK/CLI for automation, 
 | STRIDE Category | Count | Key Concern |
 |----------------|-------|-------------|
 | **Tampering** | 56 | Prompt injection, configuration manipulation, data/ground-truth poisoning, reviewer-controlled output, routing that decides what is reviewed |
-| **Information Disclosure** | 54 | Data exfiltration via extensibility points, object-read scoping, review metadata, token/credential exposure, Terraform state on local disk |
+| **Information Disclosure** | 56 | Data exfiltration via extensibility points, object-read scoping, review metadata, token/credential exposure, Terraform state on local disk |
 | **Elevation of Privilege** | 46 | RBAC bypass, hook/feature privilege escalation, deployment-role breadth, per-object authorization that is opt-in per resolver, parser exploits |
 | **Denial of Service** | 23 | Resource exhaustion, cost escalation, redaction loops, service dependency |
 | **Spoofing** | 19 | Token theft, caller-identity spoofing, credential compromise |
 | **Repudiation** | 9 | Insufficient audit trail, BDA opacity, review history that is not tamper-evident |
 
-> Counts sum to more than 132 because a threat may carry multiple STRIDE categories.
+> Counts sum to more than 134 because a threat may carry multiple STRIDE categories.
 
 ### 3.3 Mitigation Status
 
 | Status | Count | Percentage |
 |--------|-------|------------|
 | **Mitigated** | 64 | 48% |
-| **Partially Mitigated** | 63 | 48% |
+| **Partially Mitigated** | 65 | 49% |
 | **Open** (real gap, needs work) | **1** | **1%** |
 | **Accepted** | 4 | 3% |
 
@@ -197,4 +197,4 @@ The threat model has been developed using:
 | [STRIDE Analysis](../threat-analysis/stride-analysis.md) | Full STRIDE analysis across all components |
 | [Risk Matrix](../risk-assessment/risk-matrix.md) | Complete risk register with scoring |
 | [Implementation Guide](implementation-guide.md) | Security controls implementation details |
-| [Threat ID Glossary](../threat-id-glossary.md) | All 132 threat IDs with cross-references |
+| [Threat ID Glossary](../threat-id-glossary.md) | All 134 threat IDs with cross-references |

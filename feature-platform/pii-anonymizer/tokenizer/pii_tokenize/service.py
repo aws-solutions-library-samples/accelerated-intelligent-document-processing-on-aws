@@ -1,0 +1,470 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""What the tokenizer Lambda does at each hook point.
+
+``preprocessing`` — refuse a document this mode cannot protect. BDA mode and a
+non-Textract OCR backend send page content to a model before there is any point at
+which to tokenize it, and a profile whose ``ocr.postHook`` does not run the tokenizer
+with ``onError: fail`` would let a tokenizer failure fall through. Refusing raises,
+and the preprocessing hook state fails the execution.
+
+``postOcr`` — tokenize every page's OCR artifacts (two passes, so a value detected
+on one page is replaced on all of them), replace each page image with a masked or
+placeholder image while keeping the original in the feature's restricted bucket,
+and save the vault.
+
+``postprocessing`` — write a restored copy of each section's extraction result to
+the restricted bucket. Summaries, reporting rows and every host artifact keep their
+tokens.
+
+AWS clients are passed in through :class:`Clients` so the tests need no AWS.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import dataclass
+from functools import partial
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
+
+from .detect import Span, detect_comprehend, detect_regex
+from .detokenize import detokenize_extraction_result
+from .masking import mask_boxes_from_textract, mask_image, placeholder_image
+from .ocr_artifacts import detect_page, mint_tokens, tokenize_page
+from .patterns import select_patterns
+from .settings import Settings, parse_settings
+from .vault import DynamoVaultStore
+
+logger = logging.getLogger(__name__)
+
+FEATURE_ID = "pii-anonymizer"
+TOKENIZED_METADATA_KEY = "pii-tokenized"
+
+
+class RefusedConfiguration(RuntimeError):
+    """The document's configuration cannot be protected by this mode."""
+
+
+@dataclass
+class Clients:
+    s3: Any
+    vault_table: Any
+    comprehend: Any = None
+    bedrock: Any = None
+    config_table: Any = None
+
+
+@dataclass
+class Buckets:
+    working: str
+    output: str
+    restricted: str
+    #: Days the vault and the restricted bucket's objects are kept
+    #: (stack parameter ``TokenizeRetentionDays``).
+    retention_days: int = 30
+
+
+def _split(uri: str) -> tuple[str, str]:
+    parsed = urlparse(uri)
+    return parsed.netloc, parsed.path.lstrip("/")
+
+
+def _get_json(s3: Any, uri: str) -> Optional[Dict[str, Any]]:
+    if not uri:
+        return None
+    bucket, key = _split(uri)
+    body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+    return json.loads(body.decode("utf-8"))
+
+
+def _purge_prior_versions(s3: Any, bucket: str, key: str, keep: Optional[str]) -> int:
+    """Delete every version of ``key`` except ``keep``.
+
+    The host's Output bucket is versioned, so overwriting an artifact with its
+    tokenized copy leaves the original, PII included, as a noncurrent version for
+    the bucket's whole retention period. Returns the number deleted. Does nothing
+    on an unversioned bucket, where ``put_object`` returns no version id.
+    """
+    if not keep:
+        return 0
+    deleted = 0
+    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": key}
+    while True:
+        page = s3.list_object_versions(**kwargs)
+        for entry in [
+            *(page.get("Versions") or []),
+            *(page.get("DeleteMarkers") or []),
+        ]:
+            if entry.get("Key") != key or entry.get("VersionId") == keep:
+                continue
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=entry["VersionId"])
+            deleted += 1
+        if not page.get("IsTruncated"):
+            return deleted
+        kwargs["KeyMarker"] = page.get("NextKeyMarker")
+        kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+
+
+def _put_replacing(s3: Any, bucket: str, key: str, **kwargs: Any) -> None:
+    """Overwrite ``key`` and delete the versions it replaces."""
+    response = s3.put_object(Bucket=bucket, Key=key, **kwargs)
+    _purge_prior_versions(s3, bucket, key, response.get("VersionId"))
+
+
+def _put_json(s3: Any, uri: str, value: Any) -> None:
+    bucket, key = _split(uri)
+    _put_replacing(
+        s3,
+        bucket,
+        key,
+        Body=json.dumps(value).encode("utf-8"),
+        ContentType="application/json",
+    )
+
+
+def load_document(s3: Any, raw: Any) -> Dict[str, Any]:
+    """The full document dict, resolving the host's compressed reference."""
+    if not isinstance(raw, dict):
+        raise ValueError("the hook payload carries no document")
+    if raw.get("compressed") is True:
+        document = _get_json(s3, str(raw.get("s3_uri") or ""))
+        if not isinstance(document, dict):
+            raise ValueError("the compressed document reference could not be read")
+        return document
+    return raw
+
+
+# --------------------------------------------------------------------------- preprocessing
+
+
+def _decompress_config(item: Dict[str, Any]) -> Dict[str, Any]:
+    import base64
+    import gzip
+
+    if (
+        item.get("_config_storage") == "compressed"
+        and item.get("_compressed_config") is not None
+    ):
+        raw = item["_compressed_config"]
+        raw = raw.value if hasattr(raw, "value") else raw
+        if isinstance(raw, str):
+            raw = base64.b64decode(raw)
+        return json.loads(gzip.decompress(raw).decode("utf-8"))
+    return {k: v for k, v in item.items() if not k.startswith("_")}
+
+
+def check_configuration(
+    document: Dict[str, Any], config: Dict[str, Any], hook_arn: str
+) -> List[str]:
+    """Reasons this document cannot run in tokenize mode; empty when it can."""
+    problems: List[str] = []
+    use_bda = document.get("use_bda")
+    if use_bda is True or str(use_bda).lower() == "true":
+        problems.append(
+            "BDA mode sends the whole document to Bedrock Data Automation before any "
+            "point at which it could be tokenized; tokenize mode needs Pipeline mode"
+        )
+    ocr = config.get("ocr") or {}
+    backend = str(ocr.get("backend") or "textract").lower()
+    if backend != "textract":
+        problems.append(
+            f"ocr.backend is {backend!r}; tokenize mode needs 'textract', because "
+            f"other backends send the page image to a model to read it"
+        )
+    hooks = [h for h in (ocr.get("postHook") or []) if isinstance(h, dict)]
+    ours = [
+        h
+        for h in hooks
+        if h.get("enabled") is not False
+        and (
+            h.get("featureId") == FEATURE_ID or (hook_arn and h.get("arn") == hook_arn)
+        )
+    ]
+    if not ours:
+        problems.append("ocr.postHook does not run the PII tokenizer")
+    elif any(h.get("onError") != "fail" for h in ours):
+        problems.append(
+            "the PII tokenizer in ocr.postHook must declare onError: fail, so a "
+            "tokenizer failure stops the document instead of letting it continue"
+        )
+    return problems
+
+
+def run_preprocessing(
+    event: Dict[str, Any], clients: Clients, hook_arn: str
+) -> Dict[str, Any]:
+    document = load_document(clients.s3, event.get("document"))
+    version = document.get("config_version")
+    if not version or clients.config_table is None:
+        raise RefusedConfiguration(
+            "tokenize mode could not read the document's configuration profile"
+        )
+    item = clients.config_table.get_item(
+        Key={"Configuration": f"Config#{version}"}
+    ).get("Item")
+    if not item:
+        raise RefusedConfiguration(f"configuration profile {version!r} was not found")
+    problems = check_configuration(document, _decompress_config(item), hook_arn)
+    if problems:
+        raise RefusedConfiguration("; ".join(problems))
+    return {"halt": False, "mode": "tokenize_and_restore", "configurationChecked": True}
+
+
+# --------------------------------------------------------------------------- postOcr
+
+
+def _llm_detector(bedrock: Any, model_id: str) -> Callable[[str], List[Span]]:
+    """Text-only LLM detection: the model lists PII values, found back in the text."""
+
+    def detect(text: str) -> List[Span]:
+        if not text.strip():
+            return []
+        prompt = (
+            "List every piece of personally identifiable information in the text "
+            'below. Answer with JSON only: a list of objects with keys "text" '
+            '(copied exactly) and "type" (NAME, ADDRESS, PHONE, EMAIL, SSN, '
+            "DATE_OF_BIRTH, ACCOUNT_NUMBER, ID_NUMBER or OTHER).\n\n<text>\n"
+            f"{text}\n</text>"
+        )
+        response = bedrock.converse(
+            modelId=model_id,
+            messages=[{"role": "user", "content": [{"text": prompt}]}],
+            inferenceConfig={"temperature": 0},
+        )
+        content = response["output"]["message"]["content"]
+        answer = "".join(
+            part.get("text", "") for part in content if isinstance(part, dict)
+        )
+        start, end = answer.find("["), answer.rfind("]")
+        if start < 0 or end < start:
+            raise ValueError("the LLM detector returned no JSON list")
+        items = json.loads(answer[start : end + 1])
+        spans: List[Span] = []
+        for item in items:
+            value = str(item.get("text") or "") if isinstance(item, dict) else ""
+            if not value.strip():
+                continue
+            entity_type = str(item.get("type") or "OTHER").upper()
+            index = text.find(value)
+            while index >= 0:
+                spans.append(Span(index, index + len(value), entity_type, {"llm"}))
+                index = text.find(value, index + len(value))
+        return spans
+
+    return detect
+
+
+def build_detectors(
+    settings: Settings, clients: Clients
+) -> List[Callable[[str], List[Span]]]:
+    detectors: List[Callable[[str], List[Span]]] = []
+    if "comprehend" in settings.methods:
+        if clients.comprehend is None:
+            raise RuntimeError(
+                "Comprehend detection selected with no Comprehend client"
+            )
+        detectors.append(
+            partial(
+                detect_comprehend,
+                detect_pii_entities=clients.comprehend.detect_pii_entities,
+                language_code=settings.language_code,
+                entity_types=settings.comprehend_entity_types,
+                min_score=settings.comprehend_min_score,
+            )
+        )
+    if "regex" in settings.methods:
+        patterns = select_patterns(settings.builtin_patterns, settings.custom_patterns)
+        detectors.append(partial(detect_regex, patterns=patterns))
+    if "llm" in settings.methods:
+        detectors.append(_llm_detector(clients.bedrock, settings.llm_model_id))
+    return detectors
+
+
+def _original_image_key(document_id: str, page_id: str) -> str:
+    return f"originals/{document_id}/pages/{page_id}/image.jpg"
+
+
+def _protect_image(
+    s3: Any,
+    buckets: Buckets,
+    document_id: str,
+    page_id: str,
+    image_uri: str,
+    settings: Settings,
+    boxes: List[Dict[str, float]],
+) -> str:
+    """Replace the page image with a masked or placeholder image; keep the original."""
+    bucket, key = _split(image_uri)
+    head = s3.head_object(Bucket=bucket, Key=key)
+    if (head.get("Metadata") or {}).get(TOKENIZED_METADATA_KEY) == "true":
+        # Already replaced on an earlier run: the stored original stays as it is.
+        original = s3.get_object(
+            Bucket=buckets.restricted, Key=_original_image_key(document_id, page_id)
+        )["Body"].read()
+    else:
+        original = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        s3.put_object(
+            Bucket=buckets.restricted,
+            Key=_original_image_key(document_id, page_id),
+            Body=original,
+            ContentType=head.get("ContentType") or "image/jpeg",
+        )
+    protected = (
+        mask_image(original, boxes)
+        if settings.image_mode == "masked"
+        else placeholder_image(original)
+    )
+    _put_replacing(
+        s3,
+        bucket,
+        key,
+        Body=protected,
+        ContentType="image/jpeg",
+        Metadata={
+            TOKENIZED_METADATA_KEY: "true",
+            "pii-image-mode": settings.image_mode,
+        },
+    )
+    return settings.image_mode
+
+
+def run_post_ocr(
+    event: Dict[str, Any],
+    clients: Clients,
+    buckets: Buckets,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    settings = parse_settings(event.get("argsMap") or {})
+    document = load_document(clients.s3, event.get("document"))
+    document_id = str(document.get("id") or document.get("input_key") or "")
+    if not document_id:
+        raise ValueError("the document carries no id")
+    pages: Dict[str, Dict[str, Any]] = document.get("pages") or {}
+    detectors = build_detectors(settings, clients)
+    store = DynamoVaultStore(clients.vault_table)
+    vault = store.load(document_id)
+
+    loaded: Dict[str, Dict[str, Any]] = {}
+    for page_id, page in sorted(pages.items(), key=lambda kv: _page_order(kv[0])):
+        raw = _get_json(clients.s3, page.get("raw_text_uri") or "")
+        if raw is None:
+            raise ValueError(
+                f"page {page_id} has no rawText.json; tokenize mode needs Textract OCR"
+            )
+        loaded[page_id] = {
+            "raw_text": raw,
+            "text_confidence": _get_json(
+                clients.s3, page.get("text_confidence_uri") or ""
+            )
+            or {},
+            "page_data": _get_json(clients.s3, page.get("ocr_page_data_uri") or ""),
+            "parsed_text": _get_json(clients.s3, page.get("parsed_text_uri") or "")
+            or {},
+        }
+    spans = {
+        pid: detect_page(art["raw_text"], detectors) for pid, art in loaded.items()
+    }
+    for pid, art in loaded.items():
+        mint_tokens(art["raw_text"], spans[pid], vault, pid)
+
+    per_page: Dict[str, int] = {}
+    for pid, art in loaded.items():
+        page = pages[pid]
+        result = tokenize_page(page_id=pid, spans=spans[pid], vault=vault, **art)
+        _put_json(clients.s3, page["raw_text_uri"], result.raw_text)
+        if page.get("text_confidence_uri"):
+            _put_json(clients.s3, page["text_confidence_uri"], result.text_confidence)
+        if page.get("ocr_page_data_uri") and result.page_data is not None:
+            _put_json(clients.s3, page["ocr_page_data_uri"], result.page_data)
+        if page.get("parsed_text_uri"):
+            _put_json(clients.s3, page["parsed_text_uri"], result.parsed_text)
+        if page.get("image_uri"):
+            boxes = result.pii_boxes + mask_boxes_from_textract(result.raw_text)
+            _protect_image(
+                clients.s3,
+                buckets,
+                document_id,
+                pid,
+                page["image_uri"],
+                settings,
+                boxes,
+            )
+        per_page[pid] = result.token_count
+
+    expires_at = int((now or time.time()) + buckets.retention_days * 86400)
+    store.save(vault, expires_at)
+    counts: Dict[str, int] = {}
+    for record in vault.by_token.values():
+        counts[record.entity_type] = counts.get(record.entity_type, 0) + 1
+    logger.info(
+        "Tokenized %d pages of %s: %d distinct values (%s)",
+        len(loaded),
+        document_id,
+        len(vault.by_token),
+        counts,
+    )
+    return {
+        "mode": "tokenize_and_restore",
+        "documentId": document_id,
+        "pages": len(loaded),
+        "distinctValues": len(vault.by_token),
+        "entityCounts": counts,
+        "imageMode": settings.image_mode,
+        "methods": settings.methods,
+    }
+
+
+def _page_order(page_id: str) -> tuple:
+    return (0, int(page_id)) if str(page_id).isdigit() else (1, str(page_id))
+
+
+# --------------------------------------------------------------------------- postprocessing
+
+
+def restored_result_key(document_id: str, section_id: str) -> str:
+    return f"detokenized/{document_id}/sections/{section_id}/result.json"
+
+
+def run_postprocessing(
+    event: Dict[str, Any], clients: Clients, buckets: Buckets
+) -> Dict[str, Any]:
+    document = load_document(clients.s3, event.get("document"))
+    document_id = str(document.get("id") or document.get("input_key") or "")
+    vault = DynamoVaultStore(clients.vault_table).load(document_id)
+    sections_out = []
+    unresolved = 0
+    for section in document.get("sections") or []:
+        uri = section.get("extraction_result_uri")
+        section_id = str(section.get("section_id") or "")
+        if not uri or not section_id:
+            continue
+        result = _get_json(clients.s3, uri)
+        if not isinstance(result, dict):
+            continue
+        restored = detokenize_extraction_result(result, vault)
+        report = restored["detokenization"]
+        unresolved += len(report["unresolved"])
+        clients.s3.put_object(
+            Bucket=buckets.restricted,
+            Key=restored_result_key(document_id, section_id),
+            Body=json.dumps(restored).encode("utf-8"),
+            ContentType="application/json",
+        )
+        sections_out.append({"sectionId": section_id, "status": report["status"]})
+    if unresolved:
+        logger.warning(
+            "Restored output for %s has %d unresolved tokens; see the detokenization "
+            "block of each section's restored result",
+            document_id,
+            unresolved,
+        )
+    return {
+        "mode": "tokenize_and_restore",
+        "documentId": document_id,
+        "sections": sections_out,
+        "unresolvedTokens": unresolved,
+    }

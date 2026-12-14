@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **The PII Anonymization extension has a "Tokenize and restore" mode, which replaces detected PII with tokens before any generative model sees the document.** After Textract OCR, PII is detected with Amazon Comprehend and regex patterns, an LLM only if you select one, and replaced with tokens such as `[PII_NAME_0001]` in every OCR output the pipeline reads. The same value gets the same token throughout an upload, page images are replaced by a placeholder or masked, and a restored copy of each extraction result is written to the extension's restricted bucket at the end. A value no selected method detects is not tokenized. The mode refuses BDA mode and OCR backends other than Textract. Custom patterns are checked when used and run with a time limit, and the vault, original page images and restored results expire together after the new `TokenizeRetentionDays` stack parameter. **Action:** none unless you want the mode; see [Tokenize and restore mode](docs/extensions/pii-anonymizer.md#tokenize-and-restore-mode).
+
 ### Fixed
 
 - **The deploy-time build resources keep their physical id when a stack or Terraform deployment is updated.** The web UI build, the container-image builds and the image repository cleanup reported a newly generated id whenever an update ran them again, so CloudFormation and the Terraform bridge treated each such update as a replacement and sent a delete for the old id; for the repository cleanup that delete removes the images the stack's functions run from. They now report the id they were sent, so an update replaces none of them, and every custom resource built on crhelper is checked for the same shape. **Action:** none. See [What keeps an upgrade from replacing a resource](docs/terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).

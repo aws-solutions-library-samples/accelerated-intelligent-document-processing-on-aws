@@ -8,7 +8,7 @@
 | **Last Updated** | 2026-12-13 |
 | **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
-| **Total Threat IDs** | 132 |
+| **Total Threat IDs** | 134 |
 
 ## 1. Threat ID Naming Convention
 
@@ -210,7 +210,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | JOB.T02 | Jobs API is outside the automated authorization test harness | EoP (detection gap) | 3 (Medium) |
 | JOB.T03 | Static client secret with no rotation mechanism | Spoofing | 3 (Medium) |
 
-### PII — PII Anonymization & Preprocessing (5 threats)
+### PII — PII Anonymization & Preprocessing (7 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -219,6 +219,8 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | PII.T03 | Redaction bypass — un-redacted document processed on hook failure | ID, Tampering | 6 (High) |
 | PII.T04 | Redaction mapping table as a re-identification oracle | ID, EoP | 6 (High) |
 | PII.T05 | Companion config-version pairing misconfiguration | ID | 3 (Medium) |
+| PII.T06 | Token vault as a re-identification oracle (tokenize-and-restore mode) | ID | 3 (Medium) |
+| PII.T07 | Original content survives tokenization (tokenize-and-restore mode) | ID | 6 (High) |
 
 ### SELL — Seller Entitlement Service (10 threats)
 

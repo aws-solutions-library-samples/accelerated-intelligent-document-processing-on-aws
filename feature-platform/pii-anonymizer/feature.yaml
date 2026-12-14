@@ -9,7 +9,7 @@
 # catalog as available to install.
 featureId: pii-anonymizer
 displayName: "PII Anonymization"
-version: 0.2.16
+version: 0.3.0
 description: |
   [EXPERIMENTAL] Detect and redact PII (names, SSNs, dates of birth, addresses,
   phone numbers, emails, and more) from documents BEFORE they reach the
@@ -22,12 +22,13 @@ description: |
   EXPERIMENTAL and unproven — validate the output yourself; not a sole PII
   control. Feedback welcome via GitHub issues.
 
-  Two modes (Config Pairing wizard): "redact copy and stop" processes only the
-  de-identified copy and deletes the original; "redact copy and continue" also
-  processes the original, scoped by allowedConfigVersions RBAC.
+  "Redact copy and stop" processes only the de-identified copy and deletes the
+  original; "redact copy and continue" also processes the original, scoped by
+  RBAC. Synthetic replacement or blackout; PDF, images, TXT, CSV.
 
-  Synthetic replacement (structure-preserving) or blackout. PDFs in / redacted
-  PDFs out. Integrates AWS Labs pii-anonymizer. PDF, images, TXT, CSV in v1.
+  "Tokenize and restore" replaces PII in the OCR output with tokens using
+  Comprehend and regex (no LLM unless selected) and writes restored extraction
+  results at the end.
 docsUrl: extensions/pii-anonymizer
 showInNav: true
 template:

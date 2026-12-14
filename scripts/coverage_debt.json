@@ -871,6 +871,26 @@
       "files": {
         "handler.py": 88.68
       }
+    },
+    "pii_anonymizer_tokenizer": {
+      "total": 91.7,
+      "conditions": {
+        "collected": 54,
+        "skipped": 0
+      },
+      "files": {
+        "handler.py": 100.0,
+        "pii_tokenize/__init__.py": 100.0,
+        "pii_tokenize/detect.py": 78.26,
+        "pii_tokenize/detokenize.py": 94.87,
+        "pii_tokenize/masking.py": 91.67,
+        "pii_tokenize/normalize.py": 92.86,
+        "pii_tokenize/ocr_artifacts.py": 95.47,
+        "pii_tokenize/patterns.py": 91.67,
+        "pii_tokenize/service.py": 81.78,
+        "pii_tokenize/settings.py": 77.03,
+        "pii_tokenize/vault.py": 90.18
+      }
     }
   }
 }

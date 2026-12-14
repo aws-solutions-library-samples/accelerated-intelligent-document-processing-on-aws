@@ -128,6 +128,7 @@ RUN_ROOTS = [
     "feature-platform/decision-model-decider/ui-deployer/tests",
     "feature-platform/pii-anonymizer/feature-api/tests",
     "feature-platform/pii-anonymizer/hook/tests",
+    "feature-platform/pii-anonymizer/tokenizer/tests",
     "feature-platform/pii-anonymizer/ui-deployer/tests",
     "feature-platform/feature-template/ui-deployer/tests",
     "feature-platform/sample-feature/feature-api/tests",
