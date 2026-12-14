@@ -718,7 +718,7 @@
     "isCustomResource": false,
     "firstDetectedAt": "2026-12-14T19:08:26.000Z",
     "assessmentCount": 1,
-    "suppressionReason": "Accepted: CloudTrail DynamoDB data-plane logging is an account-level control (trail + log bucket) owned by the deploying customer; the solution template cannot assume or create account-wide trails. Same rationale as every other table in the solution (TrackingTable, InstalledFeaturesTable, ClaimsStatusTable, ...). The audit table stores metadata only (never PII).",
+    "suppressionReason": "Accepted: CloudTrail DynamoDB data-plane logging is an account-level control (trail + log bucket) owned by the deploying customer; the solution template cannot assume or create account-wide trails. This table is the token vault and does hold real values (each token's spellings), so it is encrypted with the main stack's customer-managed key, read and written only by the tokenizer's role, expired by TTL after TokenizeRetentionDays, and reveals through the review screen are recorded in the extension's own RevealAuditTable.",
     "suppressedAt": "2026-07-24T16:30:00.000Z"
   },
   {

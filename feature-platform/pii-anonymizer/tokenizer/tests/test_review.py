@@ -135,3 +135,25 @@ def test_edits_reuse_known_tokens_and_mint_typed_new_ones(aws):
         and record["minted"] == 2
         and record["edits"] == 3
     )
+
+
+def test_an_edit_does_not_extend_the_vaults_retention(aws):
+    _, vault, audit = aws
+    _seed(vault, expires_in=600)
+    before = int(
+        vault.get_item(Key={"documentId": DOC, "sk": "META"})["Item"]["expiresAt"]
+    )
+    review.protect_edits(
+        {
+            "documentId": DOC,
+            "edits": [{"value": "Brand New Name", "previous": "[PII_NAME_0001]"}],
+            "caller": CALLER,
+        },
+        vault_table=vault,
+        audit_table=audit,
+        retention_days=30,
+    )
+    items = vault.scan()["Items"]
+    assert {
+        int(i["expiresAt"]) for i in items if i["sk"] in ("META",) or "0002" in i["sk"]
+    } == {before}

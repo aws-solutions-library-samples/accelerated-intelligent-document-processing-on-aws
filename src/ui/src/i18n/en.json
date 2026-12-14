@@ -8347,6 +8347,10 @@
     "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, release the item or reject the document, and give the reason.",
     "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
   },
+  "editScreen.protectedValues.applyBeforeSwitching": {
+    "defaultMessage": "Choose Apply edits before opening another section, so your edits to the real values are kept.",
+    "description": "Reason shown on the disabled Section menu of the edit page while edits made in the Show real values view have not been applied yet."
+  },
   "editScreen.protectedValues.applyEdits": {
     "defaultMessage": "Apply edits",
     "description": "Button beside the Show real values toggle. Converts the edits made while real values are shown back to tokens and applies them to the section, which then saves as usual."

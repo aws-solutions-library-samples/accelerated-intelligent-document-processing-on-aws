@@ -167,7 +167,14 @@ def protect_edits(
         tokens.append(vault.token_for(value, entity_type, None))
         minted += 1
     if minted:
-        store.save(vault, int(now + retention_days * 86400))
+        # Keep the document's retention: an edit must not extend how long the
+        # vault's existing values are kept. A vault with no recorded expiry (none
+        # tokenized yet) gets the retention from now.
+        existing = _meta_expiry(vault_table, document_id)
+        store.save(
+            vault,
+            existing if existing is not None else int(now + retention_days * 86400),
+        )
     _audit(
         audit_table, document_id, caller, "tokenize", edits=len(edits), minted=minted
     )
