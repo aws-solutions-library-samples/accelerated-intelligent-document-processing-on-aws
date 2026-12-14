@@ -2372,3 +2372,37 @@ def test_policy_check_refuses_when_no_version_can_be_named(monkeypatch):
     with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
         mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
     assert invoked == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"_config_storage": "compressed"},
+        {
+            "_config_storage": "compressed",
+            "_compressed_config": __import__("gzip").compress(b"[1, 2]"),
+        },
+    ],
+    ids=["marked-compressed-without-a-body", "decodes-to-a-non-object"],
+)
+def test_an_undecodable_row_shape_is_not_read_as_no_hooks(monkeypatch, item):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    assert mod._decompress_item(item) == {}
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod._decompress_item(item, strict=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "payload",
+    [{"ocr": "not an object"}, {"ocr": {"postHook": {"arn": "x"}}}],
+    ids=["section-not-an-object", "posthook-not-a-list"],
+)
+def test_a_misshapen_hook_section_is_not_read_as_no_hooks(monkeypatch, payload):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    assert mod._hooks_from_payload(payload, "postOcr") == []
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod._hooks_from_payload(payload, "postOcr", strict=True)
