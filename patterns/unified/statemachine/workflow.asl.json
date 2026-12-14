@@ -188,6 +188,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -1301,7 +1309,7 @@
             "Type": "Fail",
             "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. The dispatch error is recorded under the hook point's HookResults entry (dispatchError) in the execution history. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
             "Error": "HookFailClosed",
-            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. See HookResults.<point>.Payload.dispatchError in the execution history."
+            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. The caught error is in the execution history, on the hook state's TaskFailed event and, except at postSummarization, as dispatchError in that point's HookResults entry."
           }
         }
       },
@@ -2001,7 +2009,7 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": "$.PostSummarizationHookOut.error",
+          "ResultPath": null,
           "Next": "PostSummarizationHookPolicyStep"
         }
       ],
@@ -2009,7 +2017,7 @@
     },
     "PostSummarizationHookPolicyStep": {
       "Type": "Task",
-      "Comment": "Reached only from PostSummarizationHook's States.ALL catcher: the postSummarization dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postSummarization declares onError: fail. The result lands where PostSummarizationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostSummarizationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckEvaluationSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate.",
+      "Comment": "Reached only from PostSummarizationHook's States.ALL catcher: the postSummarization dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postSummarization declares onError: fail. The result lands where PostSummarizationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostSummarizationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckEvaluationSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. At this point $ IS the document, so neither the hook state's catcher nor this step files the caught error anywhere ($ must stay the unmodified document); it is on the hook state's TaskFailed event in the execution history.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -2018,8 +2026,7 @@
           "executionArn.$": "$$.Execution.Id",
           "executionInput.$": "$$.Execution.Input",
           "document.$": "$",
-          "policyCheck": true,
-          "dispatchError.$": "$.PostSummarizationHookOut.error"
+          "policyCheck": true
         }
       },
       "ResultPath": "$.PostSummarizationHookOut",
@@ -2057,7 +2064,7 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": "$.PostSummarizationHookOut.error",
+          "ResultPath": null,
           "Next": "PostStepHookUnconfirmedFailed"
         }
       ],
@@ -2393,7 +2400,7 @@
       "Type": "Fail",
       "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. The dispatch error is recorded under the hook point's HookResults entry (dispatchError) in the execution history. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
       "Error": "HookFailClosed",
-      "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the document was failed rather than continued as though the hook had succeeded. See HookResults.<point>.Payload.dispatchError in the execution history."
+      "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the document was failed rather than continued as though the hook had succeeded. The caught error is in the execution history, on the hook state's TaskFailed event and, except at postSummarization, as dispatchError in that point's HookResults entry."
     },
     "WorkflowFailed": {
       "Type": "Fail",

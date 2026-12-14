@@ -1084,9 +1084,11 @@ def _policy_check(
     run that changed nothing would, and ``dispatchError`` (the error the hook
     state caught) is echoed so the execution history keeps it.
     """
-    hooks = (
-        _read_hooks_from_config(table, version, point, strict=True) if version else []
-    )
+    if not version:
+        # A version that cannot be named is not "no gate configured": that is the
+        # one answer that can be wrong in the dangerous direction.
+        raise HookConfigUnreadable("No configuration version could be resolved")
+    hooks = _read_hooks_from_config(table, version, point, strict=True)
     gating = [h["featureId"] for h in hooks if h["onError"] == "fail"]
     if gating:
         logger.error(

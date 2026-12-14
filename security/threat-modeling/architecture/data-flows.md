@@ -126,7 +126,7 @@ sequenceDiagram
 **Security-relevant characteristics**:
 - The hook runs **before** any classification/extraction model sees the document, which is the point of the PII feature — but the **detection call itself sends the un-redacted document to Bedrock** (TB3→TB4). This is an accepted, documented residual exposure (see PII.T01).
 - Writing the redacted copy back to the *input* bucket creates a re-entrancy risk; a marker + guard prevents redaction loops (PII.T02).
-- `onError: fail` is terminal **here**: a failed preprocessing hook stops the execution rather than falling through to processing the un-redacted original (a fail-**closed** design; see PII.T03). At this hook point any error is caught to `PreprocessingHookFailed`; at the other six, `HookFatalError` — what `onError: fail` raises — is caught first and routed to a terminal failure state, and other errors route forward (HOOK.T07, closed by issue #919).
+- `onError: fail` is terminal **here**: a failed preprocessing hook stops the execution rather than falling through to processing the un-redacted original (a fail-**closed** design; see PII.T03). At this hook point any error is caught to `PreprocessingHookFailed`; at the other six, `HookFatalError` — what `onError: fail` raises — is caught first and routed to a terminal failure state, and other errors reach the point's policy step, which fails the document when a hook there declares `onError: fail` and otherwise continues (HOOK.T07, closed by issue #919).
 - For a document held by a review queue, this hook runs again in the finalize execution (§2.4).
 
 **Trust boundary crossings**: TB3→TB6 (hook is customer/feature-managed), TB3→TB4 (PII detection call).
@@ -1050,7 +1050,7 @@ sequenceDiagram
 > state; at the other six (`postOcr`, `postClassification`, `postExtraction`,
 > `postRuleValidation`, `postSummarization`, `postprocessing`) `HookFatalError`,
 > which the dispatcher raises for a failed `onError: fail` hook, is caught first
-> and routed to a terminal failure state, while other errors route forward. See
+> and routed to a terminal failure state, while other errors fail the document only at a point with an `onError: fail` hook. See
 > HOOK.T07, closed by **issue #919**. The post-processing Lambda hook shown in this
 > flow is different: EventBridge invokes it after the execution has succeeded, so
 > it cannot halt the document, and it is skipped for `HITL_IN_PROGRESS` and
