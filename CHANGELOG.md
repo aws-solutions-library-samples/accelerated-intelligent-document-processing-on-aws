@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT-0
 ### Added
 
 - **The PII Anonymization extension has a "Tokenize and restore" mode, which replaces detected PII with tokens before any generative model sees the document.** After Textract OCR, PII is detected with Amazon Comprehend and regex patterns, an LLM only if you select one, and replaced with tokens such as `[PII_NAME_0001]` in every OCR output the pipeline reads. The same value gets the same token throughout an upload, page images are replaced by a placeholder or masked, and a restored copy of each extraction result is written to the extension's restricted bucket at the end. A value no selected method detects is not tokenized. The mode refuses BDA mode and OCR backends other than Textract. Custom patterns are checked when used and run with a time limit, and the vault, original page images and restored results expire together after the new `TokenizeRetentionDays` stack parameter. **Action:** none unless you want the mode; see [Tokenize and restore mode](docs/extensions/pii-anonymizer.md#tokenize-and-restore-mode).
+- **Demo video: review queues, routing rules and HITL review.** A lending workflow from queue setup and routing rules to an Annotator working the queues, on [Demo Videos](docs/demo-videos.md#review-queues-routing-rules-and-hitl-review) and the [Review Queues](docs/review-queues.md), [Review Routing](docs/review-routing.md) and [Human Review](docs/human-review.md) pages.
 
 ### Fixed
 
