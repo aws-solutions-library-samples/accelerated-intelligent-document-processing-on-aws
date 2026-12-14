@@ -169,8 +169,9 @@ restored result's `detokenization` block with its field path. Nothing is guessed
 The restored results are written to
 `detokenized/<document>/sections/<section>/result.json` in the extension's
 restricted bucket, which only the extension's own roles can read. They are not
-in the host's Output bucket, because the host's object-read operations serve any
-Output-bucket key to any signed-in user.
+in the host's Output bucket, because the host scopes Output-bucket reads only for
+callers whose `allowedConfigVersions` is set; for an unscoped caller, which is the
+default, any Output-bucket key is readable by anyone holding a role.
 
 ### Page images
 
@@ -184,7 +185,9 @@ includes a value no detection method found and text inside a figure Textract did
 not report. Use `text_only` when no page pixels may reach a model.
 
 The original page images are kept in the restricted bucket under
-`originals/<document>/pages/<page>/image.jpg`.
+`originals/<document>/pages/<page>/image.jpg`. Uninstalling the extension keeps that
+bucket, and its lifecycle rule goes on expiring every object after the retention
+period.
 
 The host's Output bucket is versioned, so the tokenizer also deletes the earlier
 versions of every artifact and image it rewrites. Otherwise the originals would
@@ -229,6 +232,11 @@ expired values cannot be restored from a backup. The original uploaded file stay
 in the Input bucket under the host's own retention.
 
 ### Setting up a profile
+
+Installing the extension does not create a tokenize-mode profile, and the Config
+Pairing wizard builds only the two redaction modes. Build the profile from the feature
+stack's outputs as below. A profile runs one mode: its `preprocessing` section holds a
+single hook, which in this mode is the tokenizer.
 
 A tokenize-mode profile needs three hook entries, each with the tokenizer
 function's ARN (the feature stack's `PiiTokenizerFunctionArn` output),

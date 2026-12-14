@@ -91,11 +91,15 @@ def _hook_states() -> dict[str, tuple[dict, dict]]:
     """{qualified name: (state, sibling states)} for every dispatcher Task."""
     found = {}
     for qualified, state, siblings in _walk(_load_asl()["States"]):
-        function_name = (state.get("Parameters") or {}).get("FunctionName")
+        parameters = state.get("Parameters") or {}
+        function_name = parameters.get("FunctionName")
         if (
             state.get("Type") == "Task"
             and isinstance(function_name, str)
             and _DISPATCHER_SUBSTITUTION in function_name
+            # A policy step invokes the dispatcher but runs no hook; counting it
+            # would let the floor below pass with real hook states missing.
+            and (parameters.get("Payload") or {}).get("policyCheck") is not True
         ):
             found[qualified] = (state, siblings)
     return found
@@ -125,8 +129,9 @@ def test_hook_state_fails_closed_on_the_fail_policy(hook_state):
 
     * a catcher for the dispatcher's fatal error ordered BEFORE any
       `States.ALL` catcher (every post-step point — their `States.ALL` catcher
-      deliberately routes forward so a non-gating hook fault cannot discard an
-      otherwise-good document); or
+      routes to the point's policy check, which fails the run only when a gate is
+      configured, so a non-gating hook fault cannot discard an otherwise-good
+      document); or
     * a `States.ALL` catcher that already routes to a Fail state
       (`PreprocessingHook`, which must never fall through to processing an
       un-preprocessed original).
@@ -242,14 +247,15 @@ def test_post_step_hook_states_are_discovered():
 @pytest.mark.unit
 @pytest.mark.parametrize("hook_state", sorted(POST_STEP_HOOK_STATES))
 def test_post_step_hook_state_stays_open_on_a_transient_fault(hook_state):
-    """The OTHER half of the invariant: fail closed on the gate, OPEN on a fault.
+    """The OTHER half of the invariant: a fault fails the run only where a gate is.
 
     `test_hook_state_fails_closed_on_the_fail_policy` proves a hook that declares
     `onError: fail` aborts the document. That is only half the design. At a
-    POST-STEP point the `States.ALL` catcher must still route FORWARD, because a
-    dispatcher timeout, throttle or cold-start fault is not a gating decision and
-    must not discard an otherwise-good document that has already been OCR'd,
-    classified and extracted.
+    POST-STEP point the `States.ALL` catcher must not reach a Fail state: it
+    reaches the point's policy check, which fails the run only when a hook there
+    declares `onError: fail`. A dispatcher timeout, throttle or cold-start fault
+    is not a gating decision for a point with no gate, and must not discard an
+    otherwise-good document that has already been OCR'd, classified and extracted.
 
     Nothing asserted this. The companion test's early return accepts
     "`States.ALL` already routes to a Fail state" and stops checking — correct for
@@ -268,7 +274,8 @@ def test_post_step_hook_state_stays_open_on_a_transient_fault(hook_state):
     assert target_type != "Fail", (
         f"{hook_state} routes its States.ALL catcher to {target!r}, a Fail state. "
         f"At a post-step hook point States.ALL is the TRANSIENT path — a "
-        f"dispatcher timeout or throttle — and it must route forward. Failing the "
+        f"dispatcher timeout or throttle — and it must reach the point's policy "
+        f"check, which fails the run only when a gate is configured. Failing the "
         f"execution here discards a document that was already processed "
         f"successfully, over a fault the hook author never asked to gate on. "
         f"Only {FATAL_ERROR_NAME} (the declared onError: fail policy) may abort."

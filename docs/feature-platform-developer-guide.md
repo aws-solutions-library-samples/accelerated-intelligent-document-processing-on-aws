@@ -668,12 +668,17 @@ document continues unmodified through the point's `Apply<Point>HookDocument` sta
 so a fault in a hook that only observes still cannot discard an otherwise-good
 document. If the policy check itself cannot read the configuration after its
 retries, the execution fails too, because assuming no gate was configured is the
-one answer that can be wrong in the dangerous direction. The caught error is kept
-at `$.HookResults.<point>.Payload.dispatchError` in the execution history.
+one answer that can be wrong in the dangerous direction. The caught error is on the
+hook state's `TaskFailed` event in the execution history, and at every point but
+`postSummarization` (where `$` is the document itself and must stay unmodified) also as
+`dispatchError` in that point's `HookResults` entry.
 
 A configuration row that cannot be read is never treated as "no hooks registered":
-the dispatcher raises `HookConfigUnreadable` instead, which reaches the policy check
-above.
+the dispatcher raises `HookConfigUnreadable` instead. Every hook state retries it three
+times with backoff. After that, at a post-step point it reaches the policy check above;
+at `preprocessing` it fails the document at `PreprocessingHookFailed`, on every
+deployment whether or not a hook is registered, because a configuration that cannot be
+read there cannot be known to carry no gate.
 
 Two consequences for hook authors. First, the caught name is the exception
 class's `__name__` as the Lambda runtime reports it in the function-error

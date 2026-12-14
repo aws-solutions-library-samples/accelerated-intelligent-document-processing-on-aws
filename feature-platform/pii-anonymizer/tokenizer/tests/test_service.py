@@ -241,13 +241,20 @@ def _config_item(config: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+_POST = {
+    "enabled": True,
+    "arn": "arn:hook",
+    "featureId": "pii-anonymizer",
+    "onError": "fail",
+}
 _GOOD_CONFIG = {
     "ocr": {
         "backend": "textract",
         "postHook": [
             {"featureId": "pii-anonymizer", "arn": "arn:hook", "onError": "fail"}
         ],
-    }
+    },
+    "postprocessing": _POST,
 }
 
 
@@ -283,6 +290,15 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
                 }
             },
             "onError: fail",
+        ),
+        ({}, {"ocr": _GOOD_CONFIG["ocr"]}, "postprocessing does not run"),
+        (
+            {},
+            {
+                "ocr": _GOOD_CONFIG["ocr"],
+                "postprocessing": {**_POST, "onError": "continue"},
+            },
+            "postprocessing must declare onError: fail",
         ),
     ],
 )

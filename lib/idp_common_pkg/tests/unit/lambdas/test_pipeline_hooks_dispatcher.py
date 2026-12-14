@@ -2354,9 +2354,21 @@ def test_a_failed_active_version_scan_raises_on_the_strict_path(monkeypatch):
 @pytest.mark.unit
 def test_the_policy_check_error_name_is_the_one_the_state_machine_retries():
     """The policy-check states retry `HookConfigUnreadable` by name."""
-    asl = open(
-        os.path.join(LAMBDA_DIR, "..", "..", "statemachine", "workflow.asl.json")
-    ).read()
+    with open(
+        os.path.join(LAMBDA_DIR, "..", "..", "statemachine", "workflow.asl.json"),
+        encoding="utf-8",
+    ) as f:
+        asl = f.read()
     hook_errors = importlib.import_module("hook_errors")
     assert hook_errors.HookConfigUnreadable.__name__ == "HookConfigUnreadable"
     assert asl.count('"HookConfigUnreadable"') >= 6
+
+
+@pytest.mark.unit
+def test_policy_check_refuses_when_no_version_can_be_named(monkeypatch):
+    """No resolvable version is not "no gate configured"."""
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable())
+    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
+    with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
+        mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
+    assert invoked == []

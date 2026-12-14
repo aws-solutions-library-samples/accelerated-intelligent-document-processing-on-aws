@@ -1,8 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The one error type the state machine routes on, shared by the dispatcher and
-any code shipped alongside it in this Lambda package.
+"""The error types the state machine routes on, shared by the dispatcher and any
+code shipped alongside it in this Lambda package: :class:`HookFatalError`, which a
+Catch routes to a Fail state, and :class:`HookConfigUnreadable`, which the hook
+states and policy steps retry by name.
 
 Step Functions matches a Task's error against ``Catch[*].ErrorEquals`` by NAME.
 For a Lambda invoked through the optimized ``states:::lambda:invoke`` integration
@@ -41,8 +43,10 @@ class HookConfigUnreadable(Exception):
     ConfigurationTable read failed: the dispatcher logged a warning, returned a
     no-op, and the document went on as though nothing were configured.
 
-    The state machine does not catch this name specifically. It reaches the
-    ``States.ALL`` catcher of a post-step hook state, which routes to that point's
-    policy check; the check reads the same row strictly, so a second failure fails
-    the execution rather than guessing that no gate was configured.
+    The state machine retries this name (``PreprocessingHook`` and every policy
+    step), and no Catch names it. Once the retries are spent it reaches the
+    ``States.ALL`` catcher: at ``preprocessing`` that is the terminal
+    ``PreprocessingHookFailed``; at a post-step point it is the point's policy
+    check, which reads the same row strictly, so a second failure fails the
+    execution rather than guessing that no gate was configured.
     """
