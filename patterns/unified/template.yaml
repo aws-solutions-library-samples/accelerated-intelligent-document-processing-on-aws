@@ -683,6 +683,78 @@ Resources:
                 default: "Extract all text from this document image. Preserve the layout, including paragraphs, tables, and formatting."
                 order: 9
                 dependsOn: { field: "backend", value: "bedrock" }
+              degenerate_page:
+                type: object
+                collapsible: true
+                defaultExpanded: false
+                sectionLabel: Runaway page checks
+                description: >-
+                  Checks each Bedrock OCR page for runaway output, where the
+                  model repeats one token (often a space) until max_tokens stops
+                  it. Such a page is read once more; if it is still degenerate,
+                  its runaway whitespace is collapsed, every other character is
+                  kept, and the document gets an ocr_page_degenerate warning.
+                  Only used if backend is 'bedrock'.
+                order: 10
+                dependsOn: { field: "backend", value: "bedrock" }
+                properties:
+                  enabled:
+                    type: boolean
+                    title: Check pages for runaway output
+                    description: "When off, every Bedrock OCR answer is kept as returned. Default: true"
+                    default: true
+                    order: 0
+                  retry:
+                    type: boolean
+                    title: Retry a runaway page once
+                    description: "Reads a degenerate page once more before repairing it, which costs one more page call. Default: true"
+                    default: true
+                    order: 1
+                  retry_temperature:
+                    type: number
+                    title: Retry temperature
+                    description: "Temperature of the retry call. The page call uses 0.0, and the same request sent again usually runs away again, so the retry samples warmer. Default: 0.5"
+                    minimum: 0
+                    maximum: 1
+                    default: 0.5
+                    order: 2
+                  retry_top_p:
+                    type: number
+                    title: Retry top_p
+                    description: "top_p of the retry call (the page call uses 0.1). Default: 0.9"
+                    minimum: 0.01
+                    maximum: 1
+                    default: 0.9
+                    order: 3
+                  max_whitespace_run:
+                    type: number
+                    title: Longest whitespace run
+                    description: "Longest run of whitespace characters a page may contain. Real pages measure under 300; longer runs are collapsed by the repair. Default: 1000"
+                    minimum: 1
+                    default: 1000
+                    order: 4
+                  min_chars:
+                    type: number
+                    title: Minimum length for density checks
+                    description: "Pages shorter than this many characters are judged on whitespace runs only. Default: 10000"
+                    minimum: 1
+                    default: 10000
+                    order: 5
+                  min_non_whitespace_ratio:
+                    type: number
+                    title: Minimum text density
+                    description: "Lowest share of non-whitespace characters a long page may have. Real pages measure 0.28 or more. Default: 0.05"
+                    minimum: 0
+                    maximum: 1
+                    default: 0.05
+                    order: 6
+                  max_compression_ratio:
+                    type: number
+                    title: Maximum compression ratio
+                    description: "A long page that compresses by more than this and ran to the output cap is reported as a repetition loop (reported only, never edited). Real pages measure under 10. Default: 50"
+                    minimum: 1.01
+                    default: 50
+                    order: 7
               postHook:
                 type: array
                 collapsible: true

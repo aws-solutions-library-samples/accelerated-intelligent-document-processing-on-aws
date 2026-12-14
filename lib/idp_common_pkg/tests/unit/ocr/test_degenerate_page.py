@@ -410,7 +410,10 @@ class TestRollbackSafety:
             for name, info in OCRConfig.model_fields.items()
             if name != "degenerate_page"
         }
-        previous = create_model(
+        # cast: create_model's overloads cannot type a field mapping built at
+        # run time, which is the point here.
+        build: Any = create_model
+        previous = build(
             "PreviousOCRConfig", __config__=OCRConfig.model_config, **fields
         )
         stored = IDPConfig(ocr={"backend": "bedrock"}).model_dump(mode="json")["ocr"]
