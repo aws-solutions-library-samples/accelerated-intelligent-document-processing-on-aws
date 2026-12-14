@@ -43,6 +43,20 @@ from .vault import TOKEN_RE, TokenVault
 Detector = Callable[[str], List[Span]]
 
 
+#: Prepended to a page's ``result.json`` text when it holds a token. Every model
+#: step reads that text, and without this a model treats a token as redacted data
+#: and leaves the field empty, so there is nothing to restore (seen live: the
+#: tokenized address of a bank statement came back null). Only ``result.json``
+#: carries it: ``pageData.json`` is what bounding boxes are matched against, and
+#: ``textConfidence.json`` is a per-line table.
+TOKEN_NOTE = (
+    "[Note: text of the form [PII_<TYPE>_<NNNN>] is a placeholder for a personal "
+    "value removed before this document was shared. Each placeholder stands for one "
+    "real value. Where that value answers a field, copy the placeholder exactly, "
+    "brackets included, as the field's value.]"
+)
+
+
 class ResidualPII(RuntimeError):
     """A detected value is still present in a rewritten artifact."""
 
@@ -401,6 +415,13 @@ def tokenize_page(
     new_parsed = _apply_surface_map_deep(
         json.loads(json.dumps(parsed_text)), surfaces, frozenset()
     )
+    text = new_parsed.get("text")
+    if (
+        isinstance(text, str)
+        and TOKEN_RE.search(text)
+        and not text.startswith(TOKEN_NOTE)
+    ):
+        new_parsed["text"] = f"{TOKEN_NOTE}\n\n{text}"
 
     result = PageResult(
         raw_text=raw,

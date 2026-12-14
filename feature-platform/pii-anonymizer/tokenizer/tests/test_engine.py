@@ -376,3 +376,15 @@ def test_tokenize_page_refuses_a_value_left_in_a_field_it_does_not_rewrite():
     detector, _ = _comprehend([("Jane Smith", "NAME")])
     with pytest.raises(ResidualPII, match="textConfidence.json"):
         _run({"1": page}, [detector])
+
+
+def test_a_tokenized_page_tells_the_model_what_a_token_is():
+    """Without the note a model treats a token as redacted and returns null."""
+    from pii_tokenize.ocr_artifacts import TOKEN_NOTE
+
+    pages = {"1": make_page(["Jane Smith"]), "2": make_page(["no pii"])}
+    detector, _ = _comprehend([("Jane Smith", "NAME")])
+    results, _ = _run(pages, [detector])
+    assert results["1"].parsed_text["text"].startswith(TOKEN_NOTE)
+    assert TOKEN_NOTE not in results["2"].parsed_text["text"]
+    assert TOKEN_NOTE not in json.dumps(results["1"].page_data), "boxes match pageData"
