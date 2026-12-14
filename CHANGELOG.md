@@ -185,6 +185,8 @@ Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow d
    - eu-central-1: `https://s3.eu-central-1.amazonaws.com/aws-ml-blog-eu-central-1/artifacts/genai-idp/idp-main_0.6.17.yaml`
    - ca-central-1: `https://s3.ca-central-1.amazonaws.com/aws-bigdata-blog-replica-ca-central-1/artifacts/genai-idp/idp-main_0.6.17.yaml`
 
+- **The web UI guide lists the file types an upload accepts and who can upload.** [Accepted file types](docs/web-ui.md#accepted-file-types) lists each extension **From my computer** accepts, legacy Word `.doc` not among them, and [Upload Documents](docs/web-ui.md#upload-documents) says uploading is open to the Admin and Author groups only. The Deployment Guide's [web UI test steps](docs/deployment.md#method-3-web-ui-testing-interactive) open **Upload Documents** from the side navigation instead of a dashboard button the console does not have.
+
 ## [0.6.16]
 
 ### Added
