@@ -42,7 +42,7 @@ the PII Anonymization extension's
 whose fields otherwise show tokens such as `[PII_NAME_0001]`.
 
 - **It needs a role as well.** The two operations behind the view,
-  `revealProtectedValues` and `protectReviewEdits`, require Admin, Annotator, Author or
+  `revealProtectedValues` and `protectReviewEdits`, require Admin, Author or
   Reviewer, and the resolver then requires `PiiRevealer` on top. A user who holds only
   `PiiRevealer` has no role and sees the "no role yet" page.
 - **It is not part of `ANY_GROUP`.** Its resource in `template.yaml` carries
@@ -932,7 +932,7 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 205 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 207 |
 | `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 28 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |

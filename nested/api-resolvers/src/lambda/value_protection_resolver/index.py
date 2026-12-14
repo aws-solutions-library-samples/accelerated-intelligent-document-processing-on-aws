@@ -46,7 +46,7 @@ _scope_cache: Dict[str, Any] = {}
 #: The permission group, on top of a role group.
 REVEAL_GROUP = "PiiRevealer"
 #: The roles that can open a document in review.
-REVIEW_ROLES = ("Admin", "Annotator", "Author", "Reviewer")
+REVIEW_ROLES = ("Admin", "Author", "Reviewer")
 #: Upper bound on the page images one reveal signs.
 MAX_PAGES = 200
 #: Upper bound on the edits one call converts.

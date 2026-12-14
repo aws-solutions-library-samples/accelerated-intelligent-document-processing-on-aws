@@ -3167,7 +3167,7 @@ type Mutation {
   # field held. Same checks as revealProtectedValues.
   protectReviewEdits(objectKey: String!, edits: AWSJSON!): AWSJSON
     @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer"]
+      cognito_groups: ["Admin", "Author", "Reviewer"]
     )
   saveReviewDraft(objectKey: String!, cycleId: String!, sectionId: String!, data: AWSJSON!, baseRevision: Int): ReviewDraft
     @aws_cognito_user_pools(
@@ -3537,7 +3537,7 @@ type Query @aws_cognito_user_pools @aws_iam {
   # call is audited by the provider.
   revealProtectedValues(objectKey: String!, content: AWSJSON!, pageIds: [String]): AWSJSON
     @aws_cognito_user_pools(
-      cognito_groups: ["Admin", "Annotator", "Author", "Reviewer"]
+      cognito_groups: ["Admin", "Author", "Reviewer"]
     )
   getStepFunctionExecution(executionArn: String!): StepFunctionExecutionResponse
     @aws_cognito_user_pools(

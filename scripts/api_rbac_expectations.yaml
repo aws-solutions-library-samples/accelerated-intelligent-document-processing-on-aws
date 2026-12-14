@@ -1788,7 +1788,7 @@ operations:
     note: >-
       Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
   revealProtectedValues:
-    groups: [Admin, Annotator, Author, Reviewer]
+    groups: [Admin, Author, Reviewer]
     kind: read
     enforced_in: nested/api-resolvers/src/lambda/value_protection_resolver/index.py
     document_scope_checked: true
@@ -1802,7 +1802,7 @@ operations:
       enabled. The provider it invokes must be tagged idp:feature-id and records
       every call.
   protectReviewEdits:
-    groups: [Admin, Annotator, Author, Reviewer]
+    groups: [Admin, Author, Reviewer]
     kind: mutation
     alias_of: revealProtectedValues
     enforced_in: nested/api-resolvers/src/lambda/value_protection_resolver/index.py

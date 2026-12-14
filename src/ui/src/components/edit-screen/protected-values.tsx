@@ -24,6 +24,8 @@ const client = generateClient();
 
 /** The capability group that may see real values. It grants no role on its own. */
 export const PII_REVEALER_GROUP = 'PiiRevealer';
+/** The roles the reveal operations admit, on top of PII_REVEALER_GROUP. */
+export const REVEAL_ROLES = ['Admin', 'Author', 'Reviewer'];
 
 const TOKEN = /\[PII_[A-Z][A-Z0-9_]*?_\d{4,}\]/;
 
@@ -211,7 +213,9 @@ export const useProtectedValues = ({
 }): ProtectedValuesView => {
   // A role hook that reports no groups (still loading, or a test's stub) is "not allowed".
   const groups: string[] = useUserRole()?.groups ?? [];
-  const allowed = groups.includes(PII_REVEALER_GROUP);
+  // The server requires a review role as well as the group; offering the view without
+  // one would only produce a refusal.
+  const allowed = groups.includes(PII_REVEALER_GROUP) && REVEAL_ROLES.some((role) => groups.includes(role));
   const hasTokens = useMemo(() => containsToken(data), [data]);
   const [status, setStatus] = useState<Status>('idle');
   const [baseline, setBaseline] = useState<Json>(null);

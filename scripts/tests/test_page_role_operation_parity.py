@@ -104,6 +104,24 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {}
 #: with what stops it. A role whose call is sent after all is an open finding, not this.
 ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     (
+        "components/edit-screen/SectionEditor.tsx::SectionEditor",
+        "protectReviewEdits",
+        ("Annotator", "Viewer"),
+    ): (
+        "Sent only from the Show real values view, which useProtectedValues offers only to a "
+        "caller holding PiiRevealer and Admin, Author or Reviewer, the groups the operation "
+        "admits; an Annotator or Viewer is never shown the toggle."
+    ),
+    (
+        "components/edit-screen/SectionEditor.tsx::SectionEditor",
+        "revealProtectedValues",
+        ("Annotator", "Viewer"),
+    ): (
+        "Sent only from the Show real values view, which useProtectedValues offers only to a "
+        "caller holding PiiRevealer and Admin, Author or Reviewer, the groups the operation "
+        "admits; an Annotator or Viewer is never shown the toggle."
+    ),
+    (
         "components/agent-chat/AgentChatLayout.tsx::AgentChatLayout",
         "listDiscoveryJobs",
         ("Viewer",),

@@ -243,8 +243,8 @@ bucket.
 `AdminCreateUserConfig.AllowAdminCreateUserOnly` at `true`: self-registration through the
 web UI is closed and an administrator has to create every user. Setting the parameter to a
 domain — or a comma-separated list of them — flips that flag to `false` and turns on public
-self-registration for anyone holding an address at those domains. The five
-`AWS::Cognito::UserPoolGroup` resources are not assigned automatically, so a user who
+self-registration for anyone holding an address at those domains. The six
+`AWS::Cognito::UserPoolGroup` resources (five roles and the `PiiRevealer` permission) are not assigned automatically, so a user who
 registers that way starts in no group at all; read that together with the authorization
 paragraph below, because a user in zero groups still reaches every operation declared
 `groups: ANY`. Leave the default unless you intend open sign-up, and if you do set it, make
@@ -268,11 +268,11 @@ token until the app has loaded. Those routes serve static files only; see
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-243 operations. 233 of them require Cognito group membership and 2
+245 operations. 235 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
 principals, rejecting every Cognito caller. 28 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
-the full list of groups `template.yaml` creates, so what they refuse is a caller an
+the full list of role groups `template.yaml` creates, so what they refuse is a caller an
 administrator has not placed in any group. That set is every document read
 (`getDocument`, `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
 `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
@@ -473,7 +473,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 384 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 385 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
@@ -491,7 +491,7 @@ from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
 optional stacks, the `feature-platform/` extensions and the workflows stack
-(`EnableWorkflows`), raises the total to twenty-seven tables. Ten of the eleven optional
+(`EnableWorkflows`), raises the total to twenty-eight tables. Eleven of the twelve optional
 tables have point-in-time recovery enabled; the exception is the PII Anonymization
 extension's token vault, which maps tokens back to the values they replaced and has none so
 that an expired value cannot be restored from a backup.

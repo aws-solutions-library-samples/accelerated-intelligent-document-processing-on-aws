@@ -4779,6 +4779,7 @@ Resources:
                 - !GetAtt ReviewQueuesResolverFunction.Arn
                 - !GetAtt GetSampleDocumentResolverFunction.Arn
                 - !GetAtt GetStepFunctionExecutionResolverFunction.Arn
+                - !GetAtt ValueProtectionResolverFunction.Arn
                 - !GetAtt ListAvailableAgentsFunction.Arn
                 - !GetAtt ListAgentChatSessionsFunction.Arn
                 - !GetAtt ListDocumentsByDateRangeResolverFunction.Arn

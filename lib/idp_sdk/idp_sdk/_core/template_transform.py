@@ -200,6 +200,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AdminGroup",
             "AuthorGroup",
             "ViewerGroup",
+            "PiiRevealerGroup",
             "ReviewerGroup",
             "AnnotatorGroup",
             "AdminUserToGroupAttachment",

@@ -715,7 +715,6 @@
     ],
     "protectReviewEdits": [
       "Admin",
-      "Annotator",
       "Author",
       "Reviewer"
     ],
@@ -826,7 +825,6 @@
     ],
     "revealProtectedValues": [
       "Admin",
-      "Annotator",
       "Author",
       "Reviewer"
     ],
