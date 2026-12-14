@@ -221,3 +221,23 @@ def test_protect_edits_validates_its_input(wired, edits):
 def test_an_unknown_field_is_refused():
     with pytest.raises(ValueError, match="Unknown operation"):
         index.lambda_handler(_event("somethingElse", ["Admin"]), None)
+
+
+def test_no_value_reaches_the_log_at_debug(wired, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    wired["lambda"].response = {"tokens": ["[PII_NAME_0001]"]}
+    edits = [{"value": "Jane Q Typed", "previous": "[PII_NAME_0001]"}]
+    event = _event(
+        "protectReviewEdits", ["Reviewer", "PiiRevealer"], objectKey="d", edits=edits
+    )
+    index.lambda_handler(event, None)
+    reveal = _event(
+        "revealProtectedValues",
+        ["Reviewer", "PiiRevealer"],
+        objectKey="d",
+        content='{"x": "Secret Spelling"}',
+    )
+    index.lambda_handler(reveal, None)
+    assert "Jane Q Typed" not in caplog.text and "Secret Spelling" not in caplog.text

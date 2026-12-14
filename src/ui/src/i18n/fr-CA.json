@@ -8347,6 +8347,10 @@
     "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, libérez l’élément ou rejetez le document, et indiquez le motif.",
     "sourceHash": "6e1d071bdc6f9f88"
   },
+  "editScreen.protectedValues.applyBeforeSwitching": {
+    "message": "Choisissez Appliquer les modifications avant d’ouvrir une autre section, pour conserver vos modifications des valeurs réelles.",
+    "sourceHash": "24864a3b928ec06f"
+  },
   "editScreen.protectedValues.applyEdits": {
     "message": "Appliquer les modifications",
     "sourceHash": "5d6201e3714b181e"

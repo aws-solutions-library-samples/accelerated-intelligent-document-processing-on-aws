@@ -14,7 +14,7 @@
 // profile again, and records every reveal.
 import { Alert, Box, Button, SpaceBetween, Spinner, Toggle } from '@cloudscape-design/components';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
 import { protectReviewEdits, revealProtectedValues } from '../../graphql/generated';
@@ -43,6 +43,7 @@ const messages = defineMessages<{
   unresolvedBody: NoMessageValues;
   originalPagesHeader: NoMessageValues;
   originalPageAlt: { readonly page: string };
+  applyBeforeSwitching: NoMessageValues;
 }>({
   showRealValues: {
     id: 'editScreen.protectedValues.showRealValues',
@@ -101,6 +102,12 @@ const messages = defineMessages<{
     id: 'editScreen.protectedValues.originalPagesHeader',
     defaultMessage: 'Original pages',
     description: 'Heading above the original page images shown while real values are shown.',
+  },
+  applyBeforeSwitching: {
+    id: 'editScreen.protectedValues.applyBeforeSwitching',
+    defaultMessage: 'Choose Apply edits before opening another section, so your edits to the real values are kept.',
+    description:
+      'Reason shown on the disabled Section menu of the edit page while edits made in the Show real values view have not been applied yet.',
   },
   originalPageAlt: {
     id: 'editScreen.protectedValues.originalPageAlt',
@@ -195,6 +202,8 @@ export interface ProtectedValuesView {
   setData: (next: Record<string, unknown>) => void;
   /** The original page images, when real values are shown. */
   originalPages: React.ReactNode;
+  /** Why the section may not change now: edits made to real values are not applied. */
+  blocksSectionChange: string | null;
 }
 
 export const useProtectedValues = ({
@@ -212,6 +221,7 @@ export const useProtectedValues = ({
   pageIds: string[];
   readOnly: boolean;
 }): ProtectedValuesView => {
+  const intl = useIntl();
   // A role hook that reports no groups (still loading, or a test's stub) is "not allowed".
   const groups: string[] = useUserRole()?.groups ?? [];
   // The server requires a review role as well as the group; offering the view without
@@ -360,5 +370,7 @@ export const useProtectedValues = ({
     data: shown ? revealed : data,
     setData: (next) => (shown ? setRevealed(next) : setData(next)),
     originalPages,
+    // Switching section resets this view, so unapplied edits would be lost silently.
+    blocksSectionChange: shown && dirty ? intl.formatMessage(messages.applyBeforeSwitching) : null,
   };
 };

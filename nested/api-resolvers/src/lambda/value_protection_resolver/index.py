@@ -34,7 +34,6 @@ import boto3
 
 from idp_common import document_scope
 from idp_common.config import get_config
-from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -236,8 +235,14 @@ _OPERATIONS = {
 
 
 def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
-    logger.debug("Event: %s", json.dumps(sanitize_event_for_logging(event)))
     field = (event.get("info") or {}).get("fieldName")
+    # Never the event itself, at any level: its arguments carry the section content
+    # to reveal and the real values a reviewer typed.
+    logger.debug(
+        "Operation %s with arguments %s",
+        field,
+        sorted((event.get("arguments") or {}).keys()),
+    )
     operation = _OPERATIONS.get(str(field))
     if operation is None:
         raise ValueError(f"Unknown operation {field!r}")

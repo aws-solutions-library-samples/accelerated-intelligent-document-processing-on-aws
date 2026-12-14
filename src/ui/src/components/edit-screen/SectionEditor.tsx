@@ -797,7 +797,8 @@ const SectionEditor = ({
       )}
       <ButtonDropdown
         ariaLabel={intl.formatMessage(messages.sectionAriaLabel, { section: currentSection?.label ?? '' })}
-        disabled={sections.length < 2}
+        disabled={sections.length < 2 || !!protectedValues.blocksSectionChange}
+        disabledReason={protectedValues.blocksSectionChange ?? undefined}
         expandToViewport
         items={sectionOptions.map((o) => ({
           id: o.value,
