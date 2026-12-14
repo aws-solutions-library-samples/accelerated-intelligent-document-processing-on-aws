@@ -372,6 +372,13 @@ def _decompress_item(item: Dict[str, Any], strict: bool = False) -> Dict[str, An
             if strict:
                 raise HookConfigUnreadable(f"Config decompress failed: {exc}") from exc
             return {}
+        # Decoded, but not to an object.
+        if strict:
+            raise HookConfigUnreadable("Config decompress produced no object")
+        return {}
+    if storage == "compressed" and strict:
+        # Marked compressed with no body: a half-written row, not one with no hooks.
+        raise HookConfigUnreadable("Config row is marked compressed but has no body")
     return {
         k: v
         for k, v in item.items()
@@ -565,13 +572,18 @@ def _load_config_payload(
     return _decompress_item(item, strict=strict)
 
 
-def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, Any]]:
+def _hooks_from_payload(
+    payload: Dict[str, Any], point: str, strict: bool = False
+) -> List[Dict[str, Any]]:
     """The enabled, normalized hooks registered at `point` in a config payload.
 
     Two shapes:
       - flat points (`preprocessing`, `postprocessing`): a SINGLE inline hook —
         arn/args/onError/enabled live directly on the section (not a list).
       - post-step points: a `<section>.postHook` LIST.
+
+    ``strict`` raises :class:`HookConfigUnreadable` for a section or hook list of
+    the wrong shape, which the lenient form reads as "no hooks".
     """
     step = _HOOK_TO_STEP.get(point)
     if not step:
@@ -579,6 +591,8 @@ def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, A
         return []
     step_block = payload.get(step) or {}
     if not isinstance(step_block, dict):
+        if strict:
+            raise HookConfigUnreadable(f"Config section {step!r} is not an object")
         return []
 
     # Flat points: the section IS the single hook (flattened arn/args/...).
@@ -589,6 +603,8 @@ def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, A
     # Post-step points: a list under <section>.postHook.
     raw = step_block.get("postHook") or []
     if not isinstance(raw, list):
+        if strict:
+            raise HookConfigUnreadable(f"Config {step}.postHook is not a list")
         return []
     valid = [n for n in (_normalize_hook(h) for h in raw) if n]
     valid.sort(key=lambda h: (h["order"], h["featureId"]))
@@ -600,7 +616,7 @@ def _read_hooks_from_config(
 ) -> List[Dict[str, Any]]:
     """Read the enabled, normalized hooks for `point` from Config#<version>."""
     return _hooks_from_payload(
-        _load_config_payload(table, version, strict=strict), point
+        _load_config_payload(table, version, strict=strict), point, strict=strict
     )
 
 
