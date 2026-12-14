@@ -380,14 +380,14 @@ def test_tokenize_page_refuses_a_value_left_in_a_field_it_does_not_rewrite():
 
 def test_a_tokenized_page_tells_the_model_what_a_token_is():
     """Without the note a model treats a token as redacted and returns null."""
-    from pii_tokenize.ocr_artifacts import TOKEN_NOTE
+    from pii_tokenize.ocr_artifacts import PLACEHOLDER_NOTE
 
     pages = {"1": make_page(["Jane Smith"]), "2": make_page(["no pii"])}
     detector, _ = _comprehend([("Jane Smith", "NAME")])
     results, _ = _run(pages, [detector])
-    assert results["1"].parsed_text["text"].startswith(TOKEN_NOTE)
-    assert TOKEN_NOTE not in results["2"].parsed_text["text"]
-    assert TOKEN_NOTE not in json.dumps(results["1"].page_data), "boxes match pageData"
+    assert results["1"].parsed_text["text"].startswith(PLACEHOLDER_NOTE)
+    assert PLACEHOLDER_NOTE not in results["2"].parsed_text["text"]
+    assert PLACEHOLDER_NOTE not in json.dumps(results["1"].page_data), "boxes match pageData"
 
 
 def test_an_address_becomes_street_city_state_and_zip_tokens():
