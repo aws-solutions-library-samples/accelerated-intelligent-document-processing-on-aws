@@ -1,7 +1,10 @@
 # PII Anonymization — an Extension Feature that redacts personally identifiable
 # information from source documents BEFORE the accelerator's processing pipeline
 # runs, using a standalone `preprocessing` pipeline hook (runs first, in both BDA
-# and pipeline modes). Reuses the detection/redaction library from AWS Labs
+# and pipeline modes). Its tokenize-and-restore mode instead runs a tokenizer at
+# `preprocessing` (configuration check), `postOcr` (tokenize) and `postprocessing`
+# (restore), in Pipeline mode only. The modes are exclusive per profile, since a
+# profile's `preprocessing` section holds one hook. Reuses the detection/redaction library from AWS Labs
 # pii-anonymizer (Apache-2.0), vendored under hook/vendor/ (see
 # hook/vendor/PROVENANCE.md) so the accelerator owns and security-scans the code.
 #
@@ -47,8 +50,13 @@ ui:
 # path (clones an admin's existing working config into a matched pair).
 configPreset:
   path: config-preset/pii-preprocessing.yaml
+# Informational: the redaction modes run PiiAnonymizerHookFunction at
+# preprocessing; tokenize-and-restore runs PiiTokenizerFunction at all three of
+# its points, preprocessing included, on a profile of its own.
 pipelineHooks:
   preprocessing: PiiAnonymizerHookFunction
+  postOcr: PiiTokenizerFunction
+  postprocessing: PiiTokenizerFunction
 defaultParameters:
   LogLevel: INFO
 capabilities:

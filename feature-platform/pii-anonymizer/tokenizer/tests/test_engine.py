@@ -387,7 +387,9 @@ def test_a_tokenized_page_tells_the_model_what_a_token_is():
     results, _ = _run(pages, [detector])
     assert results["1"].parsed_text["text"].startswith(PLACEHOLDER_NOTE)
     assert PLACEHOLDER_NOTE not in results["2"].parsed_text["text"]
-    assert PLACEHOLDER_NOTE not in json.dumps(results["1"].page_data), "boxes match pageData"
+    assert PLACEHOLDER_NOTE not in json.dumps(results["1"].page_data), (
+        "boxes match pageData"
+    )
 
 
 def test_an_address_becomes_street_city_state_and_zip_tokens():

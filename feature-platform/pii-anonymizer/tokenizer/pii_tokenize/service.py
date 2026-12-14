@@ -191,6 +191,26 @@ def check_configuration(
             "the PII tokenizer in ocr.postHook must declare onError: fail, so a "
             "tokenizer failure stops the document instead of letting it continue"
         )
+    post = config.get("postprocessing") or {}
+    runs_tokenizer = (
+        isinstance(post, dict)
+        and post.get("enabled") is not False
+        and bool(post.get("arn"))
+        and (
+            post.get("featureId") == FEATURE_ID
+            or bool(hook_arn and post.get("arn") == hook_arn)
+        )
+    )
+    if not runs_tokenizer:
+        problems.append(
+            "postprocessing does not run the PII tokenizer, so no restored result "
+            "would be written"
+        )
+    elif post.get("onError") != "fail":
+        problems.append(
+            "the PII tokenizer in postprocessing must declare onError: fail, so a "
+            "failed restore fails the document instead of completing without one"
+        )
     return problems
 
 

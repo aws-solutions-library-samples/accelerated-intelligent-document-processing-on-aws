@@ -284,13 +284,20 @@ Resources:
   ###########################################################################
   # Restricted bucket: the original page images (originals/) and the restored
   # extraction results (detokenized/). Kept out of the host's buckets because
-  # the host's object-read operations proxy any Output-bucket key to any
-  # signed-in user; only this feature's roles can read here. Objects expire
+  # the host scopes Output-bucket reads only for callers whose
+  # allowedConfigVersions is set; for an unscoped caller (the default) any
+  # Output-bucket key is readable by anyone holding a role. Only this
+  # feature's roles can read here. Objects expire
   # after TokenizeRetentionDays, noncurrent versions with them.
   ###########################################################################
   RestrictedBucket:
     Type: AWS::S3::Bucket
-    DeletionPolicy: Delete
+    # Retained on stack delete, on purpose: CloudFormation cannot delete a
+    # versioned bucket that still holds objects, and emptying it on uninstall
+    # would end retention early for anyone relying on the restored results.
+    # Uninstalling therefore leaves the bucket behind, and its lifecycle rule
+    # still expires every object after TokenizeRetentionDays.
+    DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
       BucketEncryption:
