@@ -443,3 +443,24 @@ def test_token_patterns_stay_fast_on_crafted_input():
     assert not BARE_TOKEN_RE.search(crafted)
     assert time.perf_counter() - started < 1.0
     assert TOKEN_RE.fullmatch("[PII_CREDIT_DEBIT_NUMBER_0001]")
+
+
+@pytest.mark.parametrize(
+    "entity_type",
+    [
+        "1099_FORM_ID",
+        "x" * 80,
+        "name of the account holder",
+        "___",
+        "",
+        "Date-of-birth",
+    ],
+)
+def test_every_minted_token_can_be_restored(entity_type):
+    """A free-text type from the LLM detector still mints a token restore can match."""
+    vault = TokenVault("doc-1")
+    token = vault.token_for("Some Value", entity_type, "1")
+    assert TOKEN_RE.fullmatch(token), token
+    restored = detokenize_extraction_result({"inference_result": {"f": token}}, vault)
+    assert restored["inference_result"]["f"] == "Some Value"
+    assert restored["detokenization"]["status"] == "complete"
