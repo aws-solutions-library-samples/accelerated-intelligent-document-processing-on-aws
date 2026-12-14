@@ -18,7 +18,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, List, Optional, Sequence
 
+import regex
+
 from .patterns import Pattern
+
+#: The last part of a postal address: a state or province, then a US ZIP or a
+#: Canadian postal code.
+_STATE_ZIP = regex.compile(
+    r"^(?P<state>[\p{L}][\p{L} .]*?)\s+(?P<zip>\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)$"
+)
 
 #: Comprehend PII entity types tokenized by default: every type except DATE_TIME,
 #: so statement and transaction dates stay usable. Dates of birth are covered by
@@ -155,3 +163,66 @@ def detect_comprehend(
                 Span(base + begin, base + end, entity_type, {"comprehend"}, score)
             )
     return spans
+
+
+def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
+    """Split each ``ADDRESS`` span into street, city, state and ZIP spans.
+
+    Comprehend reports a whole postal address as one ``ADDRESS`` entity, and one
+    token cannot fill a schema that extracts the address as separate fields: the
+    field stays empty and there is nothing to restore. The span is split on commas
+    and line breaks; the first part is the street (``ADDRESS``), the part before the
+    last is the city (``CITY``), and a last part of the form ``<state> <ZIP>`` becomes
+    ``STATE`` and ``ZIP``. Any further middle parts (a unit, a district) stay
+    ``ADDRESS``. A part that is only separators is dropped, so every character the
+    span covered either stays inside a component or is punctuation.
+    """
+    out: List[Span] = []
+    for span in spans:
+        if span.entity_type != "ADDRESS":
+            out.append(span)
+            continue
+        parts = []
+        for match in regex.finditer(r"[^,\n]+", text[span.start : span.end]):
+            raw = match.group(0)
+            lead = len(raw) - len(raw.lstrip())
+            body = raw.strip()
+            if regex.search(r"[\p{L}\p{N}]", body):
+                start = span.start + match.start() + lead
+                parts.append((start, start + len(body), body))
+        if len(parts) < 2:
+            out.append(span)
+            continue
+        typed = []
+        last_start, last_end, last_body = parts[-1]
+        tail = _STATE_ZIP.match(last_body)
+        middle = parts[1:-1]
+        if tail:
+            typed.append(
+                (
+                    last_start + tail.start("state"),
+                    last_start + tail.end("state"),
+                    "STATE",
+                )
+            )
+            typed.append(
+                (last_start + tail.start("zip"), last_start + tail.end("zip"), "ZIP")
+            )
+        else:
+            middle = parts[1:]
+        for index, (start, end, _body) in enumerate(middle):
+            typed.append(
+                (start, end, "CITY" if index == len(middle) - 1 else "ADDRESS")
+            )
+        typed.append((parts[0][0], parts[0][1], "ADDRESS"))
+        for start, end, entity_type in sorted(typed):
+            out.append(
+                Span(
+                    start,
+                    end,
+                    entity_type,
+                    set(span.sources) | {"address_split"},
+                    span.score,
+                )
+            )
+    return out

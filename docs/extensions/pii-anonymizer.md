@@ -146,6 +146,14 @@ fails at one of these points, the document fails as well (see
   two passes, so a spelling another page's detection missed is still replaced.
 - **Token equality is value equality.** A rule can confirm that the name on a proof
   matches the name in a letter by comparing tokens, without seeing either name.
+- **Addresses are split into components.** An address becomes separate street,
+  city, state and ZIP tokens (`[PII_ADDRESS_0001], [PII_CITY_0001], [PII_STATE_0001]
+  [PII_ZIP_0001]`), so a schema that extracts those as separate fields can still
+  fill and restore each one.
+- **Models are told what a token is.** Each tokenized page's text opens with a
+  one-line note saying a token stands for one real value and should be copied
+  exactly. Without it, a model treats a token as redacted data and leaves the
+  field empty.
 - **Bounding boxes still work.** The token replaces the value's first word in the
   OCR geometry, so a field holding a token is placed where the value was.
 

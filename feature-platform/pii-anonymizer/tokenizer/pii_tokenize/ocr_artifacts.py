@@ -37,7 +37,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import regex
 
-from .detect import Span, merge_spans
+from .detect import Span, merge_spans, split_address_spans
 from .vault import TOKEN_RE, TokenVault
 
 Detector = Callable[[str], List[Span]]
@@ -264,7 +264,8 @@ def canonical_text(raw_text: Dict[str, Any]) -> str:
 def detect_page(raw_text: Dict[str, Any], detectors: Sequence[Detector]) -> List[Span]:
     """Pass one: the merged spans every detector finds on the page's canonical text."""
     text = canonical_text(raw_text)
-    return merge_spans(s for detector in detectors for s in detector(text))
+    merged = merge_spans(s for detector in detectors for s in detector(text))
+    return split_address_spans(text, merged)
 
 
 def mint_tokens(

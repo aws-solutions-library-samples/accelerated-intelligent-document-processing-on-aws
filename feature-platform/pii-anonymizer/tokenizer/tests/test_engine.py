@@ -388,3 +388,42 @@ def test_a_tokenized_page_tells_the_model_what_a_token_is():
     assert results["1"].parsed_text["text"].startswith(TOKEN_NOTE)
     assert TOKEN_NOTE not in results["2"].parsed_text["text"]
     assert TOKEN_NOTE not in json.dumps(results["1"].page_data), "boxes match pageData"
+
+
+def test_an_address_becomes_street_city_state_and_zip_tokens():
+    page = make_page(["Address: 742 Evergreen Terrace, Springfield, IL 62704"])
+    detector, _ = _comprehend(
+        [("742 Evergreen Terrace, Springfield, IL 62704", "ADDRESS")]
+    )
+    results, vault = _run({"1": page}, [detector])
+    line = next(b for b in results["1"].raw_text["Blocks"] if b["BlockType"] == "LINE")
+    assert line["Text"] == (
+        "Address: [PII_ADDRESS_0001], [PII_CITY_0001], [PII_STATE_0001] [PII_ZIP_0001]"
+    )
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings == {
+        "ADDRESS": "742 Evergreen Terrace",
+        "CITY": "Springfield",
+        "STATE": "IL",
+        "ZIP": "62704",
+    }
+    for value in ("Evergreen", "Springfield", "62704"):
+        assert value not in _all_text(results["1"])
+
+
+def test_an_address_without_a_state_and_zip_still_splits():
+    page = make_page(["10 Downing Street, Westminster, London"])
+    detector, _ = _comprehend([("10 Downing Street, Westminster, London", "ADDRESS")])
+    _, vault = _run({"1": page}, [detector])
+    assert sorted(r.entity_type for r in vault.by_token.values()) == [
+        "ADDRESS",
+        "ADDRESS",
+        "CITY",
+    ]
+
+
+def test_a_single_part_address_stays_one_token():
+    page = make_page(["PO Box 12"])
+    detector, _ = _comprehend([("PO Box 12", "ADDRESS")])
+    _, vault = _run({"1": page}, [detector])
+    assert [r.first_spelling for r in vault.by_token.values()] == ["PO Box 12"]
