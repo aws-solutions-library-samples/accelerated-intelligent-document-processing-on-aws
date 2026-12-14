@@ -221,6 +221,25 @@ def admin_only_write_reason(
     return None
 
 
+def label_change_refusal(
+    stored: Optional[str], requested: Optional[str]
+) -> Optional[str]:
+    """Why a caller who is not an Admin may not make this label change, or None.
+
+    ``stored`` is the revision's label as stored and ``requested`` the label the
+    request would store (``None`` clears it). Setting a label on an unlabelled
+    revision, and re-sending the stored one, are allowed; clearing or replacing
+    an existing label is Admin-only, because a labelled revision is exempt from
+    retention pruning and deleting a revision is Admin-only.
+    """
+    if not stored or requested == stored:
+        return None
+    return (
+        "this revision is labelled, and only an Admin can clear or replace "
+        "its label"
+    )
+
+
 def _is_full_config(raw_dict: Dict[str, Any]) -> bool:
     """
     Detect whether a raw config dict is a full configuration or a legacy sparse delta.
@@ -1836,12 +1855,24 @@ class ConfigurationManager:
         revision: int,
         label: Optional[str] = None,
         notes: Optional[str] = None,
+        may_replace_label: bool = True,
     ) -> bool:
         """
         Attach a label/notes to a revision.
 
         A labeled revision is exempt from retention pruning — labeling is how a
         user says "keep this one".
+
+        With ``may_replace_label=False`` (a caller who is not an Admin) a label
+        may be set on an unlabelled revision, but an existing label may not be
+        cleared or replaced: clearing it would let retention delete the revision,
+        and deleting a revision is Admin-only. Re-sending the stored label, and
+        changing only ``notes``, are allowed. The stored label is read inside the
+        same guarded write, so a label set concurrently is not overwritten.
+
+        Raises:
+            PermissionError: ``may_replace_label`` is False and the request would
+                clear or replace the revision's existing label.
         """
         changes: Dict[str, Any] = {}
         if label is not None:
@@ -1850,7 +1881,17 @@ class ConfigurationManager:
             changes["notes"] = notes[:500] or None
         if not changes:
             return False
-        return self.revisions.update_entry(profile, revision, **changes)
+        guard: Optional[Callable[[Dict[str, Any]], None]] = None
+        if not may_replace_label and "label" in changes:
+            requested = changes["label"]
+
+            def refuse_label_change(stored: Dict[str, Any]) -> None:
+                refusal = label_change_refusal(stored.get("label"), requested)
+                if refusal:
+                    raise PermissionError(refusal)
+
+            guard = refuse_label_change
+        return self.revisions.update_entry(profile, revision, guard=guard, **changes)
 
     def mark_revision_pinned(self, profile: str, revision: int) -> bool:
         """Protect a revision from pruning because a test run scored against it."""
@@ -2221,6 +2262,52 @@ class ConfigurationManager:
                 raise
             logger.error(f"Error getting BDA project ARN for version {version}: {e}")
             return None
+
+    def bda_project_owned_by(self, version: str, arn: str) -> bool:
+        """Whether this deployment created the BDA project ``arn`` for ``version``
+        and no other profile links it.
+
+        A profile's ``BdaProjectArn`` may name any project in the account and
+        Region (``syncBdaIdp`` links an explicit ARN), so it alone does not say
+        the project belongs to this profile. The projects this deployment creates
+        are recorded in a ``BdaProject#<version>`` row
+        (``BdaBlueprintService.get_or_create_project_for_version``). The project
+        is owned when that row names ``arn`` and no other ``Config#`` head records
+        it as ``BdaProjectArn``. Deleting a profile deletes its linked project
+        only when this is True.
+
+        Every read is consistent and a failed read raises, so "cannot tell" never
+        reads as "owned".
+        """
+        if not arn:
+            return False
+        row = self.table.get_item(
+            Key={"Configuration": f"BdaProject#{version}"},
+            ConsistentRead=True,
+        ).get("Item")
+        if not isinstance(row, dict) or row.get("ProjectArn") != arn:
+            return False
+        own_key = f"{CONFIG_TYPE_CONFIG}#{version}"
+        scan_kwargs: Dict[str, Any] = {
+            "FilterExpression": (
+                "begins_with(Configuration, :prefix) AND BdaProjectArn = :arn"
+            ),
+            "ExpressionAttributeValues": {
+                ":prefix": f"{CONFIG_TYPE_CONFIG}#",
+                ":arn": arn,
+            },
+            "ProjectionExpression": "Configuration",
+            "ConsistentRead": True,
+        }
+        while True:
+            response = self.table.scan(**scan_kwargs)
+            for item in response.get("Items", []):
+                if item.get("Configuration") != own_key:
+                    return False
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                return True
+            scan_kwargs["ExclusiveStartKey"] = last_key
 
     def set_bda_project_arn(
         self, version: str, arn: str, sync_status: str = "synced"

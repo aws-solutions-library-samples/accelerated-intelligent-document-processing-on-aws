@@ -21,6 +21,7 @@ Prerequisites:
 """
 
 import pytest
+from tests.live_selection import is_reportable_document_state
 
 
 @pytest.mark.integration
@@ -41,7 +42,9 @@ class TestDocumentProcessing:
 
         assert status.document_id == document_id
         assert hasattr(status, "status")
-        assert status.status in ["QUEUED", "RUNNING", "COMPLETED", "FAILED", "UNKNOWN"]
+        # Any state the SDK can report, not a hand list: on a stack with review
+        # routing on, a listed document is legitimately HITL_IN_PROGRESS.
+        assert is_reportable_document_state(status.status), status.status
 
     def test_delete_document_dry_run(self, client):
         """Test deleting a document (dry run) from S3 and DynamoDB."""

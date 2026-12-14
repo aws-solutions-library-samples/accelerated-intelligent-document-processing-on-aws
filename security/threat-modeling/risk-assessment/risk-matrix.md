@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.4 |
-| **Last Updated** | 2026-11-24 |
-| **Applies to release** | v0.6.9 |
+| **Document Version** | 3.5 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
-| **Total Threats Identified** | 124 |
+| **Total Threats Identified** | 132 |
 
 ## 1. Risk Scoring Methodology
 
@@ -99,6 +99,7 @@
 | UI.T01 | Cross-Site Scripting (XSS) | **6** | Web UI | Partially Mitigated |
 | UI.T03 | UI API Abuse (REST dispatcher) | **6** | Web UI | Mitigated |
 | UI.T06 | Object Reads Carry No Document Ownership Axis | **6** | Web UI | **Partially Mitigated** (#1033; residual is the missing ownership axis) |
+| WF.T05 | Untrusted Document Content and Model Output Decide a Case's Verdict | **6** | Workflows | Partially Mitigated |
 
 ### Medium Risk (Score 3–5)
 
@@ -125,6 +126,7 @@
 | SDK.T04 | Batch Processing Abuse | **4** | SDK/CLI | Mitigated |
 | SDK.T07 | Terraform Module Integrity | **4** | SDK/CLI | Partially Mitigated |
 | SDK.T08 | Destructive Terraform Plan or Migration | **4** | SDK/CLI | Mitigated |
+| SDK.T10 | The Default Artifacts Bucket Name Is Held by Another Account | **3** | SDK/CLI | Mitigated |
 | SELL.T04 | Cost and Quota Exhaustion by an Arbitrary AWS Account | **4** | Seller Entitlement Service | Partially Mitigated |
 | SELL.T06 | Token Misuse — Replay, Sharing, and Verifier Weakness | **4** | Seller Entitlement Service | Partially Mitigated |
 | SELL.T09 | Customer Roster Disclosure | **4** | Seller Entitlement Service | Mitigated |
@@ -167,6 +169,11 @@
 | TEN.T03 | An External Grant Source Decides Tenancy | **3** | Tenant Isolation | Partially Mitigated |
 | TEN.T04 | The Sign-In Trigger Holds UsersTable Write Under `IdpClaim` | **3** | Tenant Isolation | Partially Mitigated |
 | UI.T07 | Security-Header and CSP Divergence Between Hosting Modes | **3** | Web UI | Mitigated |
+| WF.T01 | A Service Principal Is Admitted to the Workflow IAM API | **3** | Workflows | Partially Mitigated |
+| WF.T02 | A Workflow Definition Directs Model Calls, Queue Messages and Document Processing | **3** | Workflows | Partially Mitigated |
+| WF.T03 | Workflows and Cases Are Not Narrowed by Configuration-Profile or Tenant Scope | **4** | Workflows | Partially Mitigated |
+| WF.T04 | A DMN Model Carries Code or Exhausts the Engine | **3** | Workflows | Partially Mitigated |
+| WF.T06 | Intake Objects, Source Queues and Records Start Cases and Feed Them Data | **3** | Workflows | Partially Mitigated |
 
 ### Low Risk (Score 1–2)
 
@@ -180,6 +187,7 @@
 | FEAT.T05 | Test Set Generator's Model-Written HTML Reaches the Network While Rendering | **2** | Feature Platform | Mitigated |
 | HITL.T01 | Queue Listings Show Items Outside the Caller's Profile Scope | **2** | Review Queues | Mitigated |
 | HITL.T03 | Review Metadata Reaches Readers Beyond the Queue's Audience | **2** | Review Queues | Partially Mitigated |
+| HITL.T07 | The Document History Keeps Review Notes and Edited Values for the Document's Retention | **2** | Review Queues | Partially Mitigated |
 | KB.T03 | Vector Store Data Exposure | **2** | Knowledge Base | Partially Mitigated |
 | MCP.T06 | AgentCore Gateway Lifecycle Attacks | **2** | MCP Integration | Mitigated |
 | PM.T07 | Few-Shot Example Poisoning | **2** | Pipeline Mode | Mitigated |
@@ -191,15 +199,16 @@
 | UI.T02 | Presigned Upload URL Abuse | **2** | Web UI | Mitigated |
 | UI.T04 | Hosting Origin Misconfiguration | **2** | Web UI | Mitigated |
 | UI.T05 | Client-Side Configuration Exposure | **2** | Web UI | Mitigated |
+| WF.T07 | Case Data and Workflow Resources Outlive Their Use | **2** | Workflows | Partially Mitigated |
 
 ## 3. Risk Distribution Summary
 
 ```mermaid
-pie title Risk Distribution (124 Threats)
+pie title Risk Distribution (132 Threats)
     "Critical (8-9)" : 8
-    "High (6-7)" : 33
-    "Medium (3-5)" : 63
-    "Low (1-2)" : 20
+    "High (6-7)" : 34
+    "Medium (3-5)" : 69
+    "Low (1-2)" : 21
 ```
 
 ### By Component
@@ -219,11 +228,12 @@ pie title Risk Distribution (124 Threats)
 | Pipeline Mode | 2 | 1 | 5 | 2 | 10 |
 | Reporting/Analytics | 0 | 3 | 3 | 2 | 8 |
 | Review Queues | 0 | 0 | 4 | 3 | 7 |
-| SDK/CLI | 0 | 3 | 6 | 0 | 9 |
+| SDK/CLI | 0 | 3 | 7 | 0 | 10 |
 | Seller Entitlement Service | 2 | 3 | 4 | 1 | 10 |
 | Tenant Isolation | 0 | 1 | 3 | 1 | 5 |
 | Web UI | 0 | 3 | 1 | 3 | 7 |
-| **Total** | **8** | **33** | **63** | **20** | **124** |
+| Workflows | 0 | 1 | 5 | 1 | 7 |
+| **Total** | **8** | **34** | **69** | **21** | **132** |
 
 ### By STRIDE Category
 
@@ -232,19 +242,19 @@ than the threat total.
 
 | STRIDE Category | Threats | Highest Risk |
 |----------------|---------|--------------|
-| **Spoofing** | 17 | Critical |
-| **Tampering** | 52 | Critical |
-| **Repudiation** | 8 | High |
-| **Information Disclosure** | 50 | Critical |
-| **Denial of Service** | 22 | High |
-| **Elevation of Privilege** | 43 | Critical |
+| **Spoofing** | 19 | Critical |
+| **Tampering** | 56 | Critical |
+| **Repudiation** | 9 | High |
+| **Information Disclosure** | 54 | Critical |
+| **Denial of Service** | 23 | High |
+| **Elevation of Privilege** | 46 | Critical |
 
 ### Mitigation Status
 
 | Status | Count | Description |
 |--------|-------|-------------|
-| **Mitigated** | 63 | Controls implemented and verified |
-| **Partially Mitigated** | 56 | Some controls in place, additional measures recommended |
+| **Mitigated** | 64 | Controls implemented and verified |
+| **Partially Mitigated** | 63 | Some controls in place, additional measures recommended |
 | **Open** | 1 | **Real gap with no effective control today — see the open-items list below** |
 | **Accepted** | 4 | Risk accepted with documented rationale |
 
@@ -304,8 +314,8 @@ effort-to-value:
    Admin/Author/Viewer group on `/chat/agent` and the group floor on
    `/chat/document`, and checks each session id against its recorded owner before
    any memory or history loads. `make api-test` has cells for this transport
-   (`run_chat_session_idor_suite`) that have not yet been run against a
-   deployment.
+   (`run_chat_session_idor_suite`), which report only when the suite runs against
+   a deployment.
 2. **Document ownership for read scoping (UI.T06)** — give documents a per-user
    ownership attribute (tenancy is now expressed through tenant declarations and
    `TenantIsolationMode: Strict`) and derive the permitted key from it, instead of trusting the

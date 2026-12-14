@@ -212,9 +212,12 @@ idp-cli deploy \
   --wait
 ```
 
-### Deploy to GovCloud (always headless, always from source)
+### Deploy headless to GovCloud
 
-GovCloud **must** use `--headless` (UI services are unavailable) and **must** use `--from-code` (no public GovCloud templates are published). The CLI auto-detects GovCloud regions (`us-gov-*`) and applies the GovCloud configuration defaults (ARN partition fixes, GovCloud-compatible Bedrock models, GovCloud configuration presets):
+For a headless deployment in the supported GovCloud region, `us-gov-west-1`,
+use `--headless` and build from source with `--from-code .`. The CLI detects
+the GovCloud region and applies the GovCloud configuration defaults,
+including ARN partition fixes, compatible Bedrock models, and the GovCloud preset.
 
 ```bash
 idp-cli deploy \

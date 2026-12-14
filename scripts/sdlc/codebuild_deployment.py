@@ -54,6 +54,8 @@ sys.path.insert(
         "idp_common_pkg",
     ),
 )
+import jobs_api_probe  # noqa: E402
+import teardown_sweeps  # noqa: E402
 from failure_agent import (  # noqa: E402
     _update_configuration_module,
     build_evidence_brief,
@@ -6566,6 +6568,38 @@ def _terraform_retained_resources(terraform):
     return tf.retained_report(state, remove)
 
 
+def _terraform_lambda_functions(terraform):
+    """The names of the Lambda functions in this deployment's Terraform state."""
+    from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
+
+    runner = tf.TerraformRunner(terraform.binary, Path(terraform.directory))
+    return sorted(
+        str((res.get("values") or {}).get("function_name"))
+        for res in tf._state_resources(runner.show_state())
+        if res.get("type") in TERRAFORM_LAMBDA_FUNCTION_TYPES
+        and (res.get("values") or {}).get("function_name")
+    )
+
+
+#: The Terraform resource types the translator emits for a Lambda function.
+TERRAFORM_LAMBDA_FUNCTION_TYPES = ("aws_lambda_function", "awscc_lambda_function")
+
+
+def _sweep_lambda_enis_of(stack_name, functions):
+    """`teardown_sweeps.sweep_lambda_enis` for named functions. Never raises."""
+    if not functions:
+        return []
+    record = teardown_sweeps.StackRecord(
+        stack_name=stack_name, functions=list(functions)
+    )
+    try:
+        return teardown_sweeps.sweep_lambda_enis(
+            record, boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG)
+        )
+    except Exception as e:  # noqa: BLE001
+        return [f"Lambda ENI sweep of {stack_name} did not run: {e}"]
+
+
 def _sweep_terraform_retained(stack_name, retained, deployer=None):
     """Delete what the Terraform delete retained, as `--force-delete-all` does for
     a CloudFormation stack: tables, then log groups (plus those Lambda created on
@@ -6721,6 +6755,17 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
         retained = _terraform_retained_resources(terraform)
     except Exception as e:  # noqa: BLE001
         print(f"[{stack_name}] ⚠️ Could not read what the delete will retain: {e}")
+    # The deployment's Lambda functions, read from the state before the destroy
+    # empties it: Lambda names each one in the description of the VPC network
+    # interfaces it made for it, which can outlive the function.
+    functions = None
+    try:
+        functions = _terraform_lambda_functions(terraform)
+    except Exception as e:  # noqa: BLE001
+        findings.append(
+            "the Terraform state's Lambda functions could not be read before the "
+            f"delete, so their detached VPC network interfaces were not swept: {e}"
+        )
 
     delete = run_command(
         build_terraform_delete_command(stack_name, terraform),
@@ -6770,6 +6815,9 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
                 f"retained resource of a kind the sweep does not delete: "
                 f"{other.get('type')} {other.get('physical_id') or other.get('logical_id')}"
             )
+
+    if destroyed and functions:
+        findings += _sweep_lambda_enis_of(stack_name, functions)
 
     state_removed = destroyed
     if destroyed and terraform.state_bucket:
@@ -9080,8 +9128,15 @@ def cleanup_stack(result):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
 
-    Returns cleanup_iam_resources' findings, then the KMS key's: an EMPTY list
-    means the teardown was verified, anything else names what is still standing.
+    Every driver that deploys a CloudFormation stack tears it down here (the
+    integration run, the deploy-variant stack tests and the transform tests), so
+    this is also where `teardown_sweeps` removes the two Knowledge Base roles the
+    stack keeps and its Lambda functions' detached VPC network interfaces, both
+    selected by the stack's own resource list read before the delete.
+
+    Returns cleanup_iam_resources' findings, then the KMS key's, then the
+    sweep's: an EMPTY list means the teardown was verified, anything else names
+    what is still standing.
 
     The IAM cleanup runs whatever happened to the IDP stack above. It used to
     sit inside the same `try`, so an exception from the stack delete — or from
@@ -9094,6 +9149,9 @@ def cleanup_stack(result):
     # Read before the delete: afterwards the stack, and with it the only record
     # of which key it created, is gone.
     kms_key_id, kms_findings = _read_stack_kms_key(stack_name)
+    # Likewise the retained Knowledge Base roles and the Lambda functions whose
+    # VPC network interfaces outlive the delete (teardown_sweeps).
+    sweep_record, sweep_findings = _record_stack_for_sweep(stack_name)
     try:
         # Check stack status first
         cmd_result = run_command(
@@ -9125,10 +9183,46 @@ def cleanup_stack(result):
         print(f"⚠️ Cleanup task failed: {e}")
 
     kms_findings += _schedule_stack_kms_key(stack_name, kms_key_id)
+    # Before the IAM cleanup: a retained role names this run's boundary policy,
+    # and IAM refuses to delete a policy a role still names.
+    sweep_findings += _sweep_stack_after_delete(sweep_record)
 
     # Clean up CodeBuild-specific IAM resources -- outside the block above on
     # purpose, so a failure there cannot skip it.
-    return cleanup_iam_resources(stack_name) + kms_findings
+    return cleanup_iam_resources(stack_name) + kms_findings + sweep_findings
+
+
+def _record_stack_for_sweep(stack_name):
+    """`teardown_sweeps.record_stack` for this run's stack, read BEFORE its delete.
+
+    Returns `(record, findings)`. An unreadable record is a finding and no
+    record, because the sweep then cannot know which roles and interfaces were
+    this stack's, and selecting them any other way could reach another run's.
+    Never raises.
+    """
+    try:
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.record_stack(cf, stack_name), []
+    except Exception as e:  # noqa: BLE001
+        return None, [
+            f"could not record {stack_name}'s retained roles and Lambda functions "
+            f"before the delete, so neither was swept: {e}"
+        ]
+
+
+def _sweep_stack_after_delete(record):
+    """`teardown_sweeps.sweep_after_delete` with this run's clients. Never raises."""
+    if record is None or record.absent:
+        return []
+    try:
+        return teardown_sweeps.sweep_after_delete(
+            record,
+            boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG),
+            boto3.client("iam", config=_THROTTLE_RETRY_CONFIG),
+            boto3.client("ec2", config=_THROTTLE_RETRY_CONFIG),
+        )
+    except Exception as e:  # noqa: BLE001
+        return [f"teardown sweep of {record.stack_name} did not run: {e}"]
 
 
 def teardown_primary_stack(result, stack_name, terraform=None):
@@ -11315,14 +11409,18 @@ def validate_apigw_private_hosting(stack_name):
 
 
 def validate_jobs_api(stack_name):
-    """Assert the Jobs REST API deployed (EnableJobsApi=true + VPC).
+    """Assert the Jobs REST API deployed (EnableJobsApi=true + VPC) and answers.
 
-    The Jobs API is a PRIVATE API Gateway reachable only inside the test VPC,
-    so — like the PRIVATE hosting probe — CodeBuild can't call it. Validate
-    structurally that the Jobs API deployment stood up:
+    Structurally first:
       * the stack exposes the ApiGatewayEndpoint output (only present when
         EnableJobsApi=true / the Jobs API + Cognito M2M client deployed), and
       * that output is an execute-api URL for a real REST API.
+    Then by calling it. The Jobs API is a PRIVATE API Gateway reachable only
+    through the stack's VPC endpoint, so CodeBuild cannot call it directly;
+    jobs_api_probe.run deploys a throwaway Lambda into the stack's private
+    subnets, calls the API from there with a client-credentials token, asserts
+    the create, get, not-found, bad-request, server-error and no-token answers,
+    and deletes the Lambda and its role. See jobs_api_probe.py for each check.
     """
     outputs = _stack_outputs(stack_name)
     jobs_url = outputs.get("ApiGatewayEndpoint", "")
@@ -11351,7 +11449,19 @@ def validate_jobs_api(stack_name):
             "error": f"Jobs API {api_id} from ApiGatewayEndpoint not found: {e}",
         }
     print(f"✅ Jobs API deployed: {jobs_url} (restApiId={api.get('id')})")
-    return {"success": True, "jobs_url": jobs_url}
+    print("🔎 Calling the Jobs API from inside the VPC...")
+    try:
+        called = jobs_api_probe.run(stack_name)
+    except Exception as e:  # noqa: BLE001
+        return {
+            "success": False,
+            "jobs_url": jobs_url,
+            "error": f"Jobs API probe could not run: {type(e).__name__}: {e}",
+        }
+    if not called.get("success"):
+        return {"success": False, "jobs_url": jobs_url, **called}
+    print(f"✅ Jobs API answered from the VPC: {called['jobs_api_checks']}")
+    return {"success": True, "jobs_url": jobs_url, **called}
 
 
 def validate_waf_enabled(stack_name):

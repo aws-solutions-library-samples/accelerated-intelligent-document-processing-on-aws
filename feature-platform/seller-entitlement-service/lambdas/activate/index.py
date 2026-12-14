@@ -54,7 +54,9 @@ Environment:
                            (buyer account, product). Blank disables recording.
     METRIC_NAMESPACE       CloudWatch namespace for ActivationAttempt
                            (default IDPSellerEntitlement).
-    LOG_LEVEL              Logging level (default INFO).
+    LOG_LEVEL              Logging level (default INFO; the template passes WARN).
+                           The ActivationAttempt metric is written to stdout
+                           and does not depend on it.
 """
 
 import base64
@@ -192,8 +194,12 @@ def _emit_activation_metric(product_id: str, outcome: str) -> None:
     WHICH product was refused or why. These carry ProductId + Outcome dimensions,
     which is what a seller actually alarms on.
     """
+    # Written to stdout with print, not through the logger: Lambda ships stdout
+    # to the function's log group, which is where CloudWatch reads EMF from, and
+    # the logger is filtered by LOG_LEVEL. The template defaults that to WARN, so
+    # a logger.info record here would be dropped and the metric would not exist.
     try:
-        logger.info(
+        print(
             json.dumps(
                 {
                     "_aws": {
@@ -214,7 +220,8 @@ def _emit_activation_metric(product_id: str, outcome: str) -> None:
                     "Outcome": outcome,
                     "ActivationAttempt": 1,
                 }
-            )
+            ),
+            flush=True,
         )
     except Exception as exc:  # noqa: BLE001 — telemetry must never break activation
         logger.warning("Could not emit ActivationAttempt metric: %s", exc)
@@ -420,7 +427,9 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         return _response(403, _NOT_ENTITLED_BODY)
 
     if buyer_account_id in _ALLOWED_ACCOUNTS:
-        logger.info(
+        # WARNING, not INFO: this issues a full paid-capability token with no
+        # agreement, so it must be visible at the template's default WARN level.
+        logger.warning(
             "Buyer %s is on ALLOWED_ACCOUNTS — issuing token without a "
             "subscription check (internal/testing path).",
             buyer_account_id,

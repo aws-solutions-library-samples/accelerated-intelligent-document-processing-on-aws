@@ -107,6 +107,8 @@ def teardown(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "run_command", _run_command)
     monkeypatch.setattr(cbd, "cancel_bedrock_ingestion_jobs", lambda _s: None)
     monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda _s: [])
+    # The retained-role and ENI sweep has its own tests (test_teardown_sweeps.py).
+    monkeypatch.setattr(cbd, "_record_stack_for_sweep", lambda _s: (None, []))
     state.deleted = deleted
     return state
 

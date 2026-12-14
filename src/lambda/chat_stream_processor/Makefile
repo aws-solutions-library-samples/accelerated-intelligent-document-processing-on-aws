@@ -12,6 +12,14 @@
 # runs against an isolated copy of CodeUri only — sibling Lambda directories are
 # not reachable at build time (that was the original build failure).
 
+# The interpreter that runs pip (and any helper script) below. The publisher
+# exports PYTHON as the interpreter it is itself running under, which it has
+# already checked is Python 3.12 or newer with pip, so the build does not depend
+# on what a bare `python` resolves to on PATH: on some hosts that is an older
+# interpreter with no pip, or no such command at all. Run `sam build` directly
+# and it falls back to `python`, as before.
+PYTHON ?= python
+
 build-ChatStreamProcessorFunction:
 	mkdir -p $(ARTIFACTS_DIR)
 	cp $(CURDIR)/app.py $(ARTIFACTS_DIR)/
@@ -27,7 +35,7 @@ build-ChatStreamProcessorFunction:
 	# load on Lambda (ModuleNotFoundError: pydantic_core._pydantic_core), and it
 	# also shadows the correct Linux build in the attached layers. Cross-target
 	# manylinux wheels only (matches the layer build in idp_sdk publish).
-	python -m pip install -r $(CURDIR)/requirements.txt -t $(ARTIFACTS_DIR) \
+	$(PYTHON) -m pip install -r $(CURDIR)/requirements.txt -t $(ARTIFACTS_DIR) \
 		--platform manylinux2014_x86_64 \
 		--python-version 3.12 \
 		--implementation cp \

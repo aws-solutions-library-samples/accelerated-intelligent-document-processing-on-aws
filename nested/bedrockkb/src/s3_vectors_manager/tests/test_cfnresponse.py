@@ -158,16 +158,59 @@ def test_send_puts_the_published_response_body(vendored):
 
 
 def test_send_defaults_match_the_published_module(vendored):
+    """Every default except the physical id, which is the next tests' subject."""
     vendored.module.send(EVENT, CONTEXT, vendored.module.FAILED, {})
 
     ((req, _timeout),) = vendored.sent
     body = json.loads(req.data)
     assert body["Status"] == "FAILED"
-    assert body["PhysicalResourceId"] == CONTEXT.log_stream_name
     assert body["Reason"] == (
         f"See the details in CloudWatch Log Stream: {CONTEXT.log_stream_name}"
     )
     assert body["NoEcho"] is False
+
+
+def _sent_physical_id(vendored, event, context=CONTEXT) -> str:
+    vendored.module.send(event, context, vendored.module.SUCCESS, {})
+    return json.loads(vendored.sent[-1][0].data)["PhysicalResourceId"]
+
+
+def test_a_create_with_no_chosen_id_reports_one_from_the_stack_and_logical_id(
+    vendored,
+):
+    """Not the log stream name: that changes with the execution environment, and
+    a new id on an Update is a replacement CloudFormation follows with a Delete."""
+    first = _sent_physical_id(vendored, dict(EVENT, RequestType="Create"))
+    again = _sent_physical_id(
+        vendored,
+        dict(EVENT, RequestType="Create"),
+        SimpleNamespace(log_stream_name="2026/10/27/[$LATEST]def"),
+    )
+
+    assert first == again == "s-Resource"
+
+
+@pytest.mark.parametrize("request_type", ["Update", "Delete"])
+def test_an_update_or_delete_with_no_chosen_id_keeps_the_id_it_was_sent(
+    vendored, request_type
+):
+    # An id an earlier release recorded, which is a log stream name, is kept too:
+    # replacing it would be the replacement this default exists to stop.
+    for incoming in ("s-Resource", "2026/10/01/fn[$LATEST]0123abcd"):
+        event = dict(EVENT, RequestType=request_type, PhysicalResourceId=incoming)
+        assert _sent_physical_id(vendored, event) == incoming
+
+
+def test_a_chosen_id_still_wins(vendored):
+    event = dict(EVENT, RequestType="Update", PhysicalResourceId="old")
+    vendored.module.send(event, CONTEXT, vendored.module.SUCCESS, {}, "new")
+
+    assert json.loads(vendored.sent[0][0].data)["PhysicalResourceId"] == "new"
+
+
+def test_a_stack_id_without_a_name_falls_back_to_the_logical_id(vendored):
+    event = dict(EVENT, RequestType="Create", StackId="not-an-arn")
+    assert _sent_physical_id(vendored, event) == "Resource"
 
 
 def test_positional_arguments_keep_the_published_order(vendored):

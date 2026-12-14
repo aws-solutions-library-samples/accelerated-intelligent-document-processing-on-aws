@@ -366,6 +366,16 @@ keeps its class and pricing data. The BDA project a BDA-mode document is sent to
 always the one currently linked to the profile, because no per-revision project is
 recorded.
 
+A profile that sets `use_bda: true` needs a BDA project linked to it, which **Sync to
+BDA** on the Configuration page, `idp-cli config-sync-bda` and `config-activate`
+create and link. With no project linked, its documents are processed in Pipeline
+mode instead, because there is no project to send them to. They complete normally,
+so each one records a **warning processing issue**
+(`routing_bda_project_not_linked`) that names the profile and is shown beside its
+configuration in the Document Details panel, and the queue processor logs a warning
+naming the document. Sync the profile to BDA and reprocess the document to process it
+in BDA mode.
+
 A pinned revision that has been deleted, pruned or expired **fails the step**
 rather than falling back to the profile's current configuration: a run that
 silently used the wrong configuration would look successful, and its numbers would
@@ -955,7 +965,8 @@ document with no recorded profile is assigned one the way a new upload is, mappi
 included. On such a reprocess from the beginning, a document whose recorded profile
 has since been deleted is refused, with a result naming the profile
 (`PROFILE_NOT_FOUND`), while the other documents in the request still run; name a
-profile to reprocess it. A reprocess from a later step, a send-back and a restart of
+profile to reprocess it. A reprocess from the beginning that names a profile that
+does not exist is refused the same way, before anything about the document changes. A reprocess from a later step, a send-back and a restart of
 a failed run also keep the document's profile, but they are not checked this way:
 on a deleted profile they are queued and fail when the run loads its configuration. The MCP `reprocess` tool takes no
 profile, so it cannot move a document to another profile.

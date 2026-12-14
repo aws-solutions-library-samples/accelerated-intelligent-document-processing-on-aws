@@ -2427,7 +2427,7 @@
     },
     "scripts/tests/test_iam_privilege_escalation.py::DEPLOYMENT_ROLE_TEMPLATES": {
       "kind": "exemption",
-      "turnsOff": "the role-creation and wildcard-PassRole findings for three role-provisioning templates",
+      "turnsOff": "the role-creation and wildcard-PassRole findings for four role-provisioning templates",
       "premise": [
         "JUDGEMENT"
       ],
@@ -2439,7 +2439,7 @@
       "memberKind": "deployable path",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py",
       "predicateConsidered": {
-        "not_a_nested_stack_of_parent": "Worth recording because the entry's own reason ends '...and they are also not deployed by the stack itself', which IS this predicate and is currently unchecked. It happens to be true of all three -- verified -- but the gate does not compute it, so this is a known wiring gap in a file this PR does not otherwise change.",
+        "not_a_nested_stack_of_parent": "Worth recording because the entry's own reason ends '...and they are also not deployed by the stack itself', which IS this predicate and is currently unchecked. It happens to be true of all four -- verified, including scripts/sdlc/cfn/govcloud-runner.yml, which no template, publisher or script references as a nested stack -- but the gate does not compute it, so this is a known wiring gap in a file this PR does not otherwise change.",
         "built_separately_from_main_stack": "The stated reason is about who ASSUMES these roles (CloudFormation or a human, never stack runtime code), which is a different question from who builds the template. The publisher does not build scripts/sdlc/cfn/, so the predicate holds, but it is not what justifies the exemption."
       }
     },
@@ -3407,7 +3407,7 @@
       ],
       "ratchet": "staleness",
       "ratchetEvidence": "terraform/tools/parity.py",
-      "reason": "Each entry is a property one deployment stores and the other does not because of how the writer behaves (the hashicorp/aws provider writing CodeBuild's service defaults explicitly), with the measurement it came from. Why JUDGEMENT: whether a stored default is the same configuration as an absent value is a reading of the service's behaviour. The tier is live and manual, so the ratchet runs when it does: an entry that explained no difference in a run is reported stale and fails that run."
+      "reason": "Each entry is a property one deployment stores and the other does not, or stores differently, because of how the writer behaves (the hashicorp/aws provider or the translator writing a service default explicitly, a setting the Terraform deployment carries by design, or a value the service assigns at creation), with the measurement it came from. Why JUDGEMENT: whether a stored default is the same configuration as an absent value is a reading of the service's behaviour. The tier is live and manual, so the ratchet runs when it does: an entry that explained no difference in a run is reported stale and fails that run."
     },
     "scripts/sdlc/sandbox_network_probe.py::EXPECTED_POSTURE": {
       "kind": "fixture",

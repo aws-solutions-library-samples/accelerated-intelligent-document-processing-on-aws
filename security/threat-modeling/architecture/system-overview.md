@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.6 |
-| **Last Updated** | 2026-11-24 |
-| **Applies to release** | v0.6.16 |
+| **Document Version** | 3.8 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 | **System Name** | GenAI Intelligent Document Processing (IDP) Accelerator |
 
@@ -20,13 +20,15 @@
 
 > **Sources.** The sections below are taken from `template.yaml`, the nested
 > stacks it deploys (`patterns/unified`, `nested/api-resolvers`, `nested/bedrockkb`,
-> `nested/multi-doc-discovery`, the feature-platform main-stack extensions),
+> `nested/multi-doc-discovery`, the feature-platform main-stack extensions, and
+> `nested/workflows`, deployed only with `EnableWorkflows=true`),
 > `patterns/unified/statemachine/workflow.asl.json`,
 > `scripts/api_rbac_expectations.yaml`, the dispatcher / queue-processor /
 > review-queue / MCP interceptor source, the Terraform translator
 > (`terraform/translator`) and `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`. The
-> main user pool has **five** groups; **201** operations are routable through the
-> dispatcher, with the group distribution in §5 taken from
+> main user pool has **five** groups; **243** operations are declared for the
+> dispatcher, 42 of them the Workflow API's and routable only with
+> `EnableWorkflows=true`, with the group distribution in §5 taken from
 > `scripts/api_rbac_expectations.yaml`; §5 names what each layer does *not* cover;
 > §5.2 covers the three non-REST authenticated entry points (chat streaming, the
 > Jobs API and the MCP gateway), §5.3 admission control and §5.4 the review-queue
@@ -106,18 +108,18 @@ flowchart TD
 
 | Component | Service | Purpose |
 |-----------|---------|---------|
-| **Input/Output Storage** | Amazon S3 (13 buckets) | Document upload, processing output, configuration, reporting, test sets, evaluation baseline, Web UI assets |
+| **Input/Output Storage** | Amazon S3 (13 buckets; 14 with `EnableWorkflows=true`, which adds `EngineArtifactBucket` for the DMN engine's built jars) | Document upload, processing output, configuration, reporting, test sets, evaluation baseline, Web UI assets |
 | **Document Queue** | Amazon SQS (20 queues incl. DLQs) | Decouples ingestion from processing; manages throughput |
-| **Event Routing** | Amazon EventBridge | S3 events → Lambda, Step Functions status tracking, GuardDuty malware verdicts → queue sender (when `MalwareScanning` is on), scheduled sweepers; the Output bucket also sends every object event to the default bus for external consumers of `review/status.json`, with no consumer in the stack |
-| **Workflow Orchestration** | AWS Step Functions (5 state machines) | Multi-step document processing, agentic shard Distributed Map |
-| **Document Tracking** | Amazon DynamoDB (17 tables across the parent and nested stacks) | Tracking, Concurrency, Configuration, Users, Agent, ChatSessions, ChatMessages, **`ChatSessionOwnersTable`** (the owner of each chat session id), IdHelperChatMemory, **`McpCredentialsTable`** (the MCP service-credential registry, when `EnableMCP=true`), DiscoveryTracking, BootstrapTracking, **`HITLTable`** (review queues, items, drafts, history), **`NotificationsTable`** (each user's Inbox), plus ChatDocumentSessions, BDAMetadata and InstalledFeatures in nested stacks |
-| **UI API Layer** | **Amazon API Gateway REST** (`POST /op/{field}`) | Single Cognito-authorized route + dispatcher to resolver Lambdas |
+| **Event Routing** | Amazon EventBridge | S3 events → Lambda, Step Functions status tracking, GuardDuty malware verdicts → queue sender (when `MalwareScanning` is on), scheduled sweepers; the Output bucket also sends every object event to the default bus for external consumers of `review/status.json`, consumed in the stack only when `EnableWorkflows=true`, by the workflows stack's `DocumentResultRule` (run manifests, `review/status.json` and `cases/` results); with workflows on, Input-bucket objects under `workflow-intake/` start workflow cases (`WorkflowIntakeRule`) |
+| **Workflow Orchestration** | AWS Step Functions (5 state machines) | Multi-step document processing, agentic shard Distributed Map; with `EnableWorkflows=true` the Workflow API also creates one STANDARD state machine per compiled workflow revision (`<StackName>-wf-<workflowId>-r<n>`) at run time, which CloudFormation does not create and does not delete with the stack |
+| **Document Tracking** | Amazon DynamoDB (17 tables across the parent and nested stacks; 20 with `EnableWorkflows=true`) | Tracking, Concurrency, Configuration, Users, Agent, ChatSessions, ChatMessages, **`ChatSessionOwnersTable`** (the owner of each chat session id), IdHelperChatMemory, **`McpCredentialsTable`** (the MCP service-credential registry, when `EnableMCP=true`), DiscoveryTracking, BootstrapTracking, **`HITLTable`** (review queues, items, drafts, history), **`NotificationsTable`** (each user's Inbox), plus ChatDocumentSessions, BDAMetadata and InstalledFeatures in nested stacks, and, with workflows on, `WorkflowsTable`, `CasesTable` and `PoliciesTable` |
+| **UI API Layer** | **Amazon API Gateway REST** (`POST /op/{field}`) | Single Cognito-authorized route + dispatcher to resolver Lambdas; with `EnableWorkflows=true` the Workflow API's operations are dispatcher fields on the same route, plus a separate SigV4-only REST API (`WorkflowsIamApi`) for service callers |
 | **Chat Streaming** | **AWS Lambda Function URL** (`AuthType=AWS_IAM`, `RESPONSE_STREAM`) | SSE token-delta streaming for the two chat flows |
 | **Jobs API** (optional) | Amazon API Gateway REST (PRIVATE) | `EnableJobsApi=true`: `/jobs` endpoints for machine-to-machine batch submission |
 | **Edge / WAF** | CloudFront, optional WAFv2 (REGIONAL) | SPA delivery with a content security policy in both hosting modes; optional IP allow-list WebACL on the REST API stage, whose requests are logged to `aws-waf-logs-<StackName>-api` (`ApiWafLogGroup`, KMS-encrypted) |
 | **Authentication** | Amazon Cognito (2 user pools + 1 identity pool) | Main user pool (**5 RBAC groups**: Admin, Author, Reviewer, Annotator, Viewer), which also holds the MCP app clients (`ExternalAppClient` for signed-in users, `MCPConnectorClient` and each Admin-created client-credentials app); Identity Pool mints the SigV4 credentials the chat Function URL requires; separate M2M pool for the Jobs API |
 | **Secrets** | AWS Secrets Manager (CMK-encrypted) | With `EnableMCP=true`: the stack-created MCP clients' IDs and secrets (`McpConnectorClientSecret`, `McpUserClientSecret`, published as the ARNs `MCPConnectorClientSecretArn` and `MCPClientSecretArn`, never as values), one secret per Admin-created MCP credential under `<StackName>/mcp/credentials/`, and the key that signs MCP caller identities (`McpCallerSigningSecret`) |
-| **Encryption keys** | AWS KMS customer-managed key | One deployment CMK — the stack-owned `CustomerManagedEncryptionKey` (`EnableKeyRotation: true`, retained on stack deletion), or since v0.6.16 a key the customer supplies through `CustomerManagedKmsKeyArn`, in which case the stack creates none — used by 11 of the 13 buckets, the DynamoDB tables except `InstalledFeaturesTable` (AWS-managed key), the SQS queues, the Secrets Manager secrets and 136 of the 139 explicitly declared log groups; the optional bastion host adds a second key of its own |
+| **Encryption keys** | AWS KMS customer-managed key | One deployment CMK — the stack-owned `CustomerManagedEncryptionKey` (`EnableKeyRotation: true`, retained on stack deletion), or since v0.6.16 a key the customer supplies through `CustomerManagedKmsKeyArn`, in which case the stack creates none — used by 11 of the 13 buckets (12 of 14 with `EnableWorkflows=true`), the DynamoDB tables except `InstalledFeaturesTable` (AWS-managed key), the SQS queues, the Secrets Manager secrets, the sealed page tokens of paged API listings, and 136 of the 139 explicitly declared log groups (146 of 149 with workflows); the optional bastion host adds a second key of its own |
 | **Compute** | AWS Lambda (130+ functions) | Processing logic, API resolvers, agents, hooks |
 | **Monitoring** | Amazon CloudWatch | Alarms, dashboards, KMS-encrypted log groups |
 
@@ -147,8 +149,8 @@ flowchart TD
 | **Malware scanning** (optional) | GuardDuty Malware Protection for S3 holds each upload at ingest until a verdict arrives; `QUARANTINED` and `MALWARE_SCAN_FAILED` documents never start a workflow (PM.T09) | GuardDuty, EventBridge, Lambda |
 | **Configuration prefix mappings** | An Input-bucket prefix decides a document's Configuration Profile and so its visibility partition; Admin-only CRUD (AUTH.T07) | DynamoDB, Lambda |
 | **Discovery** | AI-driven configuration generation from sample documents | Bedrock, Lambda, multi-doc-discovery ECR container |
-| **SDK/CLI** | Programmatic access for automation and integration | Python packages, Cognito auth |
-| **Knowledge Base** | RAG integration for context-enhanced processing | Bedrock KB, OpenSearch Serverless / S3 Vectors |
+| **SDK/CLI** | Programmatic access for automation and integration | Python packages; the operator's AWS credentials (IAM), with Cognito sign-in only for commands that act as a user, such as `tenancy verify` |
+| **Knowledge Base** | Document Knowledge Base over the Output bucket, queried by users through `queryKnowledgeBase` | Bedrock KB, OpenSearch Serverless / S3 Vectors |
 | **Pipeline Hooks** | `preprocessing` + per-step `postHook` extensibility | Lambda, customer-managed code |
 | **Feature Platform / Extensions** | Installable extensions that inject **UI bundles into the host SPA origin** and register their own APIs | S3 (WebUIBucket), CloudFormation, Lambda |
 | **PII Anonymization** | Bundled preprocessing extension that redacts PII pre-inference | Bedrock, S3, DynamoDB (mapping table) |
@@ -161,6 +163,7 @@ flowchart TD
 | **Quick Start** | Conversational config bootstrap agent; Admin-only, and off on the server when `EnableQuickStartWidget=false` (v0.6.16) | Bedrock, AgentCore |
 | **Review routing** (v0.6.16) | A per-profile routing table, Admin-only to change and importable from DMN, decides whether a processed document is held for review and in which production queue; review outcomes include send-back for reprocessing (HITL.T06) | Lambda, DynamoDB (`HITLTable`), Step Functions |
 | **Document attributes** (v0.6.16) | Uploader-supplied key-value pairs carried from upload to results and the post-processing hook (PM.T10) | S3 metadata, DynamoDB |
+| **Workflows** (preview, `EnableWorkflows=true`) | Workflow definitions and rule sets compiled to Step Functions state machines that process documents under a profile, wait for a matched document, evaluate DMN decisions on an Apache KIE engine, look up policies, totals and JSON records, ask a person through a review-queue item, call one configured Bedrock inference profile, and send to SQS queues tagged as workflow targets (WF.T01–WF.T07) | Step Functions, Lambda (including a Java DMN engine), DynamoDB, S3, EventBridge, SQS, API Gateway (SigV4), Bedrock |
 | **Decision models** | Optional classification and extraction-confidence calls to a deployment-named decision model, including the Strands Decider extension built in the account (HOOK.T08 to HOOK.T10, FEAT.T06) | Lambda, CodeBuild, ECR |
 
 ## 4. Trust Boundaries
@@ -278,10 +281,11 @@ flowchart TD
 | **TB2: AWS Edge** | CDN, identity, optional WAF, and the MCP gateway's token check | CloudFront OAC, Cognito JWT validation, optional WAFv2 IP allow-list (default-block WebACL, requests logged), the same content security policy in both hosting modes (`SecurityHeadersPolicy` in `template.yaml`, the `WebUiSecurity` mapping in `nested/api-resolvers/template.yaml`, held in sync by `scripts/tests/test_csp_policies_in_sync.py`; `default-src 'self'` with named sources per resource kind, and `script-src 'self' https://cdn.jsdelivr.net/npm/` with no `'unsafe-inline'` or `'unsafe-eval'`, while `style-src` keeps `'unsafe-inline'` — UI.T01, UI.T07), and the AgentCore Gateway's JWT authorizer, which admits access tokens only from the stack's MCP app clients |
 | **TB3: Application Layer** | Core application infrastructure | IAM roles, least-privilege Lambda execution roles, a **default-deny group floor at the dispatcher** with every narrower check (scope, ownership, review-queue eligibility) in the resolver Lambdas, VPC-optional (`ApiGatewayVisibility=PRIVATE`). On the MCP path the same role and scope model is applied by `idp_common.mcp_access` in two halves — the gateway interceptor and the MCP handler — joined by an HMAC-signed caller block (§5.2) |
 | **TB4: Managed AI Services** | AWS-managed AI/ML services | Service-linked roles, encryption in transit/at rest, an optional Bedrock guardrail, applied when configured through `idp_common/bedrock/guardrail.py` on the shared client and on the agentic extraction, Chat with Document, discovery and rule-translation paths (OpenAI GPT-5.x models do not receive it, and a warning is logged); note GPT-5.x is a non-Anthropic model family on Bedrock |
-| **TB5: Analytics Layer** | Data analytics and search | Athena workgroup isolation, OpenSearch encryption |
-| **TB6: Customer Extensions** | Customer/third-party hooks, MCP agents, decision models, and **installed features** | Separate IAM roles, invocation-only permissions from core: the pipeline functions that run classification, extraction (including the advanced-extraction shard runtime) and assessment hold `lambda:InvokeFunction` on `GENAIIDP-*` only, which carries both `LambdaHook` inference and decision models (`scripts/tests/test_decision_model_invoke_grants.py`). A decision model receives page images and the class descriptions or extraction questions, and its answer becomes the section's class or a value's confidence; a refused or failed call fails the section rather than falling back to an LLM. External MCP agents in chat are off unless enabled per conversation, and neither opt-in agent runs once Analytics or Error Analyzer results are in the conversation. **Feature UI bundles execute in the host SPA's origin with the user's session** — see FEAT.T01. `onError: fail` is terminal at **every** hook point: each of the seven routes `HookFatalError` (what `onError: fail` raises) to a terminal failure state (HOOK.T07, closed by **issue #919**). Under queue review the four hooks before the review point run in both executions (§5.4) |
+| **TB5: Analytics Layer** | Data analytics and search | IAM; Athena queries run in the account's `primary` workgroup, which the stack neither creates nor configures; OpenSearch Serverless encryption policy |
+| **TB6: Customer Extensions** | Customer/third-party hooks, MCP agents, decision models, and **installed features** | Separate IAM roles, invocation-only permissions from core: the pipeline functions that run classification, extraction (including the advanced-extraction shard runtime) and assessment hold `lambda:InvokeFunction` on `GENAIIDP-*` only, which carries both `LambdaHook` inference and decision models (`scripts/tests/test_decision_model_invoke_grants.py`). Those roles, and the pipeline-hook dispatcher's, are denied any function tagged `idp:api-resolver=true`, so a stack named with that prefix does not put the API resolvers in reach (`scripts/tests/test_resolver_invoke_grants.py`). A decision model receives page images and the class descriptions or extraction questions, and its answer becomes the section's class or a value's confidence; a refused or failed call fails the section rather than falling back to an LLM. External MCP agents in chat are off unless enabled per conversation, and neither opt-in agent runs once Analytics or Error Analyzer results are in the conversation. **Feature UI bundles execute in the host SPA's origin with the user's session** — see FEAT.T01. `onError: fail` is terminal at **every** hook point: each of the seven routes `HookFatalError` (what `onError: fail` raises) to a terminal failure state (HOOK.T07, closed by **issue #919**). Under queue review `postRuleValidation`, and `postExtraction` for re-extracted sections, run in both executions (§5.4) |
 | **TB7: Deployment / IaC** | The principal that creates the deployment — through CloudFormation, optionally with the shipped CloudFormation service role, or through `terraform apply` of the generated module — and what that route leaves behind: Terraform state, the `idp-cli` working directory, the read-only label stack and the resource directory object the SDK reads | CloudTrail attribution, `iam:PassRole` gating, `scripts/sdlc/validate_service_role_permissions.py` in both CI systems. The shipped service role confines IAM writes and `iam:PassRole` to the stack-name prefix and requires the created-role boundary on every role it creates, but holds `cloudformation:*` and service-wide wildcards on the services the stack uses, so passing it is a broad grant (§7.1, SDK.T05). A Terraform deployment has no service role: every call is made with the credentials Terraform runs with, and the state holds every setting and the Cognito client secrets in clear (§7) |
-| **TB8: Tenant (inside one stack)** | Several tenants sharing one deployment, each a set of Input-bucket prefixes tied to a profile name pattern; the principals who decide tenancy (Admins under `TenantGrantSource=Manual`, the identity provider's role administration under `IdpClaim`, an entitlement system under `Api`) and whoever deploys the per-tenant S3 Access Points | Write-time boundary checks on mappings, tenants and scopes; under `TenantIsolationMode=Strict` or an external grant source, unscoped non-Admins denied, unscopable surfaces closed, MCP tools scoped like the UI with the stack-created MCP client starting disabled, ingest tenant check, access-point delegation with confining policies. Enforced by the application, not by IAM; Admins are cross-tenant. See [`tenant-isolation.md`](../feature-threats/tenant-isolation.md) (TEN.T01–T05) |
+| **TB9: Workflows** (`EnableWorkflows=true` only) | The Workflow API and its two routes; the per-revision state machines and the Lambdas their steps run in; the DMN engine; the triggers (Input-bucket objects under `workflow-intake/`, and messages on customer queues mapped at activation); and the principals admitted to the IAM route: extension roles registered at install as `workflowServicePrincipals` and customer roles an Admin registers | **Cognito route:** a field on the host `POST /op/{field}` route behind the same authorizer and default-deny group floor; the Workflow API function then verifies the caller's ID token itself, from `identity.idToken`, against the user pool's key set, issuer, web UI app client, `token_use` and expiry, and does not read `identity.claims`. Workflows and cases are scoped by group only, not by `allowedConfigVersions` (WF.T03). **IAM route:** a separate REST API (`WorkflowsIamApi`) whose single `POST /op/{field}` method is `AWS_IAM` and whose resource policy admits only principals of the stack's account; a caller also needs a registered service role (`designer`, `case-starter`, `verdict-confirmer`, `policy-librarian`), and the handler accepts the route's events only when `requestContext.apiId` equals the stack's own IAM API id. An extension may register only `AWS::IAM::Role` resources of its own stack, within the service roles its catalog entry declares; one installed from source stays `pending` until an Admin approves it. Changes reach the route within 60 seconds, and a registration that cannot be read admits nothing. Activating, retiring, reversing, task operations and registration are person-only (WF.T01). **Steps:** the DMN engine's role grants only its logs and X-Ray, and the engine refuses DMN models that name code (WF.T04); agent steps invoke only `WorkflowsAgentModelId`, with the stack guardrail when one is configured; actions send only to queues in the account and Region tagged `idp:workflow-target=true`, and triggers read only queues tagged `idp:workflow-source=true` (WF.T02, WF.T06). Documents are submitted under `InputBucket/workflows/` and processed by the host like any upload; objects under `workflow-records/` are read as data by lookup steps and are not processed as documents. A human-task step writes its review item to `HITLTable` under `CASE#` keys only. Workflow functions run outside a VPC in this release. See [`workflows.md`](../feature-threats/workflows.md) |
+| **TB8: Tenant (inside one stack)** | Several tenants sharing one deployment, each a set of Input-bucket prefixes tied to a profile name pattern; the principals who decide tenancy (Admins under `TenantGrantSource=Manual`, the identity provider's role administration under `IdpClaim`, an entitlement system under `Api`) and whoever deploys the per-tenant S3 Access Points | Write-time boundary checks on mappings, tenants and scopes; under `TenantIsolationMode=Strict` or an external grant source, unscoped non-Admins denied, unscopable surfaces closed, MCP tools scoped like the UI with the stack-created MCP client starting disabled, ingest tenant check, access-point delegation with confining policies. Attribute mappings, which choose a profile from a document attribute, are bounded by the ingest tenant check on the resolved profile. Workflows, when enabled, are scoped by group only and are not partitioned by tenant (WF.T03); a document a workflow submits under `workflows/` is subject to the ingest tenant check. Enforced by the application, not by IAM; Admins are cross-tenant. See [`tenant-isolation.md`](../feature-threats/tenant-isolation.md) (TEN.T01–T05) |
 
 > **Critical boundary note (new in v3.0).** TB6 now contains code that executes
 > *inside* TB1's browser context at the host's origin: an installed feature's
@@ -316,33 +320,37 @@ table.
 | WAFv2 (optional) | IP allow-list, default-block WebACL on the REST stage; requests logged to `aws-waf-logs-<StackName>-api` | No authn/authz. Not associated with the chat Function URL or the MCP gateway |
 | API Gateway resource policy | When `ApiGatewayVisibility=PRIVATE`, restricts to the VPC interface endpoint | No user authz |
 | Cognito authorizer (`COGNITO_USER_POOLS`) | **Authenticates** the ID token; 401 on missing/invalid/expired | **No group evaluation.** It cannot do per-operation authorization, because every operation shares one route |
-| Dispatcher (`http_api_dispatcher`) | Normalizes the event, validates argument shape (400), routes to a resolver Lambda or an in-process handler, maps denials to 403 | **Denies by default.** `authz.py` checks the caller's groups against the generated field-level manifest before routing, and a field with no entry is refused with 403 rather than forwarded (AUTH.T16, **issue #928** closed). Its 403 mapping now keys on the exception **type** first (`PermissionError`/`AuthorizationError`), with the conventional message prefix retained as a fallback — so a reworded exception raised as one of those types keeps its status, and one raised as a bare `Exception` still depends on its wording |
+| Dispatcher (`http_api_dispatcher`) | Normalizes the event, validates argument shape (400), routes to a resolver Lambda or an in-process handler, maps denials to 403. It builds every resolver event from the claims the authorizer verified, passes the raw validated ID token as `identity.idToken` beside `identity.claims`, and refuses with 403 an invocation that carries its own `identity` (`idp_common.api_adapter.normalize_event`); an unexpected failure is answered as a generic `InternalError` with a request id, and the detail goes only to the log | **Denies by default.** `authz.py` checks the caller's groups against the generated field-level manifest before routing, and a field with no entry is refused with 403 rather than forwarded (AUTH.T16, **issue #928** closed). Its 403 mapping now keys on the exception **type** first (`PermissionError`/`AuthorizationError`), with the conventional message prefix retained as a fallback — so a reworded exception raised as one of those types keeps its status, and one raised as a bare `Exception` still depends on its wording |
 | In-process handlers (`ddb_direct`, 11 ops) | **Enforces `cognito:groups`** from its own `_REQUIRED_GROUPS` table before touching DynamoDB — the only group check at dispatcher level | Returns without denying for any field absent from that table, so the check is opt-in per field |
-| **Resolver Lambda** (~40 functions) | **Enforces `allowedConfigVersions` and `allowedTestSets` scope, per-object ownership and review-queue eligibility**, and repeats the group check | Nothing forces a per-object check to exist or to match the right object (AUTH.T16) |
+| **Resolver Lambda** (about 45 functions, including the Workflow API function when workflows are on) | **Enforces `allowedConfigVersions` and `allowedTestSets` scope, per-object ownership and review-queue eligibility**, and repeats the group check | Nothing forces a per-object check to exist or to match the right object (AUTH.T16) |
 
-**201 operations** are routable — 44 mapped directly by the
+**243 operations** are declared — 45 mapped directly by the
 `FIELD_FUNCTION_MAP` published to SSM at
-`/${StackName}/http-api/field-function-map`, **147** aliased onto shared
+`/${StackName}/http-api/field-function-map`, **188** aliased onto shared
 resolvers by `FIELD_ALIASES`, and 11 served in process by `ddb_direct`. Those
-three sets sum to 202, not 201, because one field (`getCircuitBreakerStatus`)
+three sets sum to 244, not 243, because one field (`getCircuitBreakerStatus`)
 appears in both `FIELD_FUNCTION_MAP` and `ddb_direct._HANDLED`; the distinct
-union is 201, which is exactly the number of entries in
-`scripts/api_rbac_expectations.yaml`. Their required-group distribution:
+union is 243, which is exactly the number of entries in
+`scripts/api_rbac_expectations.yaml`. 42 of them are the Workflow API's
+(`listWorkflows` and the 41 aliases onto it, `conditional: workflows`); with
+`EnableWorkflows=false` they answer 404 `NotFound`, so 201 are routable. Their
+required-group distribution:
 
-| Required groups | Ops |
-|---|---|
-| Admin only | 59 |
-| Admin + Author | 44 |
-| Any assigned group, whichever one (`ANY_GROUP`) | 28 |
-| Admin + Author + Viewer | 17 |
-| Admin + Annotator + Reviewer | 17 |
-| Admin + Annotator + Author | 13 |
-| Any authenticated user, group or no group (`ANY`) | 8 |
-| Admin + Reviewer | 10 |
-| Admin + Annotator | 1 |
-| Annotator only | 1 |
-| All five groups | 1 |
-| IAM/backend only (Cognito callers rejected) | 2 |
+| Required groups | Without workflows | Workflow API only | Total |
+|---|---|---|---|
+| Admin only | 59 | 9 | 68 |
+| Admin + Author | 44 | 16 | 60 |
+| Any assigned group, whichever one (`ANY_GROUP`) | 28 | 0 | 28 |
+| Admin + Author + Viewer | 16 | 12 | 28 |
+| Admin + Annotator + Reviewer | 17 | 0 | 17 |
+| Admin + Annotator + Author | 13 | 0 | 13 |
+| Admin + Reviewer | 10 | 3 | 13 |
+| Any authenticated user, group or no group (`ANY`) | 8 | 0 | 8 |
+| All five groups | 2 | 0 | 2 |
+| IAM/backend only (Cognito callers rejected) | 2 | 0 | 2 |
+| Admin + Author + Reviewer | 0 | 2 | 2 |
+| Admin + Annotator | 1 | 0 | 1 |
+| Annotator only | 1 | 0 | 1 |
 
 The tenant operations (`listTenants`, `putTenant`, `deleteTenant`, `setUserTenant`)
 and the MCP credential operations (`listMcpCredentials`, `createMcpCredential`,
@@ -361,7 +369,11 @@ the labels, so there only Admin and the assigned Annotator edit them.
 `ANY_GROUP` is resolved at build time into every group `template.yaml` creates, so a
 group added there joins those 28 without an edit per operation; what they refuse is a
 caller an administrator has not placed in any group, which domain-scoped self-signup
-produces. Every document read is in that set, including the ones that return an object
+produces. Every document read requires an assigned group: most are in that set, the two
+date-partition listings (`listDocumentsDateShard`, `listDocumentsDateHour`) are
+narrowed to Admin, Author and Annotator because their rows include Test Studio run
+documents, and Test Studio run documents are left out of listings, lookups and reads
+for Viewers and Reviewers. The set includes the reads that return an object
 key, an `s3://` URI, a list of extracted attribute names or a model-written page
 description rather than a value, because those compose into one chain that was measured
 running end to end for a groupless caller. ⚠️ That is a check on the **API**, and the
@@ -388,8 +400,16 @@ no profile and is refused every document. Per-user document ownership is not mod
 at all; per-*tenant* isolation is, through tenant declarations (see
 [Multi-Tenant Isolation](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/docs/multi-tenancy.md)).
 
+Stored objects are served inline only for passive types (PDF, raster images, plain
+text, CSV, Markdown, JSON); any other type is served as an attachment, and active
+types (XML, SVG, HTML, script) as `application/octet-stream`. Paged listings return
+page tokens sealed with the stack key (`idp_common.page_tokens`), bound to the
+operation, the verified caller and the listing's arguments, and accepted for one
+hour.
+
 Beyond the group check, **70** operations verify config-version scope, **11** filter
-their result rows by it, and **23** verify per-object ownership.
+their result rows by it, and **23** verify per-object ownership; no Workflow API
+operation carries any of the three.
 [`scripts/api_rbac_expectations.yaml`](../../../scripts/api_rbac_expectations.yaml)
 is the manifest of record for all of this and is asserted by
 `make api-test-static` in both CI systems and by the live matrix in
@@ -407,20 +427,22 @@ type is `AWS::ApiGateway::RestApi` — a name to read carefully rather than a
 second API.
 
 The GraphQL schema (`schema.graphql`) is retained as the source for input-shape
-validation and as documentation of intent. Its 335 `@aws_cognito_user_pools`
+validation and as documentation of intent. Its 430 `@aws_cognito_user_pools`
 directives are **advisory only** — nothing enforces them at runtime now that
 AppSync is gone (see AUTH.T08).
 
-### 5.2 The three other authenticated entry points
+### 5.2 The other authenticated entry points
 
-The REST route is not the whole edge. Three further paths authenticate differently
-and do **not** pass through the dispatcher or the resolvers:
+The REST route is not the whole edge. Three further paths, and a fourth with
+`EnableWorkflows=true`, authenticate differently and do **not** pass through the
+dispatcher or the resolvers:
 
 | Entry point | Authentication | Authorization |
 |---|---|---|
 | **Chat streaming Function URL** (`ChatStreamProcessorUrl`) | `AuthType=AWS_IAM`; the browser SigV4-signs with credentials from the Cognito **Identity Pool**, and also presents its Cognito **ID token** in `x-idp-id-token` | The endpoint verifies the ID token (signature against the user pool's key set, issuer, app client, `token_use`, expiry) and answers 401 without one. The group checks of both chat routes and the Chat-with-Document scope check run on the verified claims, and each session id is checked against its owner in `ChatSessionOwnersTable` before the stream opens. Nothing identity-like is read from the request body. See CHAT.T03 and CHAT.T06 |
 | **Jobs API** (optional, `EnableJobsApi=true`) | A separate `ApiUserPool` with OAuth **client-credentials** scopes (`idp-api/jobs.write`, `jobs.read`) | Scope-based, PRIVATE-endpoint only. A distinct realm from the Cognito group model — see JOB.T01–T03 |
-| **MCP server** (optional, `EnableMCP`, default `false`) | A Cognito **access token** from the main user pool, validated by the AgentCore Gateway's JWT authorizer against an allow-list of app clients: `ExternalAppClient` for a signed-in user (authorization-code flow), and client-credentials apps for services — the stack-created `MCPConnectorClient` and each credential an Admin creates on the MCP Configuration page. `idp_common.mcp_gateway` keeps the allow-list in step with the credential registry | The gateway interceptor (`McpIdentityInterceptorFunction`) resolves the token to a principal with `idp_common.mcp_access.resolve_caller`: a user takes their own Cognito groups and `allowedConfigVersions`; a service credential takes the role, configuration profiles, write-tools setting and expiry recorded in `McpCredentialsTable`. It refuses a tool the principal may not call, filters `tools/list`, discards any client-sent `_caller` argument and adds one HMAC-signed with `McpCallerSigningSecret` and bound to the gateway request id. The handler (`agentcore_mcp_handler`) verifies that block and refuses the call without it, then applies the principal's scope to every document it reads or returns. Tool policy (`MCP_TOOL_POLICY`): `process`/`reprocess` Admin or Author, `status`/`get_results` the four document roles, `search` Admin/Author/Viewer and only for an unscoped caller; Annotator reaches no tool. Credentials expire and are revoked by a daily sweep (`McpCredentialSweepSchedule`); switching MCP off, deleting the stack or downgrading revokes every one. See MCP.T01–T06 |
+| **MCP server** (optional, `EnableMCP`, default `false`) | A Cognito **access token** from the main user pool, validated by the AgentCore Gateway's JWT authorizer against an allow-list of app clients: `ExternalAppClient` for a signed-in user (authorization-code flow), and client-credentials apps for services — the stack-created `MCPConnectorClient` and each credential an Admin creates on the MCP Configuration page. `idp_common.mcp_gateway` keeps the allow-list in step with the credential registry | The gateway interceptor (`McpIdentityInterceptorFunction`) resolves the token to a principal with `idp_common.mcp_access.resolve_caller`: a user takes their own Cognito groups and `allowedConfigVersions`; a service credential takes the role, configuration profiles, write-tools setting and expiry recorded in `McpCredentialsTable`. It refuses a tool the principal may not call, filters `tools/list`, discards any client-sent `_caller` argument and adds one HMAC-signed with `McpCallerSigningSecret` and bound to the gateway request id. The handler (`agentcore_mcp_handler`) verifies that block and refuses the call without it, then applies the principal's scope to every document it reads or returns. Tool policy (`MCP_TOOL_POLICY`): `process`/`reprocess` Admin or Author, `status`/`get_results` the four document roles, `lookup_documents` Admin, Author or Viewer, filtered by scope, `search` Admin/Author/Viewer and only for an unscoped caller, `review_results` Admin only and only for an unscoped caller; Annotator reaches no tool. Credentials expire and are revoked by a daily sweep (`McpCredentialSweepSchedule`); switching MCP off, deleting the stack or downgrading revokes every one. See MCP.T01–T06 |
+| **Workflows IAM route** (`EnableWorkflows=true`) | SigV4 (`AuthorizationType: AWS_IAM`) on `WorkflowsIamApi`, whose resource policy admits principals of the stack's account | A registered service role for the operation, from an extension's approved registration or an Admin's (TB9). The handler accepts the route's events only from that API's id. Throttled at 25 requests per second with a burst of 50. See WF.T01 |
 
 When `WebUIHosting=APIGateway`, two further methods (`GET /` and `GET /{proxy+}`)
 serve the SPA from S3 with `AuthorizationType: NONE`. That is deliberate: they
@@ -430,7 +452,9 @@ controls that apply to them. Together with the CORS `OPTIONS` method
 **three** unauthenticated methods out of the REST API's four — the fourth,
 `POST /op/{field}`, is the only `COGNITO_USER_POOLS` one. All three are
 allow-listed explicitly in check **S5** of the static scan, so a *fourth*
-unauthenticated method cannot be added without the gate noticing.
+unauthenticated method cannot be added without the gate noticing. Check S5 reads
+`nested/api-resolvers/template.yaml`; the Workflows IAM API's method is defined in
+`nested/workflows/template.yaml`.
 
 Two properties of the MCP path are worth modelling rather than assuming. The
 gateway forwards tool arguments the schema does not declare, verbatim, and an
@@ -484,12 +508,13 @@ over-admission. See SDK.T04.
 ### 5.4 The review-queue surface
 
 Review queues are the largest change to the authorization surface since the REST
-migration: 40 operations, all behind the same dispatcher floor, in three resolvers
+migration: its operations sit behind the same dispatcher floor, in three resolvers
 (`review_queues_resolver`, new operations in `test_set_resolver`, and
 `notifications_resolver` for the Inbox). What they decide is **who can reach a
 production document**: the `Annotator` group, otherwise confined to the test sets
 in `allowedTestSets`, works the production items of every queue that lists it as
-eligible, and an Admin supervises.
+eligible, the `Reviewer` group works every Production queue without being listed, and an
+Admin supervises.
 
 - **Per-item operations** check queue eligibility (keyed on the `email` claim) and
   the item's configuration profile against `allowedConfigVersions`, and fail closed
@@ -499,9 +524,11 @@ eligible, and an Admin supervises.
   so only the holder saves or completes and a stale writer is refused (HITL.T02).
 - **The finalize execution** is started by the review-queues resolver itself,
   which holds `sqs:SendMessage` on `DocumentQueue`; the message body is built
-  server-side from the tracking row. The four hooks before the review point run in
-  both executions; post-review hooks, summarization, evaluation and rule
-  validation run in the finalize execution only (HOOK.T04).
+  server-side from the tracking row. The second execution starts from the step its run
+  plan names, so `preprocessing`, `postOcr` and `postClassification` run in the
+  first execution only, `postRuleValidation` runs in both, `postExtraction` runs
+  again for re-extracted sections, and summarization, evaluation and the post-review
+  hooks run in the finalize execution only (HOOK.T04).
 - **The Inbox** has no posting operation; reads are keyed on the caller's verified
   identity. Group-addressed messages are expanded with `ListUsersInGroup` at post
   time, so `WorkflowTracker`, the review-queues resolver and the test-set resolver
@@ -509,8 +536,10 @@ eligible, and an Admin supervises.
 - **New write grants** worth knowing: the test-set resolver can write the
   UsersTable (it records an assignee's `allowedTestSets`), and the review-queues
   resolver can update any tracking row and read the whole Output bucket (HITL.T04).
-- **Outbound:** `<document>/review/status.json` records the outcome, reviewer and
-  any reject note, and the Output bucket's EventBridge feed carries every object
+- **Outbound:** `<document>/review/status.json` records the review result, reason,
+  reviewer and review note (which may hold personal data), any questionnaire
+  results, and the routing reason (which can hold extracted values); Skip review
+  publishes it as `not_reviewed`, and only a withdrawal deletes it; and the Output bucket's EventBridge feed carries every object
   event to the account's default bus (HITL.T03).
 
 The legacy Reviewer operations remain for documents a queue does not manage, and
@@ -533,15 +562,17 @@ to the whole Output bucket.
 
 > **How encryption is actually configured (restated in v3.2).** There is one
 > stack-owned KMS customer-managed key, `CustomerManagedEncryptionKey`, with
-> `EnableKeyRotation: true`. **11 of the 13 buckets** encrypt with it; the S3
+> `EnableKeyRotation: true`. **11 of the 13 buckets** (12 of 14 with
+> `EnableWorkflows=true`) encrypt with it; the S3
 > access-log bucket and the Web UI asset bucket use SSE-S3 (`AES256`) instead,
 > which is appropriate — one is a log sink S3 itself writes to, the other holds
 > public SPA assets. The DynamoDB tables (except `InstalledFeaturesTable`, which
 > uses the AWS-managed key), the SQS queues, the Secrets Manager secrets and 136 of
-> the 139 explicitly declared CloudWatch log groups also use the CMK; the knowledge-base stack declares no log
-> groups for its five functions, which therefore take Lambda's defaults. **All 13 buckets** block public access, enable
-> versioning, and carry a bucket policy that denies any request where
-> `aws:SecureTransport` is false, so cleartext access is refused at the bucket
+> the 139 explicitly declared CloudWatch log groups (146 of 149 with workflows) also use the CMK; the knowledge-base stack declares no log
+> groups for its five functions, which therefore take Lambda's defaults. **Every bucket** blocks public access and carries a bucket
+> policy that denies any request where `aws:SecureTransport` is false, and every
+> bucket except `EngineArtifactBucket` (workflows only; content-addressed engine
+> jars) enables versioning, so cleartext access is refused at the bucket
 > rather than merely discouraged at the client. Two properties of the key policy
 > should be modelled rather than assumed: it grants the account root full
 > `kms:*`, and it carries **no `kms:ViaService` condition**, so a principal in the
@@ -581,6 +612,9 @@ to the whole Output bucket.
 | S3 access logs | Internal | S3 Logging Bucket | SSE-S3 (`AES256`) — S3 is the writer |
 | Knowledge Base vectors | Customer Confidential | OpenSearch Serverless / S3 Vectors | Encryption at rest |
 | Processing logs | Internal | CloudWatch Logs | KMS-encrypted log groups |
+| Workflow definitions, cases, policy records and running totals | Customer Confidential | DynamoDB (`WorkflowsTable`, `CasesTable`, `PoliciesTable`; workflows only) | DynamoDB SSE-KMS (stack CMK); point-in-time recovery; retained on stack deletion (WF.T07) |
+| Workflow records and intake objects | Customer Confidential | S3 Input bucket (`workflow-records/`, `workflow-intake/`) | SSE-KMS (stack CMK) |
+| DMN engine jars | Internal | S3 `EngineArtifactBucket` | SSE-KMS (stack CMK); TLS-only; not versioned |
 
 ## 7. Deployment Model
 
@@ -604,7 +638,8 @@ to the whole Output bucket.
   the provider grants several tenants choose the active one among exactly those
   (`selectActiveTenant`). Admins are cross-tenant in every mode. Threats: TEN.T01–T05 in
   [`tenant-isolation.md`](../feature-threats/tenant-isolation.md)
-- **Infrastructure as Code**: `template.yaml` + nested stacks (`api-resolvers`, `bedrockkb`, `multi-doc-discovery`, feature-platform); feature-platform extensions install as CloudFormation stacks under either deployment route
+- **Infrastructure as Code**: `template.yaml` + nested stacks (`api-resolvers`, `bedrockkb`, `multi-doc-discovery`, feature-platform, and `workflows` with `EnableWorkflows=true`); feature-platform extensions install as CloudFormation stacks under either deployment route
+- **Custom resources across updates**: every first-party custom-resource function reports the physical id it was sent on an update, and on a create one built from the stack name and the logical id (the vendored `cfnresponse.py` beside each packaged handler, and a `physical_id` helper in each inline one). CloudFormation, and the Terraform bridge (§7.2), read a changed id on an update as a replacement and then send a Delete for the old id. Before 0.6.18 a function that chose no id reported its log stream name, which changes between runs, so an update that ran it again could be followed by its Delete step: for `TestSetBucketAutoDeleteFunction` that empties the Test Set bucket, for `TestSetBucketNotificationFunction` it clears the bucket's notification, and for `WebUIClientOAuthUrlsFunction` it removes the web UI's sign-in URLs from the app client. A stack updated to 0.6.18 keeps the id it already holds. `scripts/tests/test_custom_resource_physical_ids.py` asserts that every inline function in every discovered template passes an id on every response
 
 ### 7.1 Deployment-time privilege
 
@@ -668,7 +703,10 @@ route adds to the trust model:
   Lambda (`<stack>-cfn-bridge`) that calls each handler as CloudFormation would. Its
   own policy grants no `lambda:InvokeFunction`; each handler grants it through a
   resource policy naming the bridge role. Its bucket is SSE-KMS with the stack key,
-  TLS-only and public-access-blocked.
+  TLS-only and public-access-blocked. The bridge records each resource's physical
+  id and treats a new id on an update as CloudFormation does, as a replacement
+  followed by a delete for the old id, so the stable ids described in §7 keep an
+  update from running a handler's delete step.
 - **The read-only label stack** (`stack_name`, one `WaitConditionHandle`, tags
   `ManagedBy=Terraform` and `ReadOnly=true`) lets `idp-cli` and the SDK address the
   deployment by `--stack-name`. Its parameters' allowed values are exactly their
@@ -692,12 +730,15 @@ route adds to the trust model:
   directory afterwards would re-enable it and contend for resources both now hold.
 - **Offline checks.** `make terraform-check` (both CIs) translates `template.yaml`,
   runs `init -backend=false` and `validate` with each pinned Terraform and OpenTofu
-  release, and `make terraform-scan-diff` fails on a pinned `checkov` finding the
-  generated Terraform has and the CloudFormation templates do not, unless it has a
-  reasoned entry in `scripts/terraform_scan_baseline.json` (or, for checks with no
-  CloudFormation counterpart, a pinned count in
-  `scripts/terraform_scan_tf_only_baseline.json`). Neither plans or applies, and a
-  scanner sees only what its rules look at.
+  release, runs the translator's binary tests (offline `plan` and `apply` on
+  fixtures holding only `terraform_data` resources), replays the current translator
+  over each listed release's templates, and runs `make terraform-scan-diff`, which
+  fails on a pinned `checkov` finding the generated Terraform has and the
+  CloudFormation templates do not, unless it has a reasoned entry in
+  `scripts/terraform_scan_baseline.json` (or, for checks with no CloudFormation
+  counterpart, a pinned count in `scripts/terraform_scan_tf_only_baseline.json`).
+  The generated module itself is never planned or applied, and a scanner sees only
+  what its rules look at.
 
 ## 8. Security Test Coverage
 
@@ -706,7 +747,7 @@ release under [`security/test-results/<version>/`](../../test-results/):
 
 | Test | Scope | Threats exercised |
 |------|-------|-------------------|
-| **SRT** (SAST + deps) | Static analysis, dependency CVEs, IaC | Cross-cutting |
+| **SRT** (SAST, IaC, SBOM) | Static analysis and IaC; dependency CVEs are covered separately by `make dep-audit` | Cross-cutting |
 | **ZAP DAST** | Authenticated dynamic scan of the REST API | UI.T01, UI.T03, AUTH.T11 |
 | **RBAC static** (`make api-test-static`) | Op↔schema↔expectations drift, missing server-side checks; for MCP (checks M1–M5 in `scripts/sdlc/scan_api_rbac.py`), that the `mcp_tools:` table, `MCP_TOOL_POLICY`, the handler's tools and the gateway schema agree, that no tool admits a role its REST equivalent refuses, and that the interceptor and handler call the shared checks | AUTH.T03, AUTH.T08, MCP.T05 |
 | **RBAC dynamic** (`make api-test`) | Live multi-role matrix, scope, IDOR, token lifecycle, input validation, TLS; on a stack with MCP, role, listing, scope and forged-caller-block cells per MCP tool (`scripts/api_rbac_mcp.py`) | AUTH.T03, T07–T12, MCP.T05 |
@@ -714,9 +755,11 @@ release under [`security/test-results/<version>/`](../../test-results/):
 These coverage limits are worth stating alongside that table, because a reader can
 otherwise take it as broader assurance than it is. The static suite
 covers the chat Function URL routes (S6–S9 in `scan_api_rbac.py`), and the live
-suite has cells for that transport (`run_chat_session_idor_suite`) that have not
-yet been run against a deployment, so a runtime regression on the paths described
-in §5.2 is caught only once they are (CHAT.T03, CHAT.T06). And the static suite asserts each operation against the
+suite has cells for that transport (`run_chat_session_idor_suite` in
+`scripts/api_security_cases.py`), so a runtime regression on the paths described in
+§5.2 is caught only when that suite runs against a deployment (CHAT.T03, CHAT.T06).
+The Workflows IAM route is outside both RBAC suites: S5 reads only the host API
+template, and neither suite drives the Workflows IAM API (WF.T01). And the static suite asserts each operation against the
 expectations manifest and the dispatcher refuses an operation with no entry
 (**issue #928**, closed), but neither asserts that a resolver's per-object check —
 scope, ownership, review-queue eligibility — exists and matches the right object,

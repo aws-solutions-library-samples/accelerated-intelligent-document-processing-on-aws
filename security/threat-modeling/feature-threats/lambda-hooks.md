@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.3 |
-| **Last Updated** | 2026-11-17 |
-| **Applies to release** | v0.6.9 |
+| **Document Version** | 3.4 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.17 |
 | **Feature** | Lambda Hooks (Inference, Decision Models & Post-Processing) |
 | **Classification** | Internal |
 
@@ -87,13 +87,13 @@ flowchart TD
 |-----------|-------|
 | **Threat ID** | HOOK.T02 |
 | **Category** | STRIDE: Information Disclosure |
-| **Description** | Post-processing hooks receive complete decompressed processing results including all extracted data, PII, and document content. This data could be sent to unauthorized external destinations |
+| **Description** | Post-processing hooks receive complete decompressed processing results including all extracted data, PII, and document content. This data could be sent to unauthorized external destinations. Since v0.6.17 a hook event for a document that followed a questionnaire review also carries the review results — the reviewers' answers, including free text — inline as `reviewResults` or, above 64 KB, as `reviewResultsUri` in the Working bucket, and the same reaches the post-processing Lambda through the Decompressor |
 | **Attack Vector** | Post-processing hook sends full document results to unauthorized endpoint |
 | **Impact** | Complete exfiltration of all processed document data |
 | **Likelihood** | Medium |
 | **Severity** | Critical |
 | **Affected Components** | Post-Processing Hook Lambda, Decompressor Lambda |
-| **Mitigations** | Customer-managed VPC with egress controls on hook Lambda, security review of hook code, network-level monitoring, data loss prevention policies |
+| **Mitigations** | Customer-managed VPC with egress controls on hook Lambda, security review of hook code, network-level monitoring, data loss prevention policies. The dispatcher reads review results from the review table at dispatch time (read only) and never logs answers; a result read that fails after retries counts as the hook failing, so an `onError: fail` hook stops the run rather than running without them. **Residual:** answers are reviewer input, and a hook or downstream system must treat them as data and escape them |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### HOOK.T03: Inference Hook Result Tampering
@@ -123,7 +123,7 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | Medium |
 | **Affected Components** | Step Functions, Hook Lambdas |
-| **Mitigations** | Step Functions timeout configuration on hook invocation states, error handling with fallback states, CloudWatch alarms on hook failures, DLQ for failed processing |
+| **Mitigations** | Each hook invocation is bounded by the dispatcher Lambda's 900-second timeout and the execution by `WorkflowExecutionTimeoutSeconds`; dispatcher service faults are retried a bounded number of times, and errors route through the hook state's catchers; CloudWatch alarms on hook failures, DLQ for failed processing |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### HOOK.T05: Privilege Escalation via Hook IAM Role
@@ -153,7 +153,7 @@ flowchart TD
 | **Likelihood** | Low (requires registering a hostile hook, which is an Admin/config action) |
 | **Severity** | **High** |
 | **Affected Components** | Pipeline hooks dispatcher, `preprocessing` config section, S3 Input Bucket, workflow state machine |
-| **Mitigations** | Registration is a **configuration action** requiring the Admin/Author group and is config-versioned, attributable, and reversible (PM.T06 controls). The hook is a **separate customer/feature-managed Lambda** with its own IAM role — the platform holds only `lambda:InvokeFunction` on it (HOOK.T01/T05 controls apply unchanged). The dispatcher role (`PipelineHooksDispatcherFunctionRole` in `patterns/unified/template.yaml`) may invoke only a same-account, same-Region function that carries an `idp:feature-id` tag (`aws:ResourceTag/idp:feature-id` condition) **or** whose name starts with `GENAIIDP-`; an ARN outside both is refused by IAM with `AccessDenied`. The hook config is a deliberately **generic** `arn` + key/value `args` shape with no feature-specific fields, limiting the platform's own attack surface. `onError: fail` is **terminal** (fail-closed — no fall-through to processing the un-preprocessed original). The distinct, visible **`PREPROCESSING`** document status (abortable like other in-flight statuses) makes a hook that hangs or halts observable in the UI rather than silent, and it is a no-op when no hook is registered (backward-compatible default). |
+| **Mitigations** | Registration is a **configuration action** requiring the Admin/Author group and is config-versioned, attributable, and reversible (PM.T06 controls). The hook is a **separate customer/feature-managed Lambda** with its own IAM role — the platform holds only `lambda:InvokeFunction` on it (HOOK.T01/T05 controls apply unchanged). The dispatcher role (`PipelineHooksDispatcherFunctionRole` in `patterns/unified/template.yaml`) may invoke only a same-account, same-Region function that carries an `idp:feature-id` tag (`aws:ResourceTag/idp:feature-id` condition) **or** whose name starts with `GENAIIDP-`; an ARN outside both is refused by IAM with `AccessDenied`. The same role is denied any function tagged `idp:api-resolver=true`, so neither path reaches an API resolver whatever the stack is named. The hook config is a deliberately **generic** `arn` + key/value `args` shape with no feature-specific fields, limiting the platform's own attack surface. `onError: fail` is **terminal** (fail-closed — no fall-through to processing the un-preprocessed original). The distinct, visible **`PREPROCESSING`** document status (abortable like other in-flight statuses) makes a hook that hangs or halts observable in the UI rather than silent, and it is a no-op when no hook is registered (backward-compatible default). |
 | **Residual risk** | A `halt: true` return is a legitimate, expected outcome (the PII feature uses it after spawning a replacement document), so a *malicious* halt is not distinguishable from a *correct* one by the platform alone — detection depends on operators noticing documents that never produce results. Recommend monitoring the rate of halted executions and alerting on anomalies. See [PII Anonymization](pii-anonymization.md) for the reference consumer's own threats (PII.T01–T05). |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
@@ -233,7 +233,8 @@ flowchart TD
 | **Visible in-flight status** | `PREPROCESSING` status is distinct and abortable | HOOK.T06 |
 | **Generic hook contract** | `arn` + opaque key/value `args`; no feature-specific fields | HOOK.T06 |
 | **Output validation** | Schema validation of hook return values | HOOK.T03 |
-| **Timeout handling** | Step Functions timeout on hook states | HOOK.T04 |
+| **Timeout handling** | Dispatcher Lambda timeout and the execution-wide `WorkflowExecutionTimeoutSeconds` | HOOK.T04 |
+| **Hook-point reachability** | A configuration that sets `use_bda: true` and registers a hook at `postOcr`, `postClassification` or `postExtraction` is refused or reported on save, from a table generated from the state machine (`idp_common/config/hook_reachability.py`) | HOOK.T07 |
 | **Error handling** | Fallback states and DLQ | HOOK.T04 |
 | **Security documentation** | Best practices guide for hook development | HOOK.T01, HOOK.T02, HOOK.T05 |
 | **Network controls** | Customer-managed VPC for hook Lambdas | HOOK.T02 |
@@ -246,18 +247,21 @@ flowchart TD
 
 | Hook point | Runs | Sees | Can halt? | `onError: fail` terminal? | Under queue review (v0.6.13) |
 |---|---|---|---|---|---|
-| `preprocessing` | First, before mode routing; both modes; even with OCR disabled | **Raw source document** | **Yes** (`halt: true`) | **Yes** — any error is caught to `PreprocessingHookFailed` | Runs in **both** executions |
-| `postOcr`, `postClassification`, `postExtraction` | After the named step | Derived results for that step | No | **Yes** — `HookFatalError`, which `onError: fail` raises, is caught first and routed to `PostStepHookFailed` / `PostExtractionHookFailed`; any other error routes forward | Run in **both** executions |
-| `postRuleValidation`, `postSummarization` | After the named step — `postRuleValidation` **including the skip paths** (no-policy-match, rule-validation-disabled) | Results for that step | No | **Yes** — as above | Finalize execution only; never for a rejected document |
+| `preprocessing` | First, before mode routing; both modes; even with OCR disabled | **Raw source document** | **Yes** (`halt: true`) | **Yes** — any error is caught to `PreprocessingHookFailed` | First execution only |
+| `postOcr`, `postClassification`, `postExtraction` | After the named step | Derived results for that step | No | **Yes** — `HookFatalError`, which `onError: fail` raises, is caught first and routed to `PostStepHookFailed` / `PostExtractionHookFailed`; any other error routes forward | First execution; `postExtraction` runs again in the second execution for the sections it extracts again |
+| `postRuleValidation`, `postSummarization` | After the named step — `postRuleValidation` **including the skip paths** (no-policy-match, rule-validation-disabled) | Results for that step | No | **Yes** — as above | `postRuleValidation` runs in both executions (before routing in the first); `postSummarization` in the finalize execution only; neither in a rejected document's second execution |
 | `postprocessing` (pipeline hook) | Last state of the shared tail, both modes | Full document results | No | **Yes** — as above | Finalize execution only; never for a rejected document |
 | `PostProcessingLambdaHookFunctionArn` | Invoked by an EventBridge rule through the Decompressor Lambda **after** the execution has succeeded | Full document results | No | **Not applicable** — it runs outside the state machine, after the document is complete, so it can neither halt nor fail it | Skipped for `HITL_IN_PROGRESS` and `REJECTED` (and for `REDACTED_SUPERSEDED`); fires after the finalize execution |
 
 A document held by a review queue is processed by **two** executions: the first
-ends `HITL_IN_PROGRESS` once the review hold is recorded, and a second (finalize)
+ends `HITL_IN_PROGRESS` once routing places it in a queue, and a second (finalize)
 execution, started from `DocumentQueue` when a reviewer completes or rejects the
-item and named from a single-use finalize token, re-enters the state machine at
-`preprocessing`. The four hook points before the review point therefore run twice
-for such a document, and a hook with side effects outside the stack — a delivery
-to a downstream system, a write keyed on the document — must be idempotent. That
+item and named from a single-use finalize token, starts from the step its run plan
+names: Apply Review Changes, or, in Pipeline mode, extraction for the sections the
+review added, re-paged or left without a result. A rejected item's second execution
+only records `REJECTED`. `postRuleValidation`, and `postExtraction` for re-extracted
+sections, therefore run twice for such a document, and a hook with side effects
+outside the stack — a delivery to a downstream system, a write keyed on the
+document — must be idempotent. That
 is a property each customer hook has to provide; nothing in the dispatcher
 de-duplicates it (HOOK.T04).

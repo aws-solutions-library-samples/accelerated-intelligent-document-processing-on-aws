@@ -1163,7 +1163,10 @@ Three things in the module do what CloudFormation does implicitly on an update:
   in the module tree), and only a move between modules is in the root `moved.tf`.
   A nested stack that a release starts or stops creating conditionally gets a
   block too, because its module call changes between `module.<name>` and
-  `module.<name>[0]`, which Terraform does not follow on its own.
+  `module.<name>[0]`, which Terraform does not follow on its own. A resource a
+  move ends at that has gained or lost `count` since gets a second block, from
+  the instance key it no longer has to the one it has, so the move lands on that
+  instance instead of destroying it and creating another under the same name.
   Terraform applies them as part of the plan; there is nothing to run.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a
@@ -1177,6 +1180,29 @@ Three things in the module do what CloudFormation does implicitly on an update:
   Where the result is known to be stable, the module keeps the stored value and
   replaces the resource only when one of its other inputs changes, which is when
   CloudFormation would.
+
+A custom resource's physical id is recorded by the bridge, and a new id on an update
+is treated as CloudFormation treats it: as a replacement, after which the bridge
+sends the function a delete for the old id. Every first-party custom-resource
+function reports the id it was sent when it handles an update, and on a create one
+made from the stack name and the resource's logical id, so an update that runs the
+function again replaces nothing. Before 0.6.18 a function that chose no id reported
+its log stream name, which changes between runs; a deployment upgraded from such a
+release keeps that id from then on. Before 0.6.19 the deploy-time build resources
+(`CodeBuildRun`, `DockerBuildRun` and the image repository's `EcrRepositoryCleanup`)
+reported a new random id, `<stack>_<logical id>_<8 characters>`, on every run, so
+an upgrade to such a release replaces them; from 0.6.19 they keep whichever id they
+hold, including a random one recorded by an earlier release.
+
+Each role has a `time_sleep.<role>_iam_wait` that its dependants wait on while IAM
+propagates its policies, replaced when the role's policies change. Modules up to
+0.6.17 called it `<role>_iam`. An upgrade from one of those destroys each
+`<role>_iam` and creates the `<role>_iam_wait` in its place, each a 10-second wait
+and nothing else, because replacing the old sleep in the same plan as removing a
+policy it waited on is a dependency cycle Terraform refuses before applying
+anything (`Error: Cycle`). The new sleep is `create_before_destroy`, which Terraform
+then records on the role's policies, so a later release that removes a policy plans
+without one.
 
 A role's inline policies are named in the module by policy name, as IAM identifies
 them: the address is `aws_iam_role_policy.<role>_<name>`, where `<role>` is the

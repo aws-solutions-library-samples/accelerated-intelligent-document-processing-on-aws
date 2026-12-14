@@ -9,7 +9,11 @@ from a full-stack comparison, that a name is replaced only as a whole token,
 compound Cloud Control identifiers are built and an unreadable one is listed
 rather than fatal, generated queue names, key ARNs, empty VPC configurations and
 CloudFormation's own tags are representation rather than differences, and a
-per-target policy is compared through its target.
+per-target policy is compared through its target; and, from a full-stack 0.6.17
+comparison, that list elements are paired by key and baselined one at a time,
+generated attributes, nested stack names and stack ARNs read the same on both
+sides, wait condition handles are not compared, and the committed baseline
+explains each expected difference while a real one beside it is still reported.
 """
 
 from __future__ import annotations
@@ -293,17 +297,19 @@ class ReadingCloudControl:
 class SchemaCfn:
     """DescribeType and GetTemplate, as the parity tool reads them."""
 
-    def __init__(self, primary, templates):
+    def __init__(self, primary, templates, read_only=None):
         self.primary, self.templates = primary, templates
+        self.read_only = read_only or {}
 
     def describe_type(self, Type, TypeName):
         assert Type == "RESOURCE"
         ids = self.primary.get(TypeName, ["Id"])
-        return {
-            "Schema": json.dumps(
-                {"primaryIdentifier": [f"/properties/{p}" for p in ids]}
-            )
-        }
+        schema = {"primaryIdentifier": [f"/properties/{p}" for p in ids]}
+        if TypeName in self.read_only:
+            schema["readOnlyProperties"] = [
+                f"/properties/{p}" for p in self.read_only[TypeName]
+            ]
+        return {"Schema": json.dumps(schema)}
 
     def get_template(self, StackName, TemplateStage):
         return {"TemplateBody": self.templates[StackName]}
@@ -817,14 +823,16 @@ def test_a_per_target_policy_is_compared_through_its_target(parity):
         ("DocumentQueue", ".Policy")
     ]
 
-    # And one Terraform wrote differently is a difference on the role.
+    # And one Terraform wrote differently is a difference on the role, at
+    # each inline policy's own path.
     props[("AWS::IAM::Role", "rt")] = {"Policies": [{"PolicyName": "other"}]}
     sqs = Sqs({cfn_q: policy(cfn_arn), tf_q: policy(tf_arn)})
     report = compare_sides(
         parity, cfn_side, tf_side, ReadingCloudControl(props), sqs=sqs, cfn=POLICY_CFN
     )
     assert [(who, prop) for who, prop, _ in report.differences] == [
-        ("Role", ".Policies")
+        ("Role", ".Policies[PolicyName=other]"),
+        ("Role", ".Policies[PolicyName=p]"),
     ]
 
 
@@ -892,15 +900,16 @@ def test_each_policy_is_decided_by_its_own_targets(parity):
 
 
 def test_a_list_difference_names_the_elements_that_differ(parity):
+    """A list with no key to pair by is reported at the list's path, naming
+    only the elements that differ."""
     found = parity.diff(
-        {"Policies": [{"PolicyName": "a"}, {"PolicyName": "b"}]},
-        {"Policies": [{"PolicyName": "a"}, {"PolicyName": "c"}]},
+        {"CorsRules": [{"MaxAge": 1}, {"MaxAge": 2}]},
+        {"CorsRules": [{"MaxAge": 1}, {"MaxAge": 3}]},
     )
     assert found == [
         (
-            ".Policies",
-            'only in cloudformation=[{"PolicyName": "b"}] '
-            'only in terraform=[{"PolicyName": "c"}]',
+            ".CorsRules",
+            'only in cloudformation=[{"MaxAge": 2}] only in terraform=[{"MaxAge": 3}]',
         )
     ]
 
@@ -915,3 +924,932 @@ def test_an_iam_policy_with_no_compared_role_is_still_one_sided(parity):
     )
     assert report.only_cfn == ["RolePolicy"]
     assert report.through_target == []
+
+
+# ------------------------------------------- the v0.6.17 full-stack comparison
+# The tests below are shaped on the differences a fresh pair of 0.6.17
+# deployments reported (one CloudFormation, one Terraform, same parameters),
+# none of which was a translator defect: each was a gap in this tool.
+
+COMMITTED_BASELINE = json.loads((SCRIPT.parent / "parity_baseline.json").read_text())[
+    "entries"
+]
+STREAM = f"arn:aws:dynamodb:us-west-2:{ACCOUNT}:table/{{}}/stream/{{}}"
+
+
+def compare_with(parity, cfn_side, tf_side, props, baseline=(), cfn=None):
+    return parity.compare(
+        cfn_side,
+        tf_side,
+        ReadingCloudControl(props),
+        Lambda(),
+        list(baseline),
+        log=lambda _: None,
+        cfn=cfn,
+    )
+
+
+def pair_props(rows):
+    """``{(type, cfn id): cfn props, (type, tf id): tf props}`` from
+    ``(logical id, type, cfn id, tf id, cfn props, tf props)`` rows."""
+    out = {}
+    for _lid, rtype, cid, tid, cprops, tprops in rows:
+        out[(rtype, cid)] = cprops
+        out[(rtype, tid)] = tprops
+    return out
+
+
+def sides(rows, cfn_names=None, tf_names=None):
+    cfn_side = (
+        [Resource_(stack_of(lid), leaf(lid), t, c) for lid, t, c, *_ in rows],
+        cfn_names or {"": "idp"},
+    )
+    tf_side = (
+        [Resource_(stack_of(lid), leaf(lid), t, x) for lid, t, _c, x, *_ in rows],
+        tf_names or {"": "tfidp"},
+    )
+    return cfn_side, tf_side
+
+
+def stack_of(identity):
+    return identity.rpartition("/")[0]
+
+
+def leaf(identity):
+    return identity.rpartition("/")[2]
+
+
+def Resource_(*args):
+    return sys.modules["_parity"].Resource(*args)
+
+
+def rule(targets):
+    return {"EventPattern": {"source": ["aws.states"]}, "Targets": targets}
+
+
+def target(**retry):
+    return {
+        "Id": "TrackWorkflowCompletion",
+        "Arn": f"arn:aws:lambda:us-west-2:{ACCOUNT}:function:fn",
+        "RetryPolicy": {"MaximumRetryAttempts": 185, **retry},
+    }
+
+
+def test_list_elements_are_paired_by_key_and_reported_at_their_own_path(parity):
+    """Terraform writes EventBridge's default MaximumEventAgeInSeconds (86400)
+    on a target; reported at the whole ``.Targets`` list it could not be
+    baselined without hiding every other target difference."""
+    found = parity.diff(
+        parity.normalise(rule([target()]), []),
+        parity.normalise(rule([target(MaximumEventAgeInSeconds=86400)]), []),
+    )
+    assert found == [
+        (
+            ".Targets[Id=TrackWorkflowCompletion].RetryPolicy.MaximumEventAgeInSeconds",
+            "only in terraform = 86400",
+        )
+    ]
+    entry = {
+        "type": "AWS::Events::Rule",
+        "path": ".Targets[*].RetryPolicy.MaximumEventAgeInSeconds",
+    }
+    assert parity.explained_by([entry], "AWS::Events::Rule", found[0][0])
+    # The entry covers that one property of any target, and nothing else.
+    for other in (
+        ".Targets[Id=TrackWorkflowCompletion].RetryPolicy.MaximumRetryAttempts",
+        ".Targets[Id=TrackWorkflowCompletion].Arn",
+        ".Targets",
+    ):
+        assert parity.explained_by([entry], "AWS::Events::Rule", other) is None
+
+
+def test_a_real_target_difference_is_still_reported_with_the_baseline(parity):
+    """The committed baseline explains the default, but not a retry count the
+    Terraform side got wrong, nor a target only one side has."""
+    rows = [
+        (
+            "WorkflowStateChangeRule",
+            "AWS::Events::Rule",
+            "idp-WorkflowStateChangeRule-1",
+            "tfidp-WorkflowStateChangeRule-1",
+            rule([target()]),
+            rule(
+                [
+                    target(MaximumEventAgeInSeconds=86400, MaximumRetryAttempts=3),
+                    {**target(), "Id": "Extra"},
+                ]
+            ),
+        )
+    ]
+    report = compare_with(parity, *sides(rows), pair_props(rows), COMMITTED_BASELINE)
+    assert [p for _, p, _ in report.differences] == [
+        ".Targets[Id=Extra]",
+        ".Targets[Id=TrackWorkflowCompletion].RetryPolicy.MaximumRetryAttempts",
+    ]
+    assert [p for _, p, _ in report.explained] == [
+        ".Targets[Id=TrackWorkflowCompletion].RetryPolicy.MaximumEventAgeInSeconds"
+    ]
+
+
+DIRECTORY_POLICY = {
+    "PolicyName": "terraform-resource-directory-read",
+    "PolicyDocument": {
+        "Statement": [
+            {
+                "Action": "s3:GetObject",
+                "Effect": "Allow",
+                "Resource": "arn:aws:s3:::tfidp-cfnbridge-1/terraform/dir.json",
+            }
+        ]
+    },
+}
+DIRECTORY_URL = "s3://tfidp-cfnbridge-1/terraform/cfn-resource-directory.json"
+
+
+def full_stack_rows(tf_role_policies=None, tf_env=None, tf_sub_email="a@x"):
+    """One resource per baseline entry, shaped like the 0.6.17 run."""
+    invite = {"EmailMessage": "Your username is {username}", "EmailSubject": "s"}
+    codebuild = {"Artifacts": {"Type": "NO_ARTIFACTS"}, "Name": "p"}
+    return [
+        (
+            "UserPool",
+            "AWS::Cognito::UserPool",
+            "us-west-2_cfn",
+            "us-west-2_tf",
+            {"AdminCreateUserConfig": {"InviteMessageTemplate": invite}},
+            {
+                "AdminCreateUserConfig": {
+                    "InviteMessageTemplate": {
+                        **invite,
+                        "SMSMessage": (
+                            "Your username is {username} and temporary "
+                            "password is {####}."
+                        ),
+                    }
+                }
+            },
+        ),
+        (
+            "DataMartRollupFunction",
+            "AWS::Lambda::Function",
+            "idp-DataMartRollup-1",
+            "tfidp-DataMartRollup-1",
+            {"Environment": {"Variables": {"LOG_LEVEL": "INFO"}}},
+            {
+                "Environment": {
+                    "Variables": {
+                        "LOG_LEVEL": "INFO",
+                        "IDP_TF_RESOURCE_DIRECTORY": DIRECTORY_URL,
+                        **(tf_env or {}),
+                    }
+                }
+            },
+        ),
+        (
+            "DataMartRollupFunctionRole",
+            "AWS::IAM::Role",
+            "idp-DataMartRollupRole-1",
+            "tfidp-DataMartRollupRole-1",
+            {"RoleName": "idp-DataMartRollupRole-1"},
+            {
+                "RoleName": "tfidp-DataMartRollupRole-1",
+                "Policies": [DIRECTORY_POLICY, *(tf_role_policies or [])],
+            },
+        ),
+        (
+            "AdminUser",
+            "AWS::Cognito::UserPoolUser",
+            "us-west-2_cfn|admin",
+            "us-west-2_tf|admin",
+            {
+                "UserAttributes": [
+                    {"Name": "sub", "Value": "3801f390-e021-70f2-80ac-87dc91088607"},
+                    {"Name": "email", "Value": "a@x"},
+                ]
+            },
+            {
+                "UserAttributes": [
+                    {"Name": "sub", "Value": "1811f3f0-5071-7042-28a5-58a4a3e3c67f"},
+                    {"Name": "email", "Value": tf_sub_email},
+                ]
+            },
+        ),
+        (
+            "WorkflowStateChangeRule",
+            "AWS::Events::Rule",
+            "idp-WorkflowStateChangeRule-1",
+            "tfidp-WorkflowStateChangeRule-1",
+            rule([target()]),
+            rule([target(MaximumEventAgeInSeconds=86400)]),
+        ),
+        (
+            "UICodeBuildProject",
+            "AWS::CodeBuild::Project",
+            "idp-UICodeBuild-1",
+            "tfidp-UICodeBuild-1",
+            codebuild,
+            {
+                **codebuild,
+                "Artifacts": {"Type": "NO_ARTIFACTS", "OverrideArtifactName": False},
+                "LogsConfig": {"S3Logs": {"Status": "DISABLED"}},
+            },
+        ),
+    ]
+
+
+def test_the_committed_baseline_explains_each_expected_difference(parity):
+    """Every committed entry explains a difference shaped like the one it was
+    written for, and none is stale."""
+    rows = full_stack_rows()
+    report = compare_with(parity, *sides(rows), pair_props(rows), COMMITTED_BASELINE)
+    assert report.differences == []
+    assert report.stale == []
+    assert sorted(p for _, p, _ in report.explained) == [
+        ".AdminCreateUserConfig.InviteMessageTemplate.SMSMessage",
+        ".Artifacts.OverrideArtifactName",
+        ".Environment.Variables.IDP_TF_RESOURCE_DIRECTORY",
+        ".LogsConfig",
+        ".Policies[PolicyName=terraform-resource-directory-read]",
+        ".Targets[Id=TrackWorkflowCompletion].RetryPolicy.MaximumEventAgeInSeconds",
+        ".UserAttributes[Name=sub].Value",
+    ]
+    assert report.ok
+
+
+def test_the_committed_baseline_hides_no_neighbouring_difference(parity):
+    """A second Terraform-only inline policy, another Terraform-only variable
+    and a different email address are each still a finding."""
+    rows = full_stack_rows(
+        tf_role_policies=[{"PolicyName": "extra", "PolicyDocument": {}}],
+        tf_env={"IDP_OTHER": "x"},
+        tf_sub_email="b@x",
+    )
+    report = compare_with(parity, *sides(rows), pair_props(rows), COMMITTED_BASELINE)
+    assert sorted((who, p) for who, p, _ in report.differences) == [
+        ("AdminUser", ".UserAttributes[Name=email].Value"),
+        ("DataMartRollupFunction", ".Environment.Variables.IDP_OTHER"),
+        ("DataMartRollupFunctionRole", ".Policies[PolicyName=extra]"),
+    ]
+
+
+def test_a_map_of_empty_strings_is_no_map(parity):
+    """The REST API's OPTIONS method has ``ResponseTemplates: {application/json:
+    ""}``; the translator drops the empty template and so the map."""
+
+    def method(templates=None):
+        response = {"StatusCode": "200"}
+        if templates is not None:
+            response["ResponseTemplates"] = templates
+        return {"Integration": {"Type": "MOCK", "IntegrationResponses": [response]}}
+
+    same = parity.diff(
+        parity.normalise(method({"application/json": ""}), []),
+        parity.normalise(method(), []),
+    )
+    assert same == []
+    # A template with content is still a difference, at its response's path.
+    found = parity.diff(
+        parity.normalise(method({"application/json": "{}"}), []),
+        parity.normalise(method(), []),
+    )
+    assert [p for p, _ in found] == [
+        ".Integration.IntegrationResponses[StatusCode=200].ResponseTemplates"
+    ]
+
+
+def test_a_stack_arn_ends_in_one_placeholder_on_both_sides(parity):
+    """CloudFormation's stack ARN ends in the stack id, the Terraform side's in
+    ``terraform`` (the StackId the bridge sends); a grant on a different
+    stack is still a difference."""
+    cfn_arn = f"{ARN}/idp/aee9b820-f5be-11f1-ba7c-06dc508105f1"
+
+    def role(resource):
+        statement = {
+            "Action": "cloudformation:DescribeStacks",
+            "Effect": "Allow",
+            "Resource": resource,
+        }
+        return {
+            "Policies": [
+                {
+                    "PolicyName": "Policy0",
+                    "PolicyDocument": json.dumps({"Statement": [statement]}),
+                }
+            ]
+        }
+
+    subs = parity.Substitutions([("idp", "<STACK>"), ("tfidp", "<STACK>")])
+    assert (
+        parity.diff(
+            parity.normalise(role(cfn_arn), subs),
+            parity.normalise(role(f"{ARN}/tfidp/terraform"), subs),
+        )
+        == []
+    )
+    found = parity.diff(
+        parity.normalise(role(cfn_arn), subs),
+        parity.normalise(role(f"{ARN}/other/terraform"), subs),
+    )
+    assert [p for p, _ in found] == [
+        ".Policies[PolicyName=Policy0].PolicyDocument.Statement"
+    ]
+
+
+CFN_DOMAIN, TF_DOMAIN = "d3g6qcbortvppt.cloudfront.net", "d1dybkk00doti6.cloudfront.net"
+CFN_URL = "https://x4uipafy7rkhemnxt42mcjj3ki0eiisj.lambda-url.us-west-2.on.aws/"
+TF_URL = "https://2ozz5uk7onedg6fefoqo2kanyy0oohaz.lambda-url.us-west-2.on.aws/"
+BDA = f"arn:aws:bedrock:us-west-2:{ACCOUNT}:data-automation-project/{{}}"
+GENERATED_SCHEMAS = {
+    "AWS::CloudFront::Distribution": ["Id", "DomainName"],
+    "AWS::Lambda::Url": ["FunctionArn", "FunctionUrl"],
+    "AWS::DynamoDB::Table": ["Arn", "StreamArn"],
+    "AWS::ApiGateway::RestApi": ["RestApiId", "RootResourceId"],
+}
+GENERATED_TEMPLATE = {
+    "Resources": {
+        "OCRFunction": {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+                "Environment": {
+                    "Variables": {
+                        "BDA_OCR_PROJECT_ARN": {
+                            "Fn::If": [
+                                "ShouldCreateBDAOCRProject",
+                                {"Fn::GetAtt": ["BDAOCRProject", "ProjectArn"]},
+                                "",
+                            ]
+                        }
+                    }
+                }
+            },
+        }
+    }
+}
+
+
+def generated_rows(tf_origin=None, tf_region="us-west-2"):
+    """Each generated attribute of the 0.6.17 run, on its own resource and
+    where another resource holds it."""
+
+    def per_side(domain, url, stream, root, bda, origin):
+        site = f"https://{domain}"
+        return {
+            "dist": {"DomainName": domain, "DistributionConfig": {"Enabled": True}},
+            "url": {"FunctionUrl": url, "AuthType": "AWS_IAM"},
+            "bucket": {
+                "CorsConfiguration": {
+                    "CorsRules": [
+                        {
+                            "AllowedMethods": ["GET", "PUT"],
+                            "AllowedOrigins": ["http://localhost:3000", origin or site],
+                        }
+                    ]
+                }
+            },
+            "codebuild": {
+                "Environment": {
+                    "EnvironmentVariables": [
+                        {"Name": "VITE_CLOUDFRONT_DOMAIN", "Value": f"{site}/"},
+                        {"Name": "VITE_STREAM_URL", "Value": url},
+                        {"Name": "VITE_REGION", "Value": "us-west-2"},
+                    ]
+                }
+            },
+            "pool": {
+                "AdminCreateUserConfig": {
+                    "InviteMessageTemplate": {
+                        "EmailMessage": f"log in here:\n<p>     {site}/\n<p>Thanks"
+                    }
+                }
+            },
+            "client": {"CallbackURLs": [site, f"{site}/"]},
+            "table": {"StreamArn": stream, "TableName": "x"},
+            "mapping": {"EventSourceArn": stream, "BatchSize": 10},
+            "api": {"RootResourceId": root, "Name": "api"},
+            "resource": {"ParentId": root, "PathPart": "op"},
+            "fn": {"Environment": {"Variables": {"BDA_OCR_PROJECT_ARN": bda}}},
+        }
+
+    cfn = per_side(
+        CFN_DOMAIN,
+        CFN_URL,
+        STREAM.format("idp-UsersTable-1", "2026-12-11T23:58:59.748"),
+        "wu8bhnsak1",
+        BDA.format("8467e35533b0"),
+        None,
+    )
+    tf = per_side(
+        TF_DOMAIN,
+        TF_URL,
+        STREAM.format("tfidp-UsersTable-1", "2026-12-12T01:39:12.428"),
+        "r0zl9dof41",
+        BDA.format("eab639b90333"),
+        tf_origin,
+    )
+    tf["codebuild"]["Environment"]["EnvironmentVariables"][2]["Value"] = tf_region
+    layout = [
+        ("CloudFrontDistribution", "AWS::CloudFront::Distribution", "dist"),
+        ("ChatStreamProcessorUrl", "AWS::Lambda::Url", "url"),
+        ("InputBucket", "AWS::S3::Bucket", "bucket"),
+        ("UICodeBuildProject", "AWS::CodeBuild::Project", "codebuild"),
+        ("UserPool", "AWS::Cognito::UserPool", "pool"),
+        ("UserPoolClient", "AWS::Cognito::UserPoolClient", "client"),
+        ("UsersTable", "AWS::DynamoDB::Table", "table"),
+        (
+            "UserSyncFunctionDynamoDBStream",
+            "AWS::Lambda::EventSourceMapping",
+            "mapping",
+        ),
+        ("HttpApi", "AWS::ApiGateway::RestApi", "api"),
+        ("HttpApiOpResource", "AWS::ApiGateway::Resource", "resource"),
+        ("OCRFunction", "AWS::Lambda::Function", "fn"),
+    ]
+    rows = [
+        (lid, rtype, f"idp-{lid}-c1", f"tfidp-{lid}-t1", cfn[k], tf[k])
+        for lid, rtype, k in layout
+    ]
+    rows.append(
+        (
+            "BDAOCRProject",
+            "Custom::BDAOCRProject",
+            "bda-ocr-project:idp",
+            "bda-ocr-project:tfidp",
+            {},
+            {},
+        )
+    )
+    return rows
+
+
+def test_generated_attributes_of_paired_resources_are_placeholders(parity):
+    """A read-only property in the type's schema is generated by the service,
+    so it differs on every pair, and so does every value holding it: a CORS
+    origin, a CodeBuild variable, an invitation email, callback URLs, an event
+    source mapping, a child resource's parent. A custom resource's attribute
+    is recognised where the template takes it with GetAtt."""
+    rows = generated_rows()
+    cfn = SchemaCfn({}, {"idp": GENERATED_TEMPLATE}, read_only=GENERATED_SCHEMAS)
+    report = compare_with(parity, *sides(rows), pair_props(rows), cfn=cfn)
+    assert report.differences == []
+    assert report.compared == 11
+    assert report.ok
+
+
+def test_a_writable_difference_beside_a_generated_attribute_is_reported(parity):
+    """An origin that is not the deployment's own domain, and a CodeBuild
+    variable that is configuration rather than a generated value, are still
+    findings."""
+    rows = generated_rows(tf_origin="https://elsewhere.example.com", tf_region="x")
+    cfn = SchemaCfn({}, {"idp": GENERATED_TEMPLATE}, read_only=GENERATED_SCHEMAS)
+    report = compare_with(parity, *sides(rows), pair_props(rows), cfn=cfn)
+    assert sorted((who, p) for who, p, _ in report.differences) == [
+        ("InputBucket", ".CorsConfiguration.CorsRules"),
+        (
+            "UICodeBuildProject",
+            ".Environment.EnvironmentVariables[Name=VITE_REGION].Value",
+        ),
+    ]
+
+
+NESTED_CFN_NAMES = {
+    "": "idp",
+    "PATTERNSTACK": "idp-PATTERNSTACK-1AB2C3",
+    "FeaturePlatformStack": "idp-FeaturePlatformStack-9ZY8XW",
+    "DOCUMENTKB": "idp-DOCUMENTKB-1E2UQ7M8CIBLN",
+}
+NESTED_TF_NAMES = {
+    "": "tfidp",
+    "PATTERNSTACK": "tfidp-PATTERNSTACK",
+    "FeaturePlatformStack": "tfidp-FeaturePlatformStack",
+    "DOCUMENTKB": "tfidp-DOCUMENTKB",
+}
+S3V = f"arn:aws:s3vectors:us-west-2:{ACCOUNT}:bucket/{{}}-s3-vectors"
+DDB = f"arn:aws:dynamodb:us-west-2:{ACCOUNT}:table/{{}}-FeaturePlatformStack-*"
+
+
+def nested_rows(tf_grant_stack="tfidp"):
+    def role(resource):
+        return {
+            "Policies": [
+                {
+                    "PolicyName": "Policy9",
+                    "PolicyDocument": {
+                        "Statement": [{"Effect": "Allow", "Resource": resource}]
+                    },
+                }
+            ]
+        }
+
+    def alarm(stack):
+        return {"AlarmDescription": f"list on the /{stack}-PATTERNSTACK prefix"}
+
+    return [
+        (
+            "AgentChatProcessorFunctionRole",
+            "AWS::IAM::Role",
+            "rc1",
+            "rt1",
+            role(DDB.format("idp")),
+            role(DDB.format(tf_grant_stack)),
+        ),
+        (
+            "AssessmentConfidenceUnavailableAlarm",
+            "AWS::CloudWatch::Alarm",
+            "ac1",
+            "at1",
+            alarm("idp"),
+            alarm("tfidp"),
+        ),
+        (
+            "DOCUMENTKB/KnowledgeBaseServiceRole",
+            "AWS::IAM::Role",
+            "kc1",
+            "kt1",
+            role(S3V.format("idp-documentkb-1e2uq7m8cibln")),
+            role(S3V.format("tfidp-documentkb")),
+        ),
+    ]
+
+
+def test_nested_stack_names_read_the_same_on_both_sides(parity):
+    """CloudFormation's nested names carry a random suffix and Terraform's do
+    not, so a value the template builds from ``${AWS::StackName}-<logical id>``
+    matched the Terraform nested name and not the CloudFormation one; and an S3
+    vector bucket's name is the nested stack's name lowercased."""
+    rows = nested_rows()
+    report = compare_with(
+        parity,
+        *sides(rows, NESTED_CFN_NAMES, NESTED_TF_NAMES),
+        pair_props(rows),
+    )
+    assert report.differences == []
+    # A grant on another stack's tables is still a finding.
+    rows = nested_rows(tf_grant_stack="other")
+    report = compare_with(
+        parity,
+        *sides(rows, NESTED_CFN_NAMES, NESTED_TF_NAMES),
+        pair_props(rows),
+    )
+    assert [(who, p) for who, p, _ in report.differences] == [
+        (
+            "AgentChatProcessorFunctionRole",
+            ".Policies[PolicyName=Policy9].PolicyDocument.Statement",
+        )
+    ]
+
+
+def test_a_wait_condition_handle_is_not_compared(parity):
+    """Its physical id is a presigned URL Cloud Control refuses, and it holds
+    no configuration; it was listed as refused, which failed the run."""
+    url = "https://cloudformation-waitcondition-us-west-2.s3.amazonaws.com/x"
+    rows = [
+        (
+            "ExternalIdentityProviderReady",
+            "AWS::CloudFormation::WaitConditionHandle",
+            f"{url}?sig=1",
+            f"{url}?sig=2",
+            {},
+            {},
+        )
+    ]
+    report = parity.compare(
+        *sides(rows), ReadingCloudControl({}), Lambda(), [], log=lambda _: None
+    )
+    assert report.refused == []
+    assert report.compared == 0
+    assert report.ok
+
+
+def test_a_failed_template_read_leaves_custom_attributes_as_differences(parity):
+    """The template is read for a custom resource's attributes only in a stack
+    that holds one; a read that fails there does not stop the run, and the
+    values holding the attribute are reported rather than hidden."""
+
+    class Denied(SchemaCfn):
+        def get_template(self, StackName, TemplateStage):
+            raise ClientError("AccessDenied")
+
+    rows = generated_rows()
+    cfn = Denied({}, {}, read_only=GENERATED_SCHEMAS)
+    lines = []
+    report = parity.compare(
+        *sides(rows),
+        ReadingCloudControl(pair_props(rows)),
+        Lambda(),
+        [],
+        log=lines.append,
+        cfn=cfn,
+    )
+    assert [(who, p) for who, p, _ in report.differences] == [
+        ("OCRFunction", ".Environment.Variables.BDA_OCR_PROJECT_ARN")
+    ]
+    assert any("template of the main stack not read" in line for line in lines)
+    # A stack with no custom resource on both sides has its template not read.
+    asked = []
+
+    class Counting(SchemaCfn):
+        def get_template(self, StackName, TemplateStage):
+            asked.append(StackName)
+            return super().get_template(StackName, TemplateStage)
+
+    no_custom = [r for r in rows if not r[1].startswith("Custom::")]
+    compare_with(
+        parity,
+        *sides(no_custom),
+        pair_props(no_custom),
+        cfn=Counting({}, {"idp": {}}, read_only=GENERATED_SCHEMAS),
+    )
+    assert asked == []
+
+
+def test_a_map_of_nulls_is_no_map(parity):
+    """Cloud Control reads CloudFormation's OPTIONS method back with
+    ``ResponseTemplates: {"application/json": null}`` where the template wrote
+    ``""`` (the 0.6.18 full-stack run); the translator drops the map."""
+
+    def method(templates=None):
+        response = {"StatusCode": "200"}
+        if templates is not None:
+            response["ResponseTemplates"] = templates
+        return {"Integration": {"Type": "MOCK", "IntegrationResponses": [response]}}
+
+    assert (
+        parity.diff(
+            parity.normalise(method({"application/json": None}), []),
+            parity.normalise(method(), []),
+        )
+        == []
+    )
+    # A map holding one real template beside a null is still a map.
+    found = parity.diff(
+        parity.normalise(method({"application/json": None, "text/plain": "x"}), []),
+        parity.normalise(method(), []),
+    )
+    assert [p for p, _ in found] == [
+        ".Integration.IntegrationResponses[StatusCode=200].ResponseTemplates"
+    ]
+
+
+KEY_CHOICE = {
+    "Fn::If": [
+        "UseSuppliedKmsKey",
+        {"Fn::GetAtt": ["CustomerManagedKmsKeyCheck", "KeyArn"]},
+        {"Ref": "CustomerManagedEncryptionKey"},
+    ]
+}
+KEY_TEMPLATE = {
+    "Conditions": {
+        "UseSuppliedKmsKey": {
+            "Fn::Not": [{"Fn::Equals": [{"Ref": "CustomerManagedKmsKeyArn"}, ""]}]
+        }
+    },
+    "Resources": {
+        "McpCallerSigningSecret": {
+            "Type": "AWS::SecretsManager::Secret",
+            "Properties": {"KmsKeyId": KEY_CHOICE},
+        },
+        **{
+            name: {
+                "Type": "AWS::S3::Bucket",
+                "Properties": {
+                    "BucketEncryption": {
+                        "ServerSideEncryptionConfiguration": [
+                            {
+                                "ServerSideEncryptionByDefault": {
+                                    "SSEAlgorithm": "aws:kms",
+                                    "KMSMasterKeyID": KEY_CHOICE,
+                                }
+                            }
+                        ]
+                    }
+                },
+            }
+            for name in ("InputBucket", "OutputBucket")
+        },
+    },
+}
+SUPPLIED_KEY_ARN = (
+    f"arn:aws:kms:us-west-2:{ACCOUNT}:key/9999aaaa-8888-bbbb-7777-cccc6666dddd"
+)
+
+
+class KeyCfn(SchemaCfn):
+    """The template above, and the main stack's parameters as DescribeStacks
+    reports them (``None``: DescribeStacks fails)."""
+
+    def __init__(self, supplied="", parameters=True):
+        super().__init__({}, {"idp": KEY_TEMPLATE})
+        self.supplied, self.parameters = supplied, parameters
+
+    def describe_stacks(self, StackName):
+        if not self.parameters:
+            raise ClientError("AccessDenied")
+        assert StackName == "idp"
+        return {
+            "Stacks": [
+                {
+                    "StackName": "idp",
+                    "StackId": f"{ARN}/idp/aee9b820-f5be-11f1-ba7c-06dc508105f1",
+                    "Parameters": [
+                        {
+                            "ParameterKey": "CustomerManagedKmsKeyArn",
+                            "ParameterValue": self.supplied,
+                        }
+                    ],
+                }
+            ]
+        }
+
+
+def key_rows(cfn_key=KEY_ID, tf_key=f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"):
+    """The 0.6.18 run's shape: CloudFormation's ``!Ref`` of the stack's key
+    stores its key id, the Terraform side stores the key ARN, in a secret's
+    ``KmsKeyId`` and in every bucket's default encryption."""
+
+    def bucket(key):
+        default = {"SSEAlgorithm": "aws:kms"}
+        if key is None:
+            default = {"SSEAlgorithm": "AES256"}
+        else:
+            default["KMSMasterKeyID"] = key
+        return {
+            "BucketEncryption": {
+                "ServerSideEncryptionConfiguration": [
+                    {
+                        "BlockedEncryptionTypes": {"EncryptionType": ["SSE-C"]},
+                        "BucketKeyEnabled": False,
+                        "ServerSideEncryptionByDefault": default,
+                    }
+                ]
+            }
+        }
+
+    tf_secret_key = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"
+    return [
+        (
+            "CustomerManagedEncryptionKey",
+            "AWS::KMS::Key",
+            KEY_ID,
+            TF_KEY_ID,
+            {"KeyId": KEY_ID},
+            {"KeyId": TF_KEY_ID},
+        ),
+        (
+            "CustomerManagedKmsKeyCheck",
+            "Custom::CustomerManagedKmsKeyCheck",
+            "kms-key-check-idp",
+            "kms-key-check-tfidp",
+            {},
+            {},
+        ),
+        (
+            "McpCallerSigningSecret",
+            "AWS::SecretsManager::Secret",
+            f"arn:aws:secretsmanager:us-west-2:{ACCOUNT}:secret:idp-signing-AbCdEf",
+            f"arn:aws:secretsmanager:us-west-2:{ACCOUNT}:secret:tfidp-signing-GhIjKl",
+            {"KmsKeyId": KEY_ID},
+            {"KmsKeyId": tf_secret_key},
+        ),
+        (
+            "InputBucket",
+            "AWS::S3::Bucket",
+            "idp-in",
+            "tfidp-in",
+            bucket(cfn_key),
+            bucket(tf_key),
+        ),
+        (
+            "OutputBucket",
+            "AWS::S3::Bucket",
+            "idp-out",
+            "tfidp-out",
+            bucket(cfn_key),
+            bucket(tf_key),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "parameters", [True, False], ids=["condition-read", "condition-unknown"]
+)
+def test_the_stacks_own_key_reads_the_same_whichever_spelling_each_side_holds(
+    parity, parameters
+):
+    """The 0.6.18 full-stack run reported every bucket's default encryption:
+    the secret's ``KmsKeyId`` sits under ``!If [UseSuppliedKmsKey, !GetAtt
+    CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]``,
+    and the GetAtt branch was taken as authoritative although the stack took
+    the other one, so the Terraform key ARN was named after the custom
+    resource's attribute while CloudFormation's key id kept the key's own
+    placeholder. Whether the condition is read from the parameters or cannot
+    be, the default configuration compares equal."""
+    rows = key_rows()
+    report = compare_with(
+        parity, *sides(rows), pair_props(rows), cfn=KeyCfn(parameters=parameters)
+    )
+    assert report.differences == []
+    assert report.compared == 4
+
+
+def test_a_supplied_key_reads_the_same_on_both_sides(parity):
+    rows = key_rows(cfn_key=SUPPLIED_KEY_ARN, tf_key=SUPPLIED_KEY_ARN)
+    for row in rows:
+        if row[0] == "McpCallerSigningSecret":
+            row[4]["KmsKeyId"] = row[5]["KmsKeyId"] = SUPPLIED_KEY_ARN
+    report = compare_with(
+        parity, *sides(rows), pair_props(rows), cfn=KeyCfn(supplied=SUPPLIED_KEY_ARN)
+    )
+    assert report.differences == []
+
+
+@pytest.mark.parametrize(
+    "tf_key",
+    [SUPPLIED_KEY_ARN, None],
+    ids=["another-key", "sse-s3"],
+)
+@pytest.mark.parametrize(
+    "parameters", [True, False], ids=["condition-read", "condition-unknown"]
+)
+def test_a_real_encryption_difference_is_still_reported(parity, tf_key, parameters):
+    """A bucket encrypted with a different key, or with SSE-S3 rather than
+    KMS, on the Terraform side is a finding at its own path."""
+    rows = key_rows()
+    rows[-1] = rows[-1][:5] + (key_rows(tf_key=tf_key)[-1][5],)
+    report = compare_with(
+        parity, *sides(rows), pair_props(rows), cfn=KeyCfn(parameters=parameters)
+    )
+    assert [(who, p) for who, p, _ in report.differences] == [
+        ("OutputBucket", ".BucketEncryption.ServerSideEncryptionConfiguration")
+    ]
+
+
+def test_an_if_branch_counts_only_when_the_deployment_took_it(parity):
+    attr = ("CustomerManagedKmsKeyCheck", "KeyArn")
+    assert parity._custom_attribute(KEY_CHOICE, {"UseSuppliedKmsKey": True}) == attr
+    assert parity._custom_attribute(KEY_CHOICE, {"UseSuppliedKmsKey": False}) is None
+    # Unknown, beside a reference to another resource: not the attribute.
+    assert parity._custom_attribute(KEY_CHOICE, {}) is None
+    # Unknown, beside a literal (identical on both sides): the attribute.
+    literal = {"Fn::If": ["C", "", {"Fn::GetAtt": ["P", "ProjectArn"]}]}
+    assert parity._custom_attribute(literal, {}) == ("P", "ProjectArn")
+    assert parity._custom_attribute(literal, {"C": True}) is None
+
+
+def test_conditions_are_evaluated_from_the_parameters(parity):
+    section = {
+        "Supplied": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Key"}, ""]}]},
+        "East": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
+        "Both": {"Fn::And": [{"Condition": "Supplied"}, {"Condition": "East"}]},
+        "Either": {"Fn::Or": [{"Condition": "Supplied"}, {"Condition": "Masked"}]},
+        "Masked": {"Fn::Equals": [{"Ref": "Secret"}, "x"]},
+        "Loop": {"Condition": "Loop"},
+    }
+    params = {"Key": "", "AWS::Region": "us-west-2"}
+    assert parity.resolve_conditions(section, params) == {
+        "Supplied": False,
+        "East": False,
+        "Both": False,
+    }
+    params = {"Key": "arn", "AWS::Region": "us-east-1"}
+    assert parity.resolve_conditions(section, params) == {
+        "Supplied": True,
+        "East": True,
+        "Both": True,
+        "Either": True,
+    }
+
+
+def test_a_key_arn_is_its_key_id_before_any_name_is_replaced(parity):
+    """A key ARN that some other substitution names must still read as the
+    key it is."""
+    arn = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"
+    subs = parity.Substitutions(
+        [(KEY_ID, "<Key>"), (TF_KEY_ID, "<Key>"), (arn, "<Other.KeyArn>")]
+    )
+    assert parity.normalise(arn, subs) == parity.normalise(KEY_ID, subs) == "<Key>"
+
+
+def test_a_paired_physical_id_is_never_renamed_as_an_attribute(parity):
+    """Even when the condition says the GetAtt branch was taken (the Terraform
+    side's parameters may differ), a value that is a paired resource's own id,
+    or the ARN of a key whose id is one, keeps that resource's name."""
+    arn = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{TF_KEY_ID}"
+    found = parity.custom_attribute_values(
+        {"KmsKeyId": KEY_CHOICE},
+        {"KmsKeyId": KEY_ID},
+        {"KmsKeyId": arn},
+        lambda _lid: "CustomerManagedKmsKeyCheck",
+        {"UseSuppliedKmsKey": True},
+        {KEY_ID, TF_KEY_ID},
+    )
+    assert found == []
+    other = f"arn:aws:kms:us-west-2:{ACCOUNT}:key/{SUPPLIED_KEY_ARN[-36:]}"
+    found = parity.custom_attribute_values(
+        {"KmsKeyId": KEY_CHOICE},
+        {"KmsKeyId": SUPPLIED_KEY_ARN},
+        {"KmsKeyId": other.replace("9999", "8888")},
+        lambda _lid: "CustomerManagedKmsKeyCheck",
+        {"UseSuppliedKmsKey": True},
+        {KEY_ID, TF_KEY_ID},
+    )
+    assert [tag for *_, tag in found] == ["<CustomerManagedKmsKeyCheck.KeyArn>"]

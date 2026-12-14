@@ -15,19 +15,25 @@ extension point — FIRST in the workflow, before the BDA/pipeline routing — w
 
 What it does, per document:
   1. Resolve the document (compressed reference -> Working bucket JSON).
-  2. RE-ENTRANCY GUARD: if the document's name already carries the REDACTED
-     marker (stem ends with e.g. "(REDACTED)"), do nothing (halt=false). This is
-     the hard stop against an infinite redaction loop — the redacted copy we
-     write lands back in the Input bucket and re-triggers processing, and MUST
-     NOT be redacted again. Belt-and-suspenders on top of the companion config
-     version having no preprocessing hook.
-  3. Read this hook's settings from the dispatcher-flattened `argsMap` (generic
+  2. Read this hook's settings from the dispatcher-flattened `argsMap` (generic
      key/value args on the `preprocessing` section): mode, companion_config_version,
      model_id/model_provider, redaction_mode, detection_dpi, store_mapping. This
      keeps the preprocessing step hook-agnostic — no PII-specific config fields.
+  3. RE-ENTRANCY GUARD: do nothing (halt=false) for a redacted copy this hook
+     wrote, recognised by the `submission-source` metadata the hook stamps on it
+     (or, for a copy written before that, the companion profile plus the
+     REDACTED marker in its name). The copy lands back in the Input bucket and
+     re-triggers processing, and MUST NOT be redacted again. The primary guard
+     is that the companion profile has no preprocessing hook, so this hook never
+     sees a copy; this is the stop against a loop when it does. The name alone
+     never exempts a document: an upload is redacted whatever it is called.
   4. Run the vendored pii-anonymizer detector+redactor over the source document
      (PDFs go through the image path -> redacted PDF; text/office paths keep
      their native type) writing a redacted copy to a Working-bucket scratch key.
+     A document the hook cannot redact (an unsupported format) stops the run in
+     redactcopy_and_stop mode — it must not continue unredacted — and passes
+     through with a warning in redactcopy_and_continue mode, where the original
+     is processed anyway.
   5. Copy the redacted copy into the Input bucket beside the original with the
      REDACTED marker in its name (e.g. report(REDACTED).pdf), stamping S3
      metadata `config-version=<companion version>` so the spawned execution
@@ -85,10 +91,17 @@ _AUDIT_TABLE = os.environ.get("AUDIT_TABLE_NAME", "")
 # read via the feature API's RBAC-gated route.
 _MAPPING_TABLE = os.environ.get("MAPPING_TABLE_NAME", "")
 # Marker suffix appended to the redacted copy's document id / key stem, e.g.
-# `report.pdf` -> `report(REDACTED).pdf`. The re-entrancy guard refuses to run
-# on any key whose stem already ends with this marker (prevents an infinite
-# redaction loop, since the copy re-enters the Input bucket).
+# `report.pdf` -> `report(REDACTED).pdf`. The re-entrancy guard skips a key whose
+# name carries this marker only as a fallback for older copies, and only together
+# with the companion profile (see _is_hook_written_copy): the name is chosen by
+# whoever uploads, so on its own it exempts nothing.
 _REDACTED_SUFFIX = os.environ.get("REDACTED_SUFFIX", "(REDACTED)")
+# The ``submission-source`` metadata stamped on every redacted copy. It names this
+# hook as one of the deployment's own producers (held equal to
+# ``idp_common.config.prefix_mappings.SUBMISSION_SOURCE_PII_ANONYMIZER`` by
+# ``tests/test_handler.py``), which exempts the copy from prefix mappings, and it
+# is how the re-entrancy guard recognises a copy (``_is_hook_written_copy``).
+_SUBMISSION_SOURCE = "pii-anonymizer"
 # Fallback companion version name if the hook args omit one.
 _DEFAULT_COMPANION_VERSION = os.environ.get(
     "DEFAULT_COMPANION_CONFIG_VERSION", "default"
@@ -481,17 +494,52 @@ def _stem_ext(key: str) -> tuple[str, str]:
 
 
 def _is_redacted_key(input_key: str) -> bool:
-    """Belt-and-suspenders re-entrancy guard: True if this key looks like a
-    redacted copy (stem ends with the marker).
+    """True if this key's stem ends with the REDACTED marker, the shape of a key
+    ``_redacted_input_key`` writes.
 
-    The PRIMARY guard against infinite redaction is that the redacted copy is
-    stamped with the COMPANION config version, which has NO preprocessing hook —
-    so this hook never runs on a copy. This filename check is a secondary
-    safety net. It is fail-SAFE: a user who literally names a source
-    `report(REDACTED).pdf` is passed through un-redacted (redaction skipped),
-    which never leaks PII — it just doesn't redact that oddly-named file."""
+    Not a guard on its own: the uploader chooses the name, and skipping
+    redaction for any document named ``report(REDACTED).pdf`` would process it
+    unredacted under the profile whose purpose is redaction. It is one of the two
+    signals the fallback in ``_is_hook_written_copy`` requires."""
     stem, _ = _stem_ext(input_key.lstrip("/"))
     return stem.endswith(_REDACTED_SUFFIX)
+
+
+def _is_hook_written_copy(
+    document: Dict[str, Any], input_key: str, companion_version: str
+) -> bool:
+    """Re-entrancy guard: True for a redacted copy this hook wrote.
+
+    The PRIMARY guard against a redaction loop is that the companion profile has
+    no preprocessing hook, so this hook never runs on a copy. This check is the
+    stop for a copy that reaches it anyway (for example under a pair made before
+    the Config Pairing wizard switched preprocessing off on the companion).
+
+    A copy is recognised by the ``submission-source`` metadata the hook writes on
+    it (``_SUBMISSION_SOURCE``), which intake records on the document as
+    ``submission_source``. A browser upload cannot set that key: the web upload is
+    a presigned POST whose policy lists every field it accepts (see
+    ``idp_common.config.prefix_mappings``). It does not depend on the copy's name
+    or on which profile's hook arguments are in force, so it holds however the
+    profiles are paired.
+
+    Copies written before the hook stamped ``submission-source`` lack it. For
+    those the fallback is a document processed under the companion profile (the
+    hook stamps it on every copy) whose name also carries the marker. The profile
+    is what makes that skip safe: under the initiating profile a document is
+    redacted whatever it is named, and an uploader who chose the companion
+    profile directly has chosen no redaction. The marker keeps the fallback from
+    skipping originals where the companion profile is the initiating profile
+    itself (``companion_config_version`` unset, so ``default``, on a hook
+    registered on ``default``)."""
+    if document.get("submission_source") == _SUBMISSION_SOURCE:
+        return True
+    config_version = document.get("config_version")
+    return (
+        bool(config_version)
+        and config_version == companion_version
+        and _is_redacted_key(input_key)
+    )
 
 
 def _collapsed(value: str) -> str:
@@ -706,15 +754,12 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     if not input_key:
         return _skip(document_id, "document has no input_key")
 
-    # (2) RE-ENTRANCY GUARD — never redact a redacted copy. Fail closed.
-    if _is_redacted_key(input_key):
-        return _skip(document_id, "input is already a redacted copy (REDACTED marker)")
-
-    # (3) settings from the hook's generic args (the dispatcher-flattened
+    # (2) settings from the hook's generic args (the dispatcher-flattened
     # argsMap). This keeps the pipeline hook-agnostic — all PII specifics live
     # in the hook's args, not in named config fields.
     args = event.get("argsMap") or {}
-    version = document.get("config_version") or _DEFAULT_COMPANION_VERSION
+    raw_version = document.get("config_version")
+    version = raw_version or _DEFAULT_COMPANION_VERSION
     mode = args.get("mode") or _MODE_STOP
     if mode not in _VALID_MODES:
         logger.warning("Unknown mode %r; defaulting to %s", mode, _MODE_STOP)
@@ -725,15 +770,61 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     store_mapping = str(args.get("store_mapping", "false")).lower() == "true"
     pii_config = _build_pii_config(args)
 
+    # (3) RE-ENTRANCY GUARD — never redact a redacted copy this hook wrote. The
+    # copy is identified by metadata the hook writes, not by its name alone (see
+    # _is_hook_written_copy).
+    if _is_hook_written_copy(document, input_key, companion_version):
+        logger.warning(
+            "Profile %r runs this preprocessing hook on a redacted copy; the "
+            "companion profile should not run it (run the Config Pairing wizard "
+            "again to switch it off).",
+            raw_version,
+        )
+        return _skip(document_id, "input is a redacted copy written by this hook")
+    if _is_redacted_key(input_key):
+        logger.info(
+            "%s carries the REDACTED marker but is not a copy this hook wrote; "
+            "redacting it like any other document",
+            input_key,
+        )
+
     if not _INPUT_BUCKET or not _WORKING_BUCKET:
+        if mode == _MODE_STOP:
+            raise RuntimeError(
+                f"Cannot redact {input_key}: the hook's INPUT_BUCKET/WORKING_BUCKET "
+                "environment is not set. (Failing rather than passing it through: "
+                "an unredacted document must not continue.)"
+            )
         return _skip(document_id, "INPUT_BUCKET/WORKING_BUCKET env not set")
 
     # (4) redact to a Working-bucket scratch key
     redaction = _redact_to_scratch(document, pii_config, document_id or "doc")
     if redaction is None:
-        # Unsupported format. Do NOT halt — let the original process normally
-        # rather than silently dropping the document.
-        return _skip(document_id, "unsupported format; passed through unredacted")
+        # Unsupported format: no redacted copy exists.
+        ext = _ext_of(input_key)
+        if mode == _MODE_STOP:
+            # Stop mode processes only a redacted copy, so the original must not
+            # continue; the shipped preset's onError=fail stops the run here,
+            # the same outcome as the legacy .doc refusal.
+            raise RuntimeError(
+                f"Cannot redact {input_key}: .{ext or '(no extension)'} is not a "
+                "format this hook can redact, so the document was not processed. "
+                "Supported: PDF, .docx, .xlsx, .xls, .txt, .csv and images ("
+                + ", ".join(f".{e}" for e in sorted(_IMAGE_EXTS))
+                + "). (Failing rather than passing it through: an unredacted "
+                "document must not continue.)"
+            )
+        # Continue mode processes the original by design; say that no redacted
+        # copy was made for it.
+        logger.warning(
+            "No redacted copy made for %s: .%s is not a format this hook can "
+            "redact; the original continues unredacted (redactcopy_and_continue)",
+            input_key,
+            ext,
+        )
+        return _skip(
+            document_id, "unsupported format; no redacted copy, original continues"
+        )
 
     # (5) copy the redacted copy into the Input bucket beside the original with
     # the REDACTED marker, stamping the companion config-version as S3 metadata
@@ -758,9 +849,12 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         #    the redacted copy never processes, which is unrecoverable loss of
         #    the document from one mapping an admin typed.
         #
-        # The re-entrancy guard at step (2) is unaffected either way: it is the
-        # ``_is_redacted_key`` filename check, which is a hard stop that does not
-        # depend on the configuration the copy runs under.
+        # The same value is what the re-entrancy guard at step (3) recognises
+        # the copy by when it comes back (``_SUBMISSION_SOURCE``). It is spelled
+        # as a literal here, not as that constant, because
+        # scripts/tests/test_internal_submission_sources.py derives the set of
+        # values producers write by reading literal ``submission-source`` writes
+        # from source; tests/test_handler.py holds the two spellings equal.
         "submission-source": "pii-anonymizer",
     }
     # The original's caller-supplied attributes, by sidecar or inline (nothing

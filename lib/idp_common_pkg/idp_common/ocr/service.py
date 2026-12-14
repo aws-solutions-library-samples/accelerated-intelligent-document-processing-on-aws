@@ -27,7 +27,14 @@ from botocore.config import Config
 from idp_common import bedrock, image, s3, utils
 from idp_common.config.models import IDPConfig
 from idp_common.image.pdf_pages import load_page_for_render
-from idp_common.models import Document, Page, Status
+from idp_common.models import Document, Page, ProcessingIssue, Status
+from idp_common.ocr.degenerate_page import (
+    DegeneratePageLimits,
+    PageTextAssessment,
+    assess_page_text,
+    collapse_runaway_whitespace,
+    stop_reason_of,
+)
 from idp_common.ocr.document_converter import (
     DocumentConverter,
     UnsupportedLegacyFormatError,
@@ -136,6 +143,8 @@ class OcrService:
             self.enhanced_features = enhanced_features
             # The deprecated parameter pattern has no equivalent; off.
             self.mark_handwriting = False
+            # No config to read limits from: the documented defaults.
+            self.degenerate_limits = DegeneratePageLimits()
         else:
             # Convert dict to IDPConfig if needed
             if config is not None and isinstance(config, dict):
@@ -156,6 +165,10 @@ class OcrService:
             self.max_workers = max_workers or self.config.ocr.max_workers
             # Mark Textract handwriting in the page text (ocr.mark_handwriting)
             self.mark_handwriting = bool(self.config.ocr.mark_handwriting)
+            # Runaway-page checks on Bedrock OCR output (ocr.degenerate_page)
+            self.degenerate_limits = DegeneratePageLimits.from_config(
+                self.config.ocr.degenerate_page
+            )
 
             # Extract DPI from image configuration (Pydantic handles type conversion!)
             self.dpi = self.config.ocr.image.dpi
@@ -567,6 +580,7 @@ class OcrService:
                                     document.metering = utils.merge_metering_data(
                                         document.metering, page_metering
                                     )
+                                    self._record_degenerate_page(document, ocr_result)
                                     completed_pages += 1
 
                                 except Exception as e:
@@ -606,6 +620,7 @@ class OcrService:
                     document.metering = utils.merge_metering_data(
                         document.metering, page_metering
                     )
+                    self._record_degenerate_page(document, ocr_result)
 
             # Sort the pages dictionary by ascending page number
             logger.info(f"Sorting {len(document.pages)} pages by page number")
@@ -706,7 +721,7 @@ class OcrService:
         output_bucket: str,
         prefix: str,
         original_file_content: Optional[bytes] = None,
-    ) -> Tuple[Dict[str, str], Dict[str, Any]]:
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Process an image file directly.
 
@@ -720,6 +735,7 @@ class OcrService:
         """
         t0 = time.time()
         page_id = 1
+        degenerate: Optional[ProcessingIssue] = None
 
         # Use the original file content directly
         if original_file_content:
@@ -919,38 +935,13 @@ class OcrService:
                     "Applied adaptive binarization preprocessing for Bedrock OCR"
                 )
 
-            # Prepare image for Bedrock
-            image_content = image.prepare_bedrock_image_attachment(ocr_img_data)
-
-            # Prepare content for Bedrock
-            content = [{"text": self.bedrock_config["task_prompt"]}, image_content]
-
-            # Invoke Bedrock
-            response_with_metering = bedrock.invoke_model(
-                model_id=self.bedrock_config["model_id"],
-                system_prompt=self.bedrock_config["system_prompt"],
-                content=content,
-                temperature=0.0,
-                top_p=0.1,
-                top_k=5,
-                # ocr.max_tokens; None => Bedrock client resolves the model's max
-                # output tokens (model_config_limits.yaml); Bedrock's
-                # default-when-omitted truncates.
-                max_tokens=self.bedrock_config.get("max_tokens"),
-                reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
-                if hasattr(self, "config")
-                else None,
-                context="OCR",
-                model_lambda_hook_arn=getattr(
-                    self.config.ocr, "model_lambda_hook_arn", None
-                )
-                if hasattr(self, "config")
-                else None,
-            )
-
-            # Extract text from response
-            extracted_text = bedrock.extract_text_from_response(response_with_metering)
-            metering = response_with_metering.get("metering", {})
+            # Invoke Bedrock; a runaway page is retried once and then repaired
+            (
+                response_with_metering,
+                extracted_text,
+                metering,
+                degenerate,
+            ) = self._bedrock_ocr_page(ocr_img_data, page_id)
 
             # Persist structured OCR (Textract blocks with confidence + geometry)
             # if the LambdaHook returned it; otherwise store raw text + placeholder.
@@ -1109,13 +1100,16 @@ class OcrService:
         logger.debug(f"Total processing time for image file: {t2 - t0:.6f} seconds")
 
         # Create and return page result
-        result = {
+        result: Dict[str, Any] = {
             "raw_text_uri": f"s3://{output_bucket}/{raw_text_key}",
             "parsed_text_uri": f"s3://{output_bucket}/{parsed_text_key}",
             "text_confidence_uri": f"s3://{output_bucket}/{text_confidence_key}",
             "ocr_page_data_uri": page_data_uri,
             "image_uri": f"s3://{output_bucket}/{image_key}",
         }
+        if degenerate is not None:
+            # Read by process_document, which records it on the document.
+            result["degenerate_page"] = degenerate
 
         return result, metering
 
@@ -1125,7 +1119,7 @@ class OcrService:
         img_bytes: bytes,
         output_bucket: str,
         prefix: str,
-    ) -> Tuple[Dict[str, str], Dict[str, Any]]:
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Process a single page using pre-rendered image bytes.
 
@@ -1144,6 +1138,7 @@ class OcrService:
         """
         t0 = time.time()
         page_id = page_index + 1
+        degenerate: Optional[ProcessingIssue] = None
 
         # Upload pre-rendered image to S3
         image_key = f"{prefix}/pages/{page_id}/image.jpg"
@@ -1202,34 +1197,13 @@ class OcrService:
             page_data_provider = "none"
 
         elif self.backend == "bedrock":
-            # Process with Bedrock
-            image_content = image.prepare_bedrock_image_attachment(ocr_img_bytes)
-            content = [{"text": self.bedrock_config["task_prompt"]}, image_content]
-
-            response_with_metering = bedrock.invoke_model(
-                model_id=self.bedrock_config["model_id"],
-                system_prompt=self.bedrock_config["system_prompt"],
-                content=content,
-                temperature=0.0,
-                top_p=0.1,
-                top_k=5,
-                # ocr.max_tokens; None => Bedrock client resolves the model's max
-                # output tokens (model_config_limits.yaml); Bedrock's
-                # default-when-omitted truncates.
-                max_tokens=self.bedrock_config.get("max_tokens"),
-                reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
-                if hasattr(self, "config")
-                else None,
-                context="OCR",
-                model_lambda_hook_arn=getattr(
-                    self.config.ocr, "model_lambda_hook_arn", None
-                )
-                if hasattr(self, "config")
-                else None,
-            )
-
-            extracted_text = bedrock.extract_text_from_response(response_with_metering)
-            metering = response_with_metering.get("metering", {})
+            # Process with Bedrock; a runaway page is retried once, then repaired
+            (
+                response_with_metering,
+                extracted_text,
+                metering,
+                degenerate,
+            ) = self._bedrock_ocr_page(ocr_img_bytes, page_id)
             self._record_page_metering(output_bucket, prefix, page_id, metering)
 
             # Persist structured OCR (Textract blocks with confidence + geometry)
@@ -1355,15 +1329,214 @@ class OcrService:
             f"Total page processing time (page {page_id}): {t2 - t0:.6f} seconds"
         )
 
-        result = {
+        result: Dict[str, Any] = {
             "raw_text_uri": f"s3://{output_bucket}/{raw_text_key}",
             "parsed_text_uri": f"s3://{output_bucket}/{parsed_text_key}",
             "text_confidence_uri": f"s3://{output_bucket}/{text_confidence_key}",
             "ocr_page_data_uri": page_data_uri,
             "image_uri": f"s3://{output_bucket}/{image_key}",
         }
+        if degenerate is not None:
+            # Read by process_document, which records it on the document.
+            result["degenerate_page"] = degenerate
 
         return result, metering
+
+    @staticmethod
+    def _record_degenerate_page(document: Document, ocr_result: Dict[str, Any]) -> None:
+        """Add a page's degenerate-OCR issue, if it has one, to the document."""
+        issue = ocr_result.get("degenerate_page")
+        if isinstance(issue, ProcessingIssue):
+            document.processing_issues.append(issue)
+
+    def _invoke_bedrock_page(
+        self, img_bytes: bytes, temperature: float = 0.0, top_p: float = 0.1
+    ) -> Dict[str, Any]:
+        """One Bedrock OCR call for a page image. Returns invoke_model's result.
+
+        ``temperature`` and ``top_p`` are the page call's; only the retry of a
+        degenerate page passes others (``ocr.degenerate_page.retry_*``).
+        """
+        image_content = image.prepare_bedrock_image_attachment(img_bytes)
+        content = [{"text": self.bedrock_config["task_prompt"]}, image_content]
+        return bedrock.invoke_model(
+            model_id=self.bedrock_config["model_id"],
+            system_prompt=self.bedrock_config["system_prompt"],
+            content=content,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=5,
+            # ocr.max_tokens; None => Bedrock client resolves the model's max
+            # output tokens (model_config_limits.yaml); Bedrock's
+            # default-when-omitted truncates.
+            max_tokens=self.bedrock_config.get("max_tokens"),
+            reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
+            if hasattr(self, "config")
+            else None,
+            context="OCR",
+            model_lambda_hook_arn=getattr(
+                self.config.ocr, "model_lambda_hook_arn", None
+            )
+            if hasattr(self, "config")
+            else None,
+        )
+
+    def _bedrock_ocr_page(
+        self, img_bytes: bytes, page_id: Any
+    ) -> Tuple[Dict[str, Any], str, Dict[str, Any], Optional[ProcessingIssue]]:
+        """OCR a page image with Bedrock, retrying and repairing a runaway page.
+
+        Returns ``(response_with_metering, text, metering, degenerate)``.
+        ``response_with_metering`` is the call whose text was kept, so the raw
+        artifacts written from it match the text. ``metering`` covers every call
+        made, since each was billed. ``degenerate`` is the document-level
+        ``ocr_page_degenerate`` warning for a page that stayed degenerate, and
+        None otherwise — including a page whose retry was clean, which is logged
+        and needs no reader's attention. The caller attaches it to the document
+        on the main thread (pages are OCR'd on worker threads).
+
+        A degenerate answer (``idp_common.ocr.degenerate_page``) is retried once,
+        with the retry sampling in ``ocr.degenerate_page``, when ``retry`` is on. If the retry is clean it is
+        used. Otherwise the attempt with more real text is kept and its runaway
+        whitespace collapsed, which removes no non-whitespace character.
+        """
+        # getattr: tests build the service without __init__.
+        limits = getattr(self, "degenerate_limits", None) or DegeneratePageLimits()
+        first = self._invoke_bedrock_page(img_bytes)
+        text = bedrock.extract_text_from_response(first)
+        metering = first.get("metering", {}) or {}
+        if not limits.enabled:
+            return first, text, metering, None
+
+        assessment = assess_page_text(text, limits, stop_reason_of(first))
+        if not assessment.degenerate:
+            return first, text, metering, None
+
+        logger.warning(
+            "Bedrock OCR page %s is degenerate (%s): %d characters, %d of them "
+            "non-whitespace, longest whitespace run %d, stop reason %s",
+            page_id,
+            ", ".join(assessment.reasons),
+            assessment.chars,
+            assessment.non_whitespace_chars,
+            assessment.longest_whitespace_run,
+            assessment.stop_reason,
+        )
+        attempts = [(first, text, assessment)]
+        retry_error: Optional[str] = None
+        if limits.retry:
+            try:
+                # Not the same request again: at temperature 0 the runaway is
+                # strongly correlated between consecutive calls (measured: the
+                # same request repeated it in 10 of 13 retries, while
+                # temperature 0.5 / top_p 0.9 was clean in 10 of 15).
+                second = self._invoke_bedrock_page(
+                    img_bytes,
+                    temperature=limits.retry_temperature,
+                    top_p=limits.retry_top_p,
+                )
+            except Exception as e:
+                # The first answer is still usable once repaired, so a failed
+                # retry degrades to the repair rather than failing the page.
+                retry_error = f"{type(e).__name__}: {e}"
+                logger.warning(
+                    "Retry of degenerate Bedrock OCR page %s failed (%s); "
+                    "repairing the first answer instead",
+                    page_id,
+                    retry_error,
+                )
+            else:
+                # merge_metering_data copies only the top level, so start from
+                # an empty dict: merging into `metering` would add the retry's
+                # usage to the first response's own nested dicts too.
+                metering = utils.merge_metering_data(
+                    utils.merge_metering_data({}, metering),
+                    second.get("metering", {}) or {},
+                )
+                second_text = bedrock.extract_text_from_response(second)
+                second_assessment = assess_page_text(
+                    second_text, limits, stop_reason_of(second)
+                )
+                if not second_assessment.degenerate:
+                    logger.info(
+                        "Retry of degenerate Bedrock OCR page %s returned a clean "
+                        "page (%d characters)",
+                        page_id,
+                        second_assessment.chars,
+                    )
+                    return second, second_text, metering, None
+                attempts.append((second, second_text, second_assessment))
+
+        # Keep the attempt carrying the most real text, then repair it.
+        kept, kept_text, kept_assessment = max(
+            attempts, key=lambda a: a[2].non_whitespace_chars
+        )
+        repaired = collapse_runaway_whitespace(kept_text, limits)
+        logger.warning(
+            "Bedrock OCR page %s kept degenerate after %d call(s): runaway "
+            "whitespace collapsed, %d -> %d characters (%d non-whitespace, "
+            "unchanged)",
+            page_id,
+            len(attempts),
+            len(kept_text),
+            len(repaired),
+            kept_assessment.non_whitespace_chars,
+        )
+        issue = self._degenerate_page_issue(
+            page_id,
+            kept_assessment,
+            len(repaired),
+            calls=len(attempts) + (1 if retry_error else 0),
+            retry_error=retry_error,
+        )
+        return kept, repaired, metering, issue
+
+    @staticmethod
+    def _degenerate_page_issue(
+        page_id: Any,
+        assessment: PageTextAssessment,
+        repaired_chars: int,
+        calls: int,
+        retry_error: Optional[str] = None,
+    ) -> ProcessingIssue:
+        """The document-level warning for a page kept degenerate."""
+        details = assessment.to_details()
+        details["page_id"] = str(page_id)
+        details["calls"] = calls
+        details["repaired_chars"] = repaired_chars
+        if retry_error:
+            details["retry_error"] = retry_error
+        attempts = (
+            "on every attempt"
+            if calls > 1 and not retry_error
+            else "and could not be read again"
+        )
+        if "whitespace_run" in assessment.reasons:
+            outcome = (
+                "Its runaway whitespace was collapsed and every other character "
+                "was kept, but the model stopped before the rest of the page, so "
+                "its text is probably incomplete"
+            )
+        else:
+            outcome = "Its text was kept as returned and may be incomplete or repeated"
+        return ProcessingIssue(
+            stage="ocr",
+            severity="warning",
+            code="ocr_page_degenerate",
+            message=(
+                f"OCR of page {page_id} returned runaway output "
+                f"({', '.join(assessment.reasons)}) {attempts}. {outcome}. Check "
+                "the page against its image, or reprocess the document."
+            ),
+            root_cause=(
+                f"Kept answer: {assessment.chars} characters, "
+                f"{assessment.non_whitespace_chars} non-whitespace, longest "
+                f"whitespace run {assessment.longest_whitespace_run}, stop reason "
+                f"{assessment.stop_reason}; {repaired_chars} characters after "
+                "repair."
+            ),
+            details=details,
+        )
 
     def _record_page_metering(
         self, output_bucket: str, prefix: str, page_id: Any, metering: Dict[str, Any]
@@ -2597,29 +2770,10 @@ class OcrService:
 
         try:
             if self.backend == "bedrock":
-                # Prepare image for Bedrock
-                image_content = image.prepare_bedrock_image_attachment(img_bytes)
-                content = [
-                    {"text": self.bedrock_config["task_prompt"]},
-                    image_content,
-                ]
-                response_with_metering = bedrock.invoke_model(
-                    model_id=self.bedrock_config["model_id"],
-                    system_prompt=self.bedrock_config["system_prompt"],
-                    content=content,
-                    temperature=0.0,
-                    top_p=0.1,
-                    top_k=5,
-                    # ocr.max_tokens; None => Bedrock client resolves the model's
-                    # max output tokens (model_config_limits.yaml); Bedrock's
-                    # default-when-omitted truncates.
-                    max_tokens=self.bedrock_config.get("max_tokens"),
-                    reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
-                    if hasattr(self, "config")
-                    else None,
-                    context="OCR",
-                )
-                return bedrock.extract_text_from_response(response_with_metering)
+                # Same call, runaway check and repair as a page. This path has
+                # no page to attach an issue to, so the outcome is logged only.
+                _, text, _, _ = self._bedrock_ocr_page(img_bytes, "embedded-image")
+                return text
 
             else:
                 # Textract, for the textract backend and for any backend with no

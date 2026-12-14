@@ -602,7 +602,8 @@ skipped them — the same class of gap as the SRT/dep-audit note below. Now on b
 `make check-coverage-debt-cicd`, the UI vitest suite,
 `scripts/check_first_party_deps.py`,
 `scripts/sdlc/validate_service_role_permissions.py`, `make srt-scan`,
-`scripts/security/dep_audit.py` and `make terraform-check`. The type gate is the
+`scripts/security/dep_audit.py`, `make terraform-check` and `make dmn-engine-test`
+(the workflows DMN engine's Maven build and JUnit suite). The type gate is the
 whole-tree `make typecheck`; `make typecheck-pr` is a developer convenience and runs
 in neither CI.
 
@@ -746,14 +747,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-eleven of the thirteen shared gates live in `developer-tests.yml` (six parallel jobs),
+twelve of the fourteen shared gates live in `developer-tests.yml` (seven parallel jobs),
 the SRT scan in `security-checks.yml` (one), and the dependency audit in
 `dep-audit.yml`, which is path-filtered and so can never be required (see
-[Security Scanning](#security-scanning)). The thirteen shared gates therefore produce
-seven requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
-than it looks** — the test suites and the Terraform gate are their own contexts now, so all
-seven have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-seven so that
+[Security Scanning](#security-scanning)). The fourteen shared gates therefore produce
+eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+than it looks** — the test suites, the Terraform gate and the DMN engine build are their own contexts now, so all
+eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+eight so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -1757,7 +1758,7 @@ that domain:
 | `.claude/skills/add-model/SKILL.md` | Adding or changing a selectable Bedrock model (model IDs, regions, limits, pricing, template enums, client routing, UI, both doc tiers, tests) — the full expanded checklist |
 | `.claude/skills/prepare-changelog/SKILL.md` | Preparing the `[Unreleased]` CHANGELOG section for release — three-section shape (Added/Changed/Fixed), net-since-release entries (drop intra-cycle churn), compact entries with doc/PR links |
 | `.claude/skills/release/SKILL.md` | **Shipping a prepared release** ("release 0.6.17") with `make release CONFIRM=<x.y.z>` from a terminal holding the publishing account's credentials: every check first (including the account), then merge `develop` to `main` with `--no-ff`, tag and push to both remotes, run `scripts/aws-release.sh` with per-Region progress, create the GitHub Release as a draft from the CHANGELOG section, verify every Region's artifacts without credentials and only then publish the release, `make docs-deploy`, and bump `develop` to the next `.dev1`. `PHASE=git|publish|post` resumes a stopped run; `DRY_RUN=1` prints the plan. Runs after `prep-develop-for-release` |
-| `.claude/skills/prep-develop-for-release/SKILL.md` | **Preparing `develop` for a release in one request** ("prep develop for release 0.6.17") — choose the version (given, the base of `VERSION`'s pre-release, or the previous CHANGELOG release plus one patch), `make version`, the French (Canada) catch-up and figures, then `prepare-changelog`, `cut-release-changelog` and `update-solution-profile`, the link and migration-page checks, the offline gates run one after another, and the release-preparation commit. Stops before publishing, tagging and merging to `main`, and lists those runbook steps |
+| `.claude/skills/prep-develop-for-release/SKILL.md` | **Preparing `develop` for a release in one request** ("prep develop for release 0.6.17") — choose the version (given, the base of `VERSION`'s pre-release, or the previous CHANGELOG release plus one patch), re-review the threat model against that release (otherwise the post-release `.dev1` bump leaves it two releases behind and `make check-threat-model-currency` fails on every branch and the nightly), `make version`, the French (Canada) catch-up and figures, then `prepare-changelog`, `cut-release-changelog` and `update-solution-profile`, the link and migration-page checks, the offline gates run one after another, and the release-preparation commit. Stops before publishing, tagging and merging to `main`, and lists those runbook steps |
 | `.claude/skills/cut-release-changelog/SKILL.md` | Cutting the release section at tag time — relabel `[Unreleased]` to the `VERSION` number (no date) and append the version-pinned `## Templates` URLs for the four published regions |
 | `.claude/skills/update-solution-profile/SKILL.md` | Reviewing the **solution profile** (`solution-profile/`, [docs/solution-profile.md](docs/solution-profile.md)) for a release, after the CHANGELOG is cut: check the curated files against the release's section, add its `changes.yaml` entry, set `reviewed_for_version`. With `VERSION` final, `make solution-profile-check` applies the contract's release rules and stays red until this is done; the release workflow then attaches the tarball and `.sha256` to the GitHub Release |
 

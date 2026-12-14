@@ -567,7 +567,8 @@ receives, and its `args` carry the evaluated `document` expression, the task tok
 the time the state was entered. The step function:
 
 1. resolves `document`, which is an `s3://` URI in the stack's InputBucket or
-   OutputBucket, or a key in the InputBucket. It refuses a source in any other bucket,
+   OutputBucket, or a key in the InputBucket; a calibration case's may also be in the
+   stack's TestSetBucket, and no other case's may. It refuses a source in any other bucket,
    a profile that is not a configuration profile of the stack (it reads the profile's
    head item in the configuration table, `Configuration = Config#<profile>`, as the
    host's ingest does), an empty object, and an object over 5 GiB, which is both the

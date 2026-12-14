@@ -489,6 +489,69 @@ def search_by_request_ids(
     }
 
 
+def document_phrase_pattern(document_id: str) -> str:
+    """A CloudWatch filter pattern matching ``document_id`` as one exact phrase.
+
+    Unquoted, a pattern is a set of separate terms, each matched anywhere in
+    the event, so a key such as ``runs/my report.pdf`` would match a line
+    holding ``my`` and ``report.pdf`` in any order and position. Quoted, it
+    matches the phrase, though still inside a longer key, so callers check each
+    message with :func:`_names_document`, which is what the result rests on. A
+    backslash or a double quote inside the key is escaped so it cannot end the
+    phrase early.
+    """
+    escaped = document_id.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+# Characters an object key is made of in practice: a key next to one of these is
+# part of a longer key (``runs/report.pdf`` holds ``report.pdf``), not the key.
+_KEY_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./"
+)
+
+
+def _names_document(message: str, document_id: str) -> bool:
+    """Whether ``message`` names ``document_id`` itself, not a longer key holding it.
+
+    An occurrence counts when the character before it is not a key character, or
+    is the ``/`` that ends an ``s3://<bucket>/`` prefix, and the character after
+    it is not a key character, or is a ``.`` that ends the sentence. So for the
+    key ``report.pdf``, ``failed report.pdf.`` and ``s3://bucket/report.pdf``
+    name it, and ``runs/report.pdf`` and ``report.pdf.bak`` do not.
+    """
+    if not document_id:
+        return False
+    start = message.find(document_id)
+    while start != -1:
+        end = start + len(document_id)
+        before = message[:start]
+        if before and before[-1] in _KEY_CHARACTERS:
+            bucket_prefix = before[:-1].rpartition("s3://")
+            before_ok = (
+                before[-1] == "/"
+                and bool(bucket_prefix[1])
+                and bool(bucket_prefix[2])
+                and not any(
+                    c not in _KEY_CHARACTERS or c == "/" for c in bucket_prefix[2]
+                )
+            )
+        else:
+            before_ok = True
+        following = message[end : end + 1]
+        if not following or following not in _KEY_CHARACTERS:
+            after_ok = True
+        else:
+            after_next = message[end + 1 : end + 2]
+            after_ok = following == "." and (
+                not after_next or after_next not in _KEY_CHARACTERS
+            )
+        if before_ok and after_ok:
+            return True
+        start = message.find(document_id, start + 1)
+    return False
+
+
 def search_by_document_fallback(
     document_id: str,
     groups_to_search: List[Dict[str, Any]],
@@ -497,14 +560,23 @@ def search_by_document_fallback(
     log_message_max_length: int = 400,
 ) -> Dict[str, Any]:
     """
-    Fallback log search using the document filename as the filter pattern.
+    Fallback log search for one document's own error lines.
 
     Used when no Lambda request IDs are available from X-Ray.  Searches
-    each provided log group for events containing the document identifier
-    and retains only those that look like genuine errors.
+    each provided log group for events containing the document's full object
+    key, as a quoted phrase, and retains only those that name that key
+    (:func:`_names_document`, so a longer key holding it does not count) and
+    look like genuine errors.
+
+    The whole key is the anchor because it is what names the document in the
+    pipeline's log lines (``Document.id`` is the input object key). Matching on
+    the file name alone would also return other documents' error lines: those
+    of ``other/report.pdf`` for ``runs/report.pdf``, or of any document whose
+    log lines share a word with the name.
 
     Args:
-        document_id:            Document filename or S3 key.
+        document_id:            The document's object key, as the caller
+                                was authorized for.
         groups_to_search:       Log groups to scan (caller controls the slice).
         time_window:            Dict with ``start_time`` / ``end_time``.
         max_log_events:         Per-group event cap.
@@ -517,13 +589,19 @@ def search_by_document_fallback(
     total_events = 0
     search_method_used = "none"
 
-    filename = document_id.split("/")[-1]
-    doc_identifier = filename.replace(".pdf", "").replace(".", "-")
+    if not document_id:
+        return {
+            "all_results": all_results,
+            "total_events": total_events,
+            "search_method_used": search_method_used,
+        }
+
+    filter_pattern = document_phrase_pattern(document_id)
 
     for log_group in groups_to_search:
         search_result = search_log_group(
             log_group_name=log_group["name"],
-            filter_pattern=doc_identifier,
+            filter_pattern=filter_pattern,
             max_events=max_log_events,
             start_time=time_window.get("start_time"),
             end_time=time_window.get("end_time"),
@@ -534,7 +612,8 @@ def search_by_document_fallback(
             error_events = [
                 e
                 for e in search_result.get("events", [])
-                if any(
+                if _names_document(e.get("message", ""), document_id)
+                and any(
                     term in e.get("message", "").upper()
                     for term in ["ERROR", "EXCEPTION", "FAILED", "TIMEOUT"]
                 )

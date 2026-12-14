@@ -79,15 +79,22 @@ that dict with `historyId`, and a queue history item it mirrors with `Mirrored`.
 A section result's `_editHistory` is built on the server only (`field_edits.py`):
 any list a client sends is discarded, one entry is appended per save with a
 `historyId` naming the history entry that records the same edit, and the list keeps
-the newest 100. `server_edit` builds the result and entry for a save with no base
-check (the legacy section review). `save_section_edits` is the direct save behind
-`saveDocumentSectionEdits`:
+the newest 100. The result's `review` record is server-owned too: only a finished
+review queue cycle writes it (`review_queues.apply_review`), and both saves below
+write the stored record (or none) whatever the posted object carries. A save that
+changes top-level keys outside `inference_result` (`document_class`, `metadata`,
+`explainability_info`, …) is written and recorded like a field edit, with those keys
+named in the entry's `predictionEdits.otherChangedKeys` and in the history entry's
+`details.other_changed_keys` (keys, not leaf diffs). `server_edit` builds the result
+and entry for a save with no base check (the legacy section review).
+`save_section_edits` is the direct save behind `saveDocumentSectionEdits`:
 
 1. The stored result must hash (sha256 of its bytes) to `base_hash`, and the stored
    baseline to `baseline_base_hash` when one is given; otherwise `StaleEditError`
    (`STALE_EDIT: …`), and nothing is written. With no baseline hash, the baseline is
    written over the object read in the same call.
-2. The changes are diffed over `inference_result`. With none, nothing is written.
+2. The changes are diffed over `inference_result`, and the other top-level keys
+   compared (`other_changed_keys`). With no change, nothing is written.
 3. The result is written with `IfMatch` on the stored ETag, then the baseline at the
    same key in the evaluation baseline bucket (`IfMatch`, or `IfNoneMatch="*"` when
    there is none), each with the same entry. A conditional failure is a

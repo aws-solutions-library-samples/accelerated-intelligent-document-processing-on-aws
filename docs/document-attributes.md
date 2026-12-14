@@ -133,8 +133,14 @@ presigned POST's signed fields and policy conditions, so the browser cannot chan
 or add an attribute after signing. It chooses the transport the way the SDK does:
 inline metadata when the set fits, counting the configuration keys in S3's 2 KB
 limit, otherwise a sidecar, which the API writes beside the document's key before
-returning the POST and names in the signed `idp-attributes-uri` field. If a POST
-is never used, a sidecar the API wrote stays in the input bucket until something
+returning the POST and names in the signed `idp-attributes-uri` field. The POST
+also carries the SHA-256 of that sidecar in a signed `idp-attributes-sha256` field,
+and intake uses the sidecar only if its bytes still hash to that value: if another
+`uploadDocument` call for the same key has written a different sidecar since, the
+document arrives without the sidecar's attributes and with the
+`ingest_attributes_dropped` warning, rather than with the other call's attributes.
+An S3 upload or SDK upload that sets no `idp-attributes-sha256` metadata is read as
+before. If a POST is never used, a sidecar the API wrote stays in the input bucket until something
 deletes it.
 
 ### MCP `process` tool

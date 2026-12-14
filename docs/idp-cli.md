@@ -423,7 +423,7 @@ idp-cli deploy [OPTIONS]
 **Headless mode:**
 
 - `--headless` can be combined with `--from-code .` (builds both variants and deploys the headless one) or used standalone against a pre-published template (the CLI downloads, transforms to headless, uploads to `idp-accelerator-artifacts-<account>-<region>` in your account, and deploys). `--govcloud` without `--from-code` works the same way, in the regions that have a pre-published template. That bucket is the one `idp-cli publish` uses; if it does not exist yet, the deploy creates it the same way publish does (versioned, with the `EnforceSSLOnly` policy), and if a bucket of that name exists but belongs to another account, the deploy stops before uploading. This path always uses that default bucket name; `--bucket-basename` applies only with `--from-code`.
-- When `--headless` or `--govcloud` is used without `--from-code`, the region **must** have a pre-published `idp-main.yaml`. For GovCloud (`us-gov-*`) or any unsupported region, add `--from-code .`.
+- When `--headless` or `--govcloud` is used without `--from-code`, the region **must** have a pre-published `idp-main.yaml`. If no template is published for your region, add `--from-code .`. For GovCloud deployments, use the supported region, `us-gov-west-1`.
 - GovCloud regions are auto-detected and receive GovCloud-appropriate configuration defaults (ARN partition fixes, GovCloud Bedrock models, `lending-package-sample-govcloud` configuration preset).
 - See the [Headless Deployment Guide](./headless-deployment.md) and [GovCloud Deployment Guide](./govcloud-deployment.md) for details.
 
@@ -605,7 +605,7 @@ idp-cli publish [OPTIONS]
 - `--max-workers`: Maximum concurrent build workers (default: auto-detect)
 - `--clean-build`: Force full rebuild by deleting all checksum files
 - `--no-validate`: Skip CloudFormation template validation
-- `--lint / --no-lint`: Enable/disable ruff linting and cfn-lint (default: enabled)
+- `--lint / --no-lint`: Enable/disable ruff linting and cfn-lint (default: enabled). Both run at the versions the repository `Makefile` pins, through `uv tool run` when the copy on `PATH` is a different version or absent; a linter that cannot be run at its pinned version fails the publish rather than being skipped
 - `--verbose`, `-v`: Enable verbose build output
 - `--terraform`: After the CloudFormation publish, translate the published main template into a Terraform module (nested templates are fetched by their `TemplateURL`) and upload it to the same bucket and prefix: `<prefix>/<version>/terraform/idp-terraform-<version>.zip`, its `.zip.sha256`, an entry in the [versions index](./terraform.md#the-versions-index) `<prefix>/terraform/idp-terraform-versions.json`, and the pointer `<prefix>/terraform/idp-terraform-latest.json` (`{"version", "moduleUrl", "sha256"}`). The zip is deterministic, so republishing unchanged files gives the same checksum. Prints the module's HTTPS URL. With `--headless` and/or `--govcloud` as well, each variant template is also translated and published as its own module, named `idp-terraform-<variant>-<version>.zip` (plus `.sha256`) with its own index `idp-terraform-<variant>-versions.json` and pointer `<prefix>/terraform/idp-terraform-<variant>-latest.json`; if a variant's translation fails, the publish fails and names the variant. Needs the source checkout's `terraform/translator`. See [Terraform deployments](#terraform-deployments).
 
@@ -695,6 +695,7 @@ idp-cli delete [OPTIONS]
 - Use `--empty-buckets` to automatically empty buckets before deletion
 - Use `--force-delete-all` to delete ALL remaining resources after CloudFormation completes
 - The KMS key that encrypts the buckets is retained too, and costs about $1 a month until you schedule its deletion; see [The retained KMS key](#the-retained-kms-key)
+- A stack with a Knowledge Base also keeps two IAM roles, which cost nothing but count against the account's role quota; see [The retained Knowledge Base roles](#the-retained-knowledge-base-roles)
 
 **Force Delete All Behavior:**
 
@@ -944,6 +945,51 @@ buckets with its encryption intact. Once you no longer need any of the retained 
    ```bash
    aws kms schedule-key-deletion --key-id <key-id> --pending-window-in-days 7
    ```
+
+#### The retained Knowledge Base roles
+
+A stack deployed with a Knowledge Base (`DocumentKnowledgeBase` left at
+`BEDROCK_KNOWLEDGE_BASE (Create)`, the default) keeps two IAM roles when it is
+deleted: `StartIngestionJobFunctionRole`, the role of the function that starts the
+Knowledge Base ingestion jobs, and `DataSourceSchedulerRole`, the role EventBridge
+Scheduler uses to start them on a schedule. Both are `DeletionPolicy: Retain` in
+`nested/bedrockkb/template.yaml`, so that deleting the stack does not need the
+deploying principal to hold `iam:DeleteRole`. Nothing uses either role once the stack
+is gone, and they cost nothing, but each deleted stack leaves one pair, and they count
+against the account's IAM role quota. `delete` does not remove them, with or without
+`--force-delete-all`, and a Terraform delete keeps them too and lists them.
+
+To remove a deleted stack's pair:
+
+1. Find the role names. They are the physical ids of the two resources in the
+   stack's `DOCUMENTKB` nested stack, which CloudFormation still answers for about 90
+   days after the delete when given the stack id. Find the deleted root stack's id
+   with `aws cloudformation list-stacks --stack-status-filter DELETE_COMPLETE`, then:
+
+   ```bash
+   aws cloudformation describe-stack-resource --stack-name <root-stack-id> \
+     --logical-resource-id DOCUMENTKB --query StackResourceDetail.PhysicalResourceId
+   aws cloudformation list-stack-resources --stack-name <nested-stack-id> \
+     --query "StackResourceSummaries[?LogicalResourceId=='StartIngestionJobFunctionRole' || LogicalResourceId=='DataSourceSchedulerRole'].PhysicalResourceId"
+   ```
+
+   Run the same two commands before you delete the stack if you want the names in
+   hand first. After the 90 days, the names start with the stack name and contain
+   `StartIngestionJob` or `DataSourceScheduler`; check that no stack with that name
+   exists in any Region you use before deleting a role found that way.
+2. Delete each role's inline policies and detach its managed policy, then delete it:
+
+   ```bash
+   aws iam list-role-policies --role-name <role-name>
+   aws iam delete-role-policy --role-name <role-name> --policy-name <policy-name>
+   aws iam list-attached-role-policies --role-name <role-name>
+   aws iam detach-role-policy --role-name <role-name> --policy-arn <policy-arn>
+   aws iam delete-role --role-name <role-name>
+   ```
+
+A role deployed with a [permissions boundary](./aws-services-and-roles.md#enterprise-deployment-considerations) (`PermissionsBoundaryArn`) names that
+policy, and IAM refuses to delete a policy a role still names, so delete the roles
+before the boundary policy if you are removing both.
 
 #### Deleting a Terraform deployment
 

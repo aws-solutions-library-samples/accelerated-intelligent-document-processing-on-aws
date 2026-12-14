@@ -1547,7 +1547,9 @@ def write_manifest(out_dir: Path, version: str, date: str, per_test: dict) -> No
         f"{per_test.get('rbac_dynamic', {}).get('inconclusive', '?')} not run |",
         f"| [ZAP DAST](./zap-dast.md) | {gate_of('zap')} | "
         f"High={per_test.get('zap', {}).get('alerts', {}).get('High', '?')} |",
-        "",
+        # No blank line before this row: Markdown ends a table at the first line
+        # that is not a row, so one here renders the Continuum row as a stray
+        # paragraph below the table.
         continuum_row,
         "",
         "See [`security/README.md`](../../README.md) for what each test covers "

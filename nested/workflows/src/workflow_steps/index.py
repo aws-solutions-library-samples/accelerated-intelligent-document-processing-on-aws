@@ -30,7 +30,7 @@ A calibration case (started by a calibration run) reads its policy and running t
 from its own fixture, answers its human tasks and awaited documents from its script by
 resolving its own task token, and records its result in its run
 (``idp_common.workflows.calibration``). Its source documents may also be in the stack's
-TestSetBucket.
+TestSetBucket; no other case's may.
 
 Workflow metrics (``idp_common.workflows.metrics``) are printed to stdout in the
 embedded metric format, under ``IDP/Workflows`` with this stack's ``STACK_NAME``, so the
@@ -89,12 +89,7 @@ def _documents() -> Any:
     if not input_bucket:
         return None
     profile_exists = _profile_exists(os.environ["CONFIGURATION_TABLE"])
-    # Calibration cases' documents may come from the TestSetBucket.
-    buckets = {
-        input_bucket,
-        os.environ.get("OUTPUT_BUCKET", ""),
-        os.environ.get("TEST_SET_BUCKET", ""),
-    } - {""}
+    buckets = {input_bucket, os.environ.get("OUTPUT_BUCKET", "")} - {""}
     return DocumentSubmitter(
         cases=_CASES,
         s3=boto3.client("s3"),
@@ -102,6 +97,8 @@ def _documents() -> Any:
         input_bucket=input_bucket,
         source_buckets=frozenset(buckets),
         profile_exists=profile_exists,
+        # Only a calibration case's documents may come from the TestSetBucket.
+        test_set_bucket=os.environ.get("TEST_SET_BUCKET", ""),
     )
 
 

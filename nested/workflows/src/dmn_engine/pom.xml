@@ -22,8 +22,27 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <kie.version>10.2.0</kie.version>
-    <jackson.version>2.20.1</jackson.version>
+    <jackson.version>2.21.7</jackson.version>
   </properties>
+
+  <!--
+    Every Jackson module resolves to the one jackson-bom version, including the
+    jackson-annotations that kie-dmn-core reaches through pmml-model (2.13.x on its
+    own). Without this a databind bump alone leaves annotations behind, and databind
+    then fails at class-load time on an annotation the older jar does not have.
+    Bump jackson.version, never a single Jackson artifact.
+  -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <dependencies>
     <dependency>
@@ -39,7 +58,6 @@
     <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
-      <version>${jackson.version}</version>
     </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>

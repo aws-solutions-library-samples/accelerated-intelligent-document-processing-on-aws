@@ -4,15 +4,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.3 |
-| **Last Updated** | 2026-11-09 |
-| **Applies to release** | v0.6.9 |
+| **Document Version** | 3.5 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 
 ## 1. Overview
 
 This guide details the security controls implemented in the GenAI IDP Accelerator
-to mitigate the 124 identified threats. Controls are organized by security domain
+to mitigate the 132 identified threats. Controls are organized by security domain
 and mapped to the specific threats they address.
 
 > **A control listed here is a control that exists in the shipped templates and
@@ -34,10 +34,10 @@ and mapped to the specific threats they address.
 
 | Control | Implementation | Configuration |
 |---------|---------------|---------------|
-| Self-signup disabled | `AllowAdminCreateUserOnly: true` | CloudFormation |
+| Self-signup | `AllowAdminCreateUserOnly: true` unless `AllowedSignUpEmailDomain` is set, in which case web UI sign-up is limited to those email domains and a self-registered user holds no group | CloudFormation |
 | Strong password policy | Minimum 8 chars, mixed case, numbers, symbols | Cognito config |
 | Token lifetimes | Access: 1 hour, Refresh: configurable | Cognito config |
-| Advanced security | Compromised credential detection, adaptive auth | Optional |
+| Threat protection (advanced security) | Not configured by the template; the deployer can enable it on the user pool | Deployer |
 | Admin-only group management | IAM policies on `cognito-idp:Admin*` operations | IAM policies |
 
 ### 2.2 RBAC (Five Groups)
@@ -93,10 +93,10 @@ and mapped to the specific threats they address.
 |---------|---------------|
 | **Authentication** | API Gateway Cognito User Pools authorizer (authenticate only) |
 | **Authorization** | Default-deny group floor in the dispatcher, then per-object checks (scope, ownership, queue eligibility) **inside each resolver Lambda** |
-| **Error disclosure** | Unexpected errors answer a generic 500 `InternalError` with a request id; the detail is logged server-side only |
+| **Error disclosure** | Unexpected errors answer a generic 500 `InternalError` with a request id; the detail is logged server-side only. Errors API Gateway returns itself, before a request reaches the dispatcher, carry a fixed body naming only their response type (`HttpApiGatewayResponse4xx`) or `Internal server error` (`HttpApiGatewayResponse5xx`), instead of the service's message, which for a signed request repeats the request and the caller's role. The Jobs API answers a failed AWS call or an unexpected error the same way, with a fixed message and the request id, and returns only its own validation text |
 | **Input-shape validation** | Dispatcher validates `arguments` against a build-time spec generated from `schema.graphql`; rejects unknown/missing/wrong-typed/out-of-enum args with HTTP 400 |
 | **Network posture** | Optional `ApiGatewayVisibility=PRIVATE` + VPCe resource policy; optional WAFv2 default-Block IP allow-list on the stage |
-| **Rate limiting** | API Gateway stage throttling + Lambda reserved concurrency + CloudWatch alarms |
+| **Rate limiting** | API Gateway account-level throttling (the template sets no stage limit) and the optional WAFv2 IP allow-list; the dispatcher has no reserved concurrency |
 | **Security headers** | `nosniff`, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy` on `/op` responses and gateway 4xx/5xx |
 | **Automated testing** | `make api-test-static` (drift/missing-check scan) + `make api-test` (live op×role, scope, IDOR, token-lifecycle, input-validation, TLS suites) |
 
@@ -115,7 +115,7 @@ and mapped to the specific threats they address.
 | **Session ownership** | Enforced: each session id is registered to its first user's `sub` in `ChatSessionOwnersTable`, and a request under another user's id is a 403; agent memory is keyed on the user and the session |
 | **Caller identity** | Taken only from the verified ID token (`sub`, `email`, `cognito:groups`); a `callerSub` in the request body is ignored (CHAT.T06) |
 | **Rate limiting** | Lambda concurrency only — **not** covered by API Gateway throttling or the WAF WebACL |
-| **Automated testing** | Unit tests drive both routes with real token verification (`src/lambda/chat_stream_processor/tests/test_route_identity.py`); the static scan covers the routes (S6–S9); `make api-test` cells exist and have not yet been run against a deployment |
+| **Automated testing** | Unit tests drive both routes with real token verification (`src/lambda/chat_stream_processor/tests/test_route_identity.py`); the static scan covers the routes (S6–S9); `make api-test` cells exist and report only when the suite runs against a deployment |
 
 ### 3.2 CloudFront Distribution
 
@@ -183,19 +183,20 @@ and mapped to the specific threats they address.
 **Threats mitigated**: CHAT.T04, KB.T03, RPT.T01
 
 Verified against `template.yaml`, `nested/api-resolvers/template.yaml` and
-`patterns/unified/template.yaml` at v0.6.13. The stack creates its own KMS
-customer-managed key (`CustomerManagedEncryptionKey`) and most data stores are
-bound to it.
+`patterns/unified/template.yaml` at v0.6.17. The stack creates its own KMS
+customer-managed key (`CustomerManagedEncryptionKey`) unless
+`CustomerManagedKmsKeyArn` (new stacks only) names an existing key, in which case
+that key is used instead, and most data stores are bound to it.
 
 | Resource | Encryption |
 |----------|-----------|
-| S3 buckets | 11 of 13 use the stack's KMS **customer-managed key**; `LoggingBucket` and `WebUIBucket` use `AES256` (they hold access logs and public static assets). All 13 additionally carry a bucket policy denying any request where `aws:SecureTransport` is false |
-| SQS queues and DLQs | All **18** (17 in `template.yaml`, one of them the malware-verdict DLQ created only when `MalwareScanning` is on, and 1 in `patterns/unified/template.yaml`) set `KmsMasterKeyId` to the stack CMK — **not** SSE-SQS. None falls back to SSE-SQS |
-| DynamoDB tables | All 14 in the three templates (12 in `template.yaml`, including `HITLTable` and `NotificationsTable`, and one in each nested template) set `SSESpecification` with `SSEType: KMS` and the stack CMK — **not** the AWS-owned default key. The feature platform's `InstalledFeaturesTable`, in its own nested stack, uses the AWS-managed key |
+| S3 buckets | 11 of 13 (12 of 14 with Workflows enabled, which adds `EngineArtifactBucket`) use the stack's KMS **customer-managed key**; `LoggingBucket` and `WebUIBucket` use `AES256` (they hold access logs and public static assets). Every bucket additionally carries a bucket policy denying any request where `aws:SecureTransport` is false |
+| SQS queues and DLQs | All **20** (17 in `template.yaml`, one of them the malware-verdict DLQ created only when `MalwareScanning` is on, 2 in `nested/api-resolvers/template.yaml` — the bulk-review queue and its DLQ — and 1 in `patterns/unified/template.yaml`) set `KmsMasterKeyId` to the stack CMK — **not** SSE-SQS. None falls back to SSE-SQS |
+| DynamoDB tables | All 16 in the three templates (14 in `template.yaml`, including `HITLTable`, `NotificationsTable`, `ChatSessionOwnersTable` and `McpCredentialsTable`, and one in each nested template), and the three Workflows tables in `nested/workflows/template.yaml`, set `SSESpecification` with `SSEType: KMS` and the stack CMK — **not** the AWS-owned default key. The feature platform's `InstalledFeaturesTable`, in its own nested stack, uses the AWS-managed key |
 | OpenSearch Serverless | Encryption at rest (AWS-managed) |
-| CloudWatch Logs | **113 of the 115** log groups declared in the three templates (60 + 35 + 20) set `KmsKeyId` to the stack CMK, `HttpApiDispatcherLogGroup` among them. The two exceptions are the `StacknameCheckFunction` and `ReadPreviousIDPPatternFunction` custom-resource groups, which handle no request data. Retention is a **separate** statistic for the same 115 resources — all 115 set `RetentionInDays` — so the two counts must not be merged. `scripts/tests/test_log_group_encryption.py` enforces both. See AUTH.T15 |
+| CloudWatch Logs | **124 of the 127** log groups declared in the three templates (66 + 38 + 23) set `KmsKeyId` to the stack CMK, `HttpApiDispatcherLogGroup` among them. The three exceptions are the `StacknameCheckFunction`, `ReadPreviousIDPPatternFunction` and `CustomerManagedKmsKeyCheckFunction` custom-resource groups, which handle no request data. The groups of `nested/multi-doc-discovery` and `nested/workflows` all set `KmsKeyId`. Retention is a **separate** statistic for the same 127 resources — all 127 set `RetentionInDays` — so the two counts must not be merged. `scripts/tests/test_log_group_encryption.py` enforces both. See AUTH.T15 |
 
-> **Three residual notes on the key itself.** Its key policy grants the account
+> **Two residual notes on the key itself.** When the stack creates the key, its key policy grants the account
 > root `kms:*` and sets no `kms:ViaService` condition, so the key is usable by any
 > principal in the account that IAM permits, not only by the services that hold
 > the stack's data. That is the common CloudFormation pattern and it keeps the key
@@ -203,8 +204,8 @@ bound to it.
 > is the only one. Sizing the blast radius of the CMK therefore means reading the
 > IAM policies, not the key policy.
 >
-> The third: the `Allow CloudWatch Logs to use the key` statement
-> (`template.yaml:3224-3234`) grants the five data actions to
+> The second: the `Allow CloudWatch Logs to use the key` statement
+> (`template.yaml`, `Sid: Allow CloudWatch Logs to use the key`) grants the five data actions to
 > `logs.${AWS::URLSuffix}` on `Resource: "*"` with **no `Condition` block**, so it
 > is not scoped by `kms:EncryptionContext:aws:logs:arn` to the stack's own log
 > group ARNs. Any log group in the account that names this key can therefore use
@@ -281,7 +282,7 @@ bound to it.
 
 | Control | Implementation |
 |---------|---------------|
-| **Invocation-only** | Platform IAM role has only `lambda:InvokeFunction` on hook ARN |
+| **Invocation-only** | Pipeline roles hold `lambda:InvokeFunction` only on functions named `GENAIIDP-*` in this account and Region (HOOK.T09) |
 | **Separate IAM** | Hook Lambdas use customer-managed IAM roles (not platform roles) |
 | **Output validation** | Platform validates hook return value schema |
 | **Timeout handling** | Step Functions state timeout on hook invocation |
@@ -306,6 +307,25 @@ bound to it.
 | **Authentication** | Cognito auth required for external MCP clients |
 | **Gateway monitoring** | CloudWatch alarms on AgentCore Gateway status |
 
+### 6.3 Workflows (preview, `EnableWorkflows=true`)
+
+**Threats mitigated**: WF.T01, WF.T02, WF.T03, WF.T04, WF.T05, WF.T06, WF.T07
+
+| Control | Implementation |
+|---------|---------------|
+| **Off by default** | `EnableWorkflows=false` deploys no workflow resource |
+| **Cognito route** | Dispatcher group floor, then the Workflow API function verifies the forwarded ID token itself; per-operation group lists in `scripts/api_rbac_expectations.yaml` |
+| **IAM route** | `WorkflowsIamApi` with `AWS_IAM`, an account-only resource policy, the own-API-id check and registered service roles; person-only operations never open to a service |
+| **Registrations** | Extension roles of its own stack within its catalog declaration, `pending` until an Admin approves otherwise; Admin-only direct registration; 60-second cache that admits nothing on a read error |
+| **Activation** | Admin-only, of the exact compiled draft |
+| **Execution bounds** | One inference profile, queues tagged `idp:workflow-target=true`, submissions only under `InputBucket/workflows/`, `CASE#` review items only |
+| **DMN guards** | `dmn_guard` before storage and evaluation, `ModelGuard` in the engine; the engine's role grants only its logs and X-Ray |
+| **Data** | Tables on the stack key with point-in-time recovery; error-only state-machine logs; metrics without case data |
+
+Workflows and cases are scoped by group only (WF.T03); do not enable workflows on a
+stack whose users are partitioned by configuration profile or tenant unless every
+user who holds a workflow group may see every case.
+
 ## 7. Infrastructure Security
 
 ### 7.1 IAM Least Privilege
@@ -327,7 +347,7 @@ bound to it.
 |---------|---------------|
 | **Block public access** | `BlockPublicAcls`, `BlockPublicPolicy`, `IgnorePublicAcls`, `RestrictPublicBuckets` all enabled |
 | **Bucket policies** | Restrict access to specific IAM roles and CloudFront OAC |
-| **Versioning** | Enabled on reporting and configuration buckets |
+| **Versioning** | Enabled on every bucket except the Workflows engine-artifact bucket |
 | **Lifecycle policies** | Automatic cleanup of temporary files and query results |
 | **Server-side encryption** | Stack KMS customer-managed key on 11 of 13 buckets; `AES256` on the logging and Web UI buckets |
 
@@ -337,7 +357,7 @@ bound to it.
 
 | Control | Implementation |
 |---------|---------------|
-| **Encryption** | `SSEType: KMS` with the stack's customer-managed key on all 12 tables |
+| **Encryption** | `SSEType: KMS` with the stack's customer-managed key on all 16 tables in the three templates |
 | **Per-table IAM** | Lambda roles scoped to specific tables |
 | **Point-in-time recovery** | Optional PITR for critical tables |
 | **TTL** | Conversation records with configurable TTL |
@@ -348,7 +368,7 @@ bound to it.
 
 | Control | Implementation |
 |---------|---------------|
-| **CloudWatch Alarms** | 60+ alarms on Lambda errors, SQS depth, Step Functions failures |
+| **CloudWatch Alarms** | 37 alarms in the core and nested templates, on Lambda errors, SQS depth, Step Functions failures |
 | **CloudWatch Logs** | All Lambda functions log to CloudWatch |
 | **CloudTrail** | API-level audit trail for AWS service calls |
 | **Custom metrics** | Processing success rates, latency, costs |
@@ -395,7 +415,7 @@ For deployments requiring network-level isolation:
 - [ ] Review and customize RBAC role permissions for your organization
 - [ ] Configure Cognito password policy and advanced security settings
 - [ ] Review the stack's KMS customer-managed key policy — it grants the account root `kms:*` and sets no `kms:ViaService` condition, so IAM is the only boundary on its use
-- [ ] Review Lambda hook security requirements, and make hooks before the review point idempotent if review queues are used — they run in both executions of a reviewed document
+- [ ] Review Lambda hook security requirements, and make `postRuleValidation` and `postExtraction` hooks idempotent if review queues are used — they can run in both executions of a reviewed document
 - [ ] Decide `MalwareScanning` (and `AllowUnscannableDocuments`) for any deployment that accepts documents from outside the organisation (PM.T09)
 - [ ] Plan VPC configuration if network isolation is required
 - [ ] For a stack shared by several tenants: declare tenants, run `idp-cli tenancy audit`, restrict `s3:CreateAccessPoint` and `s3:PutAccessPointPolicy` to the access point deployer, then update with `TenantIsolationMode=Strict` and run `idp-cli tenancy verify` (TEN.T01, TEN.T02); choose `TenantGrantSource` and `RefreshTokenValidityHours` together if tenants are granted from outside the stack (TEN.T03)

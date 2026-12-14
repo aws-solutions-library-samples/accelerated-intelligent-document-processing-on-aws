@@ -319,10 +319,10 @@ def _proposal(
 ) -> List[Dict[str, Any]]:
     """Both halves of an allowlist entry for each advisory OSV reports.
 
-    An unmapped advisory gets none: it has no OSV finding for an entry to
-    suppress, so the audit would fail the entry as stale (see the
-    ``srt-security-scan`` skill). Each proposal carries its ``.ash/.ash.yaml``
-    twin, with ``expiration`` mirroring ``expires``, because the two are added
+    An unmapped advisory gets none: its range is read from prose, so whether it
+    applies at all is a person's call, and an entry for one also needs the
+    ``"unmapped": true`` marker the audit reads it by. Each proposal carries its
+    ``.ash/.ash.yaml`` twin, with ``expiration`` mirroring ``expires``, because the two are added
     and removed together and a test checks both directions.
     """
     reason = f"REVIEW: state why this is not reachable here. {why}"
@@ -355,8 +355,9 @@ def _proposal(
 
 
 UNMAPPED_ONLY = (
-    "it is known only from an unmapped advisory, which is never allowlisted; "
-    "bump it by hand once a fix is installable, or wait for GitHub to map it"
+    "it is known only from an unmapped advisory, which this script never "
+    "proposes allowlisting; bump it by hand once a fix is installable, triage it "
+    'with an allowlist entry marked "unmapped": true, or wait for GitHub to map it'
 )
 
 

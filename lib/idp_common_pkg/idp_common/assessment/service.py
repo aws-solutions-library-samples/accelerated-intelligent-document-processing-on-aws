@@ -1997,6 +1997,22 @@ class AssessmentService:
                             geometry_mode,
                             self._get_class_schema(class_label),
                         )
+                        # A list-row score the model read off another line with
+                        # the same text is replaced by the grounded line's OCR
+                        # confidence, and its alert rebuilt to match.
+                        from idp_common.assessment.repeated_text_confidence import (
+                            apply_reconciled_alerts,
+                            reconcile_repeated_text_confidence,
+                        )
+
+                        confidence_threshold_alerts = apply_reconciled_alerts(
+                            confidence_threshold_alerts,
+                            reconcile_repeated_text_confidence(
+                                enhanced_assessment_data,
+                                extraction_results,
+                                page_data_by_page,
+                            ),
+                        )
                 except Exception as e:
                     logger.warning(
                         f"OCR geometry grounding failed for section {section_id}; "

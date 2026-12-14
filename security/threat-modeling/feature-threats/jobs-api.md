@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.0 |
-| **Last Updated** | 2026-07-28 |
-| **Applies to release** | v0.6.3 |
+| **Document Version** | 1.2 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.18 |
 | **Feature** | Jobs REST API (`EnableJobsApi=true`) |
 | **Classification** | Internal |
 
@@ -25,7 +25,7 @@
 - A **separate Cognito user pool** (`ApiUserPool`) with a `client_credentials`
   app client and a `GenerateSecret: true` client secret
 - OAuth scopes `idp-api/jobs.read` and `idp-api/jobs.write`
-- Supporting Lambdas (`ApiHandlerFunction`) that submit documents for processing
+- Supporting Lambdas: `ApiHandlerFunction` (`POST /jobs`, `GET /jobs/{job_id}`), `BatchPreProcessorFunction` (unpacks an uploaded `.zip` from the Staging bucket into the Input bucket) and `JobTracker` (packages `results.zip`)
 
 > **Parameter rename (v0.6.2, breaking).** `EnableHeadless` → `EnableJobsApi`.
 > Existing stacks must supply the new name on their next update.
@@ -56,14 +56,14 @@ flowchart TD
 | **Threat ID** | JOB.T01 |
 | **Category** | STRIDE: Elevation of Privilege |
 | **Description** | The Jobs API authenticates against its **own** Cognito user pool (`ApiUserPool`), entirely separate from the Web UI's `UserPool`. Its clients are OAuth `client_credentials` principals with **scopes**, not Cognito **groups**. Consequently none of the authorization machinery this threat model documents for the UI API applies: there are no Admin/Author/Reviewer/Viewer groups, no `allowedConfigVersions` config-version scoping, and no per-operation resolver group checks. A principal holding a `jobs.write` token can submit documents for processing without being any named user, and its submissions are not constrained to a configuration version. |
-| **Attack Vector** | An attacker who obtains the client id + secret (from CI configuration, a `.env` file, a build log, or an over-shared secrets store) mints tokens indefinitely and submits arbitrary documents for processing, or reads job status for all jobs via `jobs.read`. |
+| **Attack Vector** | An attacker who obtains the client id + secret (from CI configuration, a `.env` file, a build log, or an over-shared secrets store) mints tokens indefinitely and submits arbitrary documents for processing, or reads the status and results of jobs created by the same app client via `jobs.read`. |
 | **Impact** | Unauthorized document submission and processing (cost amplification, injection of adversarial documents that reach the models — PM.T01), and disclosure of job metadata. Not bounded by config-version scope, so a compromised client is not limited to one tenant's configuration the way a scoped UI user is. |
 | **Likelihood** | Low (requires the client secret **and** network position inside the VPC) |
 | **Severity** | High |
 | **Affected Components** | `ApiUserPool`, `ApiResourceServer`, `ApiAppClient`, `ApiGateway` (PRIVATE), `ApiHandlerFunction` |
-| **Mitigations** | The API is **`EndpointConfiguration: PRIVATE`** with a resource policy that **denies** any invocation whose `aws:SourceVpce` does not match the supplied VPC endpoint — so the endpoint is not reachable from the internet at all, and a leaked secret alone is insufficient without network access. Scopes are **separated by intent** (`jobs.read` vs `jobs.write`), so a read-only integration need not hold write capability. The feature is **off by default** (`EnableJobsApi=false`) and, when enabled, is guarded by a CloudFormation rule requiring VPC parameters. The separate user pool means a Jobs API secret compromise does **not** grant Web UI access or expose human user accounts. |
-| **Residual risk / recommendation** | The two-realm design is deliberate and sound, but it must be **documented as such** so operators do not assume UI RBAC covers this path. A single shared client with both scopes is the default shape; recommend (1) issuing separate clients per integration with the narrowest scope, (2) rotating the client secret on a schedule, and (3) noting explicitly in the deployment docs that Jobs API submissions are **not** config-version scoped. |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Mitigations** | The API is **`EndpointConfiguration: PRIVATE`** with a resource policy that **denies** any invocation whose `aws:SourceVpce` does not match the supplied VPC endpoint — so the endpoint is not reachable from the internet at all, and a leaked secret alone is insufficient without network access. Scopes are **separated by intent** (`jobs.read` vs `jobs.write`), so a read-only integration need not hold write capability. The feature is **off by default** (`EnableJobsApi=false`) and, when enabled, is guarded by a CloudFormation rule requiring VPC parameters. The separate user pool means a Jobs API secret compromise does **not** grant Web UI access or expose human user accounts. A job is readable only by the app client that created it: `POST /jobs` records the creating principal, and another client's job, or a caller with no resolvable principal, gets 404. |
+| **Residual risk / recommendation** | The two-realm design is deliberate and sound, but it must be **documented as such** so operators do not assume UI RBAC covers this path. A single shared client with both scopes is the default shape; recommend (1) issuing separate clients per integration with the narrowest scope, (2) rotating the client secret on a schedule, and (3) noting explicitly in the deployment docs that Jobs API submissions are **not** config-version scoped. With the single default client every integration shares one principal, so per-job read scoping separates nothing until separate clients are issued, and job records written before the creating principal was recorded are readable by any authenticated caller. |
+| **Evidence** | `src/lambda/api_handler/test_index.py::TestGetJob::test_get_job_different_principal_returns_404`; `src/lambda/api_handler/test_index.py::TestGetJob::test_get_job_missing_principal_returns_404`; `src/lambda/api_handler/test_index.py::TestGetJob::test_get_job_legacy_record_without_created_by_is_readable`; UNVERIFIED: the citations cover per-principal read scoping; the endpoint policy and scope separation are not matched to a test |
 
 ### JOB.T02: Jobs API Is Outside the Automated Authorization Test Harness
 
@@ -77,7 +77,7 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | Medium |
 | **Affected Components** | `scripts/test_api_rbac.py`, `scripts/sdlc/scan_api_rbac.py`, `scripts/api_rbac_expectations.yaml` |
-| **Mitigations** | The Jobs API surface is **small and static** (a handful of `/jobs` routes vs 168 UI operations), so the review burden is low and drift is unlikely. Authorization is enforced by the API Gateway Cognito authorizer plus scope configuration in the template — declarative IaC rather than per-resolver imperative code, which is the class of defect the UI harness exists to catch (AUTH.T08). The `zapdast` deployment-variant probe and the `stacktest-jobsapi` deploy-variant test exercise the deployed Jobs API stack. |
+| **Mitigations** | The Jobs API surface is **small and static** (two `/jobs` routes, against the UI API's full operation set), so the review burden is low and drift is unlikely. Authorization is enforced by the API Gateway Cognito authorizer plus scope configuration in the template — declarative IaC rather than per-resolver imperative code, which is the class of defect the UI harness exists to catch (AUTH.T08). The `jobsapi` deploy-variant probe (`make stacktest-jobsapi`, and the weekly variant-probe schedule) confirms the Jobs API deploys with its endpoint; it does not call the API. The handler's per-principal read scoping is unit-tested. |
 | **Residual risk / recommendation** | Add a small scope-negative test (a `jobs.read`-only token attempting a write route must be refused, and an unauthenticated request must 401) to the Jobs API stack test. Low cost, closes the gate asymmetry. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
@@ -106,8 +106,9 @@ flowchart TD
 | **Scope separation** | `idp-api/jobs.read` vs `idp-api/jobs.write` | JOB.T01 |
 | **Off by default** | `EnableJobsApi=false`; VPC parameters required when enabled (`JobsApiRequiresVPC`) | JOB.T01 |
 | **Short-lived access tokens** | Cognito `client_credentials` token TTL | JOB.T03 |
-| **Deploy-variant stack test** | `make stacktest-jobsapi` exercises the deployed Jobs API | JOB.T02 |
-| **Audit logging** | CloudTrail token issuance + API Gateway access logs (at INFO/DEBUG `LogLevel`) | All |
+| **Deploy-variant stack test** | `make stacktest-jobsapi` confirms the Jobs API deploys; it does not exercise authorization | JOB.T02 |
+| **Audit logging** | CloudTrail; the handler logs each job it creates or reads and each principal mismatch | All |
+| **Error disclosure** | A failed AWS call or an unexpected error answers with a fixed message and the Lambda request id, and the full error goes to the function's log only; a library `ValueError` keeps its 400 status with a fixed message, and only the handler's own validation text is returned (`src/lambda/api_handler/test_index.py::TestErrorResponsesCarryNoServiceDetail`) | JOB.T01 |
 
 ## 5. Open Items
 

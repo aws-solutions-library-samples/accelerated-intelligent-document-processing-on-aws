@@ -15,9 +15,11 @@ import pytest
 from idp_common.monitoring.cloudwatch_logs_service import (
     _build_filter_pattern,
     _extract_function_type,
+    _names_document,
     _prioritize_log_groups,
     _should_exclude_log_event,
     _truncate_message,
+    document_phrase_pattern,
     get_stack_log_groups,
     prioritize_performance_log_groups,
     reset_settings_cache,
@@ -350,7 +352,7 @@ class TestSearchByDocumentFallback:
     def test_finds_error_events(self):
         raw_events = [
             {
-                "message": "[ERROR] failed to process report-pdf",
+                "message": "[ERROR] failed to process report.pdf",
                 "timestamp": int(datetime.now().timestamp() * 1000),
                 "logStreamName": "stream",
             }
@@ -372,6 +374,105 @@ class TestSearchByDocumentFallback:
 
         assert result["total_events"] == 1
         assert result["search_method_used"] == "document_specific_fallback"
+
+    def test_only_the_named_documents_lines_are_returned(self):
+        raw_events = [
+            {
+                "message": "[ERROR] failed other/report.pdf",
+                "timestamp": int(datetime.now().timestamp() * 1000),
+                "logStreamName": "stream",
+            },
+            {
+                "message": "[ERROR] failed runs/report.pdf",
+                "timestamp": int(datetime.now().timestamp() * 1000),
+                "logStreamName": "stream",
+            },
+        ]
+        groups = [{"name": "/aws/lambda/ExtractionFunction"}]
+        time_window = {
+            "start_time": datetime.now() - timedelta(hours=1),
+            "end_time": datetime.now(),
+        }
+
+        with patch("idp_common.monitoring.cloudwatch_logs_service.boto3") as mock_boto3:
+            client = _make_cw_client(events=raw_events)
+            mock_boto3.client.return_value = client
+            result = search_by_document_fallback(
+                document_id="runs/report.pdf",
+                groups_to_search=groups,
+                time_window=time_window,
+                max_log_events=5,
+            )
+
+        messages = [
+            e["message"] for group in result["all_results"] for e in group["events"]
+        ]
+        assert messages == ["[ERROR] failed runs/report.pdf"]
+        assert result["total_events"] == 1
+        patterns = [
+            c.kwargs.get("filterPattern")
+            for c in client.filter_log_events.call_args_list
+        ]
+        assert patterns == ['"runs/report.pdf"']
+
+    def test_a_top_level_key_does_not_match_a_longer_key_holding_it(self):
+        raw_events = [
+            {
+                "message": "[ERROR] failed runs/report.pdf",
+                "timestamp": int(datetime.now().timestamp() * 1000),
+                "logStreamName": "stream",
+            },
+            {
+                "message": "[ERROR] failed report.pdf.bak",
+                "timestamp": int(datetime.now().timestamp() * 1000),
+                "logStreamName": "stream",
+            },
+            {
+                "message": "[ERROR] failed s3://input-bucket/report.pdf",
+                "timestamp": int(datetime.now().timestamp() * 1000),
+                "logStreamName": "stream",
+            },
+        ]
+        groups = [{"name": "/aws/lambda/ExtractionFunction"}]
+        time_window = {
+            "start_time": datetime.now() - timedelta(hours=1),
+            "end_time": datetime.now(),
+        }
+
+        with patch("idp_common.monitoring.cloudwatch_logs_service.boto3") as mock_boto3:
+            mock_boto3.client.return_value = _make_cw_client(events=raw_events)
+            result = search_by_document_fallback(
+                document_id="report.pdf",
+                groups_to_search=groups,
+                time_window=time_window,
+                max_log_events=5,
+            )
+
+        messages = [
+            e["message"] for group in result["all_results"] for e in group["events"]
+        ]
+        assert messages == ["[ERROR] failed s3://input-bucket/report.pdf"]
+
+    @pytest.mark.parametrize(
+        ("message", "names"),
+        [
+            ("Document runs/report.pdf failed", True),
+            ("Document 'runs/report.pdf' failed", True),
+            ("failed runs/report.pdf.", True),
+            ("s3://bucket/runs/report.pdf: ERROR", True),
+            ("failed xruns/report.pdf", False),
+            ("failed a/runs/report.pdf", False),
+            ("failed s3://bucket/x/runs/report.pdf", False),
+            ("failed runs/report.pdf.bak", False),
+            ("failed runs/report.pdf-2", False),
+            ("failed runs/report.pdf2 and runs/report.pdf", True),
+        ],
+    )
+    def test_names_document_reads_key_boundaries(self, message, names):
+        assert _names_document(message, "runs/report.pdf") is names
+
+    def test_a_quote_in_the_key_cannot_end_the_phrase(self):
+        assert document_phrase_pattern('a"b\\c.pdf') == '"a\\"b\\\\c.pdf"'
 
     def test_skips_non_error_events(self):
         raw_events = [

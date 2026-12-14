@@ -312,7 +312,7 @@ document history (`document_history.carry_section_edits`):
 | `classification` | Page classes with their confidence, reasons, candidates and boundaries; the sections, and their results in S3 |
 | `extraction` | Per target section: the extraction result and its object in S3, the attributes, the alerts, the alert total, the missing fields |
 | `assessment` | Per target section: the alerts, the alert total, the missing fields |
-| `policy_rule_validation` | The result, and every object under `<input key>/rule_validation/` |
+| `policy_rule_validation` | The result, and the document's own objects under `<input key>/rule_validation/` (below) |
 | `summarization` | The summary |
 | `evaluation` | The evaluation |
 
@@ -326,6 +326,13 @@ document history (`document_history.carry_section_edits`):
   these from the row; a row that kept them would make `resume` choose a later step
   than the document needs.
 - A failed delete is logged and not raised. A missing object is not an error.
+- The policy rule validation files are deleted with
+  `document_versions.delete_current_output_objects` and the document's
+  `input_bucket`, so the objects of a document stored beneath
+  `<input key>/rule_validation/` are kept, and no run manifest is deleted. With no
+  `input_bucket` on the document nothing is deleted and a warning is logged; the
+  stage reads only the section outputs of its own run, so a file left behind is not
+  consolidated. The caller's role needs `s3:ListBucket` on the input bucket.
 - With `keep_objects=True` nothing is deleted in S3: the section results and the
   policy rule validation files stay, and the fields are cleared exactly as without
   it. The finalize sender uses it for a completed review that starts at extraction,
@@ -473,7 +480,7 @@ queued, from `beginning`.
 | `status` | Meaning | `reason` |
 |---|---|---|
 | `QUEUED` | The document was queued. `start_step` is the step the run starts at | |
-| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code, or `PROFILE_NOT_FOUND` when a reprocess from the beginning that names no profile would keep the document on a profile that no longer exists |
+| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code, or `PROFILE_NOT_FOUND` when a reprocess from the beginning would keep the document on a profile that no longer exists, or names a profile that does not exist |
 | `FAILED` | Storing or sending failed, or the document's file is not in the input bucket | The error's class name |
 
 A refused or failed document does not stop the others. The service works in this
@@ -488,7 +495,9 @@ order:
    raises `ValueError`, and a mapped profile outside the caller's scope raises
    `PermissionError`. A reprocess from the beginning that names no profile keeps
    each document's own profile; when that profile no longer exists, only that
-   document is refused (`PROFILE_NOT_FOUND`) and the others continue. Steps 1 to 3
+   document is refused (`PROFILE_NOT_FOUND`) and the others continue. One that
+   names a profile with no stored configuration refuses every document it
+   would assign that profile, with the same code, before anything is written. Steps 1 to 3
    finish for the whole request before anything is queued, so a call that raises
    has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
@@ -597,6 +606,18 @@ is reported by `DocumentDynamoDBService.create_document` through its
 revision, and `fell_back` (the profile asks for BDA mode and no project is
 linked, so the run takes Pipeline mode). It never raises: a configuration that
 cannot be read gives Pipeline mode with no configuration, and a WARNING.
+
+A fallback is deliberate — a document sent to BDA with no project would fail —
+and it is recorded on the document as well as logged. `record_mode_issue(issues,
+mode, version)` returns the document's issue list with one document-level warning,
+code `ISSUE_BDA_PROJECT_NOT_LINKED` (`routing_bda_project_not_linked`, built by
+`bda_fallback_issue(version)`), when `mode.fell_back` is true, and without it
+otherwise, so a resubmitted document never carries a stale or duplicated copy. The
+queue processor calls it before it serializes the document into the workflow
+input, so the pipeline steps carry the issue and the first whole-document write
+that includes sections stores it on the tracking row. A run that fails before
+classification produces no sections and so never stores it; the queue processor's
+WARNING, which names the document and the profile, is the record then.
 
 ## Exceptions
 

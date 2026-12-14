@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.0 |
-| **Last Updated** | 2026-07-28 |
-| **Applies to release** | v0.6.3 |
+| **Document Version** | 3.2 |
+| **Last Updated** | 2026-12-13 |
+| **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 | **Processing Mode** | BDA (`use_bda: true`) |
 
@@ -102,7 +102,7 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | Amazon BDA project, BDA Invoke Lambda |
-| **Mitigations** | IAM policies restricting BDA project modification, RBAC (Admin only), CloudTrail logging of BDA API calls, BDA project versioning. **Per-stack project isolation (v0.6.1)**: the BDA-as-OCR project is now a stack-owned `Custom::BDAOCRProject` resource named `<stackname>_OCR_StdOutput`, created and deleted with the stack, so tampering is confined to the stack whose IAM boundary the actor already holds — cross-stack interference via a shared account-global project is eliminated. |
+| **Mitigations** | IAM policies restricting BDA project modification; RBAC: the profile's BDA project and the BDA sync (`syncBdaIdp`, which accepts only the stack's own resources) are Admin/Author operations, scope-checked, with Authors refused on `default` and stack-managed profiles; CloudTrail logging of BDA API calls, BDA project versioning. **Per-stack project isolation (v0.6.1)**: the BDA-as-OCR project is now a stack-owned `Custom::BDAOCRProject` resource named `<stackname>_OCR_StdOutput`, created and deleted with the stack, so tampering is confined to the stack whose IAM boundary the actor already holds — cross-stack interference via a shared account-global project is eliminated. **Profile deletion (v0.6.18)**: deleting a configuration profile deletes its linked BDA project only when this deployment created that project for the profile and no other profile links it (`ConfigurationManager.bda_project_owned_by`); a project another profile links, or one the deployment did not create for it, is unlinked and left in place, and a failed project delete is reported as a warning. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ### BDA.T04: BDA Service Availability
@@ -126,13 +126,13 @@ flowchart TD
 |-----------|-------|
 | **Threat ID** | BDA.T05 |
 | **Category** | STRIDE: Information Disclosure |
-| **Description** | BDA reads documents directly from S3 using service-linked roles. Misconfigured S3 bucket policies could allow BDA to access unintended objects |
+| **Description** | BDA reads documents directly from S3 for the invoking function. Misconfigured S3 bucket policies could allow BDA to access unintended objects |
 | **Attack Vector** | Overly permissive S3 bucket policies or IAM roles granting BDA access beyond intended scope |
 | **Impact** | BDA processes unintended documents, potential data exposure |
 | **Likelihood** | Low |
 | **Severity** | Medium |
 | **Affected Components** | S3 Input Bucket, BDA service IAM role |
-| **Mitigations** | Scoped S3 bucket policies, prefix-based access restrictions, IAM policy condition keys limiting BDA access |
+| **Mitigations** | The invoking function's role reads only the stack's Input bucket and writes only its Working and Output buckets, and the input and output URIs are built from the document's own key; every bucket denies non-TLS requests and blocks public access |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
 ## 4. BDA vs. Pipeline Mode Comparison
@@ -154,8 +154,8 @@ flowchart TD
 | **Output validation** | Schema validation of normalized BDA output | BDA.T01, BDA.T02 |
 | **IAM scoping** | Minimal BDA-related permissions in Lambda execution role | BDA.T03, BDA.T05 |
 | **CloudTrail** | Log all BDA API calls | BDA.T03 |
-| **S3 bucket policy** | Restrict BDA access to specific prefixes | BDA.T05 |
+| **IAM scoping (S3)** | Invoking role limited to the stack's Input, Working and Output buckets | BDA.T05 |
 | **Retry/DLQ** | SQS retry with dead letter queue | BDA.T04 |
 | **Mode switching** | Runtime toggle to Pipeline mode as fallback | BDA.T04 |
 | **Evaluation** | Ground truth comparison for accuracy monitoring | BDA.T01 |
-| **RBAC** | Admin-only BDA project configuration | BDA.T03 |
+| **RBAC** | Admin/Author BDA project configuration and sync, scope-checked; Authors refused on `default` and stack-managed profiles | BDA.T03 |

@@ -1,6 +1,6 @@
 ---
 name: prep-develop-for-release
-description: "Use for 'prep develop for release <x.y.z>' or 'prepare the release': stamp the version, prune and cut the CHANGELOG, review the solution profile and run the offline gates, so develop is ready to merge to main and publish."
+description: "Use for 'prep develop for release <x.y.z>' or 'prepare the release': re-review the threat model, stamp the version, prune and cut the CHANGELOG, review the solution profile and run the offline gates, so develop is ready to merge to main and publish."
 ---
 
 # Prep develop for a release — GenAI IDP Accelerator
@@ -8,7 +8,8 @@ description: "Use for 'prep develop for release <x.y.z>' or 'prepare the release
 Use this skill to take `develop` from a development build to a commit that is ready to
 merge to `main`, tag and publish. It runs, in order, the steps that
 [docs/release-runbook.md](../../../docs/release-runbook.md) lists before publishing
-(its sections 1.1, 1.2 and Steps 1–2), using the existing skills for each. It stops
+(its sections 1.1, 1.2 and Steps 1–2), using the existing skills and procedures for
+each. It stops
 before publishing: nothing here uploads, tags, creates a GitHub Release or merges to
 `main`.
 
@@ -55,11 +56,42 @@ grep -n "^## \[" CHANGELOG.md | head -3 # the new version must not have a sectio
 ```
 
 If a `## [<x.y.z>]` section already exists, or a tag `v<x.y.z>` exists, this release was
-already cut: stop and ask. If `VERSION` is already the final `<x.y.z>`, Step 2 is a
+already cut: stop and ask. If `VERSION` is already the final `<x.y.z>`, Step 3 is a
 no-op, but run it anyway, because it is safe to repeat and it rewrites every file it
 stamps.
 
-## Step 2 — Stamp the version
+## Step 2 — Re-review the threat model against this release
+
+`make check-threat-model-currency` fails when the `Last reviewed against version` field
+in `security/threat-modeling/README.md` is more than one release behind `VERSION`. It
+runs in `make lint`, `make fastlint` and `make lint-cicd`, so in both CIs and in the
+nightly. Review the model against `<x.y.z>` now, while `VERSION` is still a build of
+`<x.y.z>`. The `post` phase of `make release` bumps `develop` to `<x.y.z+1>.dev1` straight
+after the tag, and at that point a model last reviewed against the previous release is
+two releases behind, so every branch and the nightly go red until somebody reviews it.
+
+Follow "Re-reviewing for currency" in
+[security/threat-modeling/README.md](../../../security/threat-modeling/README.md#re-reviewing-for-currency),
+which is the authority for the procedure. In short: read the `[Unreleased]` section,
+which becomes `<x.y.z>`, and the change set since the previous tag
+(`git log v<previous>..HEAD`); update the threat entries those changes reach and the
+`STATUS` table and counts if any threat changes; move a document's **Applies to
+release** row only when you reviewed that document; add a Version History row saying
+what was reviewed and what was carried forward; and set `Last reviewed against version`
+to `<x.y.z>` last. Editing the field alone clears the gate and is the one thing not to
+do.
+
+```bash
+python3 security/threat-modeling/scripts/build_threat_model.py   # regenerate the export
+make check-threat-model-currency                                 # passes, with no note for the README
+```
+
+The field may name `<x.y.z>` before Step 5 cuts the CHANGELOG: the gate accepts a
+reviewed version newer than every release heading. The review can land in its own pull
+request before the release commit. A change that merges to `develop` after this step and
+before the tag also has to be checked against the model.
+
+## Step 3 — Stamp the version
 
 ```bash
 make version V=<x.y.z>
@@ -70,9 +102,9 @@ Use `make version` and nothing else: it rewrites `VERSION`, the package version 
 the seller entitlement service template, the `idp_common` lockfile entry and the
 solution profile manifest, and lists every path it changed. Do not edit any of them by
 hand. Once `VERSION` is final, `make solution-profile-check`, and so `make lint`, stays
-red until Step 5 is done. That is expected.
+red until Step 6 is done. That is expected.
 
-## Step 3 — Catch up the French (Canada) translations, and take the figures
+## Step 4 — Catch up the French (Canada) translations, and take the figures
 
 Follow the French section of [prepare-changelog](../prepare-changelog/SKILL.md#the-web-uis-french-canada-before-the-cut):
 
@@ -86,10 +118,10 @@ date, run `npm ci` in `src/ui` and repeat it. A skip is not a figure. If `fr-CA`
 missing or stale entries, the catch-up needs Bedrock credentials and a person to read
 the review. Report that to the user and wait; do not cut the CHANGELOG without it.
 
-## Step 4 — Prune and cut the CHANGELOG
+## Step 5 — Prune and cut the CHANGELOG
 
 1. Follow [prepare-changelog](../prepare-changelog/SKILL.md) over `[Unreleased]`,
-   putting the Step 3 figures in the entry about the web UI's languages. Show the user
+   putting the Step 4 figures in the entry about the web UI's languages. Show the user
    every entry you dropped and every set you merged, as that skill requires.
 2. Follow [cut-release-changelog](../cut-release-changelog/SKILL.md): the heading becomes
    `## [<x.y.z>]` and the `## Templates` block is added, one URL per Region, with the
@@ -98,7 +130,7 @@ the review. Report that to the user and wait; do not cut the CHANGELOG without i
 If the user asked for the whole preparation in one go, apply the prune and continue. The
 list of drops and merges is what they review afterwards.
 
-## Step 5 — Review the solution profile
+## Step 6 — Review the solution profile
 
 Follow [update-solution-profile](../update-solution-profile/SKILL.md) against the
 section you just cut. Add a `changes.yaml` entry whose `action_required` mirrors every
@@ -112,7 +144,7 @@ make solution-profile-check    # release rules ON, "valid", cross-checks passed
 make solution-profile-build    # run twice: the .sha256 must not change
 ```
 
-## Step 6 — Check what a reader of the release needs
+## Step 7 — Check what a reader of the release needs
 
 - **A migration page for every action item.** If the section has `⚠️ **Action:**` items,
   `docs/migration-v<prev>-to-v<new>.md` (dots removed, such as
@@ -123,7 +155,7 @@ make solution-profile-build    # run twice: the .sha256 must not change
 - **No counts in prose outside the CHANGELOG.** Run
   `python3 -m pytest -q scripts/tests/test_documented_counts.py`.
 
-## Step 7 — Run the offline gates on the release commit
+## Step 8 — Run the offline gates on the release commit
 
 Run these **one after another**, not in parallel. They share one checkout and one
 `node_modules`, and two at once can fail each other.
@@ -142,14 +174,15 @@ still reported, labelled as pre-existing (`.claude/skills/full-test-battery/SKIL
 holds the known baseline). The gates are advisory: report the result and do not refuse
 to continue on one.
 
-## Step 8 — Commit the release preparation
+## Step 9 — Commit the release preparation
 
 The release commit holds `VERSION`, the stamped version files, `CHANGELOG.md`,
-`solution-profile/` and any link or anchor fixes, and nothing else. Check with
+`solution-profile/`, the threat-model review from Step 2 unless it landed in its own
+pull request, and any link or anchor fixes, and nothing else. Check with
 `git status --short`.
 
 ```bash
-git add -A -- VERSION CHANGELOG.md solution-profile lib feature-platform/seller-entitlement-service
+git add -A -- VERSION CHANGELOG.md solution-profile lib feature-platform/seller-entitlement-service security/threat-modeling
 git status --short          # review: only release-preparation paths
 git commit -m "Prepare release <x.y.z>"
 ```
@@ -164,11 +197,12 @@ Ask before you commit or push unless the user's request already said to.
 
 The commit message is published text: write it at summary level.
 
-## Step 9 — Report, and hand over what is next
+## Step 10 — Report, and hand over what is next
 
-Report the version and the rule that chose it, the CHANGELOG drops and merges, the
-French figures, the solution profile changes, each gate's result, and the commit SHA and
-where it was pushed. Then list what this skill does not do, which the maintainer runs
+Report the version and the rule that chose it, what the threat-model review changed
+and which documents it reviewed, the CHANGELOG drops and merges, the French figures,
+the solution profile changes, each gate's result, and the commit SHA and where it was
+pushed. Then list what this skill does not do, which the maintainer runs
 from [docs/release-runbook.md](../../../docs/release-runbook.md), and which the
 [release](../release/SKILL.md) skill runs with `make release`:
 

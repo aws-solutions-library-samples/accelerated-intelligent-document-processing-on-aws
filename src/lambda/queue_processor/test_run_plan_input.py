@@ -23,6 +23,7 @@ from test_idempotent_start import (  # noqa: F401 - pytest fixture
     index_module,
 )
 
+from idp_common.run_plan.mode import bda_fallback_issue
 from idp_common.run_plan.models import RunKind, RunPlan, encode
 
 #: Every key of the block, which is always written whole.
@@ -279,6 +280,47 @@ class TestTheModeTheRunTakes:
             "pipeline.classification",
         )
         assert payload["document"]["use_bda"] is False
+
+    def test_the_pipeline_fallback_is_recorded_on_the_document(
+        self,
+        index_module,  # noqa: F811
+        monkeypatch,
+    ):
+        """A BDA profile with no project completes in pipeline mode, so the
+        document itself must say so: a warning processing issue the steps carry
+        through to the tracking row, and a WARNING naming the document."""
+        _configuration(index_module, monkeypatch, use_bda=True, project=None)
+
+        with patch.object(index_module.logger, "warning") as warning:
+            index_module.process_message(_record())
+
+        assert _input(index_module)["document"]["use_bda"] is False
+        # On the document object the workflow input is serialized from (the
+        # fixture's document is a mock whose ``to_dict`` is fixed).
+        issues = index_module._doc.processing_issues
+        fallback = [i for i in issues if i.code == "routing_bda_project_not_linked"]
+        assert len(fallback) == 1
+        assert fallback[0].severity == "warning"
+        assert "no BDA project is linked" in fallback[0].message
+        assert any(
+            "no BDA project is linked" in str(call.args[0])
+            for call in warning.call_args_list
+        )
+
+    def test_a_linked_project_clears_an_earlier_fallback(
+        self,
+        index_module,  # noqa: F811
+        monkeypatch,
+    ):
+        """A document resubmitted after its profile was synced to BDA arrives
+        carrying the previous run's warning; this run took BDA mode, so it goes."""
+        _configuration(index_module, monkeypatch, use_bda=True)
+        index_module._doc.processing_issues = [bda_fallback_issue("default")]
+
+        index_module.process_message(_record())
+
+        assert _input(index_module)["document"]["use_bda"] is True
+        assert index_module._doc.processing_issues == []
 
     def test_no_configuration_table_is_pipeline_mode(self, index_module):  # noqa: F811
         index_module.process_message(_planned(_reprocess("assessment")))

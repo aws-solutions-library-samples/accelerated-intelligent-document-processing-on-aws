@@ -209,7 +209,7 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Hands-on Workshops](./docs/workshops.md) - The instructor-led GenAI IDP Workshop on AWS Workshop Studio, and the self-guided Amazon Quick integration workshop
 - [Deployment](./docs/deployment.md) - Build, publish, deploy, and test instructions
 - [Headless Deployment](./docs/headless-deployment.md) - Backend-only deployment (no Web UI, no UI REST API, no Cognito, no WAF) for API-only use cases
-- [GovCloud Deployment](./docs/govcloud-deployment.md) - Deploy to GovCloud with the full Web UI (`--govcloud`) or headless (`--headless`)
+- [GovCloud Deployment](./docs/govcloud-deployment.md) - Deploy to AWS GovCloud (US-West) (`us-gov-west-1`) with the full Web UI (`--govcloud`) or headless (`--headless`)
 - [IDP CLI](./docs/idp-cli.md) - Command line interface for batch processing, evaluation workflows, and interactive Agent Chat
 - [Web UI](./docs/web-ui.md) - Web interface features and usage
 - [Document Versions](./docs/document-versions.md) - Retain, view, compare, and manage every processing run of a document
@@ -217,6 +217,7 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Custom MCP Agent](./docs/custom-MCP-agent.md) - Integrating external MCP servers for custom tools and capabilities
 - [Configuration](./docs/configuration.md) - Configuration and customization options
 - [JSON Schema Migration](./docs/json-schema-migration.md) - JSON Schema format guide and legacy migration details
+- [v0.6.17 → v0.6.18 Migration](./docs/migration-v0617-to-v0618.md) - What to do when upgrading to v0.6.18, including the narrowed upload, discovery, label and Test Studio behaviour
 - [v0.6.16 → v0.6.17 Migration](./docs/migration-v0616-to-v0617.md) - What to do when upgrading to v0.6.17, including the renamed review operations
 - [v0.6.15 → v0.6.16 Migration](./docs/migration-v0615-to-v0616.md) - What changes when upgrading to v0.6.16, including review routing and run plans
 - [Discovery](./docs/discovery.md) - Pattern-neutral discovery process and BDA blueprint automation
@@ -265,7 +266,7 @@ From the first release after 0.6.15, each GitHub Release carries a **solution pr
 Security artifacts live under [`security/`](./security/README.md) so that coverage
 and results are auditable rather than asserted.
 
-- **[Threat model](./security/threat-modeling/README.md)** — a STRIDE model of 124 threats
+- **[Threat model](./security/threat-modeling/README.md)** — a STRIDE model of 132 threats
   across the architecture, pipeline, web UI and API, agent and chat
   features, extension points and analytics stack. Each entry records the controls
   that address it and, where they do not fully cover it, the residual risk. Threats
