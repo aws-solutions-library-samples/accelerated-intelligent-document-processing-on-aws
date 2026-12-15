@@ -215,8 +215,13 @@ def check_configuration(
 ) -> List[str]:
     """Reasons this document cannot run in tokenize mode; empty when it can."""
     problems: List[str] = []
-    use_bda = document.get("use_bda")
-    if use_bda is True or str(use_bda).lower() == "true":
+    # The mode is the profile's (`use_bda`, which selects the BDA branch); the
+    # queue processor also stamps it on the document's compressed wrapper, which
+    # load_document does not keep, so the document is only a second source.
+    if any(
+        v is True or str(v).lower() == "true"
+        for v in (config.get("use_bda"), document.get("use_bda"))
+    ):
         problems.append(
             "BDA mode sends the whole document to Bedrock Data Automation before any "
             "point at which it could be tokenized; tokenize mode needs Pipeline mode"
@@ -283,7 +288,11 @@ def check_configuration(
 def run_preprocessing(
     event: Dict[str, Any], clients: Clients, hook_arn: str
 ) -> Dict[str, Any]:
-    document = load_document(clients.s3, event.get("document"))
+    wrapper = event.get("document")
+    document = load_document(clients.s3, wrapper)
+    if isinstance(wrapper, dict) and "use_bda" in wrapper:
+        # Kept from the wrapper, which load_document discards for a compressed one.
+        document = {**document, "use_bda": wrapper["use_bda"]}
     version = document.get("config_version")
     if not version or clients.config_table is None:
         raise RefusedConfiguration(

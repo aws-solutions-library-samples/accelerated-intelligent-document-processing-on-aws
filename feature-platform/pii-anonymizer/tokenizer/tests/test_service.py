@@ -303,6 +303,19 @@ _GOOD_CONFIG = {
 }
 
 
+def test_a_bda_document_behind_a_compressed_wrapper_is_refused(aws):
+    """The queue processor stamps use_bda on the compressed wrapper only."""
+    s3, vault, config = aws
+    ref = _seed_document(s3, {"1": ["x"]})
+    config.put_item(Item=_config_item(_GOOD_CONFIG))
+    with pytest.raises(RefusedConfiguration, match="BDA mode"):
+        run_preprocessing(
+            {"document": {**ref, "use_bda": True}},
+            _clients(s3, vault, config),
+            "arn:hook",
+        )
+
+
 def test_preprocessing_accepts_a_protectable_profile(aws):
     s3, vault, config = aws
     ref = _seed_document(s3, {"1": ["x"]})
@@ -319,6 +332,7 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
     "document, config, reason",
     [
         ({"use_bda": True}, _GOOD_CONFIG, "BDA mode"),
+        ({}, {**_GOOD_CONFIG, "use_bda": True}, "BDA mode"),
         ({}, {"ocr": {**_GOOD_CONFIG["ocr"], "backend": "bedrock"}}, "ocr.backend"),
         ({}, {"ocr": {"backend": "textract"}}, "does not run the PII tokenizer"),
         (
