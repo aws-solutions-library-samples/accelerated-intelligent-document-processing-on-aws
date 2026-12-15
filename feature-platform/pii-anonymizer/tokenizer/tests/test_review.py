@@ -178,3 +178,22 @@ def test_edits_after_retention_are_refused_not_stored_expired(aws):
     assert len(vault.scan()["Items"]) == before, "no token minted"
     (record,) = audit.scan()["Items"]
     assert record["action"] == "tokenize" and record["expired"] == 1
+
+
+def test_a_punctuation_only_edit_is_written_as_typed(aws):
+    _, vault, audit = aws
+    _seed(vault)
+    out = review.protect_edits(
+        {
+            "documentId": DOC,
+            "edits": [
+                {"value": "-", "previous": "[PII_NAME_0001]"},
+                {"value": "  ", "previous": "[PII_NAME_0001]"},
+            ],
+            "caller": CALLER,
+        },
+        vault_table=vault,
+        audit_table=audit,
+        retention_days=30,
+    )
+    assert out == {"status": "ok", "tokens": ["-", "  "]}

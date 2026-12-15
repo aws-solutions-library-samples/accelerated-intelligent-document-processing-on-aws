@@ -160,13 +160,15 @@ def _enforce_document_scope(event: Dict[str, Any], object_key: str) -> None:
 
 
 def reveal(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
+    # Authorization first, so a caller without the group or the document's scope is
+    # refused as such, whatever the arguments, rather than getting a 400.
+    _require_groups(event)
     object_key = str(args.get("objectKey") or "")
     if not object_key:
         raise ValueError("objectKey is required")
+    _enforce_document_scope(event, object_key)
     content = _parse_json(args.get("content"), "content")
     page_ids = [str(p) for p in (args.get("pageIds") or [])][:MAX_PAGES]
-    _require_groups(event)
-    _enforce_document_scope(event, object_key)
     arn = _provider_arn(object_key)
     if arn is None:
         return {"status": "not_protected"}
@@ -193,9 +195,11 @@ def reveal(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def protect_edits(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
+    _require_groups(event)
     object_key = str(args.get("objectKey") or "")
     if not object_key:
         raise ValueError("objectKey is required")
+    _enforce_document_scope(event, object_key)
     edits = _parse_json(args.get("edits"), "edits")
     if not isinstance(edits, list) or len(edits) > MAX_EDITS:
         raise ValueError(f"edits must be a list of at most {MAX_EDITS} entries")
@@ -206,8 +210,6 @@ def protect_edits(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]
         cleaned.append(
             {"value": edit["value"], "previous": str(edit.get("previous") or "")}
         )
-    _require_groups(event)
-    _enforce_document_scope(event, object_key)
     arn = _provider_arn(object_key)
     if arn is None:
         # No tokens: the edits are real values, and returning them in place of

@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from .detokenize import DetokenizeReport, detokenize_extraction_result, detokenize_tree
+from .normalize import normalize_value
 from .vault import TOKEN_RE, DynamoVaultStore, TokenVault
 
 #: Seconds an original page image URL stays valid.
@@ -179,7 +180,9 @@ def protect_edits(
     minted = 0
     for edit in edits:
         value = str(edit.get("value") or "")
-        if not value.strip():
+        if not normalize_value(value):
+            # Blank, or punctuation only such as "-": nothing a token could
+            # stand for, and no PII, so it is written as typed.
             tokens.append(value)
             continue
         existing = vault.lookup(value)

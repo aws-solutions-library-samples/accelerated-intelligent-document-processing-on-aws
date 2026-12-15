@@ -87,6 +87,27 @@ def test_reveal_needs_a_review_role_and_the_revealer_group(wired, groups, messag
     assert wired["scope_checked"] == []
 
 
+@pytest.mark.parametrize(
+    "field, args",
+    [
+        ("revealProtectedValues", {"objectKey": "d", "content": "not json"}),
+        ("protectReviewEdits", {"objectKey": "d", "edits": "not json"}),
+    ],
+)
+def test_a_refusal_is_not_pre_empted_by_bad_arguments(wired, monkeypatch, field, args):
+    event = _event(field, ["Reviewer"], **args)
+    with pytest.raises(PermissionError, match="PiiRevealer"):
+        index.lambda_handler(event, None)
+
+    def refuse(event, keys, **kw):
+        raise PermissionError("Unauthorized: out of scope")
+
+    monkeypatch.setattr(index.document_scope, "require_document_scope", refuse)
+    event = _event(field, ["Reviewer", "PiiRevealer"], **args)
+    with pytest.raises(PermissionError, match="out of scope"):
+        index.lambda_handler(event, None)
+
+
 def test_a_scope_refusal_stops_the_reveal(wired, monkeypatch):
     def refuse(event, keys, **kw):
         raise PermissionError("Unauthorized: out of scope")
