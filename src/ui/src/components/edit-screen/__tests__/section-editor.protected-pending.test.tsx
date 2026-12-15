@@ -36,7 +36,13 @@ vi.mock('../protected-values', () => ({
 }));
 vi.mock('../../common/PageImageViewer', () => ({ default: () => null }));
 vi.mock('../../document-viewer/JSONEditorTab', () => ({ default: () => null }));
-vi.mock('../../document-viewer/FormFieldRenderer', () => ({ default: () => <div data-field-path="Total" /> }));
+let fieldProps: Record<string, unknown> | null = null;
+vi.mock('../../document-viewer/FormFieldRenderer', () => ({
+  default: (props: Record<string, unknown>) => {
+    fieldProps = props;
+    return <div data-field-path="Total" />;
+  },
+}));
 
 import SectionEditor from '../SectionEditor';
 import type { FieldFocusRequest } from '../field-focus';
@@ -94,6 +100,17 @@ describe('pending real-value edits', () => {
     view.applyFailed = true;
     render(editor({ autosaveMs: 20 }), { wrapper: English });
     await waitFor(() => expect(loadSection).toHaveBeenCalledWith('1'));
+    await new Promise((r) => setTimeout(r, 120));
+    expect(view.applyPending).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('are not retried through an ordinary edit after a failed conversion', async () => {
+    view.applyFailed = true;
+    render(editor({ autosaveMs: 20 }), { wrapper: English });
+    await waitFor(() => expect(fieldProps).not.toBeNull());
+    // An ordinary, untokenized edit makes the section dirty on its own account.
+    act(() => (fieldProps!.onChange as (v: unknown) => void)({ Total: 'edited' }));
     await new Promise((r) => setTimeout(r, 120));
     expect(view.applyPending).not.toHaveBeenCalled();
     expect(onSave).not.toHaveBeenCalled();
