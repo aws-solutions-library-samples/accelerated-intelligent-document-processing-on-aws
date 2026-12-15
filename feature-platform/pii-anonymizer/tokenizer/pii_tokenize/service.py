@@ -282,6 +282,11 @@ def run_preprocessing(
         raise RefusedConfiguration(f"configuration profile {version!r} was not found")
     problems = check_configuration(document, _decompress_config(item), hook_arn)
     if problems:
+        # ERROR, so a refusal is alertable: if the preprocessing entry is not
+        # onError: fail, this raise is logged and the document goes on anyway.
+        logger.error(
+            "PII tokenizer refused %s: %s", document.get("id"), "; ".join(problems)
+        )
         raise RefusedConfiguration("; ".join(problems))
     return {"halt": False, "mode": "tokenize_and_restore", "configurationChecked": True}
 
@@ -460,8 +465,10 @@ def run_post_ocr(
     }
     for pid, art in loaded.items():
         mint_tokens(art["raw_text"], spans[pid], vault, pid)
-    # Saved before any page is rewritten, so a failure part-way through the pages
-    # leaves no token in the Output bucket that the vault cannot restore.
+    # Saved before any page is rewritten, and again before each page's artifacts are
+    # written (the rewrite can mint a token for a span merged with a vault surface),
+    # so a failure part-way through the pages leaves no token in the Output bucket
+    # that the vault cannot restore.
     expires_at = int((now or time.time()) + buckets.retention_days * 86400)
     store.save(vault, expires_at)
 
@@ -469,6 +476,8 @@ def run_post_ocr(
     for pid, art in loaded.items():
         page = pages[pid]
         result = tokenize_page(page_id=pid, spans=spans[pid], vault=vault, **art)
+        if vault.dirty:
+            store.save(vault, expires_at)
         _put_json(clients.s3, page["raw_text_uri"], result.raw_text)
         if page.get("text_confidence_uri"):
             _put_json(clients.s3, page["text_confidence_uri"], result.text_confidence)
@@ -489,8 +498,6 @@ def run_post_ocr(
             )
         per_page[pid] = result.token_count
 
-    # Again for the spellings the rewrite recorded; the expiry is the one above.
-    store.save(vault, expires_at)
     counts: Dict[str, int] = {}
     for record in vault.by_token.values():
         counts[record.entity_type] = counts.get(record.entity_type, 0) + 1
@@ -532,14 +539,17 @@ def run_postprocessing(
         raise ValueError("the document has no id, so its vault cannot be found")
     vault = DynamoVaultStore(clients.vault_table).load(document_id)
     sections_out = []
+    skipped: List[str] = []
     unresolved = 0
     for section in document.get("sections") or []:
         uri = section.get("extraction_result_uri")
         section_id = str(section.get("section_id") or "")
         if not uri or not section_id:
+            skipped.append(section_id or "(no section_id)")
             continue
         result = _get_json(clients.s3, uri)
         if not isinstance(result, dict):
+            skipped.append(section_id)
             continue
         restored = detokenize_extraction_result(result, vault)
         report = restored["detokenization"]
@@ -558,9 +568,17 @@ def run_postprocessing(
             document_id,
             unresolved,
         )
+    if skipped:
+        logger.warning(
+            "No restored copy for %d section(s) of %s with no extraction result: %s",
+            len(skipped),
+            document_id,
+            ", ".join(skipped),
+        )
     return {
         "mode": "tokenize_and_restore",
         "documentId": document_id,
         "sections": sections_out,
+        "skippedSections": skipped,
         "unresolvedTokens": unresolved,
     }

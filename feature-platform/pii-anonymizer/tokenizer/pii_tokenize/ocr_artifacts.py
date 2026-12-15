@@ -364,11 +364,12 @@ def tokenize_page(
                 if new_text != word["Text"]:
                     box = ((word.get("Geometry") or {}).get("BoundingBox")) or None
                     if box:
+                        # A box missing a side fails here, loudly, rather than as a
+                        # KeyError in masking or as a word left unmasked.
                         pii_boxes.append(
                             {
                                 k: float(box[k])
                                 for k in ("Left", "Top", "Width", "Height")
-                                if k in box
                             }
                         )
             word["Text"] = new_text
