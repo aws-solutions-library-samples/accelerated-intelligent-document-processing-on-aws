@@ -545,7 +545,8 @@ def _normalize_hook(h: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def _load_config_payload(
     table: Any, version: str, strict: bool = False
 ) -> Dict[str, Any]:
-    """The whole Config#<version> payload as a plain dict ({} if unreadable).
+    """The whole Config#<version> payload as a plain dict ({} if unreadable,
+    unless ``strict``).
 
     One GetItem. The `preprocessing` invocation makes two calls here — one for its
     own hooks via :func:`_read_hooks_from_config` and one for the unreachable-hook
@@ -589,7 +590,10 @@ def _hooks_from_payload(
     if not step:
         logger.warning("Unknown hook point %s", point)
         return []
-    step_block = payload.get(step) or {}
+    # Absent means no hooks; any other non-object (``[]``, ``""``) is a wrong shape.
+    step_block = payload.get(step)
+    if step_block is None:
+        step_block = {}
     if not isinstance(step_block, dict):
         if strict:
             raise HookConfigUnreadable(f"Config section {step!r} is not an object")
@@ -601,7 +605,9 @@ def _hooks_from_payload(
         return [h] if h else []
 
     # Post-step points: a list under <section>.postHook.
-    raw = step_block.get("postHook") or []
+    raw = step_block.get("postHook")
+    if raw is None:
+        raw = []
     if not isinstance(raw, list):
         if strict:
             raise HookConfigUnreadable(f"Config {step}.postHook is not a list")
@@ -1147,7 +1153,7 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     # Strict: a failed read raises HookConfigUnreadable rather than reading as
     # "no hooks", so an `onError: fail` gate cannot be skipped by a read error.
     version = _resolve_active_version(table, pinned, strict=True)
-    if event.get("policyCheck") is True:
+    if policy_check:
         return _policy_check(table, point, version, event)
     if not version:
         # As in the policy check: a version that cannot be named is not "no hooks
@@ -1278,7 +1284,8 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
             # HookFatalError, NOT a bare RuntimeError: every post-step hook state
             # catches States.ALL (now routed to the point's policy step, so a fault
             # in a hook that only observes does not discard an otherwise-good
-            # document), and a bare error there swallowed this policy whole — the pipeline continued as though the hook had succeeded
+            # document), and a bare error there swallowed this policy whole — the
+            # pipeline continued as though the hook had succeeded
             # (#919). The states now catch this name FIRST, ahead of States.ALL,
             # and route to a terminal Fail state. The name is load-bearing: it is
             # the `errorType` Step Functions matches, and it is spelled in
