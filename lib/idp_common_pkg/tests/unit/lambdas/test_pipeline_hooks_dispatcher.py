@@ -1641,7 +1641,7 @@ def test_hooks_resolve_from_a_late_active_row_end_to_end(monkeypatch):
     rows = _config_rows(active_at=33, total=35)
 
     class _Table(_PagedScanTable):
-        def get_item(self, Key):
+        def get_item(self, Key, **_kwargs):
             # Only the active version carries the hook.
             if Key["Configuration"] != "Config#v33":
                 return {"Item": {"Configuration": Key["Configuration"]}}
@@ -2335,7 +2335,7 @@ def test_a_failed_active_version_scan_raises_on_the_strict_path(monkeypatch):
 
     class _Broken:
         def get_item(self, **_kwargs):
-            raise RuntimeError("pointer read failed")
+            return {}  # no pointer written, so the scan is the only source
 
         def scan(self, **_kwargs):
             raise RuntimeError("scan failed")
@@ -2516,3 +2516,21 @@ def test_policy_check_refuses_a_wrong_shaped_flat_section(monkeypatch):
             },
             None,
         )
+
+
+@pytest.mark.unit
+def test_a_failed_pointer_read_is_unreadable_when_strict(monkeypatch):
+    """The pointer can be the only record of the active profile."""
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+
+    class _PointerDown:
+        def get_item(self, **_kwargs):
+            raise RuntimeError("throttled")
+
+        def scan(self, **_kwargs):
+            return {"Items": []}
+
+    assert mod._resolve_active_version(_PointerDown(), None) == "default"
+    with pytest.raises(mod.HookConfigUnreadable, match="pointer read failed"):
+        mod._resolve_active_version(_PointerDown(), None, strict=True)
