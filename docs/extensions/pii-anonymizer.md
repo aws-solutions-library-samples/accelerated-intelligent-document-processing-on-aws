@@ -168,7 +168,7 @@ restored result's `detokenization` block with its field path. Nothing is guessed
 
 The restored results are written to
 `detokenized/<document>/sections/<section>/result.json` in the extension's
-restricted bucket, which only the extension's own roles can read. They are not
+restricted bucket, to which no role other than the extension's is granted access (an account principal with broad S3 read permissions, such as an administrator, can still read it). They are not
 in the host's Output bucket, because the host scopes Output-bucket reads only for
 callers whose `allowedConfigVersions` is set; for an unscoped caller, which is the
 default, any Output-bucket key is readable by anyone holding a role.

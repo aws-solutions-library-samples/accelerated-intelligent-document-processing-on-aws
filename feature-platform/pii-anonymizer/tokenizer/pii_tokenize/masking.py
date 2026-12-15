@@ -15,8 +15,9 @@ Two image modes:
   figure Textract did not report — is visible to the model. The extension
   documentation says so.
 
-The original page image is kept in the extension's restricted bucket, which only
-the tokenizer's role can read; that copy is written by the hook, not here.
+The original page image is kept in the extension's restricted bucket, to which no
+role but the tokenizer's is granted access; that copy is written by the hook, not
+here.
 """
 
 from __future__ import annotations

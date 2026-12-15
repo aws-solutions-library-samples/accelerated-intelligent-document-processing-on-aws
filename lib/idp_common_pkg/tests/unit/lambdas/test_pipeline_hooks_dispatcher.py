@@ -2519,8 +2519,8 @@ def test_policy_check_refuses_a_wrong_shaped_flat_section(monkeypatch):
 
 
 @pytest.mark.unit
-def test_a_failed_pointer_read_is_unreadable_when_strict(monkeypatch):
-    """The pointer can be the only record of the active profile."""
+def test_a_failed_pointer_read_falls_back_to_the_active_flag(monkeypatch):
+    """The pointer is a cache; IsActive, which activation sets first, is the answer."""
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
     mod = _reload()
 
@@ -2529,8 +2529,6 @@ def test_a_failed_pointer_read_is_unreadable_when_strict(monkeypatch):
             raise RuntimeError("throttled")
 
         def scan(self, **_kwargs):
-            return {"Items": []}
+            return {"Items": [{"Configuration": "Config#v7"}]}
 
-    assert mod._resolve_active_version(_PointerDown(), None) == "default"
-    with pytest.raises(mod.HookConfigUnreadable, match="pointer read failed"):
-        mod._resolve_active_version(_PointerDown(), None, strict=True)
+    assert mod._resolve_active_version(_PointerDown(), None, strict=True) == "v7"
