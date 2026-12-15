@@ -1797,6 +1797,10 @@ operations:
     document_scope_checked: true
     scope_enforced_in: reveal
     args: { objectKey: "__sectest-nonexistent__", content: "{}", pageIds: [] }
+    # The matrix's users hold no PiiRevealer (a capability group, not a role), and
+    # the probe names no tracked document, so the resolver refuses every admitted
+    # role; the cell asserts that refusal and that it is not the group floor's.
+    object_scoped_roles: [Admin, Author, Reviewer]
     note: >-
       Returns protected values (PII tokens restored) for the review screen. On top
       of the group floor above, the resolver requires the PiiRevealer group, which
@@ -1812,6 +1816,7 @@ operations:
     document_scope_checked: true
     scope_enforced_in: protect_edits
     args: { objectKey: "__sectest-nonexistent__", edits: "[]" }
+    object_scoped_roles: [Admin, Author, Reviewer]
     note: >-
       Converts values typed in the real-values view back to tokens before a draft
       is saved; same checks as revealProtectedValues. Mints a token for a value the

@@ -2340,7 +2340,9 @@ def test_a_failed_active_version_scan_raises_on_the_strict_path(monkeypatch):
         def scan(self, **_kwargs):
             raise RuntimeError("scan failed")
 
-    # Lenient form keeps its documented fallback for the audit path.
+    # No production caller reads it leniently (the dispatcher resolves the version
+    # strictly); the lenient branch is kept, and asserted, so its fallback stays
+    # what the docstring says.
     assert mod._resolve_active_version(_Broken(), None) == "default"
     with pytest.raises(mod.HookConfigUnreadable, match="scan failed"):
         mod._resolve_active_version(_Broken(), None, strict=True)
@@ -2457,3 +2459,60 @@ def test_an_absent_named_config_row_is_not_read_as_no_hooks(monkeypatch):
         mod._load_config_payload(_Empty(), "deleted-version", strict=True)
     # The fallback version is different: a missing default row holds no hooks.
     assert mod._load_config_payload(_Empty(), "default", strict=True) == {}
+
+
+class _FlatConfigTable:
+    """A ConfigurationTable stub whose row holds one flat section."""
+
+    def __init__(self, section):
+        self.section = section
+
+    def get_item(self, Key, **_kwargs):
+        return {"Item": {"Configuration": Key["Configuration"], **self.section}}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "on_error, expected",
+    [("fail", True), ("continue", False)],
+)
+def test_policy_check_reads_the_flat_postprocessing_section(
+    monkeypatch, on_error, expected
+):
+    """postprocessing's section IS the hook, unlike the postHook lists."""
+    table = _FlatConfigTable(
+        {
+            "postprocessing": {
+                "enabled": True,
+                "arn": "arn:post",
+                "featureId": "pii",
+                "onError": on_error,
+            }
+        }
+    )
+    mod, invoked = _policy_env(monkeypatch, table)
+    out = mod.lambda_handler(
+        {
+            "hookPoint": "postprocessing",
+            "policyCheck": True,
+            "document": _DOC_WITH_VERSION,
+        },
+        None,
+    )
+    assert out["failClosed"] is expected
+    assert out["failClosedHooks"] == (["pii"] if expected else [])
+    assert invoked == []
+
+
+@pytest.mark.unit
+def test_policy_check_refuses_a_wrong_shaped_flat_section(monkeypatch):
+    mod, _ = _policy_env(monkeypatch, _FlatConfigTable({"postprocessing": ["x"]}))
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod.lambda_handler(
+            {
+                "hookPoint": "postprocessing",
+                "policyCheck": True,
+                "document": _DOC_WITH_VERSION,
+            },
+            None,
+        )
