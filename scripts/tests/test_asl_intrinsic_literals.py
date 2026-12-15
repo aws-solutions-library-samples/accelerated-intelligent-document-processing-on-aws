@@ -36,11 +36,14 @@ _DEFINITION_URI = re.compile(r"^\s*DefinitionUri:\s*['\"]?([^\s'\"#]+)", re.M)
 
 
 def _definitions() -> list[Path]:
-    """Every definition a template deploys, plus every tracked ``*.asl.json``.
+    """Every definition file a template names in ``DefinitionUri``, plus every
+    tracked ``*.asl.json``.
 
-    Read from each template's ``DefinitionUri`` as well as by name, because a
-    deployed definition need not be named ``*.asl.json`` (the fine-tuning one is
-    ``definition.json``).
+    Read from ``DefinitionUri`` as well as by name, because a deployed definition
+    need not be named ``*.asl.json`` (the fine-tuning one is ``definition.json``). A
+    definition written inline in a template (``Definition:`` or
+    ``DefinitionString:``) is not read; the one such state machine, in
+    ``feature-platform/confbench-testset/template.yaml``, holds no intrinsic call.
     """
     found = set(tracked_paths(REPO, "*.asl.json"))
     for template in tracked_paths(REPO, "*.yaml", "*.yml"):
