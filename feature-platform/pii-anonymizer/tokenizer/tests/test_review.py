@@ -225,3 +225,21 @@ def test_a_case_only_correction_keeps_the_token_and_is_restored(aws):
     assert stored.record("[PII_NAME_0001]").spelling_for_page("3") == "Jane SMITH"
     (record,) = audit.scan()["Items"]
     assert record["respelled"] == 1 and record["minted"] == 0
+
+
+def test_a_page_id_outside_this_document_is_never_signed(aws):
+    s3, vault, _ = aws
+    _seed(vault)
+    s3.put_object(
+        Bucket="restricted", Key=f"originals/{DOC}/pages/1/image.jpg", Body=b"j"
+    )
+    # S3 keys are literal, so this object exists at exactly the key a crafted page
+    # id would build; only the identifier check keeps it out of the answer.
+    crafted = f"originals/{DOC}/pages/../../other.pdf/pages/1/image.jpg"
+    s3.put_object(Bucket="restricted", Key=crafted, Body=b"j")
+    out = _reveal(
+        aws,
+        {"inference_result": {"name": "[PII_NAME_0001]"}},
+        page_ids=("1", "../../other.pdf/pages/1"),
+    )
+    assert set(out["pageImages"]) == {"1"}

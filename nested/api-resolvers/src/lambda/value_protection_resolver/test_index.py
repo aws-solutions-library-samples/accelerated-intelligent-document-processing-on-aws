@@ -288,3 +288,17 @@ def test_no_value_reaches_the_log_at_debug(wired, caplog):
     )
     index.lambda_handler(reveal, None)
     assert "Jane Q Typed" not in caplog.text and "Secret Spelling" not in caplog.text
+
+
+@pytest.mark.parametrize("page", ["../../other.pdf/pages/1", "1/../2", "", "a" * 65])
+def test_a_page_id_that_is_not_a_plain_identifier_is_refused(wired, page):
+    event = _event(
+        "revealProtectedValues",
+        ["Reviewer", "PiiRevealer"],
+        objectKey="doc.pdf",
+        content="{}",
+        pageIds=["1", page],
+    )
+    with pytest.raises(ValueError, match="plain page identifiers"):
+        index.lambda_handler(event, None)
+    assert wired["lambda"].calls == []
