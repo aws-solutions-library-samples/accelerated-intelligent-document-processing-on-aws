@@ -481,6 +481,35 @@ edges:
     stories:
       - see-real-values
 
+  review-page-image:
+    between: [review-queues, pii-anonymizer]
+    summary: >-
+      The PII tokenizer sets a page's review_image_uri to the tokenized page image
+      it writes in text-only mode, and the host's review screens, page thumbnails,
+      page text editor, page grouping boards and document export show that image in
+      place of ImageUri, which the pipeline and its models go on reading.
+    contract:
+      - kind: shared-record
+        detail: review_image_uri on a document page, stored as ReviewImageUri on the tracking record
+    sides:
+      review-queues:
+        - src/ui/src/components/common/page-image-uri.ts
+        - src/ui/src/components/common/PageImageViewer.tsx
+        - src/ui/src/hooks/use-page-thumbnails.ts
+        - src/ui/src/components/document-panel/document-export.ts
+        - lib/idp_common_pkg/idp_common/dynamodb/service.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/masking.py
+    docs:
+      - docs/extensions/pii-anonymizer.md#page-images
+    tests:
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_service.py
+      - lib/idp_common_pkg/tests/unit/dynamodb/test_page_list_storage.py
+      - src/ui/src/components/common/__tests__/page-image-uri.test.ts
+    stories:
+      - see-real-values
+
   pipeline-hooks:
     between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
     summary: >-

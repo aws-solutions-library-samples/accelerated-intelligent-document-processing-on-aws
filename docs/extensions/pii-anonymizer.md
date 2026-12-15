@@ -182,9 +182,10 @@ place, and every Textract signature and layout figure blacked out, placed with t
 OCR geometry. A value spanning several words gets one box. A word with no box of its
 own is covered by its line's box, and a page with a tokenized word that has neither
 fails the document rather than show it. Signatures and figures are covered only
-where Textract reports them, so the `SIGNATURES` and `LAYOUT` OCR features must be
-on in either mode; the Config Pairing wizard turns them on, and they add Textract's
-per-page charge for those features. What differs is what models receive:
+where Textract reports them, which needs the `SIGNATURES` and `LAYOUT` OCR features.
+The Config Pairing wizard turns them on in both modes, and they add Textract's
+per-page charge for those features; a profile written by hand without them leaves
+signatures and figures uncovered on the image reviewers see, in either mode. What differs is what models receive:
 
 | `image_mode` | What models receive | What reviewers see |
 |---|---|---|

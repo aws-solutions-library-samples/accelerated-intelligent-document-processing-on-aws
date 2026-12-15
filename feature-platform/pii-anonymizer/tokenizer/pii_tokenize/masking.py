@@ -1,19 +1,22 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The page image models and reviewers see in tokenize mode.
+"""The page images models and reviewers see in tokenize mode.
 
-Two image modes:
+Reviewers see the tokenized page image in both modes: each tokenized value whited
+out with its token drawn in its place, and every Textract ``SIGNATURE`` and
+``LAYOUT_FIGURE`` block blacked out, placed with the OCR geometry. The modes differ
+in what models receive:
 
-* ``text_only`` (the default): the page image is replaced by a plain placeholder,
-  so a prompt that still sends ``{DOCUMENT_IMAGE}`` sends only that placeholder and
-  no model receives page pixels. Nothing refuses such a prompt; removing the
-  placeholder from the prompts only saves the tokens it costs.
-* ``masked``: the page image is blacked out over every tokenized word, every
-  Textract ``SIGNATURE`` block and every ``LAYOUT_FIGURE`` block, placed with the
-  OCR geometry. Anything the mask misses — a value no method detected, text in a
-  figure Textract did not report — is visible to the model. The extension
-  documentation says so.
+* ``text_only`` (the default): a plain placeholder at the page's image, so a prompt
+  that still sends ``{DOCUMENT_IMAGE}`` sends only that placeholder and no model
+  receives page pixels. The tokenized image is written beside it as the page's
+  review image, which no pipeline step reads.
+* ``masked``: the tokenized image is the page image, so models receive it too.
+
+Anything the tokenized image does not cover (a value no method detected, text in a
+figure Textract did not report, content OCR did not read) is visible: to models in
+``masked`` mode, and to reviewers in both. The extension documentation says so.
 
 The original page image is kept in the extension's restricted bucket, to which no
 role but the tokenizer's is granted access; that copy is written by the hook, not

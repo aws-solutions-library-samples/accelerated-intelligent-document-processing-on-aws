@@ -230,7 +230,7 @@ def _token_drawn(data: bytes, box) -> bool:
         crop = grey.crop(
             (int(box[0] * w), int(box[1] * h), int(box[2] * w), int(box[3] * h))
         )
-        pixels = list(crop.get_flattened_data())
+        pixels = list(crop.tobytes())  # mode L: one byte per pixel
     light = sum(p > 200 for p in pixels)
     dark = sum(p < 100 for p in pixels)
     return light > len(pixels) // 2 and dark > 0
@@ -269,9 +269,7 @@ def test_text_only_mode_shows_reviewers_the_tokenized_page(aws):
 
     model_image = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/image.jpg")["Body"].read()
     with Image.open(io.BytesIO(model_image)) as image:
-        assert len(set(image.convert("L").get_flattened_data())) <= 3, (
-            "models get a placeholder"
-        )
+        assert len(set(image.convert("L").tobytes())) <= 3, "models get a placeholder"
     review = f"s3://{OUTPUT}/{DOC}/pages/1/review-image.jpg"
     assert _token_drawn(_read(s3, review)["Body"].read(), (0.0, 0.0, 0.09, 0.02))
     page = out["updatedDocument"]["pages"]["1"]

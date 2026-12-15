@@ -567,7 +567,7 @@ def run_post_ocr(
         len(vault.by_token),
         counts,
     )
-    result: Dict[str, Any] = {
+    summary: Dict[str, Any] = {
         "mode": "tokenize_and_restore",
         "documentId": document_id,
         "pages": len(loaded),
@@ -579,8 +579,8 @@ def run_post_ocr(
     if document_changed:
         # The pages now name their review images; the dispatcher hands this
         # document to the next step, and the tracking record shows reviewers them.
-        result["updatedDocument"] = document
-    return result
+        summary["updatedDocument"] = document
+    return summary
 
 
 def _page_order(page_id: str) -> tuple:
