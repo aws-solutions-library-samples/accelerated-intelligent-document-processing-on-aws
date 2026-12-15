@@ -866,6 +866,16 @@ class Translator:
             return f"split({hcl.string(delim)}, {self.expr(src)})"
         if fn == "Fn::Equals":
             a, b = arg
+            literal = (str, int, float, bool)
+            if isinstance(a, literal) and isinstance(b, literal):
+                # Two literals compare at translation time. checkov evaluates
+                # `tostring("true") == tostring("true")` as false and leaves out
+                # every resource counted on it, so a constant is also what keeps
+                # those resources scanned (idp_tf.oauth_urls.ALWAYS).
+                def text(x: Any) -> str:
+                    return str(x).lower() if isinstance(x, bool) else str(x)
+
+                return "true" if text(a) == text(b) else "false"
             return f"(tostring({self.expr(a)}) == tostring({self.expr(b)}))"
         if fn == "Fn::Not":
             return f"!({self.expr(arg[0])})"

@@ -101,3 +101,28 @@ def test_a_template_of_another_shape_fails_the_translation(template, break_it):
     break_it(t)
     with pytest.raises(oauth_urls.OAuthUrlsShapeError):
         oauth_urls.custom_resource_writes_oauth_urls(t)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "rendered"),
+    [
+        ("true", "true", "true"),
+        ("a", "b", "false"),
+        (True, "true", "true"),
+        (1, "1", "true"),
+    ],
+)
+def test_equals_between_two_literals_is_a_constant(tmp_path, a, b, rendered):
+    # checkov reads `tostring("true") == tostring("true")` as false and drops
+    # every resource counted on it, so the always-true condition renders as a
+    # constant to keep the post-deploy resources scanned.
+    from idp_tf.awscc_schema import AwsccSchema  # noqa: PLC0415
+    from idp_tf.translate import Translator  # noqa: PLC0415
+
+    schema = tmp_path / "schema.json"
+    schema.write_text(
+        '{"format_version": "1.0", "provider_schemas": '
+        '{"registry.terraform.io/hashicorp/awscc": {"resource_schemas": {}}}}'
+    )
+    tr = Translator({"Resources": {}}, AwsccSchema(schema))
+    assert tr.expr({"Fn::Equals": [a, b]}) == rendered
