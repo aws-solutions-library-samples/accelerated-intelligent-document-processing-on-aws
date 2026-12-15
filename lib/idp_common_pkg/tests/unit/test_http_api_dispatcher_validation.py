@@ -468,8 +468,10 @@ def test_required_arg_count_is_stable(spec):
     saveDocumentSectionEdits (objectKey, sectionId, editedData, baseHash)
     167-169; and the questionnaire ops saveReviewAnswers (objectKey, cycleId,
     answers), getReviewResult (objectKey, cycleId), getReviewQuestionnaire
-    (queueId, version) and listDocumentReviewResults (objectKey) 170-173)."""
+    (queueId, version) and listDocumentReviewResults (objectKey) 170-173).
+    revealProtectedValues (objectKey, content) and protectReviewEdits (objectKey,
+    edits) 174-175."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 173
+    assert len(required) == 175

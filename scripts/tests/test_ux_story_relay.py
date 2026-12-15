@@ -1840,6 +1840,9 @@ _WIZARD = "components/test-studio/CreateTestSetWizard.tsx"
 #: an entry whose mutation is gone, so a new mutation reaches this table as an
 #: unaccounted one; every control listed must still be in its file and refused.
 MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
+    "ProtectReviewEdits": (
+        Shipped("components/edit-screen/protected-values.tsx", "Apply edits"),
+    ),
     "AbortTestRuns": (Shipped("components/test-studio/AbortTestModal.tsx", "Abort"),),
     "SelectActiveTenant": (
         Shipped(

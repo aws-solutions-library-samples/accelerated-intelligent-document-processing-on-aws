@@ -1235,6 +1235,21 @@ Processing Report for those. `ExecutionsTimedOut` is a separate metric, covered 
 > If you upgrade a stack that has been failing silently, expect notifications to
 > start arriving immediately — that is the fix working, not a new problem.
 
+### Pipeline hook failures — every stack, hooks or not
+
+`WorkflowErrorsAlarm` also covers documents failed by the pipeline hooks
+dispatcher, and this applies to a stack with no hooks registered too. When a hook
+dispatch cannot complete, the workflow checks whether a hook at that point gates;
+if that check also cannot run (the dispatcher function throttled, broken by a
+deployment, or unable to read the configuration after its retries), the document
+fails rather than continuing as though no gate existed, `postprocessing` included,
+where the outputs are already written. Such executions fail with the error
+`HookFailClosed`, or end in the `PreprocessingHookFailed` state at the first hook
+point. To tell these apart from other failures, filter failed executions on that
+error or state name; a burst of them across many documents points at the
+dispatcher rather than at any document. See
+[Optional: pipeline hooks](./feature-platform-developer-guide.md#optional-pipeline-hooks).
+
 ### `SlowExecutionsAlarm` — check the threshold against your documents
 
 This compares the **average** execution time over 5 minutes against

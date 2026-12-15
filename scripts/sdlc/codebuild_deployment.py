@@ -3501,8 +3501,10 @@ _HOOK_MARKER_KEY = "ci_hook_marker"
 _HOOK_FATAL_ERROR = "HookFatalError"
 
 # Config version + hook point for the onError:fail phase. postOcr is deliberate:
-# it is one of the six post-step points whose States.ALL catcher routes FORWARD,
-# and aborting there costs only OCR (no Bedrock classification/extraction spend).
+# it is one of the six post-step points whose States.ALL catcher routes to the
+# point's policy step, which continues forward only when no hook there gates, so
+# the fail policy is tested where it used to be swallowed; and aborting there costs
+# only OCR (no Bedrock classification/extraction spend).
 _HOOK_FAIL_CONFIG_VERSION = "test-pipeline-hooks-fail"
 
 # Inline source for the test hook. Uses `idp_common.hooks` — the documented
@@ -3542,8 +3544,8 @@ def lambda_handler(event, context):
     # Deliberate failure path, used by the onError:fail phase (#919). Raised
     # BEFORE anything else so the failure is unambiguously this and not an S3 or
     # import problem: the dispatcher must turn it into HookFatalError, and the
-    # hook state's FIRST catcher must abort the document instead of routing
-    # forward like States.ALL does.
+    # hook state's FIRST catcher must abort the document rather than leave it to
+    # the States.ALL route through the policy step.
     if str(args.get("fail", "")).lower() == "true":
         raise RuntimeError(f"ci-hook deliberate failure at {point} (onError:fail test)")
 
@@ -4002,9 +4004,10 @@ def _judge_onerror_fail_no_failed_execution(succeeded_arn):
         return (
             f"onError:fail was IGNORED: the execution pinned to "
             f"{_HOOK_FAIL_CONFIG_VERSION!r} SUCCEEDED even though its postOcr "
-            f"hook failed ({succeeded_arn.rsplit(':', 1)[-1]}). The hook state's "
-            f"States.ALL catcher swallowed the fail policy and routed the "
-            f"document forward — this is issue #919, fail-open."
+            f"hook failed ({succeeded_arn.rsplit(':', 1)[-1]}). Neither route "
+            f"stopped it: the hook state's HookFatalError catcher did not match, "
+            f"and the PostOcrHookPolicyStep it fell through to reported no gate "
+            f"(failClosed absent or false) — fail-open, the class of issue #919."
         )
     return (
         f"No FAILED execution pinned to config_version="

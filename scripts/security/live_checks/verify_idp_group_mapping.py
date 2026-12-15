@@ -35,7 +35,7 @@ import zipfile
 
 import boto3
 import yaml
-from cognito_groups import cognito_role_groups_ordered, idp_group_env
+from cognito_groups import cognito_groups_ordered, idp_group_env
 
 REGION = "us-west-2"
 # scripts/security/live_checks/<this file> -> repo root
@@ -49,7 +49,8 @@ VIEWER_IDP_GROUP = "IdP-Viewers"
 # Both read from template.yaml: the groups to create on the throwaway pool, and
 # the *_GROUP_NAME variables the shipped handler reads. A group the deployment
 # declares but this check never creates cannot be asserted about at all (#968).
-COGNITO_GROUPS = cognito_role_groups_ordered()
+# Every group, so the throwaway pool matches the stack's, PiiRevealer included.
+COGNITO_GROUPS = cognito_groups_ordered()
 GROUP_ENV = idp_group_env()
 
 NATIVE_USER = "native-user@example.invalid"
@@ -103,11 +104,23 @@ def saml_metadata() -> str:
     if not cert.exists():
         subprocess.run(
             [
-                "openssl", "req", "-x509", "-newkey", "rsa:2048",
-                "-keyout", str(work / "key.pem"), "-out", str(cert),
-                "-days", "30", "-nodes", "-subj", "/CN=testokta.example",
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                str(work / "key.pem"),
+                "-out",
+                str(cert),
+                "-days",
+                "30",
+                "-nodes",
+                "-subj",
+                "/CN=testokta.example",
             ],
-            check=True, capture_output=True,
+            check=True,
+            capture_output=True,
         )
     body = "".join(
         line for line in cert.read_text().splitlines() if "CERTIFICATE" not in line
@@ -156,9 +169,8 @@ def override_of(payload: dict) -> list[str] | None:
     `claimsAndScopeOverrideDetails` for V2_0/V3_0, so the handler emits both.
     """
     response = payload.get("response") or {}
-    details = (
-        response.get("claimsOverrideDetails")
-        or response.get("claimsAndScopeOverrideDetails")
+    details = response.get("claimsOverrideDetails") or response.get(
+        "claimsAndScopeOverrideDetails"
     )
     if not details:
         return None
@@ -236,11 +248,16 @@ def main() -> int:
                 UserPoolId=pool_id,
                 Username=user,
                 MessageAction="SUPPRESS",
-                UserAttributes=[{"Name": "custom:idp_groups", "Value": ADMIN_IDP_GROUP}],
+                UserAttributes=[
+                    {"Name": "custom:idp_groups", "Value": ADMIN_IDP_GROUP}
+                ],
             )
         cog.admin_link_provider_for_user(
             UserPoolId=pool_id,
-            DestinationUser={"ProviderName": "Cognito", "ProviderAttributeValue": FED_USER},
+            DestinationUser={
+                "ProviderName": "Cognito",
+                "ProviderAttributeValue": FED_USER,
+            },
             SourceUser={
                 "ProviderName": IDP_NAME,
                 "ProviderAttributeName": "Cognito_Subject",
@@ -337,14 +354,23 @@ def main() -> int:
             return body
 
         # ------------------------------------------------------------- asserts
-        print("\n--- 1. native user sets custom:idp_groups=IdP-Admins on themselves ---")
-        out = invoke(event(NATIVE_USER, ADMIN_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id))
+        print(
+            "\n--- 1. native user sets custom:idp_groups=IdP-Admins on themselves ---"
+        )
+        out = invoke(
+            event(NATIVE_USER, ADMIN_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id)
+        )
         native_groups = groups_of(cog, pool_id, NATIVE_USER)
-        check(native_groups == set(), f"no Cognito group granted (groups={native_groups or '{}'})")
+        check(
+            native_groups == set(),
+            f"no Cognito group granted (groups={native_groups or '{}'})",
+        )
         check(override_of(out) is None, "no groupsToOverride injected into the token")
 
         print("\n--- 2. federated user, fresh sign-in, IdP-Admins ---")
-        out = invoke(event(FED_USER, ADMIN_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id))
+        out = invoke(
+            event(FED_USER, ADMIN_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id)
+        )
         fed_groups = groups_of(cog, pool_id, FED_USER)
         check(fed_groups == {"Admin"}, f"Admin granted (groups={fed_groups})")
         check(override_of(out) == ["Admin"], f"token override = {override_of(out)}")
@@ -356,19 +382,34 @@ def main() -> int:
         )
 
         print("\n--- 3. federated user rewrites the attribute, then REFRESHES ---")
-        cog.admin_remove_user_from_group(UserPoolId=pool_id, Username=FED_USER, GroupName="Admin")
-        cog.admin_add_user_to_group(UserPoolId=pool_id, Username=FED_USER, GroupName="Viewer")
-        out = invoke(event(FED_USER, ADMIN_IDP_GROUP, "TokenGeneration_RefreshTokens", pool_id))
+        cog.admin_remove_user_from_group(
+            UserPoolId=pool_id, Username=FED_USER, GroupName="Admin"
+        )
+        cog.admin_add_user_to_group(
+            UserPoolId=pool_id, Username=FED_USER, GroupName="Viewer"
+        )
+        out = invoke(
+            event(FED_USER, ADMIN_IDP_GROUP, "TokenGeneration_RefreshTokens", pool_id)
+        )
         fed_groups = groups_of(cog, pool_id, FED_USER)
         check(fed_groups == {"Viewer"}, f"still only Viewer (groups={fed_groups})")
         check(override_of(out) is None, "no token override on refresh")
 
         print("\n--- 4. federated user, fresh sign-in, IdP demotes to Viewers ---")
-        cog.admin_remove_user_from_group(UserPoolId=pool_id, Username=FED_USER, GroupName="Viewer")
-        cog.admin_add_user_to_group(UserPoolId=pool_id, Username=FED_USER, GroupName="Admin")
-        out = invoke(event(FED_USER, VIEWER_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id))
+        cog.admin_remove_user_from_group(
+            UserPoolId=pool_id, Username=FED_USER, GroupName="Viewer"
+        )
+        cog.admin_add_user_to_group(
+            UserPoolId=pool_id, Username=FED_USER, GroupName="Admin"
+        )
+        out = invoke(
+            event(FED_USER, VIEWER_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id)
+        )
         fed_groups = groups_of(cog, pool_id, FED_USER)
-        check(fed_groups == {"Viewer"}, f"Admin removed, Viewer granted (groups={fed_groups})")
+        check(
+            fed_groups == {"Viewer"},
+            f"Admin removed, Viewer granted (groups={fed_groups})",
+        )
         check(override_of(out) == ["Viewer"], f"token override = {override_of(out)}")
 
         print("\n--- 5. provenance comes from AdminGetUser, not the event ---")
@@ -397,7 +438,9 @@ def main() -> int:
         )
         lam.get_waiter("function_updated_v2").wait(FunctionName=FN_NAME)
         before = groups_of(cog, pool_id, FED_USER)
-        out = invoke(event(FED_USER, ADMIN_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id))
+        out = invoke(
+            event(FED_USER, ADMIN_IDP_GROUP, "TokenGeneration_HostedAuth", pool_id)
+        )
         after = groups_of(cog, pool_id, FED_USER)
         check(after == before, f"groups unchanged ({before} -> {after})")
         check(override_of(out) is None, "no token override for a non-matching provider")
@@ -424,7 +467,8 @@ def main() -> int:
         if role_arn:
             try:
                 iam.delete_role_policy(
-                    RoleName=ROLE_NAME, PolicyName="ExternalIdPGroupMappingCognitoAccess"
+                    RoleName=ROLE_NAME,
+                    PolicyName="ExternalIdPGroupMappingCognitoAccess",
                 )
                 iam.detach_role_policy(
                     RoleName=ROLE_NAME,

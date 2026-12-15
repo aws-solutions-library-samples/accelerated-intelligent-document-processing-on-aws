@@ -383,7 +383,6 @@
     "scripts/sdlc/validate_service_role_permissions.py",
     "scripts/security/live_checks/oidc_provider/deploy.py",
     "scripts/security/live_checks/verify_execution_scope.py",
-    "scripts/security/live_checks/verify_idp_group_mapping.py",
     "scripts/srt/ci_paths.py",
     "scripts/srt/tests/test_ci_paths.py",
     "scripts/srt/tests/test_scanner_health.py",
@@ -466,6 +465,6 @@
   "highWaterMark": {
     "lintDebtFiles": 67,
     "lintFindings": 165,
-    "formatDebtFiles": 147
+    "formatDebtFiles": 146
   }
 }

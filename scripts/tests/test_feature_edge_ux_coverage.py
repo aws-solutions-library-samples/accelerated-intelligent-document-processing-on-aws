@@ -79,9 +79,11 @@ MEASURED_EDGES = (
 
 #: The UI edges that declare a ``ux_gap``, pinned at the count measured when this was
 #: written (anonymizer-pairs-profiles, health-review-uses-discovery,
-#: host-ui-calls-generator-api). It fails above the count and below it, so it only moves
-#: down by itself.
-MAX_UX_GAPS = 3
+#: host-ui-calls-generator-api), raised by one for value-protection: no story can reach
+#: Show real values without a tokenize-mode document and a PiiRevealer test user, which
+#: neither the story catalogue nor the review stack's fixtures provide (#2503). It fails
+#: above the count and below it, so it only moves down by itself.
+MAX_UX_GAPS = 4
 
 #: The suffix each derived route gives a coverage or candidate entry.
 ROUTES = ("(docs)", "(ui_paths)", "(paths)")

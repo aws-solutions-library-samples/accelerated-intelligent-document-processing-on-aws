@@ -200,6 +200,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AdminGroup",
             "AuthorGroup",
             "ViewerGroup",
+            "PiiRevealerGroup",
             "ReviewerGroup",
             "AnnotatorGroup",
             "AdminUserToGroupAttachment",
@@ -447,6 +448,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ExternalIdPReviewerGroupName",
             "ExternalIdPAnnotatorGroupName",
             "ExternalIdPViewerGroupName",
+            "ExternalIdPPiiRevealerGroupName",
             "ExternalIdPAutoLogin",
             "ExternalIdPEmailMutable",
             # The web UI client's refresh-token lifetime; no client in headless

@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.8 |
-| **Last Updated** | 2026-12-13 |
+| **Document Version** | 3.9 |
+| **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 | **System Name** | GenAI Intelligent Document Processing (IDP) Accelerator |
@@ -26,7 +26,7 @@
 > `scripts/api_rbac_expectations.yaml`, the dispatcher / queue-processor /
 > review-queue / MCP interceptor source, the Terraform translator
 > (`terraform/translator`) and `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`. The
-> main user pool has **five** groups; **243** operations are declared for the
+> main user pool has **five** role groups and one capability group; **245** operations are declared for the
 > dispatcher, 42 of them the Workflow API's and routable only with
 > `EnableWorkflows=true`, with the group distribution in §5 taken from
 > `scripts/api_rbac_expectations.yaml`; §5 names what each layer does *not* cover;
@@ -324,16 +324,16 @@ table.
 | In-process handlers (`ddb_direct`, 11 ops) | **Enforces `cognito:groups`** from its own `_REQUIRED_GROUPS` table before touching DynamoDB — the only group check at dispatcher level | Returns without denying for any field absent from that table, so the check is opt-in per field |
 | **Resolver Lambda** (about 45 functions, including the Workflow API function when workflows are on) | **Enforces `allowedConfigVersions` and `allowedTestSets` scope, per-object ownership and review-queue eligibility**, and repeats the group check | Nothing forces a per-object check to exist or to match the right object (AUTH.T16) |
 
-**243 operations** are declared — 45 mapped directly by the
+**245 operations** are declared — 46 mapped directly by the
 `FIELD_FUNCTION_MAP` published to SSM at
-`/${StackName}/http-api/field-function-map`, **188** aliased onto shared
+`/${StackName}/http-api/field-function-map`, **189** aliased onto shared
 resolvers by `FIELD_ALIASES`, and 11 served in process by `ddb_direct`. Those
-three sets sum to 244, not 243, because one field (`getCircuitBreakerStatus`)
+three sets sum to 246, not 245, because one field (`getCircuitBreakerStatus`)
 appears in both `FIELD_FUNCTION_MAP` and `ddb_direct._HANDLED`; the distinct
-union is 243, which is exactly the number of entries in
+union is 245, which is exactly the number of entries in
 `scripts/api_rbac_expectations.yaml`. 42 of them are the Workflow API's
 (`listWorkflows` and the 41 aliases onto it, `conditional: workflows`); with
-`EnableWorkflows=false` they answer 404 `NotFound`, so 201 are routable. Their
+`EnableWorkflows=false` they answer 404 `NotFound`, so 203 are routable. Their
 required-group distribution:
 
 | Required groups | Without workflows | Workflow API only | Total |
@@ -348,7 +348,7 @@ required-group distribution:
 | Any authenticated user, group or no group (`ANY`) | 8 | 0 | 8 |
 | All five groups | 2 | 0 | 2 |
 | IAM/backend only (Cognito callers rejected) | 2 | 0 | 2 |
-| Admin + Author + Reviewer | 0 | 2 | 2 |
+| Admin + Author + Reviewer | 2 | 2 | 4 |
 | Admin + Annotator | 1 | 0 | 1 |
 | Annotator only | 1 | 0 | 1 |
 
@@ -366,7 +366,7 @@ and Annotator (Admin and Annotator for `listTestSetQueues`, Annotator alone for
 test-set document with a review copy the resolver refuses an Author every write to
 the labels, so there only Admin and the assigned Annotator edit them.
 
-`ANY_GROUP` is resolved at build time into every group `template.yaml` creates, so a
+`ANY_GROUP` is resolved at build time into every group `template.yaml` creates unless it is marked `idp:group-kind: capability`, which grants a permission rather than a role (the PiiRevealer group), so a
 group added there joins those 28 without an edit per operation; what they refuse is a
 caller an administrator has not placed in any group, which domain-scoped self-signup
 produces. Every document read requires an assigned group: most are in that set, the two

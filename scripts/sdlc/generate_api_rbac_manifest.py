@@ -150,7 +150,10 @@ def _load_yaml(path: Path) -> dict:
 
 
 def cognito_group_names(template_text: str) -> set[str]:
-    """Group names the stack actually creates (``AWS::Cognito::UserPoolGroup``).
+    """Role group names the stack creates (``AWS::Cognito::UserPoolGroup``).
+
+    Capability groups (``Metadata: idp:group-kind: capability``) are not roles and
+    are excluded; see the comment in the loop.
 
     Used to reject a typo in the expectations file: a required group that is not
     a real Cognito group can never appear in a caller's claim, so the operation
@@ -161,11 +164,26 @@ def cognito_group_names(template_text: str) -> set[str]:
     for m in re.finditer(r"Type:\s*AWS::Cognito::UserPoolGroup\b", template_text):
         # The literal GroupName inside this resource's block. A `!Ref` value
         # belongs to a group ATTACHMENT, not a group, and is skipped.
-        gm = re.search(
-            r"GroupName:\s*([A-Za-z]\w*)\s*$", template_text[m.end() :], re.M
+        rest = template_text[m.end() :]
+        gm = re.search(r"GroupName:\s*([A-Za-z]\w*)\s*$", rest, re.M)
+        if not gm:
+            continue
+        # A group whose resource carries `Metadata: idp:group-kind: capability`
+        # grants a permission, not a role, and is left out. Holding only such a
+        # group must not satisfy ANY_GROUP, or it would admit every operation
+        # open to "any role" (the PiiRevealer group is the case). The marker is
+        # looked for in the whole resource block, from its logical-id line to the
+        # next resource, because Metadata may sit above or below Type.
+        starts = list(
+            re.finditer(r"^  [A-Za-z0-9]+:\s*$", template_text[: m.start()], re.M)
         )
-        if gm:
-            names.add(gm.group(1))
+        block_start = starts[-1].start() if starts else 0
+        after = re.search(r"^  [A-Za-z0-9]+:\s*$", rest, re.M)
+        block_end = m.end() + (after.start() if after else len(rest))
+        block = template_text[block_start:block_end]
+        if re.search(r"^\s+idp:group-kind:\s*capability\s*$", block, re.M):
+            continue
+        names.add(gm.group(1))
     return names
 
 

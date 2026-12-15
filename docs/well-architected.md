@@ -58,7 +58,7 @@ deployment; two CloudWatch dashboards; AWS
 X-Ray tracing on the document-processing Lambda functions and both state machines, which
 `EnableXRayTracing` turns off in one place if you do not want it; Step Functions retry and catch
 blocks with dead-letter queues behind every SQS consumer; a customer-managed KMS key
-encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 36 TLS-only
+encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 38 TLS-only
 resource policies on buckets and queues; S3 versioning and DynamoDB point-in-time recovery;
 Cognito authentication with a REST API authorizer; concurrency admission control; and
 per-invocation token and cost metering written to a queryable ledger.
@@ -225,13 +225,15 @@ Protection verdict, before any execution starts; it is `DISABLED` by default, an
 its detection is signature, YARA and ML based with no behavioural analysis. See
 [malware-scanning.md](./malware-scanning.md).
 
-**Data protection in transit.** 36 resource policies deny requests where
+**Data protection in transit.** 38 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
 fourteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
-further queue policy in `patterns/unified/template.yaml` and two in the optional
-`feature-platform/idp-data-generator/` extension. Those are *declared* policies; three of
+further queue policy in `patterns/unified/template.yaml`, the two bulk-review queue
+policies in `nested/api-resolvers/template.yaml`, two in the optional
+`feature-platform/idp-data-generator/` extension and the two bucket policies of the
+optional `feature-platform/pii-anonymizer/` extension. Those are *declared* policies; three of
 the seventeen are conditional, so the number a given stack actually has is lower — a
-default deployment without the data-generator extension has 28, gaining the malware
+default deployment without the optional extensions has 30, gaining the malware
 verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
 when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
 their own features. All fourteen buckets also set
@@ -243,8 +245,8 @@ bucket.
 `AdminCreateUserConfig.AllowAdminCreateUserOnly` at `true`: self-registration through the
 web UI is closed and an administrator has to create every user. Setting the parameter to a
 domain — or a comma-separated list of them — flips that flag to `false` and turns on public
-self-registration for anyone holding an address at those domains. The five
-`AWS::Cognito::UserPoolGroup` resources are not assigned automatically, so a user who
+self-registration for anyone holding an address at those domains. The six
+`AWS::Cognito::UserPoolGroup` resources (five roles and the `PiiRevealer` permission) are not assigned automatically, so a user who
 registers that way starts in no group at all; read that together with the authorization
 paragraph below, because a user in zero groups still reaches every operation declared
 `groups: ANY`. Leave the default unless you intend open sign-up, and if you do set it, make
@@ -268,11 +270,11 @@ token until the app has loaded. Those routes serve static files only; see
 Authorization on the `/op` route is not uniform, and the difference matters when you
 classify your data. `scripts/api_rbac_expectations.yaml` is the declared source of truth
 for it and `make api-test-static` fails if the code and that file drift apart. It covers
-243 operations. 233 of them require Cognito group membership and 2
+245 operations. 235 of them require Cognito group membership and 2
 (`updateDiscoveryJobStatus`, `updateAgentJobStatus`) are reachable only by IAM
 principals, rejecting every Cognito caller. 28 of those accept any assigned group
 rather than a named subset — they are declared `ANY_GROUP`, which the build resolves into
-the full list of groups `template.yaml` creates, so what they refuse is a caller an
+the full list of role groups `template.yaml` creates, so what they refuse is a caller an
 administrator has not placed in any group. That set is every document read
 (`getDocument`, `listDocuments`, `listDocumentsByDateRange`, `getDocumentCount`,
 `listDocumentVersions`, `getDocumentVersion`, `compareDocumentVersions`,
@@ -359,7 +361,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 136 IAM policy statements are written against `Resource: "*"` — 54 in
+extensions, 137 IAM policy statements are written against `Resource: "*"` — 54 in
 `template.yaml`, 41 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -473,7 +475,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 384 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 385 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
@@ -491,8 +493,10 @@ from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
 optional stacks, the `feature-platform/` extensions and the workflows stack
-(`EnableWorkflows`), raises the total to twenty-six tables; all ten optional tables have
-point-in-time recovery enabled.
+(`EnableWorkflows`), raises the total to twenty-eight tables. Eleven of the twelve optional
+tables have point-in-time recovery enabled; the exception is the PII Anonymization
+extension's token vault, which maps tokens back to the values they replaced and has none so
+that an expired value cannot be restored from a backup.
 
 ### Review checklist
 
