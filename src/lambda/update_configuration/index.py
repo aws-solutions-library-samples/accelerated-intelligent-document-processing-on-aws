@@ -17,7 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from idp_common.config.configuration_manager import (
     ConfigurationManager,  # type: ignore[import-untyped]
 )
-from idp_common.config.flags import flag_is_true
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.config.merge_utils import merge_config_with_defaults
 from idp_common.config.migrations import migrate_config
 
@@ -513,7 +513,8 @@ def detect_pattern_from_config(config: Dict[str, Any]) -> str:
     Returns:
         Pattern name (pattern-1 or pattern-2)
     """
-    # BDA mode is `use_bda`, which is the flag the pipeline itself branches on.
+    # Blueprint mode is `use_aws_blueprints` (formerly `use_aws_blueprints`), which is the
+    # flag the pipeline itself branches on.
     # This used to sniff `classification.classificationMethod == "bda"` — a THIRD
     # value that key never legitimately held (its enum was
     # multimodalPageLevel/textbasedHolistic) and that nothing in the product
@@ -524,7 +525,7 @@ def detect_pattern_from_config(config: Dict[str, Any]) -> str:
     # UI round-trip can deliver this flag as the string "false", which is truthy,
     # and the wrong answer here merges a pipeline configuration onto the BDA
     # defaults.
-    if flag_is_true(config.get("use_bda")):
+    if flag_is_true(blueprint_mode_value(config)):
         return "pattern-1"
     # Default to pattern-2 (most common - Textract + Bedrock LLM)
     return "pattern-2"
@@ -1345,13 +1346,16 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                                     ver_config_dict = ver_config
                                 else:
                                     ver_config_dict = dict(ver_config)
-                                if not ver_config_dict.get("use_bda"):
-                                    ver_config_dict["use_bda"] = True
+                                if not flag_is_true(
+                                    blueprint_mode_value(ver_config_dict)
+                                ):
+                                    ver_config_dict.pop("use_bda", None)
+                                    ver_config_dict["use_aws_blueprints"] = True
                                     manager.save_configuration(
                                         "Config", ver_config_dict, version=ver_name
                                     )
                                     logger.info(
-                                        f"Set use_bda=true on config version '{ver_name}'"
+                                        f"Set use_aws_blueprints=true on config version '{ver_name}'"
                                     )
                                 # Also set bdaSyncStatus to needs-sync.
                                 # `set_bda_sync_status` is the method that writes

@@ -646,7 +646,7 @@ def template_sections(pattern: str = "pattern-2") -> List[str]:
     """The section names ``generate_config_template`` accepts for ``pattern``.
 
     A section is a top-level key of the pattern's system defaults holding a mapping
-    or a list, in the order the defaults declare them; ``notes`` and ``use_bda`` are
+    or a list, in the order the defaults declare them; ``notes`` and ``use_aws_blueprints`` are
     scalars and are not sections.
     """
     return [
@@ -1123,7 +1123,7 @@ def _validate_pipeline_hook_reachability(
     `postOcr`, `postClassification` and `postExtraction` exist only on the
     Pipeline branch of the state machine — BDA does OCR, classification and
     extraction in one invocation, so there is no separate step to hook after. A
-    config with ``use_bda: true`` and a hook at one of those points describes a
+    config with ``use_aws_blueprints: true`` and a hook at one of those points describes a
     hook that never runs: the dispatcher is not invoked there, so nothing
     executes, nothing fails, and nothing reaches the execution history (#982).
 
@@ -2193,10 +2193,10 @@ def _validate_page_order(validated: Any, result: Dict[str, Any]) -> None:
     """
     if validated.classification.document_shape.pageOrder != "printed_page_numbers":
         return
-    if validated.use_bda:
+    if validated.use_aws_blueprints:
         result["warnings"].append(
             "classification.document_shape.pageOrder is 'printed_page_numbers', "
-            "but use_bda is true and BDA mode does not run the classification step "
+            "but use_aws_blueprints is true and Blueprint mode does not run the classification step "
             "that reads page numbers, so pages keep their scan order."
         )
     elif str(validated.ocr.backend).lower() == "none":

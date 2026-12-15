@@ -84,7 +84,7 @@ authenticates. See [`docs/migration-appsync-to-rest.md`](../../docs/migration-ap
 profile, and three of the seven hook points — `postOcr`, `postClassification`,
 `postExtraction` — exist only on the Pipeline branch of the unified state machine.
 So a registration at one of them while the active configuration sets
-`use_bda: true` produces a hook that is never invoked.
+`use_aws_blueprints: true` produces a hook that is never invoked.
 
 With `onError: fail` that registration is **refused** (a `ValueError`, which fails
 the feature stack's install): the policy declares a gate, and a hook that cannot
@@ -104,7 +104,7 @@ hooks is unaffected by a hook already stored in `Config#default`. The shared
 implementation is `idp_common.config.hook_reachability.reject_inert_gating_hooks`,
 which the `updateConfiguration` mutation uses too.
 
-Registration time cannot be the whole check, because `use_bda` can change after a
+Registration time cannot be the whole check, because `use_aws_blueprints` can change after a
 hook is registered — the dispatcher repeats the audit on every document and
 records it at `$.HookResults.preprocessing.Payload.unreachableHooks`. Both halves
 are described in

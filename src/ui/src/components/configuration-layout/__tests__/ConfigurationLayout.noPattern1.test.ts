@@ -28,8 +28,8 @@ describe('the configuration page', () => {
     expect(source).not.toContain('showRuleSchema={');
   });
 
-  it('decides the BDA actions from the configuration alone', () => {
-    expect(source).toContain('const isBdaConfigActive = Boolean(mergedConfig?.use_bda || formValues?.use_bda);');
+  it('decides the Blueprint-mode actions from the configuration alone', () => {
+    expect(source).toContain('const isBdaConfigActive = usesAwsBlueprints(mergedConfig) || usesAwsBlueprints(formValues);');
   });
 
   it('reports a Policy Schema problem under that name', () => {

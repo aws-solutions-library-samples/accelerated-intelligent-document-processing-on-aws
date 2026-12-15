@@ -13,7 +13,7 @@ URL is a stack output, so code outside the product can send to it.
 | `steps.py` | The declared list of steps a run can start at or skip, the aliases, and `resolve_start`. The display steps (`DISPLAY_STEPS`), `display_order` and `step_label`: one label for every step |
 | `models.py` | `RunPlan`, `RunKind`, and `encode` / `decode` for the `RunPlan` message attribute |
 | `asl.py` | `entry_for` and `to_execution_input`: the plan as the `runPlan` block of the execution input |
-| `mode.py` | `resolve_processing_mode`: Pipeline mode or BDA mode for a pinned configuration |
+| `mode.py` | `resolve_processing_mode`: Pipeline mode or Blueprint mode for a pinned configuration |
 | `restart.py` | `decide_restart`: where the run that follows a completed review, a send-back or saved edits starts, derived from the document. `layout_of`, `SEND_BACK_START` and the causes a section is extracted again for |
 | `planned.py` | `planned_steps` and `planned_run`: every step of a run before it starts, each with a state. `describe_start`: what a start step clears, keeps and leaves out |
 | `clearing.py` | `clear_for_start`, `clear_policy_rule_validation`, `clear_after_review`: remove what a run will produce again. `recount`: the document's alert and missing-field counts from its sections |
@@ -55,7 +55,7 @@ state machine                  CheckRunPlan jumps to runPlan.startAt; the skip c
 The SDK's step values, the CLI's choices, the MCP tool's schema and the web UI's
 step picker derive from it.
 
-| id | Label | Required | Pipeline mode | BDA mode |
+| id | Label | Required | Pipeline mode | Blueprint mode |
 |---|---|---|---|---|
 | `beginning` (alias `ocr`) | Beginning | yes | yes | yes |
 | `classification` | Classification | yes | yes | alias of `beginning` |
@@ -83,8 +83,8 @@ declares them, each with the run step it comes right before:
 - A **required** step can be skipped only when its output exists, which is what
   starting after it means. An **optional** step can always be skipped: a plan's
   `skip` list holds optional step ids only.
-- In BDA mode one call does OCR, classification and extraction, so `classification`
-  and `extraction` mean `beginning` there. `assessment` does not exist in BDA mode.
+- In Blueprint mode one call does OCR, classification and extraction, so `classification`
+  and `extraction` mean `beginning` there. `assessment` does not exist in Blueprint mode.
 - `resolve_start(start, mode)` applies the aliases and raises `UnknownStep` or
   `StepNotInMode`.
 - `resume` means "the first step that has no output". It is resolved against a
@@ -204,8 +204,8 @@ returns a `RestartDecision`: `start`, the `sections` to extract again and the
 
 | Kind | The document | Start |
 |---|---|---|
-| `sent_back` | Any | `classification`; `beginning` in BDA mode |
-| `review_completed` | None, or BDA mode | `apply_review_changes` |
+| `sent_back` | Any | `classification`; `beginning` in Blueprint mode |
+| `review_completed` | None, or Blueprint mode | `apply_review_changes` |
 | `review_completed` | A processed section was added, has other pages or has no result | `extraction`, for those sections |
 | `review_completed` | Otherwise | `apply_review_changes` |
 | `saved_edits` | A page's class was reset (`class_reset`) | `classification` |
@@ -290,7 +290,7 @@ names: `cleared` (the start step and every later step the run does), `kept` (the
 steps before the start) and `left_out` (a later step named in `skip`). It is
 `planned_steps` for a `reprocess`, limited to the steps a run can start at. The
 first step's output is named `OCR` in Pipeline mode and `Bedrock Data Automation
-results` in BDA mode. `idp-cli reprocess` prints it for both modes before it asks
+results` in Blueprint mode. `idp-cli reprocess` prints it for both modes before it asks
 for confirmation.
 
 ## Clearing
@@ -388,9 +388,9 @@ output, and the sections to extract again:
 
 1. `beginning`: there are no pages, or a page lacks its text or image.
 2. `classification`: a page has no class, or there are no sections (Pipeline
-   mode; `beginning` in BDA mode).
+   mode; `beginning` in Blueprint mode).
 3. `extraction`, with the sections that have no result (Pipeline mode;
-   `beginning` in BDA mode). When no section has a result, every section.
+   `beginning` in Blueprint mode). When no section has a result, every section.
 4. `assessment`: a section records a processing issue of the assessment stage
    (Pipeline mode).
 5. `policy_rule_validation`: it is enabled for the configuration and the document
@@ -603,7 +603,7 @@ is reported by `DocumentDynamoDBService.create_document` through its
 
 `resolve_processing_mode(manager, version, revision)` returns a `ProcessingMode`:
 `mode` (`pipeline` or `bda`), the BDA project ARN, the configuration at the pinned
-revision, and `fell_back` (the profile asks for BDA mode and no project is
+revision, and `fell_back` (the profile asks for Blueprint mode and no project is
 linked, so the run takes Pipeline mode). It never raises: a configuration that
 cannot be read gives Pipeline mode with no configuration, and a WARNING.
 

@@ -1254,6 +1254,7 @@ export type Mutation = {
    */
   subscribeFeature?: Maybe<FeatureEntitlement>;
   syncBdaIdp?: Maybe<SyncBdaIdpResponse>;
+  syncBlueprints?: Maybe<SyncBdaIdpResponse>;
   takeOverReviewItem?: Maybe<ReviewItem>;
   unassignTestSetDocuments?: Maybe<Array<TestSetDocumentAssignment>>;
   /** Called by a feature stack's RegisterFeature custom resource on stack delete. */
@@ -2015,6 +2016,15 @@ export type MutationSubscribeFeatureArgs = {
 
 
 export type MutationSyncBdaIdpArgs = {
+  bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
+  direction?: InputMaybe<Scalars['String']['input']>;
+  saveArn?: InputMaybe<Scalars['Boolean']['input']>;
+  syncMode?: InputMaybe<Scalars['String']['input']>;
+  versionName?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationSyncBlueprintsArgs = {
   bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
   direction?: InputMaybe<Scalars['String']['input']>;
   saveArn?: InputMaybe<Scalars['Boolean']['input']>;

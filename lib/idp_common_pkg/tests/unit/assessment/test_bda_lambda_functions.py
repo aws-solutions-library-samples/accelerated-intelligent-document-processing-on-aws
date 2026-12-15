@@ -605,7 +605,7 @@ class TestBdaDocumentClass:
     not accept; the Lambda reads it back to the IDP class id."""
 
     def test_an_escaped_class_is_read_back_to_the_class_id(self):
-        from idp_common.bda.blueprint_class import to_blueprint_class
+        from idp_common.blueprints.blueprint_class import to_blueprint_class
 
         class_id = "Invoice — {EU}"
         reported = {"document_class": {"type": to_blueprint_class(class_id)}}
@@ -613,7 +613,7 @@ class TestBdaDocumentClass:
         assert bda_index.bda_document_class(reported) == class_id
 
     def test_the_escaped_class_resolves_its_schema(self):
-        from idp_common.bda.blueprint_class import to_blueprint_class
+        from idp_common.blueprints.blueprint_class import to_blueprint_class
 
         schema = {"$id": "Pay—slip", "x-aws-idp-document-type": "Pay—slip"}
         config = SimpleNamespace(classes=[schema])
@@ -637,7 +637,7 @@ class TestBdaDocumentClass:
         assert bda_index.bda_document_class(result_data) == expected
 
     def test_schema_aware_thresholds_resolve_an_escaped_class(self):
-        from idp_common.bda.blueprint_class import to_blueprint_class
+        from idp_common.blueprints.blueprint_class import to_blueprint_class
 
         schema = {**W2_SCHEMA, "x-aws-idp-document-type": "W—2"}
         explainability = [
@@ -739,7 +739,7 @@ class TestBdaDocumentClass:
 
     @pytest.mark.parametrize("class_id", ["Pay—slip", "_x0041_", "W2"])
     def test_the_written_result_carries_the_class_id_once(self, class_id):
-        from idp_common.bda.blueprint_class import to_blueprint_class
+        from idp_common.blueprints.blueprint_class import to_blueprint_class
 
         sections, written, _ = self._sections_run(to_blueprint_class(class_id))
 

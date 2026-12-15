@@ -1033,10 +1033,11 @@ The solution uses a modular architecture with the main template (`template.yaml`
 
 ### Processing Modes
 
-The unified architecture supports two processing modes, controlled by the `use_bda` configuration flag:
+The unified architecture supports two processing modes, controlled by the `use_aws_blueprints` configuration flag (`use_bda` is still accepted and read as it):
 
-1. **BDA Mode** (formerly Pattern 1)
-   - Uses AWS Bedrock Data Automation for end-to-end processing
+1. **Blueprint Mode** (formerly BDA mode, and before that Pattern 1)
+   - Hands OCR, splitting, classification and extraction to an AWS managed blueprint service, chosen by `blueprint_service`: Amazon Bedrock Data Automation (`bedrock-data-automation`, the default) or Amazon Textract Insights (`textract-insights`). See [docs/textract-insights.md](docs/textract-insights.md)
+   - Code lives in `idp_common.blueprints` (`idp_common.bda` is a compatibility alias). The `bda` OCR backend in Pipeline mode is not Blueprint mode
    - Handles packet or media documents with integrated OCR, classification, and extraction
 
 2. **Pipeline Mode** (formerly Pattern 2)
@@ -1162,9 +1163,9 @@ with `ls config_library/unified/` rather than trusting a list here:
 `rvl-cdip-with-few-shot-examples`.
 
 ⚠️ **Presets are not keyed by processing mode, and there is no BDA preset.** Resolve
-`use_bda` through the real merge and every one of them comes out `false` — most set it
+`use_aws_blueprints` through the real merge and every one of them comes out `false` — most set it
 explicitly, the rest inherit the default — and each preset's `notes` string says to
-set `use_bda: true` for BDA mode. Mode is a flag you flip on whichever preset you
+set `use_aws_blueprints: true` for Blueprint mode. Mode is a flag you flip on whichever preset you
 chose, not an axis the presets are organised along.
 
 Custom configurations override the selected preset when specified.

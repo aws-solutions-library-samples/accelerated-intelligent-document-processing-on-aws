@@ -254,6 +254,10 @@ FIELD_FUNCTION_MAP: Dict[str, str] = _load_field_function_map()
 # regardless of which field name routed to it.
 FIELD_ALIASES: Dict[str, str] = {
     "getFilePresignedUrl": "getFileContents",
+    # The current name of syncBdaIdp (SyncBdaIdpResolverFunction), which syncs a
+    # profile's blueprints on whichever Blueprint service it selects. The resolver
+    # does not branch on the field name: both names run the same checks and work.
+    "syncBlueprints": "syncBdaIdp",
     # ValueProtectionResolverFunction, which dispatches on fieldName.
     "protectReviewEdits": "revealProtectedValues",
     # MCP service credentials (McpCredentialManagerFunction). Not routable when MCP

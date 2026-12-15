@@ -55,9 +55,9 @@ export const actionReasonMessages = defineMessages<{
   },
   bdaReprocess: {
     id: 'documentActions.reasons.bdaReprocess',
-    defaultMessage: 'Not available in BDA mode: reprocessing would leave the changed sections without extracted data.',
+    defaultMessage: 'Not available in Blueprint mode: reprocessing would leave the changed sections without extracted data.',
     description:
-      'Why an action of the document page that reprocesses the document is unavailable for a document processed with Bedrock Data Automation (BDA).',
+      'Why an action of the document page that reprocesses the document is unavailable for a document processed in Blueprint mode, the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights).',
   },
   reviewOwner: {
     id: 'documentActions.reasons.reviewOwner',

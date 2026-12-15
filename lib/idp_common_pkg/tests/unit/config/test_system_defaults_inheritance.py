@@ -64,7 +64,7 @@ _DEFAULTS = (
 #: ``pattern-1``'s resolved top-level keys immediately before the v0.6 split.
 PRE_V06_PATTERN_1_TOP_LEVEL_KEYS = frozenset(
     {
-        "use_bda",
+        "use_aws_blueprints",
         "notes",
         "classes",
         "assessment",
@@ -222,6 +222,9 @@ def test_pattern_1_resolves_to_the_key_set_the_v06_split_implies():
         # Added after the split: the review routing table, which BDA mode
         # evaluates as pipeline mode does (base-routing.yaml).
         "routing",
+        # Added after the split: the service BDA mode runs on (Bedrock Data
+        # Automation or Amazon Textract Insights), set in pattern-1.yaml itself.
+        "blueprint_service",
     }
     assert set(load_system_defaults("pattern-1")) == expected
 

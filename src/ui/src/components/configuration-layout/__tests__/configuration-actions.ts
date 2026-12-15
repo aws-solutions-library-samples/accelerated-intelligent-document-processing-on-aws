@@ -12,11 +12,11 @@ export type ConfigurationActionId = 'activate' | 'delete' | 'bda-sync' | 'genera
 export const CONFIGURATION_ACTIONS: Record<ConfigurationActionId, { operations: readonly string[]; flag: 'canWrite' | 'canDeleteConfig' }> =
   {
     // Activate on the Configuration Profiles list; a profile in BDA mode is synced to BDA first.
-    activate: { operations: ['setActiveVersion', 'syncBdaIdp'], flag: 'canWrite' },
+    activate: { operations: ['setActiveVersion', 'syncBlueprints'], flag: 'canWrite' },
     // Delete Selected on the Configuration Profiles list.
     delete: { operations: ['deleteConfigVersion'], flag: 'canDeleteConfig' },
-    // Sync from BDA and Sync to BDA on a profile's page.
-    'bda-sync': { operations: ['syncBdaIdp'], flag: 'canWrite' },
+    // Sync blueprints from project and Sync blueprints to project on a profile's page.
+    'bda-sync': { operations: ['syncBlueprints'], flag: 'canWrite' },
     // Generate RuleJSON and Regenerate in the schema builder.
     'generate-rule-json': { operations: ['generateRuleJson'], flag: 'canWrite' },
   };

@@ -44,6 +44,7 @@ import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
 import ConfigurationComparison from './ConfigurationComparison';
 import BdaSyncConfirmModal, { requestBdaSync } from './BdaSyncConfirmModal';
+import { blueprintService, usesAwsBlueprints, type BlueprintService } from '../../utils/blueprint-mode';
 
 const logger = new ConsoleLogger('ConfigurationProfilesPage');
 
@@ -143,19 +144,20 @@ const messages = defineMessages<{
   },
   syncErrorHeader: {
     id: 'configuration.profiles.syncErrorHeader',
-    defaultMessage: 'BDA/IDP sync error',
-    description: 'Header of the error shown when activating a BDA profile could not sync its document classes to BDA first.',
+    defaultMessage: 'Blueprint sync error',
+    description:
+      'Header of the error shown when activating a configuration profile in Blueprint mode could not first sync its document classes to its blueprint project.',
   },
   syncFailedGeneric: {
     id: 'configuration.profiles.syncFailedGeneric',
     defaultMessage: 'Sync operation failed',
-    description: 'Error when the sync to BDA before activating a profile failed and the server gave no reason.',
+    description: 'Error when the blueprint sync before activating a profile failed and the server gave no reason.',
   },
   syncAction: {
     id: 'configuration.profiles.syncAction',
-    defaultMessage: 'sync this profile to BDA',
+    defaultMessage: "sync this profile's blueprints",
     description:
-      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when the sync to BDA that runs before a BDA profile is activated failed.',
+      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when the blueprint sync that runs before a profile in Blueprint mode is activated failed.',
   },
   activateErrorHeader: {
     id: 'configuration.profiles.activateErrorHeader',
@@ -551,6 +553,8 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
   const [compareData, setCompareData] = useState<{ versions: string[]; configs: Record<string, Record<string, unknown>> } | null>(null);
   // The BDA profile waiting for its activation to be confirmed.
   const [activateTarget, setActivateTarget] = useState<string | null>(null);
+  // The Blueprint service the profile being activated selects, named in its dialog.
+  const [activateTargetService, setActivateTargetService] = useState<BlueprintService | undefined>(undefined);
   const [activating, setActivating] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   // An activation or delete the server failed or refused, shown above the list.
@@ -643,17 +647,19 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
     }
   };
 
-  // A BDA profile is synced to BDA before it is activated, after the user confirms.
+  // A Blueprint-mode profile is synced to its blueprint project before it is activated,
+  // after the user confirms.
   const handleActivateVersion = async (versionName: string): Promise<void> => {
     if (!versionName) return;
-    let targetHasBda = false;
+    let targetConfig: Record<string, unknown> | null = null;
     try {
-      // The profile's own use_bda flag, not its project ARN, which can be left from an earlier sync.
-      targetHasBda = mergedConfigOf(await fetchVersion(versionName)).use_bda === true;
+      // The profile's own Blueprint-mode flag, not its project ARN, which can be left from an earlier sync.
+      targetConfig = mergedConfigOf(await fetchVersion(versionName));
     } catch (err) {
       logger.error('Failed to fetch target version config:', err);
     }
-    if (targetHasBda) {
+    if (usesAwsBlueprints(targetConfig)) {
+      setActivateTargetService(blueprintService(targetConfig));
       setActivateTarget(versionName);
       return;
     }
@@ -927,6 +933,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
           visible={activateTarget !== null}
           purpose="activate"
           profileName={activateTarget}
+          service={activateTargetService}
           loading={activating}
           onDismiss={() => setActivateTarget(null)}
           onConfirm={() => {

@@ -699,12 +699,12 @@ than a step result can hold (about 240 KB, `sections` included) also refer, and 
 
 **Limitations.**
 
-* **BDA and pipeline profiles.** The section results are at the same place in both
+* **Blueprint-mode and Pipeline-mode profiles.** The section results are at the same place in both
   modes, `<key>/sections/<sectionId>/result.json` in the OutputBucket (the pipeline's
   extraction service and the BDA results function both write there), with the fields
   under `inference_result`, so `facts` has the same shape. The confidence and page
   evidence come from `explainability_info`, whose contents differ between the two:
-  pipeline mode records them only when assessment runs, and BDA mode records what BDA
+  pipeline mode records them only when assessment runs, and Blueprint mode records what BDA
   returns. A field with no recorded confidence simply has none in the event.
 * **The host's routing still applies.** A prefix mapping whose conflict mode is
   `mapping` and that governs `workflows/` assigns its own profile over the step's, and a

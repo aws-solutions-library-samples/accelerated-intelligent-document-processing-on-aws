@@ -666,7 +666,7 @@ const inputMessages = defineMessages<{
   processingMode: {
     id: 'routing.input.processingMode',
     defaultMessage: 'Processing mode',
-    description: 'Routing input: BDA mode or Pipeline mode.',
+    description: 'Routing input: Blueprint mode or Pipeline mode.',
   },
 });
 

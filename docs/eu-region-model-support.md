@@ -265,7 +265,7 @@ classification call whose model was cleared, which falls back to Nova 2 Lite:
 The same rule covers a model setting that a configuration leaves out entirely.
 The step then runs its built-in default model, translated for the stack's Region
 the way the deploy-time mapping translates a stored one: for example
-`eu.anthropic.claude-opus-4-8:1m` for Chat with Document in a BDA-mode
+`eu.anthropic.claude-opus-4-8:1m` for Chat with Document in a Blueprint-mode
 configuration, whose defaults carry no chat section. A model you set explicitly is
 never rewritten at read time.
 

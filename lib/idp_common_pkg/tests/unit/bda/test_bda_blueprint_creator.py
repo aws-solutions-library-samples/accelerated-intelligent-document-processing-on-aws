@@ -45,9 +45,9 @@ import botocore.session
 import pytest
 from botocore.exceptions import ClientError
 
-from idp_common.bda.bda_blueprint_creator import BDABlueprintCreator
+from idp_common.blueprints.bda_backend import BDABlueprintCreator
 
-MODULE = "idp_common.bda.bda_blueprint_creator"
+MODULE = "idp_common.blueprints.bda_backend"
 
 SCHEMA = {"class": "Invoice", "properties": {"total": {"type": "string"}}}
 

@@ -7,7 +7,7 @@ Three of the seven pipeline hook points — `postOcr`, `postClassification`,
 `postExtraction` — exist only on the Pipeline branch of the unified state
 machine, because BDA performs OCR, classification and extraction inside one
 Bedrock Data Automation invocation and so has no separate step to hook after. A
-configuration that sets `use_bda: true` AND registers a hook at one of those
+configuration that sets `use_aws_blueprints: true` AND registers a hook at one of those
 points describes a hook that is never invoked: the dispatcher is not called at
 those points in that mode, so the hook does not run, its `onError: fail` policy
 does not run, and the execution history contains no trace of either (#982).
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from .flags import blueprint_mode_value
 from .hook_point_reachability import processing_mode, unreachable_hook_points
 
 # Hook point -> the config section its registrations live under. Mirrors
@@ -79,14 +80,14 @@ def delta_touches_hook_registration(delta: Dict[str, Any], point: str) -> bool:
     a finding on the merged result says nothing about what this write did: a
     pre-existing inert hook would otherwise fail every later save of an unrelated
     field. Worse, three of that function's five callers are BDA blueprint↔class
-    synchronisation (`idp_common.bda.bda_blueprint_service`), which sends
+    synchronisation (`idp_common.blueprints.service`), which sends
     ``{"classes": [...]}``, runs only in BDA mode — precisely the population that
     can hold an inert gating hook — and swallows exceptions, so a refusal there
     would silently skip the class sync and leave a log line as the only evidence.
     That is the failure shape this check exists to remove, one layer up.
 
     So the refusal is scoped to writes that are ABOUT the hook: the delta carries
-    `use_bda` (the mode itself is changing, which can make an existing hook inert),
+    `use_aws_blueprints` (the mode itself is changing, which can make an existing hook inert),
     or it carries the hook registration for that point — `postHook` for a post-step
     point, or one of :data:`FLAT_HOOK_REGISTRATION_KEYS` for a flat one. Editing
     another field of the same section (say `ocr.image.dpi`) does not count.
@@ -96,14 +97,14 @@ def delta_touches_hook_registration(delta: Dict[str, Any], point: str) -> bool:
     reads it as "restore this field from `Config#default`" and copies the default's
     whole section into the target — `postHook` and all. So `{"ocr": None}` registers
     whatever hook the default carries, which is a hook write by any other name, and
-    against a `use_bda: true` profile it can install exactly the inert gate this
+    against a `use_aws_blueprints: true` profile it can install exactly the inert gate this
     check exists to refuse. Treating a null section as untouched would let the same
     registration through in a shape the backend documents as supported, while
     refusing it when spelled out literally.
     """
     if not isinstance(delta, dict):
         return False
-    if "use_bda" in delta:
+    if "use_aws_blueprints" in delta or "use_bda" in delta:
         return True
     key = HOOK_POINT_TO_SECTION.get(point, "")
     if key not in delta:
@@ -121,7 +122,7 @@ def delta_touches_hook_registration(delta: Dict[str, Any], point: str) -> bool:
 def _coerce_bool(raw: Any) -> Optional[bool]:
     """A config flag as a bool, or None when it is not a boolean at all.
 
-    Stored config values are stringified on the way into DynamoDB, so `use_bda`
+    Stored config values are stringified on the way into DynamoDB, so `use_aws_blueprints`
     reaches this module as `"true"`/`"false"` about as often as a real bool.
     Anything else yields None, which makes the caller silent rather than guessing
     a processing mode and naming the wrong hooks.
@@ -206,10 +207,10 @@ def unreachable_hook_registrations(config: Dict[str, Any]) -> List[Dict[str, Any
     security posture that cannot be honoured.
 
     Returns an empty list when the configuration's mode reaches every point, when
-    no hook is registered at an unreachable one, or when `use_bda` is not a
+    no hook is registered at an unreachable one, or when `use_aws_blueprints` is not a
     recognisable boolean.
     """
-    use_bda = _coerce_bool(config.get("use_bda"))
+    use_bda = _coerce_bool(blueprint_mode_value(config))
     if use_bda is None:
         return []
     unreachable = unreachable_hook_points(use_bda)
@@ -236,7 +237,7 @@ def unreachable_hook_registrations(config: Dict[str, Any]) -> List[Dict[str, Any
                     "message": (
                         f"Hook {feature_id} is registered at {point} with "
                         f"onError={on_error}, but the {mode} processing mode "
-                        f"(use_bda={use_bda}) has no {point} state, so the hook is "
+                        f"(use_aws_blueprints={use_bda}) has no {point} state, so the hook is "
                         f"never invoked"
                         + (
                             " and its onError=fail policy cannot gate the "
@@ -244,7 +245,7 @@ def unreachable_hook_registrations(config: Dict[str, Any]) -> List[Dict[str, Any
                             "not wanted in this mode, register it at "
                             "'preprocessing' (the one point both modes reach), set "
                             "onError to 'continue'/'skip-remaining' if it is "
-                            "advisory, or set use_bda=false."
+                            "advisory, or set use_aws_blueprints=false."
                             if gating
                             else ". Register it at 'preprocessing' if it needs to "
                             "run in this mode, or disable it (enabled: false)."

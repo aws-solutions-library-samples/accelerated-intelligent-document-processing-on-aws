@@ -65,7 +65,9 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
 - Add `Resource: "*"`, `Principal: "*"`, a public bucket or topic, or an open
   security group without written justification.
 - Reintroduce AppSync or the SageMaker UDOP endpoint, or describe processing as
-  Pattern 1/2/3. The modes are BDA mode and Pipeline mode, selected by `use_bda`.
+  Pattern 1/2/3. The modes are Blueprint mode and Pipeline mode, selected by
+  `use_aws_blueprints`, with `blueprint_service` choosing Bedrock Data Automation
+  or Textract Insights for Blueprint mode.
 
 ## Verify with
 - `make cfn-lint`, `make check-arn-partitions`, `make validate-buildspec`

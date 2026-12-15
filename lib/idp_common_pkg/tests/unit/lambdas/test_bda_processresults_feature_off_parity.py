@@ -155,7 +155,9 @@ def run_case(
 
     doc_service.update_document.side_effect = _update
 
-    def _sections(bucket, prefix, output_bucket, object_key, document, threshold, cfg):
+    def _sections(
+        bucket, prefix, output_bucket, object_key, document, threshold, cfg, **_kw
+    ):
         document.sections = [
             Section(
                 section_id="1",

@@ -2751,9 +2751,9 @@ def handle_set_active_version(manager, version):
     Handle the setActiveVersion GraphQL mutation
     Sets a specific version as active and deactivates others.
 
-    BDA Auto-Sync: If the version has use_bda=True and a linked BDA project,
+    BDA Auto-Sync: If the version has use_aws_blueprints=True and a linked BDA project,
     auto-syncs the config to BDA on activation to ensure it's current.
-    If use_bda=True but no BDA project exists, auto-creates one.
+    If use_aws_blueprints=True but no BDA project exists, auto-creates one.
     """
     try:
         if not version:
@@ -2787,7 +2787,7 @@ def handle_set_active_version(manager, version):
                 if hasattr(config, "model_dump")
                 else {}
             )
-            use_bda = config_dict.get("use_bda", False)
+            use_bda = bool(config_dict.get("use_aws_blueprints", False))
 
             if use_bda:
                 bda_arn = manager.get_bda_project_arn(version)
@@ -2800,7 +2800,7 @@ def handle_set_active_version(manager, version):
                 else:
                     # No BDA project — note this for the user
                     logger.info(
-                        f"Version {version} activated with use_bda=True but no BDA project linked"
+                        f"Version {version} activated with use_aws_blueprints=True but no BDA project linked"
                     )
                     bda_message = " Note: BDA is enabled but no project is linked. Use 'Sync to BDA' to create one."
         except Exception as bda_e:
@@ -2863,9 +2863,9 @@ def _cleanup_linked_bda_project(manager, version):
         )
     logger.info(f"Attempting to delete linked BDA project: {bda_arn}")
     try:
-        from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+        from idp_common.blueprints.service import BlueprintService
 
-        bda_service = BdaBlueprintService(dataAutomationProjectArn=bda_arn)
+        bda_service = BlueprintService(dataAutomationProjectArn=bda_arn)
         deleted = bda_service.delete_project(bda_arn)
     except Exception as e:  # noqa: BLE001 - reported as a warning below
         logger.warning(f"Failed to delete BDA project {bda_arn}: {e}")

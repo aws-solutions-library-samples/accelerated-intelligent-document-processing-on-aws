@@ -1159,6 +1159,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/chat_stream_processor && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	@echo "Running BDA OCR project custom-resource tests (incl. library drift guard)..."
 	cd src/lambda/bda_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	@echo "Running Textract Insights OCR project custom-resource tests (incl. library drift guard)..."
+	cd src/lambda/textract_insights_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	@echo "Running S3 Vectors custom-resource tests (handler behaviour + IAM scope)..."
 	@# The directory, not just its `tests` subdirectory: test_handler.py sits beside
 	@# handler.py and covers the custom resource's own behaviour, so naming `tests`

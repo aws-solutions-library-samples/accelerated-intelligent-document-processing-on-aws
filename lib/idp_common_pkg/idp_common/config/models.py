@@ -3863,7 +3863,17 @@ class OCRConfig(BaseModel):
     )
     backend: str = Field(
         default="textract",
-        description="OCR backend: 'textract', 'bedrock' (LLM OCR), 'bda' (Bedrock Data Automation), or 'none' (image-only)",
+        description="OCR backend: 'textract', 'bedrock' (LLM OCR), 'bda' (Bedrock Data Automation), 'textract-insights' (Amazon Textract Insights), or 'none' (image-only)",
+    )
+    textract_insights_project_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "ARN of an Amazon Textract Insights project with no blueprints, used "
+            "when backend='textract-insights'. Normally left unset: the stack "
+            "provisions one per stack (via a CloudFormation custom resource) and "
+            "delivers its ARN through the TEXTRACT_INSIGHTS_OCR_PROJECT_ARN env "
+            "var. Setting this overrides the stack-provided project."
+        ),
     )
     bda_project_arn: Optional[str] = Field(
         default=None,
@@ -5357,7 +5367,7 @@ IDP_CONFIG_DEPRECATED_FIELDS = {
     "output_bucket",
     "textract_page_tracker",
     "summary",
-    "processing_mode",  # Renamed to use_bda (bool) in Phase 1
+    "processing_mode",  # Renamed to use_bda (bool) in Phase 1, now use_aws_blueprints
     # DynamoDB storage metadata fields (not part of IDPConfig model)
     "BdaProjectArn",
     "BdaSyncStatus",
@@ -5937,13 +5947,43 @@ class IDPConfig(BaseModel):
         ),
     )
 
-    use_bda: bool = Field(
+    use_aws_blueprints: bool = Field(
         default=False,
-        description="Use Bedrock Data Automation (BDA) for document processing. "
-        "When true, BDA handles OCR, classification, and extraction as a single managed service. "
-        "When false (default), uses the step-by-step pipeline with configurable OCR, classification, "
-        "extraction, and assessment stages.",
+        description="Blueprint mode: hand OCR, splitting, classification and "
+        "extraction to an AWS managed blueprint service (blueprint_service), which "
+        "runs a project of blueprints built from this profile's classes. When false "
+        "(default), the step-by-step Pipeline mode runs, with configurable OCR, "
+        "classification, extraction and assessment stages. Read from use_bda in "
+        "configurations written before the rename.",
     )
+
+    blueprint_service: Literal["bedrock-data-automation", "textract-insights"] = Field(
+        default="bedrock-data-automation",
+        description="The service Blueprint mode runs on: "
+        "'bedrock-data-automation' (default) is Amazon Bedrock Data Automation; "
+        "'textract-insights' is Amazon Textract Insights. Selects the service a "
+        "profile's project is created on when it is synced; each document then "
+        "runs on the service its linked project belongs to.",
+    )
+
+    @field_validator("blueprint_service", mode="before")
+    @classmethod
+    def _normalize_blueprint_service(cls, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "bedrock-data-automation"
+        if isinstance(value, str):
+            v = value.strip().lower().replace("_", "-")
+            if v in ("textract", "textract-insights"):
+                return "textract-insights"
+            if v in ("bda", "bedrock", "bedrock-data-automation"):
+                return "bedrock-data-automation"
+        return value
+
+    @property
+    def use_bda(self) -> bool:
+        """``use_aws_blueprints`` under its name from before Blueprint mode served
+        two services. Read-only; set ``use_aws_blueprints``."""
+        return self.use_aws_blueprints
 
     enable_blueprint_optimization: bool = Field(
         default=False,

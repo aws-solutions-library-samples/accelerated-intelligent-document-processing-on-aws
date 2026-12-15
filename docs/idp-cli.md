@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [config-activate](#config-activate)
   - [config-delete](#config-delete)
   - [config-routing-export and config-routing-import](#config-routing-export-and-config-routing-import)
-  - [config-sync-bda](#config-sync-bda)
+  - [config-sync-blueprints](#config-sync-blueprints)
   - [review-queues](#review-queues)
   - [test-result](#test-result)
   - [abort-test-run](#abort-test-run)
@@ -235,7 +235,7 @@ report success. It therefore covers
 
 - the DynamoDB read and write of the Configuration Table,
 - the S3 write of configuration revision history,
-- the document classes `config-sync-bda` derives from a BDA project, and the BDA
+- the document classes `config-sync-blueprints` derives from a BDA project, and the BDA
   project calls themselves,
 - the schema and rules that `discover` and `discover-multidoc` write back,
 - the model-limits read on `config-upload`'s validation path, which would
@@ -1409,11 +1409,11 @@ idp-cli reprocess \
 | `evaluation` | Review Routing, evaluation | The summary as well |
 
 `classification`, `extraction` and `assessment` are steps of Pipeline mode. For a
-BDA-mode document `classification` and `extraction` mean the beginning, and
+Blueprint-mode document `classification` and `extraction` mean the beginning, and
 `assessment` is refused.
 
 **Before it asks for confirmation**, the command prints what the run does to the
-outputs a document has, once for Pipeline mode and once for BDA mode, because the
+outputs a document has, once for Pipeline mode and once for Blueprint mode, because the
 stack decides which mode a document is in: **What will be cleared and produced
 again** (the output of the start step and of every later step) and **What will be
 kept** (the outputs of the earlier steps, and of a step left out with `--skip`,
@@ -3317,7 +3317,7 @@ the profile pickers and access-control scope lists of the whole deployment.
 
 Activate a configuration profile in a deployed IDP stack.
 
-**Automatic BDA Sync:** If the configuration profile has `use_bda` enabled, this command will automatically sync the configuration to BDA (Bedrock Data Automation) before activation. This ensures BDA blueprints are up-to-date and matches the UI behavior.
+**Automatic BDA Sync:** If the configuration profile has `use_aws_blueprints` enabled, this command will automatically sync the configuration to BDA (Bedrock Data Automation) before activation. This ensures BDA blueprints are up-to-date and matches the UI behavior.
 
 **Usage:**
 ```bash
@@ -3340,24 +3340,24 @@ idp-cli config-activate --stack-name my-stack --config-profile default
 
 **Behavior:**
 1. Validates the configuration profile exists
-2. If `use_bda` is enabled in the configuration:
+2. If `use_aws_blueprints` is enabled in the configuration:
    - Syncs IDP document classes to BDA blueprints
    - Creates a new BDA project if none exists
    - Updates BDA sync status
 3. Activates the configuration profile
 4. All new document processing will use this configuration
 
-**Note:** If BDA sync fails (when `use_bda` is enabled), the activation will be aborted to prevent processing errors.
+**Note:** If BDA sync fails (when `use_aws_blueprints` is enabled), the activation will be aborted to prevent processing errors.
 
 **An aborted activation can still have left a blueprint behind.** The BDA sync this
 command runs is the same replace-mode sync as
-[`config-sync-bda`](#config-sync-bda), so the same thing can happen: a blueprint removed
+[`config-sync-blueprints`](#config-sync-blueprints), so the same thing can happen: a blueprint removed
 from the BDA project that could not then be deleted. The deletes happen whatever became
 of the document classes, which makes an aborted activation the outcome most likely to
 have left one. Those ARNs are printed whether the activation succeeded or failed, and
 they are not counted as failed classes — the remedy is the orphaned-blueprint cleanup,
-[`config-sync-bda --direction cleanup-orphaned`](#--direction-cleanup-orphaned), not a
-re-run of this command. See the `config-sync-bda` section for the full explanation.
+[`config-sync-blueprints --direction cleanup-orphaned`](#--direction-cleanup-orphaned), not a
+re-run of this command. See the `config-sync-blueprints` section for the full explanation.
 
 **Notes:**
 - Sets the specified profile as active for all new document processing
@@ -3979,13 +3979,15 @@ idp-cli discover-multidoc --dir ./samples/ \
 
 ---
 
-### `config-sync-bda`
+### `config-sync-blueprints`
 
-Synchronize IDP document class schemas with BDA (Bedrock Data Automation) blueprints.
+Synchronize IDP document class schemas with the blueprints of the profile's Blueprint mode service: Bedrock Data Automation (BDA) or Amazon Textract Insights, as the profile's `blueprint_service` chooses (see [Amazon Textract Insights](./textract-insights.md)).
+
+`config-sync-bda`, the command's earlier name, still works as an alias.
 
 **Usage:**
 ```bash
-idp-cli config-sync-bda [OPTIONS]
+idp-cli config-sync-blueprints [OPTIONS]
 ```
 
 **Options:**
@@ -4000,19 +4002,19 @@ idp-cli config-sync-bda [OPTIONS]
 
 ```bash
 # Bidirectional sync (default)
-idp-cli config-sync-bda --stack-name my-stack
+idp-cli config-sync-blueprints --stack-name my-stack
 
 # Import BDA blueprints into IDP config
-idp-cli config-sync-bda --stack-name my-stack --direction bda-to-idp
+idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp
 
 # Push IDP classes to BDA blueprints
-idp-cli config-sync-bda --stack-name my-stack --direction idp-to-bda
+idp-cli config-sync-blueprints --stack-name my-stack --direction idp-to-bda
 
 # Merge mode (additive — don't remove existing items)
-idp-cli config-sync-bda --stack-name my-stack --direction bda-to-idp --mode merge
+idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp --mode merge
 
 # Sync specific config profile
-idp-cli config-sync-bda --stack-name my-stack --config-profile v2
+idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 ```
 
 **What a failing sync reports.** A sync that cannot read the BDA project fails with an
@@ -4055,7 +4057,7 @@ can reach a blueprint a replace-mode sync disassociated but could not delete —
 blueprint is invisible to every read that goes through the project.
 
 ```bash
-idp-cli config-sync-bda --stack-name my-stack \
+idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 

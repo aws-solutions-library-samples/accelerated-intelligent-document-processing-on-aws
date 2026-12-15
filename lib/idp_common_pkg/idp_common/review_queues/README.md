@@ -37,7 +37,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
 | `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch and a reason list for each review result (`reasons_for`, with `ReasonEntry`), cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
-| `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in BDA mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
+| `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in Blueprint mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
 | `regrouping.py` | `regroup_refusal`: who may change the page grouping of a document in review (only the holder of its `CLAIMED` item). `discard_drafts`: deletes the drafts of the sections a regroup removed. Both used by `updateDocumentSections` |
 | `routing.py` | `review_mode` (the `hitl.enabled` and Default-queue gate), `default_queue` (the Default queue's definition; `strict=True` raises `TransientError` for a read that failed for a moment), `recognize_finalize` (is this the finalize run of a disposed item), `place_for_review` (writes the `HOLDING` item) and `route_for_review`, which composes the two for a run on a state machine definition with no routing step |
 | `routing_inputs.py` | `build_inputs`: the values a routing table reads from a document, the section results and the policy rule validation summary. `InputReader` holds one evaluation's reads, so the table's inputs, a reason's placeholders (`value`) and the failed policy rules (`failed_policy_rules`) read no object twice |
@@ -293,13 +293,13 @@ names the one that stopped it. Both read the switch through
 per item; `reason_count` keeps the total.
 
 - Each of a section's `confidence_threshold_alerts` (computed by assessment or
-  extraction in Pipeline mode, and by BDA processing in BDA mode, with the field's
+  extraction in Pipeline mode, and by BDA processing in Blueprint mode, with the field's
   `x-aws-idp-confidence-threshold` and otherwise `hitl.confidence_threshold`, and
   never raised for a field with no extracted value, see
   `idp_common.assessment.presence`) is a `low_confidence` reason named by its path
   (`Address.City`, `Rows[0].Amount`), with the alert's confidence and threshold. A
   malformed alert is skipped.
-- In BDA mode a matched blueprint under `hitl.confidence_threshold` is a
+- In Blueprint mode a matched blueprint under `hitl.confidence_threshold` is a
   `blueprint_confidence` reason, and so is a matched blueprint whose confidence is
   unscored: the BDA result processor sets `Section.blueprint_unscored`, and the
   reason carries a score of 0.0. The flag is persisted in the document's own
@@ -424,7 +424,7 @@ log line (`reason=`):
 | `routed_by` | The routed-by record (below) |
 | `reasons`, `sections` | The document's reasons, which can be none when a routing rule placed it. The sections in review are those of the reasons, or every processed section when there are none |
 | `placement_count` | 1, and one more each time a routing rule places a document whose review was just completed |
-| `processing_mode` | `pipeline` or `bda`: the mode of the run that placed the document, which is the mode the run after the review is planned in. The API returns it as `processingMode` on the item, so the edit page knows a BDA-mode item without reading the configuration (Edit Page Grouping is disabled there). `None` on an item placed by Send to review, whose mode is resolved from its profile when the review ends (see [Completing a review](#completing-a-review)) |
+| `processing_mode` | `pipeline` or `bda`: the mode of the run that placed the document, which is the mode the run after the review is planned in. The API returns it as `processingMode` on the item, so the edit page knows a Blueprint-mode item without reading the configuration (Edit Page Grouping is disabled there). `None` on an item placed by Send to review, whose mode is resolved from its profile when the review ends (see [Completing a review](#completing-a-review)) |
 | `placed_layout` | The document's sections when it was placed: section id to a digest of the section's pages (`run_plan.restart.layout_of`). Completing the review compares the document with it. Written by `place_for_review` and by Send to review; empty on a document with more sections than `MAX_LAYOUT_SECTIONS` |
 | `restart_step`, `restart_sections` | Where the run after a completed review starts, and the sections it extracts again. Written by `complete`; `None` and empty until then |
 | `carried_metering_json` | For such a placement, the usage of the runs before it. The tracker adds it to the baseline when the item is activated |
@@ -542,7 +542,7 @@ through `_restart_for`:
 
 | The document, against the layout recorded at placement | Start | Sections |
 |---|---|---|
-| BDA mode, or no document loader | `apply_review_changes` | |
+| Blueprint mode, or no document loader | `apply_review_changes` | |
 | The processing mode is not known | `apply_review_changes` | |
 | No processed section was added, has other pages or lacks a result | `apply_review_changes` | |
 | A processed section was added (`added`), has other pages (`pages_changed`) or has no result (`no_result`) | `extraction` | Those sections, with the cause of each |
@@ -673,7 +673,7 @@ one is a bad request. `ReviewQueueService.authorize_send_back(caller, object_key
 cycle_id)` says who may: the holder of the item, and an Admin for an item that is
 `OPEN` or `CLAIMED`. The caller then asks the reprocess service
 (`idp_common.run_plan.reprocess`) for a `sent_back` run, which starts at
-`SEND_BACK_START` (classification; the beginning in BDA mode, and for a document
+`SEND_BACK_START` (classification; the beginning in Blueprint mode, and for a document
 that lacks the page text classification reads) and withdraws the review with
 `withdraw(..., actor=..., expected_cycle=..., history_event="sent_back",
 details={"start_step": ..., "note": ...})`. `start_step` is the step the run starts
@@ -693,7 +693,7 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
 `process_changes_resolver`); a test-set document is decided by their
 `allowedTestSets`. The legacy HITL flow is unchanged.
 
-- **BDA mode.** A regroup of a document in review that runs in BDA mode is refused
+- **Blueprint mode.** A regroup of a document in review that runs in Blueprint mode is refused
   by the resolver (`_assert_not_a_bda_structural_edit`, a 400 with `BDA_MODE:`): a BDA
   run keeps the sections a document has and cannot extract one again. The edit page
   disables Edit Page Grouping for an item whose `processing_mode` is `bda`.
@@ -1422,7 +1422,7 @@ The policies in `template.yaml`, `patterns/unified/template.yaml` and
 
 | Producer | Grants beyond its pre-existing role |
 |---|---|
-| ProcessResults (Pipeline and BDA) | `HITLTable` and its indexes read/write (only when the table exists) |
+| ProcessResults (Pipeline and Blueprint mode) | `HITLTable` and its indexes read/write (only when the table exists) |
 | WorkflowTracker | `HITLTable` read/write, the NotificationsTable, Cognito group reads for announcements, the ConfigurationTable |
 | ReviewQueuesResolverFunction | `HITLTable` read/write, the tracking, configuration, users and notifications tables, the OutputBucket (drafts and status object), DocumentQueue `SendMessage` (finalize) |
 | ReviewQueueSweeperFunction | the resolver's table and bucket grants, `states:DescribeExecution`, `lambda:InvokeFunction` on the WorkflowTracker, DocumentQueue `SendMessage` |

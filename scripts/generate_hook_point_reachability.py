@@ -9,7 +9,7 @@ hook points a document actually passes through: the `CheckProcessingMode`
 Choice splits the graph into a BDA branch and a Pipeline branch, and three of the
 seven hook points (`postOcr`, `postClassification`, `postExtraction`) exist only
 on the Pipeline side. A hook registered at one of those while the configuration
-sets `use_bda: true` can never fire — including its `onError: fail` gate (#982).
+sets `use_aws_blueprints: true` can never fire — including its `onError: fail` gate (#982).
 
 The graph starts at a second Choice, `CheckRunPlan`, which sends a run whose plan
 names a later step straight to that step. The table describes a run from the
@@ -188,7 +188,7 @@ def reachable(
 
 
 def _is_bda_rule(choice: dict[str, Any]) -> bool:
-    """True for the Choice rule that sends `use_bda: true` documents to BDA.
+    """True for the Choice rule that sends `use_aws_blueprints: true` documents to BDA.
 
     The COMPARATOR and its value are part of the match, not just the variable.
     Matching on the variable alone would read an inverted router
@@ -203,7 +203,7 @@ def _is_bda_rule(choice: dict[str, Any]) -> bool:
 
 
 def find_router(states: dict[str, Any]) -> str:
-    """The one Choice state that routes on `use_bda` being true.
+    """The one Choice state that routes on `use_aws_blueprints` being true.
 
     Uniqueness is asserted, not assumed. Taking the first match would let a SECOND
     such Choice — "run this extra step only in BDA mode" is a plausible edit — be
@@ -511,7 +511,7 @@ this point?" needs.
 BDA performs OCR, classification and extraction inside one Bedrock Data
 Automation invocation, so the BDA branch has no separate step to hook after and
 the three step-specific points do not exist there. A hook registered at one of
-them under `use_bda: true` never runs, and neither does its `onError: fail`
+them under `use_aws_blueprints: true` never runs, and neither does its `onError: fail`
 gate — the dispatcher is never invoked, so nothing raises and nothing appears in
 the execution history (#982). Callers use :func:`unreachable_hook_points` to say
 so at registration time and at runtime instead of leaving it silent.

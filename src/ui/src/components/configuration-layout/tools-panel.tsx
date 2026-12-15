@@ -10,7 +10,17 @@ const DOCS_BASE_URL = 'https://aws-solutions-library-samples.github.io/accelerat
 /** Renders a `<strong>...</strong>` element value: a UI label named inside a sentence. */
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
-const messages = defineMessages<{ editingTabsAndPreview: { readonly strong: MessageTag } }>({
+const messages = defineMessages<{
+  editingTabsAndPreview: { readonly strong: MessageTag };
+  savingAndActions: { readonly strong: MessageTag };
+}>({
+  savingAndActions: {
+    id: 'configuration.toolsPanel.savingAndActions',
+    defaultMessage:
+      '<strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration from the server. Additional actions (Export, Save as default, Restore default (All), and the blueprint syncs of Blueprint mode) are in the <strong>Actions</strong> menu.',
+    description:
+      'Configuration info panel, "Editing" list item. Each <strong> phrase is the label of a button or menu on the Configuration page, shown in bold; the names in parentheses are items of the Actions menu.',
+  },
   editingTabsAndPreview: {
     id: 'configuration.toolsPanel.editingTabsAndPreview',
     defaultMessage:
@@ -102,9 +112,7 @@ const ToolsPanel = (): React.JSX.Element => (
           offers <strong>Discard changes</strong>, and the app warns you before navigating away with unsaved edits.
         </li>
         <li>
-          <strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration
-          from the server. Additional actions (Export, Save as default, Restore default (All), and BDA sync) are in the{' '}
-          <strong>Actions</strong> menu.
+          <FormattedMessage {...messages.savingAndActions} values={{ strong }} />
         </li>
       </ul>
     </div>

@@ -1790,8 +1790,9 @@ _ANNOTATE = "components/test-studio/AnnotationWorkspace.tsx"
 _ASSIGN = "components/review-queues/AssignModal.tsx"
 _BREAKER = "components/common/CircuitBreakerPanel.tsx"
 _CONFIG = "components/configuration-layout/ConfigurationLayout.tsx"
-#: The dialog that confirms a BDA sync: before activating a BDA profile on the
-#: Configuration Profiles list, and Sync to BDA on a profile's page.
+#: The dialog that confirms a blueprint sync: before activating a Blueprint-mode
+#: profile on the Configuration Profiles list, and Sync blueprints to project on a
+#: profile's page.
 _BDA_SYNC = "components/configuration-layout/BdaSyncConfirmModal.tsx"
 _DETAIL_ACTIONS = "components/document-actions/use-document-actions.tsx"
 _EDIT_TEXT = "components/document-actions/EditPageTextDialog.tsx"
@@ -2231,8 +2232,11 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "SubscribeFeature": (
         Shipped("components/feature-page/FeatureStateMessages.tsx", "Subscribe"),
     ),
-    "SyncBdaIdp": (
-        Shipped(_CONFIG, "Sync from BDA"),
+    # The confirm button of Sync blueprints from project, on the profile's page.
+    "SyncBlueprints": (
+        Shipped(
+            _CONFIG, "Sync blueprints", source="defaultMessage: 'Sync blueprints',"
+        ),
         Shipped(_BDA_SYNC, "Confirm Sync", source="defaultMessage: 'Confirm Sync'"),
     ),
     "TakeOverReviewItem": (Shipped(_PRODUCTION_MODEL, "Take over"),),

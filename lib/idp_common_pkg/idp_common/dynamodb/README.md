@@ -367,7 +367,7 @@ shows up as a missing field in the UI, not as a schema error.
   the sibling `textConfidence.json` and `rawText.json`, and the writer omits a
   location equal to the derived one, so the uncapped inline list does not grow
   for those pages and rows written before the attributes existed read the same
-  way. They are stored only when they cannot be derived: BDA mode's raw
+  way. They are stored only when they cannot be derived: Blueprint mode's raw
   `result.json` beside `parsedResult.json`, or a confidence location replaced
   after OCR. RawTextUri is also omitted when it equals TextUri. RawTextUri is
   read by the Python services only and is not on the API `Page` type; the web UI

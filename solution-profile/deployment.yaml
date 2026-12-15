@@ -116,7 +116,7 @@ options:
       SSM, STS, Bedrock Runtime, Textract, EventBridge, CodeBuild, ECR, Glue,
       execute-api), which a provided script can create. Builds need a NAT Gateway, or
       internally mirrored container images and Python packages where there is no
-      internet egress. BDA mode additionally needs a bedrock-data-automation-runtime
+      internet egress. Blueprint mode additionally needs a bedrock-data-automation-runtime
       endpoint, which neither the endpoint list nor the script includes.
     evidence:
       - docs/vpc-secured-mode.md
@@ -255,7 +255,7 @@ prerequisites:
       High volumes need quota increases chiefly for Bedrock tokens and requests per
       minute per model, Textract transactions per second (typically 10-25 TPS by
       default), Lambda concurrent executions (1,000 by default), Step Functions state
-      transitions and BDA concurrent jobs in BDA mode. The stack itself limits
+      transitions and BDA concurrent jobs in Blueprint mode. The stack itself limits
       concurrent workflows to 100 by default (stack parameter MaxConcurrentWorkflows).
       The Capacity Planning page computes the Bedrock quotas a pipeline-mode volume
       needs, and malware scanning with CREATE_PLAN uses one of GuardDuty's 25 protected
@@ -557,7 +557,7 @@ aws_services:
     alternative: >-
       None at deploy time: in the aws partition the stack creates a BDA project during
       deployment, and an access-denied error fails the deployment, although processing
-      uses BDA only when the configuration selects it (use_bda or the bda OCR backend).
+      uses BDA only when the configuration selects it (use_aws_blueprints or the bda OCR backend).
       Allow the bedrock data-automation actions before deploying.
     if_blocked: deploy
     evidence: [patterns/unified/template.yaml, src/lambda/bda_ocr_project/index.py]
@@ -713,7 +713,7 @@ live_commands:
     effect: upload
     evidence: [docs/idp-cli.md#config-upload]
   - id: cli-update
-    pattern: '\bidp-cli\s+(config-activate|config-sync-bda|use-as-baseline|stop-workflows|abort-test-run|attributes|review-queues|tenancy|mcp)\b'
+    pattern: '\bidp-cli\s+(config-activate|config-sync-blueprints|config-sync-bda|use-as-baseline|stop-workflows|abort-test-run|attributes|review-queues|tenancy|mcp)\b'
     description: Change a deployed stack's configuration, baselines, workflows, queues, tenants or credentials (some subcommands only read; they are listed here so a guard asks)
     effect: update
     evidence: [docs/idp-cli.md#config-activate, docs/idp-cli.md#review-queues, docs/idp-cli.md#tenancy, docs/idp-cli.md#mcp-credentials]

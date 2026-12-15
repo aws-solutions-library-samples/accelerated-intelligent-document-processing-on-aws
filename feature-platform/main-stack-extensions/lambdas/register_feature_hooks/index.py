@@ -237,7 +237,7 @@ def _validate_hook(h: Dict[str, Any]) -> Dict[str, Any]:
 def _coerce_bool(raw: Any) -> Optional[bool]:
     """A stored config flag as a bool, or None when it is not a boolean at all.
 
-    Config rows are written with their values STRINGIFIED, so `use_bda` arrives
+    Config rows are written with their values STRINGIFIED, so `use_aws_blueprints` arrives
     as `"true"`/`"false"` as often as a real bool. None for anything else, which
     makes the check below silent rather than guessing a processing mode — a wrong
     guess would refuse a registration that is perfectly valid.
@@ -262,7 +262,7 @@ def _check_reachability(
     `postExtraction` — exist only on the Pipeline branch of the state machine,
     because BDA performs OCR, classification and extraction inside one Bedrock
     Data Automation invocation. Registering a hook at one of them while the
-    target configuration sets `use_bda: true` produces a hook that is never
+    target configuration sets `use_aws_blueprints: true` produces a hook that is never
     invoked at all, and until now that was accepted in silence: the config record
     showed the hook, the UI showed the hook, and the execution history showed
     nothing, because the dispatcher was never called (#982).
@@ -280,10 +280,12 @@ def _check_reachability(
       to pipeline mode later" sequence for a hook that gates nothing.
 
     Registration-time checking cannot be the whole answer in either case, because
-    `use_bda` can change AFTER a hook is registered. The dispatcher re-checks on
+    `use_aws_blueprints` can change AFTER a hook is registered. The dispatcher re-checks on
     every execution and records what it finds in `$.HookResults.preprocessing`.
     """
-    use_bda = _coerce_bool(payload.get("use_bda"))
+    # `use_aws_blueprints` is the flag's name since Blueprint mode served two
+    # services; a row written before the rename still says `use_aws_blueprints`.
+    use_bda = _coerce_bool(payload.get("use_aws_blueprints", payload.get("use_bda")))
     if use_bda is None:
         return []
     unreachable = unreachable_hook_points(use_bda)
@@ -302,7 +304,7 @@ def _check_reachability(
             continue
         detail = (
             f"hook point {point!r} does not exist in the {mode} processing mode "
-            f"of the active configuration (use_bda={use_bda}), so a hook "
+            f"of the active configuration (use_aws_blueprints={use_bda}), so a hook "
             f"registered there is never invoked"
         )
         if h["onError"] == "fail":
@@ -313,7 +315,7 @@ def _check_reachability(
                 f"hook with enabled=false if it is not wanted in this mode, move it "
                 f"to 'preprocessing' (the one point both processing modes reach), "
                 f"set onError to 'continue'/'skip-remaining' if it is advisory, or "
-                f"activate a configuration with use_bda=false."
+                f"activate a configuration with use_aws_blueprints=false."
             )
         message = (
             f"Hook {feature_id} registered at {point} will NOT run: {detail}. "

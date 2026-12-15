@@ -289,7 +289,7 @@ describe('sending a document back', () => {
     expect(alerts()).toEqual([
       {
         header: null,
-        body: 'The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in BDA mode).',
+        body: 'The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in Blueprint mode).',
       },
     ]);
     expect(primary().getElement().textContent).toBe('Send back');

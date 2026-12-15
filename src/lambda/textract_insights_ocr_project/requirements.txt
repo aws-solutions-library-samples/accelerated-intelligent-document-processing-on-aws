@@ -1,0 +1,5 @@
+# The Lambda runtime's boto3 predates the Amazon Textract Insights operations,
+# which need botocore 1.44.8 or later, so this function bundles its own.
+# cfnresponse is vendored as cfnresponse.py beside index.py.
+boto3>=1.44.8
+botocore>=1.44.8

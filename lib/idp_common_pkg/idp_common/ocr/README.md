@@ -23,7 +23,7 @@ The service supports four OCR backends, each with different capabilities and use
 
 ### 2. BDA Backend (Bedrock Data Automation standard-output OCR)
 - **Technology**: Amazon Bedrock Data Automation "standard output" used as a pure OCR engine (no blueprints/extraction).
-- **Confidence Data**: ✅ Word-level confidence + bounding boxes. (BDA's *line* confidence is unreliable, so the service reconstructs each line's confidence as the mean of its words — see `idp_common/bda/bda_ocr.py`.)
+- **Confidence Data**: ✅ Word-level confidence + bounding boxes. (BDA's *line* confidence is unreliable, so the service reconstructs each line's confidence as the mean of its words — see `idp_common/ocr/bda_ocr.py`.)
 - **Features**: Reading-order **markdown with tables and layout** in a single call — no feature flags to compose. Auto-enables the agentic extraction table tool.
 - **Assessment Quality**: ⭐⭐⭐ Real word-level confidence/geometry preserved.
 - **Cost**: flat **$10/1K pages** regardless of tables/forms/layout.
@@ -49,7 +49,7 @@ video/audio/document modality in Standard Output Configuration` — so the
 also treats that ValidationException as "unsupported here" and returns an empty
 ARN rather than failing the stack, so a commercial region that refuses the
 project shape degrades the same way. ca-central-1 is one such region: it refuses
-the SYNC document project while asynchronous BDA (BDA mode) works there, so
+the SYNC document project while asynchronous BDA (Blueprint mode) works there, so
 `ocr.backend: bda` is unavailable in Canada (Central) and the custom resource logs
 one expected ERROR line per deployment. The project sets `modalityRouting: {jpeg: DOCUMENT,
 png: DOCUMENT}` and the page is passed by **`s3Uri`** (extension-bearing) so BDA
@@ -81,6 +81,15 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 > axis-aligned `BoundingBox` envelope. The mapping is a no-op when corners are
 > identity/absent, or when `original_image_size` is unavailable (falls back to
 > treating corners as already page-normalized).
+
+### Textract Insights Backend (`backend: "textract-insights"`)
+- **Technology**: Amazon Textract Insights standard ("extraction") output, through a stack-scoped project that holds no blueprints (`textract_insights_ocr.py`).
+- **Confidence Data**: ✅ Line- and word-level confidence and bounding boxes.
+- **Text**: page Markdown with tables and layout.
+- **How a page is processed**: Textract Insights has no synchronous operation, so each page image is a short job (`StartDocumentInsights`, polled with `GetDocumentInsights`; about 10 seconds a page when measured). The job's output goes to the working bucket under `<document>/ocr/textract-insights/<page>/`. Its standard output has the same shape as Bedrock Data Automation's, so `bda_ocr.bda_standard_output_to_textract_blocks` converts it to Textract-format blocks unchanged, and `textConfidence.json`, `rawText.json` and the page data are built as for the `bda` backend.
+- **Project**: the stack creates it with the `TextractInsightsOCRProject` custom resource and passes its ARN as `TEXTRACT_INSIGHTS_OCR_PROJECT_ARN`; `ocr.textract_insights_project_arn` overrides it. Where Textract Insights does not answer (a Region it does not serve, or an account without access) the resource deploys with an empty ARN, and a profile that selects this backend fails each page with a message saying so.
+- **Metering**: `OCR/textract-insights/documents-extraction`, one page per page.
+- **Requires**: botocore 1.44.8 or later (the OCR function's container image installs a current SDK).
 
 ### 3. Bedrock Backend (LLM-based OCR, incl. LambdaHook)
 - **Technology**: Amazon Bedrock LLMs (Claude, Nova) for text extraction, or a custom `LambdaHook` (`model_id: "LambdaHook"`) that proxies to any inference provider.

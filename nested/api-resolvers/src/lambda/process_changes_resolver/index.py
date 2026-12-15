@@ -606,7 +606,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     The mode is the one the requeued run will take: the routing rule the queue
     processor applies (``idp_common.config.configuration_manager.bda_routing``),
     including that an unpinned document is processed under the ACTIVE profile and
-    that ``use_bda`` is read from the configuration revision the document is pinned
+    that ``use_aws_blueprints`` is read from the configuration revision the document is pinned
     to (the requeued document carries that pin to the queue processor, which routes
     by it), or from the profile head when it has none. The revision body lives in
     the Configuration bucket (``CONFIGURATION_BUCKET``). Every read is made strict

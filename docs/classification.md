@@ -190,19 +190,19 @@ were sent and the model. An error about a request being too long, or about its
 images being too large or too many, carries no such sentence: that model accepts
 images, and the remedy is a smaller window or smaller page images.
 
-## Classification in BDA mode and pipeline mode
+## Classification in Blueprint mode and pipeline mode
 
-`use_bda` chooses which of the two runs. They classify in entirely different
+`use_aws_blueprints` chooses which of the two runs. They classify in entirely different
 places, which is why the settings on the rest of this page apply to pipeline mode
 only:
 
-### BDA mode (`use_bda: true`)
+### Blueprint mode (`use_aws_blueprints: true`)
 
-- Classification is performed by BDA (Bedrock Data Automation), against the blueprints of the BDA project linked to the configuration profile
-- Each blueprint corresponds to a document class. The classes can be defined in the solution's configuration and pushed to BDA with **Sync to BDA…** on the Configuration page, or defined in BDA and pulled in with **Sync from BDA…** (see [discovery.md](./discovery.md#bdaidp-sync-feature))
+- Classification is performed by the profile's blueprint service, against the blueprints of the project linked to the configuration profile. `blueprint_service` chooses the service: Bedrock Data Automation (BDA, the default) or [Amazon Textract Insights](./textract-insights.md). The rest of this section describes BDA
+- Each blueprint corresponds to a document class. The classes can be defined in the solution's configuration and pushed to BDA with **Sync blueprints…** on the Configuration page, or defined in BDA and pulled in with **Sync from BDA…** (see [discovery.md](./discovery.md#bdaidp-sync-feature))
 - The pipeline-mode classification settings described on the rest of this page (strategy, granularity, prompts, models) do not apply
 
-### Pipeline mode (`use_bda: false`)
+### Pipeline mode (`use_aws_blueprints: false`)
 
 In Pipeline mode, combined classification works at one of two granularities:
 
@@ -1113,7 +1113,7 @@ classification:
 ```
 
 It applies to both strategies and both granularities, and to `maxPagesForClassification`
-(the first N pages become the first N *printed* pages). It does nothing in BDA mode,
+(the first N pages become the first N *printed* pages). It does nothing in Blueprint mode,
 on a one-page document, or when classification calls no model at all (one configured
 class, or a document-name regex match, under `sectionSplitting: disabled` or `page`).
 
@@ -2762,8 +2762,8 @@ number. Nothing invents a value:
 |-----------|-----------|
 | Model asked for a confidence and returned one | the model's value |
 | Prompt asks for no confidence (`mode: off`, or a custom prompt that asks for none) | *not scored* |
-| **BDA mode**, blueprint matched | BDA's **matched-blueprint confidence** — the blueprint is what determines the class, so this needs no prompt change and costs nothing extra |
-| **BDA mode**, no blueprint match | *not scored* |
+| **Blueprint mode**, blueprint matched | BDA's **matched-blueprint confidence** — the blueprint is what determines the class, so this needs no prompt change and costs nothing extra |
+| **Blueprint mode**, no blueprint match | *not scored* |
 | Class came from a document-name regex, a single-class configuration, or a page-content regex | `1.0` — deterministic assertion, no model involved |
 | Class was corrected by a human in the Web UI | `1.0` — the operator's assertion |
 | Model returned an invalid class and the fallback was applied | *not scored* (the class is no longer the model's) |

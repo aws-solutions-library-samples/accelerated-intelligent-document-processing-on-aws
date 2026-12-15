@@ -17,7 +17,7 @@ The IDP Common library provides these main modules:
 - **[Rule Validation](rule_validation/README.md)**: Business rule validation and compliance checking
 - **[OCR](ocr/README.md)**: Text extraction using AWS Textract
 - **[Summarization](summarization/README.md)**: Document summarization services
-- **[BDA](bda/README.md)**: Bedrock Data Automation integration
+- **[Blueprints](blueprints/README.md)**: Blueprint mode on Amazon Bedrock Data Automation or Amazon Textract Insights (`idp_common.bda` remains as a compatibility alias)
 - **[Document Service Factory](docs_service_README.md)**: The `create_document_service()` entry point Lambdas use to record document state (always DynamoDB-backed)
 - **Document Failure** (`document_failure.py`): recording *why* a document failed before the handler re-raises — see [Recording a document-level failure](#-recording-a-document-level-failure) below
 - **Document deletion** (`delete_documents.py`): the irreversible cleanup path behind `idp-cli delete-documents`, the SDK's `batch.delete_documents()` and the UI's delete action — see [Selecting documents to delete](#-selecting-documents-to-delete) below

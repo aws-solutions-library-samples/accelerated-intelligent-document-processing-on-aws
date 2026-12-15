@@ -65,7 +65,7 @@ make check IDP_REPO=...
   names on public PyPI belong to unrelated parties.
 - The presets are the directories of `config_library/unified/` in that checkout.
   Choose by the documents, not the processing mode: every preset runs in pipeline
-  mode, and BDA mode is `use_bda: true` on whichever preset is nearest.
+  mode, and Blueprint mode is `use_aws_blueprints: true` on whichever preset is nearest.
 - After `make init`, set `hitl.confidence_threshold` again; the tests require it.
 
 ## 3. Change classes, schemas and prompts

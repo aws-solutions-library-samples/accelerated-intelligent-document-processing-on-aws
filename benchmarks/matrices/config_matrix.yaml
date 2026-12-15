@@ -152,10 +152,10 @@ axes:
     v067:
       classification.combined.page.task_prompt: "@file:classification_task_prompt_v067.txt"
   ocr:                                     # OCR backend / features
-    textract_layout:  {use_bda: false, ocr.backend: textract, ocr.features: [LAYOUT]}
-    textract_tables:  {use_bda: false, ocr.backend: textract, ocr.features: [TABLES, LAYOUT]}
-    bda:              {use_bda: true}
-    bedrock_llm:      {use_bda: false, ocr.backend: bedrock, ocr.task_prompt: "Extract all text from this document image: {DOCUMENT_IMAGE}. Preserve the layout, including paragraphs, tables (as markdown pipe-tables), and formatting."}   # LLM-based OCR (Nova)
+    textract_layout:  {use_aws_blueprints: false, ocr.backend: textract, ocr.features: [LAYOUT]}
+    textract_tables:  {use_aws_blueprints: false, ocr.backend: textract, ocr.features: [TABLES, LAYOUT]}
+    bda:              {use_aws_blueprints: true}
+    bedrock_llm:      {use_aws_blueprints: false, ocr.backend: bedrock, ocr.task_prompt: "Extract all text from this document image: {DOCUMENT_IMAGE}. Preserve the layout, including paragraphs, tables (as markdown pipe-tables), and formatting."}   # LLM-based OCR (Nova)
   extraction_mode:                         # extraction.mode (+ agentic.enabled derived)
     simple:   {extraction.mode: simple}
     advanced: {extraction.mode: advanced}  # agentic sharding + table tool

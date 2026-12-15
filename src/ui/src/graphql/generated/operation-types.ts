@@ -1254,6 +1254,7 @@ export type Mutation = {
    */
   subscribeFeature?: Maybe<FeatureEntitlement>;
   syncBdaIdp?: Maybe<SyncBdaIdpResponse>;
+  syncBlueprints?: Maybe<SyncBdaIdpResponse>;
   takeOverReviewItem?: Maybe<ReviewItem>;
   unassignTestSetDocuments?: Maybe<Array<TestSetDocumentAssignment>>;
   /** Called by a feature stack's RegisterFeature custom resource on stack delete. */
@@ -2015,6 +2016,15 @@ export type MutationSubscribeFeatureArgs = {
 
 
 export type MutationSyncBdaIdpArgs = {
+  bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
+  direction?: InputMaybe<Scalars['String']['input']>;
+  saveArn?: InputMaybe<Scalars['Boolean']['input']>;
+  syncMode?: InputMaybe<Scalars['String']['input']>;
+  versionName?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationSyncBlueprintsArgs = {
   bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
   direction?: InputMaybe<Scalars['String']['input']>;
   saveArn?: InputMaybe<Scalars['Boolean']['input']>;
@@ -4778,7 +4788,7 @@ export type StartTestRunMutationVariables = Exact<{
 
 export type StartTestRunMutation = { startTestRun?: { testRunId: string, testSetName?: string | null, status: string, filesCount: number, createdAt?: string | null, configVersion?: string | null, configRevision?: number | null, testSetVersion?: number | null, testSetDraftVersion?: number | null } | null };
 
-export type SyncBdaIdpMutationVariables = Exact<{
+export type SyncBlueprintsMutationVariables = Exact<{
   direction?: InputMaybe<Scalars['String']['input']>;
   versionName?: InputMaybe<Scalars['String']['input']>;
   bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
@@ -4787,7 +4797,7 @@ export type SyncBdaIdpMutationVariables = Exact<{
 }>;
 
 
-export type SyncBdaIdpMutation = { syncBdaIdp?: { success: boolean, message?: string | null, processedClasses?: Array<string | null> | null, direction?: string | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, error?: { type?: string | null, message?: string | null } | null } | null };
+export type SyncBlueprintsMutation = { syncBlueprints?: { success: boolean, message?: string | null, processedClasses?: Array<string | null> | null, direction?: string | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, error?: { type?: string | null, message?: string | null } | null } | null };
 
 export type TakeOverReviewItemMutationVariables = Exact<{
   objectKey: Scalars['String']['input'];

@@ -535,7 +535,7 @@ pull request, nightly, weekly or at release validation), see
 ## 5. Integration smoke suite (CI only)
 
 The GitLab pipeline's `integration_tests` job deploys a stack and drives fourteen
-numbered steps through it — default config, BDA mode, rule validation, concurrent
+numbered steps through it — default config, Blueprint mode, rule validation, concurrent
 batch processing, Test Studio evaluation, agentic extraction on a large table,
 single- and multi-document discovery, test comparison, API RBAC, IAM permissions
 boundary, and pipeline hooks. It needs AWS credentials, so it is **GitLab-only**: a

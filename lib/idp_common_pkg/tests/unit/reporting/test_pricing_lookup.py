@@ -797,6 +797,23 @@ def test_bda_skip_counter_is_priced_at_zero(shipped_reporter):
 
 
 @pytest.mark.unit
+def test_textract_insights_pages_are_priced(shipped_reporter):
+    """Both Textract Insights metering keys the BDA results function emits price
+    at the published rates (Custom $40, Extraction $8.50 per 1,000 pages), and
+    the keys in that function's source are the ones priced here."""
+    source = (
+        Path(__file__).resolve().parents[5]
+        / "patterns/unified/src/bda_processresults_function/index.py"
+    ).read_text()
+    for service, price in (
+        ("textract-insights/documents-custom", 0.04),
+        ("textract-insights/documents-extraction", 0.0085),
+    ):
+        assert f'"TextractInsights/{service}"' in source
+        assert shipped_reporter._get_unit_cost(service, "pages") == price
+
+
+@pytest.mark.unit
 def test_document_conversion_metering_is_priced_at_zero(
     shipped_reporter, shipped_pricing_raw
 ):

@@ -42,10 +42,9 @@ export const documentEditStatusMessages = defineMessages<{
   },
   bdaRegroup: {
     id: 'editScreen.documentStatus.bdaRegroup',
-    defaultMessage:
-      'Page grouping cannot be changed for a document processed with Bedrock Data Automation (BDA). Field values can still be edited.',
+    defaultMessage: 'Page grouping cannot be changed for a document processed in Blueprint mode. Field values can still be edited.',
     description:
-      'Why Edit Page Grouping is unavailable for a document processed with Bedrock Data Automation (BDA), the name of an AWS service.',
+      'Why Edit Page Grouping is unavailable for a document processed in Blueprint mode, the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights).',
   },
 });
 

@@ -11,7 +11,7 @@ from typing import Dict, Any
 from botocore.exceptions import ClientError
 from idp_common import metrics, utils
 from idp_common.models import Document
-from idp_common.bda.bda_service import BdaService
+from idp_common.blueprints.runtime import BlueprintRuntime
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger()
@@ -42,7 +42,7 @@ def invoke_data_automation(data_project_arn: str, input_s3_uri: str, output_s3_u
     last_exception = None
     request_start_time = time.time()
 
-    bda_service = BdaService(
+    bda_service = BlueprintRuntime(
         dataAutomationProjectArn=data_project_arn,
         output_s3_uri=output_s3_uri
     )
@@ -80,7 +80,11 @@ def invoke_data_automation(data_project_arn: str, input_s3_uri: str, output_s3_u
                 'ServiceQuotaExceededException',
                 'RequestLimitExceeded',
                 'TooManyRequestsException',
-                'InternalServerException'
+                'InternalServerException',
+                # Amazon Textract Insights (blueprint_service: textract-insights)
+                'ProvisionedThroughputExceededException',
+                'LimitExceededException',
+                'InternalServerError',
             ]
             
             if error_code in retryable_errors:

@@ -43,7 +43,7 @@ may perform but that does not apply **now** is shown disabled, with its reason.
 - **Why it is disabled.** The reasons are checked in one order and the first that
   applies wins: a past version is being viewed, the document is in a review queue, it is
   still processing, its configuration is loading, it is in BDA mode (the document's own
-  configuration profile's `use_bda`, read with `isBdaModeConfig`), then the action's own
+  configuration profile's `use_aws_blueprints`, read with `usesAwsBlueprints` from `utils/blueprint-mode.ts`), then the action's own
   availability (a report that does not exist, no pending review). BDA mode disables Edit
   Page Class as well as the actions that reprocess. The actions that call
   `processChanges` (Re-extract Sections, Edit Page Text, Reset Page Class, and the

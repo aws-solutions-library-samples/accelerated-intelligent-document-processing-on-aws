@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT-0
 
 This document outlines the AWS services used by the GenAI Intelligent Document Processing (IDP) Accelerator solution, along with the IAM role scopes needed for deployment and operation.
 
-> **Architecture note:** The solution now uses a **unified pattern stack** (`patterns/unified/`) controlled by the `use_bda` configuration flag, rather than the historical separate Pattern 1/2/3 stacks. "BDA mode" (`use_bda: true`) uses Bedrock Data Automation; "Pipeline mode" (`use_bda: false`) uses Textract OCR + Bedrock classification/extraction. References to "Pattern 1/2/3" below are retained only where they aid historical understanding.
+> **Architecture note:** The solution now uses a **unified pattern stack** (`patterns/unified/`) controlled by the `use_aws_blueprints` configuration flag, rather than the historical separate Pattern 1/2/3 stacks. "Blueprint mode" (`use_aws_blueprints: true`) uses Bedrock Data Automation or Amazon Textract Insights, as the profile's `blueprint_service` chooses; "Pipeline mode" (`use_aws_blueprints: false`) uses Textract OCR + Bedrock classification/extraction. References to "Pattern 1/2/3" below are retained only where they aid historical understanding.
 
 ## AWS Services Used
 
@@ -40,7 +40,8 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon Textract** | Extracts text and data from documents (OCR) in Pipeline mode | | ✓ |
 | **Amazon SageMaker (MLflow)** | Optional managed MLflow tracking server for logging processing metrics/experiments. Set `EnableMLflow=true` and give the server's ARN in `MlflowTrackingURI` (required when enabled). ⚠️ See the note below before relying on it. | | ✓ |
 | **Amazon Bedrock Knowledge Base** | Enables semantic document querying (optional) — backed by S3 Vectors (default) or OpenSearch Serverless | ✓ | ✓ |
-| **Bedrock Data Automation (BDA)** | Automates document processing workflows (BDA mode, `use_bda: true`) | ✓ | ✓ |
+| **Bedrock Data Automation (BDA)** | Automates document processing workflows (Blueprint mode, `use_aws_blueprints: true`) | ✓ | ✓ |
+| **Amazon Textract Insights** | Optional service for Blueprint mode, selected per profile with `blueprint_service: textract-insights`, and an optional Pipeline mode OCR backend (`ocr.backend: textract-insights`); see [Amazon Textract Insights](./textract-insights.md). Blueprint projects and blueprints are created at runtime by the sync; the stack-scoped OCR project is created by a custom resource Lambda, not by CloudFormation itself | | ✓ |
 | **Amazon Bedrock AgentCore** | Optional MCP gateway for external application access (enabled via `EnableMCP`) | ✓ | ✓ |
 | **Amazon Comprehend** | Optional PII detection (`DetectPiiEntities`) for the PII Anonymization extension's tokenize-and-restore mode. Used only when that extension is installed and a profile runs that mode | | ✓ |
 
@@ -214,6 +215,7 @@ The solution creates various IAM roles to run different components of the system
 
 * **OCR Processing Role**:
   * `textract:AnalyzeDocument`, `textract:DetectDocumentText`
+  * `textract:StartDocumentInsights`, `textract:GetDocumentInsights` on the account and Region's Textract `project/*` and `job/*` (the `textract-insights` OCR backend; Textract reads the page image and writes its job output with this role's S3 and KMS grants)
   * `s3:GetObject`, `s3:PutObject`
   * `logs:*`
 
@@ -252,8 +254,15 @@ The solution creates various IAM roles to run different components of the system
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
   * `logs:CreateLogStream`, `logs:PutLogEvents`
 
-* **BDA Integration Role** (BDA mode, `use_bda: true`):
+* **Textract Insights OCR Project Role** (custom resource Lambda managing the stack-scoped OCR project for the `textract-insights` OCR backend; commercial partition only):
+  * `textract:CreateProject`, `textract:GetProject`, `textract:UpdateProject`, `textract:DeleteProject` on the account and Region's Textract `project/*`
+  * `textract:ListProjects` on `*` (a collection operation with no resource to scope it to; used only to find its own project by name)
+  * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
+  * `logs:CreateLogGroup` denied on its own log group, as for every custom resource with a declared group
+
+* **BDA Integration Role** (Blueprint mode, `use_aws_blueprints: true`):
   * `bedrock:InvokeDataAutomationAsync`
+  * `textract:StartDocumentInsights` on the stack's own account and Region's Textract `project/*`, `job/*` and `blueprint/*` (a profile with `blueprint_service: textract-insights`; Textract reads the input and writes the results with this role's S3 and KMS grants)
   * `bedrock:GetDataAutomationProject`, `bedrock:ListDataAutomationProjects`, `bedrock:GetBlueprint`, `bedrock:GetBlueprintRecommendation`
   * `s3:GetObject`, `s3:PutObject`
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`
@@ -278,6 +287,7 @@ The solution creates various IAM roles to run different components of the system
   * `kms:Encrypt`, `kms:Decrypt`, `kms:GenerateDataKey*`
   * `bedrock:InvokeModel` (foundation models + inference profiles, for Z3 RuleJSON translation via `generateRuleJson` mutation)
   * `bedrock:DeleteDataAutomationProject`, `bedrock:GetDataAutomationProject`, `bedrock:DeleteBlueprint`, `bedrock:ListBlueprints`
+  * `textract:DeleteProject`, `textract:GetProject`, `textract:DeleteBlueprint` on the account and Region's Textract `project/*` and `blueprint/*` (deleting a profile's linked Textract Insights project)
   * `dynamodb:GetItem`, `dynamodb:Query` on `HITLTable` (the table only, and only on a stack that has one), to check that each review queue a [routing rule](./review-routing.md) names is a production queue when a profile's routing rules are saved. No write: this role never creates, changes or seeds a queue
 
 * **Notifications Resolver Role** (API resolver Lambda that serves each user's own [Inbox](./web-ui.md#inbox)):
@@ -567,7 +577,7 @@ For high-volume document processing, consider requesting quota increases for:
 | Amazon SQS | API requests per queue | Very high by default |
 | Amazon CloudWatch | PutMetricData API requests per second | 150 requests/second |
 | Amazon Athena | Active DML/DDL queries | 20-25 queries |
-| Bedrock Data Automation | Concurrent jobs (BDA mode) | Varies by region |
+| Bedrock Data Automation | Concurrent jobs (Blueprint mode) | Varies by region |
 
 ## Security Recommendations
 

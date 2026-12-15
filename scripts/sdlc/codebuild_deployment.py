@@ -1942,19 +1942,30 @@ def test_step4_bda_mode(stack_name):
     with open(config_path, "r") as f:
         config_content = f.read()
 
-    bda_config_content = config_content.replace("use_bda: false", "use_bda: true")
+    # Blueprint mode on the default service (Bedrock Data Automation). The flag
+    # is `use_aws_blueprints`, formerly `use_bda`; either spelling is flipped, and
+    # a preset carrying neither fails here rather than letting this step run
+    # Pipeline mode under a BDA label.
+    bda_config_content = config_content.replace(
+        "use_aws_blueprints: false", "use_aws_blueprints: true"
+    ).replace("use_bda: false", "use_aws_blueprints: true")
+    if "use_aws_blueprints: true" not in bda_config_content:
+        raise RuntimeError(
+            f"{config_path} sets neither use_aws_blueprints nor use_bda to false, "
+            "so the BDA step cannot switch it to Blueprint mode"
+        )
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
         tmp.write(bda_config_content)
         bda_config_path = tmp.name
 
     try:
-        print("Uploading BDA config (use_bda: true)")
+        print("Uploading BDA config (use_aws_blueprints: true)")
         cmd = f"idp-cli config-upload --stack-name {stack_name} --config-file {regional_config_file(bda_config_path)} --config-version {config_version}"
         run_command(cmd)
 
         print("Syncing BDA config to create blueprints (without activation)")
-        cmd = f"idp-cli config-sync-bda --stack-name {stack_name} --config-version {config_version}"
+        cmd = f"idp-cli config-sync-blueprints --stack-name {stack_name} --config-version {config_version}"
         run_command(cmd)
         print("✅ BDA config synced (will use --config-version for inference)")
 

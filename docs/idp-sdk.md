@@ -2263,7 +2263,7 @@ deployment.
 
 ### config.activate()
 
-Activate a configuration profile. If the configuration uses BDA (`use_bda=True`), a BDA blueprint sync is performed before activation.
+Activate a configuration profile. If the configuration uses Blueprint mode (`use_aws_blueprints: true`), a blueprint sync to the profile's blueprint service is performed before activation.
 
 **Parameters:**
 - `config_profile` (alias: `config_version`) (str, required): Configuration profile to activate
@@ -2353,7 +2353,7 @@ Synchronize IDP document class schemas with BDA (Bedrock Data Automation) bluepr
 succeeded and the ones that failed alike, so its length is `classes_synced +
 classes_failed` — in the order the sync reported them. It is the only part of the result
 that says *which* classes reached BDA rather than how many, and it is what
-`idp-cli config-sync-bda` prints under "Classes synced".
+`idp-cli config-sync-blueprints` prints under "Classes synced".
 
 ⚠️ **A successful entry names a class; a failed one may name something else.** Three
 values can appear that are not a class id you configured, each of them rare and
@@ -2364,7 +2364,7 @@ per-entry:
   a class under that id.
 - A BDA **blueprint name**, such as `idp-Invoice-a1b2c3d4`, on an entry that failed while
   syncing BDA → IDP — at that point the blueprint is the only handle the sync has on the
-  work. `idp-cli config-sync-bda` never shows one, because it prints the names only for a
+  work. `idp-cli config-sync-blueprints` never shows one, because it prints the names only for a
   sync that succeeded, but an SDK caller reading a partial result will see them.
 - `unknown`, where neither a class id nor a blueprint name was available.
 
@@ -2399,7 +2399,7 @@ to keep, which is indistinguishable from "keep nothing" and would delete every p
 blueprint in the account. A profile that exists with no classes *is* honoured, and does
 delete them all. The `syncBdaIdp` API operation with
 `direction: "cleanup_orphaned"` is the same operation through the resolver, and
-`idp-cli config-sync-bda --direction cleanup-orphaned` is the same operation on the
+`idp-cli config-sync-blueprints --direction cleanup-orphaned` is the same operation on the
 command line.
 
 Do **not** reach for [`stack.cleanup_orphaned()`](#stackcleanup_orphaned): despite the

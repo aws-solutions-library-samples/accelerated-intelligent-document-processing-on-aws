@@ -380,7 +380,10 @@ def config_requests_bda(path):
         cfg = yaml.safe_load(open(path)) or {}
     except (OSError, yaml.YAMLError):
         return False
-    return isinstance(cfg, dict) and cfg.get("use_bda") is True
+    return (
+        isinstance(cfg, dict)
+        and cfg.get("use_aws_blueprints", cfg.get("use_bda")) is True
+    )
 
 
 def linked_bda_project(res, version):
@@ -419,7 +422,7 @@ def link_bda_project(stack, version, res):
     profile = os.environ.get("AWS_PROFILE", "default")
     r = sh(
         f'PYTHONPATH="{_first_party_pythonpath()}" AWS_PROFILE={profile} '
-        f"idp-cli config-sync-bda --stack-name {stack} --config-profile {version} "
+        f"idp-cli config-sync-blueprints --stack-name {stack} --config-profile {version} "
         f"--direction idp-to-bda --mode replace --region {lib.REGION}"
     )
     if r.returncode != 0:

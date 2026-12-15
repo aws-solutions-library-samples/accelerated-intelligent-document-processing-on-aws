@@ -364,7 +364,10 @@ class TestTheArgumentsAgainstTheRealResolvers:
         assert result["presignedUrl"]
         assert _stored(h.AUTHOR_PROFILE) == before
 
-    def test_sync_bda_idp(self, stack, monkeypatch):
+    # syncBlueprints is the current name of syncBdaIdp, routed to the same resolver;
+    # the resolver must answer both alike.
+    @pytest.mark.parametrize("field", ["syncBdaIdp", "syncBlueprints"])
+    def test_sync_bda_idp(self, stack, monkeypatch, field):
         sync = _load(
             "_rbac_author_profile_sync",
             RESOLVERS / "sync_bda_idp_resolver" / "index.py",
@@ -373,11 +376,11 @@ class TestTheArgumentsAgainstTheRealResolvers:
             sync, "_get_user_allowed_config_versions", lambda email, sub="": None
         )
         service = MagicMock()
-        monkeypatch.setattr(sync, "BdaBlueprintService", service)
+        monkeypatch.setattr(sync, "BlueprintService", service)
         before = _stored(h.AUTHOR_PROFILE)
-        args = _sent("syncBdaIdp")
+        args = _sent(field)
 
-        result = sync.handler(_event("syncBdaIdp", args, "Author"), None)
+        result = sync.handler(_event(field, args, "Author"), None)
 
         assert not _refused(result)
         assert result["error"]["type"] == "CONFIGURATION_ERROR"

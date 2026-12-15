@@ -25,7 +25,7 @@ import useAppContext from '../../contexts/app';
 import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
 import { DOCUMENTS_PATH, MY_TASKS_PATH, documentEditHref, parseEditOrigin } from '../../routes/constants';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { usesAwsBlueprints } from '../../utils/blueprint-mode';
 import { baselineCopyBlockedReason, copyDocumentToBaseline } from '../common/copy-to-baseline';
 import { getConfigClassOptions } from '../common/config-class-options';
 import { saveDocumentGroupingOrThrow } from '../common/document-grouping';
@@ -324,7 +324,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
   // From the document's own configuration, not the stack's `IDPPattern` (which names
   // the one unified pattern for every document). In BDA mode the page grouping is not
   // offered: a BDA reprocess keeps the sections a document already has.
-  const bdaMode = isBdaModeConfig(mergedConfig);
+  const bdaMode = usesAwsBlueprints(mergedConfig);
 
   const boardSections: GroupedSection[] = (doc.sections ?? []).map((s) => ({
     sectionId: String(s.Id),

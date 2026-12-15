@@ -12,6 +12,12 @@ import boto3
 import pypdfium2 as pdfium
 from botocore.exceptions import ClientError
 from idp_common import metrics
+from idp_common.blueprints.backend import (
+    BDA_LAYOUT,
+    TEXTRACT_INSIGHTS_LAYOUT,
+    ResultLayout,
+    layout_for_job_metadata,
+)
 from idp_common.config import get_config
 from idp_common.config.feature_flags import policy_rule_validation_enabled
 from idp_common.docs_service import create_document_service
@@ -297,6 +303,7 @@ def process_bda_sections(
     document,
     confidence_threshold=0.8,
     config=None,
+    layout: ResultLayout = BDA_LAYOUT,
 ):
     """
     Process BDA sections and build sections for the Document object
@@ -314,7 +321,8 @@ def process_bda_sections(
         Document: The updated document
     """
     # Source path for BDA custom output files
-    bda_custom_output_prefix = f"{bda_result_prefix}/custom_output/"
+    # (``custom/`` for Textract Insights; see ResultLayout)
+    bda_custom_output_prefix = f"{bda_result_prefix}/{layout.custom_dir}/"
     # Target path for section files
     sections_output_prefix = f"{object_key}/sections/"
 
@@ -559,7 +567,7 @@ def bda_document_class(result_data):
     value that is not a string is passed through, and a result with no
     ``document_class`` object reads as ``""``.
     """
-    from idp_common.bda.blueprint_class import from_blueprint_class
+    from idp_common.blueprints.blueprint_class import from_blueprint_class
 
     document_class = (
         result_data.get("document_class") if isinstance(result_data, dict) else None
@@ -747,6 +755,7 @@ def process_bda_pages(
     object_key,
     document,
     confidence_threshold=0.8,
+    layout: ResultLayout = BDA_LAYOUT,
 ):
     """
     Process BDA page outputs and build pages for the Document object
@@ -763,7 +772,8 @@ def process_bda_pages(
         Document: The updated document
     """
     # Source path for standard output result.json files
-    standard_output_prefix = f"{bda_result_prefix}/standard_output/"
+    # (``extraction/`` for Textract Insights; see ResultLayout)
+    standard_output_prefix = f"{bda_result_prefix}/{layout.standard_dir}/"
     # Target path for page files
     pages_output_prefix = f"{object_key}/pages/"
 
@@ -1030,6 +1040,41 @@ def process_bda_pages(
         logger.error(f"Failed to list pages in S3: {e}")
         document.errors.append(f"Failed to list pages: {str(e)}")
         return document
+
+
+def result_layout(bda_result_bucket: str, bda_result_prefix: str) -> ResultLayout:
+    """The layout of the job whose asset results are under ``bda_result_prefix``.
+
+    Read from the job's ``job_metadata.json``, one level up. A file that cannot
+    be read gives BDA's layout, which is what this parser assumed before Textract
+    Insights existed.
+    """
+    parent = "/".join(bda_result_prefix.rstrip("/").split("/")[:-1])
+    try:
+        obj = s3_client.get_object(
+            Bucket=bda_result_bucket, Key=f"{parent}/job_metadata.json"
+        )
+        return layout_for_job_metadata(json.loads(obj["Body"].read()))
+    except Exception as e:
+        logger.warning(
+            f"Could not read job_metadata.json under s3://{bda_result_bucket}/{parent}: "
+            f"{e}. Reading the layout from the result folders instead."
+        )
+    # The folders themselves say which service wrote them. A listing that fails
+    # raises: guessing BDA's layout for a Textract Insights job would complete the
+    # document with no sections and no pages.
+    listing = s3_client.list_objects_v2(
+        Bucket=bda_result_bucket,
+        Prefix=f"{bda_result_prefix.rstrip('/')}/",
+        Delimiter="/",
+    )
+    folders = {
+        p.get("Prefix", "").rstrip("/").split("/")[-1]
+        for p in listing.get("CommonPrefixes", [])
+    }
+    if folders & {TEXTRACT_INSIGHTS_LAYOUT.custom_dir, TEXTRACT_INSIGHTS_LAYOUT.standard_dir}:
+        return TEXTRACT_INSIGHTS_LAYOUT
+    return BDA_LAYOUT
 
 
 def parse_s3_path(s3_uri: str) -> tuple[str, str]:
@@ -1730,6 +1775,7 @@ def handler(event, context):
         logger.warning(f"Error creating page images (non-critical): {str(e)}")
 
     # Process each BDA response
+    layout = BDA_LAYOUT
 
     for response_idx, bda_response in enumerate(bda_responses):
         logger.info(
@@ -1778,6 +1824,11 @@ def handler(event, context):
             f"BDA Result bucket: {bda_result_bucket}, prefix: {bda_result_prefix}"
         )
 
+        # Which service wrote the results: Textract Insights names its folders
+        # and segment keys differently from BDA (see ResultLayout).
+        layout = result_layout(bda_result_bucket, bda_result_prefix)
+        logger.info(f"Result layout: {layout.backend}")
+
         # Process sections and pages from BDA output
         document = process_bda_sections(
             bda_result_bucket,
@@ -1787,6 +1838,7 @@ def handler(event, context):
             document,
             confidence_threshold,
             config,
+            layout=layout,
         )
         document = process_bda_pages(
             bda_result_bucket,
@@ -1795,6 +1847,7 @@ def handler(event, context):
             object_key,
             document,
             confidence_threshold,
+            layout=layout,
         )
 
     # Calculate metrics
@@ -1835,7 +1888,10 @@ def handler(event, context):
                             input_bucket,
                             output_bucket,
                             object_key,
-                            asset.get("segment_metadata", []),
+                            [
+                                layout_for_job_metadata(job_metadata).normalize_segment(seg)
+                                for seg in asset.get("segment_metadata", [])
+                            ],
                             confidence_threshold,
                             execution_id,
                             document,
@@ -1852,7 +1908,10 @@ def handler(event, context):
                             input_bucket,
                             output_bucket,
                             object_key,
-                            asset.get("segment_metadata", []),
+                            [
+                                layout_for_job_metadata(job_metadata).normalize_segment(seg)
+                                for seg in asset.get("segment_metadata", [])
+                            ],
                             confidence_threshold,
                             execution_id,
                             document,
@@ -1882,11 +1941,23 @@ def handler(event, context):
     metrics.put_metric("ProcessedCustomPages", custom_pages_count)
     metrics.put_metric("ProcessedStandardPages", standard_pages_count)
 
-    # Add metering information
-    document.metering = {
-        "BDAProject/bda/documents-custom": {"pages": custom_pages_count},
-        "BDAProject/bda/documents-standard": {"pages": standard_pages_count},
-    }
+    # Add metering information. Textract Insights prices its pages under its own
+    # keys (config_library/pricing.yaml): a page that matched a blueprint is
+    # Custom output and one that did not is Extraction output.
+    if layout is TEXTRACT_INSIGHTS_LAYOUT:
+        document.metering = {
+            "TextractInsights/textract-insights/documents-custom": {
+                "pages": custom_pages_count
+            },
+            "TextractInsights/textract-insights/documents-extraction": {
+                "pages": standard_pages_count
+            },
+        }
+    else:
+        document.metering = {
+            "BDAProject/bda/documents-custom": {"pages": custom_pages_count},
+            "BDAProject/bda/documents-standard": {"pages": standard_pages_count},
+        }
 
     # Set Review Status on document model if HITL review is needed
     # Only set to PendingReview if not already reviewed (preserve completed/skipped status on reprocess)

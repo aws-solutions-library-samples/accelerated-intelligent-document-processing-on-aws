@@ -314,11 +314,17 @@ def process_discovery_job(job_id, document_key, ground_truth_key, bucket, versio
         optimization_triggered = False
 
         # Trigger async blueprint optimization if conditions are met:
-        # 1. use_bda is enabled in config
+        # 1. Blueprint mode is on in config, on Amazon Bedrock Data Automation:
+        #    optimization is a BDA API, so a Textract Insights profile (whose
+        #    blueprints live in Textract) is never sent to it
         # 2. enable_blueprint_optimization is true in config
         # 3. Ground truth file was provided
         # 4. Document is a PDF
-        use_bda = getattr(classes_discovery.config, "use_bda", False)
+        from idp_common.blueprints.backend import BACKEND_BDA, configured_backend
+
+        use_bda = bool(
+            getattr(classes_discovery.config, "use_aws_blueprints", False)
+        ) and configured_backend(classes_discovery.config) == BACKEND_BDA
         optimization_enabled = getattr(
             classes_discovery.config, "enable_blueprint_optimization", False
         )

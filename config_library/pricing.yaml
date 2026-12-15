@@ -170,6 +170,23 @@ pricing:
       - name: pages
         price: "0.01"
 
+  # ---------------------------------------------------------------------------
+  # Amazon Textract Insights (Blueprint mode with blueprint_service: textract-insights)
+  # ---------------------------------------------------------------------------
+  # Published per 1,000 pages: Custom $40.00 (a page matched to a blueprint,
+  # 30 fields per blueprint included) and Extraction $8.50 (a page that matched
+  # none). Fields beyond 30 per blueprint are charged extra and are not counted
+  # here, so the recorded cost is a lower bound for classes with more fields.
+  - name: textract-insights/documents-custom
+    units:
+      - name: pages
+        price: "0.04"
+
+  - name: textract-insights/documents-extraction
+    units:
+      - name: pages
+        price: "0.0085"
+
   # NOT a chargeable BDA call. This key is a deliberate COUNTER: the BDA
   # process-results function emits `BDAProject/bda/documents-skip` = 1 document
   # when it skips BDA processing (patterns/unified/src/bda_processresults_function

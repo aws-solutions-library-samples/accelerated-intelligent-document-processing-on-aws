@@ -172,7 +172,7 @@ class _Manager:
         self.config_reads.append((version, revision))
         pair = (version, revision)
         return SimpleNamespace(
-            use_bda=pair in self._bda,
+            use_aws_blueprints=pair in self._bda,
             preprocessing=SimpleNamespace(enabled=True, arn="arn:hook")
             if pair in self._hooks
             else None,

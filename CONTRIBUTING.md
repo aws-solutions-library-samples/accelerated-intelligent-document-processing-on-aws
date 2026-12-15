@@ -259,7 +259,7 @@ to `core`.
 > The separate `patterns/pattern-1/`, `patterns/pattern-2/` and
 > `patterns/pattern-3/` directories no longer exist. Both processing modes —
 > Bedrock Data Automation and the Textract-plus-Bedrock pipeline — now live in
-> `patterns/unified/`, selected by the `use_bda` configuration flag.
+> `patterns/unified/`, selected by the `use_aws_blueprints` configuration flag.
 > [pattern-1.md](docs/pattern-1.md) and [pattern-2.md](docs/pattern-2.md) are
 > kept for historical reference.
 

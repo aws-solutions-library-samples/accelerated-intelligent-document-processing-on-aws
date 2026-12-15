@@ -18,6 +18,17 @@ tracking_table = dynamodb.Table(os.environ['TRACKING_TABLE'])
 
 METRIC_NAMESPACE = os.environ['METRIC_NAMESPACE']
 
+# Terminal job statuses that mean the results are written. Bedrock Data
+# Automation's events say SUCCESS, as do Amazon Textract Insights' (measured);
+# SUCCEEDED and PARTIAL_SUCCESS are the Textract Insights job API's own words,
+# accepted in case its events ever use them.
+SUCCESS_STATUSES = frozenset({"SUCCESS", "SUCCEEDED", "PARTIAL_SUCCESS"})
+
+# Statuses that are not an outcome. The Textract Insights rule matches by
+# detail-type prefix, so a progress event, if the service sends one, must not
+# resume the execution as a failure.
+NON_TERMINAL_STATUSES = frozenset({"IN_PROGRESS", "STARTED", "CREATED", "QUEUED"})
+
 def get_task_token(object_key: str) -> str:
     try:
         # Get current tracking record using consistent read
@@ -45,7 +56,7 @@ def get_task_token(object_key: str) -> str:
 def send_task_response(task_token, job_status, job_detail):
     metrics.put_metric('BDAJobsTotal', 1)
     try:
-        if job_status == 'SUCCESS':
+        if job_status in SUCCESS_STATUSES:
             logger.info(f"Sending task success for token: {task_token}")
             stepfunctions.send_task_success(
                 taskToken=task_token,
@@ -77,6 +88,9 @@ def handler(event, context):
         job_status = detail['job_status']
         
         logger.info(f"Processing job completion for object: {object_key}, status: {job_status}")
+        if str(job_status).upper() in NON_TERMINAL_STATUSES:
+            logger.info(f"Ignoring a non-terminal job event ({job_status}) for {object_key}")
+            return {'statusCode': 200, 'body': 'Non-terminal event ignored'}
         
         # Get the task token from DynamoDB
         task_token = get_task_token(object_key)

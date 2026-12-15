@@ -491,7 +491,9 @@ def requested_path(resolved, axes=None):
         if not isinstance(value, str):
             continue
         spec = (axes.get(axis) or {}).get(value)
-        if isinstance(spec, dict) and spec.get("use_bda") is True:
+        if isinstance(spec, dict) and (
+            spec.get("use_aws_blueprints", spec.get("use_bda")) is True
+        ):
             return lib.PATH_BDA
     return lib.PATH_PIPELINE
 

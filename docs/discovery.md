@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Discovery Module
 
-The Discovery module is an intelligent document analysis system that automatically identifies document structures, field types, and organizational patterns to generate document processing configurations. Discovery works identically in both processing modes of the [unified pattern](architecture.md) — **BDA mode** (`use_bda: true`) and **Pipeline mode** (`use_bda: false`). When BDA mode is active, discovery also automates BDA blueprint creation and management.
+The Discovery module is an intelligent document analysis system that automatically identifies document structures, field types, and organizational patterns to generate document processing configurations. Discovery works identically in both processing modes of the [unified pattern](architecture.md) — **Blueprint mode** (`use_aws_blueprints: true`) and **Pipeline mode** (`use_aws_blueprints: false`). When Blueprint mode is active, discovery also automates BDA blueprint creation and management.
 
 Demo video (Single Doc Discovery) (4m)
 
@@ -73,7 +73,7 @@ The Discovery module analyzes document samples to automatically identify:
 - **Document Classes**: Categorization and naming of document types
 - **Organizational Patterns**: How fields are grouped and related
 
-This analysis produces structured configuration templates that can be used to configure document processing workflows. The discovery process is the same regardless of whether you run in BDA mode or Pipeline mode — the only difference is that BDA mode adds automatic blueprint creation as a downstream step.
+This analysis produces structured configuration templates that can be used to configure document processing workflows. The discovery process is the same regardless of whether you run in Blueprint mode or Pipeline mode — the only difference is that Blueprint mode adds automatic blueprint creation as a downstream step.
 
 ### Key Features
 
@@ -89,7 +89,7 @@ This analysis produces structured configuration templates that can be used to co
 - **🌐 Multi-Format Support**: Handles PDF documents and various image formats
 - **⚡ Real-Time Processing**: Provides immediate feedback through the web interface
 - **📊 PDF Page Thumbnails**: Visual page preview with color-coded range highlighting in the browser
-- **🔗 BDA Blueprint Automation**: Automatic BDA blueprint creation when running in BDA mode
+- **🔗 BDA Blueprint Automation**: Automatic BDA blueprint creation when running in Blueprint mode
 - **📦 Multi-Document Collection Discovery**: Discover document classes from a collection of documents using embedding-based clustering (local or S3)
 
 ### Use Cases
@@ -122,7 +122,7 @@ This analysis produces structured configuration templates that can be used to co
 - Handles discovery jobs from the SQS queue
 - Orchestrates document analysis workflow using common services
 - Consistent job status management and error reporting
-- Triggers configuration updates (including BDA blueprint automation in BDA mode)
+- Triggers configuration updates (including BDA blueprint automation in Blueprint mode)
 
 **Classes Discovery Service (`lib/idp_common_pkg/idp_common/discovery/classes_discovery.py`):**
 - Core discovery engine for document analysis and structure identification
@@ -146,13 +146,13 @@ This analysis produces structured configuration templates that can be used to co
 
 **Configuration Table (DynamoDB):**
 - Discovered classes are stored as "custom" configuration classes
-- Shared across both BDA and Pipeline processing modes
+- Shared across both Blueprint and Pipeline processing modes
 
-**BDA Blueprint Automation (BDA mode only):**
+**BDA Blueprint Automation (Blueprint mode only):**
 - **Sync BDA/IDP Resolver** (`nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py`): Synchronizes blueprints between a configuration profile and a BDA project. It backs the `syncBdaIdp` operation, so it runs **only when a user asks for it** from the Configuration page — nothing triggers it on a configuration change. Supports `bda_to_idp`, `idp_to_bda`, `bidirectional` (the default) and `cleanup_orphaned` directions, and enforces Admin/Author plus configuration-profile scope server-side
-- **Blueprint Optimization Function** (`src/lambda/blueprint_optimization/index.py`): Iteratively refines a discovered class's BDA blueprint against a supplied ground-truth file. Invoked asynchronously by the discovery processor, and only when `use_bda` and `enable_blueprint_optimization` are both set, a ground-truth file was provided, and the document is a PDF
-- **BDA Blueprint Service** (`lib/idp_common_pkg/idp_common/bda/bda_blueprint_service.py`): Blueprint lifecycle management, schema conversion, and project synchronization
-- **Schema Converter** (`lib/idp_common_pkg/idp_common/bda/schema_converter.py`): Transforms discovery results to BDA-compatible schemas
+- **Blueprint Optimization Function** (`src/lambda/blueprint_optimization/index.py`): Iteratively refines a discovered class's BDA blueprint against a supplied ground-truth file. Invoked asynchronously by the discovery processor, and only when `use_aws_blueprints` and `enable_blueprint_optimization` are both set, a ground-truth file was provided, and the document is a PDF
+- **BDA Blueprint Service** (`lib/idp_common_pkg/idp_common/blueprints/service.py`): Blueprint lifecycle management, schema conversion, and project synchronization
+- **Schema Converter** (`lib/idp_common_pkg/idp_common/blueprints/schema_converter.py`): Transforms discovery results to BDA-compatible schemas
 
 ### Processing Flow
 
@@ -169,7 +169,7 @@ graph TD
     H --> I[Structure Extraction]
     I --> J[Configuration Generation]
     J --> K[Configuration Table Update]
-    K --> L{BDA Mode?}
+    K --> L{Blueprint Mode?}
     L -->|Yes| M[BDA Blueprint Automation]
     M --> N[Create/Update Blueprints]
     N --> O[Job Completion]
@@ -787,7 +787,7 @@ discovery:
 
 **Configuration Loading Priority:**
 1. Custom configuration from DynamoDB (if available)
-2. Mode-specific system defaults (`pattern-1.yaml` for BDA mode, `pattern-2.yaml` for Pipeline mode)
+2. Mode-specific system defaults (`pattern-1.yaml` for Blueprint mode, `pattern-2.yaml` for Pipeline mode)
 3. Built-in default configuration
 4. Environment variable fallbacks
 
@@ -1152,11 +1152,11 @@ profile's document classes first, so nothing is carried forward.
 
 ## BDA Integration
 
-When running in **BDA mode** (`use_bda: true`), discovery provides additional automation for BDA blueprint management. This section covers BDA-specific features that are not active in Pipeline mode.
+When running in **Blueprint mode** (`use_aws_blueprints: true`), discovery provides additional automation for BDA blueprint management. This section covers BDA-specific features that are not active in Pipeline mode. It describes Bedrock Data Automation, the default `blueprint_service`; for a profile that runs Blueprint mode on Amazon Textract Insights, see [Amazon Textract Insights](./textract-insights.md), including which of these features it does not support.
 
 ### Automated Blueprint Creation
 
-When discovery completes in BDA mode, the system automatically:
+When discovery completes in Blueprint mode, the system automatically:
 
 1. **Analyzes Discovery Results**: Processes the discovery output
 2. **Converts to BDA Schema**: Transforms field definitions to BDA-compatible format
@@ -1373,16 +1373,16 @@ The Result column shows additional context:
 
 #### Components
 
-- **`BlueprintOptimizer`** (`lib/idp_common_pkg/idp_common/bda/blueprint_optimizer.py`): Core orchestrator — manages the full optimization lifecycle including blueprint lookup/creation, API invocation, polling, evaluation, and schema application.
+- **`BlueprintOptimizer`** (`lib/idp_common_pkg/idp_common/blueprints/optimizer.py`): Core orchestrator — manages the full optimization lifecycle including blueprint lookup/creation, API invocation, polling, evaluation, and schema application.
 - **`blueprint_optimization` Lambda** (`src/lambda/blueprint_optimization/index.py`): Async Lambda handler invoked by the discovery processor. Writes job status to the tracking table (which the UI polls) and reports errors.
 - **`OptimizationResult`**: Dataclass returned by the optimizer with status, metrics, blueprint ARN, and optionally the optimized schema.
 
 #### Configuration
 
-Blueprint optimization is disabled by default. To enable it, set both `use_bda: true` and `enable_blueprint_optimization: true` in your configuration profile via the View/Edit Configuration UI or directly in the config YAML:
+Blueprint optimization uses a Bedrock Data Automation API, so it is not available for a profile with `blueprint_service: textract-insights`. It is disabled by default. To enable it, set both `use_aws_blueprints: true` and `enable_blueprint_optimization: true` in your configuration profile via the View/Edit Configuration UI or directly in the config YAML:
 
 ```yaml
-use_bda: true
+use_aws_blueprints: true
 enable_blueprint_optimization: true
 ```
 
@@ -1544,10 +1544,10 @@ mutation SyncBdaIdp {
 
 **Python API:**
 ```python
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 # Initialize service
-service = BdaBlueprintService(
+service = BlueprintService(
     dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/my-project"
 )
 
@@ -1589,7 +1589,7 @@ result = service.create_blueprints_from_custom_configuration(
 **Environment Configuration:**
 ```bash
 # Configure maximum parallel workers (default: 5).
-# Read from the calling process, so this applies to `idp-cli config-sync-bda`
+# Read from the calling process, so this applies to `idp-cli config-sync-blueprints`
 # and the SDK. A sync started from the Web UI always uses the default.
 BDA_SYNC_MAX_WORKERS=10
 ```
@@ -1747,7 +1747,7 @@ The class name becomes the blueprint's `class`, which BDA limits to the same cha
 BDA rejects a whole blueprint that declares `"type": "integer"` anywhere. The sync sends such a field as `number` and adds `(a whole number)` to its instruction, or `(whole numbers)` for a list of integers, so BDA is still told to return a whole number. Your configuration is not changed. A later sync from BDA to IDP reads the field back as `number`.
 
 **Classes with no fields BDA can hold:**
-BDA rejects a blueprint with no fields. A class that has no properties, such as one describing boilerplate pages, or whose every field is dropped for one of the reasons above, is therefore not sent to BDA. The sync names it in a warning, alongside the fields it dropped from it, and does not count it as synced; the rest of the sync goes ahead. The Web UI shows the warning in the sync message, `idp-cli config-sync-bda` and `config-activate` list the class as not sent, and the SDK returns it in `unsent_classes` (`bda_unsent_classes` from `activate`). In replace mode, a blueprint synced for that class earlier is removed. In merge mode it is kept, with the fields it had when it was last synced. To have BDA recognise such a document type, give the class at least one field BDA can represent.
+BDA rejects a blueprint with no fields. A class that has no properties, such as one describing boilerplate pages, or whose every field is dropped for one of the reasons above, is therefore not sent to BDA. The sync names it in a warning, alongside the fields it dropped from it, and does not count it as synced; the rest of the sync goes ahead. The Web UI shows the warning in the sync message, `idp-cli config-sync-blueprints` and `config-activate` list the class as not sent, and the SDK returns it in `unsent_classes` (`bda_unsent_classes` from `activate`). In replace mode, a blueprint synced for that class earlier is removed. In merge mode it is kept, with the fields it had when it was last synced. To have BDA recognise such a document type, give the class at least one field BDA can represent.
 
 ##### AWS Standard Blueprint Handling
 
@@ -1771,11 +1771,11 @@ BDA_SYNC_MAX_WORKERS=10
 ```
 
 ⚠️ **This variable only applies to the CLI and SDK sync path, not to the Web
-UI's.** `BdaBlueprintService` reads it with `os.environ.get`, so it picks up
-whatever the calling process exports. That works for `idp-cli config-sync-bda`
+UI's.** `BlueprintService` reads it with `os.environ.get`, so it picks up
+whatever the calling process exports. That works for `idp-cli config-sync-blueprints`
 and for the `idp_sdk` config operations, which construct the service in-process
 — export it in your shell before running them. No CloudFormation template sets
-it, so the Web UI's **Sync to BDA** / **Sync from BDA** buttons run in
+it, so the Web UI's **Sync blueprints** / **Sync from BDA** buttons run in
 `SyncBdaIdpResolverFunction` with the default of 5 and cannot be tuned without
 editing the template.
 
@@ -1902,7 +1902,7 @@ Flatten complex structures — avoid nested objects and place arrays at the top 
 
 **Debugging Steps:**
 
-1. **Check CloudWatch Logs**: Review `sync_bda_idp_resolver` and `BdaBlueprintService` logs for detailed error messages, thread execution logs, and property name sanitization mappings.
+1. **Check CloudWatch Logs**: Review `sync_bda_idp_resolver` and `BlueprintService` logs for detailed error messages, thread execution logs, and property name sanitization mappings.
 2. **Validate Schema Structure**: Use JSON Schema validators; look for nested objects/arrays in definitions; check for special characters in property names.
 3. **Test with Simplified Schema**: Start with a minimal test schema, verify sync works, then gradually add complexity.
 4. **Verify Sync Direction**: Confirm the correct direction for your use case; test each direction independently if issues occur.
@@ -2013,7 +2013,7 @@ Solutions:
 - Review CloudWatch logs for specific error messages
 ```
 
-**Issue: BDA Blueprint Creation Fails (BDA mode only)**
+**Issue: BDA Blueprint Creation Fails (Blueprint mode only)**
 ```
 Symptoms: Discovery completes but BDA blueprints are not created/updated
 Causes:

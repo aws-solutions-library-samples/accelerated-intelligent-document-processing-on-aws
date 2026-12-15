@@ -9,12 +9,20 @@ from typing import Optional
 
 import boto3
 
-from idp_common.bda.bda_ocr import build_profile_arn
+from idp_common.blueprints.backend import (
+    BACKEND_TEXTRACT_INSIGHTS,
+    backend_for_project_arn,
+)
+from idp_common.blueprints.textract_insights import (
+    start_document_insights,
+    textract_client,
+)
+from idp_common.ocr.bda_ocr import build_profile_arn
 
 logger = logging.getLogger(__name__)
 
 
-class BdaService:
+class BlueprintRuntime:
     def __init__(
         self,
         output_s3_uri: str,
@@ -24,6 +32,17 @@ class BdaService:
         self._output_s3_uri = output_s3_uri
 
         self._dataAutomationProjectArn = dataAutomationProjectArn
+
+        # A Textract Insights project (blueprint_service: textract-insights) is run with
+        # StartDocumentInsights, which takes no data automation profile.
+        self._is_textract_insights = (
+            backend_for_project_arn(dataAutomationProjectArn)
+            == BACKEND_TEXTRACT_INSIGHTS
+        )
+        if self._is_textract_insights:
+            self._dataAutomationProfileArn = None
+            self._textract_client = textract_client()
+            return
 
         self._dataAutomationProfileArn = dataAutomationProfileArn
         if not self._dataAutomationProfileArn:
@@ -58,6 +77,18 @@ class BdaService:
     def invoke_data_automation_async(
         self, input_s3_uri: str, blueprintArn: Optional[str] = None
     ):
+        if self._is_textract_insights:
+            if blueprintArn:
+                raise ValueError(
+                    "A single-blueprint invocation is not supported for a Textract "
+                    "Insights project; invoke the project instead."
+                )
+            return start_document_insights(
+                project_arn=str(self._dataAutomationProjectArn),
+                input_s3_uri=input_s3_uri,
+                output_s3_uri=self._output_s3_uri,
+                client=self._textract_client,
+            )
         client_token = str(uuid.uuid4())
         payload = {
             "clientToken": client_token,
@@ -87,6 +118,15 @@ class BdaService:
 
     def wait_data_automation_invocation(self, invocationArn: str, sleep_seconds=10):
         # Poll for job status until completion
+        if self._is_textract_insights:
+            while (
+                self._textract_client.get_document_insights(JobArn=invocationArn)[
+                    "Status"
+                ]
+                == "IN_PROGRESS"
+            ):
+                time.sleep(sleep_seconds)
+            return
         while True:
             status_response = self._bda_client.get_data_automation_status(
                 invocationArn=invocationArn
@@ -102,6 +142,18 @@ class BdaService:
             time.sleep(sleep_seconds)
 
     def get_data_automation_invocation(self, invocationArn: str):
+        if self._is_textract_insights:
+            job = self._textract_client.get_document_insights(JobArn=invocationArn)
+            if job["Status"] in ("SUCCEEDED", "PARTIAL_SUCCESS"):
+                # OutputConfiguration names the job's job_metadata.json; its
+                # folder is the job's output location.
+                uri = job.get("OutputConfiguration", {}).get("S3Uri", "")
+                return {"status": "success", "output_location": uri.rsplit("/", 1)[0]}
+            return {
+                "status": "failed",
+                "error_type": job.get("ErrorType"),
+                "error_message": job.get("ErrorMessage"),
+            }
         status_response = self._bda_client.get_data_automation_status(
             invocationArn=invocationArn
         )
@@ -146,3 +198,7 @@ class BdaService:
         return self.get_data_automation_invocation(invocationArn=invocationArn)
 
     # TODO: Add utilities to fetch the BDA results
+
+
+#: The name ``BlueprintRuntime`` had before Blueprint mode served two services.
+BdaService = BlueprintRuntime

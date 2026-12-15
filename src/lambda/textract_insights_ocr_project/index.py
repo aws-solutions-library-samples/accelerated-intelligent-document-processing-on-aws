@@ -1,0 +1,198 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""CloudFormation custom resource: the stack's Amazon Textract Insights OCR project.
+
+The ``textract-insights`` OCR backend (Pipeline mode) runs each page through a
+Textract Insights project that holds no blueprints, so it returns only standard
+output: page Markdown and every line and word with its confidence and bounding
+box. This resource creates that project on stack create, keeps its settings
+current on update, and deletes it on stack delete. The project name is derived
+from the stack name, so stacks in one account do not share it.
+
+Textract Insights is available in fewer Regions than the stack, and an account
+can need access before the API answers. Where it does not answer, the resource
+succeeds with an empty ``ProjectArn`` rather than failing the deployment, and
+logs why at ERROR; the OCR service then refuses the backend with a message that
+names the cause if a profile selects it. The settings must stay identical to
+``idp_common.ocr.textract_insights_ocr.ocr_extraction_configuration``, which
+this function cannot import (SAM builds it from an isolated copy of this
+directory); ``tests/test_index.py`` asserts they match.
+"""
+
+import hashlib
+import logging
+import os
+
+import boto3
+import cfnresponse
+from botocore.config import Config
+from botocore.exceptions import (
+    ClientError,
+    EndpointConnectionError,
+    NoRegionError,
+    UnknownServiceError,
+)
+from log_sanitizer import sanitize_event_for_logging
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+_PHYSICAL_ID_PREFIX = "textract-insights-ocr-project/"
+
+#: Errors that mean Textract Insights cannot be used here, as opposed to a
+#: fixable failure. Detected on the first call, not at client construction.
+_UNAVAILABLE_ERRORS = (EndpointConnectionError, UnknownServiceError, NoRegionError)
+
+#: Error codes that mean the same. ``AccessDeniedException`` counts only with the
+#: text an account outside the service's access list receives ("This account is
+#: not allow listed ..."); any other access denial is a permissions problem in the
+#: stack's role, boundary or an SCP, and fails the deployment rather than hiding.
+_UNAVAILABLE_CODES = {"UnrecognizedClientException"}
+_NOT_ALLOWLISTED = "allow listed"
+
+
+def ocr_extraction_configuration():
+    """Must equal ``idp_common.ocr.textract_insights_ocr.ocr_extraction_configuration``."""
+    return {
+        "BoundingBox": {"State": "ENABLED"},
+        "Granularity": {"Types": ["PAGE", "ELEMENT", "LINE", "WORD"]},
+        "OutputFormat": {
+            "AdditionalFileFormat": {"State": "DISABLED"},
+            "TextFormat": {"Types": ["MARKDOWN"]},
+        },
+    }
+
+
+def ocr_project_name(stack_name):
+    """Must equal ``idp_common.ocr.textract_insights_ocr.ocr_project_name``."""
+    cleaned = "".join(c if c.isalnum() or c in "-_" else "-" for c in stack_name)
+    return f"{cleaned.strip('-') or 'idp'}-ocr"[:128]
+
+
+def _client():
+    return boto3.client(
+        "textract", config=Config(retries={"mode": "adaptive", "max_attempts": 10})
+    )
+
+
+def find_project_arn(client, name):
+    """The ARN of the account's project called ``name``, or None."""
+    kwargs = {"MaxResults": 100}
+    while True:
+        page = client.list_projects(**kwargs)
+        for project in page.get("Projects", []):
+            if project.get("ProjectName") == name:
+                return project["ProjectArn"]
+        token = page.get("NextToken")
+        if not token:
+            return None
+        kwargs["NextToken"] = token
+
+
+def find_or_create_project(client, name, stack_name):
+    """The project's ARN, created if absent and its settings brought current."""
+    arn = find_project_arn(client, name)
+    if arn:
+        client.update_project(
+            ProjectArn=arn, ExtractionConfiguration=ocr_extraction_configuration()
+        )
+        logger.info("Textract Insights OCR project %s exists: %s", name, arn)
+        return arn
+    response = client.create_project(
+        ProjectName=name,
+        ProjectDescription=f"Pipeline mode OCR for IDP stack {stack_name}"[:300],
+        ExtractionConfiguration=ocr_extraction_configuration(),
+        # The same token for the same name, so a retried create is idempotent.
+        ClientRequestToken=hashlib.sha256(name.encode()).hexdigest()[:64],
+    )
+    if response.get("Status") == "FAILED":
+        raise RuntimeError(f"Textract Insights reported project {name} FAILED")
+    logger.info(
+        "Created Textract Insights OCR project %s: %s", name, response["ProjectArn"]
+    )
+    return response["ProjectArn"]
+
+
+def delete_project_by_name(client, name):
+    """Delete the project called ``name`` if it exists. Never raises: a failed
+    delete is logged and the stack's teardown carries on."""
+    try:
+        arn = find_project_arn(client, name)
+        if arn:
+            client.delete_project(ProjectArn=arn)
+            logger.info("Deleted Textract Insights OCR project %s", arn)
+    except Exception:
+        logger.error(
+            "Could not delete Textract Insights OCR project %s", name, exc_info=True
+        )
+
+
+def _unavailable(error):
+    if isinstance(error, _UNAVAILABLE_ERRORS):
+        return True
+    if isinstance(error, ClientError):
+        err = error.response.get("Error", {})
+        if err.get("Code") in _UNAVAILABLE_CODES:
+            return True
+        return err.get("Code") == "AccessDeniedException" and _NOT_ALLOWLISTED in (
+            err.get("Message") or ""
+        )
+    return False
+
+
+def _name_to_delete(event, fallback):
+    physical = event.get("PhysicalResourceId") or ""
+    if physical.startswith(_PHYSICAL_ID_PREFIX):
+        return physical[len(_PHYSICAL_ID_PREFIX) :] or fallback
+    return fallback
+
+
+def handler(event, context):
+    logger.info("Event received: %s", sanitize_event_for_logging(event))
+    props = event.get("ResourceProperties", {}) or {}
+    stack_name = props.get("StackName") or os.environ.get("STACK_NAME", "")
+    name = ocr_project_name(stack_name)
+    physical_id = f"{_PHYSICAL_ID_PREFIX}{name}"
+    try:
+        client = _client()
+        if event.get("RequestType") == "Delete":
+            delete_project_by_name(client, _name_to_delete(event, name))
+            arn = ""
+        else:
+            arn = find_or_create_project(client, name, stack_name)
+        cfnresponse.send(
+            event,
+            context,
+            cfnresponse.SUCCESS,
+            {"ProjectArn": arn},
+            physicalResourceId=physical_id,
+        )
+    except Exception as e:
+        if _unavailable(e):
+            logger.error(
+                "Amazon Textract Insights is not available to this account in this "
+                "Region (%s); returning an empty ProjectArn. The 'textract-insights' "
+                "OCR backend will be unavailable in this stack.",
+                e,
+            )
+            cfnresponse.send(
+                event,
+                context,
+                cfnresponse.SUCCESS,
+                {"ProjectArn": ""},
+                physicalResourceId=physical_id,
+            )
+            return
+        logger.error(
+            "Error managing the Textract Insights OCR project: %s", e, exc_info=True
+        )
+        cfnresponse.send(
+            event,
+            context,
+            cfnresponse.FAILED,
+            {"Error": str(e)},
+            physicalResourceId=physical_id,
+            reason=str(e),
+        )
+        raise

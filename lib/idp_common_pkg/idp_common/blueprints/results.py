@@ -8,7 +8,7 @@ from idp_common.utils.s3util import S3Util
 
 
 @dataclass
-class BdaInvocation:
+class BlueprintJobResults:
     """An object to ease consumption of DBA results from S3"""
 
     bucket_name: Optional[str] = field(default=None)
@@ -17,16 +17,16 @@ class BdaInvocation:
     job_metadata: Optional[Dict[str, Any]] = field(default=None)
 
     @staticmethod
-    def from_s3(s3_url: str) -> "BdaInvocation":
+    def from_s3(s3_url: str) -> "BlueprintJobResults":
         """
-        Create and populate a BdaInvocation object with data from S3 based on job_id.
+        Create and populate a BlueprintJobResults object with data from S3 based on job_id.
 
         Args:
             job_id (str): The BDA job ID
             bucket_name (str): The S3 bucket name where job data is stored
 
         Returns:
-            BdaInvocation: A populated BdaInvocation object
+            BlueprintJobResults: A populated object
         """
         # Construct the path to the job metadata file
         # job_metadata_key = f"output-docs/{job_id}/job_metadata.json"
@@ -35,8 +35,8 @@ class BdaInvocation:
         # Get the job metadata from S3
         job_metadata = S3Util.get_dict(bucket_name, job_metadata_key)
 
-        # Create and return a new BdaInvocation object
-        return BdaInvocation(
+        # Create and return a new BlueprintJobResults object
+        return BlueprintJobResults(
             bucket_name=bucket_name,
             job_id=job_metadata["job_id"],
             job_metadata=job_metadata,
@@ -109,3 +109,7 @@ class BdaInvocation:
 
         except Exception as e:
             raise ValueError(f"Error retrieving custom output: {str(e)}")
+
+
+#: The name ``BlueprintJobResults`` had before Blueprint mode served two services.
+BdaInvocation = BlueprintJobResults

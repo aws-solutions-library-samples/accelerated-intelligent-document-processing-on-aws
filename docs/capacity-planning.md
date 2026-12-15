@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/6e668c2f-c6dc-490e-a4ce-10c533cd330e
 **The arithmetic assumes the Textract-plus-Bedrock pipeline**, whose well-defined
 processing steps (OCR, Classification, Extraction, Assessment, Summarization) carry
 predictable Bedrock model quota requirements. A deployment running documents through
-BDA mode (`use_bda: true`) has a different step set and a different quota profile, and
+Blueprint mode (`use_aws_blueprints: true`) has a different step set and a different quota profile, and
 capacity planning does not support it — see
 [Pipeline mode only](#pipeline-mode-only).
 
@@ -300,7 +300,7 @@ requirement is a floor: add that demand to the models it uses yourself.
 - `VITE_DEFAULT_MAX_LATENCY`: Default maximum latency setting in **seconds** (default: 60)
 - `VITE_DEFAULT_TOKENS_BY_STEP`: JSON object with default token limits per processing step
 - `VITE_DEFAULT_MAX_TOKENS_PER_REQUEST`: Default maximum tokens per API request (4000)
-- `VITE_BDA_TOKENS_PER_PAGE`: Estimated tokens per page for BDA-mode documents (2000)
+- `VITE_BDA_TOKENS_PER_PAGE`: Estimated tokens per page for Blueprint-mode documents (2000)
 - `VITE_AWS_REGION`: AWS region for console URL generation (required)
 - `VITE_BEDROCK_MODEL_QUOTA_CODES`: Optional JSON mapping for direct quota code links
 
@@ -322,9 +322,9 @@ is present in every deployment.
 
 Capacity planning calculates quota requirements for the pipeline mode steps (OCR,
 Classification, Extraction, Assessment, Summarization), which is the right basis for a
-configuration profile whose documents run in pipeline mode (`use_bda: false`). It does
-not support BDA mode. When the selected profile sets `use_bda: true`, the screen shows a
-**⚠️ BDA mode is not supported** alert and disables **Calculate Capacity
+configuration profile whose documents run in pipeline mode (`use_aws_blueprints: false`). It does
+not support Blueprint mode. When the selected profile sets `use_aws_blueprints: true`, the screen shows a
+**⚠️ Blueprint mode is not supported** alert and disables **Calculate Capacity
 Requirements**, because the quota requirements it would report are for steps those
 documents never call.
 

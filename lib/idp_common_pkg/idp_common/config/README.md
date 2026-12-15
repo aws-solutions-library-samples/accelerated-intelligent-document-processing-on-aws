@@ -260,7 +260,7 @@ agents, rule validation's fact extraction, orchestrator and Z3 blocks, evaluatio
 LLM judge, and discovery) inherits `RegionalModelDefaults`, a `mode="before"`
 validator that fills each such absent key with `regional_field_default(<declared
 id>)`. That reaches a stack whenever the stored configuration does not carry the
-key: BDA mode's system defaults ship no chat, classification or extraction model,
+key: Blueprint mode's system defaults ship no chat, classification or extraction model,
 and the Z3 blocks ship none at all. Three properties to rely on:
 
 - A key the input carries is never translated, an explicit `us.` id included, so
@@ -293,7 +293,7 @@ default `IDPConfig()` holds at the same path, which is where a parent
 falls back to the field default (`_default_if_none`), so this is the property that
 keeps clearing a field from changing what it does. Two shapes are excused by
 computation, and each is pinned: a top-level setting the two patterns ship
-differently (`PATTERN_DEPENDENT_PATHS`, today `notes` and `use_bda`), and a prompt
+differently (`PATTERN_DEPENDENT_PATHS`, today `notes` and `use_aws_blueprints`), and a prompt
 whose code default is empty or `None` — the prompts that carry a code copy are
 listed in `PROMPTS_WITH_A_CODE_COPY` and never take it. Lists of models, such as
 `ocr.features`, are compared whole. Anything else that differs is listed one path
@@ -308,7 +308,7 @@ to compare, so this gate says nothing about it.
 |------|---------|
 | `models.py` | Typed `IDPConfig` Pydantic models (per-service config: OCR, classification, extraction, assessment, summarization, evaluation, chat, discovery, …). The source of truth for config field defaults and validation. |
 | `merge_utils.py` | Merge user config with system defaults, diff/strip helpers, and `validate_config()` with its enhanced validators. |
-| `configuration_manager.py` | `ConfigurationManager` — CRUD against the DynamoDB Configuration Table (Default + Custom records), compression, versioning. Takes an optional `region`; see [Region for the underlying clients](#region-for-the-underlying-clients). Also `bda_routing(manager, version, raise_errors, config_revision)`: whether a document under a profile goes down the BDA branch — `use_bda` is set **and** a BDA project is linked to the profile, an unpinned document taking the active profile. `use_bda` is read from the revision the document is pinned to, or from the profile head when it has none; an unreadable pinned revision falls back to the head, as the queue processor's routing does, unless `raise_errors` is set, when it raises. The queue processor's routing rule, stated once for the `processChanges` resolver, which refuses a section or page change to a BDA-mode document. `bda_project_owned_by(version, arn)`: whether this deployment created the BDA project `arn` for `version` (its `BdaProject#<version>` row names it) and no other profile's head links it. A profile's `BdaProjectArn` alone can name any project in the account, so deleting a profile deletes its linked project only when this is True; a failed read raises. |
+| `configuration_manager.py` | `ConfigurationManager` — CRUD against the DynamoDB Configuration Table (Default + Custom records), compression, versioning. Takes an optional `region`; see [Region for the underlying clients](#region-for-the-underlying-clients). Also `bda_routing(manager, version, raise_errors, config_revision)`: whether a document under a profile goes down the BDA branch — `use_aws_blueprints` is set **and** a BDA project is linked to the profile, an unpinned document taking the active profile. `use_aws_blueprints` is read from the revision the document is pinned to, or from the profile head when it has none; an unreadable pinned revision falls back to the head, as the queue processor's routing does, unless `raise_errors` is set, when it raises. The queue processor's routing rule, stated once for the `processChanges` resolver, which refuses a section or page change to a Blueprint-mode document. `bda_project_owned_by(version, arn)`: whether this deployment created the BDA project `arn` for `version` (its `BdaProject#<version>` row names it) and no other profile's head links it. A profile's `BdaProjectArn` alone can name any project in the account, so deleting a profile deletes its linked project only when this is True; a failed read raises. |
 | `migration.py` | Migration of legacy configuration formats to the current JSON-Schema-based format. |
 | `migrations/` | The `config_format_version` hop chain, applied by `migrate_config()` on every read. See [Config format migrations](#config-format-migrations). |
 | `prefix_mappings.py` | Config prefix mappings — which profile a document processes under, decided by its Input-bucket prefix. See [Config prefix mappings](#config-prefix-mappings--prefix_mappingspy). |
@@ -400,7 +400,7 @@ sanitize_class_name("???")              # ""  -> caller decides
 Two properties matter when calling it:
 
 - **Valid ids are returned byte-identically**, underscores included. Do not
-  substitute `BdaBlueprintService._sanitize_project_name`, which maps `_` to `-`
+  substitute `BlueprintService._sanitize_project_name`, which maps `_` to `-`
   — renaming a working class would orphan the BDA blueprint created under the
   old name (lookup misses it, and orphan cleanup then deletes it as unexpected).
 - **The empty string means "nothing usable"**, not "use a default". Callers
@@ -1544,9 +1544,9 @@ reads and writes *the same name* in whatever region the ambient credentials
 resolve to. On a multi-region account that is a successful write to a different
 stack's configuration table, and the caller is told it succeeded. Every
 `idp-cli config-*` command, `idp-cli bootstrap`, `idp-cli discover`,
-`idp-cli config-sync-bda` and `scripts/migrate_multi_instance_baselines.py` are
+`idp-cli config-sync-blueprints` and `scripts/migrate_multi_instance_baselines.py` are
 out-of-region callers in this sense. Two service classes build their own clients
-and take a `region` for the same reason — `BdaBlueprintService`, which writes
+and take a `region` for the same reason — `BlueprintService`, which writes
 BDA-derived document classes, and both discovery classes, which write the
 discovered schema and rules.
 

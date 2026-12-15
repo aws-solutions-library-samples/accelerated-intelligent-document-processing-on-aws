@@ -439,7 +439,7 @@ def test_unregister_leaves_another_features_flat_hook_running(
 # `postOcr`, `postClassification` and `postExtraction` are states on the Pipeline
 # branch of the state machine only — BDA does OCR, classification and extraction
 # in one invocation, so there is no separate step to hook after. A registration
-# there under `use_bda: true` used to succeed silently: the config record showed
+# there under `use_aws_blueprints: true` used to succeed silently: the config record showed
 # the hook, the UI showed the hook, and the execution history showed nothing,
 # because the dispatcher was never invoked for that point.
 #
@@ -456,10 +456,10 @@ _OCR_POINT_HOOK = {
 }
 
 
-def _seed_bda_active(version: str = "zz-bda-v1", use_bda=True) -> None:
+def _seed_bda_active(version: str = "zz-bda-v1", use_aws_blueprints=True) -> None:
     """An ACTIVE config row in BDA mode.
 
-    `use_bda` is parameterised because config values are written STRINGIFIED into
+    `use_aws_blueprints` is parameterised because config values are written STRINGIFIED into
     DynamoDB, so `"true"` is as ordinary as `True` and both must be understood.
     """
     _table().put_item(
@@ -467,7 +467,7 @@ def _seed_bda_active(version: str = "zz-bda-v1", use_bda=True) -> None:
             "Configuration": f"Config#{version}",
             "IsActive": True,
             "_config_format": "full",
-            "use_bda": use_bda,
+            "use_aws_blueprints": use_aws_blueprints,
             "classes": [{"name": "Invoice"}],
         }
     )
@@ -505,7 +505,7 @@ def test_refusal_reads_a_stringified_use_bda(
 ):
     """Config rows store their values as strings; `"true"` must still refuse."""
     mod = _preload(monkeypatch, load_lambda)
-    _seed_bda_active(use_bda="true")
+    _seed_bda_active(use_aws_blueprints="true")
 
     with pytest.raises(ValueError, match="postOcr"):
         mod.handler(_register_event("pii-redactor", [_OCR_POINT_HOOK]), None)
@@ -539,7 +539,7 @@ def test_pipeline_mode_registers_the_same_gating_hook_without_complaint(
     Without this, a check that refused everything would look equally green.
     """
     mod = _preload(monkeypatch, load_lambda)
-    _seed_bda_active(use_bda=False)
+    _seed_bda_active(use_aws_blueprints=False)
 
     result = mod.handler(_register_event("pii-redactor", [_OCR_POINT_HOOK]), None)
 
@@ -589,7 +589,7 @@ def test_a_disabled_gating_hook_at_an_unreachable_point_registers(
 def test_registration_is_unchanged_when_the_mode_is_not_recorded(
     monkeypatch, configuration_table, load_lambda
 ):
-    """A config row with no `use_bda` at all gives no basis to refuse anything.
+    """A config row with no `use_aws_blueprints` at all gives no basis to refuse anything.
 
     Guessing the mode would refuse valid registrations; the dispatcher's runtime
     audit covers this row once a document actually runs against it.

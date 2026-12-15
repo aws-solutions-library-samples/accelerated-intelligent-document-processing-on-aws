@@ -358,7 +358,7 @@ choice between configurations is never a ballpark.
 1. **Did the work happen?** Confirm each arm ran the configuration it is named
    for, from the run's own output rather than the config you uploaded: the
    model id in the metering keys, `metadata["extraction_method"]` for agentic
-   versus traditional, `use_bda` for the branch taken. `extraction.mode`
+   versus traditional, the workflow input's `document.use_bda` (written beside `document.use_aws_blueprints`) for the branch taken. `extraction.mode`
    overwrites `agentic.enabled`, so an arm can carry the agentic setting and run
    the traditional path. An arm whose stored config was stripped by a stale
    `idp_common` (see the PYTHONPATH pin in `live-eval-and-cost.md`) measured

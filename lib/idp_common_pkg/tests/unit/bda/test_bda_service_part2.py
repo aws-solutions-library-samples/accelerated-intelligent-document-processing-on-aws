@@ -2,19 +2,19 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Additional unit tests for the BdaService class.
+Additional unit tests for the BlueprintRuntime class.
 """
 
 from unittest.mock import MagicMock, call, patch
 
 import pytest
 
-from idp_common.bda.bda_service import BdaService
+from idp_common.blueprints.runtime import BlueprintRuntime
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.time")
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.time")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_wait_data_automation_invocation_success(mock_boto3, mock_time):
     """Test wait_data_automation_invocation with successful completion."""
     # Setup mocks
@@ -28,7 +28,7 @@ def test_wait_data_automation_invocation_success(mock_boto3, mock_time):
     ]
 
     # Create service
-    service = BdaService(output_s3_uri="s3://output-bucket/output-path")
+    service = BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
     # Call the method
     service.wait_data_automation_invocation(
@@ -47,8 +47,8 @@ def test_wait_data_automation_invocation_success(mock_boto3, mock_time):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.time")
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.time")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_wait_data_automation_invocation_error(mock_boto3, mock_time):
     """Test wait_data_automation_invocation with error completion."""
     # Setup mocks
@@ -62,7 +62,7 @@ def test_wait_data_automation_invocation_error(mock_boto3, mock_time):
     ]
 
     # Create service
-    service = BdaService(output_s3_uri="s3://output-bucket/output-path")
+    service = BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
     # Call the method
     service.wait_data_automation_invocation(
@@ -81,7 +81,7 @@ def test_wait_data_automation_invocation_error(mock_boto3, mock_time):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_get_data_automation_invocation_success(mock_boto3):
     """Test get_data_automation_invocation with successful status."""
     # Setup mocks
@@ -94,7 +94,7 @@ def test_get_data_automation_invocation_success(mock_boto3):
     }
 
     # Create service
-    service = BdaService(output_s3_uri="s3://output-bucket/output-path")
+    service = BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
     # Call the method
     result = service.get_data_automation_invocation(invocationArn="test-invocation-arn")
@@ -111,7 +111,7 @@ def test_get_data_automation_invocation_success(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_get_data_automation_invocation_failed(mock_boto3):
     """Test get_data_automation_invocation with failed status."""
     # Setup mocks
@@ -125,7 +125,7 @@ def test_get_data_automation_invocation_failed(mock_boto3):
     }
 
     # Create service
-    service = BdaService(output_s3_uri="s3://output-bucket/output-path")
+    service = BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
     # Call the method
     result = service.get_data_automation_invocation(invocationArn="test-invocation-arn")
@@ -143,10 +143,10 @@ def test_get_data_automation_invocation_failed(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.BdaService.get_data_automation_invocation")
-@patch("idp_common.bda.bda_service.BdaService.wait_data_automation_invocation")
-@patch("idp_common.bda.bda_service.BdaService.invoke_data_automation_async")
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.BlueprintRuntime.get_data_automation_invocation")
+@patch("idp_common.blueprints.runtime.BlueprintRuntime.wait_data_automation_invocation")
+@patch("idp_common.blueprints.runtime.BlueprintRuntime.invoke_data_automation_async")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_invoke_data_automation(
     mock_boto3, mock_invoke_async, mock_wait, mock_get_invocation
 ):
@@ -159,7 +159,7 @@ def test_invoke_data_automation(
     }
 
     # Create service
-    service = BdaService(output_s3_uri="s3://output-bucket/output-path")
+    service = BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
     # Call the method
     result = service.invoke_data_automation(
@@ -189,7 +189,7 @@ def test_invoke_data_automation(
 # ---------------------------------------------------------------------------
 # Partition correctness of the auto-derived data-automation profile ARN.
 #
-# BdaService used to build this ARN itself with a literal `arn:aws:` and a naive
+# BlueprintRuntime used to build this ARN itself with a literal `arn:aws:` and a naive
 # region.split("-")[0]. A live GovCloud deployment reported EVERY BDA invoke
 # failing with "The provided ARN is invalid" as a result (issue #527): account
 # IDs do not span partitions, so `arn:aws:...` is meaningless in aws-us-gov. The
@@ -200,7 +200,7 @@ def test_invoke_data_automation(
 
 
 def _service_with_identity(mock_boto3, *, region, caller_arn, account="111122223333"):
-    """Build a BdaService with STS returning the given caller ARN."""
+    """Build a BlueprintRuntime with STS returning the given caller ARN."""
     session = MagicMock()
     session.client.return_value.get_caller_identity.return_value = {
         "Account": account,
@@ -208,11 +208,11 @@ def _service_with_identity(mock_boto3, *, region, caller_arn, account="111122223
     }
     mock_boto3.Session.return_value = session
     with patch.dict("os.environ", {"AWS_REGION": region}, clear=False):
-        return BdaService(output_s3_uri="s3://output-bucket/output-path")
+        return BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_profile_arn_uses_govcloud_partition(mock_boto3):
     """The reported defect: GovCloud must not get an arn:aws: profile ARN."""
     service = _service_with_identity(
@@ -227,7 +227,7 @@ def test_profile_arn_uses_govcloud_partition(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_profile_arn_uses_apac_geo_prefix(mock_boto3):
     """ap-* regions need the `apac` geo prefix, not `ap`."""
     service = _service_with_identity(
@@ -239,7 +239,7 @@ def test_profile_arn_uses_apac_geo_prefix(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_profile_arn_unchanged_in_commercial(mock_boto3):
     """Commercial behaviour is byte-identical to before the fix."""
     service = _service_with_identity(
@@ -254,7 +254,7 @@ def test_profile_arn_unchanged_in_commercial(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_profile_arn_falls_back_to_commercial_without_caller_arn(mock_boto3):
     """A caller identity with no Arn must not crash or emit 'arn:None:'."""
     service = _service_with_identity(mock_boto3, region="us-west-2", caller_arn=None)
@@ -262,9 +262,11 @@ def test_profile_arn_falls_back_to_commercial_without_caller_arn(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_explicit_profile_arn_is_never_overridden(mock_boto3):
     """An explicitly supplied profile ARN short-circuits derivation entirely."""
     explicit = "arn:aws-us-gov:bedrock:us-gov-west-1:1:data-automation-profile/custom"
-    service = BdaService(output_s3_uri="s3://b/o", dataAutomationProfileArn=explicit)
+    service = BlueprintRuntime(
+        output_s3_uri="s3://b/o", dataAutomationProfileArn=explicit
+    )
     assert service._dataAutomationProfileArn == explicit

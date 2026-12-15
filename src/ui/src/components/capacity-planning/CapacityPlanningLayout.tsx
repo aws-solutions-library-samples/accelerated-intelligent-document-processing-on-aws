@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable react/no-array-index-key */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { calculateCapacity as calculateCapacityOp } from '../../graphql/generated';
 import {
@@ -24,7 +24,7 @@ import {
   ExpandableSection,
 } from '@cloudscape-design/components';
 import useConfiguration from '../../hooks/use-configuration';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
 import useSettingsContext from '../../contexts/settings';
@@ -253,6 +253,38 @@ const quotaWarningMessages = defineMessages<{ header: NoMessageValues; body: NoM
       'Text under that heading, above the list of models whose quota could not be read. Each list item comes from the server untranslated.',
   },
 });
+
+const blueprintModeMessages = defineMessages<{
+  notSupported: { readonly service: string; readonly strong: MessageTag; readonly code: MessageTag };
+  noQuotaCause: NoMessageValues;
+}>({
+  notSupported: {
+    id: 'capacityPlanning.blueprintMode.notSupported',
+    defaultMessage:
+      '<strong>⚠️ Blueprint mode is not supported.</strong> This configuration profile processes documents with {service} (<code>use_aws_blueprints: true</code>). Capacity planning sizes the Pipeline mode steps (OCR, Classification, Extraction, Assessment, Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.',
+    description:
+      'Warning on the Capacity Planning page when the chosen configuration profile is in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights. <code> marks a configuration setting, which stays as is. "Calculate Capacity Requirements" names a button.',
+  },
+  noQuotaCause: {
+    id: 'capacityPlanning.blueprintMode.noQuotaCause',
+    defaultMessage: 'The configuration profile runs in Blueprint mode, which capacity planning does not support',
+    description: 'One item of the list of possible causes when the capacity calculation returned no quota requirements.',
+  },
+});
+
+const strongChunks = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+const codeChunks = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
+
+// Its own component so that `useIntl` runs only for a Blueprint-mode profile.
+const BlueprintModeNotSupported = ({ configuration }: { configuration: Record<string, unknown> | null }): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <FormattedMessage
+      {...blueprintModeMessages.notSupported}
+      values={{ service: blueprintServiceName(blueprintService(configuration), intl), strong: strongChunks, code: codeChunks }}
+    />
+  );
+};
 
 // Time period constants from main Document List
 const _DOCUMENT_LIST_SHARDS_PER_DAY = 6;
@@ -2225,16 +2257,14 @@ const CapacityPlanningLayout = () => {
           </Alert>
         )}
 
-        {isBdaModeConfig(configuration as Record<string, unknown> | null) && (
+        {usesAwsBlueprints(configuration as Record<string, unknown> | null) && (
           <Alert type="warning">
-            <strong>⚠️ BDA mode is not supported.</strong> This configuration profile processes documents with Bedrock Data Automation (
-            <code>use_bda: true</code>). Capacity planning sizes the pipeline mode steps (OCR, Classification, Extraction, Assessment,
-            Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.
+            <BlueprintModeNotSupported configuration={configuration as Record<string, unknown> | null} />
           </Alert>
         )}
 
         {configuration &&
-          !isBdaModeConfig(configuration as Record<string, unknown>) &&
+          !usesAwsBlueprints(configuration as Record<string, unknown>) &&
           !classificationModelOf(configuration?.classification) && (
             <Alert type="warning">
               <strong>⚠️ No classification model configured.</strong> Configure models in <strong>View/Edit Configuration</strong> for
@@ -2864,7 +2894,7 @@ const CapacityPlanningLayout = () => {
           variant="primary"
           onClick={calculateCapacityRequirements}
           loading={loading}
-          disabled={!selectedConfigVersion || !configuration || isBdaModeConfig(configuration as Record<string, unknown>)}
+          disabled={!selectedConfigVersion || !configuration || usesAwsBlueprints(configuration as Record<string, unknown>)}
         >
           {!selectedConfigVersion ? 'Loading configuration profile...' : 'Calculate Capacity Requirements'}
         </Button>
@@ -2933,7 +2963,9 @@ const CapacityPlanningLayout = () => {
                       <li>No token usage configured (check Expected Token Usage section)</li>
                       <li>All OCR token values are zero</li>
                       <li>Backend calculation returned empty quota requirements</li>
-                      <li>The configuration profile runs in BDA mode, which capacity planning does not support</li>
+                      <li>
+                        <FormattedMessage {...blueprintModeMessages.noQuotaCause} />
+                      </li>
                     </ul>
                     <div>
                       <strong>Debug info:</strong>

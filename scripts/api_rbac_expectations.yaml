@@ -832,9 +832,19 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
+    scope_enforced_in: handler
     args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
     note: >-
       Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
+  syncBlueprints:
+    groups: [Admin, Author]
+    kind: mutation
+    scope_checked: true
+    enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
+    scope_enforced_in: handler
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      The current name of syncBdaIdp, routed to the same resolver through FIELD_ALIASES, which runs the same group and config-version-scope checks whichever name reached it; the groups and the reasoning are syncBdaIdp's. Every direction writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile; it has no blueprint project, so the unknown direction is answered with CONFIGURATION_ERROR before any service call.
 
   # ==========================================================================
   # Discovery (Admin + Author)

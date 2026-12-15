@@ -5,7 +5,7 @@
 
 The queue processor routes a run by this answer and maps the run plan's start step
 with it, so it must agree with what the state machine's mode choice reads
-(``use_bda`` at the pinned revision, with a linked BDA project) and it must never
+(``use_aws_blueprints`` at the pinned revision, with a linked BDA project) and it must never
 raise: a document whose configuration cannot be read still has to start.
 """
 
@@ -50,8 +50,8 @@ class _Manager:
         return self.project_arn
 
 
-def _config(use_bda):
-    return SimpleNamespace(use_bda=use_bda)
+def _config(use_aws_blueprints):
+    return SimpleNamespace(use_aws_blueprints=use_aws_blueprints)
 
 
 @pytest.mark.unit
