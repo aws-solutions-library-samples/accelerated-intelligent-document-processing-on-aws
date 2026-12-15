@@ -474,13 +474,24 @@ def _setup_long_lived(args: argparse.Namespace, ctx: dict, url: str) -> int:
             "it, whatever --profiles names. Nothing was changed. Drop --profiles "
             f"to set a new password alone. {_limit_remedy(email)}."
         )
-    capabilities = list(getattr(args, "capability", None) or [])
+    given_capability = getattr(args, "capability", None)
+    capabilities = list(given_capability) if isinstance(given_capability, list) else []
     if exists and not rotate:
         _name_persona(ctx, email, key)
         # A capability changes no password, so it is granted to an existing
         # persona without --rotate.
         _grant_capabilities(ctx, email, capabilities)
         shown = " ".join(persona_display_name(key))
+        if capabilities and profiles is None:
+            # What was asked for, a capability on an existing persona, has landed;
+            # its password, and so UX_TEST_PERSONAS, is unchanged.
+            print(
+                f"{email} already exists in {args.stack} and now holds "
+                f"{', '.join(capabilities)}; its display name is {shown!r} and its "
+                "password, and so its UX_TEST_PERSONAS entry, is unchanged.",
+                file=sys.stderr,
+            )
+            return 0
         message = (
             f"{email} already exists in {args.stack}; its display name is now "
             f"{shown!r} and its password is unchanged. That password lives in the CI "
@@ -543,6 +554,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
         for name in ("key", "profiles")
         if isinstance(getattr(args, name, None), str)
     ]
+    # A list, as argparse's append gives it; anything else is no --capability.
+    if isinstance(getattr(args, "capability", None), list) and args.capability:
+        given.append("--capability")
     if given and not long_lived:
         raise SystemExit(
             f"{' and '.join(given)} name a long-lived persona; add --long-lived, "

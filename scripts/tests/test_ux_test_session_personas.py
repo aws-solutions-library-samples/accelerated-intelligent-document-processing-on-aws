@@ -935,15 +935,24 @@ def test_a_persona_is_given_a_capability_on_top_of_its_role(monkeypatch):
 
 @pytest.mark.unit
 def test_a_capability_is_granted_to_an_existing_persona_without_a_new_password(
-    monkeypatch,
+    monkeypatch, capsys
 ):
     email = "ux-persona-admin-revealer@example.invalid"
     pool = _Pool(existing={email})
     module = _module_with(pool, monkeypatch)
 
     args = _setup_args(key="Admin-revealer", capability=["PiiRevealer"])
-    with pytest.raises(SystemExit, match="password is unchanged"):
-        module.cmd_setup(args)
+    assert module.cmd_setup(args) == 0, "the grant asked for landed"
 
     assert pool.created == [], "no new password is set"
     assert pool.capabilities == {email: {"PiiRevealer"}}
+    assert "now holds PiiRevealer" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_a_capability_without_long_lived_is_refused(monkeypatch):
+    pool = _Pool()
+    module = _module_with(pool, monkeypatch)
+    with pytest.raises(SystemExit, match="--capability"):
+        module.cmd_setup(_setup_args(long_lived=False, capability=["PiiRevealer"]))
+    assert pool.created == []

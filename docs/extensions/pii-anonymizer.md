@@ -371,7 +371,7 @@ no companion, see [Setting up a profile](#setting-up-a-profile).
    the stack's Region: `eu.` in an EU Region, `ca.` for Nova Lite in Canada, and
    `us.` elsewhere. The `pii-anonymizer` preset the feature installs is translated
    the same way when it is applied.
-3. Click **Create config pair**. The wizard creates two **non-active** profiles:
+3. Click **Save config pair**. The wizard creates two **non-active** profiles:
    - `<base>__pii_stop` or `<base>__pii_go` — the *initiating* profile, carrying
      the generic preprocessing hook with its args.
    - `<base>__pii_target` — the *companion*, which processes the redacted copy.
