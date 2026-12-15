@@ -220,7 +220,7 @@
       "Type": "Fail",
       "Comment": "Deliberately a STATIC Cause, unlike PostStepHookFailed/PostExtractionHookFailed which interpolate the dispatcher message via CausePath. Two reasons. (1) This state is reached by a States.ALL catcher - the broadest in the file - so the caught error output is not necessarily a Lambda function error and a missing $.HookResults.preprocessing.error.Cause would surface as States.Runtime, masking the real failure with a JSONPath error. (2) preprocessing holds exactly ONE flat hook, so unlike the post-step lists there is no ambiguity about WHICH hook failed - the config names it. The dispatcher's own message is still in the execution history on the TaskFailed event immediately before this state.",
       "Error": "PreprocessingHookFailed",
-      "Cause": "A preprocessing hook failed (e.g. a PII-redaction hook with onError:fail). The execution is stopped rather than continuing to process the un-preprocessed original. For the hook error itself, read the TaskFailed event for PreprocessingHook in this execution's history - this Fail state's Cause replaces the original error on the ExecutionFailed event."
+      "Cause": "A preprocessing hook failed (e.g. a PII-redaction hook with onError:fail), or the hook configuration could not be read after its retries, on any stack, with or without a hook registered. The execution is stopped rather than continuing to process the un-preprocessed original. For the hook error itself, read the TaskFailed event for PreprocessingHook in this execution's history - this Fail state's Cause replaces the original error on the ExecutionFailed event."
     },
     "CheckPreprocessingHalt": {
       "Type": "Choice",
