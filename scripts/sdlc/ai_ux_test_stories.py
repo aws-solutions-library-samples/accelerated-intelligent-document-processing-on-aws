@@ -4864,6 +4864,7 @@ def digest_main(args: argparse.Namespace, runtime: Runtime) -> int:
                 for item in judged.record.get("reruns_not_run") or []
                 if isinstance(item, Mapping)
             },
+            unproven=story_digest.unproven_offers(results),
         )
         fixed = story_digest.fixed(tonight, known)
         spend = judged.record.get("spend_usd")

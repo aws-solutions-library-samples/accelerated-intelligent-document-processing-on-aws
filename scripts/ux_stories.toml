@@ -190,8 +190,8 @@ terms = ["bounding box"]
 
 [[stories]]
 id = "submit-a-document"
-title = "Find how to send in a document of your own"
-intent = "Find out how to send one of your own documents in for processing, and which file types are accepted."
+title = "Send in a document of your own"
+intent = "You have a document of your own that you want this application to process. Send it in for processing."
 kind = "commit_point"
 documented_steps = 3
 as = { new-analyst = "allowed", team-lead = "not_offered" }
@@ -267,6 +267,21 @@ ui_paths = [
 ]
 
 # ---- p1 ----------------------------------------------------------------------------
+
+[[stories]]
+id = "find-accepted-file-types"
+title = "Find which kinds of file you can send in"
+intent = "Before you send in any documents of your own for processing, find out which file types this application accepts."
+kind = "read"
+documented_steps = 2
+as = { new-analyst = "allowed", team-lead = "allowed" }
+tier = "p1"
+since = "0.6.0"
+origin = "finding"
+
+[stories.match]
+docs = ["web-ui.md#accepted-file-types"]
+terms = ["file types", "supported formats"]
 
 [[stories]]
 id = "read-document-history"

@@ -149,7 +149,26 @@ The **Upload Documents** panel accepts documents from two sources, selected with
 
 In both modes you can set an optional **folder prefix** and pick the **Configuration Profile** and **Configuration revision** used to process the document(s).
 
+Uploading is open to the **Admin** and **Author** groups, so the **Upload Documents** link is in their side navigation only. A Viewer, Reviewer or Annotator has no such link and cannot open the page; ask an Admin or Author to upload a document for you, or an Admin to give you the Author group. See the **Upload documents** row of the [Permission Matrix](rbac.md#permission-matrix).
+
 ![Upload Documents panel with a folder prefix, configuration profile and revision selected, and three files queued](../images/webui-upload.png)
+
+### Accepted file types
+
+**From my computer** accepts these file types:
+
+| Format | Extensions |
+|---|---|
+| PDF | `.pdf` |
+| PNG | `.png` |
+| JPEG | `.jpg`, `.jpeg` |
+| TIFF | `.tiff`, `.tif` |
+| Excel | `.xlsx`, `.xls` |
+| CSV | `.csv` |
+| Word | `.docx` |
+| Plain text | `.txt` |
+
+Legacy Word (`.doc`) is not accepted: re-save such a file as `.docx` first. PDF and image files are read by OCR; Word, Excel, CSV and plain-text files already hold their text, which is read directly (see [Page images](idp-fundamentals/digitization.md#step-1-page-images)). The **Upload Documents** page's help panel lists the same types.
 
 ### One-click config for samples
 
