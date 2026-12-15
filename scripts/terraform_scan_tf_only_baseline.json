@@ -67,13 +67,6 @@
         "aws_iam_role_policy": 6
       }
     },
-    "CKV2_AWS_32": {
-      "name": "Ensure CloudFront distribution has a response headers policy attached",
-      "reason": "Scanner limitation, not a gap. The distribution has the template's security-headers policy attached (response_headers_policy_id = awscc_cloudfront_response_headers_policy.security_headers_policy). checkov's graph rule only recognises a connection to an aws_cloudfront_response_headers_policy resource, and the translator emits that policy through the awscc provider.",
-      "counts": {
-        "aws_cloudfront_distribution": 1
-      }
-    },
     "CKV2_AWS_42": {
       "name": "Ensure AWS CloudFront distribution uses custom SSL certificate",
       "reason": "Accepted, and covered on the CloudFormation side: the template serves the UI on the CloudFront default certificate (ViewerCertificate CloudFrontDefaultCertificate true) and skips CKV_AWS_174 for that reason; a custom certificate needs a customer-owned domain, which the template does not take for the distribution.",
@@ -107,6 +100,125 @@
       "reason": "Accepted, as the template documents: LoggingBucket uses ObjectOwnership BucketOwnerPreferred because CloudFront standard logging delivers log files through ACLs, which BucketOwnerEnforced disables.",
       "counts": {
         "aws_s3_bucket_ownership_controls": 1
+      }
+    },
+    "CKV2_AWS_29": {
+      "name": "Ensure public API gateway are protected by WAF",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The UI API stage is associated with the web ACL when the template's IsWafEnabled condition holds (ApiWebAclAssociation in nested/api-resolvers); the two flagged stages are the Workflows IAM API's, which accepts only SigV4-signed IAM callers, and SAM's Jobs API stage, which is private (EnableJobsApi requires a VPC endpoint).",
+      "counts": {
+        "aws_api_gateway_stage": 2
+      }
+    },
+    "CKV2_AWS_34": {
+      "name": "AWS SSM Parameter should be Encrypted",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. CloudFormation cannot create a SecureString parameter, and these hold configuration (settings, resource identifiers), not secrets; secrets are in Secrets Manager.",
+      "counts": {
+        "aws_ssm_parameter": 7
+      }
+    },
+    "CKV2_AWS_4": {
+      "name": "Ensure API Gateway stage have logging level defined as appropriate",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. Execution logging is set through MethodSettings where the template enables it (LoggingLevel ERROR on the UI API, and on the Workflows IAM API under EnableApiAccessLogs); checkov reads the level only from a stage's own attributes, and the stage without method settings is SAM's Jobs API, whose access logs are configured instead.",
+      "counts": {
+        "aws_api_gateway_stage": 3
+      }
+    },
+    "CKV2_AWS_41": {
+      "name": "Ensure an IAM role is attached to EC2 instance",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Not a finding: the bastion host (DeployBastionHost, false by default) takes its instance profile from its launch template (IamInstanceProfile in BastionLaunchTemplate), which checkov does not follow.",
+      "counts": {
+        "aws_instance": 1
+      }
+    },
+    "CKV2_AWS_51": {
+      "name": "Ensure AWS API Gateway endpoints uses client certificate authentication",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. Callers authenticate with Cognito tokens or SigV4; the APIs have no client-certificate backend to authenticate to.",
+      "counts": {
+        "aws_api_gateway_stage": 4
+      }
+    },
+    "CKV2_AWS_53": {
+      "name": "Ensure AWS API gateway request is validated",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The methods proxy to Lambda functions that validate their input (the REST dispatcher validates every operation against its schema); API Gateway request validators would duplicate that.",
+      "counts": {
+        "aws_api_gateway_method": 5
+      }
+    },
+    "CKV2_AWS_57": {
+      "name": "Ensure Secrets Manager secrets should have automatic rotation enabled",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. Two hold Cognito app client secrets, which Cognito does not rotate on a schedule; one is a list administrators maintain; one is the MCP caller signing key, generated once. None has a rotation function.",
+      "counts": {
+        "aws_secretsmanager_secret": 4
+      }
+    },
+    "CKV2_AWS_77": {
+      "name": "Ensure AWS API Gateway Rest API attached WAFv2 WebACL is configured with AMR for Log4j Vulnerability",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The web ACL's rules are the template's (managed rule groups chosen for the UI API); the backends are Python, not Java.",
+      "counts": {
+        "aws_api_gateway_stage": 1
+      }
+    },
+    "CKV_AWS_126": {
+      "name": "Ensure that detailed monitoring is enabled for EC2 instances",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The bastion host (DeployBastionHost, false by default) is a test-access instance; its monitoring is set in its launch template, which checkov does not follow.",
+      "counts": {
+        "aws_instance": 1
+      }
+    },
+    "CKV_AWS_135": {
+      "name": "Ensure that EC2 is EBS optimized",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The bastion host (DeployBastionHost, false by default) takes its instance type from its launch template and does no disk-heavy work.",
+      "counts": {
+        "aws_instance": 1
+      }
+    },
+    "CKV_AWS_217": {
+      "name": "Ensure Create before destroy for API deployments",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Not applicable: a new snapshot is a new logical id, so a new address that is created while the old one still exists, and the stage moves to it before the old one is destroyed; a deployment is never replaced in place.",
+      "counts": {
+        "aws_api_gateway_deployment": 4
+      }
+    },
+    "CKV_AWS_225": {
+      "name": "Ensure API Gateway method setting caching is enabled",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The APIs serve per-user, changing results; a response cache would serve stale or another caller's data.",
+      "counts": {
+        "aws_api_gateway_method_settings": 2
+      }
+    },
+    "CKV_AWS_237": {
+      "name": "Ensure Create before destroy for API Gateway",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. A REST API is never replaced by the templates' changes (its name and definition update in place); replacing one changes its endpoint, which create_before_destroy would not avoid.",
+      "counts": {
+        "aws_api_gateway_rest_api": 3
+      }
+    },
+    "CKV_AWS_259": {
+      "name": "Ensure CloudFront response header policy enforces Strict Transport Security",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The policy sets Strict-Transport-Security with a one-year max-age and includeSubDomains; checkov also requires preload, which commits the domain to browsers' preload lists and is the deployer's decision.",
+      "counts": {
+        "aws_cloudfront_response_headers_policy": 1
+      }
+    },
+    "CKV_AWS_284": {
+      "name": "Ensure State Machine has X-Ray tracing enabled",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Won't fix, by decision, as for CKV_AWS_50: tracing follows EnableXRayTracingCondition where the template opts in, and the state machines whose templates set no TracingConfiguration keep Step Functions' default (off).",
+      "counts": {
+        "aws_sfn_state_machine": 4
+      }
+    },
+    "CKV_AWS_285": {
+      "name": "Ensure State Machine has execution history logging enabled",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The document workflow and the fine-tuning and data-mart workflows log; the backfill and multi-document-discovery workflows' templates set no LoggingConfiguration and keep Step Functions' default (off).",
+      "counts": {
+        "aws_sfn_state_machine": 3
+      }
+    },
+    "CKV_AWS_297": {
+      "name": "Ensure EventBridge Scheduler Schedule uses Customer Managed Key (CMK)",
+      "reason": "Visible to the scan since the module writes these resources with hashicorp/aws instead of awscc, which checkov does not read; the configuration is the template's, and a CloudFormation deployment has the same. Accepted. The schedules start knowledge-base ingestion jobs; their payloads are resource identifiers, not data.",
+      "counts": {
+        "aws_scheduler_schedule": 2
       }
     }
   }

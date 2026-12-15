@@ -464,10 +464,22 @@ class StackOperation:
             logger.log(level, "%s", line)
         protected = tf.protected_addresses(manifest, previous_manifest)
         allow = allow_replace_stateful or allow_replace_retained
+        # An upgrade from a module that created resources through awscc adopts
+        # them as hashicorp/aws ones: removed from state, imported at their new
+        # addresses by the plan below (terraform_adopt).
+        imports = tf.prepare_adoption(
+            runner,
+            directory,
+            manifest,
+            region=region,
+            assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
+        )
         plan_path = directory / tf.PLAN_FILE
         try:
             runner.plan(tf.PLAN_FILE)
-            blocked = tf.protected_deletions(runner.show_plan(tf.PLAN_FILE), protected)
+            plan_json = runner.show_plan(tf.PLAN_FILE)
+            tf.refuse_incomplete_adoption(plan_json, imports, directory)
+            blocked = tf.protected_deletions(plan_json, protected)
             if blocked and not allow:
                 tf.refuse_protected_deletions(blocked, directory, protected)
             for address in blocked:
@@ -477,6 +489,7 @@ class StackOperation:
             runner.apply_plan(tf.PLAN_FILE)
         finally:
             plan_path.unlink(missing_ok=True)
+        tf.finish_adoption(directory, imports)
         tf.record_effective_parameters(directory, manifest, values, defaults)
         if tf.crosses_role_policy_rename(previous_manifest, manifest):
             tf.check_role_policies_converged(runner, directory)
@@ -592,10 +605,30 @@ class StackOperation:
 
     @staticmethod
     def _describe_stack(deployer, name: str) -> Optional[dict]:
+        """The stack of that name, or None when there is none or it cannot be
+        read.
+
+        A Terraform deployment may run where a service control policy denies
+        every ``cloudformation:`` action (with ``enable_cfn_stack_label = false``,
+        the module makes no CloudFormation call at all). There no CloudFormation
+        stack can exist either, so a refused read is treated as no stack: the
+        deploy then keeps its parameters from the directory's parameters file
+        instead of the label, and reports no outputs.
+        """
         try:
             stacks = deployer.cfn.describe_stacks(StackName=name).get("Stacks") or []
         except deployer.cfn.exceptions.ClientError as e:
             if "does not exist" in str(e):
+                return None
+            code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+            if code in ("AccessDenied", "AccessDeniedException"):
+                logger.warning(
+                    "Cannot read CloudFormation stack %s (%s): treating it as "
+                    "absent. Parameters are kept from this directory, not from "
+                    "the label stack, and no outputs are reported.",
+                    name,
+                    code,
+                )
                 return None
             raise
         return stacks[0] if stacks else None

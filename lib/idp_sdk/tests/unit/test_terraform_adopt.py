@@ -1,0 +1,433 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Adopting an upgraded deployment's awscc resources as hashicorp/aws ones.
+
+Pinned here: which state instances an upgrade adopts and at which addresses
+(instance keys of counted modules and resources carried over), how import ids
+are filled from the old resource's state, that the adoption file survives an
+interrupted deploy and merges with a later one, and that the plan guard refuses
+a plan that skips an import or replaces an adopted resource.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from idp_sdk._core import terraform_adopt as adopt
+from idp_sdk.exceptions import IDPConfigurationError
+
+pytestmark = pytest.mark.unit
+
+MANIFEST = {
+    "adoptions": [
+        {
+            "logicalId": "Queue",
+            "cfnType": "AWS::SQS::Queue",
+            "from": "awscc_sqs_queue.queue",
+            "to": [{"address": "aws_sqs_queue.queue", "importId": "{queue_url}"}],
+        },
+        {
+            "logicalId": "Method",
+            "cfnType": "AWS::ApiGateway::Method",
+            "from": "module.apistack.awscc_apigateway_method.get",
+            "to": [
+                {
+                    "address": "module.apistack.aws_api_gateway_method.get",
+                    "importId": "{rest_api_id}/{resource_id}/{http_method}",
+                },
+                {
+                    "address": "module.apistack.aws_api_gateway_method_response.get_200",
+                    "importId": "{rest_api_id}/{resource_id}/{http_method}/200",
+                },
+            ],
+        },
+        {
+            "logicalId": "Version",
+            "cfnType": "AWS::Lambda::Version",
+            "from": "awscc_lambda_version.version",
+            "to": [],
+        },
+    ]
+}
+
+QUEUE_URL = "https://sqs.us-west-2.amazonaws.com/123456789012/idp-Queue-abc"
+
+
+def _state(*resources):
+    return {"version": 4, "resources": list(resources)}
+
+
+def _res(module, rtype, name, *instances):
+    out = {"mode": "managed", "type": rtype, "name": name, "instances": list(instances)}
+    if module:
+        out["module"] = module
+    return out
+
+
+def test_adopts_each_instance_at_its_new_address_with_its_import_id():
+    state = _state(
+        _res(
+            "module.idp",
+            "awscc_sqs_queue",
+            "queue",
+            {"attributes": {"id": QUEUE_URL, "queue_url": QUEUE_URL}},
+        ),
+        _res(
+            "module.idp.module.apistack[0]",
+            "awscc_apigateway_method",
+            "get",
+            {
+                "attributes": {
+                    "rest_api_id": "a1",
+                    "resource_id": "r1",
+                    "http_method": "GET",
+                }
+            },
+        ),
+        _res("module.idp", "aws_s3_bucket", "kept", {"attributes": {"id": "b"}}),
+    )
+    got = adopt.plan_adoptions(state, MANIFEST)
+    assert [(a.old, [(i.to, i.id) for i in a.imports]) for a in got] == [
+        (
+            "module.idp.awscc_sqs_queue.queue",
+            [("module.idp.aws_sqs_queue.queue", QUEUE_URL)],
+        ),
+        (
+            "module.idp.module.apistack[0].awscc_apigateway_method.get",
+            [
+                (
+                    "module.idp.module.apistack[0].aws_api_gateway_method.get",
+                    "a1/r1/GET",
+                ),
+                (
+                    "module.idp.module.apistack[0].aws_api_gateway_method_response.get_200",
+                    "a1/r1/GET/200",
+                ),
+            ],
+        ),
+    ]
+
+
+def test_a_counted_resource_keeps_its_instance_key():
+    state = _state(
+        _res(
+            "module.idp",
+            "awscc_sqs_queue",
+            "queue",
+            {"index_key": 0, "attributes": {"queue_url": QUEUE_URL}},
+        )
+    )
+    (only,) = adopt.plan_adoptions(state, MANIFEST)
+    assert only.old == "module.idp.awscc_sqs_queue.queue[0]"
+    assert only.imports[0].to == "module.idp.aws_sqs_queue.queue[0]"
+
+
+def test_a_resource_with_no_counterpart_is_forgotten_not_imported():
+    state = _state(
+        _res("module.idp", "awscc_lambda_version", "version", {"attributes": {}})
+    )
+    (only,) = adopt.plan_adoptions(state, MANIFEST)
+    assert only.old == "module.idp.awscc_lambda_version.version"
+    assert only.imports == []
+
+
+def test_nothing_is_adopted_from_a_state_that_holds_no_awscc_resource():
+    state = _state(
+        _res("module.idp", "aws_sqs_queue", "queue", {"attributes": {"id": QUEUE_URL}})
+    )
+    assert adopt.plan_adoptions(state, MANIFEST) == []
+
+
+def test_a_module_called_elsewhere_is_matched_by_its_own_address():
+    state = _state(
+        _res(
+            "module.platform.module.docs",
+            "awscc_sqs_queue",
+            "queue",
+            {"attributes": {"queue_url": QUEUE_URL}},
+        )
+    )
+    assert adopt.plan_adoptions(state, MANIFEST) == []
+    (only,) = adopt.plan_adoptions(state, MANIFEST, "module.platform.module.docs")
+    assert only.imports[0].to == "module.platform.module.docs.aws_sqs_queue.queue"
+
+
+def test_an_import_id_needing_an_attribute_the_state_lacks_is_refused():
+    state = _state(
+        _res("module.idp", "awscc_sqs_queue", "queue", {"attributes": {"id": "x"}})
+    )
+    with pytest.raises(IDPConfigurationError, match="queue_url"):
+        adopt.plan_adoptions(state, MANIFEST)
+
+
+def test_nested_attributes_and_numbers_fill_a_template():
+    assert adopt.fill_import_id("{a.b}:{n}", {"a": {"b": "x"}, "n": 7}, "w") == "x:7"
+
+
+def test_the_adoption_file_round_trips_and_keeps_an_unfinished_deploys_imports(
+    tmp_path,
+):
+    first = [
+        adopt.Adoption(
+            old="module.idp.awscc_sqs_queue.a",
+            imports=[adopt.Import(to="module.idp.aws_sqs_queue.a", id='u"1')],
+        )
+    ]
+    adopt.write_adoption_file(tmp_path, first)
+    second = [
+        adopt.Adoption(
+            old="module.idp.awscc_sqs_queue.b",
+            imports=[adopt.Import(to="module.idp.aws_sqs_queue.b", id="u2")],
+        )
+    ]
+    adopt.write_adoption_file(tmp_path, second)
+    assert {(i.to, i.id) for i in adopt.read_adoption_file(tmp_path)} == {
+        ("module.idp.aws_sqs_queue.a", 'u"1'),
+        ("module.idp.aws_sqs_queue.b", "u2"),
+    }
+    adopt.remove_adoption_file(tmp_path)
+    assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+
+
+def test_a_foreign_file_of_that_name_is_refused(tmp_path):
+    (tmp_path / adopt.ADOPTION_FILE).write_text("# mine\n")
+    with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+        adopt.read_adoption_file(tmp_path)
+
+
+def _change(address, actions, importing=True):
+    body = {"actions": actions}
+    if importing:
+        body["importing"] = {"id": "x"}
+    return {"address": address, "change": body}
+
+
+IMPORTS = [adopt.Import(to="module.idp.aws_sqs_queue.a", id="u1")]
+
+
+def test_a_plan_that_imports_with_an_in_place_update_is_accepted():
+    plan = {"resource_changes": [_change("module.idp.aws_sqs_queue.a", ["update"])]}
+    assert adopt.adoption_findings(plan, IMPORTS) == []
+
+
+@pytest.mark.parametrize(
+    "plan,needle",
+    [
+        ({"resource_changes": []}, "does not import it"),
+        (
+            {
+                "resource_changes": [
+                    _change("module.idp.aws_sqs_queue.a", ["create"], importing=False)
+                ]
+            },
+            "not as an import",
+        ),
+        (
+            {
+                "resource_changes": [
+                    _change("module.idp.aws_sqs_queue.a", ["delete", "create"])
+                ]
+            },
+            "must not recreate it",
+        ),
+    ],
+)
+def test_a_plan_that_does_not_adopt_exactly_is_refused(plan, needle):
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any(needle in f for f in findings), findings
+
+
+def test_an_empty_state_needs_no_adoption():
+    assert adopt.raw_state("") is None
+    assert adopt.raw_state(json.dumps({"version": 4})) == {"version": 4}
+
+
+def test_awscc_resources_left_after_the_adoption_are_listed():
+    state = _state(
+        _res("module.idp", "awscc_sqs_queue", "queue", {"attributes": {}}),
+        _res(
+            "module.idp.module.api[0]",
+            "awscc_apigateway_deployment",
+            "deployment68deae9794",
+            {"attributes": {}},
+        ),
+        _res("module.idp", "aws_sqs_queue", "other", {"attributes": {}}),
+    )
+    assert adopt.leftover_awscc_addresses(
+        state, ["module.idp.awscc_sqs_queue.queue"]
+    ) == ["module.idp.module.api[0].awscc_apigateway_deployment.deployment68deae9794"]
+
+
+def test_the_leftover_provider_file_is_written_and_removed(tmp_path):
+    adopt.write_leftover_provider(tmp_path, 'provider "awscc" {\n  region = "x"\n}\n')
+    text = (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).read_text()
+    assert 'provider "awscc"' in text and adopt.LEFTOVER_MARKER in text
+    adopt.write_leftover_provider(tmp_path, None)
+    assert not (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
+
+
+def test_a_foreign_leftover_file_is_refused(tmp_path):
+    (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).write_text("# mine\n")
+    with pytest.raises(IDPConfigurationError, match="not written by idp-cli"):
+        adopt.write_leftover_provider(tmp_path, 'provider "awscc" {}\n')
+
+
+SAM_MANIFEST = {
+    "adoptions": [
+        {
+            "logicalId": "ApiGatewayDeploymentaaaaaaaaaa",
+            "cfnType": "AWS::ApiGateway::Deployment",
+            "from": "awscc_apigateway_deployment.api_gateway_deploymentaaaaaaaaaa",
+            "to": [
+                {
+                    "address": "aws_api_gateway_deployment.api_gateway_deploymentaaaaaaaaaa",
+                    "importId": "{rest_api_id}/{deployment_id}",
+                },
+                {
+                    "address": "aws_api_gateway_stage.api_gateway_deployment_stage_stage",
+                    "importId": "{rest_api_id}/Stage",
+                },
+            ],
+        },
+        {
+            "logicalId": "ApiGatewayDeploymentaaaaaaaaaa",
+            "cfnType": "AWS::ApiGateway::Deployment",
+            "fallbackFor": "awscc_apigateway_deployment.api_gateway_deploymentaaaaaaaaaa",
+            "fromPattern": r"awscc_apigateway_deployment\.api_gateway_deployment[0-9a-f]{10}",
+            "to": [
+                {
+                    "address": "aws_api_gateway_stage.api_gateway_deployment_stage_stage",
+                    "importId": "{rest_api_id}/Stage",
+                }
+            ],
+        },
+    ]
+}
+
+
+def _deployment(name, module="module.idp"):
+    return _res(
+        module,
+        "awscc_apigateway_deployment",
+        name,
+        {"index_key": 0, "attributes": {"rest_api_id": "a1", "deployment_id": "d1"}},
+    )
+
+
+def test_a_deployment_under_its_own_hash_is_adopted_with_its_stage():
+    state = _state(_deployment("api_gateway_deploymentaaaaaaaaaa"))
+    (only,) = adopt.plan_adoptions(state, SAM_MANIFEST)
+    assert [i.id for i in only.imports] == ["a1/d1", "a1/Stage"]
+
+
+def test_a_deployment_under_an_earlier_hash_gives_up_only_its_stage():
+    state = _state(_deployment("api_gateway_deploymentbbbbbbbbbb"))
+    (only,) = adopt.plan_adoptions(state, SAM_MANIFEST)
+    assert only.old == (
+        "module.idp.awscc_apigateway_deployment.api_gateway_deploymentbbbbbbbbbb[0]"
+    )
+    assert [(i.to, i.id) for i in only.imports] == [
+        (
+            "module.idp.aws_api_gateway_stage.api_gateway_deployment_stage_stage[0]",
+            "a1/Stage",
+        )
+    ]
+
+
+def test_two_earlier_deployments_matching_the_fallback_are_refused():
+    state = _state(
+        _deployment("api_gateway_deploymentbbbbbbbbbb"),
+        _deployment("api_gateway_deploymentcccccccccc"),
+    )
+    with pytest.raises(IDPConfigurationError, match="only one can be adopted"):
+        adopt.plan_adoptions(state, SAM_MANIFEST)
+
+
+def test_the_fallback_does_not_reach_into_another_module():
+    state = _state(
+        _deployment("api_gateway_deploymentbbbbbbbbbb", "module.idp.module.other")
+    )
+    assert adopt.plan_adoptions(state, SAM_MANIFEST) == []
+
+
+def test_only_api_gateway_deployments_are_forgotten():
+    leftovers = [
+        "module.idp.awscc_apigateway_deployment.d0123456789[0]",
+        "module.idp.awscc_cloudwatch_alarm.a",
+    ]
+    assert adopt.forgettable_leftovers(leftovers) == leftovers[:1]
+
+
+class TestAdoptAwsccOperation:
+    """``IDPClient().terraform.adopt_awscc``: the same adoption for a root
+    configuration the user wrote, run against the real runner with
+    ``subprocess.run`` faked."""
+
+    def _run(self, monkeypatch, tmp_path, state, apply):
+        import subprocess
+
+        from idp_sdk import IDPClient
+        from idp_sdk._core import terraform_deploy as tf
+
+        manifest = tmp_path / "idp-terraform.json"
+        manifest.write_text(json.dumps(MANIFEST))
+        root = tmp_path / "root"
+        root.mkdir()
+        cmds = []
+
+        def run(cmd, **kwargs):
+            cmds.append(cmd[1:])
+            out = json.dumps(state) if cmd[1:] == ["state", "pull"] else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        monkeypatch.setattr(tf.shutil, "which", lambda b: f"/usr/bin/{b}")
+        monkeypatch.setattr(tf.subprocess, "run", run)
+        result = IDPClient(region="us-west-2").terraform.adopt_awscc(
+            str(root), str(manifest), apply=apply
+        )
+        return result, cmds, root
+
+    STATE = _state(
+        _res(
+            "module.idp",
+            "awscc_sqs_queue",
+            "queue",
+            {"attributes": {"queue_url": QUEUE_URL}},
+        ),
+        _res(
+            "module.idp",
+            "awscc_apigateway_deployment",
+            "old0123456789",
+            {"attributes": {}},
+        ),
+        _res("module.idp", "awscc_cloudwatch_alarm", "removed", {"attributes": {}}),
+    )
+
+    def test_apply_removes_adopted_and_forgotten_and_lists_the_rest(
+        self, monkeypatch, tmp_path
+    ):
+        result, cmds, root = self._run(monkeypatch, tmp_path, self.STATE, apply=True)
+        assert [
+            "state",
+            "rm",
+            "module.idp.awscc_sqs_queue.queue",
+            "module.idp.awscc_apigateway_deployment.old0123456789",
+        ] in cmds
+        text = (root / adopt.ADOPTION_FILE).read_text()
+        assert "to = module.idp.aws_sqs_queue.queue" in text
+        assert result.applied and result.ok
+        assert result.details["leftoversDestroyed"] == [
+            "module.idp.awscc_cloudwatch_alarm.removed"
+        ]
+        assert any("keep an awscc provider" in n for n in result.notes)
+
+    def test_a_dry_run_writes_the_imports_and_removes_nothing(
+        self, monkeypatch, tmp_path
+    ):
+        result, cmds, root = self._run(monkeypatch, tmp_path, self.STATE, apply=False)
+        assert not [c for c in cmds if c[:2] == ["state", "rm"]]
+        assert (root / adopt.ADOPTION_FILE).exists()
+        assert not result.applied

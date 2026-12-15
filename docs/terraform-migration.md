@@ -981,9 +981,9 @@ state.
    the one in the `idp-cli` directory's `main.tf`, and the same inputs. That `main.tf`
    passes each input as `<name> = var.<name>`, and `terraform.tfvars` beside it holds
    the values, some of which can be sensitive. Keep the block's name `idp`, so that
-   every resource keeps its `module.idp.` address. Configure the `aws` and `awscc`
-   providers for the same Region, and with the same `assume_role` if `main.tf` has
-   one. The module's provider constraints then apply to your whole root (see
+   every resource keeps its `module.idp.` address. Configure the providers `main.tf`
+   configures (`aws`, and `awscc` only if `main.tf` has it) for the same Region, and
+   with the same `assume_role` if `main.tf` has one. The module's provider constraints then apply to your whole root (see
    [Using the module beside your own resources](./terraform.md#using-the-module-beside-your-own-resources)).
 2. Save the deployment's state from the `idp-cli` directory:
 
@@ -1038,7 +1038,7 @@ unmanaged** means it stays in the account, managed by neither.
 | Discovery bucket | Adopt | `aws_s3_bucket.discovery_bucket` | measured |
 | Access-log bucket | Adopt (fixed 180-day expiry) | `aws_s3_bucket.logging_bucket` | measured |
 | Reporting bucket | Kept by naming it in `ReportingBucketName` | none (not imported) | measured |
-| KMS key | Adopt; the module's key policy replaces the old one | `awscc_kms_key.customer_managed_encryption_key` | measured |
+| KMS key | Adopt; the module's key policy replaces the old one | `aws_kms_key.customer_managed_encryption_key` (`awscc_kms_key.customer_managed_encryption_key` with a module that still used `awscc`) | measured with the `awscc` target |
 | KMS key alias | Keep unmanaged, still pointing at the adopted key | none | inferred |
 | Tracking table | Adopt; the module's second index builds on adoption | `aws_dynamodb_table.tracking_table` | measured |
 | Configuration table | Adopt after `fix-config` | `aws_dynamodb_table.configuration_table` | measured |
@@ -1049,7 +1049,7 @@ unmanaged** means it stays in the account, managed by neither.
 | Document-chat sessions table | Adopt | `module.apiresolverstack.aws_dynamodb_table.chat_document_sessions_table` | measured |
 | Agent jobs table | Adopt (see the time-to-live note below) | `aws_dynamodb_table.agent_table` | measured |
 | Cognito user pool | Adopt with `adopt-user-pool` | `aws_cognito_user_pool.user_pool` | measured |
-| Admin, Author, Reviewer, Viewer groups | Adopt | `awscc_cognito_user_pool_group.<role>_group` | measured |
+| Admin, Author, Reviewer, Viewer groups | Adopt | `aws_cognito_user_group.<role>_group` (`awscc_cognito_user_pool_group.<role>_group` with a module that still used `awscc`) | measured with the `awscc` target |
 | Admin user and its Admin membership | Adopt, when the username is exactly `--admin-email` | `aws_cognito_user.admin_user`, `aws_cognito_user_in_group.admin_user_to_group_attachment` | measured |
 | Other users and groups in the pool | Keep in the pool, unmanaged | none | measured |
 | Discovery tracking table | Recreate (its key schema differs) | | measured |

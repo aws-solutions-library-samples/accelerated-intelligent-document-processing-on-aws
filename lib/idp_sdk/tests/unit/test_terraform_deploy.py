@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from idp_sdk import IDPClient, default_terraform_pointer_url
+from idp_sdk._core import terraform_adopt as adopt
 from idp_sdk._core import terraform_deploy as tf
 from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
 
@@ -1257,6 +1258,8 @@ class TestDeployOperation:
         assert fetched[-1] == MODULE_URL
         assert calls.cmds == [
             ["init", "-input=false", "-upgrade"],
+            # Read for awscc resources to adopt (none: there is no state yet).
+            ["state", "pull"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
             ["show", "-json", tf.PLAN_FILE],
             ["apply", "-input=false", tf.PLAN_FILE],
@@ -1266,6 +1269,165 @@ class TestDeployOperation:
             "max_concurrent_workflows = 3"
             in (tmp_path / "terraform.tfvars").read_text()
         )
+
+    def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes):
+        """Deploy a module whose manifest adopts one awscc queue, over a state
+        that holds it, with ``plan_changes`` as the plan's resource changes."""
+        manifest = dict(
+            MANIFEST,
+            formatVersion=4,
+            usesAwscc=False,
+            adoptions=[
+                {
+                    "logicalId": "Queue",
+                    "cfnType": "AWS::SQS::Queue",
+                    "from": "awscc_sqs_queue.queue",
+                    "to": [
+                        {"address": "aws_sqs_queue.queue", "importId": "{queue_url}"}
+                    ],
+                }
+            ],
+        )
+        data = _module_zip(manifest)
+        pointer = tf.build_pointer("1", MODULE_URL, hashlib.sha256(data).hexdigest())
+        monkeypatch.setattr(
+            tf,
+            "fetch_url",
+            lambda url, s3_factory=None: (
+                json.dumps(pointer).encode() if url.endswith(".json") else data
+            ),
+        )
+        monkeypatch.setattr(tf.shutil, "which", lambda b: f"/usr/bin/{b}")
+        state = {
+            "version": 4,
+            "resources": [
+                {
+                    "module": "module.idp",
+                    "mode": "managed",
+                    "type": "awscc_sqs_queue",
+                    "name": "queue",
+                    "instances": [{"attributes": {"queue_url": "https://q/1"}}],
+                }
+            ],
+        }
+        calls = _Calls(
+            {
+                "state pull": json.dumps(state),
+                SHOW_PLAN: json.dumps({"resource_changes": plan_changes}),
+            }
+        )
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        client = IDPClient(stack_name="tfidp", region=REGION)
+
+        def deploy():
+            return client.stack.deploy_terraform(
+                admin_email="a@example.com",
+                pointer_url="https://s3.us-west-2.amazonaws.com/b/p/terraform/ptr.json",
+                terraform_dir=str(tmp_path),
+            )
+
+        return calls, deploy
+
+    def test_an_upgrade_adopts_the_awscc_resources_before_planning(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [imported])
+        written = {}
+        real_rm = tf.TerraformRunner.state_rm
+
+        def state_rm(runner, addresses):
+            # The import blocks exist before the old address leaves state.
+            written["text"] = (tmp_path / adopt.ADOPTION_FILE).read_text()
+            real_rm(runner, addresses)
+
+        monkeypatch.setattr(tf.TerraformRunner, "state_rm", state_rm)
+        deploy()
+        assert calls.cmds[1:4] == [
+            ["state", "pull"],
+            ["state", "rm", "module.idp.awscc_sqs_queue.queue"],
+            ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
+        ]
+        assert "to = module.idp.aws_sqs_queue.queue" in written["text"]
+        assert 'id = "https://q/1"' in written["text"]
+        # Applied: the imports are in state, so the file is gone.
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+        main_tf = (tmp_path / "main.tf").read_text()
+        assert 'provider "awscc"' not in main_tf and "hashicorp/awscc" not in main_tf
+        # Nothing awscc is left in state, so no provider is kept for leftovers.
+        assert not (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
+
+    def test_awscc_leftovers_keep_an_awscc_provider_for_their_destroy(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [imported])
+        state = json.loads(calls.outputs["state pull"])
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "awscc_cloudwatch_alarm",
+                "name": "removed_alarm",
+                "instances": [{"attributes": {"alarm_name": "a1"}}],
+            }
+        )
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "awscc_apigateway_deployment",
+                "name": "api_gateway_deployment0123456789",
+                "instances": [{"attributes": {"deployment_id": "d1"}}],
+            }
+        )
+        calls.outputs["state pull"] = json.dumps(state)
+        deploy()
+        text = (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).read_text()
+        assert 'provider "awscc" {' in text and '"us-west-2"' in text
+        rms = [c for c in calls.cmds if c[:2] == ["state", "rm"]]
+        # The alarm stays in state, so the plan destroys it through awscc; the
+        # earlier deployment is forgotten rather than destroyed.
+        assert rms == [
+            ["state", "rm", "module.idp.awscc_sqs_queue.queue"],
+            [
+                "state",
+                "rm",
+                "module.idp.awscc_apigateway_deployment.api_gateway_deployment0123456789",
+            ],
+        ]
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            [],
+            [
+                {
+                    "address": "module.idp.aws_sqs_queue.queue",
+                    "change": {
+                        "actions": ["delete", "create"],
+                        "importing": {"id": "https://q/1"},
+                    },
+                }
+            ],
+        ],
+        ids=["import-missing", "import-then-replace"],
+    )
+    def test_an_upgrade_whose_plan_does_not_adopt_exactly_applies_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack, changes
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, changes)
+        with pytest.raises(IDPStackError, match="does not adopt"):
+            deploy()
+        assert ["apply", "-input=false", tf.PLAN_FILE] not in calls.cmds
+        # Kept for the next deploy, which no longer finds the old address.
+        assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
 
     def test_a_pointer_checksum_mismatch_is_refused(
         self, monkeypatch, tmp_path, no_cfn_stack
@@ -1442,7 +1604,9 @@ class TestDeployOperation:
 
 
 class TestDescribeStack:
-    """`_describe_stack` turns "no such stack" into ``None`` and nothing else."""
+    """`_describe_stack` turns "no such stack" into ``None``, and a refused read
+    (``AccessDenied``, as a service control policy denying ``cloudformation:*``
+    gives; see ``TestLabelStackUnreadable``) too; any other error is raised."""
 
     def _deployer(self):
         import boto3
@@ -1473,8 +1637,8 @@ class TestDescribeStack:
         deployer, stub = self._deployer()
         stub.add_client_error(
             "describe_stacks",
-            service_error_code="AccessDenied",
-            service_message="not authorized to perform cloudformation:DescribeStacks",
+            service_error_code="ValidationError",
+            service_message="1 validation error detected: Value 'x y' at 'stackName'",
         )
         with stub, pytest.raises(deployer.cfn.exceptions.ClientError):
             self._describe(deployer)
@@ -3202,3 +3366,41 @@ def test_a_retained_buckets_settings_are_reported_with_the_bucket_not_as_other()
     )
     assert [r["physical_id"] for r in report["s3_buckets"]] == ["stk-b-1"]
     assert report["other"] == []
+
+
+class TestLabelStackUnreadable:
+    """Where a service control policy denies every ``cloudformation:`` action,
+    the deploy's read of the label stack is refused; it must carry on as for a
+    deployment with no label (``enable_cfn_stack_label = false``)."""
+
+    def _deployer(self, error_code=None, message=""):
+        import boto3
+        from botocore.stub import Stubber
+
+        cfn = boto3.client("cloudformation", region_name=REGION)
+        stub = Stubber(cfn)
+        if error_code:
+            stub.add_client_error(
+                "describe_stacks",
+                service_error_code=error_code,
+                service_message=message,
+            )
+        stub.activate()
+        return type("D", (), {"cfn": cfn})()
+
+    def test_access_denied_reads_as_no_stack(self, caplog):
+        from idp_sdk.operations.stack import StackOperation
+
+        deployer = self._deployer("AccessDenied", "explicit deny in an SCP")
+        with caplog.at_level("WARNING"):
+            assert StackOperation._describe_stack(deployer, "tfidp") is None
+        assert "treating it as absent" in caplog.text
+
+    def test_another_error_still_raises(self):
+        from botocore.exceptions import ClientError
+
+        from idp_sdk.operations.stack import StackOperation
+
+        deployer = self._deployer("Throttling", "Rate exceeded")
+        with pytest.raises(ClientError):
+            StackOperation._describe_stack(deployer, "tfidp")

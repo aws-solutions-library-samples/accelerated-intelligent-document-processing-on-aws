@@ -14,19 +14,31 @@ VERSIONS_TF = """terraform {
       # The release the generated modules were validated and deployed with.
       version = ">= 6.72.0, < 7.0.0"
     }
-    awscc = {
-      source = "hashicorp/awscc"
-      # The translator reads this provider's schema (vendored, see
-      # terraform/translator/schemas/awscc.json), so the floor is that version.
-      version = ">= AWSCC_VERSION, < 2.0.0"
-    }
-    time = {
+AWSCC_BLOCK    time = {
       source  = "hashicorp/time"
       version = ">= 0.9, < 1.0"
     }
   }
 }
 """
+
+#: Declared only in a module whose tree has an awscc resource, which only the
+#: comparison modes (``hybrid``, ``awscc``) produce: the default ``aws`` mode writes
+#: none, so its modules need neither the awscc provider nor the Cloud Control API.
+AWSCC_BLOCK = """    awscc = {
+      source = "hashicorp/awscc"
+      # The translator reads this provider's schema (vendored, see
+      # terraform/translator/schemas/awscc.json), so the floor is that version.
+      version = ">= AWSCC_VERSION, < 2.0.0"
+    }
+"""
+
+
+def versions_tf(awscc_version: str | None) -> str:
+    """``versions.tf``; ``awscc_version`` is None for a module with no awscc
+    resource anywhere in its tree."""
+    block = AWSCC_BLOCK.replace("AWSCC_VERSION", awscc_version) if awscc_version else ""
+    return VERSIONS_TF.replace("AWSCC_BLOCK", block)
 
 
 def bridge_tf(

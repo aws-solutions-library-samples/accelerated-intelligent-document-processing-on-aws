@@ -26,8 +26,12 @@ when the stack is created, and this handler refuses any later change:
 An empty ``KeyArn`` on ``Create`` makes no API call: that is every default
 deployment, new or upgraded.
 
-Under the Terraform custom-resource bridge there is no CloudFormation stack, so
-the stack-status lookup answers "does not exist". The ``Update`` rule still
+Under the Terraform custom-resource bridge there is no CloudFormation stack, and
+the bridge says so in the stack id it sends (``.../stack/<name>/terraform``), so
+the lookup answers ``NO_STACK`` without calling CloudFormation. That matters
+where a service control policy denies ``cloudformation:*`` to every principal:
+the call would fail with ``AccessDenied`` rather than "does not exist", and a
+supplied key would be refused. The ``Update`` rule still
 applies there; the "added to an existing stack" rule cannot be decided and is
 skipped, and Terraform's own plan guard refuses the deletion of the
 deployment's key that setting the variable on an existing module would plan.
@@ -55,6 +59,10 @@ FAILED = "FAILED"
 #: The stack-status lookup's answer when there is no CloudFormation stack
 #: (the Terraform bridge), as distinct from a lookup that failed.
 NO_STACK = "NO_STACK"
+
+#: The last segment of the stack id the Terraform bridge sends
+#: (``terraform/bridge/index.py``). A CloudFormation stack id ends in a UUID.
+TERRAFORM_STACK_ID_SUFFIX = "/terraform"
 
 CHANGE_REFUSED = (
     "CustomerManagedKmsKeyArn is fixed when the stack is created and cannot be "
@@ -157,6 +165,8 @@ def decide(
 
 def _stack_status(cfn: Any) -> Callable[[str], str]:
     def lookup(stack_id: str) -> str:
+        if stack_id.endswith(TERRAFORM_STACK_ID_SUFFIX):
+            return NO_STACK
         try:
             return cfn.describe_stacks(StackName=stack_id)["Stacks"][0]["StackStatus"]
         except ClientError as e:

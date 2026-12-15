@@ -365,7 +365,7 @@ def test_every_bridge_takes_the_stack_key_and_logs_to_the_logging_bucket(
     # the stack creates (#2016).
     root_key = (
         "(local.c_use_supplied_kms_key ? var.customer_managed_kms_key_arn : "
-        "one(awscc_kms_key.customer_managed_encryption_key[*].arn))"
+        "one(aws_kms_key.customer_managed_encryption_key[*].arn))"
     )
     for bridge in bridges:
         text = bridge.read_text()
@@ -398,7 +398,7 @@ def test_every_bridge_takes_the_stack_key_and_logs_to_the_logging_bucket(
     for name in ("cfn_bridge_kms_key_arn", "cfn_bridge_access_log_bucket"):
         assert re.search(rf"^\s*{name}\s+= (?!null)", main_tf, re.M), name
     key = re.search(
-        r'resource "awscc_kms_key" "customer_managed_encryption_key" \{(.*?)\n\}\n',
+        r'resource "aws_kms_key" "customer_managed_encryption_key" \{(.*?)\n\}\n',
         main_tf,
         re.S,
     )
@@ -521,10 +521,10 @@ def test_the_generated_module_names_no_partition(variant, tmp_path):
 
 
 def test_only_account_wide_names_carry_the_region(standard_module):
-    """IAM role names are unique across an account, so the same stack name in two
-    regions would collide; the region joins their hash. Every other generated
-    name is unique within a region, and adding the region there would rename,
-    and so replace, a function or table on upgrade."""
+    """IAM role, policy and instance-profile names are unique across an account,
+    so the same stack name in two regions would collide; the region joins their
+    hash. Every other generated name is unique within a region, and adding the
+    region there would rename, and so replace, a function or table on upgrade."""
     roles, others = 0, []
     for module in _modules(standard_module):
         text = _module_text(module)
@@ -534,7 +534,11 @@ def test_only_account_wide_names_carry_the_region(standard_module):
             kind, label, body = m.groups()
             for line in re.findall(r"^\s*name\s+= .*md5\(.*$", body, re.M):
                 regional = "local.pseudo.region" in line
-                if kind == "aws_iam_role":
+                if kind in (
+                    "aws_iam_role",
+                    "aws_iam_policy",
+                    "aws_iam_instance_profile",
+                ):
                     roles += 1
                     assert regional, f"{module.name}:{label}"
                 elif regional:
@@ -714,7 +718,7 @@ def test_only_the_stage_destination_drops_the_log_group_arn_suffix(variant, tmp_
         line.strip()
         for module in _modules(root)
         for block in re.split(r"\n(?=resource )", _module_text(module))
-        if block.startswith('resource "awscc_apigateway_stage"')
+        if block.startswith('resource "aws_api_gateway_stage"')
         for line in block.splitlines()
         if "destination_arn" in line
     ]
@@ -754,30 +758,28 @@ def _braced(text: str, opener: str) -> str:
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
 def test_every_security_header_the_policy_can_carry_is_set(variant, tmp_path):
-    """#1997: awscc stores a ``security_headers_config`` member the
-    configuration leaves unset as an empty object, and sends it back on every
-    in-place update; Cloud Control then refuses the update because the empty
-    object lacks its required keys (measured for ``xss_protection``). So the
-    first change to the policy after a deployment failed ``terraform apply``.
-    Setting every member keeps an empty object out of state. A member a newer
-    awscc schema adds fails here until the template sets it."""
+    """#1997: the template sets every ``SecurityHeadersConfig`` member, which on
+    the awscc path kept an empty object (which Cloud Control refuses on update)
+    out of state. The aws mapping must carry each of them as its block, so a
+    deployment adopted from awscc keeps every header it had; the members are
+    read from the vendored awscc schema, the registry's list of them."""
     members = _security_header_members()
     assert "xss_protection" in members, members
     blocks = [
         block
         for module in _modules(_translate(tmp_path / "m", variant))
         for block in re.split(r"\n(?=resource |data |module )", _module_text(module))
-        if block.startswith('resource "awscc_cloudfront_response_headers_policy"')
+        if block.startswith('resource "aws_cloudfront_response_headers_policy"')
     ]
     # Only the standard variant serves the UI through CloudFront (headless has
     # no UI, govcloud serves it through API Gateway).
     assert len(blocks) == (1 if variant is None else 0), len(blocks)
     for block in blocks:
-        config = _braced(block, "security_headers_config = {")
-        unset = [m for m in members if not re.search(rf"^\s*{m}\s+= \{{", config, re.M)]
+        config = _braced(block, "security_headers_config {")
+        unset = [m for m in members if not re.search(rf"^\s*{m} \{{", config, re.M)]
         assert not unset, unset
         # The header the template documents: X-XSS-Protection: 0.
-        xss = _braced(config, "xss_protection = {")
+        xss = _braced(config, "xss_protection {")
         lines = xss[1:-1].strip().splitlines()
         assert sorted(re.sub(r"\s+=", " =", ln.strip()) for ln in lines) == [
             "override = true",
