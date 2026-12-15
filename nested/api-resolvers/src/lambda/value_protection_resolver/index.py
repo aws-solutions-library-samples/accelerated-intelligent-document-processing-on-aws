@@ -222,6 +222,8 @@ def protect_edits(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]
             "caller": _caller(event),
         },
     )
+    if result.get("status") == "expired":
+        return {"status": "expired"}
     tokens = result.get("tokens")
     if not isinstance(tokens, list) or len(tokens) != len(cleaned):
         raise RuntimeError(

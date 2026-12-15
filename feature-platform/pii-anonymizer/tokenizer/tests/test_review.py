@@ -158,3 +158,23 @@ def test_an_edit_does_not_extend_the_vaults_retention(aws):
     assert {
         int(i["expiresAt"]) for i in items if i["sk"] in ("META",) or "0002" in i["sk"]
     } == {before}
+
+
+def test_edits_after_retention_are_refused_not_stored_expired(aws):
+    _, vault, audit = aws
+    _seed(vault, expires_in=-60)
+    before = len(vault.scan()["Items"])
+    out = review.protect_edits(
+        {
+            "documentId": DOC,
+            "edits": [{"value": "Janet Smith", "previous": "[PII_NAME_0001]"}],
+            "caller": CALLER,
+        },
+        vault_table=vault,
+        audit_table=audit,
+        retention_days=30,
+    )
+    assert out == {"status": "expired"}
+    assert len(vault.scan()["Items"]) == before, "no token minted"
+    (record,) = audit.scan()["Items"]
+    assert record["action"] == "tokenize" and record["expired"] == 1

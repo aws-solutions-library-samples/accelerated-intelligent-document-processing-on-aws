@@ -184,6 +184,8 @@ def check_configuration(
         h
         for h in hooks
         if h.get("enabled") is not False
+        # The dispatcher drops an entry with no arn, so it would run nothing.
+        and bool(h.get("arn"))
         and (
             h.get("featureId") == FEATURE_ID or (hook_arn and h.get("arn") == hook_arn)
         )
@@ -420,6 +422,10 @@ def run_post_ocr(
     }
     for pid, art in loaded.items():
         mint_tokens(art["raw_text"], spans[pid], vault, pid)
+    # Saved before any page is rewritten, so a failure part-way through the pages
+    # leaves no token in the Output bucket that the vault cannot restore.
+    expires_at = int((now or time.time()) + buckets.retention_days * 86400)
+    store.save(vault, expires_at)
 
     per_page: Dict[str, int] = {}
     for pid, art in loaded.items():
@@ -445,7 +451,7 @@ def run_post_ocr(
             )
         per_page[pid] = result.token_count
 
-    expires_at = int((now or time.time()) + buckets.retention_days * 86400)
+    # Again for the spellings the rewrite recorded; the expiry is the one above.
     store.save(vault, expires_at)
     counts: Dict[str, int] = {}
     for record in vault.by_token.values():
@@ -484,6 +490,8 @@ def run_postprocessing(
 ) -> Dict[str, Any]:
     document = load_document(clients.s3, event.get("document"))
     document_id = str(document.get("id") or document.get("input_key") or "")
+    if not document_id:
+        raise ValueError("the document has no id, so its vault cannot be found")
     vault = DynamoVaultStore(clients.vault_table).load(document_id)
     sections_out = []
     unresolved = 0

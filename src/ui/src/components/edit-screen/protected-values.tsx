@@ -39,6 +39,14 @@ const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
  * part holds real values throughout, so there is no field-by-field way to turn it
  * back into tokens, and none of the view's edits are applied.
  */
+/** The document's real values passed their retention period before the edits were applied. */
+export class ExpiredValuesError extends Error {
+  constructor() {
+    super(); // Never shown: the editor shows its expired notice instead.
+    this.name = 'ExpiredValuesError';
+  }
+}
+
 export class StructuralEditError extends Error {
   constructor() {
     super(); // Never shown: the editor maps this class to its own message.
@@ -363,6 +371,7 @@ export const useProtectedValues = ({
       const next = await applyRevealedEdits(data, baseline, revealed, async (edits) => {
         const r = await client.graphql({ query: protectReviewEdits, variables: { objectKey, edits: JSON.stringify(edits) } });
         const out = parse(r.data?.protectReviewEdits) as { status?: string; tokens?: string[] } | null;
+        if (out?.status === 'expired') throw new ExpiredValuesError();
         if (out?.status !== 'ok' || !out.tokens || out.tokens.length !== edits.length) {
           throw new Error('edits were not protected');
         }
@@ -372,7 +381,8 @@ export const useProtectedValues = ({
       setBaseline(revealed);
       return next;
     } catch (e) {
-      setStatus(e instanceof StructuralEditError ? 'structural' : 'error');
+      if (e instanceof ExpiredValuesError) setStatus('expired');
+      else setStatus(e instanceof StructuralEditError ? 'structural' : 'error');
       return null;
     } finally {
       setBusy(false);
