@@ -320,8 +320,10 @@ edges:
     docs:
       - docs/extensions/pii-anonymizer.md#enabling-it--the-config-pairing-wizard
     ux_gap: >-
-      No story or flow opens the anonymizer's Config Pairing wizard; the extension's
-      pages are not part of the story catalogue or the MR UX flows.
+      No story or flow pairs profiles through the anonymizer's Config Pairing wizard.
+      set-up-placeholder-processing opens the wizard only for its Tokenize and restore
+      mode, which builds one profile and no pair, and the MR UX flows do not cover the
+      extension's pages.
 
   health-review-uses-discovery:
     between: [sample-health-insurance-review, discovery, configuration]
@@ -476,11 +478,8 @@ edges:
     tests:
       - nested/api-resolvers/src/lambda/value_protection_resolver/test_index.py
       - feature-platform/pii-anonymizer/tokenizer/tests/test_review.py
-    ux_gap: >-
-      No story or flow reveals real values. Flow 5.1 lists the section editor, but it
-      edits a document that holds no tokens and signs in a user outside PiiRevealer,
-      so the Show real values toggle is never offered. Covering it needs a
-      tokenize-mode document and a reviewer in that group.
+    stories:
+      - see-real-values
 
   pipeline-hooks:
     between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
