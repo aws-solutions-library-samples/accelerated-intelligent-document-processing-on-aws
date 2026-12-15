@@ -18,8 +18,9 @@ under partition key ``documentId``:
 
 * ``TOKEN#<token>`` — ``entityType``, ``firstSpelling``, ``spellings`` (list of
   ``{page, text}``), ``keyHash``.
-* ``KEY#<sha256 of the normalized value>`` — ``token``, the reverse lookup that lets
-  an edit made in review be converted back to an existing token.
+* ``KEY#<sha256 of the normalized value>`` — ``token``. Written by earlier versions
+  and still read; the lookup by value is now rebuilt from each ``TOKEN#`` item's
+  ``keyHash``, so nothing writes it.
 * ``META`` — ``counters`` per entity type.
 
 Every item carries ``expiresAt`` (epoch seconds) for the table's TTL.
@@ -122,8 +123,8 @@ class TokenVault:
         digest = key_hash(self.document_id, normalized)
         token = self.by_key.get(digest)
         if token is not None and token not in self.by_token:
-            # TTL deletes a KEY#/TOKEN# pair one item at a time, so a vault loaded
-            # near its expiry can hold a key whose token is gone: mint afresh.
+            # A KEY# item written by an earlier version can outlive its TOKEN#
+            # item (TTL deletes one item at a time): mint afresh.
             del self.by_key[digest]
             token = None
         if token is None:
@@ -217,14 +218,6 @@ class DynamoVaultStore:
                         else {}
                     ),
                     "keyHash": record.key_hash,
-                    "expiresAt": expires_at,
-                }
-            )
-            items.append(
-                {
-                    "documentId": vault.document_id,
-                    "sk": f"KEY#{record.key_hash}",
-                    "token": token,
                     "expiresAt": expires_at,
                 }
             )
