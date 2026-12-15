@@ -64,9 +64,9 @@ Authorization is enforced at multiple layers:
 > (see §5) a primary control rather than a nice-to-have.
 >
 > **Shape of that surface:** **245** operations reach the single route —
-> 45 through `FIELD_FUNCTION_MAP` (an SSM-published field→Lambda map), **188**
+> 46 through `FIELD_FUNCTION_MAP` (an SSM-published field→Lambda map), **189**
 > through `FIELD_ALIASES` onto shared resolvers, and **11** served in-process by
-> `ddb_direct` (the former AppSync VTL resolvers). Those add to 244 rather than
+> `ddb_direct` (the former AppSync VTL resolvers). Those add to 246 rather than
 > 245 because `getCircuitBreakerStatus` is in both the function map and
 > `ddb_direct`; the distinct union is 245, matching
 > `scripts/api_rbac_expectations.yaml` entry for entry. `ddb_direct` is the one place

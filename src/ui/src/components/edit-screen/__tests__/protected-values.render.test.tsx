@@ -45,3 +45,25 @@ describe('the Show real values toggle', () => {
     expect(screen.queryByText('Show real values')).toBeNull();
   });
 });
+
+describe('the save contract', () => {
+  it('reports no pending edits and hands the working copy to Save when nothing was revealed', async () => {
+    role.groups = ['Reviewer', 'PiiRevealer'];
+    let view: ReturnType<typeof useProtectedValues> | null = null;
+    const Probe = () => {
+      view = useProtectedValues({
+        objectKey: 'doc.pdf',
+        sectionId: '1',
+        data: tokenized,
+        setData: () => {},
+        pageIds: ['1'],
+        readOnly: false,
+      });
+      return null;
+    };
+    renderWithIntl(<Probe />);
+    expect(view!.pendingEdits).toBe(false);
+    expect(view!.blocksSectionChange).toBeNull();
+    await expect(view!.applyPending()).resolves.toBe(tokenized);
+  });
+});

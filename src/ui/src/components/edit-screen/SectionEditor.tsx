@@ -608,8 +608,13 @@ const SectionEditor = ({
     setIsSaving(true);
     setError(null);
     try {
+      // Edits made while real values are shown live outside the working copy until they
+      // are turned back into tokens; do that first, so Save stores them and never a
+      // real value. A refusal saves nothing (the view shows why).
+      const base = protectedValues.pendingEdits ? await protectedValues.applyPending() : localData;
+      if (!base) return false;
       // The server records the field edits (the section's `_editHistory` and the document's history).
-      const dataToSave: Record<string, unknown> = { ...localData };
+      const dataToSave: Record<string, unknown> = { ...base };
       const stored = await onSave(selectedSection.sectionId, dataToSave);
       const saved = (stored as Record<string, unknown> | undefined) ?? dataToSave;
       setLocalData(saved);
@@ -641,6 +646,7 @@ const SectionEditor = ({
   }, [autosaveMs, hasChanges, isReadOnly, isSaving, localData]);
 
   const handleDiscard = () => {
+    protectedValues.reset();
     if (originalJson !== null) {
       setLocalData(JSON.parse(originalJson));
     }
@@ -652,7 +658,8 @@ const SectionEditor = ({
     () => (evaluation?.baseline ? diffLeafPaths(evaluation.originalBaseline, evaluation.baseline) : new Map()),
     [evaluation?.baseline, evaluation?.originalBaseline],
   );
-  const isDirty = hasChanges || baselineChanges.size > 0;
+  // Edits to real values count, so the leave-page guard and the bar's Save see them.
+  const isDirty = hasChanges || baselineChanges.size > 0 || protectedValues.pendingEdits;
 
   useEffect(() => {
     if (onDirtyChange) onDirtyChange(isDirty);

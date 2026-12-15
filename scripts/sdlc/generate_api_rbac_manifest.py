@@ -172,8 +172,16 @@ def cognito_group_names(template_text: str) -> set[str]:
         # grants a permission, not a role, and is left out. Holding only such a
         # group must not satisfy ANY_GROUP, or it would admit every operation
         # open to "any role" (the PiiRevealer group is the case). The marker is
-        # looked for between this resource's Type line and its GroupName.
-        if re.search(r"^\s+idp:group-kind:\s*capability\s*$", rest[: gm.start()], re.M):
+        # looked for in the whole resource block, from its logical-id line to the
+        # next resource, because Metadata may sit above or below Type.
+        starts = list(
+            re.finditer(r"^  [A-Za-z0-9]+:\s*$", template_text[: m.start()], re.M)
+        )
+        block_start = starts[-1].start() if starts else 0
+        after = re.search(r"^  [A-Za-z0-9]+:\s*$", rest, re.M)
+        block_end = m.end() + (after.start() if after else len(rest))
+        block = template_text[block_start:block_end]
+        if re.search(r"^\s+idp:group-kind:\s*capability\s*$", block, re.M):
             continue
         names.add(gm.group(1))
     return names

@@ -1218,3 +1218,13 @@ def test_no_operation_admits_a_capability_group_on_its_own(expectations):
         if isinstance(groups, list) and "PiiRevealer" in groups
     ]
     assert admitting == []
+
+
+def test_the_capability_marker_counts_above_the_type_line():
+    """Metadata may precede Type in a resource; the marker still excludes the group."""
+    above_type = (
+        "  B:\n    Metadata:\n      idp:group-kind: capability\n"
+        "    Type: AWS::Cognito::UserPoolGroup\n    Properties:\n      GroupName: Extra\n"
+        "  C:\n    Type: AWS::Cognito::UserPoolGroup\n    Properties:\n      GroupName: Viewer\n"
+    )
+    assert gen.cognito_group_names(above_type) == {"Viewer"}
