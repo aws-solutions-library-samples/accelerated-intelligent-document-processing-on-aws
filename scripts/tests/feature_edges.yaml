@@ -450,6 +450,38 @@ edges:
     tests:
       - scripts/tests/test_scope_lookup_fail_closed.py
 
+  value-protection:
+    between: [review-queues, pii-anonymizer]
+    summary: >-
+      The section editor's "Show real values" view and the value-protection
+      resolver call the provider a profile names in its value_protection section
+      (the PII tokenizer), through a grant on functions tagged idp:feature-id, to
+      reveal tokens and to turn a reviewer's edits back into tokens.
+    contract:
+      - kind: iam-grant
+        detail: lambda:InvokeFunction on functions tagged idp:feature-id
+      - kind: host-api
+        detail: the reveal and tokenize actions and their responses
+    sides:
+      review-queues:
+        - nested/api-resolvers/src/lambda/value_protection_resolver/**
+        - src/ui/src/components/edit-screen/protected-values.tsx
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/review.py
+        - feature-platform/pii-anonymizer/tokenizer/handler.py
+    sites:
+      - grant:nested/api-resolvers/template.yaml:ValueProtectionResolverFunction:lambda:InvokeFunction
+    docs:
+      - docs/extensions/pii-anonymizer.md#reviewing-with-real-values
+    tests:
+      - nested/api-resolvers/src/lambda/value_protection_resolver/test_index.py
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_review.py
+    ux_gap: >-
+      No story or flow reveals real values. Flow 5.1 lists the section editor, but it
+      edits a document that holds no tokens and signs in a user outside PiiRevealer,
+      so the Show real values toggle is never offered. Covering it needs a
+      tokenize-mode document and a reviewer in that group.
+
   pipeline-hooks:
     between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
     summary: >-

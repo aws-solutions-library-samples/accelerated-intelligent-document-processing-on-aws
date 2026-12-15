@@ -43,6 +43,7 @@ import {
 import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import PageImageViewer from '../common/PageImageViewer';
 import FormFieldRenderer from '../document-viewer/FormFieldRenderer';
+import { useProtectedValues } from './protected-values';
 import JSONEditorTab from '../document-viewer/JSONEditorTab';
 import { valueSourceLabel } from '../common/labels';
 import { SectionClassEvaluation } from '../common/ClassMismatchIndicator';
@@ -566,6 +567,25 @@ const SectionEditor = ({
     return pages;
   }, [pages, splitPageIndices, sectionPageIds]);
   const pageIds = useMemo(() => sectionPages.map((p) => p.Id), [sectionPages]);
+  // "Show real values" for a tokenized section. The working copy (localData), which is
+  // what is saved, keeps the tokens; the hook holds the revealed copy.
+  const protectedPageIds = useMemo(() => pageIds.map(String), [pageIds]);
+  const protectedValues = useProtectedValues({
+    objectKey,
+    sectionId: selectedSection?.sectionId ?? null,
+    data: localData,
+    setData: setLocalData,
+    pageIds: protectedPageIds,
+    readOnly: isReadOnly,
+  });
+  const shownInference = protectedValues.shown
+    ? ((protectedValues.data?.inference_result as Record<string, unknown> | undefined) ?? null)
+    : inferenceResult;
+  const updateShownInference = (newValue: Record<string, unknown>) => {
+    if (!protectedValues.shown) return updateInferenceResult(newValue);
+    if (isReadOnly || !protectedValues.data) return;
+    protectedValues.setData({ ...protectedValues.data, inference_result: newValue });
+  };
 
   const documentClassType = (localData?.document_class as Record<string, unknown> | undefined)?.type as string | undefined;
 
@@ -588,8 +608,13 @@ const SectionEditor = ({
     setIsSaving(true);
     setError(null);
     try {
+      // Edits made while real values are shown live outside the working copy until they
+      // are turned back into tokens; do that first, so Save stores them and never a
+      // real value. A refusal saves nothing (the view shows why).
+      const base = protectedValues.pendingEdits ? await protectedValues.applyPending() : localData;
+      if (!base) return false;
       // The server records the field edits (the section's `_editHistory` and the document's history).
-      const dataToSave: Record<string, unknown> = { ...localData };
+      const dataToSave: Record<string, unknown> = { ...base };
       const stored = await onSave(selectedSection.sectionId, dataToSave);
       const saved = (stored as Record<string, unknown> | undefined) ?? dataToSave;
       setLocalData(saved);
@@ -612,15 +637,24 @@ const SectionEditor = ({
   // Autosave: a debounce, not a poll — it fires once, autosaveMs after the last edit.
   const saveRef = useRef(handleSave);
   saveRef.current = handleSave;
+  // Edits made while real values are shown count too: handleSave turns them into
+  // tokens before it saves, so the timer never stores a real value, and the screen's
+  // "saving your latest edits" state clears as it does for any other edit.
+  // Not after a failed conversion: each attempt is a server call and an audit record,
+  // and the notice tells the reviewer to choose Apply edits to retry.
+  // Ordinary edits included: every save converts the pending real-value edits first,
+  // so a failed conversion would otherwise be retried through them.
+  const autosavePending = !protectedValues.applyFailed && (hasChanges || protectedValues.pendingEdits);
   useEffect(() => {
-    if (!autosaveMs || !hasChanges || isReadOnly || isSaving) return undefined;
+    if (!autosaveMs || !autosavePending || isReadOnly || isSaving) return undefined;
     const timer = window.setTimeout(() => {
       void saveRef.current();
     }, autosaveMs);
     return () => window.clearTimeout(timer);
-  }, [autosaveMs, hasChanges, isReadOnly, isSaving, localData]);
+  }, [autosaveMs, autosavePending, isReadOnly, isSaving, localData, protectedValues.data]);
 
   const handleDiscard = () => {
+    protectedValues.reset();
     if (originalJson !== null) {
       setLocalData(JSON.parse(originalJson));
     }
@@ -632,7 +666,8 @@ const SectionEditor = ({
     () => (evaluation?.baseline ? diffLeafPaths(evaluation.originalBaseline, evaluation.baseline) : new Map()),
     [evaluation?.baseline, evaluation?.originalBaseline],
   );
-  const isDirty = hasChanges || baselineChanges.size > 0;
+  // Edits to real values count, so the leave-page guard and the bar's Save see them.
+  const isDirty = hasChanges || baselineChanges.size > 0 || protectedValues.pendingEdits;
 
   useEffect(() => {
     if (onDirtyChange) onDirtyChange(isDirty);
@@ -678,7 +713,16 @@ const SectionEditor = ({
     if (!request) return;
     setPendingFocus(request);
     if (request.sectionId && request.sectionId !== selectedSectionId && sections.some((s) => s.sectionId === request.sectionId)) {
-      setSelectedSectionId(request.sectionId);
+      const target = request.sectionId;
+      if (protectedValues.pendingEdits) {
+        // Changing section resets the real-values view. Save its edits first (as
+        // tokens); if that is refused, stay, and the view says why.
+        void saveRef.current().then((saved) => {
+          if (saved) setSelectedSectionId(target);
+        });
+      } else {
+        setSelectedSectionId(target);
+      }
     }
   }, [request?.nonce, request?.sectionId, request?.fieldPath]);
   useEffect(() => {
@@ -762,6 +806,7 @@ const SectionEditor = ({
   const filterValues: FilterValue[] = ['none', 'confidence-alerts', ...(evaluation?.available ? (['eval-mismatches'] as const) : [])];
   const widgetButtons = (
     <SpaceBetween direction="horizontal" size="xs" alignItems="center">
+      {protectedValues.controls}
       {evaluation?.available && (
         <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
           <Toggle
@@ -776,7 +821,8 @@ const SectionEditor = ({
       )}
       <ButtonDropdown
         ariaLabel={intl.formatMessage(messages.sectionAriaLabel, { section: currentSection?.label ?? '' })}
-        disabled={sections.length < 2}
+        disabled={sections.length < 2 || !!protectedValues.blocksSectionChange}
+        disabledReason={protectedValues.blocksSectionChange ?? undefined}
         expandToViewport
         items={sectionOptions.map((o) => ({
           id: o.value,
@@ -836,9 +882,10 @@ const SectionEditor = ({
           </Box>
         )}
         {pagesNotice}
-        {!pagesLoading && sectionPages.length > 0 && (
-          <PageImageViewer pageIds={pageIds} documentPages={sectionPages} activeFieldGeometry={activeFieldGeometry} />
-        )}
+        {protectedValues.originalPages ??
+          (!pagesLoading && sectionPages.length > 0 && (
+            <PageImageViewer pageIds={pageIds} documentPages={sectionPages} activeFieldGeometry={activeFieldGeometry} />
+          ))}
         {noGeometry && (
           <Box variant="small" color="text-body-secondary">
             {noGeometry}
@@ -862,6 +909,7 @@ const SectionEditor = ({
                 label: intl.formatMessage(messages.tabVisual),
                 content: (
                   <SpaceBetween size="s">
+                    {protectedValues.notice}
                     {classSlot && classSlot(ctx)}
                     {/* The class comparison is shown whenever a baseline exists: the
                           per-field comparison stays behind Show Evaluation. */}
@@ -907,8 +955,8 @@ const SectionEditor = ({
                         )}
                         <FormFieldRenderer
                           fieldKey="Document Data"
-                          value={inferenceResult}
-                          onChange={updateInferenceResult}
+                          value={shownInference}
+                          onChange={updateShownInference}
                           isReadOnly={isReadOnly}
                           onFieldFocus={handleFieldFocus}
                           onFieldDoubleClick={handleFieldFocus}
@@ -949,9 +997,9 @@ const SectionEditor = ({
                 label: intl.formatMessage(messages.tabJson),
                 content: (
                   <JSONEditorTab
-                    predictionData={localData}
+                    predictionData={protectedValues.shown ? protectedValues.data : localData}
                     baselineData={baselineData}
-                    isReadOnly={isReadOnly}
+                    isReadOnly={isReadOnly || protectedValues.shown}
                     onPredictionChange={(data) => setLocalData(data)}
                     onBaselineChange={canEditBaseline && evaluation ? (data) => evaluation.setBaseline(data) : undefined}
                     showBaseline={comparing}

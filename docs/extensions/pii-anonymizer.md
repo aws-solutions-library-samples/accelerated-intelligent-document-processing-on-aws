@@ -272,6 +272,10 @@ postprocessing:
   arn: <PiiTokenizerFunctionArn>
   featureId: pii-anonymizer
   onError: fail
+value_protection:
+  enabled: true
+  arn: <PiiTokenizerFunctionArn>
+  featureId: pii-anonymizer
 ```
 
 The profile must use Pipeline mode (`use_bda: false`) and the Textract OCR backend.
@@ -279,13 +283,51 @@ In `text_only` mode, remove `{DOCUMENT_IMAGE}` from the classification, extracti
 and confidence prompts and set classification `modality.images: false`: the models
 would receive only the placeholder image, which costs tokens and tells them nothing.
 
+### Reviewing with real values
+
+The review screens read the host's results, so by default every reviewer sees tokens
+and the protected page image. A reviewer in the
+[`PiiRevealer`](../rbac.md#piirevealer-real-values-in-place-of-pii-tokens) group, who
+also holds a review role, gets a **Show real values** toggle in the section editor on
+any section that holds a token:
+
+- **The fields show the real values,** with the spelling from the page the field was
+  extracted from, and the page pane shows the **original page images** (for at most 200 pages; the view says how many more have none).
+- **Edits are converted back to tokens.** An edit made in this view is sent to the
+  tokenizer, which returns the vault's token for a value it already holds or mints a new
+  one, and only the token is written into the section. A correction that changes only case, spacing or separators keeps the value's token and is the spelling restored from then on. If the conversion fails for a reason a retry can fix (the call was throttled or failed), the edits stay in the view and **Apply edits** can be pressed again; if it cannot succeed (retention passed, nothing is stored, value protection is not set up, or a value the view cannot turn back into a token), the view closes and says the edits were not applied. That happens when you choose
+  **Apply edits** or turn the view off. The draft that is saved, and autosaved, never
+  holds a real value. An edit to a field that held no token is applied as typed. An
+  edited field that holds text around tokens becomes one new token as a whole, because
+  text typed beside a restored value may itself be personal data.
+- **Rows holding tokens cannot be added or removed in this view.** The edits are then
+  not applied, and the editor says so. Add or remove rows with real values turned off.
+- **Every opening is recorded** in the extension's `RevealAuditTable`, with the
+  document, the reviewer's Cognito `sub`, the action and counts (pages and the distinct tokens a reveal asked for), and no values. Records
+  are kept for a year.
+- **After the retention period** the toggle shows a warning instead of values, and edits not yet applied in the view are refused with the same warning rather than saved as tokens nothing can restore.
+- **The JSON tab is read-only** while real values are shown.
+
+The toggle needs the profile's `value_protection` section to name the tokenizer. The
+`preprocessing` check does not require it, because leaving it out withholds real values
+rather than exposing them: without it, turning the toggle on says real values are not
+set up for the profile, withdraws the toggle, and reviewers see tokens only. A document
+with no stored real values at all (past retention with every record removed, or never
+stored) shows a "not available" warning; the two cases cannot be told apart once the
+records are gone.
+
+```yaml
+value_protection:
+  enabled: true
+  arn: <PiiTokenizerFunctionArn>
+  featureId: pii-anonymizer
+```
+
 ### Limits
 
 - **Evaluation compares tokens with your baseline.** A baseline holding real values
   does not match the tokenized results; compare against the restored results
   instead.
-- **Human review shows tokens.** The review screens read the host's results, which
-  hold tokens, and show the protected page image.
 - **The original file is kept in the Input bucket**, where host operations that read
   the Input bucket can reach it.
 - **A document is tokenized in one invocation** of the tokenizer function, which has

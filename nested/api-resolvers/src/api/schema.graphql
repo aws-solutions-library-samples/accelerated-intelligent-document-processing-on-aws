@@ -3162,6 +3162,13 @@ type Mutation {
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
+  # Converts values typed in the real-values view back to tokens before the draft
+  # is saved: edits is a list of {value, previous}, previous being the token the
+  # field held. Same checks as revealProtectedValues.
+  protectReviewEdits(objectKey: String!, edits: AWSJSON!): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Author", "Reviewer"]
+    )
   saveReviewDraft(objectKey: String!, cycleId: String!, sectionId: String!, data: AWSJSON!, baseRevision: Int): ReviewDraft
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
@@ -3515,6 +3522,17 @@ type Query @aws_cognito_user_pools @aws_iam {
   getFilePresignedUrls(files: [FilePresignRequest!]!): FilePresignedUrlsResponse
     @aws_cognito_user_pools(
       cognito_groups: ["Admin", "Annotator", "Author", "Reviewer", "Viewer"]
+    )
+  # The review screen's real-values view for a document whose profile has value
+  # protection (PII tokenize-and-restore mode): content is the section JSON the
+  # screen shows, returned with each token replaced by its value, with short-lived
+  # URLs for the original images of pageIds (at most 200; pageImagesOmitted counts
+  # the rest). Needs a review role AND the
+  # PiiRevealer group (checked in the resolver), and the document in scope. Every
+  # call is audited by the provider.
+  revealProtectedValues(objectKey: String!, content: AWSJSON!, pageIds: [String]): AWSJSON
+    @aws_cognito_user_pools(
+      cognito_groups: ["Admin", "Author", "Reviewer"]
     )
   # The execution input and step history name the document and the S3 location of
   # its full state, so an assigned group is required. The resolver's two per-object

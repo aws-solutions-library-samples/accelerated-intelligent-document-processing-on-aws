@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.4 |
+| **Document Version** | 1.5 |
 | **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Feature** | `preprocessing` pipeline hook + bundled PII Anonymization extension |
@@ -158,8 +158,8 @@ flowchart TD
 | **Affected Components** | `TokenVaultTable`, `RestrictedBucket`, `PiiTokenizerFunction` |
 | **Mitigations** | Both stores are **feature-owned** and outside the host's buckets, so the host's object-read operations (UI.T06) cannot reach them; only the tokenizer's role is granted them. Both are encrypted with the main stack's customer-managed key; the bucket denies non-TLS access, blocks public access and logs server access to a separate bucket. Both expire after `TokenizeRetentionDays`, one parameter for all of them, and the vault has **no point-in-time recovery** so an expired value cannot be restored from a backup. Error messages name tokens, never values. |
 | **Status** | **Partially Mitigated.** |
-| **Residual risk** | No user-facing operation reveals real values yet; when one is added it must be scope-checked and audited. A principal with the tokenizer role's permissions can read everything here. |
-| **Evidence** | `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_postprocessing_writes_the_restored_result_to_the_restricted_bucket`; `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_a_residual_value_fails_closed`; `feature-platform/pii-anonymizer/tokenizer/tests/test_template.py::test_the_restricted_stores_are_encrypted_expiring_and_tls_only` |
+| **Residual risk** | Reviewers reveal real values through `revealProtectedValues` and `protectReviewEdits`, which require a review role **and** the `PiiRevealer` capability group (kept out of `ANY_GROUP`, so it admits nothing alone), the document in the caller's profile scope, and a profile naming the provider; the provider records each call without values. The original page images it signs are bearer URLs for 300 seconds. A principal with the tokenizer role's permissions can read everything here. |
+| **Evidence** | `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_postprocessing_writes_the_restored_result_to_the_restricted_bucket`; `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_a_residual_value_fails_closed`; `feature-platform/pii-anonymizer/tokenizer/tests/test_template.py::test_the_restricted_stores_are_encrypted_expiring_and_tls_only`; `nested/api-resolvers/src/lambda/value_protection_resolver/test_index.py::test_reveal_needs_a_review_role_and_the_revealer_group`; `scripts/sdlc/tests/test_api_rbac_groupless_and_annotator.py::test_no_operation_admits_a_capability_group_on_its_own`; `feature-platform/pii-anonymizer/tokenizer/tests/test_review.py::test_reveal_restores_values_and_signs_the_original_images` |
 
 ### PII.T07: Original Content Survives Tokenization (tokenize-and-restore mode)
 
@@ -207,7 +207,7 @@ flowchart TD
 | Re-entrancy guard trusts the `submission-source` value intake records | PII.T02 | **Accepted** — a principal with direct Input-bucket write is trusted as the hook |
 | `onError: fail` not enforced for redaction hooks | PII.T03 | **Open** — recommend validating at config-import for this feature. Tokenize mode checks its own entries at `preprocessing`, but that check is advisory unless the `preprocessing` entry already declares `onError: fail`: a refusal from an entry set to `continue` is logged and the document proceeds |
 | Detection misses are not tokenized | PII.T07 | **Accepted, documented** — add custom patterns for identifier formats the other methods miss |
-| No reveal operation for real values in review | PII.T06 | **Open** — must be scope-checked and audited when added |
+| Original page image URLs are bearer capabilities | PII.T06 | **Accepted** — 300-second lifetime, issued only after the reveal checks |
 | No live test for out-of-scope mapping denial | PII.T04 | **Open** — add to feature tests |
 | `allowedConfigVersions` partitioning undercut by UI.T06 | PII.T05 | **Partially addressed** — the object-read path now applies `allowedConfigVersions` to the Configuration-bucket key *and* to the document owning an Input/Output-bucket key, and the browser's Identity Pool role grants no S3, so the partitioning is no longer readable around for a **scoped** caller; an unscoped one is unaffected, which is UI.T06's residual |
 | Feature flagged **experimental** | All | Expected to harden before GA |

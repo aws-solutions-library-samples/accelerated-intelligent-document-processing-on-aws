@@ -8347,6 +8347,90 @@
     "message": "Les données extraites ne peuvent pas être modifiées dans cette file d’attente. Si une valeur est erronée, libérez l’élément ou rejetez le document, et indiquez le motif.",
     "sourceHash": "6e1d071bdc6f9f88"
   },
+  "editScreen.protectedValues.applyBeforeSwitching": {
+    "message": "Choisissez Appliquer les modifications avant d’ouvrir une autre section, pour conserver vos modifications des valeurs réelles.",
+    "sourceHash": "24864a3b928ec06f"
+  },
+  "editScreen.protectedValues.applyEdits": {
+    "message": "Appliquer les modifications",
+    "sourceHash": "5d6201e3714b181e"
+  },
+  "editScreen.protectedValues.applyFailedBody": {
+    "message": "Rien n’a été enregistré et vos modifications sont conservées ici. Choisissez Appliquer les modifications pour réessayer.",
+    "sourceHash": "09d8d2833a55cf2e"
+  },
+  "editScreen.protectedValues.applyFailedHeader": {
+    "message": "Vos modifications n’ont pas pu être converties en jetons",
+    "sourceHash": "d460232c2c8d1999"
+  },
+  "editScreen.protectedValues.editsDiscardedBody": {
+    "message": "Les modifications faites pendant l’affichage des valeurs réelles n’ont pas été appliquées, et réessayer ne les appliquera pas.",
+    "sourceHash": "2c6413418cfd301e"
+  },
+  "editScreen.protectedValues.errorBody": {
+    "message": "Rien n’a été modifié. Réessayez ou demandez à un administrateur de vérifier vos accès.",
+    "sourceHash": "e7c5eb12272ea67d"
+  },
+  "editScreen.protectedValues.errorHeader": {
+    "message": "Impossible d’afficher les valeurs réelles",
+    "sourceHash": "18ef2777cddad6f7"
+  },
+  "editScreen.protectedValues.expiredBody": {
+    "message": "Les valeurs réelles de ce document ont été supprimées à la fin de leur période de conservation. Les champs affichent des jetons.",
+    "sourceHash": "c94f0ed9437cbe30"
+  },
+  "editScreen.protectedValues.expiredHeader": {
+    "message": "Les valeurs réelles ne sont plus disponibles",
+    "sourceHash": "8cd5cac493244302"
+  },
+  "editScreen.protectedValues.notProtectedBody": {
+    "message": "L’affichage des valeurs réelles n’est pas configuré pour le profil de configuration de ce document; les champs affichent donc des jetons.",
+    "sourceHash": "e390d89c92964287"
+  },
+  "editScreen.protectedValues.originalPageAlt": {
+    "message": "Page originale {page}",
+    "sourceHash": "593161bbc207c0a1"
+  },
+  "editScreen.protectedValues.originalPagesHeader": {
+    "message": "Pages originales",
+    "sourceHash": "fc8ae16449442658"
+  },
+  "editScreen.protectedValues.pagesOmitted": {
+    "message": "{omitted, plural, one {# page de plus n’a} other {# pages de plus n’ont}} pas d’image originale ici : l’affichage présente les originaux de 200 pages au plus.",
+    "sourceHash": "3b7865bac25c461d"
+  },
+  "editScreen.protectedValues.revealedBody": {
+    "message": "L’ouverture de cet affichage a été enregistrée. Les modifications que vous faites ici sont reconverties en jetons lorsque vous choisissez Appliquer les modifications ou désactivez les valeurs réelles; les valeurs réelles ne sont jamais enregistrées.",
+    "sourceHash": "1c0763420672bade"
+  },
+  "editScreen.protectedValues.revealedHeader": {
+    "message": "Les valeurs réelles sont affichées",
+    "sourceHash": "4ee07c01d9e288bf"
+  },
+  "editScreen.protectedValues.revealing": {
+    "message": "Chargement des valeurs réelles",
+    "sourceHash": "49886910f3ae40ea"
+  },
+  "editScreen.protectedValues.showRealValues": {
+    "message": "Afficher les valeurs réelles",
+    "sourceHash": "529c4dbe56b636a9"
+  },
+  "editScreen.protectedValues.structuralBody": {
+    "message": "Des lignes ou des champs contenant des jetons ont été ajoutés ou supprimés pendant l’affichage des valeurs réelles; aucune des modifications faites dans cet affichage n’a donc été appliquée. Ajoutez ou supprimez des lignes lorsque les valeurs réelles sont masquées, puis affichez-les pour modifier les valeurs.",
+    "sourceHash": "4a728e05a3f97661"
+  },
+  "editScreen.protectedValues.unavailableBody": {
+    "message": "Aucune valeur réelle n’est conservée pour ce document : leur période de conservation est terminée, ou elles n’ont jamais été conservées. Les champs affichent des jetons.",
+    "sourceHash": "90efdafefcf55a5b"
+  },
+  "editScreen.protectedValues.unavailableHeader": {
+    "message": "Les valeurs réelles ne sont pas disponibles",
+    "sourceHash": "b152f0211398df95"
+  },
+  "editScreen.protectedValues.unresolvedBody": {
+    "message": "Certains champs contiennent un jeton qui n’a pas pu être rétabli; ils affichent donc le jeton.",
+    "sourceHash": "94f0dc2c16feef18"
+  },
   "editScreen.sectionEditor.baselineHint": {
     "message": "Ce document a une référence d’évaluation. Activez <b>Afficher l’évaluation</b> pour comparer chaque champ à celle-ci, et pas seulement la classe.",
     "sourceHash": "fdf40e58cf927ae8"

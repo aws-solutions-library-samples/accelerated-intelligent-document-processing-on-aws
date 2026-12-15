@@ -83,6 +83,9 @@ class TokenRecord:
     first_spelling: str
     key_hash: str
     spellings: List[Dict[str, Any]] = field(default_factory=list)
+    #: A spelling a reviewer typed for this value (a case or spacing correction).
+    #: It wins over the OCR spellings on every page when the value is restored.
+    reviewed_spelling: Optional[str] = None
 
     def add_spelling(self, text: str, page: Optional[str]) -> bool:
         entry = {"page": page, "text": text}
@@ -92,6 +95,8 @@ class TokenRecord:
         return True
 
     def spelling_for_page(self, page: Optional[str]) -> str:
+        if self.reviewed_spelling:
+            return self.reviewed_spelling
         if page is not None:
             for entry in self.spellings:
                 if entry.get("page") == page:
@@ -177,6 +182,7 @@ class DynamoVaultStore:
                 first_spelling=str(item.get("firstSpelling") or ""),
                 key_hash=str(item.get("keyHash") or ""),
                 spellings=list(item.get("spellings") or []),
+                reviewed_spelling=item.get("reviewedSpelling") or None,
             )
             vault.by_token[token] = record
             if record.key_hash:
@@ -198,6 +204,11 @@ class DynamoVaultStore:
                     "entityType": record.entity_type,
                     "firstSpelling": record.first_spelling,
                     "spellings": record.spellings,
+                    **(
+                        {"reviewedSpelling": record.reviewed_spelling}
+                        if record.reviewed_spelling
+                        else {}
+                    ),
                     "keyHash": record.key_hash,
                     "expiresAt": expires_at,
                 }

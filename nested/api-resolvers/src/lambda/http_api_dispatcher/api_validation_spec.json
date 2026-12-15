@@ -2502,6 +2502,24 @@
         }
       ]
     },
+    "protectReviewEdits": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "edits",
+          "non_null": true,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "publishCircuitBreakerStatus": {
       "args": [
         {
@@ -3090,6 +3108,31 @@
           "name": "input",
           "non_null": false,
           "type": "AWSJSON"
+        }
+      ]
+    },
+    "revealProtectedValues": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "content",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": true,
+          "name": "pageIds",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },

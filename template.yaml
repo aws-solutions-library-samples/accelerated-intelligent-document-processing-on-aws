@@ -265,6 +265,16 @@ Parameters:
       (Optional) The group name in your external IdP that should map to the Cognito Viewer role.
       For example: IDP-Viewers
 
+  ExternalIdPPiiRevealerGroupName:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) The group name in your external IdP that should map to the Cognito PiiRevealer
+      group, which lets a reviewer see real values in place of PII tokens on documents processed
+      in the PII Anonymization extension's tokenize-and-restore mode. It grants no role: the user
+      also needs a role group. Leave empty to manage PiiRevealer membership by hand; setting it
+      makes the IdP authoritative for PiiRevealer membership at each fresh sign-in.
+
   ExternalIdPAutoLogin:
     Type: String
     Default: "false"
@@ -1729,6 +1739,7 @@ Metadata:
           - ExternalIdPReviewerGroupName
           - ExternalIdPAnnotatorGroupName
           - ExternalIdPViewerGroupName
+          - ExternalIdPPiiRevealerGroupName
           - ExternalIdPAutoLogin
           - ExternalIdPEmailMutable
       - Label:
@@ -15416,6 +15427,7 @@ Resources:
           REVIEWER_GROUP_NAME: !Ref ExternalIdPReviewerGroupName
           ANNOTATOR_GROUP_NAME: !Ref ExternalIdPAnnotatorGroupName
           VIEWER_GROUP_NAME: !Ref ExternalIdPViewerGroupName
+          PIIREVEALER_GROUP_NAME: !Ref ExternalIdPPiiRevealerGroupName
           # The only provider whose assertions may grant groups. The trigger
           # requires the signing-in user to be linked to it before it reads
           # custom:idp_groups.
@@ -15846,6 +15858,24 @@ Resources:
       Description: Viewers - read-only access to documents and configuration
       GroupName: Viewer
       Precedence: 4
+      UserPoolId: !Ref UserPool
+
+  # A permission, not a role: it lets a reviewer see real values where a document
+  # processed in the PII Anonymization extension's tokenize-and-restore mode shows
+  # tokens, and nothing else. The metadata below keeps it out of ANY_GROUP
+  # (scripts/sdlc/generate_api_rbac_manifest.py), so holding only this group admits
+  # no operation; the reveal resolver checks for it on top of a role group.
+  PiiRevealerGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Metadata:
+      idp:group-kind: capability
+    Properties:
+      Description: >-
+        PII Revealers: may see real values in place of PII tokens in review, on
+        documents processed in tokenize-and-restore mode. Grants no role; combine
+        with Reviewer, Author or Admin. Every reveal is audited.
+      GroupName: PiiRevealer
+      Precedence: 10
       UserPoolId: !Ref UserPool
 
   AdminUserToGroupAttachment:

@@ -1,0 +1,3 @@
+query RevealProtectedValues($objectKey: String!, $content: AWSJSON!, $pageIds: [String]) {
+  revealProtectedValues(objectKey: $objectKey, content: $content, pageIds: $pageIds)
+}
