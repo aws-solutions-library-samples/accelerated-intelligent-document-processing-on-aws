@@ -285,7 +285,7 @@ any section that holds a token:
   extracted from, and the page pane shows the **original page images**.
 - **Edits are converted back to tokens.** An edit made in this view is sent to the
   tokenizer, which returns the vault's token for a value it already holds or mints a new
-  one, and only the token is written into the section. That happens when you choose
+  one, and only the token is written into the section. A correction that changes only case, spacing or separators keeps the value's token and is the spelling restored from then on. If the conversion fails, the edits stay in the view and **Apply edits** can be pressed again. That happens when you choose
   **Apply edits** or turn the view off. The draft that is saved, and autosaved, never
   holds a real value. An edit to a field that held no token is applied as typed. In a
   field that holds text around tokens, the tokens are kept when only the surrounding

@@ -197,3 +197,23 @@ def test_a_punctuation_only_edit_is_written_as_typed(aws):
         retention_days=30,
     )
     assert out == {"status": "ok", "tokens": ["-", "  "]}
+
+
+def test_a_case_only_correction_keeps_the_token_and_is_restored(aws):
+    _, vault, audit = aws
+    _seed(vault)
+    out = review.protect_edits(
+        {
+            "documentId": DOC,
+            "edits": [{"value": "Jane SMITH", "previous": "[PII_NAME_0001]"}],
+            "caller": CALLER,
+        },
+        vault_table=vault,
+        audit_table=audit,
+        retention_days=30,
+    )
+    assert out["tokens"] == ["[PII_NAME_0001]"]
+    stored = DynamoVaultStore(vault).load(DOC)
+    assert stored.record("[PII_NAME_0001]").spelling_for_page("3") == "Jane SMITH"
+    (record,) = audit.scan()["Items"]
+    assert record["respelled"] == 1 and record["minted"] == 0

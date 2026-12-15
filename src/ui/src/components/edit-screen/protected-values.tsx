@@ -66,6 +66,8 @@ const messages = defineMessages<{
   errorHeader: NoMessageValues;
   errorBody: NoMessageValues;
   structuralBody: NoMessageValues;
+  applyFailedHeader: NoMessageValues;
+  applyFailedBody: NoMessageValues;
   unresolvedBody: NoMessageValues;
   originalPagesHeader: NoMessageValues;
   originalPageAlt: { readonly page: string };
@@ -118,6 +120,17 @@ const messages = defineMessages<{
     id: 'editScreen.protectedValues.errorBody',
     defaultMessage: 'Nothing was changed. Try again, or ask an administrator to check your access.',
     description: 'Body of the error shown when fetching real values, or converting edits back to tokens, failed.',
+  },
+  applyFailedHeader: {
+    id: 'editScreen.protectedValues.applyFailedHeader',
+    defaultMessage: 'Your edits could not be turned into tokens',
+    description:
+      'Header of the error shown, above the fields that still show real values, when converting the edits made there back to tokens failed (for example the service was briefly unavailable).',
+  },
+  applyFailedBody: {
+    id: 'editScreen.protectedValues.applyFailedBody',
+    defaultMessage: 'Nothing was saved, and your edits are kept here. Choose Apply edits to try again.',
+    description: 'Body of the error shown when converting edits made to real values back to tokens failed. The edits are still on screen.',
   },
   structuralBody: {
     id: 'editScreen.protectedValues.structuralBody',
@@ -334,6 +347,9 @@ export const useProtectedValues = ({
   const [images, setImages] = useState<Record<string, string>>({});
   const [unresolved, setUnresolved] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Converting the edits back to tokens failed for a reason a retry can fix; the
+  // view and its edits stay, with an error above them.
+  const [applyFailed, setApplyFailed] = useState(false);
 
   // Another section, or another document, starts hidden.
   useEffect(() => {
@@ -341,6 +357,7 @@ export const useProtectedValues = ({
     setRevealed(null);
     setBaseline(null);
     setImages({});
+    setApplyFailed(false);
   }, [objectKey, sectionId]);
 
   const dirty = revealed !== null && JSON.stringify(revealed) !== JSON.stringify(baseline);
@@ -391,10 +408,14 @@ export const useProtectedValues = ({
       });
       setData(next);
       setBaseline(revealed);
+      setApplyFailed(false);
       return next;
     } catch (e) {
       if (e instanceof ExpiredValuesError) setStatus('expired');
-      else setStatus(e instanceof StructuralEditError ? 'structural' : 'error');
+      else if (e instanceof StructuralEditError) setStatus('structural');
+      // Anything else (a throttled or failed call) may succeed on a retry, so the
+      // reviewer's edits stay on screen instead of being dropped with the view.
+      else setApplyFailed(true);
       return null;
     } finally {
       setBusy(false);
@@ -406,6 +427,7 @@ export const useProtectedValues = ({
     setRevealed(null);
     setBaseline(null);
     setImages({});
+    setApplyFailed(false);
   }, []);
 
   const hide = useCallback(async () => {
@@ -451,6 +473,12 @@ export const useProtectedValues = ({
     notice = (
       <Alert type="error" header={<FormattedMessage {...messages.errorHeader} />}>
         <FormattedMessage {...(status === 'structural' ? messages.structuralBody : messages.errorBody)} />
+      </Alert>
+    );
+  } else if (shown && applyFailed) {
+    notice = (
+      <Alert type="error" header={<FormattedMessage {...messages.applyFailedHeader} />}>
+        <FormattedMessage {...messages.applyFailedBody} />
       </Alert>
     );
   } else if (shown) {
