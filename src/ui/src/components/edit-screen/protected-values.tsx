@@ -41,7 +41,7 @@ const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
  */
 export class StructuralEditError extends Error {
   constructor() {
-    super('a structural edit to tokenized values cannot be protected');
+    super(); // Never shown: the editor maps this class to its own message.
     this.name = 'StructuralEditError';
   }
 }
