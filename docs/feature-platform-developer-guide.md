@@ -684,6 +684,13 @@ document at `PreprocessingHookFailed`, on every
 deployment whether or not a hook is registered, because a configuration that cannot be
 read there cannot be known to carry no gate.
 
+This makes the hooks dispatcher a dependency of every document, including on a stack
+with no hooks registered: if the dispatcher function cannot run at all (throttled
+account concurrency, a broken deployment of it), both the hook state and its policy
+check fail, and documents fail at their first hook point, `postprocessing` included,
+where the outputs are already written. To be told when this happens, alarm on failed
+executions whose error is `HookFailClosed` or that end in `PreprocessingHookFailed`.
+
 Two consequences for hook authors. First, the caught name is the exception
 class's `__name__` as the Lambda runtime reports it in the function-error
 payload's `errorType`; renaming `HookFatalError` without also renaming it in the
