@@ -104,7 +104,16 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
       ? [{ key: 'custom_patterns', value: opts.customPatterns.trim() }]
       : []),
   ];
-  ocr.postHook = [{ ...hook, order: 0, enabled: true, args }, ...otherOcrHooks];
+  // The dispatcher runs post-OCR hooks by (order, featureId), not list position, with
+  // a missing order counting as 100, so the tokenizer takes an order below every
+  // other hook's: a hook at order 0 named "audit-export" would otherwise run first
+  // and read untokenized text.
+  const orders = otherOcrHooks.map((h) => {
+    const n = Number(h?.order ?? 100);
+    return Number.isFinite(n) ? Math.trunc(n) : 100;
+  });
+  const order = Math.min(0, ...orders.map((n) => n - 1));
+  ocr.postHook = [{ ...hook, order, enabled: true, args }, ...otherOcrHooks];
 
   if (opts.imageMode === 'masked') {
     const features = ((ocr.features as { name: string }[] | undefined) ?? []).filter(Boolean);

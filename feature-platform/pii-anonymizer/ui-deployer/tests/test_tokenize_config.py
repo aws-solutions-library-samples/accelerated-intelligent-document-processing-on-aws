@@ -141,3 +141,20 @@ def test_the_cheap_pattern_checks_still_block() -> None:
     (problems,) = _run([("customPatternProblems", [text])])
     joined = " ".join(problems["value"])
     assert "needs a name" in joined and "nests a quantifier" in joined
+
+
+@pytest.mark.unit
+def test_the_tokenizer_sorts_ahead_of_every_other_ocr_hook() -> None:
+    others = [
+        {"featureId": "audit-export", "arn": "arn:a", "order": 0},
+        {"featureId": "early", "arn": "arn:b", "order": -5},
+        {"featureId": "unordered", "arn": "arn:c"},
+    ]
+    hooks = _profile({"ocr": {"backend": "textract", "postHook": others}})["config"]
+    hooks = hooks["ocr"]["postHook"]
+
+    def key(h):
+        return (h.get("order", 100), h["featureId"])
+
+    assert sorted(hooks, key=key)[0]["featureId"] == "pii-anonymizer"
+    assert hooks[0]["order"] == -6
