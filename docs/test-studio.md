@@ -378,12 +378,12 @@ During stack deployment, the system automatically:
 
 #### Corresponding Config
 
-Use with: the stack-managed `extractbenchpro` profile (`config_library/managed_config/extractbenchpro/config.yaml`), which Test Studio selects for both test sets. The profile holds one document class per document, built from the document's own JSON Schema. Each class matches its document by file name (`x-aws-idp-document-name-regex`) and section splitting is disabled, so classification makes no model call and a run measures extraction alone. Numbers are scored with `NUMERIC_EXACT` and other values with `EXACT`. `benchmarks/harness/extractbenchpro_config.py` regenerates the profile from the dataset.
+Use with: the stack-managed `extractbenchpro` profile (`config_library/managed_config/extractbenchpro/config.yaml`), which Test Studio selects for both test sets. The profile holds one document class per document, built from the document's own JSON Schema. Each class matches its document by file name (`x-aws-idp-document-name-regex`) and section splitting is disabled, so classification makes no model call and a run measures extraction alone. Extraction uses Claude Sonnet 5.5, whose 1M-token window lets a long document go to the model in one request; the default extraction model id is held to 200,000 tokens. Numbers are scored with `NUMERIC_EXACT` and other values with `EXACT`. `benchmarks/harness/extractbenchpro_config.py` regenerates the profile from the dataset.
 
 #### Limits
 
 - The accelerator's evaluation scores the values only. The dataset's own metric, unified value F1, and its grounding scores come from the [ExtractBench evaluator](https://github.com/run-llama/ExtractBench), so the two sets of numbers are not directly comparable.
-- Simple extraction sends a whole document in one request, and a long document with page images can exceed the model's input window. Advanced extraction splits a long section across requests.
+- Simple extraction sends a whole document in one request. Bedrock rejects a request whose page images add up to about 31 MB, with the message "Input is too long for requested model", whatever the model's window; a long scanned document can reach that. Smaller page images (`extraction.image.target_width` and `target_height`) keep the request under it. Advanced extraction splits a long section across requests, but a value that needs a chart or rule from another part of the document can be lost.
 - The long single pages are single images many feet long. OCR and the page image see them at a resolution far below the printed scale.
 
 ---

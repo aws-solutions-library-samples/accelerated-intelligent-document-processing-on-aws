@@ -54,9 +54,15 @@ description: "Managed config for the ExtractBenchPro and ExtractBenchPro-Stratif
 notes: >-
   ExtractBench Pro settings for pipeline mode. One document class per document, matched
   by file name, so classification makes no model call and the runs measure extraction.
-  Every file is one document (sectionSplitting disabled). Summarization and rule
-  validation are disabled. Source: HuggingFace llamaindex/ExtractBenchPro (Apache-2.0).
+  Every file is one document (sectionSplitting disabled). Extraction uses Claude Sonnet
+  5.5. Summarization and rule validation are disabled. Source: HuggingFace
+  llamaindex/ExtractBenchPro (Apache-2.0).
 use_bda: false
+# Sonnet 5.5 has a 1M-token window by default, so a long document fits in one
+# simple-mode request. The default extraction id, us.anthropic.claude-sonnet-5, is
+# held to 200,000 tokens. The deploy-time swap maps this id for EU and GovCloud stacks.
+extraction:
+  model: us.anthropic.claude-sonnet-5-5
 classification:
   document_shape:
     sectionSplitting: disabled
