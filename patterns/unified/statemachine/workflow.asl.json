@@ -584,7 +584,7 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": "$.HookResults.postOcr.error",
+          "ResultPath": "$.HookResults.postOcr.policyError",
           "Next": "PostStepHookUnconfirmedFailed"
         }
       ],
@@ -774,7 +774,7 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": "$.HookResults.postClassification.error",
+          "ResultPath": "$.HookResults.postClassification.policyError",
           "Next": "PostStepHookUnconfirmedFailed"
         }
       ],
@@ -1215,7 +1215,7 @@
                 "ErrorEquals": [
                   "States.ALL"
                 ],
-                "ResultPath": "$.HookResults.error",
+                "ResultPath": "$.HookResults.policyError",
                 "Next": "PostExtractionHookUnconfirmedFailed"
               }
             ],
@@ -1331,9 +1331,9 @@
           },
           "PostExtractionHookUnconfirmedFailed": {
             "Type": "Fail",
-            "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. The dispatch error is recorded under the hook point's HookResults entry (dispatchError) in the execution history. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
+            "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. Where the errors are, except at postSummarization (whose catchers keep the document clean): when the policy check answered, the hook's caught error is in the point's HookResults entry as dispatchError; when the policy check itself failed, the hook's caught error is in that entry's error field and the policy check's in its policyError field. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
             "Error": "HookFailClosed",
-            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. The caught error is in the execution history, on the hook state's TaskFailed event and, except at postSummarization, as dispatchError in that point's HookResults entry."
+            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. The caught errors are in the execution history, on the TaskFailed events of the hook state and, if it failed, its policy check; except at postSummarization they are also in that point's HookResults entry, as dispatchError when the policy check answered, or as error (the hook's) and policyError (the policy check's) when it did not."
           }
         }
       },
@@ -1789,7 +1789,7 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": "$.HookResults.postRuleValidation.error",
+          "ResultPath": "$.HookResults.postRuleValidation.policyError",
           "Next": "PostStepHookUnconfirmedFailed"
         }
       ],
@@ -2399,7 +2399,7 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": "$.HookResults.postprocessing.error",
+          "ResultPath": "$.HookResults.postprocessing.policyError",
           "Next": "PostStepHookUnconfirmedFailed"
         }
       ],
@@ -2446,9 +2446,9 @@
     },
     "PostStepHookUnconfirmedFailed": {
       "Type": "Fail",
-      "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. The dispatch error is recorded under the hook point's HookResults entry (dispatchError) in the execution history. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
+      "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. Where the errors are, except at postSummarization (whose catchers keep the document clean): when the policy check answered, the hook's caught error is in the point's HookResults entry as dispatchError; when the policy check itself failed, the hook's caught error is in that entry's error field and the policy check's in its policyError field. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
       "Error": "HookFailClosed",
-      "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the document was failed rather than continued as though the hook had succeeded. The caught error is in the execution history, on the hook state's TaskFailed event and, except at postSummarization, as dispatchError in that point's HookResults entry."
+      "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the document was failed rather than continued as though the hook had succeeded. The caught errors are in the execution history, on the TaskFailed events of the hook state and, if it failed, its policy check; except at postSummarization they are also in that point's HookResults entry, as dispatchError when the policy check answered, or as error (the hook's) and policyError (the policy check's) when it did not."
     },
     "WorkflowFailed": {
       "Type": "Fail",
