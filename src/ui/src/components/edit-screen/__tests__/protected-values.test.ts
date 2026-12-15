@@ -11,7 +11,11 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ groups: [] }) }));
 
-import { applyRevealedEdits, containsToken, leafChanges, restoredSpellings, StructuralEditError } from '../protected-values';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { applyRevealedEdits, containsToken, leafChanges, restoredSpellings, StructuralEditError, TOKEN_SOURCE } from '../protected-values';
 
 const tokenized = {
   inference_result: {
@@ -136,5 +140,23 @@ describe('restoredSpellings', () => {
 
   it('is null when the texts do not align', () => {
     expect(restoredSpellings('To [PII_NAME_0001].', 'From Jane.')).toBeNull();
+  });
+});
+
+describe('the token grammar', () => {
+  it('is the tokenizer TOKEN_RE, without its capture groups', () => {
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../..');
+    const vault = readFileSync(resolve(repoRoot, 'feature-platform/pii-anonymizer/tokenizer/pii_tokenize/vault.py'), 'utf8');
+    const python = /^TOKEN_RE = re\.compile\(r"(.+)"\)$/m.exec(vault)?.[1];
+    expect(python).toBeTruthy();
+    // Python groups capture the type and number; the UI needs only the match.
+    expect(python?.replace(/(?<!\\)[()]/g, '')).toBe(TOKEN_SOURCE);
+  });
+
+  it('refuses an edit where the server restored a value the view does not see as a token', async () => {
+    const held = { note: '[PII_NAME_00000000001]' };
+    const shown = { note: 'Jane Smith' };
+    const after = { note: 'Janet Smith' };
+    await expect(applyRevealedEdits(held, shown, after, vi.fn())).rejects.toThrow('not held as a recognised token');
   });
 });

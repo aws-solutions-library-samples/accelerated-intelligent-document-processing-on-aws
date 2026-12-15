@@ -27,8 +27,9 @@ export const PII_REVEALER_GROUP = 'PiiRevealer';
 /** The roles the reveal operations admit, on top of PII_REVEALER_GROUP. */
 export const REVEAL_ROLES = ['Admin', 'Author', 'Reviewer'];
 
-// Bounded like the tokenizer's TOKEN_RE: an entity type is at most 40 characters.
-const TOKEN_SOURCE = '\\[PII_[A-Z][A-Z0-9_]{0,39}?_\\d{4,9}\\]';
+// The tokenizer's TOKEN_RE, character for character: an entity type is at most 40
+// characters. protected-values.test.ts reads vault.py and fails if they differ.
+export const TOKEN_SOURCE = '\\[PII_[A-Z][A-Z0-9_]{0,39}?_\\d{4,9}\\]';
 const TOKEN = new RegExp(TOKEN_SOURCE);
 const ONLY_TOKEN = new RegExp(`^\\s*${TOKEN_SOURCE}\\s*$`);
 const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
@@ -256,6 +257,13 @@ export const applyRevealedEdits = async (
         tokenFields.push({ change, previous: current.match(TOKEN)?.[0] ?? '' });
       }
     } else {
+      // The edit is written as typed only where the server restored nothing: if the
+      // revealed copy differs from the working copy here, it held something this
+      // view does not recognise as a token, and writing the edit would save the
+      // real value. Refuse instead; nothing is applied.
+      if (JSON.stringify(getAt(revealedBaseline, change.path)) !== JSON.stringify(current)) {
+        throw new Error('a restored value is not held as a recognised token');
+      }
       next = setAt(next, change.path, change.value);
     }
   }
