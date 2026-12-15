@@ -8395,6 +8395,10 @@
     "message": "Pages originales",
     "sourceHash": "fc8ae16449442658"
   },
+  "editScreen.protectedValues.pagesOmitted": {
+    "message": "{omitted, plural, one {# page de plus n’a} other {# pages de plus n’ont}} pas d’image originale ici : l’affichage présente les originaux de 200 pages au plus.",
+    "sourceHash": "3b7865bac25c461d"
+  },
   "editScreen.protectedValues.revealedBody": {
     "message": "L’ouverture de cet affichage a été enregistrée. Les modifications que vous faites ici sont reconverties en jetons lorsque vous choisissez Appliquer les modifications ou désactivez les valeurs réelles; les valeurs réelles ne sont jamais enregistrées.",
     "sourceHash": "1c0763420672bade"

@@ -678,12 +678,13 @@ hook state's `TaskFailed` event in the execution history, and at every point but
 A configuration row that cannot be read, or that is absent for the version a document
 names, is never treated as "no hooks registered":
 the dispatcher raises `HookConfigUnreadable` instead. Every hook state retries it with
-backoff: three times at a post-step point, and five times (about a minute) at
-`preprocessing`, which has no second check behind it. After that, at a post-step point it reaches the policy check above,
+backoff, five times (about a minute) at every hook state. After that, at a post-step point it reaches the policy check above,
 which retries it again before failing the document; at `preprocessing` it fails the
 document at `PreprocessingHookFailed`, on every
 deployment whether or not a hook is registered, because a configuration that cannot be
-read there cannot be known to carry no gate.
+read there cannot be known to carry no gate. One absence is an answer rather than an
+unknown: with no active profile, the dispatcher falls back to `Config#default`, and if
+that row does not exist there are no hooks to run.
 
 This makes the hooks dispatcher a dependency of every document, including on a stack
 with no hooks registered: if the dispatcher function cannot run at all (throttled
