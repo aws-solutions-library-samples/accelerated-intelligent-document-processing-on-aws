@@ -297,10 +297,9 @@ any section that holds a token:
   tokenizer, which returns the vault's token for a value it already holds or mints a new
   one, and only the token is written into the section. A correction that changes only case, spacing or separators keeps the value's token and is the spelling restored from then on. If the conversion fails for a reason a retry can fix (the call was throttled or failed), the edits stay in the view and **Apply edits** can be pressed again; if it cannot succeed (retention passed, nothing is stored, value protection is not set up, or a value the view cannot turn back into a token), the view closes and says the edits were not applied. That happens when you choose
   **Apply edits** or turn the view off. The draft that is saved, and autosaved, never
-  holds a real value. An edit to a field that held no token is applied as typed. In a
-  field that holds text around tokens, the tokens are kept when only the surrounding
-  text changed; if a restored value in it was edited, the whole field becomes one new
-  token.
+  holds a real value. An edit to a field that held no token is applied as typed. An
+  edited field that holds text around tokens becomes one new token as a whole, because
+  text typed beside a restored value may itself be personal data.
 - **Rows holding tokens cannot be added or removed in this view.** The edits are then
   not applied, and the editor says so. Add or remove rows with real values turned off.
 - **Every opening is recorded** in the extension's `RevealAuditTable`, with the

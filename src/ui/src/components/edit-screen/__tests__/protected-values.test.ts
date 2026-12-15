@@ -19,7 +19,6 @@ import {
   applyRevealedEdits,
   containsToken,
   leafChanges,
-  restoredSpellings,
   StructuralEditError,
   TOKEN_SOURCE,
   UnrecognisedTokenError,
@@ -108,14 +107,16 @@ describe('applyRevealedEdits', () => {
     expect(next).toEqual(after);
   });
 
-  it('keeps the tokens of a mixed field when only the text around them changed', async () => {
+  it('tokenizes a mixed field whole when the text around its tokens changed', async () => {
     const mixed = { note: 'Paid [PII_NAME_0001] on account [PII_ACCOUNT_0001].' };
     const shown = { note: 'Paid Jane Smith on account 12345678.' };
-    const after = { note: 'Paid Jane Smith in full on account 12345678.' };
-    const protect = vi.fn();
+    // The reviewer typed a second person's name beside the restored one.
+    const after = { note: 'Paid Jane Smith and Ann Lee on account 12345678.' };
+    const protect = vi.fn().mockResolvedValue(['[PII_NAME_0009]']);
     const next = await applyRevealedEdits(mixed, shown, after, protect);
-    expect(next).toEqual({ note: 'Paid [PII_NAME_0001] in full on account [PII_ACCOUNT_0001].' });
-    expect(protect).not.toHaveBeenCalled();
+    expect(protect).toHaveBeenCalledWith([{ value: 'Paid Jane Smith and Ann Lee on account 12345678.', previous: '[PII_NAME_0001]' }]);
+    expect(next).toEqual({ note: '[PII_NAME_0009]' });
+    expect(JSON.stringify(next)).not.toContain('Ann Lee');
   });
 
   it('tokenizes a mixed field whole when a restored spelling also appears in new text', async () => {
@@ -143,21 +144,6 @@ describe('applyRevealedEdits', () => {
     after.inference_result.name = 'Janet Smith';
     const protect = vi.fn().mockRejectedValue(new Error('denied'));
     await expect(applyRevealedEdits(tokenized, revealed, after, protect)).rejects.toThrow('denied');
-  });
-});
-
-describe('restoredSpellings', () => {
-  it('maps each restored spelling to its token', () => {
-    expect(restoredSpellings('To [PII_NAME_0001], [PII_CITY_0001]', 'To Jane Smith, Springfield')).toEqual(
-      new Map([
-        ['Jane Smith', '[PII_NAME_0001]'],
-        ['Springfield', '[PII_CITY_0001]'],
-      ]),
-    );
-  });
-
-  it('is null when the texts do not align', () => {
-    expect(restoredSpellings('To [PII_NAME_0001].', 'From Jane.')).toBeNull();
   });
 });
 
