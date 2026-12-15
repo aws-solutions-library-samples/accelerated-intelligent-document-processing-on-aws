@@ -187,6 +187,29 @@ def _runs_before_tokenizer(
     )
 
 
+def _unqualified(arn: str) -> str:
+    """A Lambda ARN without a version or alias qualifier."""
+    parts = str(arn).split(":")
+    return ":".join(parts[:7]) if len(parts) > 7 else str(arn)
+
+
+def _is_tokenizer(hook: Dict[str, Any], hook_arn: str) -> bool:
+    """Whether a hook entry invokes this tokenizer function.
+
+    Matched on the ARN: ``featureId`` is configuration any extension's entry can
+    carry, so an old redaction hook with ``featureId: pii-anonymizer`` at
+    ``postprocessing`` must not count as the restore. The dispatcher drops an
+    entry with no ``arn``, so such an entry runs nothing. ``featureId`` is used
+    only when the invoking ARN is unknown.
+    """
+    arn = hook.get("arn")
+    if not arn:
+        return False
+    if hook_arn:
+        return _unqualified(arn) == _unqualified(hook_arn)
+    return hook.get("featureId") == FEATURE_ID
+
+
 def check_configuration(
     document: Dict[str, Any], config: Dict[str, Any], hook_arn: str
 ) -> List[str]:
@@ -211,10 +234,7 @@ def check_configuration(
         for h in hooks
         if h.get("enabled") is not False
         # The dispatcher drops an entry with no arn, so it would run nothing.
-        and bool(h.get("arn"))
-        and (
-            h.get("featureId") == FEATURE_ID or (hook_arn and h.get("arn") == hook_arn)
-        )
+        and _is_tokenizer(h, hook_arn)
     ]
     if not ours:
         problems.append("ocr.postHook does not run the PII tokenizer")
@@ -232,11 +252,7 @@ def check_configuration(
     pre_runs_tokenizer = (
         isinstance(pre, dict)
         and pre.get("enabled") is not False
-        and bool(pre.get("arn"))
-        and (
-            pre.get("featureId") == FEATURE_ID
-            or bool(hook_arn and pre.get("arn") == hook_arn)
-        )
+        and _is_tokenizer(pre, hook_arn)
     )
     if not pre_runs_tokenizer:
         problems.append("preprocessing does not run the PII tokenizer")
@@ -249,11 +265,7 @@ def check_configuration(
     runs_tokenizer = (
         isinstance(post, dict)
         and post.get("enabled") is not False
-        and bool(post.get("arn"))
-        and (
-            post.get("featureId") == FEATURE_ID
-            or bool(hook_arn and post.get("arn") == hook_arn)
-        )
+        and _is_tokenizer(post, hook_arn)
     )
     if not runs_tokenizer:
         problems.append(

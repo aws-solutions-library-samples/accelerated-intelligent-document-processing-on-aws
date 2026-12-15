@@ -256,7 +256,9 @@ mode is the tokenizer. To build the profile by hand instead, it needs the entrie
 
 A tokenize-mode profile needs three hook entries, each with the tokenizer
 function's ARN (the feature stack's `PiiTokenizerFunctionArn` output),
-`featureId: pii-anonymizer` and `onError: fail`:
+`featureId: pii-anonymizer` and `onError: fail`. The `preprocessing` check recognises
+an entry by its ARN, so the redaction hook's entry does not count even though it
+carries the same `featureId`:
 
 ```yaml
 preprocessing:

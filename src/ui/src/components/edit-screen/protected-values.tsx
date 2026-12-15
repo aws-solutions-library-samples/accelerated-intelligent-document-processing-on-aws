@@ -46,6 +46,18 @@ export class ExpiredValuesError extends Error {
 }
 
 /**
+ * The server restored a value where this view sees no token (a token a model wrote
+ * without its brackets, for example), so an edit there cannot be turned back into a
+ * token. The same data fails the same way on every retry, so the view is closed.
+ */
+export class UnrecognisedTokenError extends Error {
+  constructor() {
+    super(); // Never shown: the editor shows its generic notice instead.
+    this.name = 'UnrecognisedTokenError';
+  }
+}
+
+/**
  * An edit that adds, removes or reshapes something holding a token: rows added to
  * or removed from a list of tokenized values, for example. The revealed copy of that
  * part holds real values throughout, so there is no field-by-field way to turn it
@@ -303,7 +315,7 @@ export const applyRevealedEdits = async (
       // view does not recognise as a token, and writing the edit would save the
       // real value. Refuse instead; nothing is applied.
       if (JSON.stringify(getAt(revealedBaseline, change.path)) !== JSON.stringify(current)) {
-        throw new Error('a restored value is not held as a recognised token');
+        throw new UnrecognisedTokenError();
       }
       next = setAt(next, change.path, change.value);
     }
@@ -450,6 +462,8 @@ export const useProtectedValues = ({
     } catch (e) {
       if (e instanceof ExpiredValuesError) setStatus(e.state);
       else if (e instanceof StructuralEditError) setStatus('structural');
+      // Deterministic: a retry would fail identically, so close the view.
+      else if (e instanceof UnrecognisedTokenError) setStatus('error');
       // Anything else (a throttled or failed call) may succeed on a retry, so the
       // reviewer's edits stay on screen instead of being dropped with the view.
       else setApplyFailed(true);

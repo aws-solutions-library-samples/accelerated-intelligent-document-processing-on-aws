@@ -15,7 +15,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { applyRevealedEdits, containsToken, leafChanges, restoredSpellings, StructuralEditError, TOKEN_SOURCE } from '../protected-values';
+import {
+  applyRevealedEdits,
+  containsToken,
+  leafChanges,
+  restoredSpellings,
+  StructuralEditError,
+  TOKEN_SOURCE,
+  UnrecognisedTokenError,
+} from '../protected-values';
 
 const tokenized = {
   inference_result: {
@@ -167,6 +175,6 @@ describe('the token grammar', () => {
     const held = { note: '[PII_NAME_00000000001]' };
     const shown = { note: 'Jane Smith' };
     const after = { note: 'Janet Smith' };
-    await expect(applyRevealedEdits(held, shown, after, vi.fn())).rejects.toThrow('not held as a recognised token');
+    await expect(applyRevealedEdits(held, shown, after, vi.fn())).rejects.toBeInstanceOf(UnrecognisedTokenError);
   });
 });
