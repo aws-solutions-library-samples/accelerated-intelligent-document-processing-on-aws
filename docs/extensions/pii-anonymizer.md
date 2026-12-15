@@ -296,7 +296,7 @@ any section that holds a token:
 - **Every opening is recorded** in the extension's `RevealAuditTable`, with the
   document, the reviewer's Cognito `sub`, the action and counts (pages and the distinct tokens a reveal asked for), and no values. Records
   are kept for a year.
-- **After the retention period** the toggle shows a warning instead of values.
+- **After the retention period** the toggle shows a warning instead of values, and edits not yet applied in the view are refused with the same warning rather than saved as tokens nothing can restore.
 - **The JSON tab is read-only** while real values are shown.
 
 The toggle needs the profile's `value_protection` section to name the tokenizer:

@@ -168,6 +168,13 @@ def protect_edits(
     now = now if now is not None else time.time()
     store = DynamoVaultStore(vault_table)
     vault = store.load(document_id)
+    if _expired(vault, _meta_expiry(vault_table, document_id), now):
+        # A token minted now would carry the passed expiry and be deleted, leaving
+        # the document holding a token nothing can restore. Say so instead.
+        _audit(
+            audit_table, document_id, caller, "tokenize", edits=len(edits), expired=1
+        )
+        return {"status": "expired"}
     tokens: List[str] = []
     minted = 0
     for edit in edits:
@@ -195,4 +202,4 @@ def protect_edits(
     _audit(
         audit_table, document_id, caller, "tokenize", edits=len(edits), minted=minted
     )
-    return {"tokens": tokens}
+    return {"status": "ok", "tokens": tokens}

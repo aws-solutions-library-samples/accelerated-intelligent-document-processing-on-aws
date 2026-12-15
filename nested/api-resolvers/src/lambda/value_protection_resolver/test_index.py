@@ -212,6 +212,17 @@ def test_protect_edits_returns_one_token_per_edit(wired):
     ]
 
 
+def test_protect_edits_passes_on_an_expired_vault(wired):
+    wired["lambda"].response = {"status": "expired"}
+    event = _event(
+        "protectReviewEdits",
+        ["Admin", "PiiRevealer"],
+        objectKey="d",
+        edits=[{"value": "Jane"}],
+    )
+    assert index.lambda_handler(event, None) == {"status": "expired"}
+
+
 def test_protect_edits_refuses_a_short_answer(wired):
     wired["lambda"].response = {"tokens": ["[PII_NAME_0001]"]}
     edits = [{"value": "Jane"}, {"value": "Ann"}]
