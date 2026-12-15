@@ -350,6 +350,25 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
         ),
         (
             {},
+            {
+                **_GOOD_CONFIG,
+                "ocr": {
+                    "backend": "textract",
+                    "postHook": [
+                        {
+                            "featureId": "pii-anonymizer",
+                            "arn": "arn:hook",
+                            "onError": "fail",
+                            "order": 0,
+                        },
+                        {"featureId": "audit-export", "arn": "arn:other", "order": 0},
+                    ],
+                },
+            },
+            "runs before the PII tokenizer",
+        ),
+        (
+            {},
             {**_GOOD_CONFIG, "preprocessing": {**_PRE, "onError": "continue"}},
             "preprocessing must declare onError: fail",
         ),
