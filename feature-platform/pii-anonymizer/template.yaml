@@ -286,8 +286,10 @@ Resources:
   # extraction results (detokenized/). Kept out of the host's buckets because
   # the host scopes Output-bucket reads only for callers whose
   # allowedConfigVersions is set; for an unscoped caller (the default) any
-  # Output-bucket key is readable by anyone holding a role. Only this
-  # feature's roles can read here. Objects expire
+  # Output-bucket key is readable by anyone holding a role. No role but this
+  # feature's is granted access here; the bucket policy denies only insecure
+  # transport, so an account principal with broad s3:GetObject (an administrator,
+  # say) can still read it. Objects expire
   # after TokenizeRetentionDays, noncurrent versions with them.
   ###########################################################################
   RestrictedBucket:
