@@ -554,3 +554,24 @@ def test_every_policy_step_retries_an_unreadable_configuration(hook_state):
         f"the policy check behind {hook_state} must retry HookConfigUnreadable "
         f"before failing the run"
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hook_state", sorted(POST_STEP_HOOK_STATES))
+def test_a_policy_step_retries_no_less_than_its_hook_state(hook_state):
+    """Exhausting the policy step fails the document; the hook state's only leads to it."""
+    state, _catch_all, check, _decision, _siblings = _policy_route(hook_state)
+
+    def budget(st):
+        return {
+            err: r.get("MaxAttempts", 3)
+            for r in st.get("Retry", [])
+            for err in r.get("ErrorEquals", [])
+        }
+
+    hook, policy = budget(state), budget(check)
+    for error, attempts in hook.items():
+        assert policy.get(error, 0) >= attempts, (
+            f"{hook_state}'s policy step retries {error} {policy.get(error, 0)} "
+            f"times, fewer than the hook state's {attempts}"
+        )

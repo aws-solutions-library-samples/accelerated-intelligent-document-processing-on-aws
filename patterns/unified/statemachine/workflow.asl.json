@@ -536,7 +536,7 @@
     },
     "PostOcrHookPolicyStep": {
       "Type": "Task",
-      "Comment": "Reached only from PostOcrHook's States.ALL catcher: the postOcr dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postOcr declares onError: fail. The result lands where PostOcrHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostOcrHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to ClassificationStep, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate.",
+      "Comment": "Reached only from PostOcrHook's States.ALL catcher: the postOcr dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postOcr declares onError: fail. The result lands where PostOcrHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostOcrHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to ClassificationStep, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -567,7 +567,7 @@
             "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         },
         {
@@ -575,7 +575,7 @@
             "HookConfigUnreadable"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         }
       ],
@@ -726,7 +726,7 @@
     },
     "PostClassificationHookPolicyStep": {
       "Type": "Task",
-      "Comment": "Reached only from PostClassificationHook's States.ALL catcher: the postClassification dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postClassification declares onError: fail. The result lands where PostClassificationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostClassificationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to SelectAllSections, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate.",
+      "Comment": "Reached only from PostClassificationHook's States.ALL catcher: the postClassification dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postClassification declares onError: fail. The result lands where PostClassificationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostClassificationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to SelectAllSections, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -757,7 +757,7 @@
             "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         },
         {
@@ -765,7 +765,7 @@
             "HookConfigUnreadable"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         }
       ],
@@ -1166,7 +1166,7 @@
           },
           "PostExtractionHookPolicyStep": {
             "Type": "Task",
-            "Comment": "Reached only from PostExtractionHook's States.ALL catcher: the postExtraction dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postExtraction declares onError: fail. The result lands where PostExtractionHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostExtractionHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckAssessmentSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate.",
+            "Comment": "Reached only from PostExtractionHook's States.ALL catcher: the postExtraction dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postExtraction declares onError: fail. The result lands where PostExtractionHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostExtractionHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckAssessmentSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
             "Resource": "arn:${Partition}:states:::lambda:invoke",
             "Parameters": {
               "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -1198,7 +1198,7 @@
                   "Lambda.TooManyRequestsException"
                 ],
                 "IntervalSeconds": 2,
-                "MaxAttempts": 3,
+                "MaxAttempts": 5,
                 "BackoffRate": 2
               },
               {
@@ -1206,7 +1206,7 @@
                   "HookConfigUnreadable"
                 ],
                 "IntervalSeconds": 2,
-                "MaxAttempts": 3,
+                "MaxAttempts": 5,
                 "BackoffRate": 2
               }
             ],
@@ -1741,7 +1741,7 @@
     },
     "PostRuleValidationHookPolicyStep": {
       "Type": "Task",
-      "Comment": "Reached only from PostRuleValidationHook's States.ALL catcher: the postRuleValidation dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postRuleValidation declares onError: fail. The result lands where PostRuleValidationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostRuleValidationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to RoutingStep, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate.",
+      "Comment": "Reached only from PostRuleValidationHook's States.ALL catcher: the postRuleValidation dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postRuleValidation declares onError: fail. The result lands where PostRuleValidationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostRuleValidationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to RoutingStep, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -1772,7 +1772,7 @@
             "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         },
         {
@@ -1780,7 +1780,7 @@
             "HookConfigUnreadable"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         }
       ],
@@ -2057,7 +2057,7 @@
     },
     "PostSummarizationHookPolicyStep": {
       "Type": "Task",
-      "Comment": "Reached only from PostSummarizationHook's States.ALL catcher: the postSummarization dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postSummarization declares onError: fail. The result lands where PostSummarizationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostSummarizationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckEvaluationSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. At this point $ IS the document, so neither the hook state's catcher nor this step files the caught error anywhere ($ must stay the unmodified document); it is on the hook state's TaskFailed event in the execution history.",
+      "Comment": "Reached only from PostSummarizationHook's States.ALL catcher: the postSummarization dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postSummarization declares onError: fail. The result lands where PostSummarizationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostSummarizationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckEvaluationSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. At this point $ IS the document, so neither the hook state's catcher nor this step files the caught error anywhere ($ must stay the unmodified document); it is on the hook state's TaskFailed event in the execution history. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -2087,7 +2087,7 @@
             "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         },
         {
@@ -2095,7 +2095,7 @@
             "HookConfigUnreadable"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         }
       ],
@@ -2351,7 +2351,7 @@
     },
     "PostprocessingHookPolicyStep": {
       "Type": "Task",
-      "Comment": "Reached only from PostprocessingHook's States.ALL catcher: the postprocessing dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postprocessing declares onError: fail. The result lands where PostprocessingHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostprocessingHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to WorkflowComplete, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate.",
+      "Comment": "Reached only from PostprocessingHook's States.ALL catcher: the postprocessing dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postprocessing declares onError: fail. The result lands where PostprocessingHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostprocessingHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to WorkflowComplete, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -2382,7 +2382,7 @@
             "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         },
         {
@@ -2390,7 +2390,7 @@
             "HookConfigUnreadable"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         }
       ],
