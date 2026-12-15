@@ -1178,6 +1178,19 @@ Parameters:
       choice for almost all deployments. Only change if you need a custom
       hardened AMI. Ignored when DeployBastionHost=false.
 
+  # === Test Sets — one switch per pre-deployed benchmark test set ======
+  EnableTestSetExtractBenchPro:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to deploy the ExtractBench Pro benchmark from HuggingFace as two test
+      sets (ids extractbenchpro and extractbenchpro-stratified) with its managed
+      'extractbenchpro' configuration profile, which extracts with Claude Sonnet 5.5.
+      Default 'false': this benchmark is opt-in. Changing it to 'false' on an existing
+      stack stops the stack refreshing them; the test sets, their files and the profile
+      already deployed stay in place.
+
   # =========================================================================
   # === Feature Platform (optional) — BEGIN ================================
   # Everything between BEGIN/END markers may be lifted cleanly if the feature
@@ -1415,6 +1428,7 @@ Rules:
           integration and does not auto-provision an S3 VPC endpoint).
 
 Conditions:
+  DeployTestSetExtractBenchPro: !Equals [!Ref EnableTestSetExtractBenchPro, 'true']
   IsTenantIsolationStrict: !Equals [!Ref TenantIsolationMode, "Strict"]
   IsTenantGrantFromIdpClaim: !Equals [!Ref TenantGrantSource, "IdpClaim"]
   # Mirrors idp_common.config_scope.unscoped_is_denied: tenants granted from outside
@@ -1804,6 +1818,10 @@ Metadata:
           - LandingFeatureGroups
           - ConsoleTitle
       - Label:
+          default: "Test Sets (Test Studio)"
+        Parameters:
+          - EnableTestSetExtractBenchPro
+      - Label:
           default: "Workflows (optional)"
         Parameters:
           - EnableWorkflows
@@ -1823,6 +1841,8 @@ Metadata:
           - ManageApiGatewayAccountSettings
 
     ParameterLabels:
+      EnableTestSetExtractBenchPro:
+        default: "ExtractBench Pro (100 documents, plus a 26-document sample)"
       EnableWorkflows:
         default: "Enable Workflows"
       # --- Feature Platform ---
@@ -3695,6 +3715,7 @@ Resources:
                   ConfigPath,
                 ]
         ConfigLibraryHash: "<CONFIG_LIBRARY_HASH_TOKEN>"
+        EnableTestSetExtractBenchPro: !Ref EnableTestSetExtractBenchPro
         EnableXRayTracing: !Ref EnableXRayTracing
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         ReportingBucket: !If
@@ -5347,12 +5368,14 @@ Resources:
   ##########################################################################
 
   ExtractBenchProDeployerLogGroup:
+    Condition: DeployTestSetExtractBenchPro
     Type: AWS::Logs::LogGroup
     Properties:
       KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ExtractBenchProDeployerFunction:
+    Condition: DeployTestSetExtractBenchPro
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -5428,6 +5451,7 @@ Resources:
                 - !GetAtt ExtractBenchProDeployerLogGroup.Arn
 
   ExtractBenchProDeployment:
+    Condition: DeployTestSetExtractBenchPro
     Type: Custom::ExtractBenchProDeployer
     DependsOn:
       - TestSetBucket

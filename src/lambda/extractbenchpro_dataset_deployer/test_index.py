@@ -219,10 +219,47 @@ def test_a_document_that_fails_is_skipped_not_fatal(tmp_path):
         ),
         patch.object(mod, "PdfReader", return_value=SimpleNamespace(pages=[1])),
         patch.object(mod, "create_testset_record"),
+        patch.object(mod, "create_failed_testset_record"),
         patch.object(mod.tempfile, "mkdtemp", return_value=str(tmp_path)),
     ):
         result = mod.deploy_dataset("1.0", {mod.FULL_ID: "", mod.STRATIFIED_ID: ""})
     assert result["FileCount"] == 0 and result["SkippedCount"] == 1
+
+
+def test_a_partial_download_registers_no_stratified_sample(tmp_path):
+    # One document of eight fails. The sample is ranked within its subset, so
+    # drawing it from the other seven would pick different documents than a
+    # complete download does; the stratified set is marked FAILED instead.
+    cases = [
+        {
+            "id": f"charts_and_maps/doc_{i:02d}",
+            "category": "charts_and_maps",
+            "pdf": f"docs/charts_and_maps/doc_{i:02d}.pdf",
+            "expected_output": "{" if i == 3 else json.dumps({"v": list(range(i + 1))}),
+        }
+        for i in range(8)
+    ]
+    s3 = MagicMock()
+    with (
+        patch.object(mod, "s3_client", s3),
+        patch.object(mod, "load_cases", return_value=cases),
+        patch.object(
+            mod, "_download", side_effect=lambda p, d: Path(d).write_bytes(b"%PDF")
+        ),
+        patch.object(mod, "PdfReader", return_value=SimpleNamespace(pages=[1])),
+        patch.object(mod, "create_testset_record") as record,
+        patch.object(mod, "create_failed_testset_record") as failed,
+        patch.object(mod.tempfile, "mkdtemp", return_value=str(tmp_path)),
+    ):
+        result = mod.deploy_dataset("1.0", {mod.FULL_ID: "f", mod.STRATIFIED_ID: "s"})
+
+    assert result["FileCount"] == 7 and result["SkippedCount"] == 1
+    assert result["StratifiedFileCount"] == 0
+    s3.copy_object.assert_not_called()
+    assert [c.args[:4] for c in record.call_args_list] == [(mod.FULL_ID, "1.0", "f", 7)]
+    assert failed.call_count == 1
+    assert failed.call_args.args[:2] == (mod.STRATIFIED_ID, "1.0")
+    assert "1 of 8 documents" in failed.call_args.args[2]
 
 
 # --- handler ----------------------------------------------------------------

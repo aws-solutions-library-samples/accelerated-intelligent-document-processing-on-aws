@@ -305,22 +305,35 @@ def deploy_dataset(
             logger.error(f"Error deploying {case.get('id')}: {e}")
             skipped += 1
 
-    sample = stratified_sample(deployed)
-    for doc in sample:
-        for key in (
-            f"input/{doc['stem']}.pdf",
-            f"baseline/{doc['stem']}.pdf/sections/1/result.json",
-        ):
-            s3_client.copy_object(
-                Bucket=TESTSET_BUCKET,
-                Key=f"{STRATIFIED_ID}/{key}",
-                CopySource={"Bucket": TESTSET_BUCKET, "Key": f"{FULL_ID}/{key}"},
-            )
-
     create_testset_record(FULL_ID, version, descriptions[FULL_ID], len(deployed))
-    create_testset_record(
-        STRATIFIED_ID, version, descriptions[STRATIFIED_ID], len(sample)
-    )
+
+    # The sample is drawn by rank within each subset, so one missing document
+    # shifts every pick in its subset: a sample of a partial download would be a
+    # different set under the same name, and its results would not compare with
+    # another stack's. Draw it only from the complete set.
+    sample: List[Dict[str, Any]] = []
+    if skipped:
+        create_failed_testset_record(
+            STRATIFIED_ID,
+            version,
+            f"{skipped} of {len(cases)} documents could not be deployed, and the "
+            f"stratified sample is drawn only from the complete set",
+        )
+    else:
+        sample = stratified_sample(deployed)
+        for doc in sample:
+            for key in (
+                f"input/{doc['stem']}.pdf",
+                f"baseline/{doc['stem']}.pdf/sections/1/result.json",
+            ):
+                s3_client.copy_object(
+                    Bucket=TESTSET_BUCKET,
+                    Key=f"{STRATIFIED_ID}/{key}",
+                    CopySource={"Bucket": TESTSET_BUCKET, "Key": f"{FULL_ID}/{key}"},
+                )
+        create_testset_record(
+            STRATIFIED_ID, version, descriptions[STRATIFIED_ID], len(sample)
+        )
     return {
         "DatasetVersion": version,
         "FileCount": len(deployed),

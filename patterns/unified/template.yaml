@@ -154,6 +154,12 @@ Parameters:
     Type: String
     Description: "Hash token from config library to force updates when config library changes"
 
+  EnableTestSetExtractBenchPro:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: "Load the managed 'extractbenchpro' profile for the two ExtractBench Pro test sets"
+
   ReportingBucket:
     Type: String
     Description: "S3 bucket for evaluation metrics and analytics"
@@ -271,6 +277,7 @@ Parameters:
     Description: SageMaker MLflow tracking server ARN
 
 Conditions:
+  DeployTestSetExtractBenchPro: !Equals [!Ref EnableTestSetExtractBenchPro, 'true']
   # Gates the state machine's Tracing.Enabled AND every Lambda's Tracing mode.
   # Each traced function writes `Tracing: !If [EnableXRayTracingCondition,
   # Active, PassThrough]` rather than a literal, so setting the parameter to
@@ -5052,7 +5059,10 @@ Resources:
       docsplit: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/docsplit/config.yaml"
       ocr-benchmark: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/ocr-benchmark/config.yaml"
       realkie-fcc-verified: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/realkie-fcc-verified/config.yaml"
-      extractbenchpro: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/extractbenchpro/config.yaml"
+      extractbenchpro: !If
+        - DeployTestSetExtractBenchPro
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/extractbenchpro/config.yaml"
+        - !Ref AWS::NoValue
 
 
   ##########################################################################

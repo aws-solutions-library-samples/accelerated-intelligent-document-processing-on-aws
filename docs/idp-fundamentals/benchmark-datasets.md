@@ -17,8 +17,9 @@ Two terms recur below. A **document class** is a kind of document you define, su
 *Invoice*. A **section** is one document inside a file: a run of consecutive pages with one
 document class.
 
-Every stack loads the public datasets into [Test Studio](../test-studio.md) as test sets,
-so you can run the same comparisons in your own account.
+Every stack loads these public datasets into [Test Studio](../test-studio.md) as test sets,
+ExtractBench Pro only when its stack parameter is `true`, so you can run the same
+comparisons in your own account.
 
 | Dataset | Files | Ground truth | Problem sets it measures | In Test Studio |
 |---|---|---|---|---|
@@ -27,7 +28,7 @@ so you can run the same comparisons in your own account.
 | [DocSplit-Poly-Seq](#docsplit-poly-seq) | Real multi-document packets | Document class of every page, page range of every section | Splitting and classification, document class confidence | Yes |
 | [OmniAI-OCR-Benchmark](#omniai-ocr-benchmark) | Real single-page images | Structured values for each image | Digitization, extraction (bank checks only in our runs) | Yes |
 | [Fake-W2-Tax-Forms](#fake-w2-tax-forms) | Synthetic W-2 forms | 45 fields per form | None yet; ready to run | Yes |
-| [ExtractBench Pro](#extractbench-pro) | Synthetic documents in 86 types, 1 to 83 pages | Every value, exact; one JSON Schema per document | Extraction of values read from charts, diagrams and document-specific rules | Yes |
+| [ExtractBench Pro](#extractbench-pro) | Synthetic documents in 86 types, 1 to 83 pages | Every value, exact; one JSON Schema per document | Extraction of values read from charts, diagrams and document-specific rules | Opt-in |
 
 None of these datasets measures extraction from handwriting, identity documents or long
 narrative text, and none measures rule validation. For those, build a test set from your own documents; see
@@ -118,7 +119,7 @@ narrative text, and none measures rule validation. For those, build a test set f
 - **How far it carries:** the documents are synthetic, and one subset holds most of the values:
   `interpretation_rules` has 121,287 of the 144,141. A score over the whole set mostly reflects
   long tables. Read the subsets separately.
-- **In Test Studio:** [ExtractBench Pro](../test-studio.md#extractbench-pro).
+- **In Test Studio:** opt-in with the `EnableTestSetExtractBenchPro` stack parameter; see [ExtractBench Pro](../test-studio.md#extractbench-pro).
 
 ## Run the datasets yourself
 

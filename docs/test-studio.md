@@ -60,15 +60,15 @@ runs as a background job. See the
 
 ## Pre-Deployed Test Sets
 
-The accelerator automatically deploys **five benchmark datasets** from HuggingFace as ready-to-use test sets during stack deployment:
+The accelerator deploys benchmark datasets from HuggingFace as ready-to-use test sets during stack deployment. The first four are deployed by default; ExtractBench Pro is deployed only when its stack parameter, `EnableTestSetExtractBenchPro`, is `true`:
 
 1. **RealKIE-FCC-Verified**: 75 FCC invoice documents
 2. **OmniAI-OCR-Benchmark**: 293 diverse document images across 9 formats
 3. **DocSplit-Poly-Seq**: 500 multi-page packets with 13 document types
 4. **Fake-W2-Tax-Forms**: 2,000 synthetic US W-2 tax form images with 45-field ground truth
-5. **ExtractBench Pro**: 100 synthetic documents with hard-to-extract values, as two test sets: all 100 (`ExtractBenchPro`) and a 26-document stratified sample (`ExtractBenchPro-Stratified`)
+5. **ExtractBench Pro** (opt-in): 100 synthetic documents with hard-to-extract values, as two test sets: all 100 (`ExtractBenchPro`) and a 26-document stratified sample (`ExtractBenchPro-Stratified`)
 
-All datasets are deployed automatically with zero manual steps required. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
+The deployed datasets need no manual steps. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
 
 Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit`, `fake-w2`, `extractbenchpro` and `extractbenchpro-stratified`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
 
@@ -368,12 +368,14 @@ Each document belongs to one of six challenge subsets:
 
 #### Deployment Details
 
-During stack deployment, the system automatically:
+ExtractBench Pro is opt-in. Set the `EnableTestSetExtractBenchPro` stack parameter (in the **Test Sets (Test Studio)** group; `enable_test_set_extract_bench_pro` for a Terraform deployment) to `true` on a create or update. It defaults to `false` because the profile calls Claude Sonnet 5.5 and a run over the full set is a large, long-running job. With the parameter `false`, the stack deploys neither the test sets nor the `extractbenchpro` profile. Setting it back to `false` on a stack that has them stops the stack refreshing them and leaves them in place.
+
+When the parameter is `true`, stack deployment:
 
 1. **Downloads** the six JSONL files and the PDFs from HuggingFace at a pinned revision
 2. **Uploads PDFs** to `s3://TestSetBucket/extractbenchpro/input/<document>.pdf`
 3. **Uploads Baselines** to `s3://TestSetBucket/extractbenchpro/baseline/`, one section per document whose class is the document's file name
-4. **Copies** the stratified sample to `s3://TestSetBucket/extractbenchpro-stratified/`
+4. **Copies** the stratified sample to `s3://TestSetBucket/extractbenchpro-stratified/`. The sample is drawn only when every document deployed: a document that fails to download would shift every choice in its subset, so in that case the stratified set is recorded as failed rather than filled with different documents
 5. **Registers** both test sets in DynamoDB
 
 #### Corresponding Config
