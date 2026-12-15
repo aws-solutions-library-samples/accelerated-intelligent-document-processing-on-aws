@@ -888,6 +888,7 @@
         "pii_tokenize/normalize.py": 92.86,
         "pii_tokenize/ocr_artifacts.py": 95.47,
         "pii_tokenize/patterns.py": 91.67,
+        "pii_tokenize/review.py": 91.36,
         "pii_tokenize/service.py": 81.78,
         "pii_tokenize/settings.py": 77.03,
         "pii_tokenize/vault.py": 90.18

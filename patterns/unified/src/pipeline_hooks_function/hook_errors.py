@@ -16,9 +16,11 @@ string in ``workflow.asl.json``: renaming this class without renaming it there
 silently restores the fail-open behaviour of #919.
 
 Why a distinct type rather than the ``RuntimeError`` this used to raise: every
-post-step hook state catches ``States.ALL`` and routes FORWARD, because a hook
-fault must not discard a document whose expensive steps already succeeded. That
-catch-all also swallowed the ``onError: fail`` policy — the documented way for a
+post-step hook state catches ``States.ALL``, and that catcher must not discard a
+document whose expensive steps already succeeded over a fault in a hook that only
+observes; it now routes to the point's policy step, which fails the document only
+where a gate is configured or the check cannot complete. Before this name existed,
+that catch-all also swallowed the ``onError: fail`` policy — the documented way for a
 hook to GATE the pipeline — so a compliance or redaction hook that declared it
 was ignored. A name of its own lets those states catch the fail policy FIRST and
 route to a terminal Fail state, while still absorbing everything else.

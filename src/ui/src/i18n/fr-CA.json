@@ -8395,6 +8395,10 @@
     "message": "Afficher les valeurs réelles",
     "sourceHash": "529c4dbe56b636a9"
   },
+  "editScreen.protectedValues.structuralBody": {
+    "message": "Des lignes ou des champs contenant des jetons ont été ajoutés ou supprimés pendant l’affichage des valeurs réelles; aucune des modifications faites dans cet affichage n’a donc été appliquée. Ajoutez ou supprimez des lignes lorsque les valeurs réelles sont masquées, puis affichez-les pour modifier les valeurs.",
+    "sourceHash": "4a728e05a3f97661"
+  },
   "editScreen.protectedValues.unresolvedBody": {
     "message": "Certains champs contiennent un jeton qui n’a pas pu être rétabli; ils affichent donc le jeton.",
     "sourceHash": "94f0dc2c16feef18"

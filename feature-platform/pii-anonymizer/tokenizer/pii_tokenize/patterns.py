@@ -12,7 +12,8 @@ A custom pattern may name a group ``value``; when it does, only that group is
 tokenized, so a pattern can anchor on a label (``Member ID: ...``) without the
 label itself being replaced.
 
-Save-time validation (:func:`validate_custom_pattern`) refuses a pattern that does
+Validation (:func:`validate_custom_pattern`), run when the hook loads its settings for
+each document, refuses a pattern that does
 not compile, matches the empty string, nests a quantifier inside a quantified
 group, or exceeds a time budget on adversarial input. The static check is a
 heuristic and the empirical one cannot prove a pattern safe, which is why the run
@@ -45,7 +46,7 @@ _DATE = (
 
 
 class PatternError(ValueError):
-    """A custom pattern was refused at save time."""
+    """A custom pattern was refused when the hook loaded its settings."""
 
 
 class PatternTimeout(RuntimeError):

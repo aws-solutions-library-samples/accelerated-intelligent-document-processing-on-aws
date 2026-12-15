@@ -28,7 +28,23 @@ export const PII_REVEALER_GROUP = 'PiiRevealer';
 export const REVEAL_ROLES = ['Admin', 'Author', 'Reviewer'];
 
 // Bounded like the tokenizer's TOKEN_RE: an entity type is at most 40 characters.
-const TOKEN = /\[PII_[A-Z][A-Z0-9_]{0,39}?_\d{4,9}\]/;
+const TOKEN_SOURCE = '\\[PII_[A-Z][A-Z0-9_]{0,39}?_\\d{4,9}\\]';
+const TOKEN = new RegExp(TOKEN_SOURCE);
+const ONLY_TOKEN = new RegExp(`^\\s*${TOKEN_SOURCE}\\s*$`);
+const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
+
+/**
+ * An edit that adds, removes or reshapes something holding a token: rows added to
+ * or removed from a list of tokenized values, for example. The revealed copy of that
+ * part holds real values throughout, so there is no field-by-field way to turn it
+ * back into tokens, and none of the view's edits are applied.
+ */
+export class StructuralEditError extends Error {
+  constructor() {
+    super('a structural edit to tokenized values cannot be protected');
+    this.name = 'StructuralEditError';
+  }
+}
 
 const messages = defineMessages<{
   showRealValues: NoMessageValues;
@@ -40,6 +56,7 @@ const messages = defineMessages<{
   expiredBody: NoMessageValues;
   errorHeader: NoMessageValues;
   errorBody: NoMessageValues;
+  structuralBody: NoMessageValues;
   unresolvedBody: NoMessageValues;
   originalPagesHeader: NoMessageValues;
   originalPageAlt: { readonly page: string };
@@ -93,6 +110,13 @@ const messages = defineMessages<{
     defaultMessage: 'Nothing was changed. Try again, or ask an administrator to check your access.',
     description: 'Body of the error shown when fetching real values, or converting edits back to tokens, failed.',
   },
+  structuralBody: {
+    id: 'editScreen.protectedValues.structuralBody',
+    defaultMessage:
+      'Rows or fields holding tokens were added or removed while real values were shown, so none of the edits made there were applied. Add or remove rows with real values turned off, then turn them on to edit the values.',
+    description:
+      'Body of the error shown when edits made while real values were shown added or removed rows (or other structure) holding PII tokens, which cannot be converted back to tokens.',
+  },
   unresolvedBody: {
     id: 'editScreen.protectedValues.unresolvedBody',
     defaultMessage: 'Some fields hold a token that could not be restored, so they show the token.',
@@ -117,7 +141,7 @@ const messages = defineMessages<{
 });
 
 type Json = unknown;
-type Status = 'idle' | 'loading' | 'shown' | 'expired' | 'error';
+type Status = 'idle' | 'loading' | 'shown' | 'expired' | 'error' | 'structural';
 
 export const containsToken = (value: Json): boolean => {
   if (typeof value === 'string') return TOKEN.test(value);
@@ -158,10 +182,49 @@ const setAt = (node: Json, path: (string | number)[], value: Json): Json => {
   return copy;
 };
 
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * For a field that holds text around one or more tokens: the token each restored
+ * spelling replaced, read by aligning the tokenized text with the revealed text.
+ * Null when they do not align.
+ */
+export const restoredSpellings = (tokenized: string, revealed: string): Map<string, string> | null => {
+  const tokens = tokenized.match(ALL_TOKENS) ?? [];
+  const literals = tokenized.split(ALL_TOKENS);
+  const pattern = new RegExp(`^${literals.map(escapeRegExp).join('(.+?)')}$`, 's');
+  const match = pattern.exec(revealed);
+  if (!match) return null;
+  const spellings = new Map<string, string>();
+  tokens.forEach((token, i) => spellings.set(match[i + 1], token));
+  return spellings;
+};
+
+/**
+ * The new text of a field that held text around tokens, with every restored spelling
+ * turned back into its token, or null when a restored spelling did not survive the
+ * edit intact (it was corrected or removed), so the field has to be tokenized whole.
+ */
+const swapBackToTokens = (tokenized: string, revealedBefore: Json, edited: string): string | null => {
+  if (typeof revealedBefore !== 'string') return null;
+  const spellings = restoredSpellings(tokenized, revealedBefore);
+  if (!spellings) return null;
+  let out = edited;
+  // Longest first, so a spelling that contains another is swapped whole.
+  for (const spelling of [...spellings.keys()].sort((a, b) => b.length - a.length)) {
+    if (!out.includes(spelling)) return null;
+    out = out.split(spelling).join(spellings.get(spelling) as string);
+  }
+  return out;
+};
+
 /**
  * Apply edits made to the revealed copy onto the tokenized working copy. A field that
- * held a token gets the token the server returns for its new value; any other field
- * gets the edited value as it is.
+ * held only a token gets the token the server returns for its new value. A field that
+ * held text around tokens keeps its tokens where the restored spellings are unchanged,
+ * and is otherwise tokenized whole. Any other field gets the edited value as it is.
+ * Adding, removing or reshaping anything that held a token raises
+ * StructuralEditError, and nothing is applied.
  */
 export const applyRevealedEdits = async (
   tokenized: Record<string, unknown>,
@@ -174,8 +237,16 @@ export const applyRevealedEdits = async (
   let next: Json = tokenized;
   for (const change of changes) {
     const current = getAt(tokenized, change.path);
+    const reshaped = typeof current !== 'string' || (change.value !== null && typeof change.value === 'object');
+    if (containsToken(current) && reshaped) throw new StructuralEditError();
     if (typeof current === 'string' && TOKEN.test(current)) {
-      tokenFields.push({ change, previous: current.match(TOKEN)?.[0] ?? '' });
+      const edited = change.value == null ? '' : String(change.value);
+      const swapped = ONLY_TOKEN.test(current) ? null : swapBackToTokens(current, getAt(revealedBaseline, change.path), edited);
+      if (swapped !== null) {
+        next = setAt(next, change.path, swapped);
+      } else {
+        tokenFields.push({ change, previous: current.match(TOKEN)?.[0] ?? '' });
+      }
     } else {
       next = setAt(next, change.path, change.value);
     }
@@ -291,15 +362,17 @@ export const useProtectedValues = ({
     try {
       const next = await applyRevealedEdits(data, baseline, revealed, async (edits) => {
         const r = await client.graphql({ query: protectReviewEdits, variables: { objectKey, edits: JSON.stringify(edits) } });
-        const out = parse(r.data?.protectReviewEdits) as { tokens?: string[] } | null;
-        if (!out?.tokens || out.tokens.length !== edits.length) throw new Error('edits were not protected');
+        const out = parse(r.data?.protectReviewEdits) as { status?: string; tokens?: string[] } | null;
+        if (out?.status !== 'ok' || !out.tokens || out.tokens.length !== edits.length) {
+          throw new Error('edits were not protected');
+        }
         return out.tokens;
       });
       setData(next);
       setBaseline(revealed);
       return next;
-    } catch {
-      setStatus('error');
+    } catch (e) {
+      setStatus(e instanceof StructuralEditError ? 'structural' : 'error');
       return null;
     } finally {
       setBusy(false);
@@ -352,10 +425,10 @@ export const useProtectedValues = ({
         <FormattedMessage {...messages.expiredBody} />
       </Alert>
     );
-  } else if (status === 'error') {
+  } else if (status === 'error' || status === 'structural') {
     notice = (
       <Alert type="error" header={<FormattedMessage {...messages.errorHeader} />}>
-        <FormattedMessage {...messages.errorBody} />
+        <FormattedMessage {...(status === 'structural' ? messages.structuralBody : messages.errorBody)} />
       </Alert>
     );
   } else if (shown) {

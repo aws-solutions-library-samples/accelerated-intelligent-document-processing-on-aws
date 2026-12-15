@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: vi.fn() }) }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ groups: [] }) }));
 
-import { applyRevealedEdits, containsToken, leafChanges } from '../protected-values';
+import { applyRevealedEdits, containsToken, leafChanges, restoredSpellings, StructuralEditError } from '../protected-values';
 
 const tokenized = {
   inference_result: {
@@ -72,10 +72,69 @@ describe('applyRevealedEdits', () => {
     expect(next).toEqual(tokenized);
   });
 
+  it('refuses a row added to or removed from a list of tokenized values', async () => {
+    const protect = vi.fn();
+    const added = structuredClone(revealed);
+    added.inference_result.rows.push({ payee: 'Ann Lee' });
+    await expect(applyRevealedEdits(tokenized, revealed, added, protect)).rejects.toBeInstanceOf(StructuralEditError);
+    const removed = structuredClone(revealed);
+    removed.inference_result.rows = [];
+    await expect(applyRevealedEdits(tokenized, revealed, removed, protect)).rejects.toBeInstanceOf(StructuralEditError);
+    expect(protect).not.toHaveBeenCalled();
+  });
+
+  it('refuses replacing a tokenized value with an object', async () => {
+    const after = structuredClone(revealed) as unknown as { inference_result: Record<string, unknown> };
+    after.inference_result.name = { first: 'Jane' };
+    await expect(applyRevealedEdits(tokenized, revealed, after, vi.fn())).rejects.toBeInstanceOf(StructuralEditError);
+  });
+
+  it('still writes a row added to a list that holds no token', async () => {
+    const base = { inference_result: { items: [{ sku: 'A1' }] } };
+    const after = { inference_result: { items: [{ sku: 'A1' }, { sku: 'B2' }] } };
+    const next = await applyRevealedEdits(base, base, after, vi.fn());
+    expect(next).toEqual(after);
+  });
+
+  it('keeps the tokens of a mixed field when only the text around them changed', async () => {
+    const mixed = { note: 'Paid [PII_NAME_0001] on account [PII_ACCOUNT_0001].' };
+    const shown = { note: 'Paid Jane Smith on account 12345678.' };
+    const after = { note: 'Paid Jane Smith in full on account 12345678.' };
+    const protect = vi.fn();
+    const next = await applyRevealedEdits(mixed, shown, after, protect);
+    expect(next).toEqual({ note: 'Paid [PII_NAME_0001] in full on account [PII_ACCOUNT_0001].' });
+    expect(protect).not.toHaveBeenCalled();
+  });
+
+  it('tokenizes a mixed field whole when a restored value in it was edited', async () => {
+    const mixed = { note: 'Paid [PII_NAME_0001] on account [PII_ACCOUNT_0001].' };
+    const shown = { note: 'Paid Jane Smith on account 12345678.' };
+    const after = { note: 'Paid Janet Smith on account 12345678.' };
+    const protect = vi.fn().mockResolvedValue(['[PII_NAME_0009]']);
+    const next = await applyRevealedEdits(mixed, shown, after, protect);
+    expect(protect).toHaveBeenCalledWith([{ value: 'Paid Janet Smith on account 12345678.', previous: '[PII_NAME_0001]' }]);
+    expect(next).toEqual({ note: '[PII_NAME_0009]' });
+  });
+
   it('propagates a server failure instead of saving the real value', async () => {
     const after = structuredClone(revealed);
     after.inference_result.name = 'Janet Smith';
     const protect = vi.fn().mockRejectedValue(new Error('denied'));
     await expect(applyRevealedEdits(tokenized, revealed, after, protect)).rejects.toThrow('denied');
+  });
+});
+
+describe('restoredSpellings', () => {
+  it('maps each restored spelling to its token', () => {
+    expect(restoredSpellings('To [PII_NAME_0001], [PII_CITY_0001]', 'To Jane Smith, Springfield')).toEqual(
+      new Map([
+        ['Jane Smith', '[PII_NAME_0001]'],
+        ['Springfield', '[PII_CITY_0001]'],
+      ]),
+    );
+  });
+
+  it('is null when the texts do not align', () => {
+    expect(restoredSpellings('To [PII_NAME_0001].', 'From Jane.')).toBeNull();
   });
 });

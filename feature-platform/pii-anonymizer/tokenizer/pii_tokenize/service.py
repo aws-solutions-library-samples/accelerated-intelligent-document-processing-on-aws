@@ -3,11 +3,13 @@
 
 """What the tokenizer Lambda does at each hook point.
 
-``preprocessing`` — refuse a document this mode cannot protect. BDA mode and a
-non-Textract OCR backend send page content to a model before there is any point at
-which to tokenize it, and a profile whose ``ocr.postHook`` does not run the tokenizer
-with ``onError: fail`` would let a tokenizer failure fall through. Refusing raises,
-and the preprocessing hook state fails the execution.
+``preprocessing`` — refuse a document this mode cannot protect (see
+:func:`check_configuration` for the list): BDA mode and a non-Textract OCR backend
+send page content to a model before there is any point at which to tokenize it, and
+a profile whose ``preprocessing``, ``ocr.postHook`` or ``postprocessing`` entry does
+not run the tokenizer with ``onError: fail`` would let a refusal, a tokenizer failure
+or a failed restore fall through. Refusing raises, and the preprocessing hook state
+fails the execution.
 
 ``postOcr`` — tokenize every page's OCR artifacts (two passes, so a value detected
 on one page is replaced on all of them), replace each page image with a masked or
@@ -190,6 +192,23 @@ def check_configuration(
         problems.append(
             "the PII tokenizer in ocr.postHook must declare onError: fail, so a "
             "tokenizer failure stops the document instead of letting it continue"
+        )
+    pre = config.get("preprocessing") or {}
+    pre_runs_tokenizer = (
+        isinstance(pre, dict)
+        and pre.get("enabled") is not False
+        and bool(pre.get("arn"))
+        and (
+            pre.get("featureId") == FEATURE_ID
+            or bool(hook_arn and pre.get("arn") == hook_arn)
+        )
+    )
+    if not pre_runs_tokenizer:
+        problems.append("preprocessing does not run the PII tokenizer")
+    elif pre.get("onError") != "fail":
+        problems.append(
+            "the PII tokenizer in preprocessing must declare onError: fail, so this "
+            "check's refusal stops the document"
         )
     post = config.get("postprocessing") or {}
     runs_tokenizer = (

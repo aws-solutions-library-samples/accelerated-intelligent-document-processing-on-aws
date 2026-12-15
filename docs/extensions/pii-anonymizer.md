@@ -127,7 +127,7 @@ redaction modes in three ways:
 
 | Hook point | What the tokenizer does |
 |---|---|
-| `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `ocr.postHook` does not run the tokenizer with `onError: fail`. |
+| `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`. |
 | `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. |
 
@@ -205,7 +205,7 @@ The tokenizer reads its settings from the `args` of its `ocr.postHook` entry:
 | `comprehend_min_score` | Number from 0 to 1 | `0.5` |
 | `language_code` | `en` or `es` (the languages Comprehend PII detection supports) | `en` |
 | `builtin_patterns` | Comma list of `email`, `us_phone`, `us_ssn`, `card_number` (Luhn-checked), `dob_labelled`; or `all` or `none` | `all` |
-| `custom_patterns` | JSON list of `{"name", "pattern", "entityType"}`; a named group `value` limits the token to that group | none |
+| `custom_patterns` | JSON list of `{"name", "pattern", "entityType"}`; a named group `value` limits the token to that group | none; requires `regex` in `detection_methods`, and is refused otherwise |
 | `llm_model_id` | Bedrock model id, required when `llm` is selected | none |
 | `image_mode` | `text_only` or `masked` | `text_only` |
 
@@ -295,7 +295,12 @@ any section that holds a token:
   tokenizer, which returns the vault's token for a value it already holds or mints a new
   one, and only the token is written into the section. That happens when you choose
   **Apply edits** or turn the view off. The draft that is saved, and autosaved, never
-  holds a real value. An edit to a field that held no token is applied as typed.
+  holds a real value. An edit to a field that held no token is applied as typed. In a
+  field that holds text around tokens, the tokens are kept when only the surrounding
+  text changed; if a restored value in it was edited, the whole field becomes one new
+  token.
+- **Rows holding tokens cannot be added or removed in this view.** The edits are then
+  not applied, and the editor says so. Add or remove rows with real values turned off.
 - **Every opening is recorded** in the extension's `RevealAuditTable`, with the
   document, the reviewer's Cognito `sub`, the action and counts, and no values. Records
   are kept for a year.
