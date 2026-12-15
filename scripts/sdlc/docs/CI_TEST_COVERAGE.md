@@ -2797,6 +2797,42 @@ admitting a few hundred documents starts a few hundred Step Functions executions
 and the Bedrock calls behind them, which is real money for a property that does
 not change nightly. Run it for a release check or after changing the gate.
 
+---
+
+### Step 18: Blueprint mode on Amazon Textract Insights ⚡ *Parallel*
+**What it tests**: that a profile with `use_aws_blueprints: true` and
+`blueprint_service: textract-insights` syncs its classes to a Textract Insights
+project (`idp-cli config-sync-blueprints`) and processes the lending package on
+it.
+- **Checks**: the page text, at least three extracted fields with data in the
+  first section, and that the document was metered under
+  `TextractInsights/textract-insights/*`. The metering check is what makes the
+  step specific to Textract Insights: a profile whose project ended up on Bedrock
+  Data Automation, or that fell back to Pipeline mode, would still extract.
+- **Skips** where Textract Insights does not answer the account (a Region it
+  does not serve, or an account outside its access list), with the reason. This
+  is what the weekly `eu-central-1` and `ca-central-1` runs see. Any other error
+  from the probe, such as a permissions denial, fails the step rather than
+  skipping it.
+
+**Implementation**: `test_step18_textract_insights_blueprint_mode` in
+`scripts/sdlc/codebuild_deployment.py`; its decision logic is unit-tested in
+`scripts/sdlc/tests/test_textract_insights_steps.py`.
+
+---
+
+### Step 19: Amazon Textract Insights OCR backend (Pipeline mode) ⚡ *Parallel*
+**What it tests**: that a Pipeline mode profile with `ocr.backend:
+textract-insights` OCRs the lending package through the stack's Textract
+Insights OCR project, and that classification and extraction run on its output.
+- **Checks**: the page text, extracted fields with data in the first section, and
+  that the pages were metered under `OCR/textract-insights/*`, so another OCR
+  backend cannot pass it.
+- **Skips** under the same rule as step 18.
+
+**Implementation**: `test_step19_textract_insights_ocr` in
+`scripts/sdlc/codebuild_deployment.py`.
+
 ## Additional Deployment Tests: the deployment-variant probe framework
 
 > **⚠️ Off in CI except on the weekly variant-probe schedule.** The nightly and

@@ -1203,6 +1203,31 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*'
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*'
+          # Amazon Textract Insights, for the integration steps that sync a
+          # Blueprint mode profile to a Textract Insights project and probe whether
+          # the service answers in the CI Region (steps 18 and 19). The same
+          # project and blueprint lifecycle as the Bedrock Data Automation grant
+          # above, scoped to this account and Region; ListBlueprints and
+          # ListProjects are collection operations with no resource to scope to.
+          - Effect: Allow
+            Action:
+              - 'textract:ListBlueprints'
+              - 'textract:ListProjects'
+            Resource: '*'
+          - Effect: Allow
+            Action:
+              - 'textract:CreateBlueprint'
+              - 'textract:CreateBlueprintVersion'
+              - 'textract:UpdateBlueprint'
+              - 'textract:DeleteBlueprint'
+              - 'textract:GetBlueprint'
+              - 'textract:CreateProject'
+              - 'textract:UpdateProject'
+              - 'textract:GetProject'
+              - 'textract:DeleteProject'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*'
+              - !Sub 'arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*'
           - Effect: Allow
             Action:
               - 'bedrock:ListIngestionJobs'
