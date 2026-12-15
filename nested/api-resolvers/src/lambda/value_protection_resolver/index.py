@@ -170,9 +170,12 @@ def reveal(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("objectKey is required")
     _enforce_document_scope(event, object_key)
     content = _parse_json(args.get("content"), "content")
-    page_ids = [str(p) for p in (args.get("pageIds") or [])][:MAX_PAGES]
-    if not all(PAGE_ID_RE.match(p) for p in page_ids):
+    requested = [str(p) for p in (args.get("pageIds") or [])]
+    # Every id is checked, not only the first MAX_PAGES, so a bad one is refused
+    # wherever it sits; the images are then capped and the answer says so.
+    if not all(PAGE_ID_RE.match(p) for p in requested):
         raise ValueError("pageIds must be plain page identifiers")
+    page_ids = requested[:MAX_PAGES]
     arn = _provider_arn(object_key)
     if arn is None:
         return {"status": "not_protected"}
@@ -195,6 +198,8 @@ def reveal(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
         "content": result.get("content"),
         "pageImages": result.get("pageImages") or {},
         "detokenization": result.get("detokenization"),
+        # Pages past MAX_PAGES get no original image; zero when none were cut.
+        "pageImagesOmitted": max(0, len(requested) - MAX_PAGES),
     }
 
 
