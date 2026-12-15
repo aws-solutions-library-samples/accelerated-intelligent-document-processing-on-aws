@@ -31,8 +31,6 @@ export const REVEAL_ROLES = ['Admin', 'Author', 'Reviewer'];
 // characters. protected-values.test.ts reads vault.py and fails if they differ.
 export const TOKEN_SOURCE = '\\[PII_[A-Z][A-Z0-9_]{0,39}?_\\d{4,9}\\]';
 const TOKEN = new RegExp(TOKEN_SOURCE);
-const ONLY_TOKEN = new RegExp(`^\\s*${TOKEN_SOURCE}\\s*$`);
-const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
 
 /** The edits cannot be turned into tokens and never will: retention passed, nothing is stored, or the profile names no provider. */
 export class ExpiredValuesError extends Error {
@@ -255,51 +253,11 @@ const setAt = (node: Json, path: (string | number)[], value: Json): Json => {
   return copy;
 };
 
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * For a field that holds text around one or more tokens: the token each restored
- * spelling replaced, read by aligning the tokenized text with the revealed text.
- * Null when they do not align.
- */
-export const restoredSpellings = (tokenized: string, revealed: string): Map<string, string> | null => {
-  const tokens = tokenized.match(ALL_TOKENS) ?? [];
-  const literals = tokenized.split(ALL_TOKENS);
-  const pattern = new RegExp(`^${literals.map(escapeRegExp).join('(.+?)')}$`, 's');
-  const match = pattern.exec(revealed);
-  if (!match) return null;
-  const spellings = new Map<string, string>();
-  tokens.forEach((token, i) => spellings.set(match[i + 1], token));
-  return spellings;
-};
-
-/**
- * The new text of a field that held text around tokens, with every restored spelling
- * turned back into its token, or null when a restored spelling did not survive the
- * edit intact (it was corrected or removed), so the field has to be tokenized whole.
- */
-const swapBackToTokens = (tokenized: string, revealedBefore: Json, edited: string): string | null => {
-  if (typeof revealedBefore !== 'string') return null;
-  const spellings = restoredSpellings(tokenized, revealedBefore);
-  if (!spellings) return null;
-  const occurrences = (text: string, part: string): number => text.split(part).length - 1;
-  let out = edited;
-  // Longest first, so a spelling that contains another is swapped whole.
-  for (const spelling of [...spellings.keys()].sort((a, b) => b.length - a.length)) {
-    if (!out.includes(spelling)) return null;
-    // More occurrences than the revealed text held means some are ordinary text
-    // (a short name inside a new word); swapping all of them would put a token there.
-    if (occurrences(out, spelling) > occurrences(revealedBefore, spelling)) return null;
-    out = out.split(spelling).join(spellings.get(spelling) as string);
-  }
-  return out;
-};
-
 /**
  * Apply edits made to the revealed copy onto the tokenized working copy. A field that
- * held only a token gets the token the server returns for its new value. A field that
- * held text around tokens keeps its tokens where the restored spellings are unchanged,
- * and is otherwise tokenized whole. Any other field gets the edited value as it is.
+ * held a token, alone or with text around it, gets the token the server returns for
+ * its whole new value: text typed beside a restored value may itself be PII, so none
+ * of it is written as typed. Any other field gets the edited value as it is.
  * Adding, removing or reshaping anything that held a token raises
  * StructuralEditError, and nothing is applied.
  */
@@ -317,13 +275,7 @@ export const applyRevealedEdits = async (
     const reshaped = typeof current !== 'string' || (change.value !== null && typeof change.value === 'object');
     if (containsToken(current) && reshaped) throw new StructuralEditError();
     if (typeof current === 'string' && TOKEN.test(current)) {
-      const edited = change.value == null ? '' : String(change.value);
-      const swapped = ONLY_TOKEN.test(current) ? null : swapBackToTokens(current, getAt(revealedBaseline, change.path), edited);
-      if (swapped !== null) {
-        next = setAt(next, change.path, swapped);
-      } else {
-        tokenFields.push({ change, previous: current.match(TOKEN)?.[0] ?? '' });
-      }
+      tokenFields.push({ change, previous: current.match(TOKEN)?.[0] ?? '' });
     } else {
       // The edit is written as typed only where the server restored nothing: if the
       // revealed copy differs from the working copy here, it held something this
