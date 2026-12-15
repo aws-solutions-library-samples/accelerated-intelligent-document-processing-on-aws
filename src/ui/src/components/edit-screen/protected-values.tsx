@@ -33,12 +33,6 @@ const TOKEN = new RegExp(TOKEN_SOURCE);
 const ONLY_TOKEN = new RegExp(`^\\s*${TOKEN_SOURCE}\\s*$`);
 const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
 
-/**
- * An edit that adds, removes or reshapes something holding a token: rows added to
- * or removed from a list of tokenized values, for example. The revealed copy of that
- * part holds real values throughout, so there is no field-by-field way to turn it
- * back into tokens, and none of the view's edits are applied.
- */
 /** The document's real values passed their retention period before the edits were applied. */
 export class ExpiredValuesError extends Error {
   constructor() {
@@ -47,6 +41,12 @@ export class ExpiredValuesError extends Error {
   }
 }
 
+/**
+ * An edit that adds, removes or reshapes something holding a token: rows added to
+ * or removed from a list of tokenized values, for example. The revealed copy of that
+ * part holds real values throughout, so there is no field-by-field way to turn it
+ * back into tokens, and none of the view's edits are applied.
+ */
 export class StructuralEditError extends Error {
   constructor() {
     super(); // Never shown: the editor maps this class to its own message.

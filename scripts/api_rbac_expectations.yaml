@@ -27,7 +27,10 @@
 #                              into the concrete list of
 #                              AWS::Cognito::UserPoolGroup names in
 #                              template.yaml, so a group added there joins the
-#                              set without editing any operation here.
+#                              set without editing any operation here, unless
+#                              it is marked `idp:group-kind: capability`, which
+#                              grants a permission rather than a role (the
+#                              PiiRevealer group) and is left out.
 #                  IAM_ONLY  = backend/IAM principals only; every Cognito
 #                              caller must be rejected (403)
 #
