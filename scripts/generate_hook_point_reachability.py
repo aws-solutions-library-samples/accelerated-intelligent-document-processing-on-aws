@@ -120,7 +120,13 @@ def hook_states(asl: dict[str, Any]) -> dict[str, str]:
             continue
         if DISPATCHER_SUBSTITUTION not in function_name:
             continue
-        point = (parameters.get("Payload") or {}).get("hookPoint")
+        payload = parameters.get("Payload") or {}
+        if payload.get("policyCheck") is True:
+            # A policy check reads configuration and invokes no hook; it is reached
+            # only from the hook state of the same point, so it adds nothing to
+            # which points a branch reaches and is not a hook state.
+            continue
+        point = payload.get("hookPoint")
         if not isinstance(point, str):
             raise SystemExit(
                 f"hook state {qualified} declares no literal hookPoint in its "
