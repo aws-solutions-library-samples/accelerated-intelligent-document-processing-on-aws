@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The page image models and unprivileged reviewers see in tokenize mode.
+"""The page image models and reviewers see in tokenize mode.
 
 Two image modes:
 
@@ -15,8 +15,8 @@ Two image modes:
   figure Textract did not report — is visible to the model. The extension
   documentation says so.
 
-The original page image is kept outside the host's buckets for reviewers allowed
-to see real values; that copy is written by the hook, not here.
+The original page image is kept in the extension's restricted bucket, which only
+the tokenizer's role can read; that copy is written by the hook, not here.
 """
 
 from __future__ import annotations
