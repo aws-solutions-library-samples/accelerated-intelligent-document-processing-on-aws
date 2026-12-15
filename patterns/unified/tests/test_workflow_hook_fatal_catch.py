@@ -471,8 +471,8 @@ def test_an_incomplete_dispatch_asks_whether_a_gate_is_configured(hook_state):
     `States.ALL` there means the dispatch timed out, crashed or could not read its
     configuration, so nothing says whether a gating hook ran. Routing straight to
     the next step (the shape before this check) let a hook that declared
-    `onError: fail` be skipped by a dispatcher timeout: for a PII tokenizer at
-    `postOcr`, untokenized text then reached every model.
+    `onError: fail` be skipped by a dispatcher timeout: for a gating hook such as
+    a PII tokenizer at `postOcr`, untokenized text would reach every model.
     """
     state, catch_all, check, _decision, _siblings = _policy_route(hook_state)
     payload = (check.get("Parameters") or {}).get("Payload") or {}
