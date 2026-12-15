@@ -245,9 +245,10 @@ error naming it.
 The **Config Pairing** wizard builds it: choose a base profile and the mode **Tokenize
 and restore**, the detection methods, the page-image mode and any custom patterns. It
 creates one non-active profile, `<base>__pii_tokens`, with no companion. The wizard
-checks custom patterns as you type (valid JSON, each pattern compiles, no nested
-quantifiers); the tokenizer repeats those checks with timing probes when a document is
-processed. It warns about what it overrides in the base: BDA mode, another OCR backend,
+checks custom patterns as you type: invalid JSON, a missing name, an over-long pattern
+or a nested quantifier blocks saving, and a pattern the browser cannot compile is only a
+warning, because the tokenizer's regex engine accepts syntax JavaScript does not. The
+tokenizer checks every pattern again, with timing probes, when a document is processed. It warns about what it overrides in the base: BDA mode, another OCR backend,
 another feature's `preprocessing` or `postprocessing` hook. Other post-OCR hooks are kept
 and run after the tokenizer, so they see tokens only.
 
@@ -357,7 +358,9 @@ value_protection:
 ## Enabling it — the Config Pairing wizard
 
 Install the feature from **Extensions → Browse catalog**, then open its page. The
-**Config Pairing** tab is the primary way to turn redaction on:
+**Config Pairing** tab is the primary way to turn redaction on. The steps below are for
+the two redaction modes; for **Tokenize and restore**, which builds a single profile with
+no companion, see [Setting up a profile](#setting-up-a-profile).
 
 1. Pick one of your **existing** configuration profiles as the base (your real
    extraction settings are preserved).
