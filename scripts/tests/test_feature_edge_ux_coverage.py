@@ -67,9 +67,11 @@ EXTENSION_UI_CONTRACTS = frozenset({"host-api", "shared-ui"})
 
 #: How the rule classifies four UI edges of today's tree, measured when this was
 #: written: one covered by citing a story and a flow, one covered by a docs section alone
-#: (it cites nothing), one whose only match is a flow's paths and that so declares a gap,
-#: and one with neither. A matching rule that stops firing on the real tree changes one
-#: of these.
+#: (it cites nothing), one whose only match is a flow's paths, and one whose only match
+#: is a story's ui_paths (the tokenize wizard story touches the Config Pairing wizard's
+#: code but not the pairing it does); the last two so declare a gap. A matching rule
+#: that stops firing on the real tree changes one of these. The plain-gap case is pinned
+#: by the synthetic cases below.
 MEASURED_EDGES = (
     ("tour-follows-navigation", "covered by citation"),
     ("user-management-provisions-annotators", "covered by docs"),
