@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.4 |
-| **Last Updated** | 2026-12-14 |
+| **Document Version** | 1.5 |
+| **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Feature** | `preprocessing` pipeline hook + bundled PII Anonymization extension |
 | **Classification** | Internal |
