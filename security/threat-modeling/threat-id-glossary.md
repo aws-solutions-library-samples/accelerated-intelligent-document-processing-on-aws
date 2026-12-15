@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.6 |
-| **Last Updated** | 2026-12-13 |
+| **Document Version** | 3.7 |
+| **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
 | **Total Threat IDs** | 134 |
