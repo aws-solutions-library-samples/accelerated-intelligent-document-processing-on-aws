@@ -31,8 +31,14 @@ TRANSLATOR = REPO_ROOT / "terraform" / "translator"
 _RESOURCE = re.compile(r'^resource "(\w+)" "(\w+)" \{\n(.*?)^\}', re.M | re.S)
 _LOG_GROUP_REF = re.compile(r"aws_cloudwatch_log_group\.(\w+)")
 _CRAWLER_CONFIG_REF = re.compile(
-    r"^\s*crawler_security_configuration = awscc_glue_security_configuration\.(\w+)",
+    r"^\s*(?:crawler_)?security_configuration = "
+    r"(?:awscc|aws)_glue_security_configuration\.(\w+)",
     re.M,
+)
+#: A CloudWatch encryption block that sets a mode (the aws mapping writes an empty
+#: block for the template's unset, DISABLED, one).
+_CLOUDWATCH_ENCRYPTED = re.compile(
+    r"cloudwatch_encryption \{[^}]*cloudwatch_encryption_mode"
 )
 
 
@@ -126,6 +132,23 @@ def _values(module: str, kind: str, label: str, body: str) -> dict | None:
                     {"cloudwatch_encryption_mode": "SSE-KMS"} if encrypted else None
                 )
             },
+        }
+    if kind == "aws_glue_security_configuration":
+        mode = "SSE-KMS" if _CLOUDWATCH_ENCRYPTED.search(body) else "DISABLED"
+        return {
+            "name": f"{module}-{label}",
+            "encryption_configuration": [
+                {"cloudwatch_encryption": [{"cloudwatch_encryption_mode": mode}]}
+            ],
+        }
+    if kind == "aws_glue_crawler":
+        config = _CRAWLER_CONFIG_REF.search(body)
+        return {
+            "name": f"{module}-{label}",
+            "role": f"{module}-role",
+            "security_configuration": (
+                f"{module}-{config.group(1)}" if config else None
+            ),
         }
     if kind == "awscc_glue_crawler":
         config = _CRAWLER_CONFIG_REF.search(body)

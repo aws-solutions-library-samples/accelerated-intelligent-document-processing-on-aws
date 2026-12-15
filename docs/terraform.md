@@ -38,13 +38,15 @@ published and uploads it beside them, unless run with `--no-terraform`, so a mod
 and the CloudFormation templates of the same version deploy the same resources with
 the same settings. `idp-cli publish` does the same when given `--terraform`.
 
-The generated module uses three providers:
+The generated module uses two providers:
 
-- `hashicorp/aws`, version 6, for most resources;
-- `hashicorp/awscc`, version 1, which manages resources through the AWS Cloud Control
-  API, for the resource types that have no `hashicorp/aws` mapping in the translator;
+- `hashicorp/aws`, version 6, for every resource;
 - `hashicorp/time`, for the short waits that let IAM changes propagate before they are
   used.
+
+The module does not use `hashicorp/awscc` or the AWS Cloud Control API. Releases of
+the module before this change created some of their resource types through `awscc`; an upgrade from one of them adopts those resources without recreating them
+(see [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)).
 
 The exact version constraints are in the module's `versions.tf`. The module requires
 Terraform 1.7 or later, or OpenTofu 1.7 or later.
@@ -61,12 +63,15 @@ You need the following before you deploy:
 - An AWS account and credentials with administrator-level permissions, as for a
   CloudFormation deployment (see the
   [administrator access requirements](./deployment.md#administrator-access-requirements)).
-  The `awscc` provider works through the Cloud Control API, so the credentials also
-  need its actions (`cloudformation:CreateResource`, `GetResource`, `UpdateResource`,
-  `DeleteResource`, `ListResources` and `GetResourceRequestStatus`) in addition to the
-  permissions of the underlying services. The module also creates one CloudFormation
-  stack (the label stack described below), which needs `cloudformation:CreateStack`
-  and its related actions unless you turn the label off. When the deployment uses a
+  A new deployment needs CloudFormation permissions for one thing only: the
+  [read-only label stack](#the-read-only-label-stack), which holds no resources and
+  needs `cloudformation:CreateStack` and its related actions. Turn it off, and the
+  deployment needs no `cloudformation:` action at all, Cloud Control's included:
+  pass `--terraform-no-label` to `idp-cli deploy --terraform`, or set
+  `enable_cfn_stack_label = false` on the module in your own root configuration (see
+  [What still uses CloudFormation](#what-still-uses-cloudformation)). The credentials also need
+  `secretsmanager:GetRandomPassword`, which the module calls at every plan to generate
+  the MCP caller signing secret's value when the secret is first created. When the deployment uses a
   customer-managed KMS key, the credentials also need `kms:Decrypt` and
   `kms:GenerateDataKey` on that key: the label stack's template is stored in the
   custom-resource bridge's bucket, which is encrypted with the key, and CloudFormation
@@ -97,8 +102,6 @@ needs the following:
   `aws` provider reads back more of each resource than CloudFormation does (every
   configuration of a bucket, for example), and a grant narrowed to the actions
   CloudFormation calls refuses those reads.
-- The Cloud Control actions listed above, which are in the `cloudformation:`
-  namespace and so are covered by that role's `cloudformation:*`.
 - IAM writes on the roles the module creates. Every role is named after the
   deployment, as CloudFormation names an unnamed role: `<stack>-<LogicalId>-<hash>`,
   cut to IAM's 64 characters, and `<stack>-CfnBridge-<hash>` for the
@@ -168,8 +171,8 @@ published there yet; you can build and publish one yourself with
 
 You do not need a checkout of this repository to deploy a published module from your
 own root configuration. The module declares no provider blocks of its own, so it uses
-the `aws` and `awscc` providers your root configuration sets up (and the `time`
-provider, which needs no settings), as the example under
+the `aws` provider your root configuration sets up (and the `time` provider, which
+needs no settings), as the example under
 [Your own root configuration](#your-own-root-configuration) shows.
 
 The published zip is the only form the module is distributed in. It has no public
@@ -398,10 +401,6 @@ terraform {
       source  = "hashicorp/aws"
       version = ">= 6.72.0, < 7.0.0"
     }
-    awscc = {
-      source  = "hashicorp/awscc"
-      version = "< 2.0.0"
-    }
   }
 
   # Recommended for any deployment you keep. Replace with your own backend.
@@ -415,12 +414,7 @@ terraform {
   # }
 }
 
-# Both providers must point at the same Region: the module deploys into one Region.
 provider "aws" {
-  region = "us-west-2"
-}
-
-provider "awscc" {
   region = "us-west-2"
 }
 
@@ -478,30 +472,26 @@ module "idp" {
 }
 ```
 
-Both halves are needed, because `default_tags` reaches only the `aws` resources. The
-`hashicorp/awscc` provider has no `default_tags`, so a tag set there does not reach any
-`awscc` resource: the alarms, queues, SSM parameters, state machines, the REST API and
-its stage, the KMS key and the others the module creates through Cloud Control. The
-module merges `tags` into each `awscc` resource that accepts tags instead, in that
-resource's own tag shape. Which resources those are is read from the `awscc` provider
-schema when the module is generated, so a resource type gains the merge when the
-provider adds tags to it.
+`default_tags` is what tags every resource the module creates. The module's `tags`
+variable carries the same map into the module, where only a module generated in one of
+the translator's comparison modes (which still write `awscc` resources, which have no
+`default_tags`) merges it into those resources; pass it anyway, so a later module that
+reads it gets it.
 
 A tag key a template sets on a resource itself, such as `Name` on the Lambda security
 group, keeps the template's value, as it does with `default_tags`. Keys starting with
 `aws:` are refused at plan, because AWS reserves them. OpenSearch Serverless
 collections accept tags only when they are created, so a collection gets the tags the
 module has when it is created, and a later change to `tags` does not change them,
-rather than replacing the collection and its vector index. With `tags` left empty, the
-module plans exactly what it did before it had the variable.
+rather than replacing the collection and its vector index; that holds on the
+`awscc` path, and `hashicorp/aws` tags a collection in place. With `tags` left empty,
+the module plans exactly what it did before it had the variable.
 
 Two limits follow from how the tags are applied. `default_tags` also tags the
 module's S3 objects (the label stack's template and the resource directory), and S3
 allows an object at most 10 tags, so keep the map to 10 tags; `idp-cli` refuses more.
-And emptying `tags` after it held some is not a reliable way to remove them from the
-`awscc` resources: a resource whose template sets no tags is then given `null`, which
-the `awscc` provider may treat as "keep what is there". Removing a tag from the map
-does remove it, because the attribute then carries the remaining tags.
+And `default_tags` applies on the next plan after you change it, to every resource,
+so emptying it removes the tags it added.
 
 As with a CloudFormation deployment, the first apply sends a temporary password to
 `admin_email`, and a second email asks you to confirm the alerts subscription. Confirm
@@ -636,8 +626,8 @@ must wait for the deployment can still carry `depends_on = [module.idp]` itself.
 
 **The module's provider constraints apply to the whole root configuration.**
 Terraform installs one version of each provider for a root configuration, chosen to
-satisfy every constraint in it, so the `aws` and `awscc` constraints in the module's
-`versions.tf` bind every resource in your root, not only the module's. A root that
+satisfy every constraint in it, so the `aws` constraint in the module's
+`versions.tf` binds every resource in your root, not only the module's. A root that
 pins `aws` to a major version outside the module's range cannot run `terraform init`
 with the module. Deploy the module from a root configuration of its own in that case,
 and read its outputs from your other configurations with a `terraform_remote_state`
@@ -666,7 +656,8 @@ idp-cli deploy --terraform --from-code . \
 ```
 
 The command writes a directory, `./idp-terraform/<stack-name>` by default, containing
-a `main.tf` with the `aws` and `awscc` providers configured for the Region and a
+a `main.tf` with the `aws` provider configured for the Region (and the `awscc`
+provider too, for a module published before the module stopped using it) and a
 `module "idp"` block, plus a `terraform.tfvars` holding your settings and an
 `idp-cli-parameters.json` recording them by CloudFormation parameter name. Both files
 can hold sensitive values and are created readable by their owner only.
@@ -752,7 +743,7 @@ The options are:
 | `--headless` / `--govcloud` | use the latest headless or GovCloud module instead of the standard one; they cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless` |
 | `--terraform-dir DIR` | the directory to write, instead of `./idp-terraform/<stack-name>` |
 | `--terraform-bin` | `terraform` or `tofu` |
-| `--terraform-assume-role-arn ARN` | an IAM role both providers assume, written into the `aws` and `awscc` provider blocks of `main.tf` in each provider's own `assume_role` syntax (a block for `aws`, an attribute for `awscc`), so the resources are created as that role instead of as you. You need `sts:AssumeRole` on it. The role needs permission to create, change and delete every resource the deployment creates, including `cloudcontrol:*` for the `awscc` resources and `iam:CreateRole`/`iam:PassRole` on the roles the module creates. A new deployment names every role starting with the deployment name (`stack_name`); a deployment first applied with an earlier module keeps the names its roles were created with (Terraform's generated `terraform-<timestamp>` names among them), because an upgrade does not rename a role, so a role scoped to a name prefix must also cover those. If its role creation is conditioned on a permissions boundary, as the [CloudFormation service role](../iam-roles/cloudformation-management/README.md)'s is, pass that boundary as `PermissionsBoundaryArn` in `--parameters` so the module attaches it to every role it creates |
+| `--terraform-assume-role-arn ARN` | an IAM role both providers assume, written into the provider blocks of `main.tf` in each provider's own `assume_role` syntax (a block for `aws`, and an attribute for `awscc` where `main.tf` still has that provider), so the resources are created as that role instead of as you. You need `sts:AssumeRole` on it. The role needs permission to create, change and delete every resource the deployment creates, including `iam:CreateRole`/`iam:PassRole` on the roles the module creates; a module published before the module stopped using `awscc` also needs the Cloud Control actions. A new deployment names every role starting with the deployment name (`stack_name`); a deployment first applied with an earlier module keeps the names its roles were created with (Terraform's generated `terraform-<timestamp>` names among them), because an upgrade does not rename a role, so a role scoped to a name prefix must also cover those. If its role creation is conditioned on a permissions boundary, as the [CloudFormation service role](../iam-roles/cloudformation-management/README.md)'s is, pass that boundary as `PermissionsBoundaryArn` in `--parameters` so the module attaches it to every role it creates |
 | `--terraform-allow-replace-stateful` | apply even if the plan deletes or replaces a resource that holds data or that CloudFormation would retain, losing its data; without it such a plan is refused and nothing is applied. `--terraform-allow-replace-retained` is the earlier name and still works |
 | `--terraform-state local\|s3` | where Terraform keeps the state. `local`, the default, keeps it in `terraform.tfstate` in the directory. `s3` keeps it in an encrypted, versioned S3 bucket that `idp-cli` creates and locks it with a DynamoDB table; see [Keeping the state in S3](#keeping-the-state-in-s3) |
 | `--wait` | accepted as on the CloudFormation path |
@@ -939,14 +930,17 @@ The label stack has:
 
 The variable `enable_cfn_stack_label` controls the label. It defaults to `true`. Set
 it to `false` to skip the stack, for example where the deploying role may not use
-CloudFormation. Without the label, `idp-cli` and the SDK cannot address the
+CloudFormation. With `idp-cli deploy --terraform`, pass `--terraform-no-label`, which
+writes `enable_cfn_stack_label = false` into `main.tf`; a later deploy from the same
+directory keeps it off unless you pass `--terraform-label`. Without the label, `idp-cli` and the SDK cannot address the
 deployment, and every operation on this page that takes `--stack-name` stops working
 for it.
 
 ## What still uses CloudFormation
 
-A Terraform deployment does not deploy through CloudFormation, but it is not free of
-CloudFormation's API either. Three things use it:
+A Terraform deployment does not deploy through CloudFormation, and it does not use
+the Cloud Control API, whose actions are also in the `cloudformation:` IAM namespace.
+Two optional things use CloudFormation's API:
 
 - **The label stack**, the module's one `aws_cloudformation_stack` resource, described
   in the previous section. It is created, updated and deleted with the credentials
@@ -955,13 +949,6 @@ CloudFormation's API either. Three things use it:
   and the SDK to address the deployment by `--stack-name`. Running `idp-cli` against
   a deployment that has the label also needs read access to it
   (`cloudformation:DescribeStacks`).
-- **The Cloud Control API**, through which the `awscc` provider manages the resources
-  that have no `hashicorp/aws` mapping in the translator (queues, state machines,
-  alarms, the KMS key and others; the module's `.tf` files show which). Cloud Control
-  creates no stacks, but its actions are in the `cloudformation:` IAM namespace
-  (`cloudformation:CreateResource`, `GetResource`, `UpdateResource`, `DeleteResource`,
-  `ListResources` and `GetResourceRequestStatus`), so they are needed for every
-  deployment and cannot be turned off.
 - **Feature-platform extensions** (see [Feature Platform](./feature-platform.md)),
   which install as CloudFormation stacks of their own. The extension templates in this
   repository read the main deployment's values through CloudFormation exports
@@ -971,13 +958,48 @@ CloudFormation's API either. Three things use it:
   set to `false` removes the platform.
 
 The CloudFormation custom resources in the templates do not need CloudFormation: the
-module's bridge function calls their handlers itself.
+module's bridge function calls their handlers itself. Nor do the deployment's Lambda
+functions at run time, which matters where a service control policy denies
+`cloudformation:*` to every principal in the account, the functions' roles included:
 
-So the module cannot be deployed where every `cloudformation:` action is denied,
-because that denies Cloud Control as well. Where only the stack actions are denied
-and the Cloud Control actions are allowed, the module needs
-`enable_cfn_stack_label = false`, which leaves the deployment without `idp-cli` and
-SDK access by `--stack-name` and without extensions. Neither case has been tried.
+- The handlers that read their own stack's status on CloudFormation (the
+  customer-managed KMS key check, and the container-image build's rollback check)
+  recognise the stack id the bridge sends, which ends in `/terraform`, and do not
+  call CloudFormation for it.
+- `DataMartRollupFunction`, which walks the stack tree on CloudFormation, reads the
+  deployment's resource directory from S3 instead. That object is written whether or
+  not the label stack exists.
+
+So the module can be deployed where a service control policy denies every
+`cloudformation:` action, with the label off (`--terraform-no-label`, or
+`enable_cfn_stack_label = false`) and the feature platform left off
+(`EnableFeaturePlatform`, which is `false` by default):
+
+```hcl
+module "idp" {
+  source                 = "<module zip URL>"
+  stack_name             = "idp-tf"
+  admin_email            = "admin@example.com"
+  enable_cfn_stack_label = false
+}
+```
+ The
+deployment then has no `idp-cli` and SDK access by `--stack-name` and no extensions.
+`idp-cli deploy --terraform` itself still works there: it reads the label stack to
+keep the parameters an earlier deploy set, and a refused read is treated as no label,
+so it keeps them from the directory's `idp-cli-parameters.json` instead. The first upgrade
+from a module that used `awscc` is the one exception: it destroys the earlier Lambda
+layer versions, and any resource that module had and the new one does not, through
+`awscc`, which needs Cloud Control for that one apply. Such a deployment had Cloud
+Control access when it created them.
+
+What has been measured: the standard module deployed from a root configuration like
+the one above through a role that is administrator apart from an explicit deny on
+`cloudformation:*`. Every resource was created on the first apply, the plan after it
+was empty, a document was processed, and CloudTrail recorded no CloudFormation or
+Cloud Control call by the deploying role or by any of the deployment's roles. That
+deny covered the deploying role only; a service control policy also covers the
+deployment's own roles, which the CloudTrail check stands in for.
 
 ## Using `idp-cli` and the SDK
 
@@ -1099,11 +1121,16 @@ To upgrade, point the module at the new release's URL and apply:
 1. Change `source` in the `module "idp"` block to the new version's zip URL.
 2. Run `terraform init`, which downloads the new module. Terraform refuses to plan
    with a changed module source until you do.
-3. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
+3. Once only, when the deployment still holds `awscc` resources (`terraform state
+   list | grep awscc_` lists any), run `idp-cli terraform adopt-awscc --module
+   .terraform/modules/idp ...` as
+   [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
+   describes, so the plan imports those resources instead of recreating them.
+4. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
    tables, the user pool, keys, the knowledge base) deserve a close look before you
    apply; `jq -r '.statefulAddresses[]'
    .terraform/modules/idp/idp-terraform.json` lists them.
-4. Run `terraform apply`.
+5. Run `terraform apply`.
 
 The label stack's description and metadata move to the new version in the same apply.
 With `idp-cli`, run `idp-cli deploy --terraform` again with the same `--stack-name`
@@ -1149,6 +1176,74 @@ before upgrading it. The `idp-cli` deploy runs `init -upgrade` because the modul
 changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
+
+### Upgrading from a module that used awscc
+
+Releases of the module before this change created some resource types (the KMS key,
+the queues, alarms, SSM parameters, state machines, the REST API and its stages, the
+Cognito app clients and groups, the Glue tables and others) through the
+`hashicorp/awscc` provider. The module now writes every one of them with
+`hashicorp/aws`. Terraform cannot move a resource from one type to another, so the
+upgrade adopts each of them instead, and nothing is recreated:
+
+1. The deployment's state is read with `terraform state pull`, which needs neither
+   the `awscc` provider nor Cloud Control.
+2. For each `awscc` resource the new module writes with `hashicorp/aws`, an `import`
+   block is written into `idp-adopt-awscc.tf` in the root configuration, with the
+   import id filled in from the old resource's state. The new module's
+   `idp-terraform.json` lists every such adoption (`adoptions`), and one `awscc`
+   resource can become several (an API Gateway method becomes its method,
+   integration and responses).
+3. The old addresses are removed from state. The resources stay in AWS.
+4. The plan imports each one at its new address. It may update an imported resource
+   in place to the module's configuration (a stage's settings written separately, a
+   Cognito app client's token validity expressed in hours), but it must not replace
+   one.
+
+With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
+guard refuses a plan that leaves out an expected import or that deletes or replaces an
+adopted resource, applying nothing. The adoption file is deleted after the apply that
+performs the imports. If a deploy stops after step 3, the next one finds the old
+addresses gone from state and the file still there, and retries the imports from it.
+The output names every adoption. Three kinds of `awscc` resource are not adopted:
+
+- The Lambda layer versions (the `idp_common` layers) are destroyed and published
+  again from the new release, as CloudFormation publishes a new version on every
+  release upgrade. An imported layer version would keep the earlier release's
+  library under the new release's functions, because an import cannot tell which
+  content a version was published from. The functions move to the new versions in
+  place.
+
+- An API Gateway deployment whose logical id changed (SAM names one after a hash of the
+  API's definition, and the templates rename theirs to take a new snapshot) is removed
+  from state and left in the API, unused, rather than deleted: a stage may still point
+  at it when the plan starts. The stage itself is adopted. For SAM's API, whose
+  deployment also created its `Stage` stage, that stage is adopted from whichever
+  earlier deployment the state holds.
+- A resource the earlier module had and the new one does not (a later release removed
+  it) is destroyed, as CloudFormation would delete it.
+
+Destroying the layer versions and those resources goes through `awscc`, so for that
+one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers.tf`,
+and deletes the file once no such resource is left.
+
+A root configuration you wrote yourself needs the same preparation once, before the
+first `terraform plan` against the new module:
+
+```bash
+idp-cli terraform adopt-awscc --terraform-dir <your root directory> \
+    --module <the new module's directory, zip or idp-terraform.json> \
+    --module-address module.idp --apply
+terraform plan   # must import every address in idp-adopt-awscc.tf and replace none
+terraform apply
+rm idp-adopt-awscc.tf
+```
+
+Without `--apply` it writes the import blocks and lists the addresses it would remove
+from state, removing nothing. With `--apply` it also removes the earlier API Gateway
+deployments described above. Keep the `awscc` provider in your root configuration for
+that first apply only if the command lists `awscc` resources left to destroy; after
+it, the root configuration needs no `awscc` provider.
 
 ### What keeps an upgrade from replacing a resource
 
@@ -1244,25 +1339,17 @@ security-headers policy (its Content-Security-Policy, for example)
 stopped part way through the apply at
 `awscc_cloudfront_response_headers_policy.security_headers_policy`, with a Cloud
 Control `ValidationException` naming `XSSProtection`: the provider sent back the
-empty object it had stored for that unset header. The policy now sets
-`X-XSS-Protection: 0` explicitly, so upgrading to a release with the fix updates
-the policy in place, including on a deployment that an earlier failure left part
-way, and so do later changes to it. CloudFormation deployments were never
-affected.
+empty object it had stored for that unset header. The policy sets
+`X-XSS-Protection: 0` explicitly, and is now an `aws_cloudfront_response_headers_policy`,
+which keeps no empty object for an unset header. CloudFormation deployments were
+never affected.
 
-The two Lambda asynchronous-invocation settings (`awscc_lambda_event_invoke_config`,
-for the queue sender and the reporting rollup function) failed the same way on any
-upgrade that changed their retry count, event age or destination: Lambda reports an
-unset success or failure destination as an empty object, and Cloud Control refuses
-an in-place update while one is present. No value avoids that, since any destination
-changes where results go, so the module now replaces these two resources instead of
-updating them: a change to any of their settings deletes the configuration and
-creates it again in the same apply, and the plan shows it as replaced "due to
-changes in replace_triggered_by". Between the delete and the create, asynchronous
-invocations of that function use Lambda's defaults. Whether the first upgrade to a
-module with this change replaces them depends on the binary: measured with the
-releases `make terraform-check` pins, OpenTofu 1.13 replaces them once, and
-Terraform 1.7 and 1.17 and OpenTofu 1.7 do not.
+The two Lambda asynchronous-invocation settings (for the queue sender and the
+reporting rollup function) failed the same way while they were
+`awscc_lambda_event_invoke_config`, so earlier modules replaced them on any change to
+their settings. They are now `aws_lambda_function_event_invoke_config`, which
+`hashicorp/aws` updates in place and which reads Lambda's unset destination back as
+none, so a change to them is an in-place update again.
 
 Read the release's `CHANGELOG.md` entries and any migration guide for the release
 before upgrading, as for a CloudFormation stack: configuration changes and upgrade
@@ -1476,8 +1563,8 @@ CloudFormation deployment of the same version, but these things differ:
   variable and is unaffected.
 - Physical names differ. CloudFormation generates names like
   `<stack>-<LogicalId>-<random>`; the module generates `<stack>-<LogicalId>-<hash>`
-  for most resources, and Cloud Control generates its own names for `awscc` resources
-  the template leaves unnamed.
+  for resources the template leaves unnamed. A deployment created by a module that
+  used `awscc` keeps the names Cloud Control generated for those resources.
 - The module adds resources of its own: the custom-resource bridge (a Lambda function
   named `<stack>-cfn-bridge`, its role, log group and an S3 bucket), the label stack
   with its template and resource directory in that bucket, and the IAM-propagation

@@ -2928,13 +2928,6 @@ Resources:
               Resource: !GetAtt TrackingTable.Arn
             - Effect: Allow
               Action:
-                - cloudformation:DescribeStackResources
-                - cloudformation:DescribeStacks
-                - cloudformation:ListStackResources
-              Resource:
-                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
-            - Effect: Allow
-              Action:
                 - lambda:InvokeFunction
               # The agents call the document lookup (LOOKUP_FUNCTION_NAME) and the
               # reprocess tool calls the reprocess resolver
@@ -13480,12 +13473,6 @@ Resources:
               Resource: !Ref BackfillStateMachine
             - Effect: Allow
               Action:
-                - cloudformation:DescribeStackResources
-                - cloudformation:DescribeStacks
-              Resource:
-                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
-            - Effect: Allow
-              Action:
                 - lambda:InvokeFunction
               # The only function the agents call is the document lookup
               # (LOOKUP_FUNCTION_NAME), so the grant names it rather than every
@@ -13832,12 +13819,6 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}*"
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${AWS::StackName}*"
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${AWS::StackName}*"
-            - Effect: Allow
-              Action:
-                - cloudformation:DescribeStackResources
-                - cloudformation:DescribeStacks
-              Resource:
-                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
             - Effect: Allow
               Action:
                 - states:DescribeExecution
@@ -14734,12 +14715,6 @@ Resources:
               Action:
                 - states:ListExecutions
               Resource: !Ref BackfillStateMachine
-            - Effect: Allow
-              Action:
-                - cloudformation:DescribeStackResources
-                - cloudformation:DescribeStacks
-              Resource:
-                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction

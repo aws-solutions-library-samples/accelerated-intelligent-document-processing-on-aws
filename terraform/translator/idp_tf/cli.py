@@ -11,14 +11,16 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from . import completeness, moved, safety, suppressions
+from . import completeness, mapper_registry, moved, safety, suppressions
 from .assets import deterministic_zip
-from .awscc_schema import AwsccSchema
+from .aws_mappers import HYBRID_TYPES
+from .awscc_schema import AwsccSchema, awscc_type_name
 from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
-from .static_files import VERSIONS_TF, bridge_tf, label_tf
+from .static_files import bridge_tf, label_tf, versions_tf
 from .translate import (
     LIFECYCLE_OVERRIDES,
+    MODES,
     STABLE_CUSTOM_OUTPUTS,
     TAGS_VAR,
     TranslationError,
@@ -142,8 +144,8 @@ def local_loader(root: Path) -> Callable[[str], dict[str, Any]]:
 def write_module(
     tr: Translator, out: Path, files: dict[str, str], rendered: bool = False
 ) -> None:
-    files["versions.tf"] = VERSIONS_TF.replace(
-        "AWSCC_VERSION", tr.schema.version or "1.0.0"
+    files["versions.tf"] = versions_tf(
+        (tr.schema.version or "1.0.0") if tree_uses_awscc(tr) else None
     )
     if tr.custom_tokens:
         files["bridge.tf"] = bridge_tf(
@@ -172,6 +174,58 @@ def write_module(
         write_module(child, out / "modules" / name, child_files, rendered)
 
 
+def tree_uses_awscc(tr: Translator) -> bool:
+    """Whether this module or any module under it has an awscc resource."""
+    return any(p.kind == "awscc" for p in tr.plans.values()) or any(
+        tree_uses_awscc(child) for child in tr.children.values()
+    )
+
+
+def tree_adoptions(tr: Translator, prefix: str = "") -> list[dict[str, Any]]:
+    """The ``adoptions`` of ``idp-terraform.json``: for every resource an earlier
+    release wrote as awscc and this one writes as hashicorp/aws, the old address
+    and each new address with the import id it needs (``mapper_registry``).
+    Addresses are from the root module, without instance keys, as in
+    ``resources``; idp-cli carries a counted module's or resource's key over from
+    the state it reads."""
+    out: list[dict[str, Any]] = []
+    for plan in tr.plans.values():
+        if plan.kind == "module":
+            out.extend(
+                tree_adoptions(tr.children[plan.name], f"{prefix}module.{plan.name}.")
+            )
+            continue
+        if not mapper_registry.needs_adoption(tr, plan):
+            continue
+        targets = mapper_registry.adoption_targets(tr, plan)
+        exact = f"{prefix}{awscc_type_name(plan.cfn_type)}.{plan.name}"
+        out.append(
+            {
+                "logicalId": plan.logical_id,
+                "cfnType": plan.cfn_type,
+                "from": exact,
+                "to": [
+                    {"address": prefix + address, "importId": template}
+                    for address, template in targets
+                ],
+            }
+        )
+        for pattern, fallback in mapper_registry.fallback_adoption_targets(tr, plan):
+            out.append(
+                {
+                    "logicalId": plan.logical_id,
+                    "cfnType": plan.cfn_type,
+                    "fallbackFor": exact,
+                    "fromPattern": re.escape(prefix) + pattern,
+                    "to": [
+                        {"address": prefix + address, "importId": template}
+                        for address, template in fallback
+                    ],
+                }
+            )
+    return out
+
+
 def resource_keys(tr: Translator) -> set[tuple[str, str]]:
     keys = {(p.cfn_type, p.logical_id) for p in tr.plans.values()}
     for child in tr.children.values():
@@ -192,7 +246,9 @@ HEADER = re.compile(
 #: Version 2 adds statefulAddresses, resources, moves and customOutputEdges;
 #: every version-1 key is unchanged. Version 3 adds ``inlinePolicies`` to each
 #: IAM role's resource entry, and labels inline policies by name.
-MANIFEST_FORMAT_VERSION = 3
+#: Version 4 adds ``adoptions``, the awscc resources an upgrade adopts as
+#: hashicorp/aws ones (:func:`tree_adoptions`).
+MANIFEST_FORMAT_VERSION = 4
 
 
 def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[dict]:
@@ -399,7 +455,14 @@ def main(argv: list[str] | None = None) -> int:
         default=VENDORED_SCHEMA,
         help="awscc provider schema (default: the vendored subset)",
     )
-    ap.add_argument("--mode", choices=["hybrid", "awscc"], default="hybrid")
+    ap.add_argument("--mode", choices=list(MODES), default="aws")
+    ap.add_argument(
+        "--aws-types",
+        default="",
+        help="with --mode hybrid, also send these comma-separated CloudFormation "
+        "types to their hashicorp/aws mappings (for checking one family of "
+        "mappings while the rest stay awscc)",
+    )
     ap.add_argument(
         "--label-template",
         type=Path,
@@ -479,6 +542,11 @@ def main(argv: list[str] | None = None) -> int:
             expanded,
             AwsccSchema(args.awscc_schema),
             mode=args.mode,
+            aws_mapped=(
+                HYBRID_TYPES | {t for t in args.aws_types.split(",") if t}
+                if args.aws_types
+                else None
+            ),
             survey=args.survey,
             nested_loader=loader,
         )
@@ -564,6 +632,11 @@ def main(argv: list[str] | None = None) -> int:
                         for e in edges
                     ],
                     "moves": [{"from": a, "to": b} for a, b in moves],
+                    "adoptions": tree_adoptions(tr),
+                    # Whether the module creates anything through awscc (and so
+                    # needs that provider and the Cloud Control API); idp-cli
+                    # writes the awscc provider block only when it does.
+                    "usesAwscc": tree_uses_awscc(tr),
                     "resources": resources,
                 },
                 indent=2,

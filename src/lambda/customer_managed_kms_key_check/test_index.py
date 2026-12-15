@@ -261,7 +261,8 @@ def test_handler_checks_a_new_stack_key_through_the_service_models():
 
 
 def test_handler_reads_a_missing_stack_as_terraform():
-    """The bridge's synthetic stack id: DescribeStacks answers ValidationError."""
+    """A stack id CloudFormation does not know, that is not the bridge's:
+    DescribeStacks answers ValidationError and the key is checked as new."""
     sent = _run_handler(
         _event("Create", KEY),
         [
@@ -271,6 +272,22 @@ def test_handler_reads_a_missing_stack_as_terraform():
                 {"StackName": STACK_ID},
             )
         ],
+        [("describe_key", {"KeyMetadata": dict(GOOD_META, KeyId="k")}, {"KeyId": KEY})],
+    )
+    assert sent["status"] == mod.SUCCESS
+
+
+BRIDGE_STACK_ID = f"arn:aws:cloudformation:{REGION}:{ACCOUNT}:stack/idp/terraform"
+
+
+def test_the_terraform_bridge_stack_id_is_answered_without_cloudformation():
+    """The bridge's stack id ends in ``/terraform``. No CloudFormation response
+    is stubbed, so a DescribeStacks call fails the lookup and refuses the key: a
+    service control policy denying ``cloudformation:*`` would make that call
+    AccessDenied and refuse a supplied key on every Terraform deployment."""
+    sent = _run_handler(
+        dict(_event("Create", KEY), StackId=BRIDGE_STACK_ID),
+        [],
         [("describe_key", {"KeyMetadata": dict(GOOD_META, KeyId="k")}, {"KeyId": KEY})],
     )
     assert sent["status"] == mod.SUCCESS

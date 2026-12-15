@@ -743,6 +743,7 @@
         "idp_sdk/_core/template_transform.py": 99.9,
         "idp_sdk/_core/tenancy_policies.py": 84.48,
         "idp_sdk/_core/tenancy_verify.py": 78.49,
+        "idp_sdk/_core/terraform_adopt.py": 97.87,
         "idp_sdk/_core/terraform_deploy.py": 93.19,
         "idp_sdk/_core/terraform_migrate.py": 95.21,
         "idp_sdk/_core/terraform_stack.py": 100.0,

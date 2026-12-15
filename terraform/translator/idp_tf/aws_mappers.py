@@ -183,6 +183,13 @@ class SpecMapper:
     #: could only ever replace the resource and lose what it holds.
     ignore_changes: tuple[str, ...] = ()
     ignore_reason: str = ""
+    #: The import id of this mapper's one resource, as a template over the state
+    #: attributes of the awscc resource earlier releases wrote for the type
+    #: (``mapper_registry.adoption_targets``). Required for a type that was awscc.
+    import_id: str | None = None
+    #: The generated name (``required_name`` unset in the template) is unique per
+    #: account rather than per region, so the region joins its hash (IAM).
+    global_name: bool = False
 
     def getatt(self, attr: str) -> Any:
         if attr not in self.attrs:
@@ -195,21 +202,131 @@ class SpecMapper:
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         props = dict(plan.props)
         lines = render_spec(tr, self.spec, props, plan.logical_id)
+        life = Lifecycle()
         if self.required_name:
             cfn_prop, tf_attr, limit = self.required_name
             if cfn_prop not in props:
-                lines.insert(0, f"{tf_attr} = {default_name(plan.logical_id, limit)}")
+                lines.insert(
+                    0,
+                    f"{tf_attr} = "
+                    f"{default_name(plan.logical_id, limit, self.global_name)}",
+                )
+                generated_name_lifecycle(tr, plan, tf_attr, life)
         head, tail = tr.meta_lines(plan, res)
         if self.ignore_changes:
-            tail = tail + [
-                f"# {self.ignore_reason}",
-                hcl.block(
-                    "lifecycle",
-                    [f"ignore_changes = [{', '.join(self.ignore_changes)}]"],
-                ).rstrip(),
-            ]
-        out = hcl.block(f'resource "{self.tf_type}" "{plan.name}"', head + lines + tail)
-        return out
+            life.ignore(self.ignore_changes, self.ignore_reason)
+        keys = translator_lifecycle(tr, plan, self.spec, head, life)
+        return keys + hcl.block(
+            f'resource "{self.tf_type}" "{plan.name}"',
+            head + lines + tail + life.lines(),
+        )
+
+
+@dataclass
+class Lifecycle:
+    """What goes into a resource's ``lifecycle`` block, collected from several
+    sources: ``ignore_changes`` with a comment per reason, and
+    ``replace_triggered_by``."""
+
+    ignored: list[str] | None = None
+    triggers: list[str] | None = None
+    comments: list[str] | None = None
+
+    def ignore(self, attrs: tuple[str, ...] | list[str], reason: str) -> None:
+        self.ignored = (self.ignored or []) + [
+            a for a in attrs if a not in (self.ignored or [])
+        ]
+        if reason:
+            self.comments = (self.comments or []) + [f"# {reason}"]
+
+    def trigger(self, address: str) -> None:
+        self.triggers = (self.triggers or []) + [address]
+
+    def lines(self) -> list[str]:
+        if not self.ignored and not self.triggers:
+            return []
+        body = []
+        if self.ignored:
+            body.append(f"ignore_changes = [{', '.join(self.ignored)}]")
+        if self.triggers:
+            body.append(f"replace_triggered_by = [{', '.join(self.triggers)}]")
+        return list(self.comments or []) + [hcl.block("lifecycle", body).rstrip()]
+
+
+def generated_name_lifecycle(
+    tr: Translator, plan: Plan, tf_attr: str, life: Lifecycle
+) -> None:
+    """A name the module generates because the template leaves it unset is kept
+    for the resource's lifetime, as CloudFormation keeps the name it generated.
+
+    That is what lets an upgrade adopt the resource an earlier release created
+    through awscc: Cloud Control generated that name, in a form the module's
+    ``<stack>-<LogicalId>-<hash>`` does not reproduce, so without this the first
+    plan after the import would replace the resource to rename it."""
+    from .mapper_registry import needs_adoption
+
+    if needs_adoption(tr, plan):
+        life.ignore(
+            [tf_attr],
+            f"{tf_attr}: generated when the resource is created and kept, so a "
+            "resource an earlier release created keeps the name it was given",
+        )
+
+
+def translator_lifecycle(
+    tr: Translator, plan: Plan, spec: Spec, head: list[str], life: Lifecycle
+) -> str:
+    """Apply the translator's per-resource tables to a hand-mapped resource, as
+    ``Translator.emit_awscc`` applies them to an awscc one, and return the HCL of
+    any key resources they need (to be written before the resource).
+
+    * ``LIFECYCLE_OVERRIDES``: attributes a second writer owns.
+    * ``STABLE_CUSTOM_OUTPUTS``: a create-only property fed by a custom
+      resource's output is ignored, and the resource is replaced when a
+      ``terraform_data`` key holding the property's stable form changes. The key
+      keeps the name the awscc path gave it (``<name>_<awscc attribute>_key``), so
+      an upgrade from an awscc release keeps the key instead of replacing it.
+    """
+    from .translate import ANY, LIFECYCLE_OVERRIDES, STABLE_CUSTOM_OUTPUTS
+
+    override = LIFECYCLE_OVERRIDES.get((plan.cfn_type, plan.logical_id))
+    if override:
+        attrs, reason = override
+        life.ignore(list(attrs), reason)
+    keys: list[str] = []
+    for k, x in plan.props.items():
+        reason = STABLE_CUSTOM_OUTPUTS.get((plan.cfn_type, plan.logical_id, k))
+        if reason is None:
+            continue
+        entry = spec.get(k)
+        if entry is None or entry[0] not in ("attr", "json", "map"):
+            raise TranslationError(
+                f"{plan.logical_id}: {k} is a stable custom-resource output and must "
+                "map to a top-level attribute"
+            )
+        tf_attr = entry[1]
+        found = (
+            tr.schema.hint(plan.cfn_type).attr(k)
+            if tr.schema.has(plan.cfn_type)
+            else None
+        )
+        key_attr = found[0] if found else tf_attr
+        key_name = f"{plan.name}_{key_attr}_key"
+        tr._stable = True
+        try:
+            key_value = tr.expr(x, ANY, json_ctx=True)
+        finally:
+            tr._stable = False
+        keys.append(
+            hcl.block(
+                f'resource "terraform_data" "{key_name}"',
+                head + [f"input = {key_value}"],
+            )
+        )
+        idx = "[count.index]" if plan.condition else ""
+        life.ignore([tf_attr], f"{tf_attr}: {reason}")
+        life.trigger(f"terraform_data.{key_name}{idx}")
+    return "".join(keys)
 
 
 # --------------------------------------------------------------- IAM role
@@ -504,6 +621,20 @@ class LambdaMapper(SpecMapper):
     uses (``index.py`` / ``index.js``)."""
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
+        body = self._tagged_emit(tr, plan, res)
+        from .aws_mappers_compute import published_functions
+
+        if plan.logical_id not in published_functions(tr):
+            return body
+        # An AWS::Lambda::Version names this function: hashicorp/aws has no
+        # version resource, and the function publishes it instead (see
+        # aws_mappers_compute.LambdaVersionMapper).
+        header = f'resource "{self.tf_type}" "{plan.name}" {{\n'
+        if header not in body:
+            raise TranslationError(f"{plan.logical_id}: cannot place publish = true")
+        return body.replace(header, header + "  publish = true\n", 1)
+
+    def _tagged_emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         # CloudFormation tags every function aws:cloudformation:stack-name, and
         # run-time code finds the deployment's functions by it. That key is
         # reserved, so a Terraform deployment uses idp:stack-name, with the same

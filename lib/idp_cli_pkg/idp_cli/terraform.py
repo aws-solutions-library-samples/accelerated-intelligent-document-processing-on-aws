@@ -170,6 +170,63 @@ def terraform():
     pass
 
 
+@terraform.command(name="adopt-awscc")
+@click.option(
+    "--terraform-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="Your root configuration directory (where you run terraform plan)",
+)
+@click.option(
+    "--module",
+    "module_path",
+    required=True,
+    type=click.Path(exists=True),
+    help="The NEW module: its directory, its zip, or its idp-terraform.json",
+)
+@click.option(
+    "--module-address",
+    default="module.idp",
+    show_default=True,
+    help="Where your root configuration calls the module",
+)
+@bin_option
+@apply_option
+@json_option
+def adopt_awscc_cmd(
+    terraform_dir: str,
+    module_path: str,
+    module_address: str,
+    terraform_bin: str,
+    apply_: bool,
+    as_json: bool,
+):
+    """Prepare your own root configuration for a module without awscc resources.
+
+    Only for a deployment whose root configuration you wrote yourself;
+    `idp-cli deploy --terraform` does this on its own. Earlier modules created some
+    resources through the awscc provider, and newer ones write them with the aws
+    provider, which Terraform cannot move between. This writes
+    idp-adopt-awscc.tf (one import block per adopted resource) into
+    --terraform-dir and, with --apply, removes the old awscc addresses from state.
+    Nothing in AWS changes. Then run terraform plan: it must import every address
+    in that file and replace none, and apply it. See docs/terraform.md.
+    """
+    from idp_sdk import IDPClient, IDPError
+
+    try:
+        result = IDPClient().terraform.adopt_awscc(
+            terraform_dir,
+            module_path,
+            module_address=module_address,
+            terraform_bin=terraform_bin,
+            apply=apply_,
+        )
+    except (IDPError, ValueError) as e:
+        _fail(str(e))
+    _finish(result, as_json, apply_)
+
+
 @terraform.group(name="migrate-from-genai-idp-terraform", help=MIGRATE_HELP)
 def migrate():
     pass

@@ -40,6 +40,117 @@ class TerraformOperation:
         self._client = client
         self.migrate_from_genai_idp_terraform = GenaiIdpTerraformMigration(client)
 
+    def adopt_awscc(
+        self,
+        terraform_dir: str,
+        module: str,
+        module_address: str = "module.idp",
+        terraform_bin: str = "terraform",
+        *,
+        apply: bool = False,
+    ) -> TerraformMigrationStepResult:
+        """Prepare a root configuration you wrote yourself to upgrade onto a
+        module that no longer creates resources through ``awscc``.
+
+        ``idp-cli deploy --terraform`` does this itself. A deployment whose root
+        configuration calls the module directly needs it once, before the first
+        ``terraform plan`` on the new module: earlier modules created some
+        resources through the ``hashicorp/awscc`` provider, and the new one
+        writes them with ``hashicorp/aws``, which Terraform cannot move between.
+
+        Reads the state with ``terraform state pull`` in ``terraform_dir``, and
+        writes ``idp-adopt-awscc.tf`` there: one ``import`` block per resource
+        the new module (``module``: its directory, zip, or ``idp-terraform.json``)
+        adopts, at ``module_address``. With ``apply`` it then removes the old
+        addresses from state (``terraform state rm``); without, it lists them.
+        The resources stay in AWS throughout. The next ``terraform plan`` must
+        show each import and no replacement of any of them; apply it, then delete
+        the file.
+        """
+        from idp_sdk._core import terraform_adopt as adopt
+        from idp_sdk._core import terraform_deploy as tf
+
+        directory = Path(terraform_dir).resolve()
+        manifest = _read_module_manifest(Path(module))
+        runner = tf.TerraformRunner(terraform_bin, directory)
+        state = adopt.raw_state(runner.capture("state", "pull"))
+        adoptions = (
+            adopt.plan_adoptions(state, manifest, module_address) if state else []
+        )
+        leftovers = adopt.leftover_awscc_addresses(state, [a.old for a in adoptions])
+        forgotten = adopt.forgettable_leftovers(leftovers)
+        destroyed = [a for a in leftovers if a not in forgotten]
+        removed = [a.old for a in adoptions] + forgotten
+        if adoptions:
+            adopt.write_adoption_file(directory, adoptions)
+        if apply and removed:
+            runner.state_rm(removed)
+        imports = adopt.read_adoption_file(directory)
+        notes = []
+        if forgotten:
+            notes.append(
+                "earlier API Gateway deployments are removed from state, not "
+                "deleted: " + adopt.FORGET_LEFTOVER_TYPES["awscc_apigateway_deployment"]
+            )
+        if destroyed:
+            notes.append(
+                "the state still holds awscc resources the module no longer has; "
+                "the plan destroys them through awscc, so keep an awscc provider "
+                "configured for that apply: " + ", ".join(destroyed)
+            )
+        if not imports:
+            notes.append(
+                "nothing to adopt: the state holds no awscc resource the module replaces"
+            )
+        elif apply:
+            notes.append(
+                f"run `{Path(terraform_bin).name} plan`: it must import every address "
+                f"in {adopt.ADOPTION_FILE} and replace none of them; then apply, and "
+                "delete that file"
+            )
+        else:
+            notes.append(
+                "nothing was removed from state; re-run with apply=True (--apply), or "
+                "remove the old addresses yourself, before planning"
+            )
+        return TerraformMigrationStepResult(
+            phase="adopt-awscc",
+            applied=bool(apply and removed),
+            ok=True,
+            changes=[f"state rm {a}" for a in removed]
+            + [f"import {i.to} (id {i.id})" for i in imports],
+            notes=notes,
+            back_out=(
+                [
+                    "the removed addresses are listed above; `terraform import` each "
+                    "into its old awscc address with the old module to put it back"
+                ]
+                if apply and removed
+                else []
+            ),
+            details={
+                "adoptionFile": str(directory / adopt.ADOPTION_FILE)
+                if imports
+                else None,
+                "removed": removed,
+                "leftoversDestroyed": destroyed,
+                "imports": [{"to": i.to, "id": i.id} for i in imports],
+            },
+        )
+
+
+def _read_module_manifest(path: Path) -> Dict[str, Any]:
+    """``idp-terraform.json`` from a module directory, a module zip, or the file."""
+    from idp_sdk._core import terraform_deploy as tf
+
+    if path.is_dir():
+        path = path / tf.MANIFEST_NAME
+    if not path.exists():
+        raise IDPConfigurationError(f"{path} does not exist")
+    if path.suffix == ".zip":
+        return tf.manifest_from_zip(path.read_bytes())
+    return json.loads(path.read_text())
+
 
 class GenaiIdpTerraformMigration:
     """Move a ``genai-idp-terraform`` deployment onto the built-in module in place.
