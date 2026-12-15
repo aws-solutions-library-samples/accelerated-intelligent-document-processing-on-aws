@@ -363,6 +363,8 @@ def test_llm_detection_off_means_no_model_is_called(aws):
             "nests a quantifier",
         ),
         ({"language_code": "fr"}, "language_code"),
+        ({"comprehend_min_score": "50"}, "between 0 and 1"),
+        ({"comprehend_min_score": "nan"}, "between 0 and 1"),
         (
             {
                 "detection_methods": "comprehend",
