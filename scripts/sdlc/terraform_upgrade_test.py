@@ -462,6 +462,29 @@ def _same_format(
         return None
 
 
+def _only_stored_hash_refreshed(old: Sequence[Any], new: Sequence[Any]) -> bool:
+    """Whether the revisions ``old`` listed are unchanged in ``new``, apart from at
+    most one whose only difference is its ``storedHash``.
+
+    A stack deployment's save re-records the published revision's ``storedHash``
+    under the release's code, so a pinned read of that revision can still be
+    served from the head once its body expires (``_refresh_published_stored_hash``
+    in ``idp_common.config.configuration_manager``). Only one revision of a profile
+    is published, so a second rewritten entry, or any other attribute changed, is
+    still reported."""
+    refreshed = 0
+    for was, now in zip(old, new):
+        if was == now:
+            continue
+        was_m, now_m = (was.get("M") or {}), (now.get("M") or {})
+        if _changed_attributes(was_m, now_m) != {"storedHash"}:
+            return False
+        if not ((now_m.get("storedHash") or {}).get("S")):
+            return False
+        refreshed += 1
+    return refreshed <= 1
+
+
 def upgrade_item_change(
     table_kind: str,
     before: Dict[str, Any],
@@ -479,7 +502,8 @@ def upgrade_item_change(
     * Any other ``Config#<profile>``: may gain settings filled in from
       ``default``, and must keep every setting it held.
     * ``ConfigRevIndex#<profile>``: may gain revisions, recorded by the stack
-      deployment or by ``system``; every revision it listed stays as it was.
+      deployment or by ``system``; every revision it listed stays as it was,
+      except that the published one may have its ``storedHash`` re-recorded.
 
     In each case only the attributes such a save writes may differ."""
     if tmt.allowed_item_change(table_kind, before, after, restored):
@@ -504,7 +528,7 @@ def upgrade_item_change(
             return False
         old = (before.get("Revisions") or {}).get("L") or []
         new = (after.get("Revisions") or {}).get("L") or []
-        if new[: len(old)] != old:
+        if len(new) < len(old) or not _only_stored_hash_refreshed(old, new[: len(old)]):
             return False
         return all(
             ((r.get("M") or {}).get("createdBy") or {}).get("S")
