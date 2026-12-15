@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from functools import partial
@@ -38,6 +39,7 @@ from botocore.exceptions import ClientError
 from .detect import Span, detect_comprehend, detect_regex
 from .detokenize import detokenize_extraction_result
 from .masking import mask_boxes_from_textract, mask_image, placeholder_image
+from .normalize import normalize_value
 from .ocr_artifacts import detect_page, mint_tokens, tokenize_page
 from .patterns import select_patterns
 from .settings import Settings, parse_settings
@@ -302,6 +304,10 @@ _LLM_DETECTOR_SYSTEM = (
 )
 
 
+#: Values shorter than this (letters and digits) from the LLM are dropped.
+_LLM_MIN_VALUE_CHARS = 3
+
+
 def _llm_detector(bedrock: Any, model_id: str) -> Callable[[str], List[Span]]:
     """Text-only LLM detection: the model lists PII values, found back in the text."""
 
@@ -334,11 +340,13 @@ def _llm_detector(bedrock: Any, model_id: str) -> Callable[[str], List[Span]]:
             value = str(item.get("text") or "") if isinstance(item, dict) else ""
             if not value.strip():
                 continue
+            if len(normalize_value(value)) < _LLM_MIN_VALUE_CHARS:
+                continue  # a letter or two would tokenize every occurrence
             entity_type = str(item.get("type") or "OTHER").upper()
-            index = text.find(value)
-            while index >= 0:
-                spans.append(Span(index, index + len(value), entity_type, {"llm"}))
-                index = text.find(value, index + len(value))
+            # Whole words only: "John" must not tokenize the start of "Johnson".
+            bounded = re.compile(r"(?<!\w)" + re.escape(value) + r"(?!\w)")
+            for match in bounded.finditer(text):
+                spans.append(Span(match.start(), match.end(), entity_type, {"llm"}))
         return spans
 
     return detect
