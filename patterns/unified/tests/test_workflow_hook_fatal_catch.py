@@ -494,12 +494,18 @@ def test_an_incomplete_dispatch_asks_whether_a_gate_is_configured(hook_state):
 @pytest.mark.unit
 @pytest.mark.parametrize("hook_state", sorted(POST_STEP_HOOK_STATES))
 def test_the_policy_check_fails_closed_and_otherwise_continues_as_before(hook_state):
-    state, _catch_all, check, decision, siblings = _policy_route(hook_state)
+    state, catch_all, check, decision, siblings = _policy_route(hook_state)
 
     def _is_fail(name):
         return siblings.get(name, {}).get("Type") == "Fail"
 
     check_catchers = check.get("Catch") or []
+    hook_error = catch_all.get("ResultPath")
+    for c in check_catchers:
+        assert c.get("ResultPath") is None or c.get("ResultPath") != hook_error, (
+            f"the policy check behind {hook_state} must not write its own error over "
+            f"the hook state's at {hook_error}: an operator reads both"
+        )
     assert check_catchers and all(_is_fail(c["Next"]) for c in check_catchers), (
         f"the policy check behind {hook_state} must fail the run when it cannot "
         f"answer: with the configuration unreadable, assuming no gate is the one "
