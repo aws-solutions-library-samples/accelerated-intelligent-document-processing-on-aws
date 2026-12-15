@@ -154,6 +154,30 @@ Parameters:
     Type: String
     Description: "Hash token from config library to force updates when config library changes"
 
+  EnableTestSetRealKieFccVerified:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: "Load the managed 'realkie-fcc-verified' profile for the RealKIE-FCC-Verified test set"
+
+  EnableTestSetOcrBenchmark:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: "Load the managed 'ocr-benchmark' profile for the OmniAI-OCR-Benchmark test set"
+
+  EnableTestSetDocSplit:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: "Load the managed 'docsplit' profile for the DocSplit-Poly-Seq test set"
+
+  EnableTestSetFakeW2:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: "Load the managed 'fake-w2' profile for the Fake-W2-Tax-Forms test set"
+
   ReportingBucket:
     Type: String
     Description: "S3 bucket for evaluation metrics and analytics"
@@ -271,6 +295,10 @@ Parameters:
     Description: SageMaker MLflow tracking server ARN
 
 Conditions:
+  DeployTestSetRealKieFccVerified: !Equals [!Ref EnableTestSetRealKieFccVerified, 'true']
+  DeployTestSetOcrBenchmark: !Equals [!Ref EnableTestSetOcrBenchmark, 'true']
+  DeployTestSetDocSplit: !Equals [!Ref EnableTestSetDocSplit, 'true']
+  DeployTestSetFakeW2: !Equals [!Ref EnableTestSetFakeW2, 'true']
   # Gates the state machine's Tracing.Enabled AND every Lambda's Tracing mode.
   # Each traced function writes `Tracing: !If [EnableXRayTracingCondition,
   # Active, PassThrough]` rather than a literal, so setting the parameter to
@@ -5048,10 +5076,22 @@ Resources:
       CustomExtractionModelARN: !Ref CustomExtractionModelARN
       PreviousIDPPattern: !Ref PreviousIDPPattern
       HITLTableName: !Ref HITLTableName
-      fake-w2: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/fake-w2/config.yaml"
-      docsplit: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/docsplit/config.yaml"
-      ocr-benchmark: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/ocr-benchmark/config.yaml"
-      realkie-fcc-verified: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/realkie-fcc-verified/config.yaml"
+      fake-w2: !If
+        - DeployTestSetFakeW2
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/fake-w2/config.yaml"
+        - !Ref AWS::NoValue
+      docsplit: !If
+        - DeployTestSetDocSplit
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/docsplit/config.yaml"
+        - !Ref AWS::NoValue
+      ocr-benchmark: !If
+        - DeployTestSetOcrBenchmark
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/ocr-benchmark/config.yaml"
+        - !Ref AWS::NoValue
+      realkie-fcc-verified: !If
+        - DeployTestSetRealKieFccVerified
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/realkie-fcc-verified/config.yaml"
+        - !Ref AWS::NoValue
 
 
   ##########################################################################
