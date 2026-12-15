@@ -341,6 +341,54 @@ def terraform_upgrade_requested(environ: dict | None = None) -> bool:
     return True
 
 
+#: The weekly Terraform no-CloudFormation schedule: the build runs
+#: scripts/sdlc/terraform_no_cloudformation_test.py instead of the primary suite,
+#: deploying the module this build publishes with every ``cloudformation:`` action
+#: denied (the same name codebuild_deployment.py reads in
+#: terraform_no_cloudformation_mode). Reaches the build in ci_run_options.json as
+#: ``terraform_no_cloudformation``.
+TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
+
+
+def terraform_no_cloudformation_requested(environ: dict | None = None) -> bool:
+    """Whether this run is the weekly Terraform no-CloudFormation run.
+
+    Honoured on a scheduled pipeline only, for the reason variant_probes_requested
+    gives. Raises ValueError beside any other selector of what a scheduled run
+    does (the probes, a region run, a Terraform run, the migration run, the
+    upgrade run): this run replaces the primary suite, so any of those would
+    report a result for a run that never happened.
+    """
+    env = os.environ if environ is None else environ
+    if env.get("CI_PIPELINE_SOURCE", "") != "schedule":
+        return False
+    if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() != "true":
+        return False
+    for clash, asked in (
+        (f"{VARIANT_PROBES_VARIABLE}=true", variant_probes_requested(env)),
+        (REGION_RUN_VARIABLE, bool(region_run_requested(env))),
+        (
+            f"{IAC_VARIABLE}=terraform",
+            str(env.get(IAC_VARIABLE, "")).strip().lower() == IAC_TERRAFORM,
+        ),
+        (
+            f"{TERRAFORM_MIGRATION_VARIABLE}=true",
+            str(env.get(TERRAFORM_MIGRATION_VARIABLE, "")).strip().lower() == "true",
+        ),
+        (
+            f"{TERRAFORM_UPGRADE_VARIABLE}=true",
+            str(env.get(TERRAFORM_UPGRADE_VARIABLE, "")).strip().lower() == "true",
+        ),
+    ):
+        if asked:
+            raise ValueError(
+                f"{TERRAFORM_NO_CLOUDFORMATION_VARIABLE}=true cannot be combined "
+                f"with {clash}: the no-CloudFormation run replaces the primary "
+                "suite. Give each its own schedule."
+            )
+    return True
+
+
 #: A Terraform schedule that also deploys a CloudFormation twin of the same
 #: commit and compares the two with terraform/tools/parity.py (the same name
 #: codebuild_deployment.py reads in terraform_parity_mode). Reaches the build in
@@ -653,6 +701,14 @@ MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS = 15600  # 260 min
 # its monitor watches as long as the migration run's.
 UPGRADE_RUN_MONITOR_HANDOFF_SECONDS = MIGRATION_RUN_MONITOR_HANDOFF_SECONDS
 UPGRADE_RUN_MONITOR_MAX_WAIT_SECONDS = MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS
+# The weekly Terraform no-CloudFormation run is shorter than either
+# (TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES in codebuild_deployment.py),
+# but the build that runs it has the same 240-minute timeout, and a run that is
+# slow is the one worth watching to the end, so its monitor watches as long.
+NO_CLOUDFORMATION_RUN_MONITOR_HANDOFF_SECONDS = MIGRATION_RUN_MONITOR_HANDOFF_SECONDS
+NO_CLOUDFORMATION_RUN_MONITOR_MAX_WAIT_SECONDS = (
+    MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS
+)
 # Re-assume this far before the ~1h chained-session expiry.
 CREDENTIAL_REFRESH_SECONDS = 3000  # 50 min
 GITLAB_ROLE_NAME = "idp-sdlc-GitLab"
@@ -752,6 +808,7 @@ def write_ci_run_options(
         "terraform_migration": terraform_migration_requested(env),
         "terraform_parity": terraform_parity_requested(env),
         "terraform_upgrade": terraform_upgrade_requested(env),
+        "terraform_no_cloudformation": terraform_no_cloudformation_requested(env),
         "terraform_vpc": terraform_vpc_requested(env),
         "load_probe": load_probe_request(env),
     }
@@ -1151,6 +1208,7 @@ def main():
         migration = terraform_migration_requested()
         parity = terraform_parity_requested()
         upgrade = terraform_upgrade_requested()
+        no_cloudformation = terraform_no_cloudformation_requested()
         vpc = terraform_vpc_requested()
     except ValueError as e:
         print(f"❌ {e}")
@@ -1164,6 +1222,12 @@ def main():
         print(
             "⏫ Weekly Terraform-upgrade run — upgrading a deployment of the newest "
             "published release's module to this build's instead of the primary suite"
+        )
+    if no_cloudformation:
+        print(
+            "🚫 Weekly Terraform no-CloudFormation run — deploying this build's "
+            "module with every cloudformation: action denied instead of the "
+            "primary suite"
         )
     if iac == IAC_TERRAFORM and vpc:
         print(
@@ -1190,7 +1254,9 @@ def main():
 
     # Execute deployment steps
     write_ci_run_options()
-    if (iac == IAC_TERRAFORM or migration or upgrade) and not pathlib.Path(
+    if (
+        iac == IAC_TERRAFORM or migration or upgrade or no_cloudformation
+    ) and not pathlib.Path(
         CI_RUN_OPTIONS_FILE
     ).is_file():
         # The file is the only way the choice reaches CodeBuild, which reads no
@@ -1219,6 +1285,13 @@ def main():
             version_id,
             max_wait=UPGRADE_RUN_MONITOR_MAX_WAIT_SECONDS,
             handoff_after=UPGRADE_RUN_MONITOR_HANDOFF_SECONDS,
+        )
+    elif no_cloudformation:
+        result = monitor_pipeline(
+            pipeline_name,
+            version_id,
+            max_wait=NO_CLOUDFORMATION_RUN_MONITOR_MAX_WAIT_SECONDS,
+            handoff_after=NO_CLOUDFORMATION_RUN_MONITOR_HANDOFF_SECONDS,
         )
     elif variant_probes_requested():
         result = monitor_pipeline(

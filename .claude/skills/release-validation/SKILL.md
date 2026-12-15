@@ -571,6 +571,37 @@ nothing, while a finding has no disposition. The export does not carry the task 
 used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
 not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
+### M. Terraform with CloudFormation denied (one deployment of the `VERSION` module)
+
+docs/terraform.md says the module deploys where every `cloudformation:` action is
+denied, once the label stack is off. This tier checks that against the release's own
+module rather than the build CI last published.
+
+```bash
+make stacktest-terraform-no-cloudformation MODULE_URL=<VERSION module zip url> \
+    STACK_NAME=nocfnN REGION=<region> WORK_DIR=<a directory outside /tmp> \
+    [DEPLOY_ROLE_ARN=<role your session may assume>]
+```
+
+The driver (`scripts/sdlc/terraform_no_cloudformation_test.py`) assumes
+`DEPLOY_ROLE_ARN` (by default the role of your own session, whose trust policy must
+then allow it to assume itself) with a session policy that denies `cloudformation:*`,
+proves the role alone may call CloudFormation and the deny refuses `ListStacks` and the
+Cloud Control `ListResources` while ordinary reads still work, and runs `idp-cli deploy
+--terraform --terraform-no-label` under it. It covers the deploy, the re-plan and one
+document's processing, not the web UI, the agents or the other features.
+A role-chained session lasts one hour, so the apply has to finish in that hour. It needs
+`cloudtrail:LookupEvents` for the caller and creates no IAM role.
+
+**Pass:** exit 0 and `result.json` status `PASS`: the deploy applied, the re-plan under
+the deny is empty, no CloudFormation stack is named after the deployment,
+`lending_package.pdf` reached a SUCCEEDED execution, and CloudTrail holds no
+CloudFormation or Cloud Control event by the deploy session or by a role named after the
+deployment, refused or not. Record the `CloudTrail:` line from `summary.txt`: the
+offending count and the deploy session's refused calls. On GitLab it also
+runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
+see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+
 ## Operating a multi-hour run — what actually goes wrong
 
 The tiers above are the easy part. A full battery is **two days of wall clock** with
@@ -650,7 +681,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 
 | Deliverable | Path | Notes |
 |---|---|---|
-| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–L) gets a row, including the ones that were NOT RUN, with the reason |
+| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–M) gets a row, including the ones that were NOT RUN, with the reason |
 | Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
 | Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |

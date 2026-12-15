@@ -985,9 +985,28 @@ module "idp" {
 ```
  The
 deployment then has no `idp-cli` and SDK access by `--stack-name` and no extensions.
-`idp-cli deploy --terraform` itself still works there: it reads the label stack to
-keep the parameters an earlier deploy set, and a refused read is treated as no label,
-so it keeps them from the directory's `idp-cli-parameters.json` instead. The first upgrade
+`idp-cli deploy --terraform` itself still works there, and makes no CloudFormation
+call either, once the label is off: for a new deployment given `--terraform-no-label`,
+and for every later deploy from a directory whose `main.tf` records the label off. It
+then reads no label, keeps the parameters an earlier deploy set from the directory's
+`idp-cli-parameters.json`, and reports no outputs.
+
+⚠️ **A new deployment with the label off is not checked for a CloudFormation stack of
+the same name.** With the label on, `idp-cli deploy --terraform` refuses a name an
+ordinary CloudFormation stack already uses, because the label stack would take that
+name. That check is a `cloudformation:DescribeStacks` call, which is exactly what an
+account denying CloudFormation refuses, so with the label off it is not made. The
+module's resources are named after the deployment, so pick a name no CloudFormation
+deployment of the accelerator in the account and Region uses.
+
+Turning the label off on a deployment that has one (`--terraform-no-label` on a
+directory whose label is on) reads the label once more before the apply, because the
+label is where the deployment's parameters in effect are recorded; the apply then
+deletes the label stack. Do that while the deploying credentials may still call
+CloudFormation. `idp-cli delete --terraform` makes no CloudFormation call with the
+label on or off. With the label on, a caller refused `cloudformation:DescribeStacks`
+still gets a deploy: the refused read is treated as no label, so the parameters come
+from the directory and no outputs are reported. The first upgrade
 from a module that used `awscc` is the one exception: it destroys the earlier Lambda
 layer versions, and any resource that module had and the new one does not, through
 `awscc`, which needs Cloud Control for that one apply. Such a deployment had Cloud
@@ -1000,6 +1019,33 @@ was empty, a document was processed, and CloudTrail recorded no CloudFormation o
 Cloud Control call by the deploying role or by any of the deployment's roles. That
 deny covered the deploying role only; a service control policy also covers the
 deployment's own roles, which the CloudTrail check stands in for.
+
+### How this is verified
+
+Two tests hold this section to the module. Offline, on every pull request,
+`test_nothing_but_the_switchable_label_needs_cloudformation` in
+`terraform/translator/tests/test_offline_templates.py` checks that the generated
+module creates nothing through CloudFormation's API apart from the label stack, and
+that the label switch removes it. Live, `make stacktest-terraform-no-cloudformation
+MODULE_URL=<module zip URL>` deploys the module with `idp-cli deploy --terraform
+--terraform-no-label`, using credentials whose session policy denies
+`cloudformation:*`. It first checks that the deploying role may call CloudFormation
+without that policy and is refused CloudFormation and Cloud Control calls with it.
+It then checks that a plan straight after the apply is empty, that no label stack
+exists, and that a document is processed to completion. Last, it fails if CloudTrail
+recorded any CloudFormation or Cloud Control call by the deploying session or by one
+of the deployment's roles, whether the call was refused or not; only the probe's own
+calls are expected, and the check waits until CloudTrail has delivered those for
+both services.
+
+What the live test covers is the deploy, the re-plan and the processing of one
+document, with the functions that path runs. It does not exercise every function the
+deployment has: the web UI, the agents, evaluation and reporting, and the other
+features are not driven, so a call one of them makes only when used is not seen. The
+deny is on the deploying identity, not a service control policy over the account, so
+the deployment's own roles are covered by the CloudTrail check alone. The live test is wired into GitLab CI as a weekly schedule
+(`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`), but no such schedule exists yet, so it
+has not run in CI; see [Testing](./testing.md) for what each tier covers.
 
 ## Using `idp-cli` and the SDK
 
@@ -1156,7 +1202,8 @@ since), the label stack's value is used, because it is the value last applied.
 
 After each apply, `idp-cli-parameters.json` records every parameter's value in
 effect, defaulted ones included, so a later upgrade from that directory keeps them
-even where the label stack cannot be read. Before the plan, the output lists the
+even where the label stack cannot be read, and where it is already off, when idp-cli
+reads no label at all. Before the plan, the output lists the
 values the upgrade kept that differ from the new module's defaults, and the new
 parameters that took their defaults. A parameter no longer in the new module is
 dropped with a message.
