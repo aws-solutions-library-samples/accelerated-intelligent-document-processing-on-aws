@@ -1088,6 +1088,22 @@ def test_an_unreadable_stack_status_builds(index, clients):
     clients.codebuild.start_build.assert_called_once()
 
 
+def test_an_update_through_the_terraform_bridge_never_reads_the_stack(index, clients):
+    """The bridge sends ``.../stack/<name>/terraform``: there is no stack to ask
+    and no rollback, so the update builds without calling CloudFormation, which
+    a service control policy may deny to every principal."""
+    clients.cfn.describe_stacks.side_effect = _client_error("AccessDenied")
+    event = dict(
+        _update_event(),
+        StackId="arn:aws:cloudformation:us-east-1:123456789012:stack/idp/terraform",
+    )
+
+    index.create_or_update(event, None)
+
+    clients.cfn.describe_stacks.assert_not_called()
+    clients.codebuild.start_build.assert_called_once()
+
+
 def test_the_multi_doc_resource_type_keeps_polling_a_queued_build(index, clients):
     """A build still queued after Lambda's 15 minutes is polled, not failed.
 

@@ -1013,6 +1013,44 @@ class PostprocessingConfig(FlatHookConfig):
     """
 
 
+class ValueProtectionConfig(BaseModel):
+    """Top-level `value_protection` section: who restores protected values in review.
+
+    A profile whose documents hold tokens in place of values (the PII Anonymization
+    extension's tokenize-and-restore mode) names a provider Lambda here. The review
+    screen's real-values view and the conversion of a reviewer's edits back to
+    tokens both call it through the host's value-protection resolver, which checks
+    the caller's groups and document scope first; the provider holds the vault and
+    records every reveal.
+
+    Declared on IDPConfig for the same reason as the flat hook sections: with
+    extra="ignore" an undeclared block would be dropped on every round-trip.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False,
+        description="Whether documents processed under this profile hold protected "
+        "values that reviewers allowed to see them may reveal.",
+    )
+    arn: Optional[str] = Field(
+        default=None,
+        description="Lambda ARN of the value-protection provider. Must be tagged "
+        "idp:feature-id.",
+    )
+    featureId: str = Field(  # noqa: N815 — matches stored config key
+        default="",
+        description="Feature that provides the protection (label only).",
+    )
+
+    @model_validator(mode="after")
+    def enabled_needs_an_arn(self) -> "ValueProtectionConfig":
+        if self.enabled and not self.arn:
+            raise ValueError("value_protection.enabled requires value_protection.arn")
+        return self
+
+
 class MalwareScanningConfig(BaseModel):
     """Top-level `malware_scanning` section.
 
@@ -6213,6 +6251,11 @@ class IDPConfig(BaseModel):
     )
     evaluation: EvaluationConfig = Field(
         default_factory=EvaluationConfig, description="Evaluation configuration"
+    )
+    value_protection: ValueProtectionConfig = Field(
+        default_factory=ValueProtectionConfig,
+        description="Value protection — the provider that restores protected "
+        "values for reviewers allowed to see them, and converts their edits back.",
     )
     postprocessing: PostprocessingConfig = Field(
         default_factory=PostprocessingConfig,

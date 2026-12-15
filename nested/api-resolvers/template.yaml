@@ -2648,6 +2648,108 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
 
+  ValueProtectionResolverFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  ##########################################################################
+  # ValueProtectionResolverFunction: revealProtectedValues and
+  # protectReviewEdits. The route from the review screen to a profile's
+  # value-protection provider (the PII Anonymization extension's tokenizer).
+  # It checks a review role, the PiiRevealer group, document scope and the
+  # profile's value_protection section before invoking the provider, and can
+  # invoke only functions tagged idp:feature-id.
+  ##########################################################################
+  ValueProtectionResolverFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
+          - id: W92
+            reason: "Function does not require reserved concurrency as it scales based on demand"
+          - id: W58
+            reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
+    # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold resource names only"
+    Properties:
+      Tags:
+        idp:api-resolver: "true"
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      CodeUri: ./src/lambda/value_protection_resolver/
+      Handler: index.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      MemorySize: 512
+      Timeout: 60
+      Layers:
+        - !Ref IDPCommonBaseLayerArn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          STACK_NAME: !Ref StackName
+          AWS_ACCOUNT_ID: !Ref AWS::AccountId
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          TRACKING_TABLE: !Ref TrackingTableName
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+      LoggingConfig:
+        LogGroup: !Ref ValueProtectionResolverFunctionLogGroup
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
+        - S3ReadPolicy:
+            BucketName: !Ref ConfigurationBucketName
+        - Statement:
+            # The document's profile, read by key.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
+            # The caller's configuration scope.
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
+            # The provider a profile names, which must be a feature function:
+            # the same tag the pipeline hooks dispatcher requires.
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringLike:
+                  "aws:ResourceTag/idp:feature-id": "*"
+            # API resolvers take their caller from the invocation event, so only
+            # the REST dispatcher may invoke them.
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+
   GetStepFunctionExecutionResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4551,6 +4653,7 @@ Resources:
             "submitAgentQuery": "${AgentRequestHandlerFunction}",
             "syncBdaIdp": "${SyncBdaIdpResolverFunction}",
             "uploadDocument": "${UploadResolverFunction}",
+            "revealProtectedValues": "${ValueProtectionResolverFunction}",
             "claimReview": "${CompleteSectionReviewFunctionArn}",
             "createUser": "${UserManagementFunctionArn}",
             "listMcpCredentials": "${McpCredentialManagerFunctionArn}",
@@ -4676,6 +4779,7 @@ Resources:
                 - !GetAtt ReviewQueuesResolverFunction.Arn
                 - !GetAtt GetSampleDocumentResolverFunction.Arn
                 - !GetAtt GetStepFunctionExecutionResolverFunction.Arn
+                - !GetAtt ValueProtectionResolverFunction.Arn
                 - !GetAtt ListAvailableAgentsFunction.Arn
                 - !GetAtt ListAgentChatSessionsFunction.Arn
                 - !GetAtt ListDocumentsByDateRangeResolverFunction.Arn

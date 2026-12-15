@@ -166,8 +166,8 @@ def _get_execution_data(execution_arn: str) -> Dict[str, Any]:
     Pages are followed **backwards from the failure** rather than to the beginning of
     the history. One page is enough to contain the failure event, but the failing
     state's ``StateEntered`` is the earlier of the two and can sit outside it: the
-    unified workflow has 55 states and three inline ``Map`` states whose iterations
-    share one history, so at five to seven events per task invocation a document with
+    unified workflow has many dozens of states and three inline ``Map`` states whose
+    iterations share one history, so at five to seven events per task invocation a document with
     more than a couple of sections exceeds 100 events comfortably. Fetching the
     *whole* history instead would be thousands of events on a large document, most of
     them irrelevant, so the walk stops as soon as the state can be resolved and is

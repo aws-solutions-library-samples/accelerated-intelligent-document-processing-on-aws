@@ -2849,6 +2849,30 @@ def test_the_digest_judges_regressions_with_the_reruns_that_did_not_fit(
 
 
 @pytest.mark.unit
+def test_the_digest_keeps_the_offered_unproven_flows_out_of_its_regressions(
+    harness: StoryHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flows the merged results judge offered (unproven) reach the regressions
+    as ``unproven``, and digest.md lists them in a section of their own."""
+    _shard_runs(harness)
+    seen: list[Any] = []
+    regressions = story_digest.regressions
+
+    def recording(*args: Any, **kwargs: Any) -> list[story_digest.Regression]:
+        seen.append(kwargs.get("unproven"))
+        return regressions(*args, **kwargs)
+
+    monkeypatch.setattr(story_digest, "regressions", recording)
+    out = harness.tmp / "digest"
+    argv = ["--digest", str(harness.tmp / "shards"), "--out", str(out)]
+    assert runner.main(argv, harness.runtime()) == 0
+    assert seen == [{"route-folder-to-profile@new-analyst"}]
+    text = (out / "digest.md").read_text(encoding="utf-8")
+    section = text.split("\n## Offered (unproven)\n", 1)[1].split("\n## ", 1)[0]
+    assert "`route-folder-to-profile@new-analyst` — OFFERED" in section
+
+
+@pytest.mark.unit
 def test_the_digest_compares_with_the_history_the_runtime_supplies(
     harness: StoryHarness,
 ) -> None:
@@ -3242,11 +3266,15 @@ def test_the_scheduled_digest_compares_with_the_nights_it_read_and_posts_once(
     assert payload["status"] == "⚠️ 1 of 2 passed"
     assert payload["job_url"] == JOB_URL
     assert payload["summary"].split("\n")[3:5] == [
-        "❌ Make one input folder use one configuration (new analyst): offered a "
-        "control the docs say this role lacks (unconfirmed)",
+        "❔ Make one input folder use one configuration (new analyst): reported done "
+        "on a task the docs say this role is not offered, unproven as nothing was "
+        "pressed (unconfirmed)",
         "✅ Make one input folder use one configuration (platform admin), 3 of 50 "
         "steps",
     ]
+    assert "Offered, unproven, not counted as regressions: 1." in (
+        payload["summary"].split("\n")
+    )
     assert payload["summary"].endswith(
         f"\nSpend: ${digest['spend_usd']:.2f} of ${facts.cap_usd:.2f}"
     )

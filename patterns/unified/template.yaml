@@ -3692,6 +3692,34 @@ Resources:
                     format: textarea
                     description: Task prompt for LLM evaluation - supports placeholders {DOCUMENT_CLASS}, {ATTRIBUTE_NAME}, {ATTRIBUTE_DESCRIPTION}, {EXPECTED_VALUE} and {ACTUAL_VALUE}
                     order: 8
+          value_protection:
+            order: 9.6
+            type: object
+            collapsible: true
+            defaultExpanded: false
+            sectionLabel: Value protection
+            description: >-
+              The provider that restores protected values (such as PII tokens)
+              for reviewers in the PiiRevealer group, and converts their edits
+              back. Set by the PII Anonymization extension's tokenize mode.
+            properties:
+              enabled:
+                type: boolean
+                description: >-
+                  Documents under this profile hold protected values that
+                  reviewers allowed to see them may reveal.
+                default: false
+                order: 0
+              arn:
+                type: string
+                description: >-
+                  Lambda function ARN of the value-protection provider. Must be
+                  tagged `idp:feature-id=<anything>`.
+                order: 1
+              featureId:
+                type: string
+                description: Feature that provides the protection (label only).
+                order: 2
           postprocessing:
             order: 9.5
             type: object

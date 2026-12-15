@@ -47,6 +47,11 @@ group = "Reviewer"
 credentials = "Reviewer-scoped"
 background = "You check documents the system was unsure about for one team before they go back to the business, and you were told you can only work on that team's documents. Test sets are someone else's job."
 
+[personas.revealing-admin]
+group = "Admin"
+credentials = "Admin-revealer"
+background = "You look after this deployment, and you are one of the few people cleared to see the personal details that processing hides."
+
 [fixtures.complete-document]
 description = "a shipped sample (samples/lending_package.pdf) processed to COMPLETE"
 
@@ -87,6 +92,12 @@ description = "a shipped sample waiting unassigned for review under each HITL fi
 description = "a Skip All Reviews job the Reviewer persona started within the last 30 days, listed in Home › Jobs with one document skipped and one left alone"
 
 # ---- p0 ----------------------------------------------------------------------------
+
+[fixtures.tokenized-document]
+description = "a shipped sample processed to COMPLETE under a tokenize-and-restore profile with value_protection set, so its fields hold tokens such as [PII_NAME_0001]"
+
+[fixtures.pii-extension]
+description = "the PII Anonymization extension installed from Extensions, Browse catalog"
 
 [[stories]]
 id = "find-where-to-start"
@@ -190,8 +201,8 @@ terms = ["bounding box"]
 
 [[stories]]
 id = "submit-a-document"
-title = "Find how to send in a document of your own"
-intent = "Find out how to send one of your own documents in for processing, and which file types are accepted."
+title = "Send in a document of your own"
+intent = "You have a document of your own that you want this application to process. Send it in for processing."
 kind = "commit_point"
 documented_steps = 3
 as = { new-analyst = "allowed", team-lead = "not_offered" }
@@ -267,6 +278,21 @@ ui_paths = [
 ]
 
 # ---- p1 ----------------------------------------------------------------------------
+
+[[stories]]
+id = "find-accepted-file-types"
+title = "Find which kinds of file you can send in"
+intent = "Before you send in any documents of your own for processing, find out which file types this application accepts."
+kind = "read"
+documented_steps = 2
+as = { new-analyst = "allowed", team-lead = "allowed" }
+tier = "p1"
+since = "0.6.0"
+origin = "finding"
+
+[stories.match]
+docs = ["web-ui.md#accepted-file-types"]
+terms = ["file types", "supported formats"]
 
 [[stories]]
 id = "read-document-history"
@@ -788,3 +814,37 @@ ui_paths = [
     "src/ui/src/components/review-queues/**",
     "src/ui/src/components/edit-screen/production-item-edit-model.tsx",
 ]
+
+[[stories]]
+id = "see-real-values"
+title = "Read a personal detail that was hidden for processing"
+intent = "A document was processed with its personal details swapped for placeholders, so its results show a placeholder where the person's name should be. You are cleared to see the real details. Find out the real name on that document."
+kind = "read"
+documented_steps = 4
+as = { revealing-admin = "allowed" }
+needs = ["tokenized-document"]
+tier = "p1"
+since = "0.6.19"
+origin = "changelog"
+
+[stories.match]
+docs = ["extensions/pii-anonymizer.md#reviewing-with-real-values"]
+terms = ["real values", "PiiRevealer"]
+ui_paths = ["src/ui/src/components/edit-screen/protected-values.tsx"]
+
+[[stories]]
+id = "set-up-placeholder-processing"
+title = "Hide personal details from the AI models and get them back in the results"
+intent = "You want documents processed so that personal details are replaced by placeholders before any AI model reads them, and the real details are put back in the final results. Set up a configuration that does that, based on the one you use today."
+kind = "commit_point"
+documented_steps = 4
+as = { platform-admin = "allowed" }
+needs = ["pii-extension"]
+tier = "p1"
+since = "0.6.19"
+origin = "changelog"
+
+[stories.match]
+docs = ["extensions/pii-anonymizer.md#setting-up-a-profile", "extensions/pii-anonymizer.md#tokenize-and-restore-mode"]
+terms = ["tokenize and restore", "placeholder"]
+ui_paths = ["feature-platform/pii-anonymizer/feature-ui/src/tokenizeConfig.ts"]

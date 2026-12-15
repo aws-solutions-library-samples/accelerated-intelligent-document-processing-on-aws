@@ -297,7 +297,9 @@ extension_points:
       - >-
         onError is continue, skip-remaining or fail; fail aborts the document in a
         terminal Fail state (v0.6.9 and later). A dispatcher fault that is not the
-        fail policy, such as a timeout, routes forward.
+        fail policy, such as a timeout, fails the document at a point with an
+        onError fail hook and otherwise continues; if the policy check that
+        decides this cannot complete, the document fails.
       - Inline returned documents are capped at 5 MB; use a compressed reference above that.
     effort: M
     upgrade_risk: medium

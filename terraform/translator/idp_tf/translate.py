@@ -296,7 +296,9 @@ class Plan:
     name: str
     condition: str | None
     props: dict[str, Any]
-    ref_attr: str = "id"
+    #: The attribute ``Ref`` reads, or for a hand mapping ``(attribute, format)``
+    #: when CloudFormation's Ref is a rewrite of one (``%s`` is the attribute).
+    ref_attr: Any = "id"
     getatt: Callable[[str], Any] | None = None
     extra_deps: list[str] = field(default_factory=list)
     # True when no Terraform resource has this plan's address (the CloudFormation
@@ -317,22 +319,33 @@ class Report:
         self.warnings.append(msg)
 
 
+#: ``aws`` (the default) sends every type to a hand mapping to hashicorp/aws and
+#: fails on a type without one, so the module needs no Cloud Control API.
+#: ``hybrid`` sends only ``aws_mappers.HYBRID_TYPES`` (and types awscc lacks) to
+#: hashicorp/aws and the rest to awscc, which every release before the aws mode
+#: generated; ``awscc`` sends everything awscc supports to awscc. The last two
+#: exist for comparison.
+MODES = ("aws", "hybrid", "awscc")
+
+
 class Translator:
     def __init__(
         self,
         template: dict[str, Any],
         schema: AwsccSchema,
-        mode: str = "hybrid",
+        mode: str = "aws",
         aws_mapped: frozenset[str] | None = None,
         survey: bool = False,
         nested_loader: Callable[[str], dict[str, Any]] | None = None,
     ):
-        from . import aws_mappers, aws_mappers_storage
+        from . import aws_mappers, mapper_registry
 
         self.t = template
         self.schema = schema
+        if mode not in MODES:
+            raise TranslationError(f"unknown mode {mode!r}; one of {MODES}")
         self.mode = mode
-        self.mappers = {**aws_mappers.MAPPERS, **aws_mappers_storage.STORAGE_MAPPERS}
+        self.mappers = mapper_registry.all_mappers()
         self.aws_mapped = (
             aws_mapped if aws_mapped is not None else aws_mappers.HYBRID_TYPES
         )
@@ -409,8 +422,10 @@ class Translator:
                 plan = Plan(lid, rtype, "module", "module", name, cond, props)
                 self._plan_module(plan)
             elif (
-                self.mode == "hybrid" and rtype in self.aws_mapped
-            ) or not self.schema.has(rtype):
+                self.mode == "aws"
+                or (self.mode == "hybrid" and rtype in self.aws_mapped)
+                or not self.schema.has(rtype)
+            ):
                 mapper = self.mappers.get(rtype)
                 if mapper is None:
                     msg = (
@@ -628,6 +643,16 @@ class Translator:
             self._refs.add(name)
             inner = f"jsondecode({plan.address}{'[0]' if plan.condition else ''}"
             return inner + ".result).PhysicalResourceId"
+        if plan.kind == "aws":
+            # A Ref that is no single attribute of the aws resource (CloudFormation
+            # joins several, as WAFv2's name|id|scope): the mapper renders it.
+            ref_expr = getattr(self.mappers[plan.cfn_type], "ref_expr", None)
+            if callable(ref_expr):
+                return str(ref_expr(self, plan))
+            if isinstance(plan.ref_attr, tuple):
+                # (attribute, format), as a mapper's GetAtt may give.
+                attr, fmt = plan.ref_attr
+                return fmt % self._wrap(plan, attr)
         return self._wrap(plan, plan.ref_attr)
 
     def getatt(self, name: str, attr: str) -> str:

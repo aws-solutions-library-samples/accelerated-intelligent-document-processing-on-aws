@@ -1,0 +1,383 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Adopt a deployment's ``awscc_*`` resources as the ``hashicorp/aws`` ones a
+newer module writes, without recreating anything.
+
+Releases of the Terraform module before the ``aws`` translation mode created
+some resource types through the ``hashicorp/awscc`` provider, which works
+through the Cloud Control API (actions in the ``cloudformation:`` IAM
+namespace). A newer module writes every type with ``hashicorp/aws``. Terraform
+cannot move a resource from one type to another, so an upgrade adopts each one:
+
+1. The deployment's raw state is read with ``terraform state pull``, which needs
+   neither the ``awscc`` provider nor Cloud Control.
+2. For every entry of the new module's ``adoptions`` (``idp-terraform.json``)
+   whose old ``awscc`` address is in that state, the import id each new address
+   needs is filled in from the old resource's state attributes, and an
+   ``import`` block is written for it into :data:`ADOPTION_FILE` in the root
+   configuration. ``import`` blocks are allowed only in the root module, which is
+   why the module cannot carry them itself.
+3. The old addresses are removed from state (``terraform state rm``): the
+   resources stay in AWS, managed by neither address for the moment.
+4. The plan then imports each one at its new address. The deploy's guard
+   (:func:`adoption_findings`) refuses a plan that leaves an expected import out
+   or that deletes or replaces an adopted resource.
+
+The adoption file stays until an apply succeeds, so a deploy that stops after
+step 3 is picked up by the next one: the old addresses are gone from state, but
+the file still names every import.
+
+Nothing here calls AWS.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from idp_sdk.exceptions import IDPConfigurationError
+
+#: Written into the root configuration by the deploy, removed after a successful
+#: apply. Users with their own root configuration get the same file from
+#: ``idp-cli terraform adopt-awscc``.
+ADOPTION_FILE = "idp-adopt-awscc.tf"
+ADOPTION_MARKER = "# Written by idp-cli: adopts awscc resources as hashicorp/aws ones."
+#: Written beside it while the state still holds awscc resources the new module
+#: does not adopt (a resource a later release removed or renamed, or an API
+#: Gateway deployment, whose logical id carries a hash of the API): the plan
+#: destroys those through awscc, as CloudFormation would delete them, which needs
+#: the provider configured. Removed by the first deploy whose state holds none.
+LEFTOVER_PROVIDER_FILE = "idp-awscc-leftovers.tf"
+LEFTOVER_MARKER = (
+    "# Written by idp-cli: destroys awscc resources the module no longer has."
+)
+
+_PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*)\}")
+_KEY = re.compile(r"\[[^\]]*\]")
+
+
+@dataclass
+class Import:
+    to: str
+    id: str
+
+
+@dataclass
+class Adoption:
+    """One old ``awscc`` instance and what it becomes."""
+
+    old: str
+    imports: List[Import] = field(default_factory=list)
+
+
+def _strip_keys(address: str) -> str:
+    return _KEY.sub("", address)
+
+
+def _key_suffix(index_key: Any) -> str:
+    if index_key is None:
+        return ""
+    return f"[{json.dumps(index_key)}]"
+
+
+def _lookup(attributes: Dict[str, Any], path: str) -> Any:
+    value: Any = attributes
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+
+def fill_import_id(template: str, attributes: Dict[str, Any], where: str) -> str:
+    """The template with each ``{attr}`` replaced from the old resource's state."""
+
+    def repl(m: re.Match) -> str:
+        value = _lookup(attributes, m.group(1))
+        if value is None or isinstance(value, (dict, list)) or value == "":
+            raise IDPConfigurationError(
+                f"cannot adopt {where}: its state has no usable "
+                f"{m.group(1)!r} for the import id {template!r}"
+            )
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
+
+    return _PLACEHOLDER.sub(repl, template)
+
+
+def _state_resources(state: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
+    """Managed resources of a raw (``state pull``, format 4) state."""
+    for res in state.get("resources") or []:
+        if res.get("mode", "managed") == "managed":
+            yield res
+
+
+def _split(address: str) -> Tuple[str, str, str]:
+    """``(module path, type, name)`` of an address without instance keys."""
+    parts = address.split(".")
+    if len(parts) < 2:
+        raise IDPConfigurationError(f"not a resource address: {address!r}")
+    return ".".join(parts[:-2]), parts[-2], parts[-1]
+
+
+def _adopt_instances(
+    res: Dict[str, Any], targets: List[Dict[str, Any]], from_module_rel: str, where: str
+) -> List[Adoption]:
+    state_module = res.get("module") or ""
+    out = []
+    for inst in res.get("instances") or []:
+        suffix = _key_suffix(inst.get("index_key"))
+        old = f"{state_module}.{res['type']}.{res['name']}{suffix}"
+        attributes = inst.get("attributes") or {}
+        adoption = Adoption(old=old)
+        for target in targets:
+            to_module_rel, to_type, to_name = _split(target["address"])
+            if to_module_rel != from_module_rel:
+                raise IDPConfigurationError(
+                    f"adoption of {where} names {target['address']} in another "
+                    "module, which this version of idp-cli cannot adopt"
+                )
+            adoption.imports.append(
+                Import(
+                    to=f"{state_module}.{to_type}.{to_name}{suffix}",
+                    id=fill_import_id(target["importId"], attributes, old),
+                )
+            )
+        out.append(adoption)
+    return out
+
+
+def plan_adoptions(
+    state: Dict[str, Any], manifest: Dict[str, Any], module_address: str = "module.idp"
+) -> List[Adoption]:
+    """The adoptions this state needs, from the module's ``adoptions`` list.
+
+    ``module_address`` is where the root configuration calls the IDP module
+    (``module.idp`` for an idp-cli directory). Manifest addresses are relative to
+    it and carry no instance keys; each state instance's own keys (a counted
+    nested module, a counted resource) are carried over to its new addresses.
+
+    An entry with ``fromPattern`` instead of ``from`` is a fallback for the entry
+    whose ``from`` is its ``fallbackFor``: used only when that address is not in
+    state, and only when exactly one resource of the module matches the pattern
+    (a regular expression over the module-relative ``<type>.<name>``). The matched
+    resource is removed from state; only the fallback's targets are imported.
+    """
+    entries = manifest.get("adoptions") or []
+    exact: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    fallbacks: List[Dict[str, Any]] = []
+    for entry in entries:
+        if "fromPattern" in entry:
+            fallbacks.append(entry)
+            continue
+        module, rtype, name = _split(entry["from"])
+        prefix = module_address + ("." + module if module else "")
+        exact[(prefix, rtype, name)] = entry
+    resources = list(_state_resources(state))
+    out: List[Adoption] = []
+    matched: set = set()
+    consumed: set = set()
+    for i, res in enumerate(resources):
+        key = (_strip_keys(res.get("module") or ""), res.get("type"), res.get("name"))
+        entry = exact.get(key)  # type: ignore[arg-type]
+        if entry is None:
+            continue
+        matched.add(entry["from"])
+        consumed.add(i)
+        out += _adopt_instances(
+            res, entry.get("to") or [], _split(entry["from"])[0], entry["from"]
+        )
+    for entry in fallbacks:
+        if entry["fallbackFor"] in matched:
+            continue
+        pattern = re.compile(entry["fromPattern"])
+        hits = []
+        for i, res in enumerate(resources):
+            module = _strip_keys(res.get("module") or "")
+            if i in consumed or not (
+                module == module_address or module.startswith(module_address + ".")
+            ):
+                continue
+            rel_module = module[len(module_address) + 1 :]
+            rel = f"{rel_module + '.' if rel_module else ''}{res.get('type')}.{res.get('name')}"
+            if pattern.fullmatch(rel):
+                hits.append(i)
+        if len(hits) > 1:
+            raise IDPConfigurationError(
+                f"cannot adopt for {entry['fallbackFor']}: the state holds "
+                f"{len(hits)} resources matching {entry['fromPattern']!r}, and only "
+                "one can be adopted"
+            )
+        if hits:
+            consumed.add(hits[0])
+            out += _adopt_instances(
+                resources[hits[0]],
+                entry.get("to") or [],
+                _split(entry["fallbackFor"])[0],
+                entry["fallbackFor"],
+            )
+    return sorted(out, key=lambda a: a.old)
+
+
+#: awscc types whose leftovers (in state, adopted by nothing) an upgrade removes
+#: from state instead of destroying, and why.
+FORGET_LEFTOVER_TYPES: Dict[str, str] = {
+    "awscc_apigateway_deployment": (
+        "an API Gateway deployment is an immutable snapshot of its API; a stage may "
+        "still point at it until the plan moves the stage to the new deployment, "
+        "and API Gateway refuses to delete a deployment a stage uses. It stays in "
+        "the API, unused, and goes when the API is deleted"
+    ),
+}
+
+
+def forgettable_leftovers(leftovers: Iterable[str]) -> List[str]:
+    return [a for a in leftovers if _split(_strip_keys(a))[1] in FORGET_LEFTOVER_TYPES]
+
+
+def render_adoption_file(adoptions: List[Adoption]) -> str:
+    lines = [
+        ADOPTION_MARKER,
+        "# Each awscc resource of an earlier release was removed from state and is",
+        "# imported here at its hashicorp/aws address; nothing is recreated.",
+        "# idp-cli deletes this file after the apply that performs the imports.",
+        "",
+    ]
+    for adoption in adoptions:
+        lines.append(f"# {adoption.old}")
+        for imp in adoption.imports:
+            lines += [
+                "import {",
+                f"  to = {imp.to}",
+                f"  id = {json.dumps(imp.id)}",
+                "}",
+                "",
+            ]
+    return "\n".join(lines)
+
+
+def read_adoption_file(directory: Path) -> List[Import]:
+    """The imports an earlier, unfinished deploy wrote, or none."""
+    path = Path(directory) / ADOPTION_FILE
+    if not path.exists():
+        return []
+    text = path.read_text()
+    if ADOPTION_MARKER not in text:
+        raise IDPConfigurationError(
+            f"{path} was not written by idp-cli; move it out of the way"
+        )
+    out = []
+    for block in re.finditer(
+        r'import \{\n  to = (\S+)\n  id = ("(?:[^"\\]|\\.)*")\n\}', text
+    ):
+        out.append(Import(to=block.group(1), id=json.loads(block.group(2))))
+    return out
+
+
+def write_adoption_file(directory: Path, adoptions: List[Adoption]) -> None:
+    """Write the import blocks, keeping those of an unfinished earlier deploy."""
+    path = Path(directory) / ADOPTION_FILE
+    earlier = {i.to: i for i in read_adoption_file(directory)}
+    fresh = {i.to for a in adoptions for i in a.imports}
+    carried = [i for to, i in sorted(earlier.items()) if to not in fresh]
+    if carried:
+        adoptions = adoptions + [Adoption(old="(an earlier deploy)", imports=carried)]
+    path.write_text(render_adoption_file(adoptions))
+
+
+def remove_adoption_file(directory: Path) -> None:
+    path = Path(directory) / ADOPTION_FILE
+    if path.exists() and ADOPTION_MARKER in path.read_text():
+        path.unlink()
+
+
+def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
+    """Why a plan does not perform the adoption exactly, or nothing.
+
+    Every expected import must be planned as an import, and no adopted address
+    may be deleted or replaced (an import followed by a replacement destroys the
+    resource it was meant to keep). In-place updates after an import are allowed:
+    they bring the adopted resource to the module's configuration.
+    """
+    expected = {i.to: i.id for i in imports}
+    seen: Dict[str, Dict[str, Any]] = {}
+    for change in plan.get("resource_changes") or []:
+        address = change.get("address") or ""
+        if address in expected:
+            seen[address] = change
+    findings = []
+    for address, import_id in sorted(expected.items()):
+        change = seen.get(address)
+        if change is None:
+            findings.append(
+                f"{address}: the plan does not import it (import id {import_id!r})"
+            )
+            continue
+        body = change.get("change") or {}
+        importing = body.get("importing")
+        actions = body.get("actions") or []
+        if not importing:
+            findings.append(f"{address}: planned as {actions}, not as an import")
+        if "delete" in actions:
+            findings.append(
+                f"{address}: the plan imports it and then replaces it "
+                f"({actions}); adopting it must not recreate it"
+            )
+    return findings
+
+
+def leftover_awscc_addresses(
+    state: Optional[Dict[str, Any]], removed: Iterable[str]
+) -> List[str]:
+    """awscc resources the state still holds once ``removed`` are gone from it."""
+    gone = set(removed)
+    out = []
+    for res in _state_resources(state or {}):
+        if not str(res.get("type", "")).startswith("awscc_"):
+            continue
+        module = res.get("module") or ""
+        for inst in res.get("instances") or []:
+            address = (
+                f"{module + '.' if module else ''}{res['type']}.{res['name']}"
+                f"{_key_suffix(inst.get('index_key'))}"
+            )
+            if address not in gone:
+                out.append(address)
+    return sorted(out)
+
+
+def write_leftover_provider(directory: Path, provider_block: Optional[str]) -> None:
+    """Write (``provider_block``) or remove (None) :data:`LEFTOVER_PROVIDER_FILE`."""
+    path = Path(directory) / LEFTOVER_PROVIDER_FILE
+    if provider_block is None:
+        if path.exists() and LEFTOVER_MARKER in path.read_text():
+            path.unlink()
+        return
+    if path.exists() and LEFTOVER_MARKER not in path.read_text():
+        raise IDPConfigurationError(
+            f"{path} was not written by idp-cli; move it out of the way"
+        )
+    path.write_text(
+        "\n".join(
+            [
+                LEFTOVER_MARKER,
+                "# The state still holds awscc resources this module no longer has;",
+                "# the plan destroys them through this provider. idp-cli deletes this",
+                "# file once none is left.",
+                "",
+                provider_block,
+            ]
+        )
+    )
+
+
+def raw_state(text: str) -> Optional[Dict[str, Any]]:
+    """``terraform state pull`` output, or None for an empty or absent state."""
+    if not text.strip():
+        return None
+    return json.loads(text)

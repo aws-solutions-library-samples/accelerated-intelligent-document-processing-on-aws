@@ -128,6 +128,7 @@ RUN_ROOTS = [
     "feature-platform/decision-model-decider/ui-deployer/tests",
     "feature-platform/pii-anonymizer/feature-api/tests",
     "feature-platform/pii-anonymizer/hook/tests",
+    "feature-platform/pii-anonymizer/tokenizer/tests",
     "feature-platform/pii-anonymizer/ui-deployer/tests",
     "feature-platform/feature-template/ui-deployer/tests",
     "feature-platform/sample-feature/feature-api/tests",
@@ -175,6 +176,7 @@ RUN_ROOTS = [
     "nested/api-resolvers/src/lambda/get_agent_chat_messages_resolver",
     "nested/api-resolvers/src/lambda/get_sample_document_resolver",
     "nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver",
+    "nested/api-resolvers/src/lambda/value_protection_resolver",
     "nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver/tests",
     # Guards the vendored config_scope copies against drifting from the canonical
     # idp_common module — a scope matcher that differs per call site is a

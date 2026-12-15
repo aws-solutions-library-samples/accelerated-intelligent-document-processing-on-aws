@@ -15,10 +15,9 @@ from pathlib import Path
 from typing import NoReturn
 
 import pytest
-from idp_tf import completeness, create_only, moved, safety, translate
-from idp_tf.awscc_schema import AwsccSchema, awscc_type_name
+from idp_tf import completeness, moved, safety, translate
+from idp_tf.awscc_schema import AwsccSchema
 from idp_tf.cli import VENDORED_SCHEMA, main, render_tree, tree_checks, tree_resources
-from idp_tf.hcl import norm
 from idp_tf.translate import Translator
 
 #: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
@@ -43,8 +42,8 @@ def schema() -> AwsccSchema:
     return AwsccSchema(VENDORED_SCHEMA)
 
 
-def translated(template: dict, schema: AwsccSchema) -> Translator:
-    tr = Translator(template, schema)
+def translated(template: dict, schema: AwsccSchema, mode: str = "aws") -> Translator:
+    tr = Translator(template, schema, mode=mode)
     tr.render()
     render_tree(tr)
     return tr
@@ -141,7 +140,7 @@ def test_a_parameter_with_a_second_writer_is_stateful(schema):
         }
     }
     tr = translated(t, schema)
-    assert safety.stateful_addresses(tr) == ["awscc_ssm_parameter.settings_parameter"]
+    assert safety.stateful_addresses(tr) == ["aws_ssm_parameter.settings_parameter"]
 
 
 # --------------------------------------------- B: create-only from custom output
@@ -171,11 +170,11 @@ def test_a_stable_output_is_ignored_and_replaced_only_by_its_other_inputs(
         "replace_triggered_by = [terraform_data.s3_data_source_knowledge_base_id_key]"
         in main_tf
     )
-    key = main_tf[: main_tf.index('resource "awscc_bedrock_data_source"')]
+    key = main_tf[: main_tf.index('resource "aws_bedrockagent_data_source"')]
     # The key reads the custom resource's name, not its unknown output, and
     # goes through the SSM parameter to the value it carries.
     assert 'input = "custom-resource:KbCustom.KnowledgeBaseId"' in key
-    assert "aws_lambda_invocation" not in key and "awscc_ssm_parameter" not in key
+    assert "aws_lambda_invocation" not in key and "aws_ssm_parameter" not in key
 
 
 def test_a_not_stateful_edge_is_reported_without_failing(schema):
@@ -213,6 +212,9 @@ def test_a_value_that_is_not_create_only_is_no_edge(schema):
 
 
 # ------------------------------------- B2: types Cloud Control cannot update
+# These cover the comparison mode (``hybrid``), where the type is still awscc: the
+# aws path has no such limit, and test_an_aws_event_invoke_config_updates_in_place
+# pins that.
 def eic_fragment(**props) -> dict:
     """An EventInvokeConfig the way the templates write one: OnFailure set,
     OnSuccess unset, which Lambda reads back as an empty object (#2183)."""
@@ -241,7 +243,7 @@ def _lifecycle(block: str) -> str:
 
 
 def test_an_event_invoke_config_is_replaced_rather_than_updated(schema):
-    tr = translated(eic_fragment(), schema)
+    tr = translated(eic_fragment(), schema, mode="hybrid")
     main_tf = tr.emitted["Eic"]
     head, resource = main_tf.split('resource "awscc_lambda_event_invoke_config"')
     life = _lifecycle(resource)
@@ -262,13 +264,24 @@ def test_a_conditional_event_invoke_config_keys_on_its_own_instance(schema):
     t = eic_fragment()
     t["Conditions"] = {"On": {"Fn::Equals": ["a", "a"]}}
     t["Resources"]["Eic"]["Condition"] = "On"
-    main_tf = translated(t, schema).emitted["Eic"]
+    main_tf = translated(t, schema, mode="hybrid").emitted["Eic"]
     head, resource = main_tf.split('resource "awscc_lambda_event_invoke_config"')
     assert "count = " in head and "count = " in resource
     assert (
         "replace_triggered_by = [terraform_data.eic_settings_key[count.index]]"
         in _lifecycle(resource)
     )
+
+
+def test_an_aws_event_invoke_config_updates_in_place(schema):
+    """hashicorp/aws updates the settings in place and reads Lambda's unset
+    destination back as none, so nothing is ignored or keyed for replacement."""
+    main_tf = translated(eic_fragment(), schema).emitted["Eic"]
+    assert main_tf.startswith(
+        'resource "aws_lambda_function_event_invoke_config" "eic"'
+    )
+    assert "lifecycle" not in main_tf and "terraform_data" not in main_tf
+    assert "maximum_retry_attempts = 2" in main_tf
 
 
 # ------------------------------------------------------- whole standard template
@@ -295,7 +308,7 @@ def test_the_manifest_lists_stateful_addresses_beyond_the_retained_ones(standard
     assert "aws_cognito_user_pool.user_pool" in stateful
     assert "aws_dynamodb_table.tracking_table" in stateful
     # The resource the live upgrade replaced; no DeletionPolicy retains it.
-    ds = "module.documentkb.awscc_bedrock_data_source.s3_data_source"
+    ds = "module.documentkb.aws_bedrockagent_data_source.s3_data_source"
     assert ds in stateful and ds not in meta["retainedAddresses"]
 
 
@@ -1082,21 +1095,42 @@ def test_a_pool_user_is_never_rewritten_after_creation(schema):
 
 
 def _all_mappers() -> dict:
-    from idp_tf.aws_mappers import MAPPERS
-    from idp_tf.aws_mappers_storage import STORAGE_MAPPERS
+    from idp_tf.mapper_registry import all_mappers
 
-    return {**MAPPERS, **STORAGE_MAPPERS}
+    return all_mappers()
 
 
 #: Every mapper that ignores a difference in an argument the template sets. Each
 #: member is registered, with its own reason, in scripts/tests/gate_exemptions.json
 #: under ``terraform/translator/idp_tf/aws_mappers.py::ignore_changes``.
 PINNED_IGNORE_CHANGES = {
+    "AWS::Bedrock::KnowledgeBase": (
+        "knowledge_base_configuration[0].vector_knowledge_base_configuration[0]"
+        ".embedding_model_configuration",
+        "knowledge_base_configuration[0].vector_knowledge_base_configuration[0]"
+        ".supplemental_data_storage_configuration",
+    ),
     "AWS::Cognito::UserPool": ("username_configuration",),
+    "AWS::Cognito::UserPoolClient": ("generate_secret",),
+    "AWS::Cognito::UserPoolIdentityProvider": (
+        'provider_details["authorize_url"]',
+        'provider_details["token_url"]',
+        'provider_details["attributes_url"]',
+        'provider_details["jwks_uri"]',
+        'provider_details["attributes_url_add_attributes"]',
+        'provider_details["ActiveEncryptionCertificate"]',
+        'provider_details["SLORedirectBindingURI"]',
+        'provider_details["SSORedirectBindingURI"]',
+        'attribute_mapping["username"]',
+    ),
     "AWS::Cognito::UserPoolUser": (
         "attributes",
         "desired_delivery_mediums",
         "message_action",
+    ),
+    "AWS::Glue::SecurityConfiguration": (
+        "encryption_configuration[0].cloudwatch_encryption",
+        "encryption_configuration[0].job_bookmarks_encryption",
     ),
 }
 
@@ -1118,7 +1152,35 @@ def test_the_mappers_that_ignore_changes_are_pinned():
 
 
 RESOURCE_HEADER = re.compile(r'^resource "([^"]+)" "[^"]+" \{$', re.M)
-IGNORE_CHANGES = re.compile(r"ignore_changes\s+= \[([^\]]*)\]")
+IGNORE_CHANGES_START = re.compile(r"ignore_changes\s+= \[")
+
+
+def _ignored_lists(text: str, start: int = 0, end: int | None = None) -> list[str]:
+    """The body of every ``ignore_changes = [...]`` in ``text[start:end]``, read to
+    its matching bracket, so ``a[0].b`` and ``m["k"]`` stay whole."""
+    end = len(text) if end is None else end
+    out = []
+    for m in IGNORE_CHANGES_START.finditer(text, start, end):
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"[": 1, "]": -1}.get(text[i], 0)
+            i += 1
+        out.append(text[m.end() : i - 1])
+    return out
+
+
+def _split_attrs(body: str) -> set[str]:
+    out, depth, cur = set(), 0, ""
+    for ch in body:
+        depth += {"[": 1, "]": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            out.add(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.add(cur.strip())
+    return out
 
 
 def _emitted_ignore_changes(root: Path) -> dict[str, set[str]]:
@@ -1128,37 +1190,27 @@ def _emitted_ignore_changes(root: Path) -> dict[str, set[str]]:
     for path in sorted(root.rglob("*.tf")):
         text = path.read_text()
         heads = list(RESOURCE_HEADER.finditer(text))
-        assert (
-            len(IGNORE_CHANGES.findall(text[: heads[0].start()] if heads else text))
-            == 0
-        ), path
+        assert not _ignored_lists(text, 0, heads[0].start() if heads else None), path
         for i, head in enumerate(heads):
             end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
-            for m in IGNORE_CHANGES.finditer(text, head.end(), end):
-                names = {a.strip() for a in m.group(1).split(",") if a.strip()}
-                found.setdefault(head.group(1), set()).update(names)
+            for body in _ignored_lists(text, head.end(), end):
+                found.setdefault(head.group(1), set()).update(_split_attrs(body))
     return found
 
 
-def _translate_owned_ignores(schema: AwsccSchema) -> dict[str, set[str]]:
-    """The arguments translate.py's own tables ignore, by awscc type. They are
-    accounted for there (each entry carries its reason, and a stale one fails the
-    translation), so they are excluded from the mapper pin, not counted twice."""
+def _translate_owned_ignores() -> dict[str, set[str]]:
+    """The arguments translate.py's own tables ignore, by the hashicorp/aws type
+    each table's CloudFormation type maps to (``aws_mappers.translator_lifecycle``
+    applies them). They are accounted for there (each entry carries its reason,
+    and a stale one fails the translation), so they are excluded from the mapper
+    pin, not counted twice."""
+    mappers = _all_mappers()
     owned: dict[str, set[str]] = {}
     for (cfn_type, _), (attrs, _) in translate.LIFECYCLE_OVERRIDES.items():
-        owned.setdefault(awscc_type_name(cfn_type), set()).update(attrs)
+        owned.setdefault(mappers[cfn_type].tf_type, set()).update(attrs)
     for cfn_type, _, prop in translate.STABLE_CUSTOM_OUTPUTS:
-        found = schema.hint(cfn_type).attr(prop)
-        assert found is not None, (cfn_type, prop)
-        owned.setdefault(awscc_type_name(cfn_type), set()).add(found[0])
-    # Tags the registry makes create-only are set at creation and kept
-    # (translate.tags_are_create_only), for every type the vendored schemas cover.
-    for cfn_type in create_only._load():
-        if not schema.has(cfn_type):
-            continue
-        tag = schema.tag_attribute(cfn_type)
-        if tag and translate.tags_are_create_only(cfn_type, tag[0]):
-            owned.setdefault(awscc_type_name(cfn_type), set()).add(tag[0])
+        mapper = mappers[cfn_type]
+        owned.setdefault(mapper.tf_type, set()).add(mapper.spec[prop][1])
     return owned
 
 
@@ -1179,42 +1231,56 @@ GENERATED_NAME_KEPT = {
     "aws_dynamodb_table": {"name"},
     "aws_iam_role": {"name", "name_prefix"},
     "aws_s3_bucket": {"bucket_prefix"},
-    # translate.GENERATED_NAMES: an unnamed AWS::IAM::ManagedPolicy.
-    "awscc_iam_managed_policy": {"managed_policy_name"},
+    # aws_mappers.generated_name_lifecycle: a type earlier releases created
+    # through awscc, whose name Cloud Control generated, keeps it on adoption.
+    "aws_iam_policy": {"name"},
+    "aws_cloudwatch_metric_alarm": {"alarm_name"},
+    "aws_scheduler_schedule": {"name"},
+    "aws_security_group": {"name"},
+    "aws_sns_topic": {"name"},
+    "aws_sqs_queue": {"name"},
+}
+
+#: ``ignore_changes`` a mapper writes inline rather than through its
+#: ``ignore_changes`` field, each for one reason a service or an upgrade forces.
+#: Registered with the mapper pin in scripts/tests/gate_exemptions.json.
+INLINE_IGNORE_CHANGES = {
+    # An unset MaximumMessageSize: the provider would send its own default,
+    # where CloudFormation leaves the queue at the service default it was
+    # created with (aws_mappers_messaging).
+    "aws_sqs_queue": {"max_message_size"},
+    # A generated or administrator-owned secret value is set once and kept
+    # (aws_mappers_messaging, SECRET_VALUES_OWNED_AFTER_CREATION).
+    "aws_secretsmanager_secret_version": {"secret_string", "version_stages"},
+    # A name built from Custom::GetLowercase of the stack name, whose output is
+    # unknown at plan and would otherwise replace the database (and through it
+    # every table and the crawler) or the policy (aws_mappers_data stable_name).
+    "aws_glue_catalog_database": {"name"},
+    "aws_opensearchserverless_security_policy": {"name"},
+    "aws_opensearchserverless_access_policy": {"name"},
 }
 
 
-def test_every_ignore_changes_the_translator_emits_is_declared(standard_tree, schema):
+def test_every_ignore_changes_the_translator_emits_is_declared(standard_tree):
     """Scan the generated HCL of the standard template, so an ``ignore_changes``
     a mapper writes inline, without declaring it, fails here rather than
-    escaping the pin above. Three sources account for every one: a mapper's
-    ``ignore_changes`` (pinned above and registered), a name the translator
-    generated (``GENERATED_NAME_KEPT``), and translate.py's ``LIFECYCLE_OVERRIDES``
-    and ``STABLE_CUSTOM_OUTPUTS``, which carry their own reasons and staleness
-    check and so are kept out of the mapper pin rather than counted twice."""
+    escaping the pin above. Four sources account for every one: a mapper's
+    ``ignore_changes`` field (pinned above and registered), a name the translator
+    generated (``GENERATED_NAME_KEPT``), an inline one pinned with its reason
+    (``INLINE_IGNORE_CHANGES``), and translate.py's ``LIFECYCLE_OVERRIDES`` and
+    ``STABLE_CUSTOM_OUTPUTS``, which carry their own reasons and staleness check
+    and so are kept out of the mapper pin rather than counted twice."""
     mappers = _all_mappers()
     expected: dict[str, set[str]] = {k: set(v) for k, v in GENERATED_NAME_KEPT.items()}
+    for tf_type, attrs in INLINE_IGNORE_CHANGES.items():
+        expected.setdefault(tf_type, set()).update(attrs)
     for cfn_type, attrs in PINNED_IGNORE_CHANGES.items():
         expected.setdefault(mappers[cfn_type].tf_type, set()).update(attrs)
-    owned = _translate_owned_ignores(schema)
-    assert not set(owned) & set(expected), "a type would be counted twice"
-    expected.update(owned)
+    for tf_type, attrs in _translate_owned_ignores().items():
+        assert not attrs & expected.get(tf_type, set()), "counted twice"
+        expected.setdefault(tf_type, set()).update(attrs)
     emitted = _emitted_ignore_changes(standard_tree)
-    # translate.UPDATED_BY_REPLACEMENT ignores whichever settable properties
-    # the template sets, so it is bounded by the type's settable attributes
-    # rather than pinned to a list, and must reach the HCL at least once.
-    for cfn_type in translate.UPDATED_BY_REPLACEMENT:
-        tf_type = awscc_type_name(cfn_type)
-        assert tf_type not in expected, "a type would be counted twice"
-        fixed = {norm(p[0]) for p in create_only.paths(cfn_type)}
-        hint = schema.hint(cfn_type)
-        settable = {
-            tf_name
-            for key, (tf_name, _) in hint.attrs.items()
-            if key not in fixed and key not in hint.computed_only
-        }
-        got = emitted.pop(tf_type, set())
-        assert got and got <= settable, (cfn_type, got, settable)
+    assert not [t for t in emitted if t.startswith("awscc_")]
     assert emitted == expected
 
 
@@ -1236,7 +1302,7 @@ def test_the_customer_managed_key_is_kept_like_the_buckets_it_encrypts(standard)
     alias is destroyed, so a new deployment of the same name can create its own."""
     meta = json.loads((standard / "idp-terraform.json").read_text())
     retained = set(meta["retainedAddresses"])
-    key = "awscc_kms_key.customer_managed_encryption_key"
+    key = "aws_kms_key.customer_managed_encryption_key"
     assert key in retained
     assert key in meta["statefulAddresses"]
     main = (standard / "main.tf").read_text()

@@ -1169,6 +1169,7 @@ export type Mutation = {
   pauseCircuitBreaker?: Maybe<CircuitBreakerStatus>;
   probeCircuitBreaker?: Maybe<CircuitBreakerStatus>;
   processChanges: ProcessChangesResponse;
+  protectReviewEdits?: Maybe<Scalars['AWSJSON']['output']>;
   publishCircuitBreakerStatus?: Maybe<CircuitBreakerStatus>;
   publishTestSetVersion?: Maybe<TestSetVersion>;
   putCalibrationCase?: Maybe<Scalars['AWSJSON']['output']>;
@@ -1654,6 +1655,12 @@ export type MutationProbeCircuitBreakerArgs = {
 export type MutationProcessChangesArgs = {
   modifiedPages?: InputMaybe<Array<ModifiedPageInput>>;
   modifiedSections: Array<ModifiedSectionInput>;
+  objectKey: Scalars['String']['input'];
+};
+
+
+export type MutationProtectReviewEditsArgs = {
+  edits: Scalars['AWSJSON']['input'];
   objectKey: Scalars['String']['input'];
 };
 
@@ -2467,6 +2474,7 @@ export type Query = {
   lookupDocumentsByAttribute?: Maybe<AttributeLookupConnection>;
   queryKnowledgeBase?: Maybe<Scalars['String']['output']>;
   resolveConfigPrefixMapping?: Maybe<ConfigAssignmentPreviewResponse>;
+  revealProtectedValues?: Maybe<Scalars['AWSJSON']['output']>;
   searchCases?: Maybe<Scalars['AWSJSON']['output']>;
   submitAgentQuery?: Maybe<AgentJob>;
   testRoutingTable: RoutingTestResult;
@@ -2949,6 +2957,13 @@ export type QueryResolveConfigPrefixMappingArgs = {
   metadataProfile?: InputMaybe<Scalars['String']['input']>;
   metadataRevision?: InputMaybe<Scalars['Int']['input']>;
   objectKey: Scalars['String']['input'];
+};
+
+
+export type QueryRevealProtectedValuesArgs = {
+  content: Scalars['AWSJSON']['input'];
+  objectKey: Scalars['String']['input'];
+  pageIds?: InputMaybe<Array<InputMaybe<Scalars['String']['input']>>>;
 };
 
 

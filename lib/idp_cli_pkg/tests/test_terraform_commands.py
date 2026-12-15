@@ -95,6 +95,7 @@ class TestDeployTerraform:
             "allow_replace_retained": False,
             "tags": None,
             "terraform_state": "local",
+            "cfn_stack_label": None,
         }
         client.stack.deploy.assert_not_called()
         # The deploy prints the application URL; compare it parsed, by host.
@@ -239,6 +240,33 @@ class TestDeployTerraform:
         assert result.exit_code == 0, result.output
         kwargs = client.stack.deploy_terraform.call_args.kwargs
         assert kwargs["terraform_state"] == expected
+
+    @pytest.mark.parametrize(
+        "extra, expected",
+        [
+            ([], None),
+            (["--terraform-no-label"], False),
+            (["--terraform-label"], True),
+        ],
+    )
+    def test_the_label_switch_reaches_the_sdk(self, runner, extra, expected):
+        client = _client()
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                    *extra,
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        kwargs = client.stack.deploy_terraform.call_args.kwargs
+        assert kwargs["cfn_stack_label"] is expected
 
     def test_an_unknown_state_backend_is_refused(self, runner):
         client = _client()

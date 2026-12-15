@@ -44,10 +44,12 @@ tier of the Terraform documentation; the user guide is
      the bridge;
    - `module` for `AWS::CloudFormation::Stack`, which becomes a child module, itself
      translated recursively;
-   - `aws` for a type with a hand mapping to `hashicorp/aws`, when the mode is
-     `hybrid` and the type is in `aws_mappers.HYBRID_TYPES`, or when `awscc` does not
-     have the type at all;
-   - `awscc` for everything else, generated from the `awscc` schema.
+   - `aws` for every other type in the default mode, `aws`, through its hand mapping
+     to `hashicorp/aws`; a type without one fails the translation. In the comparison
+     modes, only `aws_mappers.HYBRID_TYPES` (`hybrid`) or nothing (`awscc`) goes to
+     `aws`, plus any type `awscc` does not have;
+   - `awscc` for everything else in the comparison modes, generated from the `awscc`
+     schema.
    Resources whose `DeletionPolicy` is anything but `Delete` are recorded as retained.
 4. **Render.** Each plan is emitted as HCL, and conditions, mappings, parameters and
    outputs become `locals.tf`, `variables.tf` and `outputs.tf`. Intrinsic functions are
@@ -85,11 +87,22 @@ at the first, which is how to see the whole of what a template change needs.
 
 ### Provider mapping
 
-The default mode, `hybrid`, sends the types in `aws_mappers.HYBRID_TYPES` to
-hand-written `hashicorp/aws` mappings (`aws_mappers.py` and `aws_mappers_storage.py`),
-and everything else the `awscc` schema has to generated `awscc` resources. A type is
-hand-mapped for one of three reasons, each found by a live deploy or re-plan rather
-than by reading:
+The default mode, `aws`, sends every type to a hand-written `hashicorp/aws`
+mapping, so the module needs neither the `awscc` provider nor the Cloud Control API,
+whose actions are in the `cloudformation:` IAM namespace and which a service control
+policy denying CloudFormation also denies. The mappings are split by service family:
+`aws_mappers.py` (IAM roles and policies, Lambda functions, log groups, CodeBuild,
+EventBridge, ECR, WAF web ACLs, the Cognito user pool, CloudFront), and
+`aws_mappers_storage.py`, `aws_mappers_apigw.py`, `aws_mappers_compute.py`,
+`aws_mappers_data.py`, `aws_mappers_identity.py` and `aws_mappers_messaging.py`.
+`mapper_registry.py` gathers them and refuses a type mapped twice. `hashicorp/aws` has
+no Lambda version resource, so an `AWS::Lambda::Version` makes its function publish
+(`publish = true`) and becomes a `terraform_data` carrying the published version.
+
+Releases before the `aws` mode generated `hybrid` modules: the types in
+`aws_mappers.HYBRID_TYPES` went to `hashicorp/aws` and every other type the `awscc`
+schema has to generated `awscc` resources. Those types were hand-mapped first, for one
+of three reasons, each found by a live deploy or re-plan rather than by reading:
 
 - `awscc` has no resource for it (CodeBuild projects, Cognito user pools, the
   CloudFront distribution, the WAF web ACL, SQS queue policies, inline IAM policies);
@@ -103,8 +116,45 @@ than by reading:
   Cognito user attributes, and IAM policy documents, where IAM stores a one-element
   array as a scalar). `hashicorp/aws` compares these semantically.
 
-`--mode awscc` sends everything `awscc` supports to `awscc`. It exists for comparison;
-it does not produce an empty re-plan or a clean destroy.
+`--mode hybrid` and `--mode awscc` remain for comparison, and `--mode hybrid
+--aws-types <type>,...` sends named types to their hand mappings while the rest stay
+`awscc`, which is how one family can be checked while the others are not yet mapped.
+`--mode awscc` does not produce an empty re-plan or a clean destroy.
+
+### Adopting a deployment's awscc resources
+
+A type `hybrid` sent to `awscc` has deployments whose state holds an `awscc_*`
+resource for it, and Terraform cannot move a resource between types. So every mapper
+of such a type (in the vendored `awscc` schema and not in `HYBRID_TYPES`,
+`mapper_registry.needs_adoption`) declares how an upgrade imports the existing
+resource, and the translation fails if one does not:
+
+- a `SpecMapper` writing one resource sets `import_id`, a template of the
+  `hashicorp/aws` resource's import id with `{attr}` placeholders filled from the old
+  `awscc` resource's state attributes (`{id}` is Cloud Control's identifier, `{a.b}`
+  a nested one) and literals the mapper knows;
+- any other mapper gives `adoptions(tr, plan)`, `(address, template)` for each
+  resource it writes that is kept; an empty list forgets the old resource;
+- a mapper whose logical ids change between releases (SAM's hashed
+  `<Api>Deployment<hash>`) may give `fallback_adoptions(tr, plan)`, `(regex over the
+  old <type>.<name>, targets)`, used when the exact old address is not in state and
+  exactly one resource of the module matches.
+
+`cli.tree_adoptions` writes the result into `idp-terraform.json` (format 4) as
+`adoptions`: per resource, the old address (`from`, or `fromPattern` with
+`fallbackFor`) and each new address with its `importId`. `usesAwscc` says whether the
+module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
+provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
+state, writes root `import` blocks, removes the old addresses from state, and refuses a
+plan that leaves an import out or replaces an adopted resource; `docs/terraform.md`
+describes it from the user's side. An adopted resource must then plan as no change or
+an in-place update: a force-new argument whose value an adopted resource cannot match
+is kept with `ignore_changes`, and a name the module generates for a type that needs
+adoption is kept for the resource's lifetime (`aws_mappers.generated_name_lifecycle`),
+because Cloud Control generated the adopted resource's name in another form.
+`translator_lifecycle` applies `LIFECYCLE_OVERRIDES` and `STABLE_CUSTOM_OUTPUTS` to a
+hand mapping as `emit_awscc` does, keeping the awscc path's key names so an upgrade
+keeps the keys.
 
 `awscc` attribute names are the CloudFormation property names in snake_case, because
 the provider is generated from the CloudFormation registry. `awscc_schema.py` matches
@@ -422,14 +472,15 @@ Each failure line names the resource and what is missing. The usual cases:
 - **An unmapped `GetAtt`** (`unmapped GetAtt X`). Add the attribute to the mapper's
   `attrs`, with the Terraform attribute and, where CloudFormation's value differs in
   shape, a format string (the log group's `Arn` adds CloudFormation's `:*`).
-- **A new type with no mapping and no `awscc` resource.** Add a mapper and register it
-  in `MAPPERS` or `STORAGE_MAPPERS`. If `awscc` does support it and the type is merely
-  missing from the vendored schema, refresh the schema instead (next section).
+- **A new type with no mapping** (`has no hashicorp/aws mapping`). Add a mapper to the
+  family module it belongs to and register it in that module's `MAPPERS`. A type no
+  release ever sent to `awscc` needs no import id; one that a `hybrid` release did
+  needs one (see [Adopting a deployment's awscc resources](#adopting-a-deployments-awscc-resources)).
 - **A provider-required attribute CloudFormation defaults silently**, such as
   `log_format` on a Lambda function. Declare it in the spec under the `DEFAULTS` key.
-- **A type that translates but will not re-plan clean or destroy clean on `awscc`.**
-  Hand-map it and add it to `HYBRID_TYPES`. This is found only by a live deploy (see
-  [Testing live](#testing-live)).
+- **A type whose hand mapping will not re-plan clean** (a service normalising what it
+  stores, a provider default CloudFormation does not apply). Fix the mapper; this is
+  found only by a live deploy (see [Testing live](#testing-live)).
 - **A type missing from `create_only.json`.** Run
   `python3 terraform/translator/scripts/refresh_create_only.py` with the pinned
   `cfn-lint` installed, and commit the file.
@@ -857,8 +908,10 @@ not counted as new types. Every 0.5.x template was read; none failed for a reaso
 other than mapping.
 
 What it shows about per-release cost: across the fifteen 0.6 releases the templates
-added two AWS resource types, both translated through the vendored `awscc` schema
-with no hand mapping, and five properties on hand-mapped types, four of them a
+added two AWS resource types, both translated at the time through the vendored `awscc`
+schema with no hand mapping (in the `aws` mode each new type needs a mapper, written
+when the template change that adds it fails the translation on its pull request), and
+five properties on hand-mapped types, four of them a
 spec entry and one (an ECR repository policy) a separate resource; every 0.6
 release translates with no failure. The cost concentrates at
 architectural changes: every 0.5 release fails on the same twelve types, the

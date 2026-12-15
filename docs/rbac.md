@@ -33,6 +33,30 @@ Each role is a Cognito User Pool group (the `AWS::Cognito::UserPoolGroup` resour
 | **Viewer** | `Viewer` | Read-only access to documents, configuration, agent chat |
 | **Annotator** | `Annotator` | Works the review queues that list it in **Eligible Annotators**, Production and Test Studio, claiming their items or taking those an Admin assigns to it: production review items (save, skip, complete, send back, reject) and Test Studio documents (annotate, complete). A minimal console (Home: Inbox, Tasks, Queues; Deployment Info), with no Document List and no configuration pages. No test sets outside its `allowedTestSets`; its document reads are answered within its configuration-profile scope, as for every role. See [Annotators and review queues](#annotators-and-review-queues). |
 
+### PiiRevealer: real values in place of PII tokens
+
+`PiiRevealer` is a Cognito group that grants a **permission, not a role**. It lets its
+members turn on **Show real values** in the section editor for documents processed in
+the PII Anonymization extension's
+[tokenize-and-restore mode](extensions/pii-anonymizer.md#tokenize-and-restore-mode),
+whose fields otherwise show tokens such as `[PII_NAME_0001]`.
+
+- **It needs a role as well.** The two operations behind the view,
+  `revealProtectedValues` and `protectReviewEdits`, require Admin, Author or
+  Reviewer, and the resolver then requires `PiiRevealer` on top. A user who holds only
+  `PiiRevealer` has no role and sees the "no role yet" page.
+- **It is not part of `ANY_GROUP`.** Its resource in `template.yaml` carries
+  `Metadata: idp:group-kind: capability`, and the RBAC manifest generator leaves capability
+  groups out of the "any role" floor, so holding it admits no operation by itself.
+- **Every reveal is checked and recorded.** The resolver checks the document against the
+  caller's configuration-profile scope and requires the document's profile to name a
+  value-protection provider (`value_protection` in the configuration). The provider
+  records each reveal and each edit conversion, with the caller's Cognito `sub` and no
+  values.
+- **Assign it in Cognito or from the IdP.** With an external IdP, set
+  `ExternalIdPPiiRevealerGroupName`; the pre-token trigger then syncs membership at each
+  fresh sign-in. Without it, add users to the group in the Cognito console.
+
 ### Multi-Group Support
 
 Users can belong to multiple groups. Permissions are the **union** of all group permissions. For example, a user in both `Author` and `Reviewer` groups can both write documents and perform HITL reviews.
@@ -908,7 +932,7 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 205 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 207 |
 | `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 28 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |

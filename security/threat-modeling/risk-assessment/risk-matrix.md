@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.5 |
-| **Last Updated** | 2026-12-13 |
+| **Document Version** | 3.6 |
+| **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.17 |
 | **Classification** | Internal |
-| **Total Threats Identified** | 132 |
+| **Total Threats Identified** | 134 |
 
 ## 1. Risk Scoring Methodology
 
@@ -85,6 +85,7 @@
 | MCP.T04 | Unauthorized External Service Access | **6** | MCP Integration | Partially Mitigated |
 | PII.T03 | Redaction Bypass — Un-Redacted Document Processed on Hook Failure | **6** | PII Anonymization | Mitigated |
 | PII.T04 | Redaction Mapping Table as a Re-Identification Oracle | **6** | PII Anonymization | Mitigated |
+| PII.T07 | Original Content Survives Tokenization (tokenize-and-restore mode) | **6** | PII Anonymization | Partially Mitigated |
 | PM.T03 | Model Output Manipulation | **6** | Pipeline Mode | Mitigated |
 | RPT.T02 | Athena Query Data Exposure | **6** | Reporting/Analytics | Mitigated |
 | RPT.T05 | Discovery Feature — Prompt Injection via Sample Documents | **6** | Reporting/Analytics | Mitigated |
@@ -158,6 +159,7 @@
 | MCP.T07 | MCP Client Secret Exposure and Credential Mismanagement | **3** | MCP Integration | Mitigated |
 | PII.T02 | Redaction Loop / Re-Entrancy via Input-Bucket Writeback | **3** | PII Anonymization | Partially Mitigated |
 | PII.T05 | Companion Config-Version Pairing Misconfiguration | **3** | PII Anonymization | Partially Mitigated |
+| PII.T06 | Token Vault as a Re-Identification Oracle (tokenize-and-restore mode) | **3** | PII Anonymization | Partially Mitigated |
 | PM.T04 | Cross-Step Data Poisoning | **3** | Pipeline Mode | Mitigated |
 | PM.T09 | Weaponized Document Exploits a File Parser on the Processing Path | **3** | Pipeline Mode | Partially Mitigated |
 | RPT.T04 | Evaluation Data Manipulation | **3** | Reporting/Analytics | Mitigated |
@@ -204,10 +206,10 @@
 ## 3. Risk Distribution Summary
 
 ```mermaid
-pie title Risk Distribution (132 Threats)
+pie title Risk Distribution (134 Threats)
     "Critical (8-9)" : 8
-    "High (6-7)" : 34
-    "Medium (3-5)" : 69
+    "High (6-7)" : 35
+    "Medium (3-5)" : 70
     "Low (1-2)" : 21
 ```
 
@@ -224,7 +226,7 @@ pie title Risk Distribution (132 Threats)
 | Knowledge Base | 0 | 2 | 1 | 1 | 4 |
 | Lambda Hooks | 1 | 2 | 7 | 0 | 10 |
 | MCP Integration | 1 | 2 | 3 | 1 | 7 |
-| PII Anonymization | 0 | 2 | 3 | 0 | 5 |
+| PII Anonymization | 0 | 3 | 4 | 0 | 7 |
 | Pipeline Mode | 2 | 1 | 5 | 2 | 10 |
 | Reporting/Analytics | 0 | 3 | 3 | 2 | 8 |
 | Review Queues | 0 | 0 | 4 | 3 | 7 |
@@ -233,7 +235,7 @@ pie title Risk Distribution (132 Threats)
 | Tenant Isolation | 0 | 1 | 3 | 1 | 5 |
 | Web UI | 0 | 3 | 1 | 3 | 7 |
 | Workflows | 0 | 1 | 5 | 1 | 7 |
-| **Total** | **8** | **34** | **69** | **21** | **132** |
+| **Total** | **8** | **35** | **70** | **21** | **134** |
 
 ### By STRIDE Category
 
@@ -245,7 +247,7 @@ than the threat total.
 | **Spoofing** | 19 | Critical |
 | **Tampering** | 56 | Critical |
 | **Repudiation** | 9 | High |
-| **Information Disclosure** | 54 | Critical |
+| **Information Disclosure** | 56 | Critical |
 | **Denial of Service** | 23 | High |
 | **Elevation of Privilege** | 46 | Critical |
 
@@ -254,7 +256,7 @@ than the threat total.
 | Status | Count | Description |
 |--------|-------|-------------|
 | **Mitigated** | 64 | Controls implemented and verified |
-| **Partially Mitigated** | 63 | Some controls in place, additional measures recommended |
+| **Partially Mitigated** | 65 | Some controls in place, additional measures recommended |
 | **Open** | 1 | **Real gap with no effective control today — see the open-items list below** |
 | **Accepted** | 4 | Risk accepted with documented rationale |
 

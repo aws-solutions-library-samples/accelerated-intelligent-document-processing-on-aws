@@ -1166,7 +1166,10 @@ MAX_DEPLOYMENT_TAGS = 10
 
 
 def render_provider_blocks(
-    region: str, assume_role_arn: Optional[str] = None, default_tags: bool = False
+    region: str,
+    assume_role_arn: Optional[str] = None,
+    default_tags: bool = False,
+    awscc: bool = True,
 ) -> str:
     """The ``aws`` and ``awscc`` provider blocks, both in ``region``, and both
     assuming ``assume_role_arn`` when it is given. The two must agree: the module
@@ -1181,11 +1184,18 @@ def render_provider_blocks(
     ``validate`` with "Unsupported block type": in ``hashicorp/aws`` it is a
     nested block (``assume_role { role_arn = ... }``), in ``hashicorp/awscc`` an
     object attribute (``assume_role = { role_arn = ... }``).
+
+    ``awscc`` False leaves the ``awscc`` block out, for a module that creates
+    nothing through that provider (``usesAwscc`` false in its manifest): such a
+    deployment needs neither the provider nor the Cloud Control API.
     """
     lines: List[str] = []
+    providers = [("aws", "  assume_role {")]
+    if awscc:
+        providers.append(("awscc", "  assume_role = {"))
     # Already as `terraform fmt` lays it out: it does not align `region`'s `=`
     # with that of `assume_role = {`, whose value spans lines.
-    for name, opener in (("aws", "  assume_role {"), ("awscc", "  assume_role = {")):
+    for name, opener in providers:
         lines.append(f'provider "{name}" {{')
         lines.append(f"  region = {json.dumps(region)}")
         if assume_role_arn:
@@ -1202,7 +1212,8 @@ def render_provider_blocks(
 
 
 _PROVIDER_BLOCKS = re.compile(
-    r'provider "aws" \{\n(?P<aws>.*?)\n\}\n\nprovider "awscc" \{\n.*?\n\}\n\n', re.S
+    r'provider "aws" \{\n(?P<aws>.*?)\n\}\n\n(?P<awscc>provider "awscc" \{\n.*?\n\}\n\n)?',
+    re.S,
 )
 _REGION_LINE = re.compile(r'^  region = ("(?:[^"\\]|\\.)*")$', re.M)
 
@@ -1244,6 +1255,7 @@ def set_assume_role(
             recorded_region,
             assume_role_arn,
             default_tags="  default_tags {" in match.group("aws"),
+            awscc=bool(match.group("awscc")),
         )
         + "\n"
         + text[match.end() :]
@@ -1260,8 +1272,14 @@ def render_main_tf(
     tags: Optional[Dict[str, str]] = None,
     module_source: Optional[str] = None,
     module_sha256: Optional[str] = None,
+    awscc: bool = True,
+    cfn_stack_label: bool = True,
 ) -> str:
     """Root configuration: providers in the region and ``module "idp"``.
+
+    ``cfn_stack_label`` False passes ``enable_cfn_stack_label = false``, so the
+    module creates no label stack and the deployment makes no CloudFormation call
+    (see :data:`LABEL_VARIABLE`).
 
     The module's ``source`` is ``module_source`` when given (the deploy passes
     :data:`LOCAL_MODULE_SOURCE`, the module it already fetched and checked, see
@@ -1300,12 +1318,20 @@ def render_main_tf(
         "",
         "terraform {",
         "  required_providers {",
-        '    aws   = { source = "hashicorp/aws" }',
-        '    awscc = { source = "hashicorp/awscc" }',
+        *(
+            [
+                '    aws   = { source = "hashicorp/aws" }',
+                '    awscc = { source = "hashicorp/awscc" }',
+            ]
+            if awscc
+            else ['    aws = { source = "hashicorp/aws" }']
+        ),
         "  }",
         "}",
         "",
-        render_provider_blocks(region, assume_role_arn, default_tags=bool(tags)),
+        render_provider_blocks(
+            region, assume_role_arn, default_tags=bool(tags), awscc=awscc
+        ),
     ]
     names = sorted(values)
     if tags:
@@ -1325,7 +1351,9 @@ def render_main_tf(
         blocks.append("")
     blocks.append('module "idp" {')
     blocks += _aligned(
-        [("source", json.dumps(source))] + [(name, f"var.{name}") for name in names],
+        [("source", json.dumps(source))]
+        + [(name, f"var.{name}") for name in names]
+        + ([] if cfn_stack_label else [(LABEL_VARIABLE, "false")]),
         "  ",
     )
     blocks.append("}")
@@ -1425,6 +1453,16 @@ def _refuse_changed_creation_fixed(
         raise IDPConfigurationError(str(e)) from e
 
 
+#: The module variable that switches the label stack off (static_files.label_tf).
+LABEL_VARIABLE = "enable_cfn_stack_label"
+_LABEL_DISABLED = re.compile(rf"^\s*{LABEL_VARIABLE}\s*=\s*false\s*$", re.M)
+
+
+def label_disabled_in(main_tf: Path) -> bool:
+    """Whether an idp-cli ``main.tf`` turns the label stack off."""
+    return main_tf.is_file() and bool(_LABEL_DISABLED.search(main_tf.read_text()))
+
+
 def write_root_config(
     directory: Path,
     *,
@@ -1439,8 +1477,13 @@ def write_root_config(
     tags: Optional[Dict[str, str]] = None,
     module_source: Optional[str] = None,
     module_sha256: Optional[str] = None,
+    cfn_stack_label: Optional[bool] = None,
 ) -> RootConfigValues:
     """Write ``main.tf`` and ``terraform.tfvars`` into ``directory``.
+
+    ``cfn_stack_label`` False turns the label stack off, True on; None keeps what
+    the directory's ``main.tf`` already says (on for a new directory), so a later
+    deploy does not bring back a label a deployment turned off.
 
     ``assume_role_arn`` puts ``assume_role`` in both provider blocks.
     ``module_source`` and ``module_sha256`` are passed to :func:`render_main_tf`.
@@ -1629,6 +1672,14 @@ def write_root_config(
             tags=values.tags,
             module_source=module_source,
             module_sha256=module_sha256,
+            # A manifest from before the key existed belongs to a module that
+            # does create awscc resources.
+            awscc=bool(manifest.get("usesAwscc", True)),
+            cfn_stack_label=(
+                not label_disabled_in(main_tf)
+                if cfn_stack_label is None
+                else cfn_stack_label
+            ),
         )
     )
     # The values can include NoEcho parameters.
@@ -2185,6 +2236,95 @@ def refuse_protected_deletions(
 
 #: Kept for callers of the retained-only guard.
 refuse_retained_deletions = refuse_protected_deletions
+
+
+def prepare_adoption(
+    runner: "TerraformRunner",
+    directory: Path,
+    manifest: Dict[str, Any],
+    region: Optional[str] = None,
+    assume_role_arn: Optional[str] = None,
+) -> List[Any]:
+    """Adopt the state's awscc resources the new module writes as hashicorp/aws.
+
+    Writes the import blocks (``terraform_adopt.ADOPTION_FILE``), then removes
+    the old addresses from state, and returns every import the next plan must
+    perform: this deploy's and any an interrupted earlier deploy left in the
+    file. Empty for a state with nothing to adopt, which is every deployment
+    created by a module that has no awscc resources.
+    """
+    from idp_sdk._core import terraform_adopt as adopt
+
+    try:
+        state = adopt.raw_state(runner.capture("state", "pull"))
+    except IDPStackError as e:
+        if NO_STATE_MESSAGE not in str(e):
+            raise
+        state = None
+    adoptions = adopt.plan_adoptions(state, manifest) if state else []
+    if adoptions:
+        adopt.write_adoption_file(directory, adoptions)
+        logger.info(
+            "Adopting %d awscc resource(s) as hashicorp/aws ones: removed from "
+            "state and imported at their new addresses (%s)",
+            len(adoptions),
+            adopt.ADOPTION_FILE,
+        )
+        runner.state_rm([a.old for a in adoptions])
+    leftovers = adopt.leftover_awscc_addresses(state, [a.old for a in adoptions])
+    forgotten = adopt.forgettable_leftovers(leftovers)
+    if forgotten:
+        logger.warning(
+            "Removing %d earlier API Gateway deployment(s) from state without "
+            "deleting them (%s): %s",
+            len(forgotten),
+            adopt.FORGET_LEFTOVER_TYPES["awscc_apigateway_deployment"],
+            ", ".join(forgotten),
+        )
+        runner.state_rm(forgotten)
+        leftovers = [a for a in leftovers if a not in forgotten]
+    if leftovers and not manifest.get("usesAwscc", True):
+        # main.tf has no awscc block for this module, but the plan must still
+        # destroy these through awscc (they hold nothing the new module keeps).
+        logger.info(
+            "The state holds %d awscc resource(s) this module no longer has; the "
+            "plan destroys them through awscc (%s): %s",
+            len(leftovers),
+            adopt.LEFTOVER_PROVIDER_FILE,
+            ", ".join(leftovers),
+        )
+        blocks = render_provider_blocks(region or "", assume_role_arn, awscc=True)
+        awscc_block = blocks[blocks.index('provider "awscc"') :]
+        adopt.write_leftover_provider(directory, awscc_block)
+    else:
+        adopt.write_leftover_provider(directory, None)
+    return adopt.read_adoption_file(directory)
+
+
+def refuse_incomplete_adoption(
+    plan: Dict[str, Any], imports: List[Any], directory: Path
+) -> None:
+    from idp_sdk._core import terraform_adopt as adopt
+
+    findings = adopt.adoption_findings(plan, imports)
+    if findings:
+        raise IDPStackError(
+            "The plan does not adopt the deployment's earlier awscc resources "
+            "exactly, so nothing was applied:\n"
+            + "\n".join(f"  - {f}" for f in findings)
+            + f"\nThe old addresses are already out of state and "
+            f"{directory / adopt.ADOPTION_FILE} still names every import, so the "
+            "resources are untouched in AWS and a later deploy retries the "
+            "adoption. Review it with `terraform plan` in that directory."
+        )
+
+
+def finish_adoption(directory: Path, imports: List[Any]) -> None:
+    """After a successful apply the imports are in state; drop their file."""
+    from idp_sdk._core import terraform_adopt as adopt
+
+    if imports:
+        adopt.remove_adoption_file(directory)
 
 
 #: The first module whose inline-policy addresses differ from 0.6.15's. An

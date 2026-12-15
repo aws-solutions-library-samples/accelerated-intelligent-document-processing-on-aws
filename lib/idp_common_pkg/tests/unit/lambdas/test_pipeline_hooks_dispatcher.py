@@ -125,7 +125,7 @@ def test_pinned_config_version_from_document_is_honored(monkeypatch):
 
     # Fail the test if the active-version scan is ever consulted: a pinned
     # version must short-circuit before any table scan.
-    def _no_scan(table, pinned):
+    def _no_scan(table, pinned, strict=False):
         assert pinned == "pinned-v1.0.0"
         return pinned
 
@@ -134,7 +134,7 @@ def test_pinned_config_version_from_document_is_honored(monkeypatch):
 
     seen_versions = []
 
-    def _read(table, version, point):
+    def _read(table, version, point, strict=False):
         seen_versions.append(version)
         return [{"featureId": "f", "arn": "arn:f", "order": 1, "onError": "continue"}]
 
@@ -180,8 +180,8 @@ def test_onerror_fail_raises_hook_fatal_error(monkeypatch):
     """`onError: fail` raises the DISTINCT type the state machine catches.
 
     It used to raise a bare RuntimeError, which was indistinguishable from any
-    other dispatcher fault — and every post-step hook state catches States.ALL
-    and routes FORWARD, so the fail policy was swallowed and the document was
+    other dispatcher fault — and every post-step hook state's States.ALL catcher
+    then routed forward, so the fail policy was swallowed and the document was
     processed as though the hook had succeeded (#919).
     """
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
@@ -222,7 +222,8 @@ def test_fatal_error_class_name_is_the_string_the_state_machine_catches():
     catching = [block for block in error_equals if f'"{name}"' in block]
     # Six, not seven: the six POST-step hook states each carry a named
     # HookFatalError catcher ahead of their States.ALL catcher, because their
-    # States.ALL catcher routes FORWARD and must not swallow a fail policy.
+    # States.ALL catcher goes to the point's policy step (which continues where no
+    # gate is configured) and must not swallow a declared fail policy.
     # PreprocessingHook needs no named catcher — its single States.ALL catcher
     # already routes to a Fail state, so it is closed against every error shape.
     assert len(catching) >= 6, (
@@ -656,14 +657,8 @@ def test_unknown_point_and_missing_table_still_return_document(monkeypatch):
     mod = _reload()
     out = mod.lambda_handler({"hookPoint": "postOcr", "document": doc}, None)
     assert out["document"] == doc
-
-    # No version resolvable is the third early return.
-    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
-    mod = _reload()
-    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
-    monkeypatch.setattr(mod._dynamodb, "Table", lambda name: object())
-    out = mod.lambda_handler({"hookPoint": "postOcr", "document": doc}, None)
-    assert out["document"] == doc
+    # No resolvable version is not an early return: it raises, see
+    # test_dispatch_refuses_when_no_version_can_be_named.
 
 
 def test_compressed_reference_update_passes_through(monkeypatch):
@@ -1646,7 +1641,7 @@ def test_hooks_resolve_from_a_late_active_row_end_to_end(monkeypatch):
     rows = _config_rows(active_at=33, total=35)
 
     class _Table(_PagedScanTable):
-        def get_item(self, Key):
+        def get_item(self, Key, **_kwargs):
             # Only the active version carries the hook.
             if Key["Configuration"] != "Config#v33":
                 return {"Item": {"Configuration": Key["Configuration"]}}
@@ -2207,3 +2202,333 @@ def test_every_hook_at_the_point_gets_the_run_fields(monkeypatch):
     assert [(p["runKind"], p["startStep"], p["reviewed"]) for p in payloads] == [
         ("saved_edits", "extraction", True)
     ] * 2
+
+
+# ---------------------------------------------------------------------------
+# A dispatch that does not complete must not skip an `onError: fail` gate.
+# ---------------------------------------------------------------------------
+
+
+class _ConfigTable:
+    """A ConfigurationTable stub holding one postOcr hook list, or failing."""
+
+    def __init__(self, hooks=None, fail=False):
+        self.hooks = hooks or []
+        self.fail = fail
+
+    def get_item(self, Key, **_kwargs):
+        if self.fail:
+            raise RuntimeError("ProvisionedThroughputExceededException")
+        return {
+            "Item": {
+                "Configuration": Key["Configuration"],
+                "ocr": {"postHook": self.hooks},
+            }
+        }
+
+
+def _policy_env(monkeypatch, table):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    monkeypatch.setattr(mod._dynamodb, "Table", lambda name: table)
+    invoked = []
+    monkeypatch.setattr(
+        mod, "_invoke_hook", lambda h, p: invoked.append(h) or {"ok": True}
+    )
+    return mod, invoked
+
+
+_DOC_WITH_VERSION = {"compressed": True, "config_version": "v1", "s3_uri": "s3://w/d"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "on_error, expected",
+    [("fail", True), ("continue", False), ("skip-remaining", False)],
+)
+def test_policy_check_reports_whether_a_gate_is_configured(
+    monkeypatch, on_error, expected
+):
+    table = _ConfigTable(
+        hooks=[{"featureId": "pii", "arn": "arn:pii", "onError": on_error}]
+    )
+    mod, invoked = _policy_env(monkeypatch, table)
+
+    out = mod.lambda_handler(
+        {
+            "hookPoint": "postOcr",
+            "policyCheck": True,
+            "document": _DOC_WITH_VERSION,
+            "dispatchError": {"Error": "States.Timeout", "Cause": "x"},
+        },
+        None,
+    )
+
+    assert out["failClosed"] is expected
+    assert out["failClosedHooks"] == (["pii"] if expected else [])
+    # Echoed so the forward route can pass through Apply<Point>HookDocument.
+    assert out["document"] == _DOC_WITH_VERSION
+    assert out["dispatchError"] == {"Error": "States.Timeout", "Cause": "x"}
+    assert invoked == [], "a policy check must not invoke any hook"
+
+
+@pytest.mark.unit
+def test_policy_check_ignores_a_disabled_gate(monkeypatch):
+    table = _ConfigTable(
+        hooks=[
+            {"featureId": "pii", "arn": "arn:pii", "onError": "fail", "enabled": False}
+        ]
+    )
+    mod, _ = _policy_env(monkeypatch, table)
+    out = mod.lambda_handler(
+        {"hookPoint": "postOcr", "policyCheck": True, "document": _DOC_WITH_VERSION},
+        None,
+    )
+    assert out["failClosed"] is False
+
+
+@pytest.mark.unit
+def test_policy_check_raises_when_the_configuration_cannot_be_read(monkeypatch):
+    mod, _ = _policy_env(monkeypatch, _ConfigTable(fail=True))
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod.lambda_handler(
+            {
+                "hookPoint": "postOcr",
+                "policyCheck": True,
+                "document": _DOC_WITH_VERSION,
+            },
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_an_unreadable_configuration_is_not_read_as_no_hooks(monkeypatch):
+    """The dispatch path used to log the read error and return a no-op.
+
+    That made a throttled or failed GetItem indistinguishable from "nothing is
+    registered here", so an `onError: fail` gate was skipped while the document
+    went on. It now raises, which the hook state's States.ALL catcher routes to
+    the policy check.
+    """
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable(fail=True))
+    with pytest.raises(mod.HookConfigUnreadable, match="Config row read failed"):
+        mod.lambda_handler(
+            {"hookPoint": "postOcr", "document": _DOC_WITH_VERSION}, None
+        )
+    assert invoked == []
+
+
+@pytest.mark.unit
+def test_an_undecodable_configuration_row_is_not_read_as_no_hooks(monkeypatch):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    item = {"_config_storage": "compressed", "_compressed_config": "not-base64-gzip"}
+    assert mod._decompress_item(item) == {}
+    with pytest.raises(mod.HookConfigUnreadable, match="decompress"):
+        mod._decompress_item(item, strict=True)
+
+
+@pytest.mark.unit
+def test_a_failed_active_version_scan_raises_on_the_strict_path(monkeypatch):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+
+    class _Broken:
+        def get_item(self, **_kwargs):
+            return {}  # no pointer written, so the scan is the only source
+
+        def scan(self, **_kwargs):
+            raise RuntimeError("scan failed")
+
+    # No production caller reads it leniently (the dispatcher resolves the version
+    # strictly); the lenient branch is kept, and asserted, so its fallback stays
+    # what the docstring says.
+    assert mod._resolve_active_version(_Broken(), None) == "default"
+    with pytest.raises(mod.HookConfigUnreadable, match="scan failed"):
+        mod._resolve_active_version(_Broken(), None, strict=True)
+
+
+@pytest.mark.unit
+def test_the_policy_check_error_name_is_the_one_the_state_machine_retries():
+    """The policy-check states retry `HookConfigUnreadable` by name."""
+    with open(
+        os.path.join(LAMBDA_DIR, "..", "..", "statemachine", "workflow.asl.json"),
+        encoding="utf-8",
+    ) as f:
+        asl = f.read()
+    hook_errors = importlib.import_module("hook_errors")
+    assert hook_errors.HookConfigUnreadable.__name__ == "HookConfigUnreadable"
+    # That each hook state and policy step retries it is asserted per state in
+    # patterns/unified/tests/test_workflow_hook_fatal_catch.py.
+    assert '"HookConfigUnreadable"' in asl
+
+
+@pytest.mark.unit
+def test_policy_check_refuses_when_no_version_can_be_named(monkeypatch):
+    """No resolvable version is not "no gate configured"."""
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable())
+    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
+    with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
+        mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
+    assert invoked == []
+
+
+@pytest.mark.unit
+def test_dispatch_refuses_when_no_version_can_be_named(monkeypatch):
+    """The dispatch path treats an unnamed version as the policy check does."""
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable())
+    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
+    with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
+        mod.lambda_handler({"hookPoint": "postOcr", "document": {}}, None)
+    assert invoked == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"_config_storage": "compressed"},
+        {
+            "_config_storage": "compressed",
+            "_compressed_config": __import__("gzip").compress(b"[1, 2]"),
+        },
+    ],
+    ids=["marked-compressed-without-a-body", "decodes-to-a-non-object"],
+)
+def test_an_undecodable_row_shape_is_not_read_as_no_hooks(monkeypatch, item):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    assert mod._decompress_item(item) == {}
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod._decompress_item(item, strict=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "payload",
+    [{"ocr": "not an object"}, {"ocr": {"postHook": {"arn": "x"}}}],
+    ids=["section-not-an-object", "posthook-not-a-list"],
+)
+def test_a_misshapen_hook_section_is_not_read_as_no_hooks(monkeypatch, payload):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    assert mod._hooks_from_payload(payload, "postOcr") == []
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod._hooks_from_payload(payload, "postOcr", strict=True)
+
+
+@pytest.mark.unit
+def test_a_policy_check_that_cannot_answer_raises_instead_of_a_no_op(monkeypatch):
+    """A no-op carries no failClosed, which the state machine reads as "no gate"."""
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    with pytest.raises(mod.HookConfigUnreadable, match="Unknown hookPoint"):
+        mod.lambda_handler({"hookPoint": "postBananas", "policyCheck": True}, None)
+    monkeypatch.delenv("CONFIGURATION_TABLE_NAME")
+    mod = _reload()
+    with pytest.raises(mod.HookConfigUnreadable, match="CONFIGURATION_TABLE_NAME"):
+        mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "payload",
+    [{"ocr": []}, {"ocr": ""}, {"ocr": {"postHook": {}}}, {"ocr": {"postHook": ""}}],
+    ids=["section-list", "section-string", "hooks-object", "hooks-string"],
+)
+def test_a_falsy_wrong_shape_is_not_read_as_no_hooks(monkeypatch, payload):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    assert mod._hooks_from_payload(payload, "postOcr") == []
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod._hooks_from_payload(payload, "postOcr", strict=True)
+
+
+@pytest.mark.unit
+def test_an_absent_named_config_row_is_not_read_as_no_hooks(monkeypatch):
+    """A pinned version whose row was deleted says nothing about its hooks."""
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+
+    class _Empty:
+        def get_item(self, **_kwargs):
+            return {}
+
+    assert mod._load_config_payload(_Empty(), "deleted-version") == {}
+    with pytest.raises(mod.HookConfigUnreadable, match="absent"):
+        mod._load_config_payload(_Empty(), "deleted-version", strict=True)
+    # The fallback version is different: a missing default row holds no hooks.
+    assert mod._load_config_payload(_Empty(), "default", strict=True) == {}
+
+
+class _FlatConfigTable:
+    """A ConfigurationTable stub whose row holds one flat section."""
+
+    def __init__(self, section):
+        self.section = section
+
+    def get_item(self, Key, **_kwargs):
+        return {"Item": {"Configuration": Key["Configuration"], **self.section}}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "on_error, expected",
+    [("fail", True), ("continue", False)],
+)
+def test_policy_check_reads_the_flat_postprocessing_section(
+    monkeypatch, on_error, expected
+):
+    """postprocessing's section IS the hook, unlike the postHook lists."""
+    table = _FlatConfigTable(
+        {
+            "postprocessing": {
+                "enabled": True,
+                "arn": "arn:post",
+                "featureId": "pii",
+                "onError": on_error,
+            }
+        }
+    )
+    mod, invoked = _policy_env(monkeypatch, table)
+    out = mod.lambda_handler(
+        {
+            "hookPoint": "postprocessing",
+            "policyCheck": True,
+            "document": _DOC_WITH_VERSION,
+        },
+        None,
+    )
+    assert out["failClosed"] is expected
+    assert out["failClosedHooks"] == (["pii"] if expected else [])
+    assert invoked == []
+
+
+@pytest.mark.unit
+def test_policy_check_refuses_a_wrong_shaped_flat_section(monkeypatch):
+    mod, _ = _policy_env(monkeypatch, _FlatConfigTable({"postprocessing": ["x"]}))
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod.lambda_handler(
+            {
+                "hookPoint": "postprocessing",
+                "policyCheck": True,
+                "document": _DOC_WITH_VERSION,
+            },
+            None,
+        )
+
+
+@pytest.mark.unit
+def test_a_failed_pointer_read_falls_back_to_the_active_flag(monkeypatch):
+    """The pointer is a cache; IsActive, which activation sets first, is the answer."""
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+
+    class _PointerDown:
+        def get_item(self, **_kwargs):
+            raise RuntimeError("throttled")
+
+        def scan(self, **_kwargs):
+            return {"Items": [{"Configuration": "Config#v7"}]}
+
+    assert mod._resolve_active_version(_PointerDown(), None, strict=True) == "v7"
