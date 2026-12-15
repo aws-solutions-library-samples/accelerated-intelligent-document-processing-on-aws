@@ -657,14 +657,8 @@ def test_unknown_point_and_missing_table_still_return_document(monkeypatch):
     mod = _reload()
     out = mod.lambda_handler({"hookPoint": "postOcr", "document": doc}, None)
     assert out["document"] == doc
-
-    # No version resolvable is the third early return.
-    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
-    mod = _reload()
-    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
-    monkeypatch.setattr(mod._dynamodb, "Table", lambda name: object())
-    out = mod.lambda_handler({"hookPoint": "postOcr", "document": doc}, None)
-    assert out["document"] == doc
+    # No resolvable version is not an early return: it raises, see
+    # test_dispatch_refuses_when_no_version_can_be_named.
 
 
 def test_compressed_reference_update_passes_through(monkeypatch):
@@ -2372,6 +2366,16 @@ def test_policy_check_refuses_when_no_version_can_be_named(monkeypatch):
     monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
     with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
         mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
+    assert invoked == []
+
+
+@pytest.mark.unit
+def test_dispatch_refuses_when_no_version_can_be_named(monkeypatch):
+    """The dispatch path treats an unnamed version as the policy check does."""
+    mod, invoked = _policy_env(monkeypatch, _ConfigTable())
+    monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: None)
+    with pytest.raises(mod.HookConfigUnreadable, match="No configuration version"):
+        mod.lambda_handler({"hookPoint": "postOcr", "document": {}}, None)
     assert invoked == []
 
 

@@ -1150,8 +1150,9 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     if event.get("policyCheck") is True:
         return _policy_check(table, point, version, event)
     if not version:
-        logger.info("No config version resolvable; returning no-hooks")
-        return _noop(point, inbound_document)
+        # As in the policy check: a version that cannot be named is not "no hooks
+        # registered", so a declared `onError: fail` gate is not skipped.
+        raise HookConfigUnreadable("No configuration version could be resolved")
 
     hooks = _read_hooks_from_config(table, version, point, strict=True)
 

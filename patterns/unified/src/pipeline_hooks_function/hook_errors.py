@@ -45,8 +45,8 @@ class HookConfigUnreadable(Exception):
     ConfigurationTable read failed: the dispatcher logged a warning, returned a
     no-op, and the document went on as though nothing were configured.
 
-    The state machine retries this name (``PreprocessingHook`` and every policy
-    step), and no Catch names it. Once the retries are spent it reaches the
+    The state machine retries this name at every hook state and every policy
+    step, and no Catch names it. Once the retries are spent it reaches the
     ``States.ALL`` catcher: at ``preprocessing`` that is the terminal
     ``PreprocessingHookFailed``; at a post-step point it is the point's policy
     check, which reads the same row strictly, so a second failure fails the
