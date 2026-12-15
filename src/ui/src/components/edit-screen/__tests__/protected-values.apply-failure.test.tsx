@@ -69,7 +69,14 @@ describe('a reveal the server cannot answer with values', () => {
   const renderProbe = () => {
     const view: { current: ReturnType<typeof useProtectedValues> | null } = { current: null };
     const Probe = () => {
-      view.current = useProtectedValues({ objectKey: 'doc.pdf', sectionId: '1', data: tokenized, setData: vi.fn(), pageIds: [], readOnly: false });
+      view.current = useProtectedValues({
+        objectKey: 'doc.pdf',
+        sectionId: '1',
+        data: tokenized,
+        setData: vi.fn(),
+        pageIds: [],
+        readOnly: false,
+      });
       return (
         <div>
           {view.current.controls}

@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const view = vi.hoisted(() => ({
   pendingEdits: true,
+  applyFailed: false,
   applied: { inference_result: { Total: '[PII_NAME_0002]' } } as Record<string, unknown> | null,
   applyPending: vi.fn(),
 }));
@@ -28,6 +29,7 @@ vi.mock('../protected-values', () => ({
     originalPages: null,
     blocksSectionChange: null,
     pendingEdits: view.pendingEdits,
+    applyFailed: view.applyFailed,
     applyPending: view.applyPending,
     reset: () => {},
   }),
@@ -74,6 +76,7 @@ beforeEach(() => {
   loadSection.mockClear();
   onSave.mockClear();
   view.pendingEdits = true;
+  view.applyFailed = false;
   view.applied = { inference_result: { Total: '[PII_NAME_0002]' } };
   view.applyPending.mockReset();
   view.applyPending.mockImplementation(async () => view.applied);
@@ -85,6 +88,15 @@ describe('pending real-value edits', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(view.applyPending).toHaveBeenCalled();
     expect(onSave).toHaveBeenCalledWith('1', view.applied);
+  });
+
+  it('are not retried by the timer after a failed conversion', async () => {
+    view.applyFailed = true;
+    render(editor({ autosaveMs: 20 }), { wrapper: English });
+    await waitFor(() => expect(loadSection).toHaveBeenCalledWith('1'));
+    await new Promise((r) => setTimeout(r, 120));
+    expect(view.applyPending).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it('are saved before a focus request opens another section', async () => {

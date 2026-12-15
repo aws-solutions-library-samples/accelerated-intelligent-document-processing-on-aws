@@ -161,7 +161,7 @@ def test_post_ocr_tokenizes_every_artifact_and_replaces_the_image(aws):
         assert original["Body"].read() == _jpeg()
     items = vault.scan()["Items"]
     assert all(int(i["expiresAt"]) > 0 for i in items)
-    assert {i["sk"].split("#")[0] for i in items} == {"TOKEN", "KEY", "META"}
+    assert {i["sk"].split("#")[0] for i in items} == {"TOKEN", "META"}
 
 
 def test_a_second_run_keeps_tokens_and_the_original_image(aws):

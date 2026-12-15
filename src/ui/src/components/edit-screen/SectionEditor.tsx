@@ -640,7 +640,9 @@ const SectionEditor = ({
   // Edits made while real values are shown count too: handleSave turns them into
   // tokens before it saves, so the timer never stores a real value, and the screen's
   // "saving your latest edits" state clears as it does for any other edit.
-  const autosavePending = hasChanges || protectedValues.pendingEdits;
+  // Not after a failed conversion: each attempt is a server call and an audit record,
+  // and the notice tells the reviewer to choose Apply edits to retry.
+  const autosavePending = hasChanges || (protectedValues.pendingEdits && !protectedValues.applyFailed);
   useEffect(() => {
     if (!autosaveMs || !autosavePending || isReadOnly || isSaving) return undefined;
     const timer = window.setTimeout(() => {

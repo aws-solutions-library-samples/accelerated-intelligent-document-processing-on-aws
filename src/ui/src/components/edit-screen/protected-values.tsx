@@ -335,6 +335,11 @@ export interface ProtectedValuesView {
   /** Edits made to real values that are not yet in the working copy. */
   pendingEdits: boolean;
   /**
+   * The last attempt to turn those edits into tokens failed. A retry is the
+   * reviewer's (Apply edits), so an autosave timer must not keep re-trying.
+   */
+  applyFailed: boolean;
+  /**
    * Apply pending edits before a save: the updated working copy to save, or null when
    * they could not be turned into tokens (save nothing then).
    */
@@ -559,6 +564,7 @@ export const useProtectedValues = ({
     // Switching section resets this view, so unapplied edits would be lost silently.
     blocksSectionChange: shown && dirty ? intl.formatMessage(messages.applyBeforeSwitching) : null,
     pendingEdits: shown && dirty,
+    applyFailed: shown && applyFailed,
     applyPending: apply,
     reset,
   };
