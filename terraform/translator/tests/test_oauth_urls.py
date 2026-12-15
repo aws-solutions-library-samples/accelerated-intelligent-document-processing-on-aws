@@ -1,0 +1,103 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The Cognito client's OAuth URL lists have one writer under Terraform.
+
+Without it, in API Gateway hosting the next ``terraform apply`` after a deploy
+reverts the URLs ``WebUIClientOAuthUrls`` added, and Hosted UI sign-in fails
+until the next release (idp_tf/oauth_urls.py)."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import pytest
+from idp_tf import oauth_urls
+from idp_tf.translate import LIFECYCLE_OVERRIDES
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _template() -> dict[str, Any]:
+    from idp_tf.expand import load_template  # noqa: PLC0415
+
+    return load_template(ROOT / "template.yaml")
+
+
+@pytest.fixture(scope="module")
+def template() -> dict[str, Any]:
+    return _template()
+
+
+def test_the_custom_resource_writes_the_clients_declared_lists(template):
+    out = oauth_urls.custom_resource_writes_oauth_urls(template)
+    props = out["Resources"]["WebUIClientOAuthUrls"]["Properties"]
+    client = template["Resources"]["UserPoolClient"]["Properties"]
+    assert props["DeclaredOAuthUrls"] == {
+        "CallbackURLs": client["CallbackURLs"],
+        "LogoutURLs": client["LogoutURLs"],
+    }
+    assert props["WebUIBaseUrl"] == {
+        "Fn::If": [
+            "UseApiGatewayHosting",
+            {"Fn::GetAtt": ["APIRESOLVERSTACK", "Outputs.HttpApiEndpoint"]},
+            "",
+        ]
+    }
+
+
+def test_the_post_deploy_resources_run_in_every_hosting_mode(template):
+    out = oauth_urls.custom_resource_writes_oauth_urls(template)
+    assert out["Conditions"][oauth_urls.ALWAYS] == {"Fn::Equals": ["true", "true"]}
+    for lid in oauth_urls.POST_DEPLOY_RESOURCES:
+        assert out["Resources"][lid]["Condition"] == oauth_urls.ALWAYS
+    # Nothing else in the template moved off the hosting condition.
+    moved = [
+        lid
+        for lid, res in template["Resources"].items()
+        if res.get("Condition") != out["Resources"][lid].get("Condition")
+    ]
+    assert sorted(moved) == sorted(oauth_urls.POST_DEPLOY_RESOURCES)
+
+
+def test_the_argument_is_not_modified(template):
+    before = copy.deepcopy(template)
+    oauth_urls.custom_resource_writes_oauth_urls(template)
+    assert template == before
+
+
+def test_the_client_ignores_later_changes_to_its_lists():
+    attrs, _reason = LIFECYCLE_OVERRIDES[
+        ("AWS::Cognito::UserPoolClient", "UserPoolClient")
+    ]
+    assert attrs == ["callback_urls", "logout_urls"]
+
+
+def test_a_template_without_the_custom_resource_is_returned_unchanged():
+    t = {"Resources": {"UserPoolClient": {"Type": "AWS::Cognito::UserPoolClient"}}}
+    assert oauth_urls.custom_resource_writes_oauth_urls(t) is t
+
+
+@pytest.mark.parametrize(
+    "break_it",
+    [
+        lambda t: t["Resources"]["WebUIClientOAuthUrlsRole"].pop("Condition"),
+        lambda t: t["Resources"].pop("WebUIClientOAuthUrlsLogGroup"),
+        lambda t: t["Resources"]["UserPoolClient"]["Properties"].pop("CallbackURLs"),
+        lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
+            WebUIBaseUrl="https://example.com"
+        ),
+        lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
+            UserPoolClientId="someone-else"
+        ),
+    ],
+    ids=["condition", "missing-resource", "no-callbacks", "base-url", "client-id"],
+)
+def test_a_template_of_another_shape_fails_the_translation(template, break_it):
+    t = copy.deepcopy(template)
+    break_it(t)
+    with pytest.raises(oauth_urls.OAuthUrlsShapeError):
+        oauth_urls.custom_resource_writes_oauth_urls(t)
