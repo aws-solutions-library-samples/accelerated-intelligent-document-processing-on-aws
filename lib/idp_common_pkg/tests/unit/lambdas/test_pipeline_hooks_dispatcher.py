@@ -2426,3 +2426,17 @@ def test_a_policy_check_that_cannot_answer_raises_instead_of_a_no_op(monkeypatch
     mod = _reload()
     with pytest.raises(mod.HookConfigUnreadable, match="CONFIGURATION_TABLE_NAME"):
         mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "payload",
+    [{"ocr": []}, {"ocr": ""}, {"ocr": {"postHook": {}}}, {"ocr": {"postHook": ""}}],
+    ids=["section-list", "section-string", "hooks-object", "hooks-string"],
+)
+def test_a_falsy_wrong_shape_is_not_read_as_no_hooks(monkeypatch, payload):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    assert mod._hooks_from_payload(payload, "postOcr") == []
+    with pytest.raises(mod.HookConfigUnreadable):
+        mod._hooks_from_payload(payload, "postOcr", strict=True)
