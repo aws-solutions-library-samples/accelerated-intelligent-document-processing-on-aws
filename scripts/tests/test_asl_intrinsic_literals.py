@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,22 +24,31 @@ import pytest
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from repo_files import tracked_paths  # noqa: E402
+
 #: A CloudFormation placeholder standing where a bare JSON value goes makes the raw
 #: file invalid JSON; it is replaced before parsing, as the workflow tests do.
 _UNQUOTED_PLACEHOLDER = re.compile(r'"\s*:\s*\$\{[^}]+\}')
-#: A single-quoted literal, with ASL's backslash escapes.
-_LITERAL = re.compile(r"'(?:\\.|[^'\\])*'")
+#: A template's reference to a state machine definition file.
+_DEFINITION_URI = re.compile(r"^\s*DefinitionUri:\s*['\"]?([^\s'\"#]+)", re.M)
 
 
 def _definitions() -> list[Path]:
-    out = subprocess.run(
-        ["git", "ls-files", "*.asl.json"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    return [REPO / p for p in out]
+    """Every definition a template deploys, plus every tracked ``*.asl.json``.
+
+    Read from each template's ``DefinitionUri`` as well as by name, because a
+    deployed definition need not be named ``*.asl.json`` (the fine-tuning one is
+    ``definition.json``).
+    """
+    found = set(tracked_paths(REPO, "*.asl.json"))
+    for template in tracked_paths(REPO, "*.yaml", "*.yml"):
+        for uri in _DEFINITION_URI.findall(template.read_text(errors="replace")):
+            candidate = (template.parent / uri).resolve()
+            if candidate.is_file():
+                found.add(candidate)
+    return sorted(found)
 
 
 def _strings(node, path="$"):
@@ -54,18 +63,42 @@ def _strings(node, path="$"):
 
 
 def stray_quotes(call: str) -> bool:
-    """Whether a quote is left once every well-formed literal is removed."""
-    return "'" in _LITERAL.sub("", call)
+    """Whether a single-quoted literal in ``call`` is unterminated or ends early.
+
+    Read the way Step Functions reads it: a literal ends at the first unescaped
+    quote, and what follows it must be the next argument or the end of the call.
+    So an apostrophe inside the text ends the literal there, however many there are.
+    """
+    i, n = 0, len(call)
+    while i < n:
+        if call[i] != "'":
+            i += 1
+            continue
+        i += 1
+        while i < n and call[i] != "'":
+            i += 2 if call[i] == "\\" else 1
+        if i >= n:
+            return True  # unterminated
+        i += 1
+        rest = call[i:].lstrip()
+        if not rest or rest[0] not in ",)":
+            return True
+    return False
 
 
 def test_the_check_catches_an_unescaped_apostrophe():
     assert stray_quotes("States.Format('the point's step {}', $.Cause)")
+    assert stray_quotes("States.Format('the point's and the hook's step {}', $.Cause)")
+    assert stray_quotes("States.Format('unterminated {}, $.Cause)")
     assert not stray_quotes("States.Format('the point\\'s step {}', $.Cause)")
     assert not stray_quotes("States.Format('a {} b', $.Cause)")
+    assert not stray_quotes("States.Format('{}/{}', $.a, States.Format('x{}', $.b))")
 
 
-def test_definitions_are_found():
-    assert len(_definitions()) >= 1
+def test_definitions_include_one_not_named_asl_json():
+    names = {p.name for p in _definitions()}
+    assert "workflow.asl.json" in names
+    assert "definition.json" in names
 
 
 @pytest.mark.parametrize("path", _definitions(), ids=lambda p: str(p.relative_to(REPO)))
