@@ -15,6 +15,17 @@
 
 export const TOKENIZE_FEATURE_ID = 'pii-anonymizer';
 
+/** A Lambda ARN without a version or alias qualifier. */
+const unqualified = (arn: unknown): string => String(arn ?? '').split(':').slice(0, 7).join(':');
+
+/**
+ * Whether a hook entry invokes this tokenizer, by its ARN as the tokenizer's own
+ * preprocessing check decides it (`_is_tokenizer`): featureId is configuration any
+ * entry can carry, so the redaction hook's entry, which shares it, is a foreign hook.
+ */
+const isTokenizer = (hook: Json | undefined, tokenizerArn: string): boolean =>
+  !!hook?.arn && unqualified(hook.arn) === unqualified(tokenizerArn);
+
 export interface TokenizeOptions {
   methods: string[];
   imageMode: 'text_only' | 'masked';
@@ -92,7 +103,7 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
   if (backend !== 'textract') warnings.push(`The base uses the ${backend} OCR backend; this profile uses Textract.`);
   ocr.backend = 'textract';
 
-  const otherOcrHooks = ((ocr.postHook as Json[] | undefined) ?? []).filter((h) => h?.featureId !== TOKENIZE_FEATURE_ID);
+  const otherOcrHooks = ((ocr.postHook as Json[] | undefined) ?? []).filter((h) => !isTokenizer(h, tokenizerArn));
   if (otherOcrHooks.length > 0) {
     warnings.push(
       `The base has ${otherOcrHooks.length} other post-OCR hook(s). They are kept and run after the tokenizer, so they see tokens only.`,
@@ -136,7 +147,7 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
   }
 
   const previousPost = base.postprocessing as Json | undefined;
-  if (previousPost?.enabled && previousPost?.arn && previousPost.featureId !== TOKENIZE_FEATURE_ID) {
+  if (previousPost?.enabled && previousPost?.arn && !isTokenizer(previousPost, tokenizerArn)) {
     warnings.push(`The base's postprocessing hook (${String(previousPost.featureId || previousPost.arn)}) is replaced by the tokenizer.`);
   }
   const previousPre = base.preprocessing as Json | undefined;

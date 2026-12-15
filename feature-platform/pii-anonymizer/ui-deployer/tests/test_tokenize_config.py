@@ -158,3 +158,16 @@ def test_the_tokenizer_sorts_ahead_of_every_other_ocr_hook() -> None:
 
     assert sorted(hooks, key=key)[0]["featureId"] == "pii-anonymizer"
     assert hooks[0]["order"] == -6
+
+
+@pytest.mark.unit
+def test_the_redaction_hook_is_a_foreign_hook_though_it_shares_the_feature_id() -> None:
+    redaction = {
+        "featureId": "pii-anonymizer",
+        "arn": "arn:aws:lambda:us-east-1:111122223333:function:redact",
+    }
+    stale = {"featureId": "other", "arn": ARN + ":live"}  # this tokenizer, by alias
+    out = _profile({"ocr": {"backend": "textract", "postHook": [redaction, stale]}})
+    hooks = out["config"]["ocr"]["postHook"]
+    assert [h["arn"] for h in hooks] == [ARN, redaction["arn"]]
+    assert any("1 other post-OCR hook" in w for w in out["warnings"])
