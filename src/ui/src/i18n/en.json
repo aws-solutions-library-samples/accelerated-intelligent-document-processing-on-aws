@@ -8395,6 +8395,10 @@
     "defaultMessage": "Original pages",
     "description": "Heading above the original page images shown while real values are shown."
   },
+  "editScreen.protectedValues.pagesOmitted": {
+    "defaultMessage": "{omitted, plural, one {# more page has} other {# more pages have}} no original image here: the view shows originals for at most 200 pages.",
+    "description": "Line under the original page images when the section has more pages than the real-values view returns originals for. {omitted} is the number of pages left out."
+  },
   "editScreen.protectedValues.revealedBody": {
     "defaultMessage": "Opening this view was recorded. Edits you make here are turned back into tokens when you choose Apply edits or turn real values off; real values are never saved.",
     "description": "Body of the notice shown while real values are shown in place of PII tokens."

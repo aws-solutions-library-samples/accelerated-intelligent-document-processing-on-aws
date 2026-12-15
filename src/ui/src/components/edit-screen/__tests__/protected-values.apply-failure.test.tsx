@@ -184,3 +184,35 @@ describe('an Apply edits that fails the same way every time', () => {
     expect(screen.queryByText(/Try again, or ask an administrator/)).toBeNull();
   });
 });
+
+describe('a reveal on more pages than the view returns originals for', () => {
+  it('says how many pages have no original image', async () => {
+    const view: { current: ReturnType<typeof useProtectedValues> | null } = { current: null };
+    const Probe = () => {
+      view.current = useProtectedValues({
+        objectKey: 'doc.pdf',
+        sectionId: '1',
+        data: tokenized,
+        setData: vi.fn(),
+        pageIds: ['1'],
+        readOnly: false,
+      });
+      return (
+        <div>
+          {view.current.controls}
+          {view.current.originalPages}
+        </div>
+      );
+    };
+    graphql.mockResolvedValueOnce({
+      data: {
+        revealProtectedValues: JSON.stringify({ status: 'ok', content: revealed, pageImages: { '1': 'https://x' }, pageImagesOmitted: 3 }),
+      },
+    });
+    renderWithIntl(<Probe />);
+    await act(async () => {
+      screen.getByRole('checkbox').click();
+    });
+    expect(screen.getByText(/3 more pages have no original image here/)).toBeTruthy();
+  });
+});

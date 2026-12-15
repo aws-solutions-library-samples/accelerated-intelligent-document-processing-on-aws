@@ -90,6 +90,7 @@ const messages = defineMessages<{
   unresolvedBody: NoMessageValues;
   originalPagesHeader: NoMessageValues;
   originalPageAlt: { readonly page: string };
+  pagesOmitted: { readonly omitted: number };
   applyBeforeSwitching: NoMessageValues;
 }>({
   showRealValues: {
@@ -197,6 +198,13 @@ const messages = defineMessages<{
     defaultMessage: 'Choose Apply edits before opening another section, so your edits to the real values are kept.',
     description:
       'Reason shown on the disabled Section menu of the edit page while edits made in the Show real values view have not been applied yet.',
+  },
+  pagesOmitted: {
+    id: 'editScreen.protectedValues.pagesOmitted',
+    defaultMessage:
+      '{omitted, plural, one {# more page has} other {# more pages have}} no original image here: the view shows originals for at most 200 pages.',
+    description:
+      'Line under the original page images when the section has more pages than the real-values view returns originals for. {omitted} is the number of pages left out.',
   },
   originalPageAlt: {
     id: 'editScreen.protectedValues.originalPageAlt',
@@ -393,6 +401,7 @@ export const useProtectedValues = ({
   const [baseline, setBaseline] = useState<Json>(null);
   const [revealed, setRevealed] = useState<Record<string, unknown> | null>(null);
   const [images, setImages] = useState<Record<string, string>>({});
+  const [imagesOmitted, setImagesOmitted] = useState(0);
   const [unresolved, setUnresolved] = useState(false);
   const [busy, setBusy] = useState(false);
   // Converting the edits back to tokens failed for a reason a retry can fix; the
@@ -437,6 +446,7 @@ export const useProtectedValues = ({
       setBaseline(content);
       setRevealed(content);
       setImages((result.pageImages as Record<string, string>) ?? {});
+      setImagesOmitted(Number(result.pageImagesOmitted) || 0);
       setUnresolved(((result.detokenization as { status?: string } | null)?.status ?? 'complete') !== 'complete');
       setStatus('shown');
     } catch {
@@ -603,6 +613,11 @@ export const useProtectedValues = ({
               {(alt) => <img src={images[id]} alt={String(alt)} style={{ width: '100%', border: '1px solid #e9ebed' }} />}
             </FormattedMessage>
           ))}
+        {imagesOmitted > 0 && (
+          <Box color="text-body-secondary">
+            <FormattedMessage {...messages.pagesOmitted} values={{ omitted: imagesOmitted }} />
+          </Box>
+        )}
       </SpaceBetween>
     ) : null;
 
