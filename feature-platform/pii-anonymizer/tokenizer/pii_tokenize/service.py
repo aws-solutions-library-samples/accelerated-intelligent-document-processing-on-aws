@@ -506,6 +506,11 @@ def run_post_ocr(
         if page.get("parsed_text_uri"):
             _put_json(clients.s3, page["parsed_text_uri"], result.parsed_text)
         if page.get("image_uri"):
+            if settings.image_mode == "masked" and result.unboxed_words:
+                raise ValueError(
+                    f"page {pid} has {result.unboxed_words} tokenized word(s) with no "
+                    "bounding box, so masked mode cannot black them out"
+                )
             boxes = result.pii_boxes + mask_boxes_from_textract(result.raw_text)
             _protect_image(
                 clients.s3,

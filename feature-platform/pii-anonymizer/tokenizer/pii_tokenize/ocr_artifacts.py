@@ -84,6 +84,9 @@ class PageResult:
     surfaces: Dict[str, List[str]] = field(default_factory=dict)
     #: boxes (normalised 0-1 {left, top, width, height}) of tokenized words
     pii_boxes: List[Dict[str, float]] = field(default_factory=list)
+    #: Tokenized words with no box to mask: neither the word nor its line carries
+    #: a BoundingBox. Masked mode refuses the page rather than leave one visible.
+    unboxed_words: int = 0
 
     @property
     def token_count(self) -> int:
@@ -349,6 +352,7 @@ def tokenize_page(
             page_surfaces[token].append(value)
 
     pii_boxes: List[Dict[str, float]] = []
+    unboxed_words = 0
     tokenized_line_text: Dict[str, str] = {}
     tokenized_words: Dict[str, List[str]] = {}
     for block, start in zip(lines, line_starts):
@@ -356,22 +360,25 @@ def tokenize_page(
         words = _child_words(block, by_id)
         ranges = _word_ranges(original, [str(w.get("Text", "")) for w in words])
         new_words: List[str] = []
+        line_box = ((block.get("Geometry") or {}).get("BoundingBox")) or None
         for word, rng in zip(words, ranges):
             if rng is None:
                 new_text = surfaces.apply(str(word.get("Text", "")))
             else:
                 new_text = _collapse(_apply_edits(word["Text"], start + rng[0], edits))
-                if new_text != word["Text"]:
-                    box = ((word.get("Geometry") or {}).get("BoundingBox")) or None
-                    if box:
-                        # A box missing a side fails here, loudly, rather than as a
-                        # KeyError in masking or as a word left unmasked.
-                        pii_boxes.append(
-                            {
-                                k: float(box[k])
-                                for k in ("Left", "Top", "Width", "Height")
-                            }
-                        )
+            if new_text != word.get("Text"):
+                # Every tokenized word gets a box, however its text was rewritten:
+                # its own, else its line's (covering more, never less), and a
+                # count when there is neither, so masked mode can refuse the page.
+                box = ((word.get("Geometry") or {}).get("BoundingBox")) or line_box
+                if box:
+                    # A box missing a side fails here, loudly, rather than as a
+                    # KeyError in masking or as a word left unmasked.
+                    pii_boxes.append(
+                        {k: float(box[k]) for k in ("Left", "Top", "Width", "Height")}
+                    )
+                else:
+                    unboxed_words += 1
             word["Text"] = new_text
             new_words.append(new_text)
         new_line = _collapse(_apply_edits(original, start, edits))
@@ -438,6 +445,7 @@ def tokenize_page(
         parsed_text=new_parsed,
         surfaces=page_surfaces,
         pii_boxes=pii_boxes,
+        unboxed_words=unboxed_words,
     )
     assert_no_residual(result, surfaces)
     return result
