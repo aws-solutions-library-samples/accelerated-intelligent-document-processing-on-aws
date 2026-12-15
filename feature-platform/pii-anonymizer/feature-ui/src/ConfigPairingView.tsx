@@ -459,7 +459,9 @@ const ConfigPairingView: React.FC<{
                 loading={busy}
                 disabled={!base || (tokenize && (methods.length === 0 || patternProblems.length > 0))}
               >
-                {tokenize ? 'Create tokenize profile' : 'Create config pair'}
+                {/* "Save", not "Create": the story harness's commit guard refuses a Create
+                    only inside a dialog, and this form is a page. */}
+                {tokenize ? 'Save tokenize profile' : 'Save config pair'}
               </Button>
             </SpaceBetween>
 

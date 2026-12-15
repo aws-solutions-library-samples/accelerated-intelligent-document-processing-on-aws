@@ -153,14 +153,26 @@ def cognito_group_names(template_text: str) -> set[str]:
     """Role group names the stack creates (``AWS::Cognito::UserPoolGroup``).
 
     Capability groups (``Metadata: idp:group-kind: capability``) are not roles and
-    are excluded; see the comment in the loop.
+    are excluded; see :func:`_user_pool_groups`.
 
     Used to reject a typo in the expectations file: a required group that is not
     a real Cognito group can never appear in a caller's claim, so the operation
     would be denied to everyone once the dispatcher enforces the manifest. That
     failure is indistinguishable from a deliberate lockdown, so catch it here.
     """
-    names: set[str] = set()
+    return {
+        name for name, capability in _user_pool_groups(template_text) if not capability
+    }
+
+
+def capability_group_names(template_text: str) -> set[str]:
+    """Capability group names the stack creates (``idp:group-kind: capability``)."""
+    return {name for name, capability in _user_pool_groups(template_text) if capability}
+
+
+def _user_pool_groups(template_text: str) -> list[tuple[str, bool]]:
+    """``(GroupName, is_capability)`` for every user pool group the template creates."""
+    groups: list[tuple[str, bool]] = []
     for m in re.finditer(r"Type:\s*AWS::Cognito::UserPoolGroup\b", template_text):
         # The literal GroupName inside this resource's block. A `!Ref` value
         # belongs to a group ATTACHMENT, not a group, and is skipped.
@@ -181,10 +193,11 @@ def cognito_group_names(template_text: str) -> set[str]:
         after = re.search(r"^  [A-Za-z0-9]+:\s*$", rest, re.M)
         block_end = m.end() + (after.start() if after else len(rest))
         block = template_text[block_start:block_end]
-        if re.search(r"^\s+idp:group-kind:\s*capability\s*$", block, re.M):
-            continue
-        names.add(gm.group(1))
-    return names
+        capability = bool(
+            re.search(r"^\s+idp:group-kind:\s*capability\s*$", block, re.M)
+        )
+        groups.append((gm.group(1), capability))
+    return groups
 
 
 def build_manifest(spec: dict, valid_groups: set[str] | None = None) -> dict:

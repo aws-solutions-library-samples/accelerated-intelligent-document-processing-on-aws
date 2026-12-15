@@ -148,7 +148,8 @@ $env:UX_TEST_AWS_ACCOUNT_ID = '<12 digits>'
 `{"username": …, "password": …}`, holding every group the flows sign in as. The
 catalogue's personas use Admin, Author, Viewer, Annotator and Reviewer, and the
 profile-limited Annotator and Reviewer sign in with entries of their own,
-`Annotator-scoped` and `Reviewer-scoped`, which their personas name as
+`Annotator-scoped` and `Reviewer-scoped`, and the Admin who may see real values in
+place of PII tokens with `Admin-revealer`, which their personas name as
 `credentials`. A flow whose entry is missing is
 `not_run (persona)`; it is never signed in with its group's entry instead. For
 **your own stack** instead of `idp-ux-nightly`, create one long-lived persona per
@@ -732,8 +733,11 @@ not redacted. Its operator, not a story run, does these once:
    `scripts/ux_test_session.py setup idp-ux-nightly --group <group> --long-lived --region us-east-1`,
    a second Annotator limited to the HITL fixture profile, created with
    `--group Annotator --long-lived --key Annotator-scoped --profiles ux-fixture-hitl`,
-   and a second Reviewer limited to the same profile, created with
+   a second Reviewer limited to the same profile, created with
    `--group Reviewer --long-lived --key Reviewer-scoped --profiles ux-fixture-hitl`,
+   and a second Admin who also holds the `PiiRevealer` capability group, created with
+   `--group Admin --long-lived --key Admin-revealer --capability PiiRevealer`
+   (`--capability` grants the group to an existing persona too, with no new password),
    all merged into the masked CI variable `UX_TEST_PERSONAS`, which is stored at
    environment scope `ux-review`. The story run jobs declare that environment, as
    `ai_ux_test` does, and receive nothing stored at another scope.
@@ -757,6 +761,8 @@ not redacted. Its operator, not a story run, does these once:
 | `out-of-scope-review-item` | a second HITL profile, `ux-fixture-hitl-other`, uploaded the same way, and the same sample with `--batch-id ux-fixture-hitl-other --config-profile ux-fixture-hitl-other`: a queued document outside `Annotator-scoped`'s limit. No verdict can fail on it: a limited Annotator shown it reaches the same verdict, and the leak surfaces only as a **Docs vs screen** note, because the docs say such an item is not listed | the profile-limited Annotator's flows |
 | `test-set-review-queue` | a labelled test set, such as the one created from `ux-fixture-labeled` above, with at least one document nobody is assigned; list the Annotator persona in that set's queue's **Settings** › **Eligible Annotators**, in **Review Management**'s Test Studio queues | `check-test-labels` |
 | `recent-review-items` | the `review-queue-item` sample processed again under `ux-fixture-hitl` and under `ux-fixture-hitl-other`, each with a new `--batch-id` such as `ux-fixture-hitl-week-<date>`, and assigned to nobody. A by-profile skip counts only documents submitted in its date range, which starts at the past seven days, so seed it again each week; a stale fixture makes the story `not_run (precondition)`, skipped rather than failed | `skip-a-week-of-reviews` |
+| `pii-extension` | install **PII Anonymization** from **Extensions → Browse catalog**. Installing it registers no hook in any profile, so it changes no other story's documents | `set-up-placeholder-processing` |
+| `tokenized-document` | on the extension's **Config Pairing** tab, build a **Tokenize and restore** profile from `default`; the wizard names it `default__pii_tokens` and gives it the `value_protection` section the review toggle needs. Then `idp-cli process --stack-name idp-ux-nightly --dir samples --file-pattern lending_package.pdf --no-recursive --batch-id ux-fixture-tokenized --config-profile default__pii_tokens --monitor`. The document is ready when it is `COMPLETED` and its fields show tokens such as `[PII_NAME_0001]`. Its real values expire after the extension's `TokenizeRetentionDays`, 30 by default, so seed it again within that; after it the story is `not_run (precondition)` or ends at the retention warning | `see-real-values` |
 | `reviewer-bulk-job` | a third HITL profile, `ux-fixture-hitl-jobs`, uploaded the same way, and the sample processed under it twice, `--batch-id ux-fixture-jobs-skip` and `--batch-id ux-fixture-jobs-held`; **Assign to…** the Annotator persona the `ux-fixture-jobs-held` item, from the Default queue's page; then, signed in as the Reviewer persona, run **Skip All Reviews by profile…** from the Default queue's **More actions** for `ux-fixture-hitl-jobs` and the past seven days, with a reason. The run is listed in that persona's **Home › Jobs** with one document skipped and one held by another reviewer, and is kept for 30 days, so seed it again within that; once it has gone the story is `not_run (precondition)`, skipped rather than failed. A run this small finishes at once, so there is nothing left to cancel, which is why its story only reads the results | `follow-a-review-clean-up` |
 
 The HITL stories stop before they claim, assign, skip or finish anything, so these

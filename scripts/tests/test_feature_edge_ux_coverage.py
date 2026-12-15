@@ -67,23 +67,23 @@ EXTENSION_UI_CONTRACTS = frozenset({"host-api", "shared-ui"})
 
 #: How the rule classifies four UI edges of today's tree, measured when this was
 #: written: one covered by citing a story and a flow, one covered by a docs section alone
-#: (it cites nothing), one whose only match is a flow's paths and that so declares a gap,
-#: and one with neither. A matching rule that stops firing on the real tree changes one
-#: of these.
+#: (it cites nothing), one whose only match is a flow's paths, and one whose only match
+#: is a story's ui_paths (the tokenize wizard story touches the Config Pairing wizard's
+#: code but not the pairing it does); the last two so declare a gap. A matching rule
+#: that stops firing on the real tree changes one of these. The plain-gap case is pinned
+#: by the synthetic cases below.
 MEASURED_EDGES = (
     ("tour-follows-navigation", "covered by citation"),
     ("user-management-provisions-annotators", "covered by docs"),
     ("host-ui-calls-generator-api", "gap, with a path candidate"),
-    ("anonymizer-pairs-profiles", "gap"),
+    ("anonymizer-pairs-profiles", "gap, with a path candidate"),
 )
 
 #: The UI edges that declare a ``ux_gap``, pinned at the count measured when this was
 #: written (anonymizer-pairs-profiles, health-review-uses-discovery,
-#: host-ui-calls-generator-api), raised by one for value-protection: no story can reach
-#: Show real values without a tokenize-mode document and a PiiRevealer test user, which
-#: neither the story catalogue nor the review stack's fixtures provide (#2503). It fails
-#: above the count and below it, so it only moves down by itself.
-MAX_UX_GAPS = 4
+#: host-ui-calls-generator-api). It fails above the count and below it, so it only
+#: moves down by itself.
+MAX_UX_GAPS = 3
 
 #: The suffix each derived route gives a coverage or candidate entry.
 ROUTES = ("(docs)", "(ui_paths)", "(paths)")
