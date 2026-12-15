@@ -161,6 +161,30 @@ def _decompress_config(item: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in item.items() if not k.startswith("_")}
 
 
+def _hook_order(hook: Dict[str, Any]) -> tuple:
+    """The dispatcher's sort key for a post-step hook: (order, featureId)."""
+    raw = hook.get("order")
+    try:
+        order = int(raw) if raw is not None else 100
+    except (TypeError, ValueError):
+        order = 100
+    return (order, hook.get("featureId") or "unknown")
+
+
+def _runs_before_tokenizer(
+    hooks: List[Dict[str, Any]], ours: List[Dict[str, Any]]
+) -> bool:
+    """Whether an enabled hook the dispatcher runs sorts ahead of the tokenizer."""
+    first = min(_hook_order(h) for h in ours)
+    return any(
+        h.get("enabled") is not False
+        and bool(h.get("arn"))
+        and not any(h is o for o in ours)
+        and _hook_order(h) < first
+        for h in hooks
+    )
+
+
 def check_configuration(
     document: Dict[str, Any], config: Dict[str, Any], hook_arn: str
 ) -> List[str]:
@@ -196,6 +220,11 @@ def check_configuration(
         problems.append(
             "the PII tokenizer in ocr.postHook must declare onError: fail, so a "
             "tokenizer failure stops the document instead of letting it continue"
+        )
+    elif _runs_before_tokenizer(hooks, ours):
+        problems.append(
+            "another ocr.postHook entry runs before the PII tokenizer and would read "
+            "untokenized text; give the tokenizer the lowest order"
         )
     pre = config.get("preprocessing") or {}
     pre_runs_tokenizer = (
