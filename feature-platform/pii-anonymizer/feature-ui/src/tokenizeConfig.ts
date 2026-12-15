@@ -84,7 +84,10 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
   const args = [
     { key: 'detection_methods', value: opts.methods.join(',') },
     { key: 'image_mode', value: opts.imageMode },
-    ...(opts.customPatterns.trim() ? [{ key: 'custom_patterns', value: opts.customPatterns.trim() }] : []),
+    // The tokenizer refuses custom patterns when regex is not among the methods.
+    ...(opts.methods.includes('regex') && opts.customPatterns.trim()
+      ? [{ key: 'custom_patterns', value: opts.customPatterns.trim() }]
+      : []),
   ];
   ocr.postHook = [{ ...hook, order: 0, enabled: true, args }, ...otherOcrHooks];
 
