@@ -612,6 +612,8 @@ Resources:
           # Surfaced to the Config Pairing wizard via GET /config so the wizard
           # can write the real hook ARN into the preprocessing hook it creates.
           HOOK_FUNCTION_ARN: !GetAtt PiiAnonymizerHookFunction.Arn
+          # The tokenize-and-restore wizard writes this into the profile it builds.
+          TOKENIZER_FUNCTION_ARN: !GetAtt PiiTokenizerFunction.Arn
           # RBAC-gated PII mapping view: read the caller's allowedConfigVersions.
           USERS_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-UsersTableName' }
           # The host's TenantIsolationMode, read at run time from the SSM parameter

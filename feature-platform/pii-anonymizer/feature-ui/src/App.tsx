@@ -34,6 +34,7 @@ const App: React.FC<FeatureContext> = ({
   const [activeTab, setActiveTab] = useState('pairing');
   const [hookArn, setHookArn] = useState<string | null>(null);
   const [region, setRegion] = useState<string | null>(null);
+  const [tokenizerArn, setTokenizerArn] = useState<string | null>(null);
 
   useEffect(() => {
     if (!uiAccessAllowed) return;
@@ -42,6 +43,7 @@ const App: React.FC<FeatureContext> = ({
       .then((c) => {
         setHookArn(c.hookFunctionArn);
         setRegion(c.region ?? null);
+        setTokenizerArn(c.tokenizerFunctionArn ?? null);
       })
       .catch(() => setHookArn(null));
   }, [api, uiAccessAllowed]);
@@ -83,6 +85,7 @@ const App: React.FC<FeatureContext> = ({
                   enabled={uiAccessAllowed}
                   hookFunctionArn={hookArn}
                   region={region}
+                  tokenizerFunctionArn={tokenizerArn}
                 />
               ),
             },
