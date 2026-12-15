@@ -513,6 +513,7 @@ def _run_main(notifier, monkeypatch, tmp_path, *, posted, summary, failed):
         "IDP_IAC",
         "IDP_RUN_TERRAFORM_MIGRATION",
         "IDP_RUN_TERRAFORM_UPGRADE",
+        "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION",
     ):
         monkeypatch.delenv(var, raising=False)
     notifier["main"]()
