@@ -105,7 +105,9 @@ def test_each_deployer_is_switched_with_its_function_and_log_group(deployer):
     assert resources[function].get("Condition") == condition, (
         f"{function} must share {deployer}'s condition {condition}"
     )
-    log_group = resources[function]["Properties"]["LoggingConfig"]["LogGroup"]["Fn::Ref"]
+    log_group = resources[function]["Properties"]["LoggingConfig"]["LogGroup"][
+        "Fn::Ref"
+    ]
     assert resources[log_group].get("Condition") == condition, (
         f"{log_group} must share {deployer}'s condition {condition}"
     )
@@ -127,8 +129,9 @@ def test_each_managed_profile_is_switched_by_a_test_set_parameter(profile):
     assert passed.get(param) == {"Fn::Ref": param}, (
         f"the parent must pass its {param} to the pattern stack"
     )
-    assert PATTERN_T["Parameters"][param]["Default"] == (
-        PARENT_T["Parameters"][param]["Default"]
+    assert (
+        PATTERN_T["Parameters"][param]["Default"]
+        == (PARENT_T["Parameters"][param]["Default"])
     ), f"{param} defaults differ between the parent and the pattern stack"
 
 
