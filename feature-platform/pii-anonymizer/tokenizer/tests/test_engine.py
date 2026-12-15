@@ -562,5 +562,7 @@ def test_the_tokenized_image_blacks_out_figures_and_fits_a_long_token():
     out = tokenized_image(page.getvalue(), regions, figure)
     with Image.open(io.BytesIO(out)) as image:
         grey = image.convert("L")
-        assert grey.getpixel((320, 170)) < 30, "the figure is black"
-        assert grey.getpixel((160, 70)) > 200, "an empty label still whites the box out"
+        figure_px, box_px = grey.getpixel((320, 170)), grey.getpixel((160, 70))
+        assert isinstance(figure_px, int) and isinstance(box_px, int)
+        assert figure_px < 30, "the figure is black"
+        assert box_px > 200, "an empty label still whites the box out"

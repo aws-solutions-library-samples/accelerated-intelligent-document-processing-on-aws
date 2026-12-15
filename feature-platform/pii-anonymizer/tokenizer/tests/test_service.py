@@ -249,7 +249,8 @@ def test_masked_mode_draws_the_token_over_the_tokenized_words(aws):
     # The two words' boxes span Left 0 to 0.09, Top 0 to 0.02.
     assert _token_drawn(data, (0.0, 0.0, 0.09, 0.02))
     with Image.open(io.BytesIO(data)) as image:
-        assert image.convert("L").getpixel((800, 400)) < 100, "the rest is kept"
+        kept = image.convert("L").getpixel((800, 400))
+        assert isinstance(kept, int) and kept < 100, "the rest is kept"
     assert "updatedDocument" not in out, "masked mode needs no review image"
     assert not s3.list_objects_v2(
         Bucket=OUTPUT, Prefix=f"{DOC}/pages/1/review-image.jpg"
