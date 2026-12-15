@@ -171,3 +171,10 @@ def test_the_redaction_hook_is_a_foreign_hook_though_it_shares_the_feature_id() 
     hooks = out["config"]["ocr"]["postHook"]
     assert [h["arn"] for h in hooks] == [ARN, redaction["arn"]]
     assert any("1 other post-OCR hook" in w for w in out["warnings"])
+
+
+@pytest.mark.unit
+def test_an_aliased_tokenizer_at_preprocessing_is_not_reported_as_replaced() -> None:
+    base = {"preprocessing": {"enabled": True, "arn": ARN + ":live", "featureId": "x"}}
+    out = _profile(base)
+    assert not any("preprocessing hook" in w for w in out["warnings"])

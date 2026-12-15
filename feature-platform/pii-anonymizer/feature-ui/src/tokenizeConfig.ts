@@ -151,7 +151,7 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
     warnings.push(`The base's postprocessing hook (${String(previousPost.featureId || previousPost.arn)}) is replaced by the tokenizer.`);
   }
   const previousPre = base.preprocessing as Json | undefined;
-  if (previousPre?.enabled && previousPre?.arn && previousPre.arn !== tokenizerArn) {
+  if (previousPre?.enabled && previousPre?.arn && !isTokenizer(previousPre, tokenizerArn)) {
     warnings.push(`The base's preprocessing hook (${String(previousPre.featureId || previousPre.arn)}) is replaced by the tokenizer.`);
   }
 
