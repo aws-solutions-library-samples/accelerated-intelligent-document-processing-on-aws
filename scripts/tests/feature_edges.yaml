@@ -467,11 +467,14 @@ edges:
       pii-anonymizer:
         - feature-platform/pii-anonymizer/feature.yaml
         - feature-platform/pii-anonymizer/hook/**
+        - feature-platform/pii-anonymizer/tokenizer/**
       sample-health-insurance-review:
         - feature-platform/sample-health-insurance-review/feature.yaml
     sites:
       - grant:patterns/unified/template.yaml:PipelineHooksDispatcherFunctionRole:lambda:InvokeFunction
       - hook:pii-anonymizer:preprocessing
+      - hook:pii-anonymizer:postOcr
+      - hook:pii-anonymizer:postprocessing
       - hook:sample-health-insurance-review:postRuleValidation
     docs:
       - docs/feature-platform-developer-guide.md#optional-pipeline-hooks

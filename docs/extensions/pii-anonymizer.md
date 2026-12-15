@@ -106,6 +106,194 @@ until the bucket's lifecycle rule expires it. If that purge fails (for example b
 customised role lacks `s3:DeleteObjectVersion` on the input bucket), the WorkflowTracker
 function's log records the error and the original's versions remain.
 
+## Tokenize and restore mode
+
+**Tokenize and restore** is a third mode, for deployments where original document
+content and PII must not reach a generative model at all. It differs from the two
+redaction modes in three ways:
+
+- **Detection runs after OCR and needs no LLM.** PII is detected in the Textract
+  output with Amazon Comprehend, regex patterns, or both, and an LLM is used only if
+  you select it. No page image is sent to any model by default.
+- **Values are replaced by tokens, not synthetic values.** Each value becomes a
+  token such as `[PII_NAME_0001]`, and the token-to-value mapping is kept in a vault.
+- **One pass produces two results.** Only the tokenized content goes through the
+  pipeline. At the end, a restored copy of each section's extraction result is
+  written with the original values put back. Summaries, reporting tables, chat and
+  the review screens keep the tokens.
+
+### What runs where
+
+| Hook point | What the tokenizer does |
+|---|---|
+| `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
+| `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. |
+| `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
+
+All three are registered with `onError: fail`, so a tokenizer failure stops the
+document instead of letting it continue. If the hook dispatcher itself times out or
+fails at one of these points, the document fails as well (see
+[pipeline hooks](../feature-platform.md#pipeline-hooks)).
+
+### Tokens
+
+- **One token per value per upload.** The same value gets the same token on every
+  page and in every section of one uploaded file. Comparison ignores case,
+  whitespace and punctuation, so `Alex`, `ALEX` and `alex` share a token, and so do
+  `Jane Smith`, `JANE  SMITH` and `Jane-Smith`. Treating a hyphen as a space also
+  merges hyphenated surnames that really are different from the spaced form.
+- **A value detected on one page is replaced on every page.** Tokenization runs in
+  two passes, so a spelling another page's detection missed is still replaced.
+- **Token equality is value equality.** A rule can confirm that the name on a proof
+  matches the name in a letter by comparing tokens, without seeing either name.
+- **Addresses are split into components.** An address becomes separate street,
+  city, state and ZIP tokens (`[PII_ADDRESS_0001], [PII_CITY_0001], [PII_STATE_0001]
+  [PII_ZIP_0001]`), so a schema that extracts those as separate fields can still
+  fill and restore each one.
+- **Models are told what a token is.** Each tokenized page's text opens with a
+  one-line note saying a token stands for one real value and should be copied
+  exactly. Without it, a model treats a token as redacted data and leaves the
+  field empty.
+- **Bounding boxes still work.** The token replaces the value's first word in the
+  OCR geometry, so a field holding a token is placed where the value was.
+
+### Restoring values
+
+Restoring replaces each token in the section's extraction result with the spelling
+seen on the page the field was extracted from, or the first spelling seen if that
+page is not known. A token a model returned without its brackets is restored too.
+Anything that still looks like part of a token, such as a token split across two
+fields or a number that is not in the vault, is left as it is and listed in the
+restored result's `detokenization` block with its field path. Nothing is guessed.
+
+The restored results are written to
+`detokenized/<document>/sections/<section>/result.json` in the extension's
+restricted bucket, to which no role other than the extension's is granted access (an account principal with broad S3 read permissions, such as an administrator, can still read it). They are not
+in the host's Output bucket, because the host scopes Output-bucket reads only for
+callers whose `allowedConfigVersions` is set; for an unscoped caller, which is the
+default, any Output-bucket key is readable by anyone holding a role.
+
+### Page images
+
+| `image_mode` | What models and reviewers see |
+|---|---|
+| `text_only` (default) | A plain placeholder image. No page pixels reach any model. |
+| `masked` | The page image with every tokenized word, every Textract signature and every Textract layout figure blacked out, placed with the OCR geometry (a word with no box of its own is covered by its line's box, and a page with a tokenized word that has neither fails the document rather than leave it visible). Turn on the `SIGNATURES` and `LAYOUT` OCR features for the last two. |
+
+⚠️ **In `masked` mode, anything the mask misses is visible to the model.** That
+includes a value no detection method found and text inside a figure Textract did
+not report. Use `text_only` when no page pixels may reach a model.
+
+The original page images are kept in the restricted bucket under
+`originals/<document>/pages/<page>/image.jpg`. Uninstalling the extension keeps that
+bucket, and its lifecycle rule goes on expiring every object after the retention
+period.
+
+The host's Output bucket is versioned, so the tokenizer also deletes the earlier
+versions of every artifact and image it rewrites. Otherwise the originals would
+stay as noncurrent versions for the bucket's whole retention period.
+
+### Settings
+
+The tokenizer reads its settings from the `args` of its `ocr.postHook` entry:
+
+| Key | Values | Default |
+|---|---|---|
+| `detection_methods` | Comma list of `comprehend`, `regex`, `llm` | `comprehend,regex` |
+| `comprehend_entity_types` | Comma list of Comprehend PII entity types, or `default` | `default`: every type except `DATE_TIME` |
+| `comprehend_min_score` | Number from 0 to 1 | `0.5` |
+| `language_code` | `en` or `es` (the languages Comprehend PII detection supports) | `en` |
+| `builtin_patterns` | Comma list of `email`, `us_phone`, `us_ssn`, `card_number` (Luhn-checked), `dob_labelled`; or `all` or `none` | `all` |
+| `custom_patterns` | JSON list of `{"name", "pattern", "entityType"}`; a named group `value` limits the token to that group | none; requires `regex` in `detection_methods`, and is refused otherwise |
+| `llm_model_id` | Bedrock model id, required when `llm` is selected | none |
+| `image_mode` | `text_only` or `masked` | `text_only` |
+
+**Dates.** Statement and transaction dates are not tokenized by default, so date
+extraction, date rules and date-based classification keep working. Dates of birth
+are tokenized by the `dob_labelled` pattern, which matches a date after a label
+such as `DOB`, `Date of birth` or `Born`. Add `DATE_TIME` to
+`comprehend_entity_types` to tokenize every date.
+
+**Custom patterns** are checked before they are used: a pattern that does not
+compile, matches the empty string, nests a quantifier inside a quantified group, or
+takes too long on adversarial test input is refused, and the document fails with
+the reason. At run time each pattern has a time limit per page, and exceeding it
+fails the document rather than hanging the hook.
+
+**A value no selected method detects is not tokenized.** Add a custom pattern for
+an identifier format the other methods miss.
+
+### Retention
+
+The stack parameter `TokenizeRetentionDays` (default 30) sets how long the vault,
+the original page images and the restored results are kept. One value applies to
+all three so none outlives the others, for data written after its last change:
+changing it re-times the bucket's existing originals and restored results at once,
+while vault items keep the expiry they were written with, so a document tokenized
+before a raise still loses its vault on the old date. The vault has no point-in-time recovery, so
+expired values cannot be restored from a backup. The original uploaded file stays
+in the Input bucket under the host's own retention.
+
+Set it longer than the longest time a document waits in human review or may be
+reprocessed. After it the real values cannot be restored: a document reprocessed
+later keeps the tokens in its restored results, still completes, and the hook logs an
+error naming it.
+
+### Setting up a profile
+
+Installing the extension does not create a tokenize-mode profile, and the Config
+Pairing wizard builds only the two redaction modes. Build the profile from the feature
+stack's outputs as below. A profile runs one mode: its `preprocessing` section holds a
+single hook, which in this mode is the tokenizer.
+
+A tokenize-mode profile needs three hook entries, each with the tokenizer
+function's ARN (the feature stack's `PiiTokenizerFunctionArn` output),
+`featureId: pii-anonymizer` and `onError: fail`. The `preprocessing` check recognises
+an entry by its ARN, so the redaction hook's entry does not count even though it
+carries the same `featureId`:
+
+```yaml
+preprocessing:
+  enabled: true
+  arn: <PiiTokenizerFunctionArn>
+  featureId: pii-anonymizer
+  onError: fail
+ocr:
+  backend: textract
+  postHook:
+    - arn: <PiiTokenizerFunctionArn>
+      featureId: pii-anonymizer
+      onError: fail
+      args:
+        - { key: detection_methods, value: "comprehend,regex" }
+        - { key: image_mode, value: text_only }
+postprocessing:
+  enabled: true
+  arn: <PiiTokenizerFunctionArn>
+  featureId: pii-anonymizer
+  onError: fail
+```
+
+The profile must use Pipeline mode (`use_bda: false`) and the Textract OCR backend.
+In `text_only` mode, remove `{DOCUMENT_IMAGE}` from the classification, extraction
+and confidence prompts and set classification `modality.images: false`: the models
+would receive only the placeholder image, which costs tokens and tells them nothing.
+
+### Limits
+
+- **Evaluation compares tokens with your baseline.** A baseline holding real values
+  does not match the tokenized results; compare against the restored results
+  instead.
+- **Human review shows tokens.** The review screens read the host's results, which
+  hold tokens, and show the protected page image.
+- **The original file is kept in the Input bucket**, where host operations that read
+  the Input bucket can reach it.
+- **A document is tokenized in one invocation** of the tokenizer function, which has
+  870 seconds and 2 GB. Its time grows with the number of pages and with the number of
+  distinct PII values, because every page is checked against every value found in the
+  document; with `onError: fail`, a document that runs out of either fails. No supported
+  page count has been measured yet, so try the mode on your longest documents first.
+
 ## Use cases
 
 - **De-identified extraction** — redact-and-stop so extraction runs only on

@@ -4,8 +4,8 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.3 |
-| **Last Updated** | 2026-12-13 |
+| **Document Version** | 1.4 |
+| **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Feature** | `preprocessing` pipeline hook + bundled PII Anonymization extension |
 | **Classification** | Internal |
@@ -144,6 +144,40 @@ flowchart TD
 | **Residual risk** | Correctness depends on the operator's group/scope assignments, which the feature cannot validate. Recommend *redact copy and stop* as the default for deployments whose goal is that PII never be readable, reserving *continue* for cases needing the original retained. For a caller whose `allowedConfigVersions` is set, the object-read operations apply the same scope to the document owning an Input- or Output-bucket key, so the partition holds for scoped users; a caller with no scope set can read both profiles' documents, which is UI.T06's residual. |
 | **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
 
+### PII.T06: Token Vault as a Re-Identification Oracle (tokenize-and-restore mode)
+
+| Attribute | Value |
+|-----------|-------|
+| **Threat ID** | PII.T06 |
+| **Category** | STRIDE: Information Disclosure |
+| **Description** | In tokenize-and-restore mode the `TokenVaultTable` maps every token to the values it replaced, and the restricted bucket holds the original page images and the restored extraction results. Together they re-identify every tokenized document. |
+| **Attack Vector** | A principal reads the vault or the restricted bucket directly, through a compromised role or a backup; or a host operation that proxies object reads is pointed at the restored results. |
+| **Impact** | Reversal of tokenization for every document within the retention period. |
+| **Likelihood** | Low |
+| **Severity** | **High** |
+| **Affected Components** | `TokenVaultTable`, `RestrictedBucket`, `PiiTokenizerFunction` |
+| **Mitigations** | Both stores are **feature-owned** and outside the host's buckets, so the host's object-read operations (UI.T06) cannot reach them; only the tokenizer's role is granted them. Both are encrypted with the main stack's customer-managed key; the bucket denies non-TLS access, blocks public access and logs server access to a separate bucket. Both expire after `TokenizeRetentionDays`, one parameter for all of them, and the vault has **no point-in-time recovery** so an expired value cannot be restored from a backup. Error messages name tokens, never values. |
+| **Status** | **Partially Mitigated.** |
+| **Residual risk** | No user-facing operation reveals real values yet; when one is added it must be scope-checked and audited. A principal with the tokenizer role's permissions can read everything here. |
+| **Evidence** | `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_postprocessing_writes_the_restored_result_to_the_restricted_bucket`; `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_a_residual_value_fails_closed`; `feature-platform/pii-anonymizer/tokenizer/tests/test_template.py::test_the_restricted_stores_are_encrypted_expiring_and_tls_only` |
+
+### PII.T07: Original Content Survives Tokenization (tokenize-and-restore mode)
+
+| Attribute | Value |
+|-----------|-------|
+| **Threat ID** | PII.T07 |
+| **Category** | STRIDE: Information Disclosure |
+| **Description** | A value can reach a model or a reviewer despite tokenization: a detection method misses it; it survives in one of the four OCR artifacts or in the page image; the original artifact survives as a noncurrent version in the versioned Output bucket; the configuration sends content to a model before OCR; or the tokenizer fails and the pipeline continues. |
+| **Attack Vector** | A document crafted to make detection miss values or to crash or time out the tokenizer; or a profile misconfigured to use BDA mode or a model-based OCR backend. |
+| **Impact** | PII reaches classification, extraction, assessment, summarization or rule-validation prompts, and the stored results. |
+| **Likelihood** | Medium (for detection misses); Low (for the others) |
+| **Severity** | High |
+| **Affected Components** | `PiiTokenizerFunction`, pipeline hooks dispatcher, workflow state machine |
+| **Mitigations** | One detection pass drives a consistent rewrite of all four OCR artifacts, and a value detected on any page is replaced on every page. After rewriting, every artifact is scanned for every detected value and the document **fails** if one survives. The page image is replaced by a placeholder (`text_only`, the default) or a masked image. Prior versions of every rewritten object are deleted. The `preprocessing` check refuses BDA mode, a non-Textract OCR backend and a profile whose `ocr.postHook` does not run the tokenizer with `onError: fail`. All three hook entries declare `onError: fail`, and a dispatcher timeout, crash or unreadable configuration at a point with such a hook fails the document instead of continuing. Custom patterns are validated and time-limited, and a timeout fails the document. |
+| **Status** | **Partially Mitigated.** |
+| **Residual risk** | **A value no selected method detects is not tokenized**, and in `masked` mode anything the mask misses is visible to the model; both are documented. The residual scan only covers values that *were* detected. |
+| **Evidence** | `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_tokenize_page_refuses_a_value_left_in_a_field_it_does_not_rewrite`; `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_case_variants_across_pages_share_one_token`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_no_prior_version_of_a_rewritten_artifact_survives`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_a_profile_this_mode_cannot_protect_is_refused` |
+
 ## 4. Security Controls Summary
 
 | Control | Implementation | Threats Mitigated |
@@ -158,6 +192,11 @@ flowchart TD
 | **Config Pairing wizard** | Automated companion-version cloning instead of manual setup | PII.T05 |
 | **Visible `PREPROCESSING` status** | Distinct, abortable status makes a stuck/failed hook observable | PII.T03 |
 | **Metadata-only default report** | Redaction Report shows no PII unless the gated mapping view is used | PII.T04 |
+| **Four-artifact rewrite with residual scan** | One detection pass rewrites every OCR artifact; a surviving detected value fails the document | PII.T07 |
+| **Prior-version purge** | Rewritten Output-bucket objects lose their earlier versions | PII.T07 |
+| **Tokenize-mode configuration check** | `preprocessing` refuses BDA mode, a non-Textract OCR backend and a tokenizer hook without `onError: fail` | PII.T07 |
+| **Fail-closed dispatch faults** | A dispatcher timeout or unreadable configuration at a point with an `onError: fail` hook fails the document | PII.T03, PII.T07 |
+| **Feature-owned restricted stores** | Vault and restricted bucket outside host buckets, CMK-encrypted, expiring together, no PITR on the vault | PII.T06 |
 | **Hook tag gating** | Dispatcher invokes only same-account, same-Region Lambdas tagged `idp:feature-id` or named `GENAIIDP-*` | FEAT.T03 |
 
 ## 5. Open Items
@@ -166,7 +205,9 @@ flowchart TD
 |------|--------|--------|
 | Detection call sees un-redacted PII | PII.T01 | **Accepted, documented** — verify detection model against approved-vendor list |
 | Re-entrancy guard trusts the `submission-source` value intake records | PII.T02 | **Accepted** — a principal with direct Input-bucket write is trusted as the hook |
-| `onError: fail` not enforced for redaction hooks | PII.T03 | **Open** — recommend validating at config-import for this feature |
+| `onError: fail` not enforced for redaction hooks | PII.T03 | **Open** — recommend validating at config-import for this feature. Tokenize mode checks its own entries at `preprocessing`, but that check is advisory unless the `preprocessing` entry already declares `onError: fail`: a refusal from an entry set to `continue` is logged and the document proceeds |
+| Detection misses are not tokenized | PII.T07 | **Accepted, documented** — add custom patterns for identifier formats the other methods miss |
+| No reveal operation for real values in review | PII.T06 | **Open** — must be scope-checked and audited when added |
 | No live test for out-of-scope mapping denial | PII.T04 | **Open** — add to feature tests |
 | `allowedConfigVersions` partitioning undercut by UI.T06 | PII.T05 | **Partially addressed** — the object-read path now applies `allowedConfigVersions` to the Configuration-bucket key *and* to the document owning an Input/Output-bucket key, and the browser's Identity Pool role grants no S3, so the partitioning is no longer readable around for a **scoped** caller; an unscoped one is unaffected, which is UI.T06's residual |
 | Feature flagged **experimental** | All | Expected to harden before GA |

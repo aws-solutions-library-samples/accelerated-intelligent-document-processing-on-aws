@@ -58,7 +58,7 @@ deployment; two CloudWatch dashboards; AWS
 X-Ray tracing on the document-processing Lambda functions and both state machines, which
 `EnableXRayTracing` turns off in one place if you do not want it; Step Functions retry and catch
 blocks with dead-letter queues behind every SQS consumer; a customer-managed KMS key
-encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 36 TLS-only
+encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 38 TLS-only
 resource policies on buckets and queues; S3 versioning and DynamoDB point-in-time recovery;
 Cognito authentication with a REST API authorizer; concurrency admission control; and
 per-invocation token and cost metering written to a queryable ledger.
@@ -225,13 +225,15 @@ Protection verdict, before any execution starts; it is `DISABLED` by default, an
 its detection is signature, YARA and ML based with no behavioural analysis. See
 [malware-scanning.md](./malware-scanning.md).
 
-**Data protection in transit.** 36 resource policies deny requests where
+**Data protection in transit.** 38 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
 fourteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
-further queue policy in `patterns/unified/template.yaml` and two in the optional
-`feature-platform/idp-data-generator/` extension. Those are *declared* policies; three of
+further queue policy in `patterns/unified/template.yaml`, the two bulk-review queue
+policies in `nested/api-resolvers/template.yaml`, two in the optional
+`feature-platform/idp-data-generator/` extension and the two bucket policies of the
+optional `feature-platform/pii-anonymizer/` extension. Those are *declared* policies; three of
 the seventeen are conditional, so the number a given stack actually has is lower — a
-default deployment without the data-generator extension has 28, gaining the malware
+default deployment without the optional extensions has 30, gaining the malware
 verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
 when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
 their own features. All fourteen buckets also set
@@ -359,7 +361,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 136 IAM policy statements are written against `Resource: "*"` — 54 in
+extensions, 137 IAM policy statements are written against `Resource: "*"` — 54 in
 `template.yaml`, 41 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -491,8 +493,10 @@ from the true running-execution count rather than restored, and
 `ChatDocumentSessionsTable` holds the document-chat ownership records written before
 `ChatSessionOwnersTable` existed, under a short TTL, and is no longer written. Counting the
 optional stacks, the `feature-platform/` extensions and the workflows stack
-(`EnableWorkflows`), raises the total to twenty-six tables; all ten optional tables have
-point-in-time recovery enabled.
+(`EnableWorkflows`), raises the total to twenty-seven tables. Ten of the eleven optional
+tables have point-in-time recovery enabled; the exception is the PII Anonymization
+extension's token vault, which maps tokens back to the values they replaced and has none so
+that an expired value cannot be restored from a backup.
 
 ### Review checklist
 

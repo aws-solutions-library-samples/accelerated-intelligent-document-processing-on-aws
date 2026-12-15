@@ -4,14 +4,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.27 |
+| **Version** | 3.28 |
 | **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Last reviewed against version** | 0.6.18 |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
 | **Architecture** | Unified (Pipeline + BDA modes), API Gateway REST transport |
 | **Methodology** | STRIDE |
-| **Total Threats** | 132 |
+| **Total Threats** | 134 |
 | **Classification** | Internal |
 
 > **`Last reviewed against version` is a gated field.** It records the release
@@ -30,13 +30,13 @@ This directory contains the comprehensive threat model for the GenAI IDP Acceler
 
 | Metric | Value |
 |--------|-------|
-| Threats identified | **132** |
+| Threats identified | **134** |
 | Critical risk (8–9) | 8 |
-| High risk (6–7) | 34 |
-| Medium risk (3–5) | 69 |
+| High risk (6–7) | 35 |
+| Medium risk (3–5) | 70 |
 | Low risk (1–2) | 21 |
 | Mitigated | 64 (48%) |
-| Partially mitigated | 63 (48%) |
+| Partially mitigated | 65 (49%) |
 | Open (real gap, needs work) | **1 (1%)** |
 | Accepted risk | 4 (3%) |
 
@@ -158,7 +158,7 @@ paths not yet run on a deployed stack were read from code and tests only.
 ```
 security/threat-modeling/
 ├── README.md                                    ← You are here
-├── threat-id-glossary.md                        ← All 132 threat IDs with cross-references
+├── threat-id-glossary.md                        ← All 134 threat IDs with cross-references
 │
 ├── architecture/                                ← System architecture & data flows
 │   ├── system-overview.md                       ← Unified architecture, components, trust boundaries
@@ -238,7 +238,7 @@ security/threat-modeling/
 ### Cross-Cutting Analysis
 - **[STRIDE Analysis](threat-analysis/stride-analysis.md)** — Full STRIDE across all components
 - **[Risk Matrix](risk-assessment/risk-matrix.md)** — Complete risk register with scoring and recommendations
-- **[Threat ID Glossary](threat-id-glossary.md)** — All 132 threat IDs with quick reference
+- **[Threat ID Glossary](threat-id-glossary.md)** — All 134 threat IDs with quick reference
 
 ### Implementation & Testing
 - **[Implementation Guide](deliverables/implementation-guide.md)** — Security controls, configuration, and checklists
@@ -263,7 +263,7 @@ security/threat-modeling/
 | RPT | Reporting/Analytics | 8 | High (6) | [reporting-analytics.md](feature-threats/reporting-analytics.md) |
 | FEAT | Feature Platform | 6 | Critical (8) | [feature-platform.md](feature-threats/feature-platform.md) |
 | JOB | Jobs API | 3 | High (6) | [jobs-api.md](feature-threats/jobs-api.md) |
-| PII | PII Anonymization | 5 | High (6) | [pii-anonymization.md](feature-threats/pii-anonymization.md) |
+| PII | PII Anonymization | 7 | High (6) | [pii-anonymization.md](feature-threats/pii-anonymization.md) |
 | SELL | Seller Entitlement Service | 10 | Very High (9) | [seller-entitlement-service.md](feature-threats/seller-entitlement-service.md) |
 | HITL | Review Queues | 7 | Medium (3) | [review-queues.md](feature-threats/review-queues.md) |
 | TEN | Tenant Isolation | 5 | High (6) | [tenant-isolation.md](feature-threats/tenant-isolation.md) |
@@ -360,6 +360,7 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.28 | 2026-12-15 | **A feature change, not a re-review — `Last reviewed against version` stays at 0.6.18.** The PII Anonymization extension's tokenize-and-restore mode adds **PII.T06** (the token vault and restricted bucket as a re-identification oracle; Low × High = 3) and **PII.T07** (original content survives tokenization: a missed detection, a surviving artifact or image, an Output-bucket noncurrent version, a pre-OCR model call, or a tokenizer fault the pipeline continues past; Medium × High = 6), both *Partially Mitigated*, in [`pii-anonymization.md`](feature-threats/pii-anonymization.md). PII.T03 now also rests on the post-step policy check, which fails a document when a dispatch at a point with an `onError: fail` hook does not complete. Counts move 132 → 134; High 34 → 35, Medium 69 → 70; Partially Mitigated 63 → 65; Information Disclosure 54 → 56. No status or score of an existing entry changed. |
 | 3.27 | 2026-12-15 | **A control change, not a re-review — `Last reviewed against version` stays at 0.6.18.** **HOOK.T07** (`feature-threats/lambda-hooks.md`): a dispatcher timeout, crash or unreadable configuration at a post-step hook point now reaches a policy step that fails the document when a hook there declares `onError: fail`, or when the policy check itself cannot complete, and otherwise continues unmodified; the dispatcher reads configuration strictly, so an unreadable row is not read as "no hooks". The Mitigations cell and the hook-point table in that document and the hook paragraphs in `architecture/data-flows.md` describe the new route. No status, score or count changed. |
 | 3.26 | 2026-12-13 | **Re-reviewed against 0.6.18.** `Last reviewed against version` moves 0.6.17 → 0.6.18; "What reviewed covers" above says what the pass read and which eighteen documents' **Applies to release** rows moved, and the rest carry forward at v0.6.17. The pass read the `v0.6.17..v0.6.18` change set, so it covers what v3.25 recorded and the changes that merged after it. **Custom resources keep their physical id across updates** (0.6.18): before it, a function that chose no id reported its log stream name, an update that ran it again read as a replacement, and CloudFormation or the Terraform bridge then ran its Delete step, which empties the Test Set bucket, clears its notification or removes the web UI's sign-in URLs; recorded in the system overview §7 and §7.2, the Terraform data flow and **SDK.T08**. **Error responses carry no service detail:** errors API Gateway returns itself carry a fixed body, and the Jobs API answers a server error with a fixed message and a request id (implementation guide, Jobs API controls). **From the agent capability manifest's re-verification:** the Error Analyzer's system-performance tool applies no caller check and matches this stack's service-map nodes by name prefix, the other tools answer within the caller's authority, and the `submitAgentQuery` processor holds `config_revisions/` write and delete grants no code path uses (agent analysis); text one opt-in agent returns does not close the other opt-in kind (**AGT.T06**); `lookup_documents`' `more_available` is counted before the scope filters (**MCP.T01**); and section auto-detection returns only a bounded page map (**RPT.T05**). Also recorded: profile deletion removes only a BDA project the deployment created for that profile (**BDA.T03**); handwriting-marker removal in linear time (**PM.T02**); the section save writing the stored review record and recording changes outside the extracted values, and page-edit locations confined to the page's own (**HITL.T07**). Reviewed with no change to the model: the Terraform upgrade cycle fix, the grounding fix for repeated list values, profile and test set name characters, annotation-session labels, the publisher's pinned linters, and the DOMPurify and jackson-databind updates. No threat is added or removed, and no rating or status changes. |
 | 3.25 | 2026-12-13 | **Changes on `develop` for the 0.6.18 release, recorded against 0.6.17** — `Last reviewed against version` stays at 0.6.17. **WF.T01** cites the template tests for the IAM route (`AWS_IAM`, an account-only resource policy, a Regional endpoint under every `ApiGatewayVisibility`); **WF.T02** records that a `run_profile` step reads the Test Set bucket only for a calibration case; **WF.T03** that no service role sees test cases, and with **TEN.T01** that Multi-Tenant Isolation states `Strict` does not partition workflows. **PII.T02** and **PII.T03**: in *redact copy and stop* mode a document the hook cannot redact stops the run, and a file name no longer exempts a document from redaction (extension 0.2.16); the re-entrancy open item is restated. **SELL.T04** and **SELL.T10**: `ActivationAttempt` is emitted, and allow-listed activations logged, at the default `LogLevel`. **KB.T04**: an answer citing a Test Studio run document is withheld from a caller without Test Studio, failing closed, with the uncited-passage residual stated. Mitigation text is updated where these documents already discuss the surface: uploads (UI.T02), revision labels (AUTH.T07), test-set zip labels and section edit history (RPT.T07), discovery uploads and job lists (RPT.T05), draft-label and re-extract runs (RPT.T06), reprocess clearing (TEN.T01) and the Error Analyzer's tools (`agent-analysis.md`). No threat is added or removed, and no rating or status changes. |

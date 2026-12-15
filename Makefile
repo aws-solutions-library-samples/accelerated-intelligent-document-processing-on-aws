@@ -1030,7 +1030,7 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# without coverage cost about 20 minutes of every pull request's longest job for
 	@# no added check. Those are the `scripts` gate suites, idp_sdk, idp_cli,
 	@# idp_feature_sdk, main-stack-extensions, seller-entitlement-service and the
-	@# pii-anonymizer hook and feature API -- every non-fan-out tree in
+	@# pii-anonymizer hook, tokenizer and feature API -- every non-fan-out tree in
 	@# scripts/check_coverage_debt.py TREES. scripts/tests/test_src_lambda_tests_in_ci.py
 	@# credits those trees as run, so a suite dropped from here that no tree measures
 	@# fails there. The Lambda and resolver directories a fan-out tree measures are

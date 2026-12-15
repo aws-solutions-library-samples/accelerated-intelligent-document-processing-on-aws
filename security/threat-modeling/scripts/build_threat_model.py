@@ -214,6 +214,8 @@ STATUS: dict[str, tuple[int, str]] = {
     "PII.T03": (6, "Mitigated"),
     "PII.T04": (6, "Mitigated"),
     "PII.T05": (3, "Partially Mitigated"),
+    "PII.T06": (3, "Partially Mitigated"),
+    "PII.T07": (6, "Partially Mitigated"),
     # Seller Entitlement Service (seller-account assets, not customer)
     "SELL.T01": (6, "Mitigated"),
     "SELL.T02": (9, "Mitigated"),
