@@ -4,8 +4,9 @@
 """Detection: spans of PII in a text, from Amazon Comprehend and regex, merged.
 
 Each detector returns :class:`Span` objects over the same text. :func:`merge_spans`
-takes their union: overlapping or touching spans become one span covering all of
-them, typed by the longest contributor, so a run with several methods tokenizes
+takes their union: overlapping spans become one span covering all of them, typed by
+the longest contributor (spans that only touch stay separate, which is what keeps an
+address split into its street, city, state and ZIP tokens), so a run with several methods tokenizes
 everything any of them found.
 
 Comprehend's ``DetectPiiEntities`` accepts at most 100 KB of UTF-8 per request, so

@@ -76,6 +76,10 @@ def parse_settings(args: Mapping[str, Any]) -> Settings:
             settings.comprehend_min_score = float(args["comprehend_min_score"])
         except ValueError as exc:
             raise SettingsError("comprehend_min_score must be a number") from exc
+        # A score is a probability. 50, read as a percentage, would drop every
+        # Comprehend finding and let the document through untokenized.
+        if not 0.0 <= settings.comprehend_min_score <= 1.0:
+            raise SettingsError("comprehend_min_score must be between 0 and 1")
     language = str(args.get("language_code") or "en").lower()
     if language not in LANGUAGES:
         raise SettingsError(f"language_code must be one of {LANGUAGES}")

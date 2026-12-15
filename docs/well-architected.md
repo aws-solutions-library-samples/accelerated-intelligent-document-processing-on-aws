@@ -228,10 +228,12 @@ its detection is signature, YARA and ML based with no behavioural analysis. See
 **Data protection in transit.** 38 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
 fourteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
-further queue policy in `patterns/unified/template.yaml` and two in the optional
-`feature-platform/idp-data-generator/` extension. Those are *declared* policies; three of
+further queue policy in `patterns/unified/template.yaml`, the two bulk-review queue
+policies in `nested/api-resolvers/template.yaml`, two in the optional
+`feature-platform/idp-data-generator/` extension and the two bucket policies of the
+optional `feature-platform/pii-anonymizer/` extension. Those are *declared* policies; three of
 the seventeen are conditional, so the number a given stack actually has is lower — a
-default deployment without the data-generator extension has 28, gaining the malware
+default deployment without the optional extensions has 30, gaining the malware
 verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
 when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
 their own features. All fourteen buckets also set

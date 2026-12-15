@@ -111,6 +111,11 @@ class TokenVault:
             raise ValueError("cannot tokenize a value with no letters or digits")
         digest = key_hash(self.document_id, normalized)
         token = self.by_key.get(digest)
+        if token is not None and token not in self.by_token:
+            # TTL deletes a KEY#/TOKEN# pair one item at a time, so a vault loaded
+            # near its expiry can hold a key whose token is gone: mint afresh.
+            del self.by_key[digest]
+            token = None
         if token is None:
             number = self.counters.get(entity_type, 0) + 1
             self.counters[entity_type] = number
