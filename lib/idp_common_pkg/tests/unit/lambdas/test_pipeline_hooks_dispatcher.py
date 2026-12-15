@@ -2440,3 +2440,18 @@ def test_a_falsy_wrong_shape_is_not_read_as_no_hooks(monkeypatch, payload):
     assert mod._hooks_from_payload(payload, "postOcr") == []
     with pytest.raises(mod.HookConfigUnreadable):
         mod._hooks_from_payload(payload, "postOcr", strict=True)
+
+
+@pytest.mark.unit
+def test_an_absent_named_config_row_is_not_read_as_no_hooks(monkeypatch):
+    """A pinned version whose row was deleted says nothing about its hooks."""
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+
+    class _Empty:
+        def get_item(self, **_kwargs):
+            return {}
+
+    assert mod._load_config_payload(_Empty(), "deleted-version") == {}
+    with pytest.raises(mod.HookConfigUnreadable, match="absent"):
+        mod._load_config_payload(_Empty(), "deleted-version", strict=True)
