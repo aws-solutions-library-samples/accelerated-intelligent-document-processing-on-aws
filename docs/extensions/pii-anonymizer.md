@@ -278,6 +278,11 @@ would receive only the placeholder image, which costs tokens and tells them noth
   hold tokens, and show the protected page image.
 - **The original file is kept in the Input bucket**, where host operations that read
   the Input bucket can reach it.
+- **A document is tokenized in one invocation** of the tokenizer function, which has
+  870 seconds and 2 GB. Its time grows with the number of pages and with the number of
+  distinct PII values, because every page is checked against every value found in the
+  document; with `onError: fail`, a document that runs out of either fails. No supported
+  page count has been measured yet, so try the mode on your longest documents first.
 
 ## Use cases
 
