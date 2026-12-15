@@ -389,7 +389,13 @@ def handler(event, context):
     # and a first sign-in produced a token with no group claim. Cognito ignores a
     # key it does not recognise, so writing both is safe and survives a later
     # move to V2_0/V3_0.
-    group_override = {"groupOverrideDetails": {"groupsToOverride": list(target_groups)}}
+    # A capability group this trigger does not manage (PiiRevealer with no IdP
+    # claim mapped to it, so assigned by hand) is kept in the token: the override
+    # replaces the whole claim, and dropping it would withhold a membership the
+    # user still holds in Cognito until the next refresh.
+    hand_assigned = (current_groups & CAPABILITY_GROUPS) - COGNITO_GROUPS
+    token_groups = sorted(target_groups | hand_assigned)
+    group_override = {"groupOverrideDetails": {"groupsToOverride": token_groups}}
     event.setdefault("response", {})
     event["response"]["claimsOverrideDetails"] = group_override
     event["response"]["claimsAndScopeOverrideDetails"] = group_override
