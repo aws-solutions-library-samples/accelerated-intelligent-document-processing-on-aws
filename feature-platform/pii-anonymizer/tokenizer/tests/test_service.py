@@ -328,7 +328,7 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
                     "postHook": [
                         {
                             "featureId": "pii-anonymizer",
-                            "arn": "a",
+                            "arn": "arn:hook",
                             "onError": "continue",
                         }
                     ]
@@ -351,6 +351,19 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
                 },
             },
             "ocr.postHook does not run",
+        ),
+        (
+            {},
+            {
+                **_GOOD_CONFIG,
+                "postprocessing": {
+                    "enabled": True,
+                    "arn": "arn:redaction-hook",
+                    "featureId": "pii-anonymizer",
+                    "onError": "fail",
+                },
+            },
+            "postprocessing does not run",
         ),
         (
             {},
