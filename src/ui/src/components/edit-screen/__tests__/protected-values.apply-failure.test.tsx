@@ -147,3 +147,39 @@ describe('an Apply edits the profile can no longer answer', () => {
     expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
   });
 });
+
+describe('an Apply edits that fails the same way every time', () => {
+  it('closes the view instead of offering a retry', async () => {
+    const setData = vi.fn();
+    const view: { current: ReturnType<typeof useProtectedValues> | null } = { current: null };
+    // `alias` holds a bracket-less token the server restores but the view does not
+    // recognise as one; `name` holds an ordinary token, so the toggle is offered.
+    const held = { inference_result: { name: '[PII_NAME_0001]', alias: 'PII_NAME_0002' } };
+    const shownValues = { inference_result: { name: 'Jane Smith', alias: 'Janie' } };
+    const Probe = () => {
+      view.current = useProtectedValues({ objectKey: 'doc.pdf', sectionId: '1', data: held, setData, pageIds: [], readOnly: false });
+      return (
+        <div>
+          {view.current.controls}
+          {view.current.notice}
+        </div>
+      );
+    };
+    graphql.mockResolvedValueOnce({
+      data: { revealProtectedValues: JSON.stringify({ status: 'ok', content: shownValues, pageImages: {} }) },
+    });
+    renderWithIntl(<Probe />);
+    await act(async () => {
+      screen.getByRole('checkbox').click();
+    });
+    act(() => view.current!.setData({ inference_result: { name: 'Jane Smith', alias: 'Jan' } }));
+    await act(async () => {
+      await view.current!.applyPending();
+    });
+    expect(setData).not.toHaveBeenCalled();
+    expect(view.current!.shown).toBe(false);
+    expect(view.current!.applyFailed).toBe(false);
+    expect(screen.getByText('Real values could not be shown')).toBeTruthy();
+    expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
+  });
+});
