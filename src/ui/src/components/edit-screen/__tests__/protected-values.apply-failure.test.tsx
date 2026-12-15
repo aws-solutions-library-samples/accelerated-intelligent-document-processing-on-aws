@@ -144,6 +144,7 @@ describe('an Apply edits the profile can no longer answer', () => {
     expect(view.current!.shown).toBe(false);
     expect(view.current!.applyFailed).toBe(false);
     expect(screen.getByText(/not set up for this document/)).toBeTruthy();
+    expect(screen.getByText(/were not applied, and trying again will not apply them/)).toBeTruthy();
     expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
   });
 });
@@ -179,7 +180,7 @@ describe('an Apply edits that fails the same way every time', () => {
     expect(setData).not.toHaveBeenCalled();
     expect(view.current!.shown).toBe(false);
     expect(view.current!.applyFailed).toBe(false);
-    expect(screen.getByText('Real values could not be shown')).toBeTruthy();
-    expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
+    expect(screen.getByText(/were not applied, and trying again will not apply them/)).toBeTruthy();
+    expect(screen.queryByText(/Try again, or ask an administrator/)).toBeNull();
   });
 });

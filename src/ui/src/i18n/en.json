@@ -8363,6 +8363,10 @@
     "defaultMessage": "Your edits could not be turned into tokens",
     "description": "Header of the error shown, above the fields that still show real values, when converting the edits made there back to tokens failed (for example the service was briefly unavailable)."
   },
+  "editScreen.protectedValues.editsDiscardedBody": {
+    "defaultMessage": "The edits you made while real values were shown were not applied, and trying again will not apply them.",
+    "description": "Line added to the notice when Apply edits failed for a reason a retry cannot fix (retention passed, nothing stored, value protection not set up, or a value the view cannot turn back into a token), so the typed edits were discarded."
+  },
   "editScreen.protectedValues.errorBody": {
     "defaultMessage": "Nothing was changed. Try again, or ask an administrator to check your access.",
     "description": "Body of the error shown when fetching real values, or converting edits back to tokens, failed."
