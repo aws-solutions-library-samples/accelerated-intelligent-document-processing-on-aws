@@ -205,7 +205,7 @@ flowchart TD
 |------|--------|--------|
 | Detection call sees un-redacted PII | PII.T01 | **Accepted, documented** — verify detection model against approved-vendor list |
 | Re-entrancy guard trusts the `submission-source` value intake records | PII.T02 | **Accepted** — a principal with direct Input-bucket write is trusted as the hook |
-| `onError: fail` not enforced for redaction hooks | PII.T03 | **Open** — recommend validating at config-import for this feature (tokenize mode checks its own hook at `preprocessing`) |
+| `onError: fail` not enforced for redaction hooks | PII.T03 | **Open** — recommend validating at config-import for this feature. Tokenize mode checks its own entries at `preprocessing`, but that check is advisory unless the `preprocessing` entry already declares `onError: fail`: a refusal from an entry set to `continue` is logged and the document proceeds |
 | Detection misses are not tokenized | PII.T07 | **Accepted, documented** — add custom patterns for identifier formats the other methods miss |
 | No reveal operation for real values in review | PII.T06 | **Open** — must be scope-checked and audited when added |
 | No live test for out-of-scope mapping denial | PII.T04 | **Open** — add to feature tests |

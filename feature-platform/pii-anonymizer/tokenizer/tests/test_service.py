@@ -188,6 +188,23 @@ def test_a_second_run_keeps_tokens_and_the_original_image(aws):
     )
 
 
+def test_the_vault_is_saved_before_any_page_is_rewritten(aws, monkeypatch):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    import pii_tokenize.service as service
+
+    def fail(**kwargs):
+        raise RuntimeError("page rewrite failed")
+
+    monkeypatch.setattr(service, "tokenize_page", fail)
+    with pytest.raises(RuntimeError, match="page rewrite failed"):
+        run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    assert any(
+        str(item.get("sk", "")).startswith("TOKEN#") for item in vault.scan()["Items"]
+    ), "a minted token must be restorable even when the rewrite fails"
+
+
 def test_a_rerun_after_the_original_expired_reprotects_the_current_image(aws):
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
@@ -319,6 +336,17 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
             {},
             {"ocr": _GOOD_CONFIG["ocr"], "preprocessing": _PRE},
             "postprocessing does not run",
+        ),
+        (
+            {},
+            {
+                **_GOOD_CONFIG,
+                "ocr": {
+                    "backend": "textract",
+                    "postHook": [{"featureId": "pii-anonymizer", "onError": "fail"}],
+                },
+            },
+            "ocr.postHook does not run",
         ),
         (
             {},

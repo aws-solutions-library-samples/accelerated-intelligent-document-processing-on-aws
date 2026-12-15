@@ -45,7 +45,12 @@ BARE_TOKEN_RE = re.compile(
     r"(?<![\w\[])PII_([A-Z][A-Z0-9_]{0,39}?)_(\d{4,9})(?![\w\]])"
 )
 #: Anything that still looks like part of a token once valid tokens are removed.
-TOKEN_REMNANT_RE = re.compile(r"PII[_ \-]?[A-Z]{2,}|\[PII", re.IGNORECASE)
+# A token a model altered (case, separators, a lost bracket): the PII prefix, a type
+# and a number, or an opening bracket. Requiring the number keeps prose that merely
+# mentions PII ("PII handling policy") from reading as a broken token.
+TOKEN_REMNANT_RE = re.compile(
+    r"PII[_ \-]?[A-Z]{2,}[A-Z0-9_ \-]{0,40}?[_ \-]\d{3,}|\[PII", re.IGNORECASE
+)
 
 MAX_SPELLINGS_PER_TOKEN = 50
 

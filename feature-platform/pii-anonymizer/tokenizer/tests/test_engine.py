@@ -28,7 +28,7 @@ from pii_tokenize.patterns import (
     select_patterns,
     validate_custom_pattern,
 )
-from pii_tokenize.vault import TOKEN_RE, TokenVault
+from pii_tokenize.vault import TOKEN_RE, TOKEN_REMNANT_RE, TokenVault
 
 pytestmark = pytest.mark.unit
 
@@ -473,3 +473,11 @@ def test_a_key_whose_token_expired_mints_a_new_token():
     del vault.by_token[first]
     second = vault.token_for("Alex Jones", "NAME", "1")
     assert vault.by_token[second].first_spelling == "Alex Jones"
+
+
+def test_prose_mentioning_pii_is_not_a_malformed_token():
+    vault = TokenVault("doc-1")
+    result = {"inference_result": {"clause": "Subject to the PII handling policy"}}
+    restored = detokenize_extraction_result(result, vault)
+    assert restored["detokenization"]["status"] == "complete"
+    assert TOKEN_REMNANT_RE.search("pii name 0001"), "a lowercased token still counts"
