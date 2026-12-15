@@ -51,6 +51,17 @@ For issues not covered by the Error Analyzer, use the manual troubleshooting ste
 | **Classification returns "other"** | Review document class definitions. Consider adding more detailed class descriptions or adding few-shot examples.                     |
 | **Extraction missing fields**      | Review attribute descriptions and prompt engineering. Check if fields are present but in an unusual format or location.              |
 
+**The execution fails with `HookFailClosed`, or ends in `PreprocessingHookFailed`,
+on a stack where you registered no hooks.** The pipeline hooks dispatcher runs at every
+hook point on every stack. When it cannot complete and the workflow then cannot
+confirm that no hook at that point gates the document (the dispatcher throttled,
+broken by a deployment, or unable to read the configuration after its retries), the
+document fails rather than continuing unchecked. Look at the failed hook state's
+`TaskFailed` event in the execution history for the underlying error, and at the
+dispatcher's log group (`/<StackName>/lambda/PipelineHooksDispatcherFunction`). Many
+documents failing this way at once points at the dispatcher itself, not at the
+documents. See [Pipeline hook failures](./monitoring.md#pipeline-hook-failures--every-stack-hooks-or-not).
+
 **The execution fails with `ExtractionShardMapFailed` (or, before 0.6.10, a bare
 `States.ExceedToleratedFailureThreshold`) and the document has zero rows extracted.**
 That comes from `ExtractionShardMap`, the Distributed Map that runs advanced (agentic)
