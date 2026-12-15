@@ -109,3 +109,41 @@ describe('a reveal the server cannot answer with values', () => {
     expect(screen.queryByText('Real values could not be shown')).toBeNull();
   });
 });
+
+describe('an Apply edits the profile can no longer answer', () => {
+  it('withdraws the view instead of offering a retry', async () => {
+    const setData = vi.fn();
+    const view: { current: ReturnType<typeof useProtectedValues> | null } = { current: null };
+    const Probe = () => {
+      view.current = useProtectedValues({
+        objectKey: 'doc.pdf',
+        sectionId: '1',
+        data: tokenized,
+        setData,
+        pageIds: [],
+        readOnly: false,
+      });
+      return (
+        <div>
+          {view.current.controls}
+          {view.current.notice}
+        </div>
+      );
+    };
+    graphql.mockResolvedValueOnce({ data: { revealProtectedValues: JSON.stringify({ status: 'ok', content: revealed, pageImages: {} }) } });
+    renderWithIntl(<Probe />);
+    await act(async () => {
+      screen.getByRole('checkbox').click();
+    });
+    act(() => view.current!.setData(edited));
+    graphql.mockResolvedValueOnce({ data: { protectReviewEdits: JSON.stringify({ status: 'not_protected' }) } });
+    await act(async () => {
+      await view.current!.applyPending();
+    });
+    expect(setData).not.toHaveBeenCalled();
+    expect(view.current!.shown).toBe(false);
+    expect(view.current!.applyFailed).toBe(false);
+    expect(screen.getByText(/not set up for this document/)).toBeTruthy();
+    expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
+  });
+});

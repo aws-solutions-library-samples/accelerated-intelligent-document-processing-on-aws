@@ -18,9 +18,6 @@ under partition key ``documentId``:
 
 * ``TOKEN#<token>`` — ``entityType``, ``firstSpelling``, ``spellings`` (list of
   ``{page, text}``), ``keyHash``.
-* ``KEY#<sha256 of the normalized value>`` — ``token``. Written by earlier versions
-  and still read; the lookup by value is now rebuilt from each ``TOKEN#`` item's
-  ``keyHash``, so nothing writes it.
 * ``META`` — ``counters`` per entity type.
 
 Every item carries ``expiresAt`` (epoch seconds) for the table's TTL.
@@ -122,11 +119,6 @@ class TokenVault:
             raise ValueError("cannot tokenize a value with no letters or digits")
         digest = key_hash(self.document_id, normalized)
         token = self.by_key.get(digest)
-        if token is not None and token not in self.by_token:
-            # A KEY# item written by an earlier version can outlive its TOKEN#
-            # item (TTL deletes one item at a time): mint afresh.
-            del self.by_key[digest]
-            token = None
         if token is None:
             number = self.counters.get(entity_type, 0) + 1
             self.counters[entity_type] = number
@@ -193,8 +185,6 @@ class DynamoVaultStore:
             vault.by_token[token] = record
             if record.key_hash:
                 vault.by_key[record.key_hash] = token
-        elif sk.startswith("KEY#"):
-            vault.by_key[sk[len("KEY#") :]] = str(item.get("token"))
         elif sk == "META":
             vault.counters = {
                 str(k): int(v) for k, v in (item.get("counters") or {}).items()
