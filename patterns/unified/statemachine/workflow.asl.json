@@ -194,7 +194,7 @@
             "HookConfigUnreadable"
           ],
           "IntervalSeconds": 2,
-          "MaxAttempts": 3,
+          "MaxAttempts": 5,
           "BackoffRate": 2
         }
       ],
