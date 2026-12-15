@@ -40,7 +40,9 @@ document goes to is decided by the routing rules of its configuration profile; s
 page and setting of the queues is described in [Review queues](review-queues.md); this
 page is the overview of the review process.
 
-https://github.com/user-attachments/assets/0bf14b62-99dc-4538-a015-d8b89fa2f1f0
+Review queues, routing rules and an Annotator working a queue, end to end (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
 **Supported processing modes:** both.
 - BDA mode: Amazon Bedrock Data Automation processing with HITL review

@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **Demo video: review queues, routing rules and HITL review.** A lending workflow from queue setup and routing rules to an Annotator working the queues, on [Demo Videos](docs/demo-videos.md#review-queues-routing-rules-and-hitl-review) and the [Review Queues](docs/review-queues.md), [Review Routing](docs/review-routing.md) and [Human Review](docs/human-review.md) pages.
+
 ### Fixed
 
 - **A pipeline hook declaring `onError: fail` now stops the document when its dispatch times out, crashes or cannot read its configuration.** At every post-step hook point, such a fault used to send the document on to the next step as though the hook had succeeded, and a configuration read error was treated as "no hooks registered". The workflow now checks whether a hook at that point declares `onError: fail`: if one does, the document fails with `HookFailClosed`; if none does, it continues unmodified as before. If that check cannot itself complete after its retries, the document fails at every post-step point, gated or not, because whether a gate exists is then unknown. A configuration read error is retried three times; at `preprocessing` one that persists now fails the document, on any stack, where it used to be read as "no hooks". **Action:** none. See [Optional: pipeline hooks](docs/feature-platform-developer-guide.md#optional-pipeline-hooks).

@@ -170,14 +170,14 @@ These are the same files used in the video demonstration and can be deployed wit
 
 ## Web User Interface
 
-### Human-in-the-Loop (HITL) Review
-Built-in review portal for validating and correcting extracted information with role-based access control.
+### Review queues, routing rules and HITL review
+A lending workflow set up end to end. An Admin creates two Production review queues: **Fraud check**, with a three-question questionnaire and the extracted data hidden from the reviewer, and **Underwriting**, with reject and release reasons and an eligible Annotator. Routing rules on the configuration profile then decide where each document goes: a packet that contains a bank check goes to Fraud check, and a pay slip with gross pay under the minimum goes to Underwriting, each with a reason for the reviewer. The Annotator picks up both from the Inbox and Tasks, releases the underwriting item back to its queue with one of its reasons, and claims the fraud-check item to answer its questionnaire beside the document's pages.
 
-**Duration**: ~3 minutes
+**Duration**: ~6 minutes
 
-https://github.com/user-attachments/assets/0bf14b62-99dc-4538-a015-d8b89fa2f1f0
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
-**Related Documentation**: [Human Review Documentation](./human-review.md)
+**Related Documentation**: [Review Queues](./review-queues.md), [Review Routing](./review-routing.md), [Human Review](./human-review.md)
 
 ---
 
