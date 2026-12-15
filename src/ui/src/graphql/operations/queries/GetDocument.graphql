@@ -46,6 +46,7 @@ query GetDocument($objectKey: ID!) {
         Probability
       }
       ImageUri
+      ReviewImageUri
       TextUri
       TextConfidenceUri
       OcrPageDataUri

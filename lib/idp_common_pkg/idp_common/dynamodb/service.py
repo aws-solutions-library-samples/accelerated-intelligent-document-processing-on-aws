@@ -379,6 +379,10 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
         and page.raw_text_uri != _sibling_ocr_output(text_uri, page_id, "rawText.json")
     ):
         locations["RawTextUri"] = page.raw_text_uri
+    # The image reviewers see in place of ImageUri, when a hook set one; omitted
+    # otherwise, so every other page's item is unchanged.
+    if getattr(page, "review_image_uri", None):
+        locations["ReviewImageUri"] = page.review_image_uri
     return locations
 
 
@@ -1400,6 +1404,7 @@ class DocumentDynamoDBService:
                     parsed_text_uri=text_uri,
                     text_confidence_uri=text_confidence_uri,
                     ocr_page_data_uri=page_data.get("OcrPageDataUri") or None,
+                    review_image_uri=page_data.get("ReviewImageUri") or None,
                     classification=page_data.get("Class"),
                     # Stored as a DynamoDB Decimal; back to float for the model.
                     # Absent => not scored (None), never a presumed 1.0.

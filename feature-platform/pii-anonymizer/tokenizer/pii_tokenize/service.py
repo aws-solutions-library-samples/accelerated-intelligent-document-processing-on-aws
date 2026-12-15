@@ -38,7 +38,7 @@ from botocore.exceptions import ClientError
 
 from .detect import Span, detect_comprehend, detect_regex
 from .detokenize import detokenize_extraction_result
-from .masking import mask_boxes_from_textract, mask_image, placeholder_image
+from .masking import mask_boxes_from_textract, placeholder_image, tokenized_image
 from .normalize import normalize_value
 from .ocr_artifacts import detect_page, mint_tokens, tokenize_page
 from .patterns import select_patterns
@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 
 FEATURE_ID = "pii-anonymizer"
 TOKENIZED_METADATA_KEY = "pii-tokenized"
+#: The tokenized page image reviewers see in text-only mode, beside the page image.
+REVIEW_IMAGE_NAME = "review-image.jpg"
 
 
 class RefusedConfiguration(RuntimeError):
@@ -410,9 +412,18 @@ def _protect_image(
     page_id: str,
     image_uri: str,
     settings: Settings,
-    boxes: List[Dict[str, float]],
-) -> str:
-    """Replace the page image with a masked or placeholder image; keep the original."""
+    regions: List[Dict[str, Any]],
+    black_boxes: List[Dict[str, float]],
+) -> Optional[str]:
+    """Replace the page image and keep the original; return the review image's URI.
+
+    The tokenized image (each value whited out with its token drawn in its place,
+    signatures and figures blacked out) is what reviewers see in both modes. In
+    masked mode it is also the page image models read. In text-only mode models
+    read a placeholder at ``image_uri``, and the tokenized image is written beside
+    it as ``review-image.jpg``, whose URI is returned for the page's
+    ``review_image_uri``; masked mode returns None, the page image being the one.
+    """
     bucket, key = _split(image_uri)
     head = s3.head_object(Bucket=bucket, Key=key)
     if (head.get("Metadata") or {}).get(TOKENIZED_METADATA_KEY) == "true":
@@ -437,23 +448,31 @@ def _protect_image(
             Body=original,
             ContentType=head.get("ContentType") or "image/jpeg",
         )
-    protected = (
-        mask_image(original, boxes)
-        if settings.image_mode == "masked"
-        else placeholder_image(original)
-    )
+    tokenized = tokenized_image(original, regions, black_boxes)
+    metadata = {TOKENIZED_METADATA_KEY: "true", "pii-image-mode": settings.image_mode}
+    if settings.image_mode == "masked":
+        _put_replacing(
+            s3, bucket, key, Body=tokenized, ContentType="image/jpeg", Metadata=metadata
+        )
+        return None
     _put_replacing(
         s3,
         bucket,
         key,
-        Body=protected,
+        Body=placeholder_image(original),
         ContentType="image/jpeg",
-        Metadata={
-            TOKENIZED_METADATA_KEY: "true",
-            "pii-image-mode": settings.image_mode,
-        },
+        Metadata=metadata,
     )
-    return settings.image_mode
+    review_key = key.rsplit("/", 1)[0] + "/" + REVIEW_IMAGE_NAME
+    _put_replacing(
+        s3,
+        bucket,
+        review_key,
+        Body=tokenized,
+        ContentType="image/jpeg",
+        Metadata={TOKENIZED_METADATA_KEY: "true", "pii-image-mode": "review"},
+    )
+    return f"s3://{bucket}/{review_key}"
 
 
 def run_post_ocr(
@@ -502,6 +521,7 @@ def run_post_ocr(
     store.save(vault, expires_at)
 
     per_page: Dict[str, int] = {}
+    document_changed = False
     for pid, art in loaded.items():
         page = pages[pid]
         result = tokenize_page(page_id=pid, spans=spans[pid], vault=vault, **art)
@@ -515,21 +535,26 @@ def run_post_ocr(
         if page.get("parsed_text_uri"):
             _put_json(clients.s3, page["parsed_text_uri"], result.parsed_text)
         if page.get("image_uri"):
-            if settings.image_mode == "masked" and result.unboxed_words:
+            if result.unboxed_words:
+                # Both modes show reviewers a tokenized image, so a word that cannot
+                # be covered would be shown as it is.
                 raise ValueError(
                     f"page {pid} has {result.unboxed_words} tokenized word(s) with no "
-                    "bounding box, so masked mode cannot black them out"
+                    "bounding box, so the page image cannot cover them"
                 )
-            boxes = result.pii_boxes + mask_boxes_from_textract(result.raw_text)
-            _protect_image(
+            review_uri = _protect_image(
                 clients.s3,
                 buckets,
                 document_id,
                 pid,
                 page["image_uri"],
                 settings,
-                boxes,
+                result.pii_regions,
+                mask_boxes_from_textract(result.raw_text),
             )
+            if review_uri:
+                page["review_image_uri"] = review_uri
+                document_changed = True
         per_page[pid] = result.token_count
 
     counts: Dict[str, int] = {}
@@ -542,7 +567,7 @@ def run_post_ocr(
         len(vault.by_token),
         counts,
     )
-    return {
+    result: Dict[str, Any] = {
         "mode": "tokenize_and_restore",
         "documentId": document_id,
         "pages": len(loaded),
@@ -551,6 +576,11 @@ def run_post_ocr(
         "imageMode": settings.image_mode,
         "methods": settings.methods,
     }
+    if document_changed:
+        # The pages now name their review images; the dispatcher hands this
+        # document to the next step, and the tracking record shows reviewers them.
+        result["updatedDocument"] = document
+    return result
 
 
 def _page_order(page_id: str) -> tuple:

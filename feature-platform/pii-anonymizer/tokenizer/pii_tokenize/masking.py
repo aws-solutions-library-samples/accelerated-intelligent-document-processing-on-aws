@@ -25,7 +25,7 @@ from __future__ import annotations
 import io
 from typing import Any, Dict, Iterable, List
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 #: Padding added around each box, as a fraction of the page size.
 BOX_PADDING = 0.004
@@ -44,19 +44,68 @@ def mask_boxes_from_textract(raw_text: Dict[str, Any]) -> List[Dict[str, float]]
     return boxes
 
 
-def mask_image(image_bytes: bytes, boxes: Iterable[Dict[str, float]]) -> bytes:
-    """``image_bytes`` with each normalised box filled black, re-encoded as JPEG."""
+#: Smallest font, in pixels, a token is drawn at before it is left to overflow its box.
+MIN_FONT_PX = 6
+
+
+def _pixel_box(box: Dict[str, float], width: int, height: int) -> List[float]:
+    return [
+        max(0.0, box["Left"] - BOX_PADDING) * width,
+        max(0.0, box["Top"] - BOX_PADDING) * height,
+        min(1.0, box["Left"] + box["Width"] + BOX_PADDING) * width,
+        min(1.0, box["Top"] + box["Height"] + BOX_PADDING) * height,
+    ]
+
+
+def _fitted_font(draw: Any, text: str, box_width: float, box_height: float) -> Any:
+    """The largest default font, at most the box's height, that fits ``text`` across it."""
+    size = max(MIN_FONT_PX, int(box_height * 0.8))
+    while True:
+        font = ImageFont.load_default(size=size)
+        left, _top, right, _bottom = draw.textbbox((0, 0), text, font=font)
+        if right - left <= box_width or size <= MIN_FONT_PX:
+            return font
+        size -= 1
+
+
+def tokenized_image(
+    image_bytes: bytes,
+    regions: Iterable[Dict[str, Any]],
+    black_boxes: Iterable[Dict[str, float]],
+) -> bytes:
+    """``image_bytes`` with each tokenized region whited out and its token drawn in it.
+
+    A region is ``{"box": <normalised box>, "label": "[PII_NAME_0001]"}``, one per
+    run of words a token replaced on a line, so the image says what the tokenized
+    text and fields say. ``black_boxes`` (signatures, layout figures) have no token
+    and are filled black. Re-encoded as JPEG.
+    """
     with Image.open(io.BytesIO(image_bytes)) as source:
         image = source.convert("RGB")
     width, height = image.size
     draw = ImageDraw.Draw(image)
-    for box in boxes:
-        left = max(0.0, box["Left"] - BOX_PADDING) * width
-        top = max(0.0, box["Top"] - BOX_PADDING) * height
-        right = min(1.0, box["Left"] + box["Width"] + BOX_PADDING) * width
-        bottom = min(1.0, box["Top"] + box["Height"] + BOX_PADDING) * height
+    for box in black_boxes:
+        left, top, right, bottom = _pixel_box(box, width, height)
         if right > left and bottom > top:
             draw.rectangle([left, top, right, bottom], fill=(0, 0, 0))
+    for region in regions:
+        left, top, right, bottom = _pixel_box(region["box"], width, height)
+        if right <= left or bottom <= top:
+            continue
+        draw.rectangle(
+            [left, top, right, bottom], fill=(255, 255, 255), outline=(160, 160, 160)
+        )
+        label = str(region.get("label") or "")
+        if not label:
+            continue
+        font = _fitted_font(draw, label, right - left, bottom - top)
+        draw.text(
+            ((left + right) / 2, (top + bottom) / 2),
+            label,
+            font=font,
+            fill=(20, 20, 20),
+            anchor="mm",
+        )
     out = io.BytesIO()
     image.save(out, format="JPEG", quality=90)
     return out.getvalue()

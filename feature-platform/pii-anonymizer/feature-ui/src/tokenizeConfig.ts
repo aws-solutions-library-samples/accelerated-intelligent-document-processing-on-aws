@@ -128,7 +128,9 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
   const order = Math.min(0, ...orders.map((n) => n - 1));
   ocr.postHook = [{ ...hook, order, enabled: true, args }, ...otherOcrHooks];
 
-  if (opts.imageMode === 'masked') {
+  // Both modes: reviewers see the tokenized page image in text-only mode too, and
+  // its signatures and photos are covered only where Textract reports them.
+  {
     const features = ((ocr.features as { name: string }[] | undefined) ?? []).filter(Boolean);
     const names = new Set(features.map((f) => f.name));
     for (const needed of ['LAYOUT', 'SIGNATURES']) if (!names.has(needed)) features.push({ name: needed });

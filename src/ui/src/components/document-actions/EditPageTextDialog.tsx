@@ -40,7 +40,14 @@ const messages = defineMessages<{
 
 interface EditPageTextDialogProps {
   objectKey: string;
-  pages: { Id: string | number; ImageUri?: string; TextUri?: string; TextConfidenceUri?: string; OcrPageDataUri?: string }[];
+  pages: {
+    Id: string | number;
+    ImageUri?: string;
+    ReviewImageUri?: string | null;
+    TextUri?: string;
+    TextConfidenceUri?: string;
+    OcrPageDataUri?: string;
+  }[];
   initialPageId: string;
   /** Why saving can't run now (the live gate). */
   disabledReason?: string;

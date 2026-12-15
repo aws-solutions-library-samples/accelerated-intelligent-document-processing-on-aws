@@ -29,6 +29,7 @@ import { resolveClassConfigVersion } from '../test-studio/classConfigVersion';
 import type { EditBoard, EditorSlot } from './edit-model';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
+import { displayImageUri } from '../common/page-image-uri';
 
 type Bold = { readonly b: MessageTag };
 type Classes = { readonly b: MessageTag; readonly previousClass: string; readonly documentClass: string };
@@ -481,7 +482,10 @@ export const useTestSetEditorSlots = ({
   const classOptions = useMemo(() => getConfigClassOptions(mergedConfig), [mergedConfig]);
 
   /** Pages for the board, in the 1-based page-id space. */
-  const boardPages = useMemo(() => pages.map((page) => ({ id: Number(page.Id), imageUri: page.ImageUri })), [pages]);
+  const boardPages = useMemo(
+    () => pages.map((page) => ({ id: Number(page.Id), imageUri: displayImageUri(page) ?? page.ImageUri })),
+    [pages],
+  );
   /**
    * Which Re-extract this document gets. A whole-document re-extract forces one class
    * onto every page as one section, so on a document with several sections it would

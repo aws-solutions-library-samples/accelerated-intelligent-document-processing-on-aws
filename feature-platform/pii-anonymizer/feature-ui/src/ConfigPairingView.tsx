@@ -78,10 +78,10 @@ const METHOD_OPTIONS = [
 ];
 
 const IMAGE_MODE_OPTIONS = [
-  { value: 'text_only', label: 'Text only (no page pixels reach any model)' },
+  { value: 'text_only', label: 'Text only (no page pixels reach any model; reviewers see the page with tokens drawn in)' },
   {
     value: 'masked',
-    label: 'Masked images (PII, signatures and figures blacked out; anything missed is visible)',
+    label: 'Tokenized images to models too (tokens drawn over PII, signatures and figures blacked out; anything missed is visible)',
   },
 ];
 

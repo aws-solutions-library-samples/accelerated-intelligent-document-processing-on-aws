@@ -526,3 +526,41 @@ def test_every_tokenized_word_gets_a_mask_box_or_is_counted():
         block.pop("Geometry", None)
     results, _ = _run({"1": bare}, [_comprehend([("Alex Jones", "NAME")])[0]])
     assert results["1"].unboxed_words == 2
+
+
+def test_a_token_region_covers_every_word_its_value_spans():
+    page = make_page(["Dear Alex Jones, of 12 Main St"])
+    results, _ = _run({"1": page}, [_comprehend([("Alex Jones", "NAME")])[0]])
+    (region,) = results["1"].pii_regions
+    assert region["label"] == "[PII_NAME_0001],"
+    # The words "Alex" (Left 0.05) and "Jones," (Left 0.10) make one region.
+    assert region["box"]["Left"] == 0.05
+    assert abs(region["box"]["Width"] - 0.09) < 1e-9
+
+
+def test_the_tokenized_image_blacks_out_figures_and_fits_a_long_token():
+    import io
+
+    from pii_tokenize.masking import tokenized_image
+    from PIL import Image
+
+    page = io.BytesIO()
+    Image.new("RGB", (400, 200), (90, 90, 90)).save(page, format="JPEG")
+    regions = [
+        # A narrow box for a long token: drawn at the smallest font, overflowing.
+        {
+            "box": {"Left": 0.1, "Top": 0.1, "Width": 0.02, "Height": 0.05},
+            "label": "[PII_CREDIT_DEBIT_NUMBER_0001]",
+        },
+        {
+            "box": {"Left": 0.5, "Top": 0.5, "Width": 0.0, "Height": 0.0},
+            "label": "[PII_X_0001]",
+        },
+        {"box": {"Left": 0.3, "Top": 0.3, "Width": 0.2, "Height": 0.1}, "label": ""},
+    ]
+    figure = [{"Left": 0.7, "Top": 0.7, "Width": 0.2, "Height": 0.2}]
+    out = tokenized_image(page.getvalue(), regions, figure)
+    with Image.open(io.BytesIO(out)) as image:
+        grey = image.convert("L")
+        assert grey.getpixel((320, 170)) < 30, "the figure is black"
+        assert grey.getpixel((160, 70)) > 200, "an empty label still whites the box out"
