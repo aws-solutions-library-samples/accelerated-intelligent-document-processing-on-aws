@@ -276,6 +276,7 @@ class StackOperation:
         allow_replace_retained: bool = False,
         tags: Optional[Dict[str, str]] = None,
         terraform_state: str = "local",
+        cfn_stack_label: Optional[bool] = None,
         module_version: Optional[str] = None,
     ) -> StackDeploymentResult:
         """Deploy or update the accelerator with Terraform (or OpenTofu).
@@ -344,6 +345,13 @@ class StackOperation:
                 removes them from the ``aws`` resources but may leave them on
                 ``awscc`` resources (see ``write_root_config``). At most 10, and
                 refused for a module published before the module accepted tags.
+            cfn_stack_label: ``False`` creates no CloudFormation label stack
+                (the module's ``enable_cfn_stack_label = false``), for an account
+                that denies ``cloudformation:`` actions: the deployment then makes
+                no CloudFormation call, and ``idp-cli`` and the SDK can no longer
+                address it by ``--stack-name``. ``True`` creates it. ``None`` (the
+                default) keeps the choice this directory's ``main.tf`` records, and
+                creates the label for a new directory.
             terraform_state: ``"local"`` (the default) keeps the state in
                 ``terraform.tfstate`` in ``terraform_dir``, as before this option
                 existed. ``"s3"`` keeps it in an S3 bucket named
@@ -436,6 +444,7 @@ class StackOperation:
                 tags=tags,
                 module_source=tf.LOCAL_MODULE_SOURCE,
                 module_sha256=module_sha256,
+                cfn_stack_label=cfn_stack_label,
             )
         except BaseException:
             # A refused directory (a main.tf idp-cli did not write, a value it

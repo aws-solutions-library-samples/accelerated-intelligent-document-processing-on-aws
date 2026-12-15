@@ -3404,3 +3404,41 @@ class TestLabelStackUnreadable:
         deployer = self._deployer("Throttling", "Rate exceeded")
         with pytest.raises(ClientError):
             StackOperation._describe_stack(deployer, "tfidp")
+
+
+class TestLabelSwitch:
+    """``cfn_stack_label`` (``--terraform-no-label``): the label stack is the one
+    thing a Terraform deployment creates through CloudFormation, so turning it
+    off has to be possible from idp-cli and has to survive a later deploy."""
+
+    def _write(self, tmp_path, **kwargs):
+        return tf.write_root_config(
+            tmp_path,
+            region=REGION,
+            module_url=MODULE_URL,
+            stack_name="tfidp",
+            admin_email="a@example.com",
+            parameters={},
+            manifest=MANIFEST,
+            **kwargs,
+        )
+
+    def test_off_writes_the_module_variable(self, tmp_path):
+        self._write(tmp_path, cfn_stack_label=False)
+        main_tf = (tmp_path / "main.tf").read_text()
+        assert re.search(r"^\s+enable_cfn_stack_label\s+= false$", main_tf, re.M)
+        assert tf.label_disabled_in(tmp_path / "main.tf")
+
+    def test_a_later_deploy_that_says_nothing_keeps_it_off(self, tmp_path):
+        self._write(tmp_path, cfn_stack_label=False)
+        self._write(tmp_path)
+        assert tf.label_disabled_in(tmp_path / "main.tf")
+
+    def test_it_can_be_turned_back_on_and_is_on_by_default(self, tmp_path):
+        self._write(tmp_path, cfn_stack_label=False)
+        self._write(tmp_path, cfn_stack_label=True)
+        assert "enable_cfn_stack_label" not in (tmp_path / "main.tf").read_text()
+        fresh = tmp_path / "fresh"
+        fresh.mkdir()
+        self._write(fresh)
+        assert not tf.label_disabled_in(fresh / "main.tf")

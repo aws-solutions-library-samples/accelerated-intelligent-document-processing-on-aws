@@ -63,11 +63,13 @@ You need the following before you deploy:
 - An AWS account and credentials with administrator-level permissions, as for a
   CloudFormation deployment (see the
   [administrator access requirements](./deployment.md#administrator-access-requirements)).
-  The module needs no Cloud Control action. It creates one CloudFormation stack (the
-  label stack described below), which needs `cloudformation:CreateStack` and its
-  related actions unless you turn the label off; see
-  [What still uses CloudFormation](#what-still-uses-cloudformation) for an account
-  that denies every `cloudformation:` action. The credentials also need
+  A new deployment needs CloudFormation permissions for one thing only: the
+  [read-only label stack](#the-read-only-label-stack), which holds no resources and
+  needs `cloudformation:CreateStack` and its related actions. Turn it off, and the
+  deployment needs no `cloudformation:` action at all, Cloud Control's included:
+  pass `--terraform-no-label` to `idp-cli deploy --terraform`, or set
+  `enable_cfn_stack_label = false` on the module in your own root configuration (see
+  [What still uses CloudFormation](#what-still-uses-cloudformation)). The credentials also need
   `secretsmanager:GetRandomPassword`, which the module calls at every plan to generate
   the MCP caller signing secret's value when the secret is first created. When the deployment uses a
   customer-managed KMS key, the credentials also need `kms:Decrypt` and
@@ -928,7 +930,9 @@ The label stack has:
 
 The variable `enable_cfn_stack_label` controls the label. It defaults to `true`. Set
 it to `false` to skip the stack, for example where the deploying role may not use
-CloudFormation. Without the label, `idp-cli` and the SDK cannot address the
+CloudFormation. With `idp-cli deploy --terraform`, pass `--terraform-no-label`, which
+writes `enable_cfn_stack_label = false` into `main.tf`; a later deploy from the same
+directory keeps it off unless you pass `--terraform-label`. Without the label, `idp-cli` and the SDK cannot address the
 deployment, and every operation on this page that takes `--stack-name` stops working
 for it.
 
@@ -967,8 +971,19 @@ functions at run time, which matters where a service control policy denies
   not the label stack exists.
 
 So the module can be deployed where a service control policy denies every
-`cloudformation:` action, with `enable_cfn_stack_label = false` and the feature
-platform left off (`EnableFeaturePlatform`, which is `false` by default). The
+`cloudformation:` action, with the label off (`--terraform-no-label`, or
+`enable_cfn_stack_label = false`) and the feature platform left off
+(`EnableFeaturePlatform`, which is `false` by default):
+
+```hcl
+module "idp" {
+  source                 = "<module zip URL>"
+  stack_name             = "idp-tf"
+  admin_email            = "admin@example.com"
+  enable_cfn_stack_label = false
+}
+```
+ The
 deployment then has no `idp-cli` and SDK access by `--stack-name` and no extensions.
 `idp-cli deploy --terraform` itself still works there: it reads the label stack to
 keep the parameters an earlier deploy set, and a refused read is treated as no label,
@@ -976,7 +991,15 @@ so it keeps them from the directory's `idp-cli-parameters.json` instead. The fir
 from a module that used `awscc` is the one exception: it destroys the earlier Lambda
 layer versions, and any resource that module had and the new one does not, through
 `awscc`, which needs Cloud Control for that one apply. Such a deployment had Cloud
-Control access when it created them. No deployment under such a policy has been measured.
+Control access when it created them.
+
+What has been measured: the standard module deployed from a root configuration like
+the one above through a role that is administrator apart from an explicit deny on
+`cloudformation:*`. Every resource was created on the first apply, the plan after it
+was empty, a document was processed, and CloudTrail recorded no CloudFormation or
+Cloud Control call by the deploying role or by any of the deployment's roles. That
+deny covered the deploying role only; a service control policy also covers the
+deployment's own roles, which the CloudTrail check stands in for.
 
 ## Using `idp-cli` and the SDK
 
@@ -1098,11 +1121,16 @@ To upgrade, point the module at the new release's URL and apply:
 1. Change `source` in the `module "idp"` block to the new version's zip URL.
 2. Run `terraform init`, which downloads the new module. Terraform refuses to plan
    with a changed module source until you do.
-3. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
+3. Once only, when the deployment still holds `awscc` resources (`terraform state
+   list | grep awscc_` lists any), run `idp-cli terraform adopt-awscc --module
+   .terraform/modules/idp ...` as
+   [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
+   describes, so the plan imports those resources instead of recreating them.
+4. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
    tables, the user pool, keys, the knowledge base) deserve a close look before you
    apply; `jq -r '.statefulAddresses[]'
    .terraform/modules/idp/idp-terraform.json` lists them.
-4. Run `terraform apply`.
+5. Run `terraform apply`.
 
 The label stack's description and metadata move to the new version in the same apply.
 With `idp-cli`, run `idp-cli deploy --terraform` again with the same `--stack-name`

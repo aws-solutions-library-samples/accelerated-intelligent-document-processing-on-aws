@@ -44,7 +44,7 @@ guide rather than as what your release will show.
 
 What the passing run measured:
 
-- The adoption plan was `22 to import, 1558 to add, 21 to change, 0 to destroy`,
+- The adoption plan was `22 to import, 1646 to add, 21 to change, 0 to destroy`,
   with one refused change, the agent-jobs time-to-live rename the
   [hazards](#hazards) describe, accepted.
 - Every object in the kept buckets and every item in the kept tables was still there
@@ -69,10 +69,10 @@ are older than an hour has only the second of them:
 | Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15, waiting for DynamoDB to accept it: a table whose time-to-live was enabled less than about an hour ago refuses the change (only the test's freshly created deployment meets this) |
 | Adopt the user pool | under 1 |
 | Wait before `apply` | 61, because DynamoDB refuses the module's time-to-live setting until about an hour after the disable |
-| `apply` (plan, check, apply) | 33 |
+| `apply` (plan, check, apply) | 30 |
 | Restore the configuration, verify | 3 |
 | Detach, destroy plan, `check-destroy` | 1 |
-| Destroy the old deployment | 8 |
+| Destroy the old deployment | 5 |
 
 The [resource table](#what-happens-to-each-resource) marks each kind of resource as
 **measured** (adopted or recreated in a live run) or **inferred** (handled the same
@@ -1038,7 +1038,7 @@ unmanaged** means it stays in the account, managed by neither.
 | Discovery bucket | Adopt | `aws_s3_bucket.discovery_bucket` | measured |
 | Access-log bucket | Adopt (fixed 180-day expiry) | `aws_s3_bucket.logging_bucket` | measured |
 | Reporting bucket | Kept by naming it in `ReportingBucketName` | none (not imported) | measured |
-| KMS key | Adopt; the module's key policy replaces the old one | `aws_kms_key.customer_managed_encryption_key` (`awscc_kms_key.customer_managed_encryption_key` with a module that still used `awscc`) | measured with the `awscc` target |
+| KMS key | Adopt; the module's key policy replaces the old one | `aws_kms_key.customer_managed_encryption_key` (`awscc_kms_key.customer_managed_encryption_key` with a module that still used `awscc`) | measured, at both addresses |
 | KMS key alias | Keep unmanaged, still pointing at the adopted key | none | inferred |
 | Tracking table | Adopt; the module's second index builds on adoption | `aws_dynamodb_table.tracking_table` | measured |
 | Configuration table | Adopt after `fix-config` | `aws_dynamodb_table.configuration_table` | measured |
@@ -1049,7 +1049,7 @@ unmanaged** means it stays in the account, managed by neither.
 | Document-chat sessions table | Adopt | `module.apiresolverstack.aws_dynamodb_table.chat_document_sessions_table` | measured |
 | Agent jobs table | Adopt (see the time-to-live note below) | `aws_dynamodb_table.agent_table` | measured |
 | Cognito user pool | Adopt with `adopt-user-pool` | `aws_cognito_user_pool.user_pool` | measured |
-| Admin, Author, Reviewer, Viewer groups | Adopt | `aws_cognito_user_group.<role>_group` (`awscc_cognito_user_pool_group.<role>_group` with a module that still used `awscc`) | measured with the `awscc` target |
+| Admin, Author, Reviewer, Viewer groups | Adopt | `aws_cognito_user_group.<role>_group` (`awscc_cognito_user_pool_group.<role>_group` with a module that still used `awscc`) | measured, at both addresses |
 | Admin user and its Admin membership | Adopt, when the username is exactly `--admin-email` | `aws_cognito_user.admin_user`, `aws_cognito_user_in_group.admin_user_to_group_attachment` | measured |
 | Other users and groups in the pool | Keep in the pool, unmanaged | none | measured |
 | Discovery tracking table | Recreate (its key schema differs) | | measured |

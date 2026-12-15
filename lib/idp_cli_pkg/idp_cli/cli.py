@@ -502,6 +502,7 @@ def _deploy_terraform(
     allow_replace_retained: bool = False,
     tags: Optional[Dict[str, str]] = None,
     terraform_state: Optional[str] = None,
+    terraform_label: Optional[bool] = None,
 ) -> None:
     """`idp-cli deploy --terraform`. The work is in the SDK's
     `client.stack.deploy_terraform`; this resolves the default module the way
@@ -578,6 +579,7 @@ def _deploy_terraform(
             allow_replace_retained=allow_replace_retained,
             tags=tags,
             terraform_state=terraform_state or "local",
+            cfn_stack_label=terraform_label,
         )
         console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
         outputs = result.outputs
@@ -1062,6 +1064,19 @@ def cli():
     ),
 )
 @click.option(
+    "--terraform-label/--terraform-no-label",
+    "terraform_label",
+    default=None,
+    help=(
+        "Whether the Terraform deployment creates its read-only CloudFormation "
+        "label stack (used with --terraform). --terraform-no-label creates none, "
+        "so the deployment makes no CloudFormation call, for an account that "
+        "denies cloudformation: actions; idp-cli and the SDK then cannot address "
+        "it by --stack-name. Without either, a later deploy keeps the choice the "
+        "directory's main.tf records (a new deployment gets the label)"
+    ),
+)
+@click.option(
     "--terraform-state",
     type=click.Choice(["local", "s3"], case_sensitive=False),
     default=None,
@@ -1105,6 +1120,7 @@ def deploy(
     terraform_assume_role_arn: Optional[str],
     terraform_allow_replace_retained: bool,
     terraform_state: Optional[str],
+    terraform_label: Optional[bool],
 ):
     """
     Deploy or update IDP stack from command line
@@ -1214,11 +1230,18 @@ def deploy(
             # keeps the deployment's tags.
             tags=_parse_tags(tags) or None,
             terraform_state=terraform_state,
+            terraform_label=terraform_label,
         )
         return
     if terraform_module_version:
         console.print(
             "[red]✗ Error: --terraform-module-version is used with --terraform.[/red]"
+        )
+        sys.exit(1)
+    if terraform_label is not None:
+        console.print(
+            "[red]✗ Error: --terraform-label/--terraform-no-label is used with "
+            "--terraform; a CloudFormation deployment is a stack.[/red]"
         )
         sys.exit(1)
     if terraform_state:

@@ -1273,8 +1273,13 @@ def render_main_tf(
     module_source: Optional[str] = None,
     module_sha256: Optional[str] = None,
     awscc: bool = True,
+    cfn_stack_label: bool = True,
 ) -> str:
     """Root configuration: providers in the region and ``module "idp"``.
+
+    ``cfn_stack_label`` False passes ``enable_cfn_stack_label = false``, so the
+    module creates no label stack and the deployment makes no CloudFormation call
+    (see :data:`LABEL_VARIABLE`).
 
     The module's ``source`` is ``module_source`` when given (the deploy passes
     :data:`LOCAL_MODULE_SOURCE`, the module it already fetched and checked, see
@@ -1346,7 +1351,9 @@ def render_main_tf(
         blocks.append("")
     blocks.append('module "idp" {')
     blocks += _aligned(
-        [("source", json.dumps(source))] + [(name, f"var.{name}") for name in names],
+        [("source", json.dumps(source))]
+        + [(name, f"var.{name}") for name in names]
+        + ([] if cfn_stack_label else [(LABEL_VARIABLE, "false")]),
         "  ",
     )
     blocks.append("}")
@@ -1446,6 +1453,16 @@ def _refuse_changed_creation_fixed(
         raise IDPConfigurationError(str(e)) from e
 
 
+#: The module variable that switches the label stack off (static_files.label_tf).
+LABEL_VARIABLE = "enable_cfn_stack_label"
+_LABEL_DISABLED = re.compile(rf"^\s*{LABEL_VARIABLE}\s*=\s*false\s*$", re.M)
+
+
+def label_disabled_in(main_tf: Path) -> bool:
+    """Whether an idp-cli ``main.tf`` turns the label stack off."""
+    return main_tf.is_file() and bool(_LABEL_DISABLED.search(main_tf.read_text()))
+
+
 def write_root_config(
     directory: Path,
     *,
@@ -1460,8 +1477,13 @@ def write_root_config(
     tags: Optional[Dict[str, str]] = None,
     module_source: Optional[str] = None,
     module_sha256: Optional[str] = None,
+    cfn_stack_label: Optional[bool] = None,
 ) -> RootConfigValues:
     """Write ``main.tf`` and ``terraform.tfvars`` into ``directory``.
+
+    ``cfn_stack_label`` False turns the label stack off, True on; None keeps what
+    the directory's ``main.tf`` already says (on for a new directory), so a later
+    deploy does not bring back a label a deployment turned off.
 
     ``assume_role_arn`` puts ``assume_role`` in both provider blocks.
     ``module_source`` and ``module_sha256`` are passed to :func:`render_main_tf`.
@@ -1653,6 +1675,11 @@ def write_root_config(
             # A manifest from before the key existed belongs to a module that
             # does create awscc resources.
             awscc=bool(manifest.get("usesAwscc", True)),
+            cfn_stack_label=(
+                not label_disabled_in(main_tf)
+                if cfn_stack_label is None
+                else cfn_stack_label
+            ),
         )
     )
     # The values can include NoEcho parameters.

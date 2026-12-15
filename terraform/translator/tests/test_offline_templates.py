@@ -785,3 +785,40 @@ def test_every_security_header_the_policy_can_carry_is_set(variant, tmp_path):
             "override = true",
             "protection = false",
         ], xss
+
+
+#: Resource and data-source types whose API is CloudFormation's (the
+#: ``cloudformation:`` IAM namespace, Cloud Control included). A deployment where a
+#: service control policy denies every ``cloudformation:`` action can create none
+#: of them, so the module may hold only the label stack, and only behind its switch.
+_CLOUDFORMATION_BACKED = re.compile(
+    r'^(resource|data) "(awscc_[a-z0-9_]+|aws_cloudformation_[a-z_]+|'
+    r'aws_cloudcontrolapi_[a-z_]+)" "([a-z0-9_]+)"',
+    re.M,
+)
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_nothing_but_the_switchable_label_needs_cloudformation(variant, tmp_path):
+    """Every published variant deploys where ``cloudformation:*`` is denied, once
+    the label is turned off: no awscc resource (Cloud Control's actions are in the
+    ``cloudformation:`` namespace), no awscc provider requirement, no other
+    CloudFormation-backed resource or data source, and the label stack is counted
+    on ``enable_cfn_stack_label``. A template change that adds a type with no hand
+    mapping fails the translation itself; this guards the generated tree, so a
+    mapper or a static file that reintroduces a CloudFormation call fails here."""
+    root = _translate(tmp_path / "m", variant)
+    found = []
+    for module in _modules(root):
+        text = _module_text(module)
+        assert "hashicorp/awscc" not in text, module.relative_to(root)
+        for kind, tf_type, name in _CLOUDFORMATION_BACKED.findall(text):
+            found.append((str(module.relative_to(root)), kind, tf_type, name))
+    assert found == [(".", "resource", "aws_cloudformation_stack", "tf_label")], found
+    label = (root / "label.tf").read_text()
+    block = label[label.index('resource "aws_cloudformation_stack" "tf_label"') :]
+    assert block.split("\n", 2)[1].strip() == (
+        "count = var.enable_cfn_stack_label ? 1 : 0"
+    ), block[:200]
+    manifest = json.loads((root / "idp-terraform.json").read_text())
+    assert manifest["usesAwscc"] is False
