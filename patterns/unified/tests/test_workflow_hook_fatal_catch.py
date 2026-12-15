@@ -520,3 +520,28 @@ def test_the_policy_check_fails_closed_and_otherwise_continues_as_before(hook_st
         f"{state['Next']!r}, the state a successful dispatch reaches, so the "
         f"document handed on is the unmodified one exactly as before"
     )
+
+
+def _retries(state: dict, name: str) -> bool:
+    return any(name in (r.get("ErrorEquals") or []) for r in state.get("Retry") or [])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hook_state", sorted(HOOK_STATES))
+def test_every_hook_state_retries_an_unreadable_configuration(hook_state):
+    state, _siblings = HOOK_STATES[hook_state]
+    assert _retries(state, "HookConfigUnreadable"), (
+        f"{hook_state} must retry HookConfigUnreadable before its catcher sees it: "
+        f"a single failed configuration read would otherwise fail or reroute the "
+        f"document"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hook_state", sorted(POST_STEP_HOOK_STATES))
+def test_every_policy_step_retries_an_unreadable_configuration(hook_state):
+    _state, _catch_all, check, _decision, _siblings = _policy_route(hook_state)
+    assert _retries(check, "HookConfigUnreadable"), (
+        f"the policy check behind {hook_state} must retry HookConfigUnreadable "
+        f"before failing the run"
+    )
