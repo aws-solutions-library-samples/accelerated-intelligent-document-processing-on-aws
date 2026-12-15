@@ -105,6 +105,14 @@ def test_an_expired_vault_shows_the_warning_and_no_values(aws):
     assert audit.scan()["Items"][0]["expired"] == 1
 
 
+def test_a_document_with_no_vault_is_unavailable_not_expired(aws):
+    _, _vault, audit = aws
+    out = _reveal(aws, {"inference_result": {"name": "[PII_NAME_0001]"}})
+    assert out["status"] == "unavailable"
+    (record,) = audit.scan()["Items"]
+    assert record["unavailable"] == 1 and record["expired"] == 0
+
+
 def test_a_document_with_no_vault_and_no_tokens_is_simply_shown(aws):
     out = _reveal(aws, {"inference_result": {"total": "42"}})
     assert out["status"] == "ok"

@@ -233,15 +233,16 @@ def test_protect_edits_returns_one_token_per_edit(wired):
     ]
 
 
-def test_protect_edits_passes_on_an_expired_vault(wired):
-    wired["lambda"].response = {"status": "expired"}
+@pytest.mark.parametrize("state", ["expired", "unavailable"])
+def test_protect_edits_passes_on_an_expired_vault(wired, state):
+    wired["lambda"].response = {"status": state}
     event = _event(
         "protectReviewEdits",
         ["Admin", "PiiRevealer"],
         objectKey="d",
         edits=[{"value": "Jane"}],
     )
-    assert index.lambda_handler(event, None) == {"status": "expired"}
+    assert index.lambda_handler(event, None) == {"status": state}
 
 
 def test_protect_edits_refuses_a_short_answer(wired):

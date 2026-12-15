@@ -53,11 +53,19 @@ def _token_set(node: Any, found: Optional[set] = None) -> set:
     return found
 
 
-def _expired(vault: TokenVault, meta_expires_at: Optional[int], now: float) -> bool:
-    """The vault holds nothing, or its retention has passed (TTL deletion lags)."""
+def _vault_state(vault: TokenVault, meta_expires_at: Optional[int], now: float) -> str:
+    """``expired`` when the recorded retention has passed (TTL deletion lags),
+    ``unavailable`` when the vault holds nothing, otherwise ``ok``.
+
+    An empty vault is not reported as expired: once TTL has removed every item,
+    META included, it cannot be told apart from one that was never written, so it
+    gets its own status rather than the retention message.
+    """
+    if meta_expires_at is not None and meta_expires_at < now:
+        return "expired"
     if not vault.by_token:
-        return True
-    return meta_expires_at is not None and meta_expires_at < now
+        return "unavailable"
+    return "ok"
 
 
 def _meta_expiry(table: Any, document_id: str) -> Optional[int]:
@@ -102,7 +110,7 @@ def reveal(
     now = now if now is not None else time.time()
 
     vault = DynamoVaultStore(vault_table).load(document_id)
-    expired = _expired(vault, _meta_expiry(vault_table, document_id), now)
+    state = _vault_state(vault, _meta_expiry(vault_table, document_id), now)
     _audit(
         audit_table,
         document_id,
@@ -112,12 +120,13 @@ def reveal(
         # The content is the caller's: a request naming far more tokens than one
         # section holds stands out here rather than reading as one section opened.
         tokens=len(_token_set(content)),
-        expired=int(expired),
+        expired=int(state == "expired"),
+        unavailable=int(state == "unavailable"),
     )
-    if expired:
+    if state != "ok":
         # The values are gone or past retention: show the warning, never a guess.
         return {
-            "status": "expired" if _has_tokens(content) else "ok",
+            "status": state if _has_tokens(content) else "ok",
             "content": content,
             "pageImages": {},
         }
@@ -169,13 +178,21 @@ def protect_edits(
     now = now if now is not None else time.time()
     store = DynamoVaultStore(vault_table)
     vault = store.load(document_id)
-    if _expired(vault, _meta_expiry(vault_table, document_id), now):
-        # A token minted now would carry the passed expiry and be deleted, leaving
-        # the document holding a token nothing can restore. Say so instead.
+    state = _vault_state(vault, _meta_expiry(vault_table, document_id), now)
+    if state != "ok":
+        # A token minted now would carry the passed expiry and be deleted, or sit
+        # in a vault nothing else holds, leaving the document with a token nothing
+        # can restore. Say so instead.
         _audit(
-            audit_table, document_id, caller, "tokenize", edits=len(edits), expired=1
+            audit_table,
+            document_id,
+            caller,
+            "tokenize",
+            edits=len(edits),
+            expired=int(state == "expired"),
+            unavailable=int(state == "unavailable"),
         )
-        return {"status": "expired"}
+        return {"status": state}
     tokens: List[str] = []
     minted = 0
     respelled = 0

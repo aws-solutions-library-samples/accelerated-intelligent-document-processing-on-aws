@@ -232,6 +232,11 @@ all three so none outlives the others. The vault has no point-in-time recovery, 
 expired values cannot be restored from a backup. The original uploaded file stays
 in the Input bucket under the host's own retention.
 
+Set it longer than the longest time a document waits in human review or may be
+reprocessed. After it, **Show real values** shows only the retention warning, and a
+document reprocessed later restores nothing: its restored results keep the tokens, the
+document still completes, and the hook logs an error naming it.
+
 ### Setting up a profile
 
 The **Config Pairing** wizard builds it: choose a base profile and the mode **Tokenize
@@ -310,7 +315,11 @@ any section that holds a token:
 
 The toggle needs the profile's `value_protection` section to name the tokenizer. The
 `preprocessing` check does not require it, because leaving it out withholds real values
-rather than exposing them: without it, reviewers see tokens only.
+rather than exposing them: without it, turning the toggle on says real values are not
+set up for the profile, withdraws the toggle, and reviewers see tokens only. A document
+with no stored real values at all (past retention with every record removed, or never
+stored) shows a "not available" warning; the two cases cannot be told apart once the
+records are gone.
 
 ```yaml
 value_protection:

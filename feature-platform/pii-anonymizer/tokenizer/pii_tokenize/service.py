@@ -561,7 +561,14 @@ def run_postprocessing(
             ContentType="application/json",
         )
         sections_out.append({"sectionId": section_id, "status": report["status"]})
-    if unresolved:
+    if unresolved and not vault.by_token:
+        logger.error(
+            "Restored output for %s keeps %d tokens: the document's vault is empty, "
+            "which after TokenizeRetentionDays means its real values have expired",
+            document_id,
+            unresolved,
+        )
+    elif unresolved:
         logger.warning(
             "Restored output for %s has %d unresolved tokens; see the detokenization "
             "block of each section's restored result",
