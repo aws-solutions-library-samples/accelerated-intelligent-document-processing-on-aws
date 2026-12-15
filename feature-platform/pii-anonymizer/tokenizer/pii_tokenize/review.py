@@ -38,6 +38,20 @@ def _has_tokens(node: Any) -> bool:
     return False
 
 
+def _token_set(node: Any, found: Optional[set] = None) -> set:
+    """The distinct tokens in a request, so the audit shows how much was asked for."""
+    found = set() if found is None else found
+    if isinstance(node, str):
+        found.update(m.group(0) for m in TOKEN_RE.finditer(node))
+    elif isinstance(node, list):
+        for v in node:
+            _token_set(v, found)
+    elif isinstance(node, dict):
+        for v in node.values():
+            _token_set(v, found)
+    return found
+
+
 def _expired(vault: TokenVault, meta_expires_at: Optional[int], now: float) -> bool:
     """The vault holds nothing, or its retention has passed (TTL deletion lags)."""
     if not vault.by_token:
@@ -94,6 +108,9 @@ def reveal(
         caller,
         "reveal",
         pages=len(page_ids),
+        # The content is the caller's: a request naming far more tokens than one
+        # section holds stands out here rather than reading as one section opened.
+        tokens=len(_token_set(content)),
         expired=int(expired),
     )
     if expired:

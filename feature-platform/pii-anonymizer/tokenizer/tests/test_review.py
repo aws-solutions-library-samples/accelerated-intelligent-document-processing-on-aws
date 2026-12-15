@@ -89,6 +89,7 @@ def test_reveal_restores_values_and_signs_the_original_images(aws):
     assert "Expires" in out["pageImages"]["1"]
     (record,) = audit.scan()["Items"]
     assert record["action"] == "reveal" and record["callerSub"] == "sub-1"
+    assert record["tokens"] == 1 and record["pages"] == 2
     assert "Jane" not in json.dumps(record, default=str) and "JANE" not in json.dumps(
         record, default=str
     )
