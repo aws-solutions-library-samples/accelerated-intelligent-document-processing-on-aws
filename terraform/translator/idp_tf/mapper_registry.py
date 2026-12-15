@@ -73,7 +73,18 @@ def needs_adoption(tr: Translator, plan: Plan) -> bool:
         plan.kind == "aws"
         and plan.cfn_type not in HYBRID_TYPES
         and tr.schema.has(plan.cfn_type)
+        and not not_adopted_reason(tr, plan)
     )
+
+
+def not_adopted_reason(tr: Translator, plan: Plan) -> str | None:
+    """Why a mapper's type is deliberately not adopted, if it says so
+    (``not_adopted``): an upgrade then leaves the old awscc resource in state, the
+    plan destroys it through awscc, and the module creates the resource anew, as
+    CloudFormation replaces one. Only for a resource that holds no state and whose
+    replacement nothing depends on keeping."""
+    reason = getattr(tr.mappers.get(plan.cfn_type), "not_adopted", None)
+    return reason or None
 
 
 def adoption_targets(tr: Translator, plan: Plan) -> list[tuple[str, str]]:

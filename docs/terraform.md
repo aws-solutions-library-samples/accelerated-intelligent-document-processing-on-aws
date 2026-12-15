@@ -972,11 +972,11 @@ platform left off (`EnableFeaturePlatform`, which is `false` by default). The
 deployment then has no `idp-cli` and SDK access by `--stack-name` and no extensions.
 `idp-cli deploy --terraform` itself still works there: it reads the label stack to
 keep the parameters an earlier deploy set, and a refused read is treated as no label,
-so it keeps them from the directory's `idp-cli-parameters.json` instead. An upgrade
-from a module that used `awscc` is the one exception: a resource that module had and
-the new one does not (one a later release removed) is destroyed through `awscc`,
-which needs Cloud Control, and such a deployment had Cloud Control access when it
-created that resource. No deployment under such a policy has been measured.
+so it keeps them from the directory's `idp-cli-parameters.json` instead. The first upgrade
+from a module that used `awscc` is the one exception: it destroys the earlier Lambda
+layer versions, and any resource that module had and the new one does not, through
+`awscc`, which needs Cloud Control for that one apply. Such a deployment had Cloud
+Control access when it created them. No deployment under such a policy has been measured.
 
 ## Using `idp-cli` and the SDK
 
@@ -1177,7 +1177,14 @@ guard refuses a plan that leaves out an expected import or that deletes or repla
 adopted resource, applying nothing. The adoption file is deleted after the apply that
 performs the imports. If a deploy stops after step 3, the next one finds the old
 addresses gone from state and the file still there, and retries the imports from it.
-The output names every adoption. Two kinds of `awscc` resource are not adopted:
+The output names every adoption. Three kinds of `awscc` resource are not adopted:
+
+- The Lambda layer versions (the `idp_common` layers) are destroyed and published
+  again from the new release, as CloudFormation publishes a new version on every
+  release upgrade. An imported layer version would keep the earlier release's
+  library under the new release's functions, because an import cannot tell which
+  content a version was published from. The functions move to the new versions in
+  place.
 
 - An API Gateway deployment whose logical id changed (SAM names one after a hash of the
   API's definition, and the templates rename theirs to take a new snapshot) is removed
@@ -1186,9 +1193,11 @@ The output names every adoption. Two kinds of `awscc` resource are not adopted:
   deployment also created its `Stage` stage, that stage is adopted from whichever
   earlier deployment the state holds.
 - A resource the earlier module had and the new one does not (a later release removed
-  it) is destroyed, as CloudFormation would delete it. Destroying it goes through
-  `awscc`, so for that one upgrade `idp-cli` writes an `awscc` provider block into
-  `idp-awscc-leftovers.tf`, and deletes the file once no such resource is left.
+  it) is destroyed, as CloudFormation would delete it.
+
+Destroying the layer versions and those resources goes through `awscc`, so for that
+one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers.tf`,
+and deletes the file once no such resource is left.
 
 A root configuration you wrote yourself needs the same preparation once, before the
 first `terraform plan` against the new module:

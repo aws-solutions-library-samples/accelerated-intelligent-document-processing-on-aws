@@ -237,19 +237,25 @@ class LayerVersionMapper(ComputeMapper):
     the old version is deleted (``skip_destroy`` stays unset), as CloudFormation
     deletes it.
 
-    **Upgrade.** The import (by the version's ARN) cannot read the S3 location
-    the version was published from: Lambda does not return it. So the first
-    plan after adoption sees ``s3_bucket``/``s3_key`` added, which forces a new
-    version. That is CloudFormation's behaviour on the same upgrade: the
-    publisher's layer key is ``<prefix>/<VERSION>/layers/<name>-<hash>.zip``, so
-    it differs between any two releases and CloudFormation (and the awscc path
-    before it) publishes a new version on every release upgrade. Ignoring the
-    location instead would keep the previous release's library under the new
-    release's functions. Nothing is lost: the version holds no state, and the
-    functions take the new ARN in place.
+    **Upgrade from awscc: not adopted** (``not_adopted``). An imported version
+    cannot know the S3 location it was published from (Lambda does not return
+    it), and measured on an upgrade from 0.6.18 the plan then neither replaced it
+    nor published the new release's content: every function moved to the new
+    release's code over the previous release's ``idp_common``, and the queue
+    processor failed to import, leaving each new document QUEUED. So the old
+    ``awscc_lambda_layer_version`` stays in state and is destroyed through awscc,
+    and the module publishes new versions, which is also what CloudFormation
+    does on every release upgrade (the publisher's key
+    ``<prefix>/<VERSION>/layers/<name>-<hash>.zip`` differs between releases).
+    Nothing is lost: a version holds no state, and the functions take the new
+    ARNs in place.
     """
 
     create_before_destroy = True
+    not_adopted = (
+        "an imported layer version never republishes its content, so the new "
+        "release's functions would run over the previous release's library"
+    )
 
 
 LAMBDA_LAYER_VERSION = LayerVersionMapper(
@@ -273,7 +279,6 @@ LAMBDA_LAYER_VERSION = LayerVersionMapper(
             },
         ),
     },
-    import_id="{layer_version_arn}",
 )
 
 

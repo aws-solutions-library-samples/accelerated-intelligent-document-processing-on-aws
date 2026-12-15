@@ -268,9 +268,10 @@ def test_layer_version(schema):
     assert "create_before_destroy = true" in hcl
     assert "skip_destroy" not in hcl
     assert "aws_lambda_layer_version.layer.arn" in files["outputs.tf"]
-    assert adoptions(tr, "Layer") == [
-        ("aws_lambda_layer_version.layer", "{layer_version_arn}")
-    ]
+    # Not adopted: an imported version never republishes its content, so the
+    # old awscc version is destroyed and the module publishes a new one.
+    assert not mapper_registry.needs_adoption(tr, tr.plans["Layer"])
+    assert mapper_registry.not_adopted_reason(tr, tr.plans["Layer"])
     assert_complete(tr)
 
 
