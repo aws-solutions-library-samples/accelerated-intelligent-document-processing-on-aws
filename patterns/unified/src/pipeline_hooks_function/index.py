@@ -569,6 +569,11 @@ def _load_config_payload(
         return {}
     item = resp.get("Item") or {}
     if not item:
+        if strict:
+            # A version that was named but has no row (deleted while a document
+            # pinned to it was in flight, say) says nothing about its hooks; it is
+            # not "no hooks registered".
+            raise HookConfigUnreadable(f"Config row for version={version} is absent")
         return {}
     return _decompress_item(item, strict=strict)
 
