@@ -249,12 +249,16 @@ def test_postprocessing_writes_the_restored_result_to_the_restricted_bucket(aws)
     document = json.loads(
         s3.get_object(Bucket=WORKING, Key="compressed/doc.json")["Body"].read()
     )
-    document["sections"] = [{"section_id": "1", "extraction_result_uri": uri}]
+    document["sections"] = [
+        {"section_id": "1", "extraction_result_uri": uri},
+        {"section_id": "2"},
+    ]
     s3.put_object(
         Bucket=WORKING, Key="compressed/doc.json", Body=json.dumps(document).encode()
     )
 
     out = run_postprocessing({"document": ref}, clients, BUCKETS)
+    assert out["skippedSections"] == ["2"], "a section with no result is reported"
 
     restored = json.loads(
         s3.get_object(Bucket=RESTRICTED, Key=restored_result_key(DOC, "1"))[

@@ -128,7 +128,7 @@ redaction modes in three ways:
 |---|---|
 | `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
 | `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. |
-| `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. |
+| `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
 All three are registered with `onError: fail`, so a tokenizer failure stops the
 document instead of letting it continue. If the hook dispatcher itself times out or
