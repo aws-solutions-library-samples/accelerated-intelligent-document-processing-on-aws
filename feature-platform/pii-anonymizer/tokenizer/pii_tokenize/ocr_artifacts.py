@@ -45,8 +45,9 @@ Detector = Callable[[str], List[Span]]
 
 #: Prepended to a page's ``result.json`` text when it holds a token. Every model
 #: step reads that text, and without this a model treats a token as redacted data
-#: and leaves the field empty, so there is nothing to restore (seen live: the
-#: tokenized address of a bank statement came back null). Only ``result.json``
+#: and leaves the field empty, so there is nothing to restore (observed in a test
+#: run of this mode on a dev stack: a bank statement's tokenized address came back
+#: null). Only ``result.json``
 #: carries it: ``pageData.json`` is what bounding boxes are matched against, and
 #: ``textConfidence.json`` is a per-line table.
 PLACEHOLDER_NOTE = (
@@ -166,19 +167,24 @@ class SurfaceMap:
 
     def __init__(self) -> None:
         self._entries: Dict[str, str] = {}
+        self._compiled: Optional[List[Tuple[Any, str, str]]] = None
 
     def add(self, surface: str, token: str) -> None:
         if surface.strip():
             self._entries[surface] = token
+            self._compiled = None
 
     def patterns(self) -> List[Tuple[Any, str, str]]:
-        ordered = sorted(self._entries.items(), key=lambda kv: -len(kv[0]))
-        out = []
-        for surface, token in ordered:
-            pattern = surface_pattern(surface)
-            if pattern is not None:
-                out.append((pattern, token, surface))
-        return out
+        # Compiled once per set of entries: apply() runs over every string of
+        # every artifact, and rebuilding the list each time was the cost.
+        if self._compiled is None:
+            ordered = sorted(self._entries.items(), key=lambda kv: -len(kv[0]))
+            self._compiled = [
+                (pattern, token, surface)
+                for surface, token in ordered
+                if (pattern := surface_pattern(surface)) is not None
+            ]
+        return self._compiled
 
     def apply(self, text: str) -> str:
         if not text:
@@ -447,10 +453,10 @@ def assert_no_residual(result: PageResult, surfaces: SurfaceMap) -> None:
     for name, artifact in artifacts.items():
         if artifact is None:
             continue
-        strings = list(_strings(artifact))
+        # Tokens stripped once per string, then every detected value checked.
+        stripped_strings = [TOKEN_RE.sub(" ", text) for text in _strings(artifact)]
         for pattern, token, _surface in surfaces.patterns():
-            for text in strings:
-                stripped = TOKEN_RE.sub(" ", text)
+            for stripped in stripped_strings:
                 if pattern.search(stripped):
                     raise ResidualPII(
                         f"the value tokenized as {token} is still present in {name} "

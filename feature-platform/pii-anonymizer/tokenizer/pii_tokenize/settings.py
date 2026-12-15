@@ -110,6 +110,11 @@ def parse_settings(args: Mapping[str, Any]) -> Settings:
         raise SettingsError(f"image_mode must be one of {IMAGE_MODES}")
     settings.image_mode = image_mode
     if "regex" not in settings.methods:
+        if settings.custom_patterns:
+            # Dropping them silently would leave an identifier the admin asked to
+            # protect untokenized.
+            raise SettingsError(
+                "custom_patterns are set but regex is not among detection_methods"
+            )
         settings.builtin_patterns = []
-        settings.custom_patterns = []
     return settings
