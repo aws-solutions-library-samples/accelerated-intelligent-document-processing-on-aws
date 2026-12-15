@@ -8355,6 +8355,14 @@
     "message": "Appliquer les modifications",
     "sourceHash": "5d6201e3714b181e"
   },
+  "editScreen.protectedValues.applyFailedBody": {
+    "message": "Rien n’a été enregistré et vos modifications sont conservées ici. Choisissez Appliquer les modifications pour réessayer.",
+    "sourceHash": "09d8d2833a55cf2e"
+  },
+  "editScreen.protectedValues.applyFailedHeader": {
+    "message": "Vos modifications n’ont pas pu être converties en jetons",
+    "sourceHash": "d460232c2c8d1999"
+  },
   "editScreen.protectedValues.errorBody": {
     "message": "Rien n’a été modifié. Réessayez ou demandez à un administrateur de vérifier vos accès.",
     "sourceHash": "e7c5eb12272ea67d"

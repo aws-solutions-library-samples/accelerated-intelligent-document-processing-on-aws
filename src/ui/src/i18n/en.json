@@ -8355,6 +8355,14 @@
     "defaultMessage": "Apply edits",
     "description": "Button beside the Show real values toggle. Converts the edits made while real values are shown back to tokens and applies them to the section, which then saves as usual."
   },
+  "editScreen.protectedValues.applyFailedBody": {
+    "defaultMessage": "Nothing was saved, and your edits are kept here. Choose Apply edits to try again.",
+    "description": "Body of the error shown when converting edits made to real values back to tokens failed. The edits are still on screen."
+  },
+  "editScreen.protectedValues.applyFailedHeader": {
+    "defaultMessage": "Your edits could not be turned into tokens",
+    "description": "Header of the error shown, above the fields that still show real values, when converting the edits made there back to tokens failed (for example the service was briefly unavailable)."
+  },
   "editScreen.protectedValues.errorBody": {
     "defaultMessage": "Nothing was changed. Try again, or ask an administrator to check your access.",
     "description": "Body of the error shown when fetching real values, or converting edits back to tokens, failed."

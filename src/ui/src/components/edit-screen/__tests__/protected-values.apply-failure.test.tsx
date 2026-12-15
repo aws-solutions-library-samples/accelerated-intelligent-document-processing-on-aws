@@ -1,0 +1,66 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * When turning edits made to real values back into tokens fails for a reason a retry
+ * can fix (a throttled or failed call), the view stays open with the reviewer's edits
+ * in it, nothing is written to the working copy, and Apply edits can be pressed again.
+ */
+import { act, screen } from '@testing-library/react';
+import React from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { renderWithIntl } from '../../../test-utils/renderWithIntl';
+
+const graphql = vi.hoisted(() => vi.fn());
+vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql }) }));
+vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ groups: ['Reviewer', 'PiiRevealer'] }) }));
+
+import { useProtectedValues } from '../protected-values';
+
+const tokenized = { inference_result: { name: '[PII_NAME_0001]' } };
+const revealed = { inference_result: { name: 'Jane Smith' } };
+const edited = { inference_result: { name: 'Janet Smith' } };
+
+describe('a failed Apply edits', () => {
+  it('keeps the edits on screen and saves nothing', async () => {
+    const setData = vi.fn();
+    const view: { current: ReturnType<typeof useProtectedValues> | null } = { current: null };
+    const Probe = () => {
+      view.current = useProtectedValues({ objectKey: 'doc.pdf', sectionId: '1', data: tokenized, setData, pageIds: [], readOnly: false });
+      return (
+        <div>
+          {view.current.controls}
+          {view.current.notice}
+        </div>
+      );
+    };
+    graphql.mockResolvedValueOnce({ data: { revealProtectedValues: JSON.stringify({ status: 'ok', content: revealed, pageImages: {} }) } });
+    renderWithIntl(<Probe />);
+    await act(async () => {
+      screen.getByRole('checkbox').click();
+    });
+    expect(view.current!.shown).toBe(true);
+
+    act(() => view.current!.setData(edited));
+    graphql.mockRejectedValueOnce(new Error('ThrottlingException'));
+    let result: unknown = 'unset';
+    await act(async () => {
+      result = await view.current!.applyPending();
+    });
+
+    expect(result).toBeNull();
+    expect(setData).not.toHaveBeenCalled();
+    expect(view.current!.shown).toBe(true);
+    expect(view.current!.data).toEqual(edited);
+    expect(view.current!.pendingEdits).toBe(true);
+    expect(screen.getByText('Your edits could not be turned into tokens')).toBeTruthy();
+
+    graphql.mockResolvedValueOnce({ data: { protectReviewEdits: JSON.stringify({ status: 'ok', tokens: ['[PII_NAME_0002]'] }) } });
+    await act(async () => {
+      result = await view.current!.applyPending();
+    });
+    expect(setData).toHaveBeenCalledWith({ inference_result: { name: '[PII_NAME_0002]' } });
+    expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
+  });
+});

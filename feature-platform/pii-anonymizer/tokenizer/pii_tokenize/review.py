@@ -178,6 +178,7 @@ def protect_edits(
         return {"status": "expired"}
     tokens: List[str] = []
     minted = 0
+    respelled = 0
     for edit in edits:
         value = str(edit.get("value") or "")
         if not normalize_value(value):
@@ -187,13 +188,23 @@ def protect_edits(
             continue
         existing = vault.lookup(value)
         if existing:
+            # Same value, perhaps spelt differently (case, spacing, separators):
+            # keep the token and record the reviewer's spelling, which restoration
+            # then uses, so the correction is not lost.
+            record = vault.record(existing)
+            known = {str(s.get("text")) for s in record.spellings} if record else set()
+            if record and value not in known | {record.first_spelling}:
+                if record.reviewed_spelling != value:
+                    record.reviewed_spelling = value
+                    vault.dirty.add(existing)
+                    respelled += 1
             tokens.append(existing)
             continue
         previous = vault.record(str(edit.get("previous") or ""))
         entity_type = previous.entity_type if previous else "PII"
         tokens.append(vault.token_for(value, entity_type, None))
         minted += 1
-    if minted:
+    if minted or respelled:
         # Keep the document's retention: an edit must not extend how long the
         # vault's existing values are kept. A vault with no recorded expiry (none
         # tokenized yet) gets the retention from now.
@@ -203,6 +214,12 @@ def protect_edits(
             existing if existing is not None else int(now + retention_days * 86400),
         )
     _audit(
-        audit_table, document_id, caller, "tokenize", edits=len(edits), minted=minted
+        audit_table,
+        document_id,
+        caller,
+        "tokenize",
+        edits=len(edits),
+        minted=minted,
+        respelled=respelled,
     )
     return {"status": "ok", "tokens": tokens}
