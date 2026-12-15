@@ -464,3 +464,12 @@ def test_every_minted_token_can_be_restored(entity_type):
     restored = detokenize_extraction_result({"inference_result": {"f": token}}, vault)
     assert restored["inference_result"]["f"] == "Some Value"
     assert restored["detokenization"]["status"] == "complete"
+
+
+def test_a_key_whose_token_expired_mints_a_new_token():
+    vault = TokenVault("doc.pdf")
+    first = vault.token_for("Alex Jones", "NAME", "1")
+    # TTL removed the TOKEN# item but not yet its KEY# sibling.
+    del vault.by_token[first]
+    second = vault.token_for("Alex Jones", "NAME", "1")
+    assert vault.by_token[second].first_spelling == "Alex Jones"
