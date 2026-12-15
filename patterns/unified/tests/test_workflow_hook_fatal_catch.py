@@ -510,15 +510,18 @@ def test_the_policy_check_fails_closed_and_otherwise_continues_as_before(hook_st
     rules = decision.get("Choices") or []
     assert len(rules) == 1, rules
     conditions = rules[0].get("And") or []
+    # Continue only on an explicit "no gate": an answer without failClosed (a
+    # future no-op return, say) must not read as one.
     assert {"Variable": flag, "IsPresent": True} in conditions
-    assert {"Variable": flag, "BooleanEquals": True} in conditions
-    assert _is_fail(rules[0]["Next"]), (
-        f"a configured gate at {hook_state} must reach a Fail state"
-    )
-    assert decision.get("Default") == state["Next"], (
+    assert {"Variable": flag, "BooleanEquals": False} in conditions
+    assert rules[0]["Next"] == state["Next"], (
         f"with no gate configured, {hook_state}'s policy route must continue through "
         f"{state['Next']!r}, the state a successful dispatch reaches, so the "
         f"document handed on is the unmodified one exactly as before"
+    )
+    assert _is_fail(decision.get("Default", "")), (
+        f"a configured gate at {hook_state}, or an answer that does not say, must "
+        f"reach a Fail state"
     )
 
 

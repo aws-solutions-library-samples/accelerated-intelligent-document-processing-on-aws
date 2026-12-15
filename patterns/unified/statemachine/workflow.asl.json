@@ -592,7 +592,7 @@
     },
     "CheckPostOcrHookPolicy": {
       "Type": "Choice",
-      "Comment": "Fail closed when a hook at postOcr declares onError: fail; otherwise continue through ApplyPostOcrHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate.",
+      "Comment": "Continue only on an explicit answer that no hook at postOcr declares onError: fail, through ApplyPostOcrHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
       "Choices": [
         {
           "And": [
@@ -602,13 +602,13 @@
             },
             {
               "Variable": "$.HookResults.postOcr.Payload.failClosed",
-              "BooleanEquals": true
+              "BooleanEquals": false
             }
           ],
-          "Next": "PostStepHookUnconfirmedFailed"
+          "Next": "ApplyPostOcrHookDocument"
         }
       ],
-      "Default": "ApplyPostOcrHookDocument"
+      "Default": "PostStepHookUnconfirmedFailed"
     },
     "ApplyPostOcrHookDocument": {
       "Type": "Pass",
@@ -782,7 +782,7 @@
     },
     "CheckPostClassificationHookPolicy": {
       "Type": "Choice",
-      "Comment": "Fail closed when a hook at postClassification declares onError: fail; otherwise continue through ApplyPostClassificationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate.",
+      "Comment": "Continue only on an explicit answer that no hook at postClassification declares onError: fail, through ApplyPostClassificationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
       "Choices": [
         {
           "And": [
@@ -792,13 +792,13 @@
             },
             {
               "Variable": "$.HookResults.postClassification.Payload.failClosed",
-              "BooleanEquals": true
+              "BooleanEquals": false
             }
           ],
-          "Next": "PostStepHookUnconfirmedFailed"
+          "Next": "ApplyPostClassificationHookDocument"
         }
       ],
-      "Default": "ApplyPostClassificationHookDocument"
+      "Default": "PostStepHookUnconfirmedFailed"
     },
     "ApplyPostClassificationHookDocument": {
       "Type": "Pass",
@@ -1223,7 +1223,7 @@
           },
           "CheckPostExtractionHookPolicy": {
             "Type": "Choice",
-            "Comment": "Fail closed when a hook at postExtraction declares onError: fail; otherwise continue through ApplyPostExtractionHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate.",
+            "Comment": "Continue only on an explicit answer that no hook at postExtraction declares onError: fail, through ApplyPostExtractionHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
             "Choices": [
               {
                 "And": [
@@ -1233,13 +1233,13 @@
                   },
                   {
                     "Variable": "$.HookResults.Payload.failClosed",
-                    "BooleanEquals": true
+                    "BooleanEquals": false
                   }
                 ],
-                "Next": "PostExtractionHookUnconfirmedFailed"
+                "Next": "ApplyPostExtractionHookDocument"
               }
             ],
-            "Default": "ApplyPostExtractionHookDocument"
+            "Default": "PostExtractionHookUnconfirmedFailed"
           },
           "ApplyPostExtractionHookDocument": {
             "Type": "Pass",
@@ -1797,7 +1797,7 @@
     },
     "CheckPostRuleValidationHookPolicy": {
       "Type": "Choice",
-      "Comment": "Fail closed when a hook at postRuleValidation declares onError: fail; otherwise continue through ApplyPostRuleValidationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate.",
+      "Comment": "Continue only on an explicit answer that no hook at postRuleValidation declares onError: fail, through ApplyPostRuleValidationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
       "Choices": [
         {
           "And": [
@@ -1807,13 +1807,13 @@
             },
             {
               "Variable": "$.HookResults.postRuleValidation.Payload.failClosed",
-              "BooleanEquals": true
+              "BooleanEquals": false
             }
           ],
-          "Next": "PostStepHookUnconfirmedFailed"
+          "Next": "ApplyPostRuleValidationHookDocument"
         }
       ],
-      "Default": "ApplyPostRuleValidationHookDocument"
+      "Default": "PostStepHookUnconfirmedFailed"
     },
     "ApplyPostRuleValidationHookDocument": {
       "Type": "Pass",
@@ -2112,7 +2112,7 @@
     },
     "CheckPostSummarizationHookPolicy": {
       "Type": "Choice",
-      "Comment": "Fail closed when a hook at postSummarization declares onError: fail; otherwise continue through ApplyPostSummarizationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate.",
+      "Comment": "Continue only on an explicit answer that no hook at postSummarization declares onError: fail, through ApplyPostSummarizationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
       "Choices": [
         {
           "And": [
@@ -2122,13 +2122,13 @@
             },
             {
               "Variable": "$.PostSummarizationHookOut.Payload.failClosed",
-              "BooleanEquals": true
+              "BooleanEquals": false
             }
           ],
-          "Next": "PostStepHookUnconfirmedFailed"
+          "Next": "ApplyPostSummarizationHookDocument"
         }
       ],
-      "Default": "ApplyPostSummarizationHookDocument"
+      "Default": "PostStepHookUnconfirmedFailed"
     },
     "ApplyPostSummarizationHookDocument": {
       "Type": "Pass",
@@ -2407,7 +2407,7 @@
     },
     "CheckPostprocessingHookPolicy": {
       "Type": "Choice",
-      "Comment": "Fail closed when a hook at postprocessing declares onError: fail; otherwise continue through ApplyPostprocessingHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate.",
+      "Comment": "Continue only on an explicit answer that no hook at postprocessing declares onError: fail, through ApplyPostprocessingHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
       "Choices": [
         {
           "And": [
@@ -2417,13 +2417,13 @@
             },
             {
               "Variable": "$.HookResults.postprocessing.Payload.failClosed",
-              "BooleanEquals": true
+              "BooleanEquals": false
             }
           ],
-          "Next": "PostStepHookUnconfirmedFailed"
+          "Next": "ApplyPostprocessingHookDocument"
         }
       ],
-      "Default": "ApplyPostprocessingHookDocument"
+      "Default": "PostStepHookUnconfirmedFailed"
     },
     "ApplyPostprocessingHookDocument": {
       "Type": "Pass",
