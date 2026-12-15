@@ -8951,6 +8951,10 @@ Resources:
       # Saves every preset and then checks each custom profile with revision
       # history against `default` (#1782), stopping 10 s before this limit.
       Timeout: 300
+      # The extractbenchpro preset is 1.8 MB of YAML with 100 classes. Parsing it
+      # alone peaks near 128 MB, the default, and at that size the function ran
+      # out of memory and never answered CloudFormation.
+      MemorySize: 1024
       VpcConfig:
         !If
           - DeployInVPC
