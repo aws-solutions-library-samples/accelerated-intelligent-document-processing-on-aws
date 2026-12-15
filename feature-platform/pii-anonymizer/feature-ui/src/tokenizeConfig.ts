@@ -8,7 +8,9 @@
  * (preprocessing, ocr.postHook first, postprocessing), each with onError: fail, the
  * value_protection section naming it for review, Pipeline mode and Textract OCR. The
  * full rules a profile must meet are in docs/extensions/pii-anonymizer.md; the
- * tokenizer's preprocessing check refuses any document whose profile breaks them.
+ * tokenizer's preprocessing check refuses any document whose profile breaks the
+ * protection rules. It does not check value_protection, whose absence only withholds
+ * real values from reviewers.
  */
 
 export const TOKENIZE_FEATURE_ID = 'pii-anonymizer';
