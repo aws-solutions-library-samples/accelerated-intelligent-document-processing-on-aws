@@ -34,11 +34,11 @@ const TOKEN = new RegExp(TOKEN_SOURCE);
 const ONLY_TOKEN = new RegExp(`^\\s*${TOKEN_SOURCE}\\s*$`);
 const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
 
-/** The document's real values passed their retention period before the edits were applied. */
+/** The edits cannot be turned into tokens and never will: retention passed, nothing is stored, or the profile names no provider. */
 export class ExpiredValuesError extends Error {
-  readonly state: 'expired' | 'unavailable';
+  readonly state: 'expired' | 'unavailable' | 'not_protected';
 
-  constructor(state: 'expired' | 'unavailable' = 'expired') {
+  constructor(state: 'expired' | 'unavailable' | 'not_protected' = 'expired') {
     super(); // Never shown: the editor shows its expired or unavailable notice instead.
     this.name = 'ExpiredValuesError';
     this.state = state;
@@ -433,7 +433,11 @@ export const useProtectedValues = ({
       const next = await applyRevealedEdits(data, baseline, revealed, async (edits) => {
         const r = await client.graphql({ query: protectReviewEdits, variables: { objectKey, edits: JSON.stringify(edits) } });
         const out = parse(r.data?.protectReviewEdits) as { status?: string; tokens?: string[] } | null;
-        if (out?.status === 'expired' || out?.status === 'unavailable') throw new ExpiredValuesError(out.status);
+        // None of these can succeed on a retry: the view is withdrawn and the working
+        // copy keeps its tokens.
+        if (out?.status === 'expired' || out?.status === 'unavailable' || out?.status === 'not_protected') {
+          throw new ExpiredValuesError(out.status);
+        }
         if (out?.status !== 'ok' || !out.tokens || out.tokens.length !== edits.length) {
           throw new Error('edits were not protected');
         }
