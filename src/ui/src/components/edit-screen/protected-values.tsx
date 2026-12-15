@@ -36,9 +36,12 @@ const ALL_TOKENS = new RegExp(TOKEN_SOURCE, 'g');
 
 /** The document's real values passed their retention period before the edits were applied. */
 export class ExpiredValuesError extends Error {
-  constructor() {
-    super(); // Never shown: the editor shows its expired notice instead.
+  readonly state: 'expired' | 'unavailable';
+
+  constructor(state: 'expired' | 'unavailable' = 'expired') {
+    super(); // Never shown: the editor shows its expired or unavailable notice instead.
     this.name = 'ExpiredValuesError';
+    this.state = state;
   }
 }
 
@@ -63,6 +66,9 @@ const messages = defineMessages<{
   revealedBody: NoMessageValues;
   expiredHeader: NoMessageValues;
   expiredBody: NoMessageValues;
+  unavailableHeader: NoMessageValues;
+  unavailableBody: NoMessageValues;
+  notProtectedBody: NoMessageValues;
   errorHeader: NoMessageValues;
   errorBody: NoMessageValues;
   structuralBody: NoMessageValues;
@@ -105,6 +111,24 @@ const messages = defineMessages<{
     id: 'editScreen.protectedValues.expiredHeader',
     defaultMessage: 'Real values are no longer available',
     description: "Header of the warning shown when a tokenized document's real values have passed their retention period.",
+  },
+  unavailableHeader: {
+    id: 'editScreen.protectedValues.unavailableHeader',
+    defaultMessage: 'Real values are not available',
+    description: 'Header of the warning shown when no real values are stored for a tokenized document.',
+  },
+  unavailableBody: {
+    id: 'editScreen.protectedValues.unavailableBody',
+    defaultMessage:
+      'No real values are stored for this document: they passed their retention period, or were never stored. The fields show tokens.',
+    description:
+      "Body of the warning shown when no real values are stored for a tokenized document; the two causes cannot be told apart once the document's records are gone.",
+  },
+  notProtectedBody: {
+    id: 'editScreen.protectedValues.notProtectedBody',
+    defaultMessage: "Showing real values is not set up for this document's configuration profile, so the fields show tokens.",
+    description:
+      "Notice shown when a reviewer turns on Show real values but the document's configuration profile has no value_protection section naming the PII tokenizer.",
   },
   expiredBody: {
     id: 'editScreen.protectedValues.expiredBody',
@@ -163,7 +187,7 @@ const messages = defineMessages<{
 });
 
 type Json = unknown;
-type Status = 'idle' | 'loading' | 'shown' | 'expired' | 'error' | 'structural';
+type Status = 'idle' | 'loading' | 'shown' | 'expired' | 'unavailable' | 'not_protected' | 'error' | 'structural';
 
 export const containsToken = (value: Json): boolean => {
   if (typeof value === 'string') return TOKEN.test(value);
@@ -375,6 +399,10 @@ export const useProtectedValues = ({
         setStatus('expired');
         return;
       }
+      if (result.status === 'unavailable' || result.status === 'not_protected') {
+        setStatus(result.status);
+        return;
+      }
       if (result.status !== 'ok') throw new Error(`reveal status ${String(result?.status)}`);
       const content = result.content as Record<string, unknown>;
       setBaseline(content);
@@ -400,7 +428,7 @@ export const useProtectedValues = ({
       const next = await applyRevealedEdits(data, baseline, revealed, async (edits) => {
         const r = await client.graphql({ query: protectReviewEdits, variables: { objectKey, edits: JSON.stringify(edits) } });
         const out = parse(r.data?.protectReviewEdits) as { status?: string; tokens?: string[] } | null;
-        if (out?.status === 'expired') throw new ExpiredValuesError();
+        if (out?.status === 'expired' || out?.status === 'unavailable') throw new ExpiredValuesError(out.status);
         if (out?.status !== 'ok' || !out.tokens || out.tokens.length !== edits.length) {
           throw new Error('edits were not protected');
         }
@@ -411,7 +439,7 @@ export const useProtectedValues = ({
       setApplyFailed(false);
       return next;
     } catch (e) {
-      if (e instanceof ExpiredValuesError) setStatus('expired');
+      if (e instanceof ExpiredValuesError) setStatus(e.state);
       else if (e instanceof StructuralEditError) setStatus('structural');
       // Anything else (a throttled or failed call) may succeed on a retry, so the
       // reviewer's edits stay on screen instead of being dropped with the view.
@@ -439,7 +467,8 @@ export const useProtectedValues = ({
     }
   }, [apply]);
 
-  const offered = allowed && (hasTokens || status === 'shown');
+  // Once the server has said the profile names no provider, the toggle can do nothing.
+  const offered = allowed && status !== 'not_protected' && (hasTokens || status === 'shown');
   const shown = status === 'shown' && revealed !== null;
 
   const controls = offered ? (
@@ -462,6 +491,18 @@ export const useProtectedValues = ({
       <Box>
         <Spinner /> <FormattedMessage {...messages.revealing} />
       </Box>
+    );
+  } else if (status === 'unavailable') {
+    notice = (
+      <Alert type="warning" header={<FormattedMessage {...messages.unavailableHeader} />}>
+        <FormattedMessage {...messages.unavailableBody} />
+      </Alert>
+    );
+  } else if (status === 'not_protected') {
+    notice = (
+      <Alert type="info">
+        <FormattedMessage {...messages.notProtectedBody} />
+      </Alert>
     );
   } else if (status === 'expired') {
     notice = (

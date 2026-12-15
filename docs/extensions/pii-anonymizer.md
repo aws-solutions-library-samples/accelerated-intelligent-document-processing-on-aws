@@ -306,7 +306,11 @@ any section that holds a token:
 
 The toggle needs the profile's `value_protection` section to name the tokenizer. The
 `preprocessing` check does not require it, because leaving it out withholds real values
-rather than exposing them: without it, reviewers see tokens only.
+rather than exposing them: without it, turning the toggle on says real values are not
+set up for the profile, withdraws the toggle, and reviewers see tokens only. A document
+with no stored real values at all (past retention with every record removed, or never
+stored) shows a "not available" warning; the two cases cannot be told apart once the
+records are gone.
 
 ```yaml
 value_protection:

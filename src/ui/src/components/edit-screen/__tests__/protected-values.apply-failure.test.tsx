@@ -64,3 +64,41 @@ describe('a failed Apply edits', () => {
     expect(screen.queryByText('Your edits could not be turned into tokens')).toBeNull();
   });
 });
+
+describe('a reveal the server cannot answer with values', () => {
+  const renderProbe = () => {
+    const view: { current: ReturnType<typeof useProtectedValues> | null } = { current: null };
+    const Probe = () => {
+      view.current = useProtectedValues({ objectKey: 'doc.pdf', sectionId: '1', data: tokenized, setData: vi.fn(), pageIds: [], readOnly: false });
+      return (
+        <div>
+          {view.current.controls}
+          {view.current.notice}
+        </div>
+      );
+    };
+    renderWithIntl(<Probe />);
+    return view;
+  };
+
+  it('says the values are unavailable rather than expired when nothing is stored', async () => {
+    graphql.mockResolvedValueOnce({ data: { revealProtectedValues: JSON.stringify({ status: 'unavailable' }) } });
+    renderProbe();
+    await act(async () => {
+      screen.getByRole('checkbox').click();
+    });
+    expect(screen.getByText('Real values are not available')).toBeTruthy();
+    expect(screen.queryByText('Real values are no longer available')).toBeNull();
+  });
+
+  it('withdraws the toggle when the profile has no value protection', async () => {
+    graphql.mockResolvedValueOnce({ data: { revealProtectedValues: JSON.stringify({ status: 'not_protected' }) } });
+    renderProbe();
+    await act(async () => {
+      screen.getByRole('checkbox').click();
+    });
+    expect(screen.getByText(/not set up for this document/)).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText('Real values could not be shown')).toBeNull();
+  });
+});
