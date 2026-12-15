@@ -515,6 +515,7 @@
         "scripts/sdlc/scan_api_rbac.py": 88.55,
         "scripts/sdlc/teardown_sweeps.py": 89.87,
         "scripts/sdlc/terraform_migration_test.py": 48.21,
+        "scripts/sdlc/terraform_no_cloudformation_test.py": 79.57,
         "scripts/sdlc/terraform_upgrade_test.py": 45.8,
         "scripts/sdlc/transform_deploy_test.py": 70.31,
         "scripts/sdlc/typecheck_pr_changes.py": 70.55,

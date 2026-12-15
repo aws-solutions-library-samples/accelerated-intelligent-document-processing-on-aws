@@ -1082,9 +1082,38 @@ def test_a_revision_dropped_from_the_index_is_reported():
     assert not tut.upgrade_item_change("configuration", before, after)
 
 
-def test_a_revision_an_upgrade_rewrote_is_reported():
+def test_the_published_revisions_stored_hash_may_be_re_recorded():
+    # A stack save refreshes the published revision's storedHash under the new
+    # release's code (_refresh_published_stored_hash), and that is by design.
     before, after = _rows()["ConfigRevIndex#default"]
     after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    assert tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_revision_an_upgrade_rewrote_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][2]["M"]["notes"] = {"S": "rewritten"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_stored_hash_rewritten_with_another_attribute_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    after["Revisions"]["L"][2]["M"]["pinned"] = {"BOOL": True}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_two_revisions_with_a_rewritten_stored_hash_are_reported():
+    # Only one revision of a profile is published, so only one is refreshed.
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][1]["M"]["storedHash"] = {"S": "0"}
+    after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_stored_hash_removed_by_an_upgrade_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    del after["Revisions"]["L"][2]["M"]["storedHash"]
     assert not tut.upgrade_item_change("configuration", before, after)
 
 

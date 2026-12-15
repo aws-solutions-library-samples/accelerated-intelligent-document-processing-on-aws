@@ -537,6 +537,16 @@ Resources:
                   - cognito-idp:ListUsers
                   - cognito-idp:ListUsersInGroup
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+              # The no-CloudFormation driver's CloudTrail check
+              # (scripts/sdlc/terraform_no_cloudformation_test.py, phase cloudtrail):
+              # reads the account's event history for CloudFormation and Cloud
+              # Control events since the run started. Read only. LookupEvents
+              # supports no resource-level permission, so Resource is "*"; it
+              # returns management-event records and no data from any resource.
+              - Effect: Allow
+                Action:
+                  - cloudtrail:LookupEvents
+                Resource: '*'
               # Step Functions
               - Effect: Allow
                 Action:

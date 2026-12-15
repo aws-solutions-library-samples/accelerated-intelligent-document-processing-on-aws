@@ -259,6 +259,7 @@ def test_main_refuses_a_vpc_run_before_any_sweep_or_deploy(
         "IDP_RUN_PROBES",
         "IDP_RUN_TERRAFORM_MIGRATION",
         "IDP_RUN_TERRAFORM_UPGRADE",
+        "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION",
         *TEST_VPC_ENV,
     ):
         monkeypatch.setenv(key, "")
