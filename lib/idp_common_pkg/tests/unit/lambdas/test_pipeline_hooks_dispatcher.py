@@ -2356,7 +2356,9 @@ def test_the_policy_check_error_name_is_the_one_the_state_machine_retries():
         asl = f.read()
     hook_errors = importlib.import_module("hook_errors")
     assert hook_errors.HookConfigUnreadable.__name__ == "HookConfigUnreadable"
-    assert asl.count('"HookConfigUnreadable"') >= 6
+    # That each hook state and policy step retries it is asserted per state in
+    # patterns/unified/tests/test_workflow_hook_fatal_catch.py.
+    assert '"HookConfigUnreadable"' in asl
 
 
 @pytest.mark.unit
