@@ -5024,6 +5024,7 @@ Resources:
       docsplit: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/docsplit/config.yaml"
       ocr-benchmark: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/ocr-benchmark/config.yaml"
       realkie-fcc-verified: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/realkie-fcc-verified/config.yaml"
+      extractbenchpro: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/extractbenchpro/config.yaml"
 
 
   ##########################################################################
