@@ -247,7 +247,14 @@ _POST = {
     "featureId": "pii-anonymizer",
     "onError": "fail",
 }
+_PRE = {
+    "enabled": True,
+    "arn": "arn:hook",
+    "featureId": "pii-anonymizer",
+    "onError": "fail",
+}
 _GOOD_CONFIG = {
+    "preprocessing": _PRE,
     "ocr": {
         "backend": "textract",
         "postHook": [
@@ -291,7 +298,21 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
             },
             "onError: fail",
         ),
-        ({}, {"ocr": _GOOD_CONFIG["ocr"]}, "postprocessing does not run"),
+        (
+            {},
+            {"ocr": _GOOD_CONFIG["ocr"], "preprocessing": _PRE},
+            "postprocessing does not run",
+        ),
+        (
+            {},
+            {**_GOOD_CONFIG, "preprocessing": {**_PRE, "onError": "continue"}},
+            "preprocessing must declare onError: fail",
+        ),
+        (
+            {},
+            {k: v for k, v in _GOOD_CONFIG.items() if k != "preprocessing"},
+            "preprocessing does not run",
+        ),
         (
             {},
             {
@@ -342,6 +363,13 @@ def test_llm_detection_off_means_no_model_is_called(aws):
             "nests a quantifier",
         ),
         ({"language_code": "fr"}, "language_code"),
+        (
+            {
+                "detection_methods": "comprehend",
+                "custom_patterns": '[{"name": "m", "pattern": "MB-[0-9]{6}"}]',
+            },
+            "regex is not among",
+        ),
     ],
 )
 def test_invalid_settings_are_refused(args, message):
