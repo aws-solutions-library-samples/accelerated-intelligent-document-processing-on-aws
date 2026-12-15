@@ -46,7 +46,7 @@ import {
   type ConfigVersion,
 } from './hostGraphql';
 import { companionConfig } from './companionConfig';
-import { customPatternProblems, tokenizeProfile } from './tokenizeConfig';
+import { customPatternProblems, customPatternWarnings, tokenizeProfile } from './tokenizeConfig';
 
 const HOOK_FEATURE_ID = 'pii-anonymizer';
 
@@ -154,6 +154,7 @@ const ConfigPairingView: React.FC<{
   const tokenize = mode.value === 'tokenize_and_restore';
   const regexSelected = methods.some((m) => m.value === 'regex');
   const patternProblems = tokenize && regexSelected ? customPatternProblems(customPatterns) : [];
+  const patternWarnings = tokenize && regexSelected ? customPatternWarnings(customPatterns) : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -391,6 +392,7 @@ const ConfigPairingView: React.FC<{
                   label="Custom regex patterns (optional)"
                   description='JSON list, for example [{"name": "member_id", "pattern": "MB-\\d{6}", "entityType": "MEMBER_ID"}]. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.'
                   errorText={patternProblems.length > 0 ? patternProblems.join(' ') : undefined}
+                  warningText={patternWarnings.length > 0 ? patternWarnings.join(' ') : undefined}
                 >
                   <Textarea value={customPatterns} disabled={!regexSelected} onChange={({ detail }) => setCustomPatterns(detail.value)} rows={4} />
                 </FormField>

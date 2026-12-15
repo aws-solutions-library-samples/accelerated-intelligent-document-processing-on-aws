@@ -24,19 +24,32 @@ type Json = Record<string, unknown>;
 const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*(?:[*+]|\{\d*,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[*+]|\{\d*,\d*\})/;
 
 /**
- * Problems with the custom patterns text, checked in the browser: JSON shape, each
- * pattern compiling, and the nested-quantifier rule. The tokenizer repeats these and
- * adds timing probes on adversarial input, which only its regex engine can run.
+ * Problems with the custom patterns text, checked in the browser: JSON shape, names,
+ * length, entity type and the nested-quantifier rule. These block saving. Whether a
+ * pattern compiles is not among them: the tokenizer's engine accepts syntax that
+ * JavaScript does not (inline flags, `(?P=name)`, POSIX classes), so that is a
+ * warning from customPatternWarnings, and the tokenizer checks every pattern again,
+ * with timing probes, where it runs.
  */
 export function customPatternProblems(text: string): string[] {
-  if (!text.trim()) return [];
+  return checkCustomPatterns(text).problems;
+}
+
+/** What the browser could not confirm about the custom patterns; saving is allowed. */
+export function customPatternWarnings(text: string): string[] {
+  return checkCustomPatterns(text).warnings;
+}
+
+function checkCustomPatterns(text: string): { problems: string[]; warnings: string[] } {
+  const warnings: string[] = [];
+  if (!text.trim()) return { problems: [], warnings };
   let specs: unknown;
   try {
     specs = JSON.parse(text);
   } catch {
-    return ['Custom patterns must be a JSON list.'];
+    return { problems: ['Custom patterns must be a JSON list.'], warnings };
   }
-  if (!Array.isArray(specs)) return ['Custom patterns must be a JSON list.'];
+  if (!Array.isArray(specs)) return { problems: ['Custom patterns must be a JSON list.'], warnings };
   const problems: string[] = [];
   specs.forEach((spec, i) => {
     const s = spec as { name?: unknown; pattern?: unknown; entityType?: unknown };
@@ -58,10 +71,12 @@ export function customPatternProblems(text: string): string[] {
       const re = new RegExp(s.pattern.replace(/\(\?P</g, '(?<'));
       if (re.test('') && ''.match(re)?.[0] === '') problems.push(`Pattern ${label} matches the empty string.`);
     } catch (e) {
-      problems.push(`Pattern ${label} does not compile: ${(e as Error).message}`);
+      warnings.push(
+        `Pattern ${label} does not compile in the browser (${(e as Error).message}). The tokenizer's engine may still accept it; it checks the pattern again when a document is processed.`,
+      );
     }
   });
-  return problems;
+  return { problems, warnings };
 }
 
 /** The profile, and what the wizard changed in the base that the admin should know. */
@@ -96,6 +111,17 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
     const names = new Set(features.map((f) => f.name));
     for (const needed of ['LAYOUT', 'SIGNATURES']) if (!names.has(needed)) features.push({ name: needed });
     ocr.features = features;
+  }
+
+  if (opts.imageMode === 'text_only') {
+    // Models would see only the placeholder image. Classification drops it through
+    // its modality setting; the other prompts belong to the admin.
+    const classification = { ...((base.classification as Json | undefined) ?? {}) };
+    classification.modality = { ...((classification.modality as Json | undefined) ?? {}), images: false };
+    base = { ...base, classification };
+    warnings.push(
+      'Page images are placeholders in text-only mode, so classification is set to send text only. Remove {DOCUMENT_IMAGE} from the extraction and confidence prompts too, or they send the placeholder image.',
+    );
   }
 
   const previousPost = base.postprocessing as Json | undefined;

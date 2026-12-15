@@ -280,6 +280,7 @@ The profile must use Pipeline mode (`use_bda: false`) and the Textract OCR backe
 In `text_only` mode, remove `{DOCUMENT_IMAGE}` from the classification, extraction
 and confidence prompts and set classification `modality.images: false`: the models
 would receive only the placeholder image, which costs tokens and tells them nothing.
+The Config Pairing wizard sets the classification half and warns about the prompts.
 
 ### Reviewing with real values
 
