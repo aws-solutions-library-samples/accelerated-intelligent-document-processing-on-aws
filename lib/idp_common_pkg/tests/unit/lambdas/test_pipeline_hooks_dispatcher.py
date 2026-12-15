@@ -2455,3 +2455,5 @@ def test_an_absent_named_config_row_is_not_read_as_no_hooks(monkeypatch):
     assert mod._load_config_payload(_Empty(), "deleted-version") == {}
     with pytest.raises(mod.HookConfigUnreadable, match="absent"):
         mod._load_config_payload(_Empty(), "deleted-version", strict=True)
+    # The fallback version is different: a missing default row holds no hooks.
+    assert mod._load_config_payload(_Empty(), "default", strict=True) == {}

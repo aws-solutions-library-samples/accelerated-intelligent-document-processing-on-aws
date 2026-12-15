@@ -569,7 +569,10 @@ def _load_config_payload(
         return {}
     item = resp.get("Item") or {}
     if not item:
-        if strict:
+        # The fallback version when no profile is active: a row that does not exist
+        # cannot carry a gating hook, so its absence is an answer ("no hooks"), and
+        # a stack with no active profile and no default row keeps processing.
+        if strict and version != _FALLBACK_VERSION:
             # A version that was named but has no row (deleted while a document
             # pinned to it was in flight, say) says nothing about its hooks; it is
             # not "no hooks registered".
