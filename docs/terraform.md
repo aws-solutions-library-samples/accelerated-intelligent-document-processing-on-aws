@@ -968,7 +968,11 @@ functions at run time, which matters where a service control policy denies
   call CloudFormation for it.
 - `DataMartRollupFunction`, which walks the stack tree on CloudFormation, reads the
   deployment's resource directory from S3 instead. That object is written whether or
-  not the label stack exists.
+  not the label stack exists, and near the end of the first apply, because it lists
+  every resource; if the rollup's schedule runs it before then, the lookup answers as
+  CloudFormation does for a stack that does not exist, and that run finds nothing to
+  attribute, rather than calling CloudFormation. Inside a Terraform deployment the
+  lookup never sends a call on to CloudFormation.
 
 So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
