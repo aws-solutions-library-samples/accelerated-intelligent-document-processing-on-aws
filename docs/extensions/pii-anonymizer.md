@@ -302,7 +302,7 @@ any section that holds a token:
 - **Rows holding tokens cannot be added or removed in this view.** The edits are then
   not applied, and the editor says so. Add or remove rows with real values turned off.
 - **Every opening is recorded** in the extension's `RevealAuditTable`, with the
-  document, the reviewer's Cognito `sub`, the action and counts, and no values. Records
+  document, the reviewer's Cognito `sub`, the action and counts (pages and the distinct tokens a reveal asked for), and no values. Records
   are kept for a year.
 - **After the retention period** the toggle shows a warning instead of values.
 - **The JSON tab is read-only** while real values are shown.

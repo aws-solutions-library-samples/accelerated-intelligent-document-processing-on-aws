@@ -33,6 +33,8 @@ from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
+from botocore.exceptions import ClientError
+
 from .detect import Span, detect_comprehend, detect_regex
 from .detokenize import detokenize_extraction_result
 from .masking import mask_boxes_from_textract, mask_image, placeholder_image
@@ -341,9 +343,18 @@ def _protect_image(
     head = s3.head_object(Bucket=bucket, Key=key)
     if (head.get("Metadata") or {}).get(TOKENIZED_METADATA_KEY) == "true":
         # Already replaced on an earlier run: the stored original stays as it is.
-        original = s3.get_object(
-            Bucket=buckets.restricted, Key=_original_image_key(document_id, page_id)
-        )["Body"].read()
+        try:
+            original = s3.get_object(
+                Bucket=buckets.restricted,
+                Key=_original_image_key(document_id, page_id),
+            )["Body"].read()
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") not in ("NoSuchKey", "404"):
+                raise
+            # The original passed its retention period. Protect what is there,
+            # which holds no PII already, and store nothing as the original.
+            logger.info("Original page image expired; re-protecting page %s", page_id)
+            original = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
     else:
         original = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
         s3.put_object(

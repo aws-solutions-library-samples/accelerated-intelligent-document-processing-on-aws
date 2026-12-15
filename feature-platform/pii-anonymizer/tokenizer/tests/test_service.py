@@ -188,6 +188,23 @@ def test_a_second_run_keeps_tokens_and_the_original_image(aws):
     )
 
 
+def test_a_rerun_after_the_original_expired_reprotects_the_current_image(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    s3.put_object(
+        Bucket=OUTPUT,
+        Key=f"{DOC}/pages/1/image.jpg",
+        Body=_jpeg((235, 235, 235)),
+        Metadata={"pii-tokenized": "true"},
+    )
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    image = s3.get_object(Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg")
+    assert image["Metadata"]["pii-tokenized"] == "true"
+    listed = s3.list_objects_v2(Bucket=RESTRICTED, Prefix=f"originals/{DOC}/")
+    assert listed.get("KeyCount", 0) == 0, "a protected image is not an original"
+
+
 def test_masked_mode_blacks_out_the_tokenized_words(aws):
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Alex Jones"]})
@@ -363,6 +380,8 @@ def test_llm_detection_off_means_no_model_is_called(aws):
             "nests a quantifier",
         ),
         ({"language_code": "fr"}, "language_code"),
+        ({"comprehend_min_score": "50"}, "between 0 and 1"),
+        ({"comprehend_min_score": "nan"}, "between 0 and 1"),
         (
             {
                 "detection_methods": "comprehend",

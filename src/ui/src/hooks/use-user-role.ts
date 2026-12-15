@@ -27,8 +27,10 @@ import { TEST_STUDIO_GROUPS } from '../components/common/test-studio-groups';
  */
 
 /**
- * Cognito groups this app understands — every `AWS::Cognito::UserPoolGroup` in
- * `template.yaml`.
+ * Cognito groups this app understands — every role group `template.yaml` creates.
+ * A group marked `Metadata: idp:group-kind: capability` (PiiRevealer) grants a
+ * permission, not a role, and is excluded here and in
+ * `generate_api_rbac_manifest.cognito_group_names`.
  *
  * ⚠️ Not cosmetic. `hasNoRole` is computed from this list and gates the whole
  * application, so a group missing here is locked out of a UI the server would let
@@ -355,12 +357,14 @@ const useUserRole = (): UserRoleReturn => {
   // resolved yet, and on `!sessionError` so a failed read is never reported as an
   // empty one — see the `sessionError` note above.
   //
-  // ⚠️ Because this gates the whole application, APP_GROUPS must list every group
-  // `template.yaml` creates. An `AWS::Cognito::UserPoolGroup` omitted here
-  // would be granted the `ANY_GROUP` operations by the server (the dispatcher's
-  // manifest is generated from the template) and then be shown "your account has
+  // ⚠️ Because this gates the whole application, APP_GROUPS must list every role
+  // group `template.yaml` creates. A role group omitted here would be granted the
+  // `ANY_GROUP` operations by the server (the dispatcher's manifest is generated
+  // from the template) and then be shown "your account has
   // not been granted access yet" by this flag — worse than the pre-existing
-  // fall-through to the Viewer navigation. `use-user-role.appGroups.test.ts`
+  // fall-through to the Viewer navigation. A capability group (marked
+  // `idp:group-kind: capability`, such as PiiRevealer) is not a role: it is left
+  // out here and out of ANY_GROUP on the server. `use-user-role.appGroups.test.ts`
   // asserts the list against the template so that cannot happen silently.
   const hasNoRole = !loading && !sessionError && !groups.some((g) => APP_GROUPS.includes(g));
 
