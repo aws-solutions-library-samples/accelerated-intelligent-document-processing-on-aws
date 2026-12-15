@@ -502,3 +502,27 @@ def test_the_llm_detector_matches_whole_words_and_skips_tiny_values():
     spans = _llm_detector(_Bedrock(), "m")(text)
     assert [text[s.start : s.end] for s in spans] == ["John", "John"]
     assert [s.start for s in spans] == [0, 17]
+
+
+def test_every_tokenized_word_gets_a_mask_box_or_is_counted():
+    page = make_page(["Dear Alex Jones,"])
+    blocks = page["raw_text"]["Blocks"]
+    alex = next(b for b in blocks if b.get("Text") == "Alex")
+    jones = next(b for b in blocks if b.get("Text") == "Jones,")
+    line = next(b for b in blocks if b["BlockType"] == "LINE")
+    del alex["Geometry"]  # no box of its own: the line's box stands in
+    line["Geometry"] = {
+        "BoundingBox": {"Left": 0.0, "Top": 0.0, "Width": 0.5, "Height": 0.02}
+    }
+    jones["Text"] = "Jonez,"  # word text no longer found in the line text
+    results, _ = _run({"1": page}, [_comprehend([("Alex Jones", "NAME")])[0]])
+    result = results["1"]
+    assert result.unboxed_words == 0
+    assert {"Left": 0.0, "Top": 0.0, "Width": 0.5, "Height": 0.02} in result.pii_boxes
+    assert len(result.pii_boxes) >= 1
+
+    bare = make_page(["Dear Alex Jones,"])
+    for block in bare["raw_text"]["Blocks"]:
+        block.pop("Geometry", None)
+    results, _ = _run({"1": bare}, [_comprehend([("Alex Jones", "NAME")])[0]])
+    assert results["1"].unboxed_words == 2

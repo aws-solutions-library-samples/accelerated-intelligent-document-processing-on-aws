@@ -178,7 +178,7 @@ default, any Output-bucket key is readable by anyone holding a role.
 | `image_mode` | What models and reviewers see |
 |---|---|
 | `text_only` (default) | A plain placeholder image. No page pixels reach any model. |
-| `masked` | The page image with every tokenized word, every Textract signature and every Textract layout figure blacked out, placed with the OCR geometry. Turn on the `SIGNATURES` and `LAYOUT` OCR features for the last two. |
+| `masked` | The page image with every tokenized word, every Textract signature and every Textract layout figure blacked out, placed with the OCR geometry (a word with no box of its own is covered by its line's box, and a page with a tokenized word that has neither fails the document rather than leave it visible). Turn on the `SIGNATURES` and `LAYOUT` OCR features for the last two. |
 
 ⚠️ **In `masked` mode, anything the mask misses is visible to the model.** That
 includes a value no detection method found and text inside a figure Textract did
