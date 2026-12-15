@@ -110,6 +110,16 @@ describe('applyRevealedEdits', () => {
     expect(protect).not.toHaveBeenCalled();
   });
 
+  it('tokenizes a mixed field whole when a restored spelling also appears in new text', async () => {
+    const mixed = { note: 'Patient [PII_NAME_0001] of 1 Main St' };
+    const shown = { note: 'Patient Al of 1 Main St' };
+    const after = { note: 'Patient Al of 1 Main St, Alberta' };
+    const protect = vi.fn().mockResolvedValue(['[PII_NAME_0009]']);
+    const next = await applyRevealedEdits(mixed, shown, after, protect);
+    expect(next).toEqual({ note: '[PII_NAME_0009]' });
+    expect(JSON.stringify(next)).not.toContain('berta');
+  });
+
   it('tokenizes a mixed field whole when a restored value in it was edited', async () => {
     const mixed = { note: 'Paid [PII_NAME_0001] on account [PII_ACCOUNT_0001].' };
     const shown = { note: 'Paid Jane Smith on account 12345678.' };

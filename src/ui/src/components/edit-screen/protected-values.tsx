@@ -218,10 +218,14 @@ const swapBackToTokens = (tokenized: string, revealedBefore: Json, edited: strin
   if (typeof revealedBefore !== 'string') return null;
   const spellings = restoredSpellings(tokenized, revealedBefore);
   if (!spellings) return null;
+  const occurrences = (text: string, part: string): number => text.split(part).length - 1;
   let out = edited;
   // Longest first, so a spelling that contains another is swapped whole.
   for (const spelling of [...spellings.keys()].sort((a, b) => b.length - a.length)) {
     if (!out.includes(spelling)) return null;
+    // More occurrences than the revealed text held means some are ordinary text
+    // (a short name inside a new word); swapping all of them would put a token there.
+    if (occurrences(out, spelling) > occurrences(revealedBefore, spelling)) return null;
     out = out.split(spelling).join(spellings.get(spelling) as string);
   }
   return out;

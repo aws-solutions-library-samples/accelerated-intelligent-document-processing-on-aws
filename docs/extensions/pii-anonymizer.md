@@ -299,7 +299,9 @@ any section that holds a token:
 - **After the retention period** the toggle shows a warning instead of values, and edits not yet applied in the view are refused with the same warning rather than saved as tokens nothing can restore.
 - **The JSON tab is read-only** while real values are shown.
 
-The toggle needs the profile's `value_protection` section to name the tokenizer:
+The toggle needs the profile's `value_protection` section to name the tokenizer. The
+`preprocessing` check does not require it, because leaving it out withholds real values
+rather than exposing them: without it, reviewers see tokens only.
 
 ```yaml
 value_protection:
