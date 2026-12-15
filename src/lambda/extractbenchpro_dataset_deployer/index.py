@@ -22,7 +22,7 @@ import tempfile
 import urllib.request
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import boto3
 import cfnresponse
@@ -80,6 +80,15 @@ TEST_SETS = {
 }
 
 DOWNLOAD_TIMEOUT_SECONDS = 120
+# Time kept back for the sample copies, the rows and the CloudFormation response.
+# Longer than one document's download timeout, so a slow download that starts
+# just above it still ends with time to answer. A full deployment measured 91 s
+# of the 900 s timeout on 2026-12-15.
+RESERVE_MILLIS = 180_000
+
+
+class OutOfTime(Exception):
+    """Raised when the time left is down to RESERVE_MILLIS."""
 
 
 def handler(event, context):
@@ -113,7 +122,11 @@ def handler(event, context):
 
         # Claim both ids before the first file lands, so Test Studio neither
         # registers the folders as uploads nor lets a user take the ids.
-        refused = [tid for tid in TEST_SETS if not claim_row(tid, version)]
+        # Check both ids before claiming either, so a refusal of one leaves no
+        # half-claimed row behind for the other.
+        refused = [tid for tid in TEST_SETS if held_by_another_set(tid)]
+        if not refused:
+            refused = [tid for tid in TEST_SETS if not claim_row(tid, version)]
         if refused:
             message = (
                 f"Test sets {', '.join(refused)} already exist and were not created "
@@ -128,7 +141,8 @@ def handler(event, context):
             )
             return
 
-        result = deploy_dataset(version, descriptions)
+        remaining = getattr(context, "get_remaining_time_in_millis", None)
+        result = deploy_dataset(version, descriptions, remaining)
         logger.info(f"Dataset deployment completed: {result}")
         cfnresponse.send(event, context, cfnresponse.SUCCESS, result)
 
@@ -234,8 +248,18 @@ def load_cases(workdir: str) -> List[Dict[str, Any]]:
     return cases
 
 
-def deploy_dataset(version: str, descriptions: Dict[str, str]) -> Dict[str, Any]:
-    """Upload the documents and baselines of both test sets; write their rows."""
+def deploy_dataset(
+    version: str,
+    descriptions: Dict[str, str],
+    remaining_millis: Optional[Callable[[], int]] = None,
+) -> Dict[str, Any]:
+    """Upload the documents and baselines of both test sets; write their rows.
+
+    ``remaining_millis`` is the Lambda context's clock. When the time left falls
+    to RESERVE_MILLIS, the deployment stops with OutOfTime, and the handler
+    writes FAILED rows and answers CloudFormation, so the next stack update
+    deploys again.
+    """
     workdir = tempfile.mkdtemp(dir="/tmp")  # nosec B108 - Lambda's writable directory
     cases = load_cases(workdir)
     logger.info(f"Loaded {len(cases)} cases from {REPO_ID}@{REVISION}")
@@ -243,6 +267,11 @@ def deploy_dataset(version: str, descriptions: Dict[str, str]) -> Dict[str, Any]
     deployed = []
     skipped = 0
     for case in cases:
+        if remaining_millis and remaining_millis() < RESERVE_MILLIS:
+            raise OutOfTime(
+                f"Stopped after {len(deployed)} of {len(cases)} documents to leave "
+                f"time to answer CloudFormation; the next stack update deploys again"
+            )
         stem = stem_of(case)
         try:
             pdf_path = os.path.join(workdir, f"{stem}.pdf")
@@ -331,6 +360,15 @@ def _put_own_row(table, item):
         ExpressionAttributeNames={"#source": "source"},
         ExpressionAttributeValues={":source": DATASET_SOURCE},
     )
+
+
+def held_by_another_set(test_set_id: str) -> bool:
+    """True if a row under this id carries a source other than this deployer's."""
+    table = dynamodb.Table(TRACKING_TABLE)  # type: ignore[attr-defined]
+    item = table.get_item(Key={"PK": f"testset#{test_set_id}", "SK": "metadata"}).get(
+        "Item"
+    )
+    return bool(item) and item.get("source") != DATASET_SOURCE
 
 
 def claim_row(test_set_id: str, version: str) -> bool:

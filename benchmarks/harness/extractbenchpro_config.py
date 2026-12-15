@@ -60,7 +60,9 @@ notes: >-
 use_bda: false
 # Sonnet 5.5 has a 1M-token window by default, so a long document fits in one
 # simple-mode request. The default extraction id, us.anthropic.claude-sonnet-5, is
-# held to 200,000 tokens. The deploy-time swap maps this id for EU and GovCloud stacks.
+# held to 200,000 tokens. The deploy-time swap maps this id to eu. for EU stacks.
+# A GovCloud stack stores it as written: save a copy of this profile there with
+# us-gov.anthropic.claude-sonnet-5-5.
 extraction:
   model: us.anthropic.claude-sonnet-5-5
 classification:
@@ -88,8 +90,29 @@ def is_number(schema: dict[str, Any]) -> bool:
     return bool({"number", "integer"} & set(types))
 
 
+COMBINERS = ("anyOf", "oneOf", "allOf")
+
+
+def is_container(schema: dict[str, Any]) -> bool:
+    """True for a node whose values sit below it: an object, an array or a $ref."""
+    types = schema.get("type")
+    types = types if isinstance(types, list) else [types]
+    return (
+        "$ref" in schema
+        or "properties" in schema
+        or "items" in schema
+        or bool({"object", "array"} & set(types))
+    )
+
+
 def annotate(schema: Any) -> None:
-    """Add an evaluation method to every value in a (sub)schema, in place."""
+    """Add an evaluation method to every value in a (sub)schema, in place.
+
+    An anyOf/oneOf/allOf node that offers an object or an array (a nullable
+    object, say) is not a value itself: its branches are annotated instead. A
+    combiner of scalars only, such as a nullable number, is one value and gets
+    one method, NUMERIC_EXACT when any branch is a number.
+    """
     if not isinstance(schema, dict):
         return
     for sub in (schema.get("properties") or {}).values():
@@ -98,13 +121,17 @@ def annotate(schema: Any) -> None:
         annotate(sub)
     if "items" in schema:
         annotate(schema["items"])
-    types = schema.get("type")
-    types = types if isinstance(types, list) else [types]
-    if "$ref" in schema or {"object", "array"} & set(types):
+    branches = [
+        b for key in COMBINERS for b in (schema.get(key) or []) if isinstance(b, dict)
+    ]
+    if any(is_container(b) for b in branches):
+        for branch in branches:
+            annotate(branch)
         return
-    schema["x-aws-idp-evaluation-method"] = (
-        "NUMERIC_EXACT" if is_number(schema) else "EXACT"
-    )
+    if is_container(schema):
+        return
+    numeric = is_number(schema) or any(is_number(b) for b in branches)
+    schema["x-aws-idp-evaluation-method"] = "NUMERIC_EXACT" if numeric else "EXACT"
 
 
 def to_class(case: dict[str, Any]) -> dict[str, Any]:

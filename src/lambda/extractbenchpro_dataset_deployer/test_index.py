@@ -257,13 +257,21 @@ def test_an_already_deployed_version_only_refreshes_descriptions():
     deploy.assert_not_called()
 
 
-def test_an_id_held_by_another_set_is_left_alone():
+def _table_with_rows(rows):
+    """A tracking table whose get_item answers from ``rows`` (test set id -> row)."""
     table = MagicMock()
-    refused = ClientError(
-        {"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem"
-    )
+
+    def get_item(Key):
+        row = rows.get(Key["PK"].split("#", 1)[1])
+        return {"Item": row} if row else {}
+
+    table.get_item.side_effect = get_item
+    return table
+
+
+def test_an_id_held_by_another_set_is_left_alone_and_nothing_is_claimed():
     # The full set's id is free; the stratified id belongs to a user's set.
-    table.put_item.side_effect = [None, refused]
+    table = _table_with_rows({mod.STRATIFIED_ID: {"source": "uploaded"}})
     with (
         patch.object(mod.cfnresponse, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
@@ -278,16 +286,92 @@ def test_an_id_held_by_another_set_is_left_alone():
         and mod.FULL_ID + "," not in data["Message"]
     )
     deploy.assert_not_called()
+    # Neither id was claimed, so no row is left UPDATING for the free one.
+    table.put_item.assert_not_called()
+
+
+def test_a_set_created_between_the_check_and_the_claim_is_still_refused():
+    table = _table_with_rows({})
+    table.put_item.side_effect = [
+        None,
+        ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem"),
+    ]
+    with (
+        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod, "check_existing_version", return_value=False),
+        patch.object(mod.dynamodb, "Table", return_value=table),
+        patch.object(mod, "deploy_dataset") as deploy,
+    ):
+        mod.handler(_event(), None)
+    status, data = _sent(send)
+    assert status == mod.cfnresponse.SUCCESS and data["Status"] == "ID_IN_USE"
+    assert mod.STRATIFIED_ID in data["Message"]
+    deploy.assert_not_called()
+
+
+def test_this_deployers_own_rows_do_not_count_as_held():
+    table = _table_with_rows(
+        {tid: {"source": mod.DATASET_SOURCE} for tid in mod.TEST_SETS}
+    )
+    with (
+        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod, "check_existing_version", return_value=False),
+        patch.object(mod.dynamodb, "Table", return_value=table),
+        patch.object(mod, "deploy_dataset", return_value={"FileCount": 100}) as deploy,
+    ):
+        mod.handler(_event(), None)
+    assert _sent(send) == (mod.cfnresponse.SUCCESS, {"FileCount": 100})
+    deploy.assert_called_once()
     for call in table.put_item.call_args_list:
         assert call.kwargs["Item"]["status"] == "UPDATING"
         assert call.kwargs["Item"]["configVersion"] == "extractbenchpro"
         assert "attribute_not_exists(PK)" in call.kwargs["ConditionExpression"]
 
 
+def test_deployment_stops_before_the_lambda_timeout(tmp_path):
+    cases = [
+        {"id": f"charts_and_maps/doc_{i}", "category": "charts_and_maps", "pdf": "x"}
+        for i in range(3)
+    ]
+    with (
+        patch.object(mod, "load_cases", return_value=cases),
+        patch.object(mod, "_download") as download,
+        patch.object(mod.tempfile, "mkdtemp", return_value=str(tmp_path)),
+    ):
+        with pytest.raises(mod.OutOfTime, match="0 of 3 documents"):
+            mod.deploy_dataset(
+                "1.0",
+                {mod.FULL_ID: "", mod.STRATIFIED_ID: ""},
+                lambda: mod.RESERVE_MILLIS - 1,
+            )
+    download.assert_not_called()
+
+
+def test_running_out_of_time_still_answers_cloudformation():
+    context = SimpleNamespace(get_remaining_time_in_millis=lambda: 1_000)
+    with (
+        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod, "check_existing_version", return_value=False),
+        patch.object(mod, "held_by_another_set", return_value=False),
+        patch.object(mod, "claim_row", return_value=True),
+        patch.object(mod, "load_cases", return_value=[{"id": "a/b", "pdf": "x"}]),
+        patch.object(mod, "create_failed_testset_record") as failed,
+    ):
+        mod.handler(_event(), context)
+    status, data = _sent(send)
+    assert status == mod.cfnresponse.SUCCESS and data["Status"] == "DEPLOYMENT_FAILED"
+    assert "next stack update" in data["Message"]
+    assert [c.args[0] for c in failed.call_args_list] == [
+        mod.FULL_ID,
+        mod.STRATIFIED_ID,
+    ]
+
+
 def test_a_failed_deployment_writes_failed_rows_and_still_succeeds():
     with (
         patch.object(mod.cfnresponse, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
+        patch.object(mod, "held_by_another_set", return_value=False),
         patch.object(mod, "claim_row", return_value=True),
         patch.object(mod, "deploy_dataset", side_effect=RuntimeError("HF is down")),
         patch.object(mod, "create_failed_testset_record") as failed,

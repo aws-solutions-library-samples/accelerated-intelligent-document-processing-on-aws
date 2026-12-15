@@ -65,6 +65,32 @@ def test_annotate_marks_numbers_numeric_and_other_values_exact(gen):
         assert method not in node
 
 
+def test_annotate_descends_into_a_nullable_object_and_marks_its_values(gen):
+    schema = {
+        "type": "object",
+        "properties": {
+            "umbrella": {
+                "anyOf": [
+                    {"type": "object", "properties": {"limit": {"type": "integer"}}},
+                    {"type": "null"},
+                ]
+            }
+        },
+    }
+    gen.annotate(schema)
+    umbrella = schema["properties"]["umbrella"]
+    assert "x-aws-idp-evaluation-method" not in umbrella
+    limit = umbrella["anyOf"][0]["properties"]["limit"]
+    assert limit["x-aws-idp-evaluation-method"] == "NUMERIC_EXACT"
+
+
+def test_annotate_marks_a_nullable_scalar_as_one_value(gen):
+    schema = {"oneOf": [{"type": "number"}, {"type": "null"}]}
+    gen.annotate(schema)
+    assert schema["x-aws-idp-evaluation-method"] == "NUMERIC_EXACT"
+    assert all("x-aws-idp-evaluation-method" not in b for b in schema["oneOf"])
+
+
 def test_to_class_names_the_document_and_matches_only_its_file(gen):
     cls = gen.to_class(_case())
     assert cls["$id"] == cls["x-aws-idp-document-type"] == "titration_packet_01"
@@ -105,3 +131,19 @@ def test_committed_config_has_one_pinned_class_per_document():
         stem = cls["$id"]
         assert cls["x-aws-idp-document-name-regex"] == rf"(^|/){re.escape(stem)}\.pdf$"
         assert cls["type"] == "object" and cls["properties"]
+
+
+def test_committed_config_fits_the_configuration_table_once_compressed():
+    """The stack stores a profile gzipped in one DynamoDB item of at most 400 KB.
+
+    Loaded on a stack on 2026-12-15, the profile merged with the system defaults
+    compressed to 142 KB. This checks the profile alone, with room left for the
+    defaults the stack merges in.
+    """
+    import gzip
+
+    import yaml
+
+    data = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    compressed = len(gzip.compress(json.dumps(data).encode("utf-8")))
+    assert compressed < 250 * 1024, f"{compressed:,} bytes"
