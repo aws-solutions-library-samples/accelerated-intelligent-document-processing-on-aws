@@ -1127,10 +1127,17 @@ def _policy_check(
 def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     point = event.get("hookPoint")
     inbound_document = event.get("document")
+    policy_check = event.get("policyCheck") is True
     if point not in _HOOK_TO_STEP:
+        if policy_check:
+            # A policy check must answer; a no-op carries no failClosed, which
+            # the Choice reads as "no gate".
+            raise HookConfigUnreadable(f"Unknown hookPoint {point!r} in a policy check")
         logger.warning("Unknown hookPoint=%s — returning empty result", point)
         return _noop(point, inbound_document)
     if not _CONFIG_TABLE:
+        if policy_check:
+            raise HookConfigUnreadable("CONFIGURATION_TABLE_NAME is not set")
         logger.info("CONFIGURATION_TABLE_NAME not set — no hooks dispatched")
         return _noop(point, inbound_document)
 
@@ -1268,9 +1275,9 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
 
         if not r["ok"] and h["onError"] == "fail":
             # HookFatalError, NOT a bare RuntimeError: every post-step hook state
-            # catches States.ALL and routes FORWARD (a hook fault must not
-            # discard an otherwise-good document), which swallowed this policy
-            # whole — the pipeline continued as though the hook had succeeded
+            # catches States.ALL (now routed to the point's policy step, so a fault
+            # in a hook that only observes does not discard an otherwise-good
+            # document), and a bare error there swallowed this policy whole — the pipeline continued as though the hook had succeeded
             # (#919). The states now catch this name FIRST, ahead of States.ALL,
             # and route to a terminal Fail state. The name is load-bearing: it is
             # the `errorType` Step Functions matches, and it is spelled in

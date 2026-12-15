@@ -180,8 +180,8 @@ def test_onerror_fail_raises_hook_fatal_error(monkeypatch):
     """`onError: fail` raises the DISTINCT type the state machine catches.
 
     It used to raise a bare RuntimeError, which was indistinguishable from any
-    other dispatcher fault — and every post-step hook state catches States.ALL
-    and routes FORWARD, so the fail policy was swallowed and the document was
+    other dispatcher fault — and every post-step hook state's States.ALL catcher
+    then routed forward, so the fail policy was swallowed and the document was
     processed as though the hook had succeeded (#919).
     """
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
@@ -222,7 +222,8 @@ def test_fatal_error_class_name_is_the_string_the_state_machine_catches():
     catching = [block for block in error_equals if f'"{name}"' in block]
     # Six, not seven: the six POST-step hook states each carry a named
     # HookFatalError catcher ahead of their States.ALL catcher, because their
-    # States.ALL catcher routes FORWARD and must not swallow a fail policy.
+    # States.ALL catcher goes to the point's policy step (which continues where no
+    # gate is configured) and must not swallow a declared fail policy.
     # PreprocessingHook needs no named catcher — its single States.ALL catcher
     # already routes to a Fail state, so it is closed against every error shape.
     assert len(catching) >= 6, (
@@ -2406,3 +2407,16 @@ def test_a_misshapen_hook_section_is_not_read_as_no_hooks(monkeypatch, payload):
     assert mod._hooks_from_payload(payload, "postOcr") == []
     with pytest.raises(mod.HookConfigUnreadable):
         mod._hooks_from_payload(payload, "postOcr", strict=True)
+
+
+@pytest.mark.unit
+def test_a_policy_check_that_cannot_answer_raises_instead_of_a_no_op(monkeypatch):
+    """A no-op carries no failClosed, which the state machine reads as "no gate"."""
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
+    mod = _reload()
+    with pytest.raises(mod.HookConfigUnreadable, match="Unknown hookPoint"):
+        mod.lambda_handler({"hookPoint": "postBananas", "policyCheck": True}, None)
+    monkeypatch.delenv("CONFIGURATION_TABLE_NAME")
+    mod = _reload()
+    with pytest.raises(mod.HookConfigUnreadable, match="CONFIGURATION_TABLE_NAME"):
+        mod.lambda_handler({"hookPoint": "postOcr", "policyCheck": True}, None)
