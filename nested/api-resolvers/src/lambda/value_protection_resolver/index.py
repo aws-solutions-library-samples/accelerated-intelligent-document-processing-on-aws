@@ -48,6 +48,8 @@ REVEAL_GROUP = "PiiRevealer"
 REVIEW_ROLES = ("Admin", "Author", "Reviewer")
 #: Upper bound on the page images one reveal signs.
 MAX_PAGES = 200
+#: A page id becomes part of an S3 key, so it is held to a plain identifier.
+PAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 #: Upper bound on the edits one call converts.
 MAX_EDITS = 500
 
@@ -169,6 +171,8 @@ def reveal(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]:
     _enforce_document_scope(event, object_key)
     content = _parse_json(args.get("content"), "content")
     page_ids = [str(p) for p in (args.get("pageIds") or [])][:MAX_PAGES]
+    if not all(PAGE_ID_RE.match(p) for p in page_ids):
+        raise ValueError("pageIds must be plain page identifiers")
     arn = _provider_arn(object_key)
     if arn is None:
         return {"status": "not_protected"}

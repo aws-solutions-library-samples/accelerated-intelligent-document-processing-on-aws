@@ -14,6 +14,7 @@ counts. It never holds a value, a token's value or a page's content.
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -51,6 +52,9 @@ def _token_set(node: Any, found: Optional[set] = None) -> set:
         for v in node.values():
             _token_set(v, found)
     return found
+
+
+_PAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _vault_state(vault: TokenVault, meta_expires_at: Optional[int], now: float) -> str:
@@ -105,7 +109,9 @@ def reveal(
     """The review content with tokens replaced, and the original page images."""
     document_id = str(event.get("documentId") or "")
     content = event.get("content")
-    page_ids = [str(p) for p in event.get("pageIds") or []]
+    # A page id becomes part of an S3 key in the restricted bucket, so anything
+    # but a plain identifier is dropped: it could not name this document's page.
+    page_ids = [str(p) for p in event.get("pageIds") or [] if _PAGE_ID_RE.match(str(p))]
     caller = event.get("caller") or {}
     now = now if now is not None else time.time()
 
