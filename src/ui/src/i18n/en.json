@@ -8347,6 +8347,90 @@
     "defaultMessage": "The extracted data can't be changed in this queue. If a value is wrong, release the item or reject the document, and give the reason.",
     "description": "Notice at the top of a review item's edit page when the item's queue shows its extracted data View only."
   },
+  "editScreen.protectedValues.applyBeforeSwitching": {
+    "defaultMessage": "Choose Apply edits before opening another section, so your edits to the real values are kept.",
+    "description": "Reason shown on the disabled Section menu of the edit page while edits made in the Show real values view have not been applied yet."
+  },
+  "editScreen.protectedValues.applyEdits": {
+    "defaultMessage": "Apply edits",
+    "description": "Button beside the Show real values toggle. Converts the edits made while real values are shown back to tokens and applies them to the section, which then saves as usual."
+  },
+  "editScreen.protectedValues.applyFailedBody": {
+    "defaultMessage": "Nothing was saved, and your edits are kept here. Choose Apply edits to try again.",
+    "description": "Body of the error shown when converting edits made to real values back to tokens failed. The edits are still on screen."
+  },
+  "editScreen.protectedValues.applyFailedHeader": {
+    "defaultMessage": "Your edits could not be turned into tokens",
+    "description": "Header of the error shown, above the fields that still show real values, when converting the edits made there back to tokens failed (for example the service was briefly unavailable)."
+  },
+  "editScreen.protectedValues.editsDiscardedBody": {
+    "defaultMessage": "The edits you made while real values were shown were not applied, and trying again will not apply them.",
+    "description": "Line added to the notice when Apply edits failed for a reason a retry cannot fix (retention passed, nothing stored, value protection not set up, or a value the view cannot turn back into a token), so the typed edits were discarded."
+  },
+  "editScreen.protectedValues.errorBody": {
+    "defaultMessage": "Nothing was changed. Try again, or ask an administrator to check your access.",
+    "description": "Body of the error shown when fetching real values, or converting edits back to tokens, failed."
+  },
+  "editScreen.protectedValues.errorHeader": {
+    "defaultMessage": "Real values could not be shown",
+    "description": "Header of the error shown when fetching real values, or converting edits back to tokens, failed."
+  },
+  "editScreen.protectedValues.expiredBody": {
+    "defaultMessage": "This document's real values were removed when their retention period ended. The fields show tokens.",
+    "description": "Body of the warning shown when a tokenized document's real values have passed their retention period."
+  },
+  "editScreen.protectedValues.expiredHeader": {
+    "defaultMessage": "Real values are no longer available",
+    "description": "Header of the warning shown when a tokenized document's real values have passed their retention period."
+  },
+  "editScreen.protectedValues.notProtectedBody": {
+    "defaultMessage": "Showing real values is not set up for this document's configuration profile, so the fields show tokens.",
+    "description": "Notice shown when a reviewer turns on Show real values but the document's configuration profile has no value_protection section naming the PII tokenizer."
+  },
+  "editScreen.protectedValues.originalPageAlt": {
+    "defaultMessage": "Original page {page}",
+    "description": "Alternative text of an original page image shown while real values are shown. {page} is the page number."
+  },
+  "editScreen.protectedValues.originalPagesHeader": {
+    "defaultMessage": "Original pages",
+    "description": "Heading above the original page images shown while real values are shown."
+  },
+  "editScreen.protectedValues.pagesOmitted": {
+    "defaultMessage": "{omitted, plural, one {# more page has} other {# more pages have}} no original image here: the view shows originals for at most 200 pages.",
+    "description": "Line under the original page images when the section has more pages than the real-values view returns originals for. {omitted} is the number of pages left out."
+  },
+  "editScreen.protectedValues.revealedBody": {
+    "defaultMessage": "Opening this view was recorded. Edits you make here are turned back into tokens when you choose Apply edits or turn real values off; real values are never saved.",
+    "description": "Body of the notice shown while real values are shown in place of PII tokens."
+  },
+  "editScreen.protectedValues.revealedHeader": {
+    "defaultMessage": "Real values are shown",
+    "description": "Header of the notice above the fields while real values are shown in place of PII tokens."
+  },
+  "editScreen.protectedValues.revealing": {
+    "defaultMessage": "Loading real values",
+    "description": "Spinner text while the real values of a tokenized section are fetched."
+  },
+  "editScreen.protectedValues.showRealValues": {
+    "defaultMessage": "Show real values",
+    "description": "Toggle in the header of the edit page's section editor, shown only to a user allowed to see real values and only when the section holds PII tokens. Switches the fields and page images from tokens such as [PII_NAME_0001] to the original values."
+  },
+  "editScreen.protectedValues.structuralBody": {
+    "defaultMessage": "Rows or fields holding tokens were added or removed while real values were shown, so none of the edits made there were applied. Add or remove rows with real values turned off, then turn them on to edit the values.",
+    "description": "Body of the error shown when edits made while real values were shown added or removed rows (or other structure) holding PII tokens, which cannot be converted back to tokens."
+  },
+  "editScreen.protectedValues.unavailableBody": {
+    "defaultMessage": "No real values are stored for this document: they passed their retention period, or were never stored. The fields show tokens.",
+    "description": "Body of the warning shown when no real values are stored for a tokenized document; the two causes cannot be told apart once the document's records are gone."
+  },
+  "editScreen.protectedValues.unavailableHeader": {
+    "defaultMessage": "Real values are not available",
+    "description": "Header of the warning shown when no real values are stored for a tokenized document."
+  },
+  "editScreen.protectedValues.unresolvedBody": {
+    "defaultMessage": "Some fields hold a token that could not be restored, so they show the token.",
+    "description": "Extra line in the real-values notice when a model altered a token and it could not be matched to a value."
+  },
   "editScreen.sectionEditor.baselineHint": {
     "defaultMessage": "This document has an evaluation baseline. Turn on <b>Show Evaluation</b> to compare every field against it, not just the class.",
     "description": "Hint in the Visual Editor tab of the edit page's section editor while Show Evaluation is off and the document has an evaluation baseline. <b>Show Evaluation</b> names the toggle in the editor's header."

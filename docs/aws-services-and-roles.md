@@ -42,6 +42,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon Bedrock Knowledge Base** | Enables semantic document querying (optional) — backed by S3 Vectors (default) or OpenSearch Serverless | ✓ | ✓ |
 | **Bedrock Data Automation (BDA)** | Automates document processing workflows (BDA mode, `use_bda: true`) | ✓ | ✓ |
 | **Amazon Bedrock AgentCore** | Optional MCP gateway for external application access (enabled via `EnableMCP`) | ✓ | ✓ |
+| **Amazon Comprehend** | Optional PII detection (`DetectPiiEntities`) for the PII Anonymization extension's tokenize-and-restore mode. Used only when that extension is installed and a profile runs that mode | | ✓ |
 
 > ⚠️ **MLflow logging does not currently reach the tracking server.** `EnableMLflow=true`
 > creates the `MLflowLoggerFunction` in the pattern stack and hands it `MlflowTrackingURI`,
@@ -363,6 +364,15 @@ The solution creates various IAM roles to run different components of the system
 * **Configuration Resolver Role**, tenant additions: `dynamodb:Scan` on the UsersTable (the table only, not its indexes), so that saving a [tenant](./multi-tenancy.md) can refuse one that would leave a stored user scope crossing a tenant boundary.
 * **Test Runner Role**, tenant additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to check the caller's configuration scope before a test run starts.
 * **PII Anonymizer Feature API Role**: `ssm:GetParameter` on the single parameter `/<StackName>/tenant-isolation-mode`, which carries the stack's `TenantIsolationMode`.
+* **Value Protection Resolver Role** (`revealProtectedValues`, `protectReviewEdits`): read on the Configuration table and bucket (the document's profile), `dynamodb:GetItem` on the Tracking table, `dynamodb:Query` and `GetItem` on the UsersTable and its indexes (the caller's scope), and `lambda:InvokeFunction` on functions tagged `idp:feature-id`, with an explicit deny on functions tagged `idp:api-resolver`, the same pair the pipeline hooks dispatcher holds.
+* **PII Tokenizer Role** (PII Anonymization extension, tokenize-and-restore mode):
+  * `dynamodb:Query`, `PutItem` and `BatchWriteItem` on the extension's token vault table, and `dynamodb:GetItem` on the Configuration table, to check the document's profile before processing
+  * `s3:GetObject` on the Working bucket (the document reference the hook dispatcher passes); `s3:GetObject`, `PutObject` and `DeleteObjectVersion` on the Output bucket's `*/pages/*` keys, and `s3:ListBucketVersions` on that bucket, to rewrite a page's OCR artifacts and image and delete the versions holding the originals; `s3:GetObject` on `*/sections/*` to read the results it restores
+  * `s3:GetObject` and `PutObject` on the extension's restricted bucket, under `originals/` and `detokenized/`
+  * `comprehend:DetectPiiEntities` on `*`, which is the only resource the action accepts
+  * `bedrock:InvokeModel`, used only when a profile selects the LLM detection method
+  * `dynamodb:GetItem` on the vault (its retention record) and `dynamodb:PutItem` on the extension's reveal audit table, for the review screen's real-values view
+  * KMS use of the main stack's customer-managed key
 
 * **API Dispatcher, Document Versions, Delete Document, Abort Workflow, Copy-to-Baseline, Test Results, Abort Test Runs and Delete Tests resolver roles**, scope additions: `dynamodb:Query` and `dynamodb:GetItem` on the UsersTable and its indexes, to resolve the caller's configuration scope before acting on one document or test run.
 * **Document Versions and Copy-to-Baseline resolver roles**: `s3:ListBucket` on the Input bucket (list only, no object access), to find the documents stored beneath a document's key, whose outputs share its output prefix and which a version delete or a baseline copy must leave alone.

@@ -1199,6 +1199,32 @@ entries:
       - lib/idp_common_pkg/tests/unit/synthesis/test_bootstrap.py::TestProtectedProfiles::test_a_stack_managed_profile_is_refused
       - *safe_markdown_test
 
+  pii-tokenizer-llm-detection:
+    declared:
+      - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py::_llm_detector
+    note: >-
+      With the PII Anonymization extension in tokenize-and-restore mode and llm
+      among its detection methods, each page's OCR text is sent to a model with no
+      tools, before any other model sees the page; a system prompt names that text
+      as data. The model returns a JSON list of PII values with a type. A value it
+      names that is not in the text is dropped, so the values only select spans of
+      the page text to replace with tokens. The type is model-chosen and becomes
+      the token's label, which is stored in the vault, written into the page's OCR
+      text and so read by every later model and shown wherever page text or results
+      are displayed; token_label reduces it to upper-case letters, digits and
+      underscores, at most 40 characters, starting with a letter, so no markup or
+      instruction shape survives, but a crafted page chooses that label.
+    reads: [this_document]
+    inputs: [document_content, configuration]
+    outputs: [processing_results, ui_rendered]
+    control:
+      - {symbol: feature-platform/pii-anonymizer/tokenizer/pii_tokenize/vault.py::token_label,
+         limits: ui_rendered}
+      - {symbol: feature-platform/pii-anonymizer/tokenizer/pii_tokenize/vault.py::token_label,
+         limits: processing_results}
+    test:
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_every_minted_token_can_be_restored
+
   bedrock-llm-ocr:
     declared:
       - lib/idp_common_pkg/idp_common/ocr/service.py::OcrService._process_page_with_image

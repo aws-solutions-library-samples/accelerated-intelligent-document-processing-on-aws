@@ -4,15 +4,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.5 |
-| **Last Updated** | 2026-12-13 |
+| **Document Version** | 3.6 |
+| **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Classification** | Internal |
 
 ## 1. Overview
 
 This guide details the security controls implemented in the GenAI IDP Accelerator
-to mitigate the 132 identified threats. Controls are organized by security domain
+to mitigate the 134 identified threats. Controls are organized by security domain
 and mapped to the specific threats they address.
 
 > **A control listed here is a control that exists in the shipped templates and

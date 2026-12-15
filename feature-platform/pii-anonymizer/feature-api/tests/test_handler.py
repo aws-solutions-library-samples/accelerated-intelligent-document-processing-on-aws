@@ -191,6 +191,20 @@ def test_config_route_reports_the_region(mod, monkeypatch):
     assert json.loads(resp["body"])["region"] == "eu-central-1"
 
 
+def test_config_route_reports_the_tokenizer(mod, monkeypatch):
+    """The wizard writes this ARN into a tokenize-and-restore profile's hooks."""
+    monkeypatch.setenv(
+        "TOKENIZER_FUNCTION_ARN", "arn:aws:lambda:us-west-2:111122223333:function:tok"
+    )
+    body = json.loads(_get(mod, "/config")["body"])
+    assert (
+        body["tokenizerFunctionArn"]
+        == "arn:aws:lambda:us-west-2:111122223333:function:tok"
+    )
+    monkeypatch.delenv("TOKENIZER_FUNCTION_ARN")
+    assert json.loads(_get(mod, "/config")["body"])["tokenizerFunctionArn"] is None
+
+
 def test_report_list_and_aggregate(mod):
     table = _make_table()
     _make_users_table()
