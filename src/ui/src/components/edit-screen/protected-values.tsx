@@ -204,6 +204,15 @@ export interface ProtectedValuesView {
   originalPages: React.ReactNode;
   /** Why the section may not change now: edits made to real values are not applied. */
   blocksSectionChange: string | null;
+  /** Edits made to real values that are not yet in the working copy. */
+  pendingEdits: boolean;
+  /**
+   * Apply pending edits before a save: the updated working copy to save, or null when
+   * they could not be turned into tokens (save nothing then).
+   */
+  applyPending: () => Promise<Record<string, unknown> | null>;
+  /** Drop the view and any edits in it, as a discard of the section does. */
+  reset: () => void;
 }
 
 export const useProtectedValues = ({
@@ -270,8 +279,14 @@ export const useProtectedValues = ({
     }
   }, [data, objectKey, pageIds]);
 
-  const apply = useCallback(async (): Promise<boolean> => {
-    if (!data || revealed === null || !dirty) return true;
+  /**
+   * Turn the edits made to real values into tokens and write them into the working
+   * copy. Resolves the updated working copy (the current one when nothing is
+   * pending), or null when the server refused or failed, in which case nothing
+   * changed.
+   */
+  const apply = useCallback(async (): Promise<Record<string, unknown> | null> => {
+    if (!data || revealed === null || !dirty) return data;
     setBusy(true);
     try {
       const next = await applyRevealedEdits(data, baseline, revealed, async (edits) => {
@@ -282,17 +297,24 @@ export const useProtectedValues = ({
       });
       setData(next);
       setBaseline(revealed);
-      return true;
+      return next;
     } catch {
       setStatus('error');
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
   }, [baseline, data, dirty, objectKey, revealed, setData]);
 
+  const reset = useCallback(() => {
+    setStatus('idle');
+    setRevealed(null);
+    setBaseline(null);
+    setImages({});
+  }, []);
+
   const hide = useCallback(async () => {
-    if (await apply()) {
+    if ((await apply()) !== null) {
       setStatus('idle');
       setRevealed(null);
       setBaseline(null);
@@ -372,5 +394,8 @@ export const useProtectedValues = ({
     originalPages,
     // Switching section resets this view, so unapplied edits would be lost silently.
     blocksSectionChange: shown && dirty ? intl.formatMessage(messages.applyBeforeSwitching) : null,
+    pendingEdits: shown && dirty,
+    applyPending: apply,
+    reset,
   };
 };
