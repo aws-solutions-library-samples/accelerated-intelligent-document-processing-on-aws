@@ -115,7 +115,7 @@ The capacity calculation system provides the following analysis through its reso
 - **Single-class document validation** - multi-class documents are not supported
 
 **Metering Data Processing**:
-- Context-prefixed key parsing (OCR/, Classification/, Splitting/, SectionClassification/, Extraction/, Assessment/, Summarization/, BDAProject/bda/)
+- Context-prefixed key parsing (OCR/, Classification/, Splitting/, SectionClassification/, Extraction/, Assessment/, Summarization/, BDAProject/bda/, TextractInsights/textract-insights/)
 - All three classification contexts are summed into the one classification figure: `Classification/` carries the Bedrock tokens under `strategy: combined`, and `Splitting/` and `SectionClassification/` carry them under `strategy: split_then_classify` (see [Which context the tokens arrive under](#which-context-the-tokens-arrive-under))
 - Token count aggregation from inputTokens, outputTokens, and totalTokens fields
 - Request count calculation: average requests per document from metering samples

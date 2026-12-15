@@ -7,6 +7,7 @@ import {
   blueprintService,
   blueprintServiceName,
   blueprintServicesFromMetering,
+  isBlueprintMeteringKey,
   isBlueprintModeFlagPath,
   usesAwsBlueprints,
 } from '../blueprint-mode';
@@ -138,5 +139,14 @@ describe('blueprintServiceName', () => {
     const intl = createIntl({ locale: 'en', messages: {} });
     expect(blueprintServiceName('bedrock-data-automation', intl)).toBe('Amazon Bedrock Data Automation');
     expect(blueprintServiceName('textract-insights', intl)).toBe('Amazon Textract Insights');
+  });
+});
+
+describe('isBlueprintMeteringKey', () => {
+  it('recognises both services and nothing else', () => {
+    expect(isBlueprintMeteringKey('BDAProject/bda/documents-custom')).toBe(true);
+    expect(isBlueprintMeteringKey('TextractInsights/textract-insights/documents-extraction')).toBe(true);
+    expect(isBlueprintMeteringKey('OCR/bda/pages')).toBe(false);
+    expect(isBlueprintMeteringKey('OCR/textract-insights/documents-extraction')).toBe(false);
   });
 });

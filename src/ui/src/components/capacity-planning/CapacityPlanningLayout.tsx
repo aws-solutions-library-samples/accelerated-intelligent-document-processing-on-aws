@@ -24,7 +24,7 @@ import {
   ExpandableSection,
 } from '@cloudscape-design/components';
 import useConfiguration from '../../hooks/use-configuration';
-import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
+import { blueprintService, blueprintServiceName, isBlueprintMeteringKey, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
 import useSettingsContext from '../../contexts/settings';
@@ -583,11 +583,11 @@ const CapacityPlanningLayout = () => {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.summarizationTokens += Number(tokenCount) || 0;
           data.summarizationRequests += estimateRequestsFromTokens(tokenCount, 'Summarization');
-        } else if (key.startsWith('BDAProject/bda/') && metrics.pages) {
+        } else if (isBlueprintMeteringKey(key) && metrics.pages) {
           const pages = Number(metrics.pages) || 0;
-          // Extract page count from BDA-mode metering
+          // Extract page count from Blueprint-mode metering (either service)
           data.avgPages = Math.max(data.avgPages, pages);
-          logger.debug(`📄 Extracted page count from BDA ${key}: ${pages} pages`);
+          logger.debug(`📄 Extracted page count from Blueprint-mode ${key}: ${pages} pages`);
           const tokensPerPageConfig = import.meta.env.VITE_BDA_TOKENS_PER_PAGE;
           if (!tokensPerPageConfig) {
             logger.warn('VITE_BDA_TOKENS_PER_PAGE environment variable is not configured for BDA-mode documents');
@@ -603,7 +603,7 @@ const CapacityPlanningLayout = () => {
           data.summarizationRequests += estimateRequestsFromTokens(totalTokens, 'Summarization');
         }
         // Also check for PageCount field in metrics (common pattern)
-        if (metrics.pages && !key.startsWith('BDAProject/')) {
+        if (metrics.pages && !key.startsWith('BDAProject/') && !key.startsWith('TextractInsights/')) {
           const pageCount = Number(metrics.pages) || 0;
           data.avgPages = Math.max(data.avgPages, pageCount);
           logger.debug(`📄 Extracted page count from ${key}.pages: ${pageCount} pages`);

@@ -683,17 +683,18 @@ requires that you separate it by account or cost allocation tag.
 ## Processing-mode considerations
 
 Since v0.5.0 the solution deploys as a single unified stack containing both processing
-modes. The `use_bda` configuration flag, set in the UI, selects the path at runtime;
+modes. The `use_aws_blueprints` configuration flag, set in the UI, selects the path at runtime;
 there is no deployment-time pattern selector. See the
 [Architecture Overview](./architecture.md) and
 [Upgrading to the Unified Pattern](./migration-v04-to-v05.md).
 
-**BDA mode (`use_bda: true`)** delegates OCR, classification and extraction to the managed
-Amazon Bedrock Data Automation service, which reduces the operational surface you own but
-moves your throughput ceiling to BDA's service quotas and your cost model to BDA's pricing
-rather than per-token pricing. Review both quotas before committing.
+**Blueprint mode (`use_aws_blueprints: true`)** delegates OCR, classification and extraction
+to a managed blueprint service — Amazon Bedrock Data Automation or Amazon Textract Insights,
+chosen by `blueprint_service` — which reduces the operational surface you own but moves
+your throughput ceiling to that service's quotas and your cost model to its per-page
+pricing rather than per-token pricing. Review both quotas before committing.
 
-**Pipeline mode (`use_bda: false`, the default)** separates OCR on Amazon Textract from
+**Pipeline mode (`use_aws_blueprints: false`, the default)** separates OCR on Amazon Textract from
 classification and extraction on Amazon Bedrock. You own more configuration — model per
 step, prompts, shard sizes, whether agentic extraction is enabled — and correspondingly
 more of the cost and accuracy outcome.

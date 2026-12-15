@@ -95,6 +95,12 @@ const METERING_PREFIXES: readonly (readonly [string, BlueprintService])[] = [
 ];
 
 /**
+ * Whether a metering key records pages a Blueprint service processed, under
+ * either service's prefix.
+ */
+export const isBlueprintMeteringKey = (key: string): boolean => METERING_PREFIXES.some(([prefix]) => key.startsWith(prefix));
+
+/**
  * Recorded when the blueprint step is skipped, on top of the metering the document
  * already carries, whichever service the profile selects: it says no service ran.
  */

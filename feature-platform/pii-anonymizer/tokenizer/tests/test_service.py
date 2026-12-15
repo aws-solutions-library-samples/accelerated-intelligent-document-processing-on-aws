@@ -336,6 +336,12 @@ def test_preprocessing_accepts_a_protectable_profile(aws):
         # The flag's name since the rename, which a profile saved now carries alone.
         ({"use_aws_blueprints": True}, _GOOD_CONFIG, "Blueprint mode"),
         ({}, {**_GOOD_CONFIG, "use_aws_blueprints": "true"}, "Blueprint mode"),
+        # Both names present: the current one decides, as in the config migration.
+        (
+            {},
+            {**_GOOD_CONFIG, "use_aws_blueprints": True, "use_bda": False},
+            "Blueprint mode",
+        ),
         ({}, {"ocr": {**_GOOD_CONFIG["ocr"], "backend": "bedrock"}}, "ocr.backend"),
         ({}, {"ocr": {"backend": "textract"}}, "does not run the PII tokenizer"),
         (

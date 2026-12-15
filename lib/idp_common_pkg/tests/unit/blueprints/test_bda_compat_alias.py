@@ -105,3 +105,11 @@ def test_dunder_all_names_exactly_the_moved_names():
     import idp_common.bda as bda
 
     assert sorted(bda.__all__) == sorted(MOVED_NAMES)
+
+
+@pytest.mark.unit
+def test_an_unknown_name_on_the_new_package_raises_attribute_error():
+    import idp_common.blueprints as blueprints
+
+    with pytest.raises(AttributeError, match="no_such_name"):
+        blueprints.no_such_name  # noqa: B018

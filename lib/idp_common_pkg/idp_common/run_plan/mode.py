@@ -1,11 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The processing mode a document runs in: Pipeline mode or BDA mode.
+"""The processing mode a document runs in: Pipeline mode or Blueprint mode.
 
-``use_aws_blueprints`` in the document's configuration selects the mode, read at the revision
-the document is pinned to. A profile that selects BDA mode but has no BDA project
-linked runs in Pipeline mode instead. The queue processor uses the answer to
+``use_aws_blueprints`` in the document's configuration selects the mode, read at
+the revision the document is pinned to. A profile that selects Blueprint mode but
+has no blueprint project linked (a Bedrock Data Automation or a Textract Insights
+project; both are stored in the same attribute) runs in Pipeline mode instead.
+The mode value is still ``"bda"``, because it is a wire value other components read. The queue processor uses the answer to
 route the run and to map the run plan's start step; reprocess eligibility uses it
 to say which start steps exist for a document.
 """
@@ -37,8 +39,8 @@ class ProcessingMode:
     #: The configuration at the pinned revision, or ``None`` when it could not
     #: be read.
     config: Any
-    #: ``use_aws_blueprints`` was true but no BDA project is linked to the profile, so the
-    #: run takes Pipeline mode.
+    #: ``use_aws_blueprints`` was true but no blueprint project is linked to the
+    #: profile, so the run takes Pipeline mode.
     fell_back: bool
 
 
@@ -87,7 +89,7 @@ def resolve_processing_mode(
     configuration, and a WARNING. ``manager`` is a ``ConfigurationManager``.
     """
     try:
-        # Read use_bda from the full config (properly decompresses gzip
+        # Read use_aws_blueprints from the full config (properly decompresses gzip
         # storage), at the revision the document is pinned to, so routing
         # agrees with every later step (#1619).
         config = routing_configuration(manager, version, revision)
