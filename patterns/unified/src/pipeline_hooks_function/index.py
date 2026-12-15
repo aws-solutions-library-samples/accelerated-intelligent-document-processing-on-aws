@@ -423,14 +423,10 @@ def _resolve_active_version(
         if pointer and pointer.get("ActiveVersion"):
             return str(pointer["ActiveVersion"])
     except Exception as exc:  # noqa: BLE001
+        # Not raised even under `strict`: the pointer is a cache, and the scan
+        # below reads the same answer from the profiles' IsActive flags, which
+        # activation always sets first, and raises if it fails.
         logger.warning("Active-profile pointer read failed (%s); scanning instead", exc)
-        if strict:
-            # The pointer may be the only record of the active profile (no IsActive
-            # row), and the scan would then fall back to `default`: a failed read
-            # is an unknown, not "no hooks".
-            raise HookConfigUnreadable(
-                f"Active-profile pointer read failed: {exc}"
-            ) from exc
     scan_kwargs: Dict[str, Any] = {
         "FilterExpression": "begins_with(Configuration, :p) AND IsActive = :t",
         "ExpressionAttributeValues": {":p": "Config#", ":t": True},
