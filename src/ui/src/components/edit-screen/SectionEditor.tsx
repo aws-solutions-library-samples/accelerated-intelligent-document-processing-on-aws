@@ -642,7 +642,9 @@ const SectionEditor = ({
   // "saving your latest edits" state clears as it does for any other edit.
   // Not after a failed conversion: each attempt is a server call and an audit record,
   // and the notice tells the reviewer to choose Apply edits to retry.
-  const autosavePending = hasChanges || (protectedValues.pendingEdits && !protectedValues.applyFailed);
+  // Ordinary edits included: every save converts the pending real-value edits first,
+  // so a failed conversion would otherwise be retried through them.
+  const autosavePending = !protectedValues.applyFailed && (hasChanges || protectedValues.pendingEdits);
   useEffect(() => {
     if (!autosaveMs || !autosavePending || isReadOnly || isSaving) return undefined;
     const timer = window.setTimeout(() => {
