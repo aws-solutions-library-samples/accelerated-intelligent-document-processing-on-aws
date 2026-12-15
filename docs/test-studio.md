@@ -60,16 +60,17 @@ runs as a background job. See the
 
 ## Pre-Deployed Test Sets
 
-The accelerator automatically deploys **four benchmark datasets** from HuggingFace as ready-to-use test sets during stack deployment:
+The accelerator automatically deploys **five benchmark datasets** from HuggingFace as ready-to-use test sets during stack deployment:
 
 1. **RealKIE-FCC-Verified**: 75 FCC invoice documents
 2. **OmniAI-OCR-Benchmark**: 293 diverse document images across 9 formats
 3. **DocSplit-Poly-Seq**: 500 multi-page packets with 13 document types
 4. **Fake-W2-Tax-Forms**: 2,000 synthetic US W-2 tax form images with 45-field ground truth
+5. **ExtractBench Pro**: 100 synthetic documents with hard-to-extract values, as two test sets: all 100 (`ExtractBenchPro`) and a 26-document stratified sample (`ExtractBenchPro-Stratified`)
 
 All datasets are deployed automatically with zero manual steps required. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
 
-Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit` and `fake-w2`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
+Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit`, `fake-w2`, `extractbenchpro` and `extractbenchpro-stratified`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
 
 ---
 
@@ -180,6 +181,7 @@ All test sets are immediately available after stack deployment:
    - "OmniAI-OCR-Benchmark" for multi-format document testing
    - "DocSplit-Poly-Seq" for section splitting and classification testing
    - "Fake-W2-Tax-Forms" for W-2 tax form extraction testing
+   - "ExtractBenchPro-Stratified" or "ExtractBenchPro" for extraction from charts, diagrams, long tables and document-specific rules
 3. Enter a description in the **Context** field
 4. Click **Run Test** to start processing
 5. Monitor progress and view results when complete
@@ -338,6 +340,51 @@ Use with: `config_library/unified/fake-w2/config.yaml`
 - Testing structured form data extraction with nested/repeating sections
 - Assessing image quality impact on OCR and extraction accuracy
 - Comparing model performance across 2,000 documents for statistical significance
+
+---
+
+### ExtractBench Pro
+
+**HuggingFace Source**: https://huggingface.co/datasets/llamaindex/ExtractBenchPro (Apache-2.0)
+**Code and scoring**: https://github.com/run-llama/ExtractBench
+
+ExtractBench Pro holds 100 synthetic documents (2,622 pages, 1 to 83 pages each) across 86 document types, with 144,141 expected values. Many values cannot be copied from the page: they are read off a chart or a drawing, counted under the document's own rules, or decoded with its own vocabulary. The values are fixed before the pages are rendered, so the expected output is exact.
+
+Each document belongs to one of six challenge subsets:
+
+| Subset | What makes a value hard | Documents | Pages | Expected values |
+|---|---|---:|---:|---:|
+| `interpretation_rules` | Instructions in the document govern records, versions, codes and units | 22 | 875 | 121,287 |
+| `custom_terminology` | Definitions in the document set the meaning of terms | 14 | 606 | 15,242 |
+| `conditional_aggregation` | Conditions decide which records count toward totals | 12 | 225 | 409 |
+| `relational_diagrams` | The value depends on a line in a diagram | 20 | 352 | 2,349 |
+| `charts_and_maps` | The value is read from a chart, map or other graphic | 25 | 557 | 1,347 |
+| `long_single_pages` | Hundreds of values on one plotter sheet 13 to 17 feet long | 7 | 7 | 3,507 |
+
+#### Two test sets
+
+- **ExtractBenchPro** (`extractbenchpro`): all 100 documents.
+- **ExtractBenchPro-Stratified** (`extractbenchpro-stratified`): 26 documents (688 pages, 38,580 expected values), for runs that need to finish quickly. The sample takes about a quarter of each subset, with at least 2. Within a subset, the documents are sorted by their number of expected values, and the sample takes the document at the middle of each equal interval. The sample therefore covers each subset's range of output sizes. Its mix of scan quality, length and business domain is within two documents of the full set's proportions.
+
+#### Deployment Details
+
+During stack deployment, the system automatically:
+
+1. **Downloads** the six JSONL files and the PDFs from HuggingFace at a pinned revision
+2. **Uploads PDFs** to `s3://TestSetBucket/extractbenchpro/input/<document>.pdf`
+3. **Uploads Baselines** to `s3://TestSetBucket/extractbenchpro/baseline/`, one section per document whose class is the document's file name
+4. **Copies** the stratified sample to `s3://TestSetBucket/extractbenchpro-stratified/`
+5. **Registers** both test sets in DynamoDB
+
+#### Corresponding Config
+
+Use with: the stack-managed `extractbenchpro` profile (`config_library/managed_config/extractbenchpro/config.yaml`), which Test Studio selects for both test sets. The profile holds one document class per document, built from the document's own JSON Schema. Each class matches its document by file name (`x-aws-idp-document-name-regex`) and section splitting is disabled, so classification makes no model call and a run measures extraction alone. Numbers are scored with `NUMERIC_EXACT` and other values with `EXACT`. `benchmarks/harness/extractbenchpro_config.py` regenerates the profile from the dataset.
+
+#### Limits
+
+- The accelerator's evaluation scores the values only. The dataset's own metric, unified value F1, and its grounding scores come from the [ExtractBench evaluator](https://github.com/run-llama/ExtractBench), so the two sets of numbers are not directly comparable.
+- Simple extraction sends a whole document in one request, and a long document with page images can exceed the model's input window. Advanced extraction splits a long section across requests.
+- The long single pages are single images many feet long. OCR and the page image see them at a resolution far below the printed scale.
 
 ---
 

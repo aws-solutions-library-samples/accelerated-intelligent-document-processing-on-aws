@@ -27,6 +27,7 @@ so you can run the same comparisons in your own account.
 | [DocSplit-Poly-Seq](#docsplit-poly-seq) | Real multi-document packets | Document class of every page, page range of every section | Splitting and classification, document class confidence | Yes |
 | [OmniAI-OCR-Benchmark](#omniai-ocr-benchmark) | Real single-page images | Structured values for each image | Digitization, extraction (bank checks only in our runs) | Yes |
 | [Fake-W2-Tax-Forms](#fake-w2-tax-forms) | Synthetic W-2 forms | 45 fields per form | None yet; ready to run | Yes |
+| [ExtractBench Pro](#extractbench-pro) | Synthetic documents in 86 types, 1 to 83 pages | Every value, exact; one JSON Schema per document | Extraction of values read from charts, diagrams and document-specific rules | Yes |
 
 None of these datasets measures extraction from handwriting, identity documents or long
 narrative text, and none measures rule validation. For those, build a test set from your own documents; see
@@ -102,6 +103,22 @@ narrative text, and none measures rule validation. For those, build a test set f
 - **Measures:** extraction from fixed-field forms. Our benchmark runs do not use the dataset
   yet, and you can run it in Test Studio today.
 - **In Test Studio:** [Fake-W2-Tax-Forms](../test-studio.md#fake-w2-tax-forms).
+
+## ExtractBench Pro
+
+- **Source:** [llamaindex/ExtractBenchPro](https://huggingface.co/datasets/llamaindex/ExtractBenchPro)
+  (Apache-2.0), with scoring code in [run-llama/ExtractBench](https://github.com/run-llama/ExtractBench).
+- **Size:** 100 documents, 2,622 pages and 144,141 expected values in six challenge subsets.
+  The stratified test set holds 26 of them (688 pages), about a quarter of each subset.
+- **Ground truth:** exact, because the values are fixed before the pages are rendered. Each
+  document has its own JSON Schema, which becomes its own document class.
+- **Measures:** extraction of values that cannot be copied from the page: values read from
+  charts and drawings, counted under the document's own rules, or decoded with its own terms.
+  Classification makes no model call, because each class matches its document by file name.
+- **How far it carries:** the documents are synthetic, and one subset holds most of the values:
+  `interpretation_rules` has 121,287 of the 144,141. A score over the whole set mostly reflects
+  long tables. Read the subsets separately.
+- **In Test Studio:** [ExtractBench Pro](../test-studio.md#extractbench-pro).
 
 ## Run the datasets yourself
 

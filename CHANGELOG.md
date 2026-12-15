@@ -7,6 +7,8 @@ SPDX-License-Identifier: MIT-0
 
 ### Added
 
+- **ExtractBench Pro test sets in Test Studio.** Every stack now loads [llamaindex/ExtractBenchPro](https://huggingface.co/datasets/llamaindex/ExtractBenchPro) as two test sets: all 100 documents (`ExtractBenchPro`), and a 26-document stratified sample (`ExtractBenchPro-Stratified`) that takes about a quarter of each challenge subset across its range of output sizes. The stack-managed `extractbenchpro` profile holds one document class per document, matched by file name, so a run measures extraction without a classification call. **Action:** none. See [ExtractBench Pro](docs/test-studio.md#extractbench-pro) and [Benchmark Datasets](docs/idp-fundamentals/benchmark-datasets.md#extractbench-pro).
+
 - **Demo video: review queues, routing rules and HITL review.** A lending workflow from queue setup and routing rules to an Annotator working the queues, on [Demo Videos](docs/demo-videos.md#review-queues-routing-rules-and-hitl-review) and the [Review Queues](docs/review-queues.md), [Review Routing](docs/review-routing.md) and [Human Review](docs/human-review.md) pages.
 
 ### Fixed

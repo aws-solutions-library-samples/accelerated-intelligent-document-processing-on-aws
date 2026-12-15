@@ -234,6 +234,9 @@ RUN_ROOTS = [
     "src/lambda/circuit_breaker_manager",
     "src/lambda/complete_section_review",
     "src/lambda/customer_managed_kms_key_check",
+    # ExtractBench Pro deployer: the stratified sample and the never-fail-the-stack
+    # handler paths.
+    "src/lambda/extractbenchpro_dataset_deployer",
     "src/lambda/external_idp_group_mapping",
     "src/lambda/finetuning_deployment_handler",
     "src/lambda/finetuning_job_creator/tests",
