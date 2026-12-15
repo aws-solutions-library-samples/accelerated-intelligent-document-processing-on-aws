@@ -8363,6 +8363,10 @@
     "message": "Vos modifications n’ont pas pu être converties en jetons",
     "sourceHash": "d460232c2c8d1999"
   },
+  "editScreen.protectedValues.editsDiscardedBody": {
+    "message": "Les modifications faites pendant l’affichage des valeurs réelles n’ont pas été appliquées, et réessayer ne les appliquera pas.",
+    "sourceHash": "2c6413418cfd301e"
+  },
   "editScreen.protectedValues.errorBody": {
     "message": "Rien n’a été modifié. Réessayez ou demandez à un administrateur de vérifier vos accès.",
     "sourceHash": "e7c5eb12272ea67d"

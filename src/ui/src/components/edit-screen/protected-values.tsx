@@ -86,6 +86,7 @@ const messages = defineMessages<{
   structuralBody: NoMessageValues;
   applyFailedHeader: NoMessageValues;
   applyFailedBody: NoMessageValues;
+  editsDiscardedBody: NoMessageValues;
   unresolvedBody: NoMessageValues;
   originalPagesHeader: NoMessageValues;
   originalPageAlt: { readonly page: string };
@@ -167,6 +168,12 @@ const messages = defineMessages<{
     id: 'editScreen.protectedValues.applyFailedBody',
     defaultMessage: 'Nothing was saved, and your edits are kept here. Choose Apply edits to try again.',
     description: 'Body of the error shown when converting edits made to real values back to tokens failed. The edits are still on screen.',
+  },
+  editsDiscardedBody: {
+    id: 'editScreen.protectedValues.editsDiscardedBody',
+    defaultMessage: 'The edits you made while real values were shown were not applied, and trying again will not apply them.',
+    description:
+      'Line added to the notice when Apply edits failed for a reason a retry cannot fix (retention passed, nothing stored, value protection not set up, or a value the view cannot turn back into a token), so the typed edits were discarded.',
   },
   structuralBody: {
     id: 'editScreen.protectedValues.structuralBody',
@@ -391,6 +398,9 @@ export const useProtectedValues = ({
   // Converting the edits back to tokens failed for a reason a retry can fix; the
   // view and its edits stay, with an error above them.
   const [applyFailed, setApplyFailed] = useState(false);
+  // Apply edits failed in a way no retry fixes, so the view closed and its edits
+  // were dropped; the notice says so.
+  const [editsDiscarded, setEditsDiscarded] = useState(false);
 
   // Another section, or another document, starts hidden.
   useEffect(() => {
@@ -399,12 +409,14 @@ export const useProtectedValues = ({
     setBaseline(null);
     setImages({});
     setApplyFailed(false);
+    setEditsDiscarded(false);
   }, [objectKey, sectionId]);
 
   const dirty = revealed !== null && JSON.stringify(revealed) !== JSON.stringify(baseline);
 
   const reveal = useCallback(async () => {
     if (!data) return;
+    setEditsDiscarded(false);
     setStatus('loading');
     try {
       const r = await client.graphql({
@@ -460,10 +472,15 @@ export const useProtectedValues = ({
       setApplyFailed(false);
       return next;
     } catch (e) {
-      if (e instanceof ExpiredValuesError) setStatus(e.state);
-      else if (e instanceof StructuralEditError) setStatus('structural');
+      if (e instanceof ExpiredValuesError) {
+        setStatus(e.state);
+        setEditsDiscarded(true);
+      } else if (e instanceof StructuralEditError) setStatus('structural');
       // Deterministic: a retry would fail identically, so close the view.
-      else if (e instanceof UnrecognisedTokenError) setStatus('error');
+      else if (e instanceof UnrecognisedTokenError) {
+        setStatus('error');
+        setEditsDiscarded(true);
+      }
       // Anything else (a throttled or failed call) may succeed on a retry, so the
       // reviewer's edits stay on screen instead of being dropped with the view.
       else setApplyFailed(true);
@@ -479,6 +496,7 @@ export const useProtectedValues = ({
     setBaseline(null);
     setImages({});
     setApplyFailed(false);
+    setEditsDiscarded(false);
   }, []);
 
   const hide = useCallback(async () => {
@@ -509,6 +527,7 @@ export const useProtectedValues = ({
   ) : null;
 
   let notice: React.ReactNode = null;
+  const discarded = editsDiscarded ? <FormattedMessage {...messages.editsDiscardedBody} /> : null;
   if (status === 'loading') {
     notice = (
       <Box>
@@ -518,19 +537,34 @@ export const useProtectedValues = ({
   } else if (status === 'unavailable') {
     notice = (
       <Alert type="warning" header={<FormattedMessage {...messages.unavailableHeader} />}>
-        <FormattedMessage {...messages.unavailableBody} />
+        <SpaceBetween size="xxs">
+          <FormattedMessage {...messages.unavailableBody} />
+          {discarded}
+        </SpaceBetween>
       </Alert>
     );
   } else if (status === 'not_protected') {
     notice = (
       <Alert type="info">
-        <FormattedMessage {...messages.notProtectedBody} />
+        <SpaceBetween size="xxs">
+          <FormattedMessage {...messages.notProtectedBody} />
+          {discarded}
+        </SpaceBetween>
       </Alert>
     );
   } else if (status === 'expired') {
     notice = (
       <Alert type="warning" header={<FormattedMessage {...messages.expiredHeader} />}>
-        <FormattedMessage {...messages.expiredBody} />
+        <SpaceBetween size="xxs">
+          <FormattedMessage {...messages.expiredBody} />
+          {discarded}
+        </SpaceBetween>
+      </Alert>
+    );
+  } else if (status === 'error' && editsDiscarded) {
+    notice = (
+      <Alert type="error" header={<FormattedMessage {...messages.applyFailedHeader} />}>
+        <FormattedMessage {...messages.editsDiscardedBody} />
       </Alert>
     );
   } else if (status === 'error' || status === 'structural') {
