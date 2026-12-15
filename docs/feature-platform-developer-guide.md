@@ -670,10 +670,12 @@ document. The policy step retries transient Lambda errors and `HookConfigUnreada
 if it still cannot complete — the configuration unreadable, or the dispatcher failing
 again — the execution fails at every post-step point, gated or not, because assuming
 no gate was configured is the one answer that can be wrong in the dangerous
-direction. The caught error is on the
-hook state's `TaskFailed` event in the execution history, and at every point but
-`postSummarization` (where `$` is the document itself and must stay unmodified) also as
-`dispatchError` in that point's `HookResults` entry.
+direction. The caught errors are on the `TaskFailed` events of the hook state and, if
+it failed, its policy step, in the execution history. At every point but
+`postSummarization` (where `$` is the document itself and must stay unmodified) they are
+also in that point's `HookResults` entry: as `dispatchError` when the policy step
+answered, or as `error` (the hook's) and `policyError` (the policy step's) when it did
+not.
 
 A configuration row that cannot be read, or that is absent for the version a document
 names, is never treated as "no hooks registered":
