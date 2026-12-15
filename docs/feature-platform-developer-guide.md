@@ -676,8 +676,9 @@ hook state's `TaskFailed` event in the execution history, and at every point but
 `dispatchError` in that point's `HookResults` entry.
 
 A configuration row that cannot be read is never treated as "no hooks registered":
-the dispatcher raises `HookConfigUnreadable` instead. Every hook state retries it three
-times with backoff. After that, at a post-step point it reaches the policy check above,
+the dispatcher raises `HookConfigUnreadable` instead. Every hook state retries it with
+backoff: three times at a post-step point, and five times (about a minute) at
+`preprocessing`, which has no second check behind it. After that, at a post-step point it reaches the policy check above,
 which retries it again before failing the document; at `preprocessing` it fails the
 document at `PreprocessingHookFailed`, on every
 deployment whether or not a hook is registered, because a configuration that cannot be
