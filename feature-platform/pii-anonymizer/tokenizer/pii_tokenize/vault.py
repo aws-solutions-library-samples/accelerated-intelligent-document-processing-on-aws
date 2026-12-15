@@ -9,9 +9,11 @@ whole upload, whatever type later detections give it, so token equality is value
 equality within a document (a rule can confirm that the name on a proof matches
 the name in a letter without seeing either).
 
-The vault records, per token, every spelling seen with the page it was seen on,
-so restoring a value can bring back the spelling from the page a field was
-extracted from, falling back to the first spelling seen.
+The vault records, per token, up to fifty spellings seen with the page each was
+seen on (``MAX_SPELLINGS_PER_TOKEN``, which bounds the item's size), so restoring a
+value can bring back the spelling from the page a field was extracted from. A page
+whose spelling was not recorded, past that cap, falls back to the first spelling
+seen.
 
 :class:`TokenVault` is in-memory; :class:`DynamoVaultStore` persists it. Items, all
 under partition key ``documentId``:
