@@ -128,6 +128,24 @@ def standard_module(tmp_path_factory) -> Path:
     return _translate(tmp_path_factory.mktemp("std") / "m")
 
 
+@pytest.fixture(scope="module")
+def variant_trees(tmp_path_factory):
+    """``get(variant)``: that variant's generated module, translated once per
+    module (per xdist worker) and shared by every test that only reads it, rather
+    than translated again for each. A test that changes the translation's inputs
+    (a region, a monkeypatched table) or writes into the tree must call
+    ``_translate`` itself."""
+    cache: dict[str | None, Path] = {}
+
+    def get(variant: str | None) -> Path:
+        if variant not in cache:
+            out = tmp_path_factory.mktemp(f"variant-{variant or 'standard'}") / "m"
+            cache[variant] = _translate(out, variant)
+        return cache[variant]
+
+    return get
+
+
 # ----------------------------------------------- dangling dependency (govcloud)
 def _cached_terraform() -> tuple[Path, Path] | None:
     """A terraform binary and provider cache left by ``make terraform-check``."""
@@ -148,7 +166,7 @@ def _cached_terraform() -> tuple[Path, Path] | None:
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
-def test_every_depends_on_names_a_declared_resource(variant, tmp_path):
+def test_every_depends_on_names_a_declared_resource(variant, variant_trees):
     """A planned dependency must name something the module actually declares.
 
     The GovCloud transform sets ``WebUIBucket.WebsiteConfiguration`` to
@@ -157,7 +175,7 @@ def test_every_depends_on_names_a_declared_resource(variant, tmp_path):
     dependant of the bucket named an undeclared resource. The translation
     succeeded; only ``terraform validate`` refused the module.
     """
-    root = _translate(tmp_path / "m", variant)
+    root = variant_trees(variant)
     dangling = []
     for module in _modules(root):
         text = _module_text(module)
@@ -500,14 +518,14 @@ _HCL_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
 @pytest.mark.parametrize("variant", [None, "headless", "govcloud"])
-def test_the_generated_module_names_no_partition(variant, tmp_path):
+def test_the_generated_module_names_no_partition(variant, variant_trees):
     """The generated counterpart of `make check-arn-partitions`, which reads only
     the CloudFormation templates. No `arn:aws:` may appear at all; an
     `amazonaws.com` literal may appear only where the template author wrote that
     exact string (the per-partition Cognito principals, the content security
     policy), which the template gate already rules on."""
     authored = "\n".join(p.read_text() for p in _SOURCE_TEMPLATES)
-    root = _translate(tmp_path / "m", variant)
+    root = variant_trees(variant)
     problems = []
     for f in sorted(root.rglob("*.tf")):
         for n, line in enumerate(f.read_text().splitlines(), 1):
@@ -698,12 +716,14 @@ def test_each_rule_refuses_its_combination_at_plan_when_terraform_is_cached(
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
-def test_only_the_stage_destination_drops_the_log_group_arn_suffix(variant, tmp_path):
+def test_only_the_stage_destination_drops_the_log_group_arn_suffix(
+    variant, variant_trees
+):
     """#2006: in every published variant, an API Gateway stage's access-log
     destination names the log group's ARN as the provider reads it back, without
     CloudFormation's ``:*``, and every other use of a log group's ARN keeps the
     suffix (an IAM statement on a log group's streams needs it)."""
-    root = _translate(tmp_path / "m", variant)
+    root = variant_trees(variant)
     arn_use = re.compile(r"aws_cloudwatch_log_group\.[a-z0-9_]+(\[\*\])?\.arn")
     bare, suffixed = [], 0
     for module in _modules(root):
@@ -757,7 +777,7 @@ def _braced(text: str, opener: str) -> str:
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
-def test_every_security_header_the_policy_can_carry_is_set(variant, tmp_path):
+def test_every_security_header_the_policy_can_carry_is_set(variant, variant_trees):
     """#1997: the template sets every ``SecurityHeadersConfig`` member, which on
     the awscc path kept an empty object (which Cloud Control refuses on update)
     out of state. The aws mapping must carry each of them as its block, so a
@@ -767,7 +787,7 @@ def test_every_security_header_the_policy_can_carry_is_set(variant, tmp_path):
     assert "xss_protection" in members, members
     blocks = [
         block
-        for module in _modules(_translate(tmp_path / "m", variant))
+        for module in _modules(variant_trees(variant))
         for block in re.split(r"\n(?=resource |data |module )", _module_text(module))
         if block.startswith('resource "aws_cloudfront_response_headers_policy"')
     ]
@@ -799,7 +819,7 @@ _CLOUDFORMATION_BACKED = re.compile(
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
-def test_nothing_but_the_switchable_label_needs_cloudformation(variant, tmp_path):
+def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_trees):
     """Every published variant deploys where ``cloudformation:*`` is denied, once
     the label is turned off: no awscc resource (Cloud Control's actions are in the
     ``cloudformation:`` namespace), no awscc provider requirement, no other
@@ -807,7 +827,7 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, tmp_path
     on ``enable_cfn_stack_label``. A template change that adds a type with no hand
     mapping fails the translation itself; this guards the generated tree, so a
     mapper or a static file that reintroduces a CloudFormation call fails here."""
-    root = _translate(tmp_path / "m", variant)
+    root = variant_trees(variant)
     found = []
     for module in _modules(root):
         text = _module_text(module)
