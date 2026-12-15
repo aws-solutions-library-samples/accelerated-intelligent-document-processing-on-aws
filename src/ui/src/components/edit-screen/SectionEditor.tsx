@@ -637,13 +637,17 @@ const SectionEditor = ({
   // Autosave: a debounce, not a poll — it fires once, autosaveMs after the last edit.
   const saveRef = useRef(handleSave);
   saveRef.current = handleSave;
+  // Edits made while real values are shown count too: handleSave turns them into
+  // tokens before it saves, so the timer never stores a real value, and the screen's
+  // "saving your latest edits" state clears as it does for any other edit.
+  const autosavePending = hasChanges || protectedValues.pendingEdits;
   useEffect(() => {
-    if (!autosaveMs || !hasChanges || isReadOnly || isSaving) return undefined;
+    if (!autosaveMs || !autosavePending || isReadOnly || isSaving) return undefined;
     const timer = window.setTimeout(() => {
       void saveRef.current();
     }, autosaveMs);
     return () => window.clearTimeout(timer);
-  }, [autosaveMs, hasChanges, isReadOnly, isSaving, localData]);
+  }, [autosaveMs, autosavePending, isReadOnly, isSaving, localData, protectedValues.data]);
 
   const handleDiscard = () => {
     protectedValues.reset();
@@ -705,7 +709,16 @@ const SectionEditor = ({
     if (!request) return;
     setPendingFocus(request);
     if (request.sectionId && request.sectionId !== selectedSectionId && sections.some((s) => s.sectionId === request.sectionId)) {
-      setSelectedSectionId(request.sectionId);
+      const target = request.sectionId;
+      if (protectedValues.pendingEdits) {
+        // Changing section resets the real-values view. Save its edits first (as
+        // tokens); if that is refused, stay, and the view says why.
+        void saveRef.current().then((saved) => {
+          if (saved) setSelectedSectionId(target);
+        });
+      } else {
+        setSelectedSectionId(target);
+      }
     }
   }, [request?.nonce, request?.sectionId, request?.fieldPath]);
   useEffect(() => {
