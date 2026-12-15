@@ -284,7 +284,7 @@ def _check_reachability(
     every execution and records what it finds in `$.HookResults.preprocessing`.
     """
     # `use_aws_blueprints` is the flag's name since Blueprint mode served two
-    # services; a row written before the rename still says `use_aws_blueprints`.
+    # services; a row written before the rename still says `use_bda`.
     use_bda = _coerce_bool(payload.get("use_aws_blueprints", payload.get("use_bda")))
     if use_bda is None:
         return []

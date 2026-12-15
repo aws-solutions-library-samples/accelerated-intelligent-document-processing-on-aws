@@ -188,10 +188,10 @@ def from_textract_schema(schema: Any) -> Dict[str, Any]:
         schema = json.loads(schema)
     if not isinstance(schema, dict):
         raise ValueError("A blueprint schema must be a JSON object")
-    if (
-        "definitions" in schema
-        or "$defs" not in schema
-        and not _has_description_leaf(schema.get("properties"))
+    # Already BDA's dialect: it uses `definitions`, or it has no `$defs` and no
+    # field anywhere carries Textract's `description` without an `instruction`.
+    if "definitions" in schema or (
+        "$defs" not in schema and not _has_description_leaf(schema.get("properties"))
     ):
         return deepcopy(schema)
     out: Dict[str, Any] = {
@@ -216,13 +216,22 @@ def from_textract_schema(schema: Any) -> Dict[str, Any]:
 
 
 def _has_description_leaf(props: Any) -> bool:
+    """Whether any field under ``props``, at any depth, is in Textract's dialect
+    (a ``description`` and no ``instruction``), including inline nested objects
+    and array items."""
     if not isinstance(props, dict):
         return False
     for value in props.values():
-        if (
-            isinstance(value, dict)
-            and "description" in value
-            and "instruction" not in value
+        if not isinstance(value, dict):
+            continue
+        if "description" in value and "instruction" not in value:
+            return True
+        if _has_description_leaf(value.get("properties")):
+            return True
+        items = value.get("items")
+        if isinstance(items, dict) and (
+            ("description" in items and "instruction" not in items)
+            or _has_description_leaf(items.get("properties"))
         ):
             return True
     return False

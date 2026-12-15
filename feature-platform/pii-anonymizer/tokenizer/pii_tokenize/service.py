@@ -215,16 +215,21 @@ def check_configuration(
 ) -> List[str]:
     """Reasons this document cannot run in tokenize mode; empty when it can."""
     problems: List[str] = []
-    # The mode is the profile's (`use_bda`, which selects the BDA branch); the
-    # queue processor also stamps it on the document's compressed wrapper, which
-    # load_document does not keep, so the document is only a second source.
+    # The mode is the profile's (`use_aws_blueprints`, `use_bda` in a row written
+    # before the rename, which selects the Blueprint mode branch); the queue
+    # processor also stamps it on the document's compressed wrapper under both
+    # names, which load_document does not keep, so the document is only a second
+    # source. The stored row is read raw, without the migration chain, so both
+    # names are read here.
     if any(
         v is True or str(v).lower() == "true"
-        for v in (config.get("use_bda"), document.get("use_bda"))
+        for source in (config, document)
+        for v in (source.get("use_aws_blueprints"), source.get("use_bda"))
     ):
         problems.append(
-            "BDA mode sends the whole document to Bedrock Data Automation before any "
-            "point at which it could be tokenized; tokenize mode needs Pipeline mode"
+            "Blueprint mode sends the whole document to an AWS managed blueprint "
+            "service (Bedrock Data Automation or Textract Insights) before any point "
+            "at which it could be tokenized; tokenize mode needs Pipeline mode"
         )
     ocr = config.get("ocr") or {}
     backend = str(ocr.get("backend") or "textract").lower()
@@ -290,9 +295,11 @@ def run_preprocessing(
 ) -> Dict[str, Any]:
     wrapper = event.get("document")
     document = load_document(clients.s3, wrapper)
-    if isinstance(wrapper, dict) and "use_bda" in wrapper:
+    if isinstance(wrapper, dict):
         # Kept from the wrapper, which load_document discards for a compressed one.
-        document = {**document, "use_bda": wrapper["use_bda"]}
+        for key in ("use_aws_blueprints", "use_bda"):
+            if key in wrapper:
+                document = {**document, key: wrapper[key]}
     version = document.get("config_version")
     if not version or clients.config_table is None:
         raise RefusedConfiguration(

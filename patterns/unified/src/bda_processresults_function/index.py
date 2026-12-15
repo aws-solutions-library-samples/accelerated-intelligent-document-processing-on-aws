@@ -1045,9 +1045,10 @@ def process_bda_pages(
 def result_layout(bda_result_bucket: str, bda_result_prefix: str) -> ResultLayout:
     """The layout of the job whose asset results are under ``bda_result_prefix``.
 
-    Read from the job's ``job_metadata.json``, one level up. A file that cannot
-    be read gives BDA's layout, which is what this parser assumed before Textract
-    Insights existed.
+    Read from the job's ``job_metadata.json``, one level up. When that file
+    cannot be read, the result folders under the prefix are listed instead, and
+    BDA's layout is the answer only when they show no Textract Insights folder; a
+    listing that fails raises rather than guessing.
     """
     parent = "/".join(bda_result_prefix.rstrip("/").split("/")[:-1])
     try:

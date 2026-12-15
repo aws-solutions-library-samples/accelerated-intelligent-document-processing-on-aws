@@ -513,7 +513,7 @@ def detect_pattern_from_config(config: Dict[str, Any]) -> str:
     Returns:
         Pattern name (pattern-1 or pattern-2)
     """
-    # Blueprint mode is `use_aws_blueprints` (formerly `use_aws_blueprints`), which is the
+    # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), which is the
     # flag the pipeline itself branches on.
     # This used to sniff `classification.classificationMethod == "bda"` — a THIRD
     # value that key never legitimately held (its enum was

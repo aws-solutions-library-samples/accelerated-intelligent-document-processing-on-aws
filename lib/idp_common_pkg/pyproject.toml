@@ -39,7 +39,7 @@ description = "Common utilities for GenAI IDP Accelerator patterns"
 authors = [{ name = "AWS", email = "noreply@amazon.com" }]
 requires-python = ">=3.12,<3.14"
 dependencies = [
-  "boto3>=1.43.31,<2.0.0",      # Core dependency for AWS services (>=1.43.31 required by bedrock-agentcore>=1.18.1)
+  "boto3>=1.44.8,<2.0.0",       # Core dependency for AWS services (>=1.44.8 for the Amazon Textract Insights operations; bedrock-agentcore>=1.18.1 needs >=1.43.31)
   "jsonschema>=4.25.1",
   "pydantic>=2.12.0",
   "deepdiff>=6.0.0",

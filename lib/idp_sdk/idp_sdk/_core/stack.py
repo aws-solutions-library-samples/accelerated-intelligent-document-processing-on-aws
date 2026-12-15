@@ -2573,7 +2573,7 @@ def upload_local_config(
 
             # Auto-detect pattern if not provided
             if not pattern:
-                # Blueprint mode is `use_aws_blueprints` (formerly `use_aws_blueprints`), the flag the pipeline itself
+                # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), the flag the pipeline itself
                 # branches on. This used to sniff
                 # `classification.classificationMethod == "bda"` — a THIRD value
                 # that key never legitimately held (its enum was

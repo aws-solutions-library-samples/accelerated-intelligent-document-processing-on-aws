@@ -718,3 +718,30 @@ class TestRuntimeOnTextractInsights:
             self._runtime(monkeypatch, MagicMock()).invoke_data_automation_async(
                 "s3://in/k", blueprintArn="arn:bp"
             )
+
+
+@pytest.mark.unit
+def test_an_inline_nested_textract_schema_is_read_back_at_every_depth():
+    """A Textract blueprint whose nested object is inline (no $defs), as a project
+    authored outside IDP can have: the nested description must become an
+    instruction too, not be passed through as BDA's dialect."""
+    native = {
+        "class": "Invoice",
+        "properties": {
+            "vendor": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "inferenceType": "explicit",
+                        "description": "Vendor name",
+                    }
+                },
+            }
+        },
+    }
+    back = ti.from_textract_schema(native)
+    assert (
+        back["properties"]["vendor"]["properties"]["name"]["instruction"]
+        == "Vendor name"
+    )

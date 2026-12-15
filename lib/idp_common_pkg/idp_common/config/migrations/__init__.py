@@ -44,6 +44,12 @@ def _carries_a_legacy_key(config: Dict[str, Any]) -> bool:
 
     Such a configuration was written for an earlier format, whatever its stamp
     says, so it is not current input.
+
+    ``use_bda`` (relocated by ``blueprint_mode``) is deliberately not one of these
+    markers. It was the current spelling in every format up to and including the
+    current one, and it is still accepted on input, so it says nothing about which
+    format a file was written for; counting it would send a current file that
+    spells the flag the old way through ``v09_to_v010``'s value change.
     """
     return (
         _v05_legacy(config)
