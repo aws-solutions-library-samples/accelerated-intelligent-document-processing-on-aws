@@ -138,6 +138,7 @@ def test_reveal_sends_the_content_and_returns_the_providers_answer(wired):
         "content": {"name": "Jane"},
         "pageImages": {"1": "https://x"},
         "detokenization": None,
+        "pageImagesOmitted": 0,
     }
     (call,) = wired["lambda"].calls
     assert call == {
@@ -302,3 +303,16 @@ def test_a_page_id_that_is_not_a_plain_identifier_is_refused(wired, page):
     with pytest.raises(ValueError, match="plain page identifiers"):
         index.lambda_handler(event, None)
     assert wired["lambda"].calls == []
+
+
+def test_a_bad_page_id_past_the_cap_is_still_refused(wired):
+    pages = [str(n) for n in range(index.MAX_PAGES)] + ["../x"]
+    event = _event(
+        "revealProtectedValues",
+        ["Reviewer", "PiiRevealer"],
+        objectKey="doc.pdf",
+        content="{}",
+        pageIds=pages,
+    )
+    with pytest.raises(ValueError, match="plain page identifiers"):
+        index.lambda_handler(event, None)
