@@ -126,7 +126,7 @@ redaction modes in three ways:
 
 | Hook point | What the tokenizer does |
 |---|---|
-| `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `ocr.postHook` does not run the tokenizer with `onError: fail`. |
+| `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`. |
 | `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. |
 
@@ -204,7 +204,7 @@ The tokenizer reads its settings from the `args` of its `ocr.postHook` entry:
 | `comprehend_min_score` | Number from 0 to 1 | `0.5` |
 | `language_code` | `en` or `es` (the languages Comprehend PII detection supports) | `en` |
 | `builtin_patterns` | Comma list of `email`, `us_phone`, `us_ssn`, `card_number` (Luhn-checked), `dob_labelled`; or `all` or `none` | `all` |
-| `custom_patterns` | JSON list of `{"name", "pattern", "entityType"}`; a named group `value` limits the token to that group | none |
+| `custom_patterns` | JSON list of `{"name", "pattern", "entityType"}`; a named group `value` limits the token to that group | none; requires `regex` in `detection_methods`, and is refused otherwise |
 | `llm_model_id` | Bedrock model id, required when `llm` is selected | none |
 | `image_mode` | `text_only` or `masked` | `text_only` |
 
