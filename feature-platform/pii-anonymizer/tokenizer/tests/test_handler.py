@@ -83,3 +83,21 @@ def test_the_reveal_action_signs_with_the_sigv4_client(handler, monkeypatch):
     )
     handler.lambda_handler({"action": "reveal"}, _Context())
     assert seen["s3"] is handler._presign_s3
+
+
+def test_the_tokenize_action_reaches_protect_edits(handler, monkeypatch):
+    seen = {}
+    monkeypatch.setenv("REVEAL_AUDIT_TABLE_NAME", "audit")
+    monkeypatch.setattr(
+        handler.review,
+        "protect_edits",
+        lambda event, **kw: seen.update(kw) or {"tokens": []},
+    )
+    assert handler.lambda_handler({"action": "tokenize"}, _Context()) == {"tokens": []}
+    assert seen["retention_days"] == 7
+
+
+def test_an_unknown_action_raises(handler, monkeypatch):
+    monkeypatch.setenv("REVEAL_AUDIT_TABLE_NAME", "audit")
+    with pytest.raises(ValueError, match="no action 'export'"):
+        handler.lambda_handler({"action": "export"}, _Context())

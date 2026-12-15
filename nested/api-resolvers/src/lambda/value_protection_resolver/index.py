@@ -210,7 +210,9 @@ def protect_edits(event: Dict[str, Any], args: Dict[str, Any]) -> Dict[str, Any]
     _enforce_document_scope(event, object_key)
     arn = _provider_arn(object_key)
     if arn is None:
-        return {"status": "not_protected", "tokens": [e["value"] for e in cleaned]}
+        # No tokens: the edits are real values, and returning them in place of
+        # tokens would put them into the saved working copy.
+        return {"status": "not_protected"}
     result = _invoke(
         arn,
         {

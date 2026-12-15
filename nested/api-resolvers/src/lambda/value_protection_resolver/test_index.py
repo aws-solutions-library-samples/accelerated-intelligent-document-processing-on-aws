@@ -138,6 +138,20 @@ def test_a_profile_without_value_protection_reveals_nothing(wired):
     assert wired["lambda"].calls == []
 
 
+def test_edits_on_a_profile_without_value_protection_are_refused(wired):
+    wired["config"] = {"value_protection": {"enabled": False}}
+    event = _event(
+        "protectReviewEdits",
+        ["Admin", "PiiRevealer"],
+        objectKey="d",
+        edits='[{"value": "Jane Smith", "previous": "[PII_NAME_0001]"}]',
+    )
+    out = index.lambda_handler(event, None)
+    assert out == {"status": "not_protected"}
+    assert "Jane" not in str(out)
+    assert wired["lambda"].calls == []
+
+
 @pytest.mark.parametrize(
     "arn",
     [

@@ -287,7 +287,12 @@ any section that holds a token:
   tokenizer, which returns the vault's token for a value it already holds or mints a new
   one, and only the token is written into the section. That happens when you choose
   **Apply edits** or turn the view off. The draft that is saved, and autosaved, never
-  holds a real value. An edit to a field that held no token is applied as typed.
+  holds a real value. An edit to a field that held no token is applied as typed. In a
+  field that holds text around tokens, the tokens are kept when only the surrounding
+  text changed; if a restored value in it was edited, the whole field becomes one new
+  token.
+- **Rows holding tokens cannot be added or removed in this view.** The edits are then
+  not applied, and the editor says so. Add or remove rows with real values turned off.
 - **Every opening is recorded** in the extension's `RevealAuditTable`, with the
   document, the reviewer's Cognito `sub`, the action and counts, and no values. Records
   are kept for a year.

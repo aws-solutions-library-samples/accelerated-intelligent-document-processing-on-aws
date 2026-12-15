@@ -8395,6 +8395,10 @@
     "defaultMessage": "Show real values",
     "description": "Toggle in the header of the edit page's section editor, shown only to a user allowed to see real values and only when the section holds PII tokens. Switches the fields and page images from tokens such as [PII_NAME_0001] to the original values."
   },
+  "editScreen.protectedValues.structuralBody": {
+    "defaultMessage": "Rows or fields holding tokens were added or removed while real values were shown, so none of the edits made there were applied. Add or remove rows with real values turned off, then turn them on to edit the values.",
+    "description": "Body of the error shown when edits made while real values were shown added or removed rows (or other structure) holding PII tokens, which cannot be converted back to tokens."
+  },
   "editScreen.protectedValues.unresolvedBody": {
     "defaultMessage": "Some fields hold a token that could not be restored, so they show the token.",
     "description": "Extra line in the real-values notice when a model altered a token and it could not be matched to a value."
