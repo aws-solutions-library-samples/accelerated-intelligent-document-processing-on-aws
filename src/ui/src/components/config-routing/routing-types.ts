@@ -262,8 +262,8 @@ export const withRules = (routing: RoutingConfig, rules: RoutingRule[], index = 
 });
 
 /** The built-in routing rules of the system defaults that a table does not have, in their order. */
-export const missingBuiltInRules = (routing: RoutingConfig, defaults: unknown): RoutingRule[] => {
-  const present = new Set(tableOf(routing).rules.map((rule) => rule.id));
+export const missingBuiltInRules = (table: Pick<RoutingTable, 'rules'>, defaults: unknown): RoutingRule[] => {
+  const present = new Set(table.rules.map((rule) => rule.id));
   return tableOf(readRouting(defaults)).rules.filter((rule) => isBuiltIn(rule) && !present.has(rule.id));
 };
 

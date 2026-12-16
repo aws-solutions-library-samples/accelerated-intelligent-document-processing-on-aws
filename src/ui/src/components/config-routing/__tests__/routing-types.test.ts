@@ -234,16 +234,16 @@ describe('the built-in rules', () => {
       ],
     };
 
-    expect(missingBuiltInRules(readRouting(SECTION), defaults).map((rule) => rule.id)).toEqual([
+    expect(missingBuiltInRules(tableOf(readRouting(SECTION)), defaults).map((rule) => rule.id)).toEqual([
       'builtin-extraction-failed',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(readRouting({}), defaults).map((rule) => rule.id)).toEqual([
+    expect(missingBuiltInRules(tableOf(readRouting({})), defaults).map((rule) => rule.id)).toEqual([
       'builtin-extraction-failed',
       'builtin-confidence-alerts',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(readRouting({}), undefined)).toEqual([]);
+    expect(missingBuiltInRules(tableOf(readRouting({})), undefined)).toEqual([]);
   });
 });
 

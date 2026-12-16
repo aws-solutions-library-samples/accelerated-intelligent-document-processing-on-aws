@@ -1,0 +1,296 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * The Routing Rules tab of a profile with several routing tables: one widget per table in
+ * run order, the header of each (label, Runs after, order, on or off, More actions, Add
+ * routing rule), adding and deleting a table, and where a refusal from the server shows.
+ */
+
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import createWrapper, { type ContainerWrapper } from '@cloudscape-design/components/test-utils/dom';
+import { IntlProvider } from 'react-intl';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const listReviewQueues = vi.fn();
+vi.mock('../../review-queues/reviewer-assignment', () => ({ listReviewQueues: () => listReviewQueues() }));
+const graphql = vi.fn();
+vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...args: unknown[]) => graphql(...args) }) }));
+
+import RoutingLayout from '../RoutingLayout';
+import type { RoutingConfig, RoutingRule, RoutingTable } from '../routing-types';
+
+const rule = (id: string): RoutingRule => ({
+  id,
+  label: '',
+  enabled: true,
+  conditions: [],
+  actions: [{ type: 'review_queue', queue: 'default' }],
+  reason: '',
+});
+const table = (id: string, stage: string, extra: Partial<RoutingTable> = {}): RoutingTable => ({
+  id,
+  stage,
+  hit_policy: 'FIRST',
+  engine: 'builtin',
+  rules: [],
+  default_outcome: { actions: [], reason: '' },
+  ...extra,
+});
+const SECTION: RoutingConfig = {
+  tables: [
+    table('review-routing', 'after_policy_rule_validation', { rules: [rule('claims')] }),
+    table('statement-checks', 'post_classification', { enabled: false }),
+    table('ocr-quality', 'post_ocr', { label: 'OCR quality', order: 20 }),
+    table('escalate', 'post_rule_validation'),
+  ],
+  max_consecutive_placements: 3,
+};
+
+const renderTab = async (props: Partial<React.ComponentProps<typeof RoutingLayout>> = {}) => {
+  const onChange = vi.fn();
+  render(
+    <IntlProvider locale="en">
+      <RoutingLayout
+        routing={SECTION}
+        onChange={onChange}
+        readOnly={false}
+        reviewRoutingEnabled
+        policyRuleValidationEnabled
+        onOpenProcessingSettings={vi.fn()}
+        profileName="claims"
+        {...props}
+      />
+    </IntlProvider>,
+  );
+  if (!props.readOnly) await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
+  await act(async () => {});
+  return onChange;
+};
+
+const wrapper = () => createWrapper(document.body);
+// The widget of each table, in the order shown: the containers whose header is a table's.
+const widgets = (): ContainerWrapper[] =>
+  wrapper()
+    .findAll('[data-testid="routing-table"]')
+    .map((element) => element.findContainer()!);
+const titles = (): string[] =>
+  widgets().map((widget) => widget.findHeader()!.findHeader()!.findHeadingText().getElement().textContent ?? '');
+const widget = (title: string): ContainerWrapper => widgets()[titles().indexOf(title)];
+const last = (onChange: ReturnType<typeof vi.fn>): RoutingConfig => onChange.mock.calls.at(-1)![0] as RoutingConfig;
+const tableIn = (routing: RoutingConfig, id: string): RoutingTable => routing.tables.find((entry) => entry.id === id)!;
+const menu = (title: string) => widget(title).findHeader()!.findButtonDropdown()!;
+const labelInput = () =>
+  wrapper()
+    .findAllInputs()
+    .find((input) => input.findNativeInput().getElement().getAttribute('aria-label') === 'Table label')!;
+const openModals = () =>
+  wrapper()
+    .findAllModals()
+    .filter((modal) => modal.isVisible());
+
+beforeEach(() => {
+  listReviewQueues.mockReset().mockResolvedValue([{ id: 'default', name: 'Default', isDefaultQueue: true, enabled: true }]);
+  graphql.mockReset();
+});
+
+describe('the routing tables', () => {
+  it('are listed in the order they run: by stage, then order, with off tables last', async () => {
+    await renderTab();
+
+    expect(titles()).toEqual(['OCR quality', 'escalate', 'review-routing', 'statement-checks']);
+  });
+
+  it('each say when they run, and a hook-point table its order', async () => {
+    await renderTab();
+    const runsAfter = (title: string): string => widget(title).findHeader()!.findSelect()!.findTrigger().getElement().textContent ?? '';
+    const order = (title: string) => widget(title).findHeader()!.findInput();
+
+    expect(runsAfter('OCR quality')).toBe('OCR');
+    expect(runsAfter('escalate')).toBe('Policy rule validation');
+    expect(runsAfter('review-routing')).toBe('Review Routing step');
+    expect(order('OCR quality')!.getInputValue()).toBe('20');
+    expect(order('escalate')!.getInputValue()).toBe('100');
+    // The Review Routing step runs one table and ignores order.
+    expect(order('review-routing')).toBeNull();
+  });
+
+  it('show the placement limit with the table of the Review Routing step only', async () => {
+    await renderTab();
+
+    expect(within(widget('review-routing').getElement()).queryByText('Maximum placements in a row')).toBeTruthy();
+    expect(within(widget('OCR quality').getElement()).queryByText('Maximum placements in a row')).toBeNull();
+  });
+});
+
+describe('the header of a table', () => {
+  it('moves the table to another stage', async () => {
+    const onChange = await renderTab();
+    const select = widget('escalate').findHeader()!.findSelect()!;
+
+    act(() => select.openDropdown());
+    act(() => select.selectOptionByValue('post_ocr', { expandToViewport: true }));
+
+    expect(tableIn(last(onChange), 'escalate')).toMatchObject({ stage: 'post_ocr' });
+    expect(last(onChange).tables).toHaveLength(4);
+  });
+
+  it('changes the order only to a whole number', async () => {
+    const onChange = await renderTab();
+    const input = widget('OCR quality').findHeader()!.findInput()!;
+
+    act(() => input.setInputValue('2.5'));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText('Enter a whole number. Lower runs first.')).toBeTruthy();
+    act(() => input.setInputValue('5'));
+    expect(tableIn(last(onChange), 'ocr-quality')).toMatchObject({ order: 5 });
+  });
+
+  it('turns the table off and on', async () => {
+    const onChange = await renderTab();
+
+    act(() => widget('escalate').findHeader()!.findToggle()!.findNativeInput().click());
+    expect(tableIn(last(onChange), 'escalate')).toMatchObject({ enabled: false });
+    act(() => widget('statement-checks').findHeader()!.findToggle()!.findNativeInput().click());
+    expect(tableIn(last(onChange), 'statement-checks')).toMatchObject({ enabled: true });
+  });
+
+  it('edits the label, and drops it when it is emptied', async () => {
+    const onChange = await renderTab();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the label of escalate' }));
+    act(() => labelInput().setInputValue('  Escalate  '));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(tableIn(last(onChange), 'escalate').label).toBe('Escalate');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the label of OCR quality' }));
+    act(() => labelInput().setInputValue(''));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(Object.keys(tableIn(last(onChange), 'ocr-quality'))).not.toContain('label');
+  });
+
+  it('offers the DMN import and exports and the deleting of the table; restoring built-in rules at the Review Routing step only', async () => {
+    await renderTab();
+    const items = (title: string): string[] => {
+      act(() => menu(title).openDropdown());
+      const found = menu(title)
+        .findItems()
+        .map((item) => item.getElement().getAttribute('data-testid') ?? '');
+      // A second click closes the menu.
+      act(() => menu(title).openDropdown());
+      return found;
+    };
+
+    expect(items('review-routing')).toEqual(['import', 'export-1.5', 'export-1.3', 'restore', 'delete-table']);
+    expect(items('OCR quality')).toEqual(['import', 'export-1.5', 'export-1.3', 'delete-table']);
+  });
+
+  it('adds a routing rule with no action at a hook point', async () => {
+    const onChange = await renderTab();
+
+    fireEvent.click(within(widget('OCR quality').getElement()).getByRole('button', { name: 'Add routing rule' }));
+    const [modal] = openModals();
+    act(() => {
+      fireEvent.change(modal.findContent().findAll('input')[0].getElement(), { target: { value: 'poor-read' } });
+    });
+    fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Save routing rule' }));
+
+    expect(tableIn(last(onChange), 'ocr-quality').rules).toEqual([
+      { id: 'poor-read', label: '', enabled: true, conditions: [], actions: [], reason: '' },
+    ]);
+  });
+});
+
+describe('adding and deleting a table', () => {
+  it('adds an empty table after policy rule validation', async () => {
+    const onChange = await renderTab();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add routing table' }));
+
+    expect(last(onChange).tables.at(-1)).toMatchObject({ id: 'routing-table-5', stage: 'post_rule_validation', enabled: true });
+  });
+
+  it('deletes a table once the deletion is confirmed', async () => {
+    const onChange = await renderTab();
+
+    act(() => menu('escalate').openDropdown());
+    act(() => menu('escalate').findItemById('delete-table')!.click());
+    const [confirmation] = openModals();
+    expect(confirmation.findHeader().getElement().textContent).toBe('Delete routing table escalate?');
+    fireEvent.click(within(confirmation.getElement()).getByRole('button', { name: 'Delete' }));
+
+    expect(last(onChange).tables.map((entry) => entry.id)).toEqual(['review-routing', 'statement-checks', 'ocr-quality']);
+  });
+
+  it('keeps the only table of a profile', async () => {
+    await renderTab({ routing: { ...SECTION, tables: [SECTION.tables[0]] } });
+
+    act(() => menu('review-routing').openDropdown());
+    const item = menu('review-routing').findItemById('delete-table')!.getElement();
+    expect(item.matches('[aria-disabled="true"]') || item.querySelector('[aria-disabled="true"]') !== null).toBe(true);
+  });
+});
+
+describe('what is wrong with where a table runs', () => {
+  it('is a second table on at the Review Routing step', async () => {
+    await renderTab({
+      routing: { ...SECTION, tables: [...SECTION.tables, table('second-review', 'after_policy_rule_validation')] },
+    });
+
+    expect(within(widget('second-review').getElement()).getByText(/The Review Routing step runs one table/)).toBeTruthy();
+    expect(within(widget('review-routing').getElement()).queryByText(/The Review Routing step runs one table/)).toBeNull();
+  });
+
+  it('is a table after OCR in Blueprint mode', async () => {
+    await renderTab({ blueprintMode: true });
+
+    expect(within(widget('OCR quality').getElement()).getByText(/which has no OCR step/)).toBeTruthy();
+    expect(within(widget('escalate').getElement()).queryByText(/Blueprint mode/)).toBeNull();
+  });
+});
+
+describe('what the server refused', () => {
+  it('shows on the table it names', async () => {
+    const refusal = "Routing table 'ocr-quality', rule 'r': the action type 'run_from' is not supported";
+    await renderTab({ serverError: refusal });
+
+    expect(within(widget('OCR quality').getElement()).getByText(refusal)).toBeTruthy();
+    expect(within(widget('review-routing').getElement()).queryByText(refusal)).toBeNull();
+  });
+
+  it('shows above the tables when it is about the section', async () => {
+    const refusal = 'The routing section must hold exactly one table; it holds 4';
+    await renderTab({ serverError: refusal });
+
+    expect(screen.getByText('The configuration was not saved: the routing section was refused')).toBeTruthy();
+    expect(widgets().some((entry) => within(entry.getElement()).queryByText(refusal))).toBe(false);
+  });
+});
+
+describe('importing a DMN file into one table', () => {
+  it('replaces that table’s routing rules and keeps where it runs', async () => {
+    const imported = {
+      tables: [{ id: 'from-file', stage: 'after_policy_rule_validation', rules: [rule('imported')], default_outcome: { actions: [] } }],
+    };
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(imported), xml: null } } });
+    const onChange = await renderTab();
+
+    act(() => menu('OCR quality').openDropdown());
+    act(() => menu('OCR quality').findItemById('import')!.click());
+    const input = within(widget('OCR quality').getElement()).getByLabelText('DMN file to import') as HTMLInputElement;
+    const file = new File(['<definitions/>'], 'quality.dmn', { type: 'application/xml' });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    fireEvent.click(within(openModals()[0].getElement()).getByRole('button', { name: 'Replace' }));
+
+    expect(tableIn(last(onChange), 'ocr-quality')).toMatchObject({
+      id: 'ocr-quality',
+      stage: 'post_ocr',
+      order: 20,
+      rules: [rule('imported')],
+    });
+    expect(last(onChange).tables.map((entry) => entry.id)).toEqual(['review-routing', 'statement-checks', 'ocr-quality', 'escalate']);
+  });
+});
