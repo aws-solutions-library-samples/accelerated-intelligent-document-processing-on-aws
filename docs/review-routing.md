@@ -62,7 +62,9 @@ extracted values, confidence alerts, missing required fields, sections whose
 extraction failed, the classes of the document's sections, and the verdicts of
 [policy rules](./rule-validation.md). A document the table sends to a queue stops
 there (status `HITL_IN_PROGRESS`) until its review ends; a document it does not
-send to a queue goes on to summarization.
+send to a queue goes on to summarization. A routing rule can also run the document
+again from an earlier step under another configuration profile (see
+[Outcomes](#outcomes)).
 
 A profile that has never been edited routes as the
 [built-in routing rules](#the-built-in-routing-rules) say: a document with a
@@ -89,6 +91,9 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 
 A Default queue whose settings cannot be read for a moment (a throttled or timed-out
 read) is not taken for a queue that is off: the step is retried.
+
+The same conditions decide whether a routing rule can run a document again under
+another profile (see [Outcomes](#outcomes)).
 
 ## The Review Routing switch
 
@@ -369,6 +374,13 @@ choice:
   [Review Queues](./review-queues.md#creating-a-queue)). A save is refused when a
   routing rule names a queue that does not exist.
 - **No review** (`actions: []`). Processing continues with summarization.
+- **Run again under another profile** (`actions: [{type: run_from, start_at:
+  <step>, profile: <name>}]`). The run ends at the Review Routing step, and the
+  document runs again from `start_at` under the profile `profile`. See
+  [Running a document again under another profile](#running-a-document-again-under-another-profile).
+  The Routing Rules tab doesn't edit this action yet: write it in the configuration
+  or in a DMN file. The tab keeps the action as written unless you change that
+  outcome.
 
 The **default outcome** is what a document that matches no routing rule gets. It
 has the same two parts as a routing rule's, actions and a reason, and it is "No
@@ -381,6 +393,56 @@ values the routing rule read, the [reason](#the-reason) and the
 shows **Review queue** (with the routing rule under the queue's name) and **Routing
 reason**, and `review/status.json` carries `routed_by` (see
 [Review status for downstream consumers](./review-queues.md#review-status-for-downstream-consumers)).
+
+### Running a document again under another profile
+
+A `run_from` action suits a document the first profile handles poorly, such as a
+low-quality scan that a profile with a larger model reads better. The document
+keeps its id, its input file and its row in the document list.
+
+`start_at` is the step the document runs again from:
+
+| `start_at` | Kept from the first run | Done again under the new profile |
+|---|---|---|
+| `classification` | OCR | Classification and the steps after it |
+| `extraction` | OCR, classification | Extraction and the steps after it |
+| `assessment` | OCR, classification, extraction | Assessment and the steps after it |
+| `policy_rule_validation` | Everything before policy rule validation | Policy rule validation, Review Routing, summarization, evaluation |
+
+In Blueprint mode `policy_rule_validation` is the one start, because one call does
+OCR, classification and extraction.
+
+What happens:
+
+1. The Review Routing step checks that the document can run again there. The
+   profile must exist, process in the same mode (Pipeline or Blueprint) and have no
+   preprocessing hook, which a later start would skip. The first run's output for
+   the earlier steps must be there.
+2. The run ends with status `QUEUED`. Summarization, evaluation, the postprocessing
+   hook and the post-processing Lambda don't run on it.
+3. The run that follows starts from `start_at` under the new profile, at that
+   profile's published revision. Its outputs from `start_at` on replace the first
+   run's, and its Review Routing step routes the document with the new profile's
+   table.
+
+The document's token and page usage carries over, so the document's cost covers
+both runs. The usage report counts a run's own usage once. The document's
+history gets **Run again by a routing rule**, with the step, both profiles and the
+routing rule.
+
+A document runs again once per chain. On the run that follows, a routing rule
+whose action is `run_from` is skipped, and evaluation goes on to the next routing
+rule. A default outcome whose action is `run_from` counts as no review there. The
+run after a completed review skips `run_from` outcomes too, so a reviewed document
+isn't extracted again under another profile.
+
+When the check in step 1 fails, the document goes to the Default queue, and the
+reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
+or changed after the routing rule was saved. When the profile changes in the
+moment between the end of the run and the start of the next one, the document
+ends as `FAILED` with the reason, and you can reprocess it.
+
+A document submitted by a Test Studio run isn't run again, as it isn't held either.
 
 ## The reason
 
@@ -489,6 +551,7 @@ The Review Routing step never drops a document that a routing rule sent to revie
 | The routing rule's queue has been deleted | The document goes to the Default queue | `queue_missing` |
 | The routing rule's queue is disabled | The document goes to the Default queue | `queue_disabled` |
 | The table or the document's results could not be evaluated | A document that has not been reviewed goes to the Default queue | `evaluation_error` |
+| A `run_from` outcome names a profile the document can't run again under | The document goes to the Default queue | `rerun_unavailable` |
 
 The reviewer sees why the document is in the Default queue. **Routing rules that
 use this queue** on a queue's page, and the confirmation dialog when you delete a
@@ -696,9 +759,11 @@ it can be reviewed or edited in a DMN modeler and kept in version control.
 The file holds one decision with one decision table, hit policy `FIRST`. Each
 input column is one input of this page written as a call (`reviewed`,
 `field_value("Invoice:GrossTotal","any")`, `class_present("Bank-checks")`), and
-each row is a routing rule. The outputs are `outcome` (`queue` or `no_review`),
-`queue` (the queue id) and `reason` (the reason as written, with its
-placeholders), and an export always writes all of them. A disabled routing rule is kept
+each row is a routing rule. The outputs are `outcome` (`queue`, `no_review` or
+`run_from`), `queue` (the queue id) and `reason` (the reason as written, with its
+placeholders), and an export writes these three. A table with a `run_from` action
+has two more outputs, `start_at` and `profile`, which are empty for the other
+outcomes. A disabled routing rule is kept
 in the file and marked. Exporting a table and importing the file gives the same
 routing rules, in the same order. `max_consecutive_placements` is not part of the
 table and is not in the file.
@@ -713,8 +778,11 @@ refuses, naming the construct:
   an invocation, a relation, a list, a function);
 - a hit policy other than `FIRST`, or an aggregation;
 - an input expression that is not one of the [inputs](#inputs);
-- outputs other than `outcome`, `queue` and `reason` in that order, or `outcome`
-  and `queue` alone, and an `outcome` that is neither `"queue"` nor `"no_review"`;
+- outputs other than `outcome`, `queue` and `reason` in that order, those three
+  then `start_at` and `profile`, or `outcome` and `queue` alone;
+- an `outcome` other than `"queue"`, `"no_review"` and `"run_from"`, a `"run_from"`
+  row with a queue or without the `start_at` and `profile` outputs, and a
+  `start_at` or `profile` on another outcome;
 - a cell that is not one of the [tests](#tests) of this page;
 - a file with a DTD or an entity declaration, a file larger than 512 KB, or more
   routing rules than a table can hold.
@@ -736,7 +804,7 @@ Checked when a profile is saved:
 | Label | 200 bytes |
 | Path | 128 bytes |
 | Test | 256 bytes |
-| Actions per outcome | 1, of type `review_queue` |
+| Actions per outcome | 1, of type `review_queue` or `run_from` |
 | Reason, as written | 500 bytes |
 | Placeholders in a reason | 10 |
 | The `routing` section | 64 KB |
@@ -744,6 +812,19 @@ Checked when a profile is saved:
 The table's `stage` is `after_policy_rule_validation`, its hit policy `FIRST`
 and its engine `builtin`; other values are refused. A reason on an outcome that
 names no review queue is refused, since nobody would read it.
+
+A `run_from` action is refused when:
+
+- it names no profile, or names the profile it is saved in;
+- the profile doesn't exist, or is outside your configuration scope;
+- the profile processes in the other mode, or has a preprocessing hook;
+- `start_at` isn't `classification`, `extraction`, `assessment` or
+  `policy_rule_validation`, or isn't a step of this profile's mode;
+- it names a queue, or has `overrides`, which aren't supported yet.
+
+A `run_from` action works where the table is evaluated, so it needs the same
+conditions as a hold (see [When a document is held](#when-a-document-is-held)). A
+document runs again at most once per chain.
 
 Applied when a document is placed, so that the review record stays small:
 
@@ -838,7 +919,7 @@ routing:
               aggregate: any         # any | all | count, for inputs that are lists
               test: "> 1000"
           actions:                   # What happens to a matching document; [] = not reviewed
-            - type: review_queue     # The only action type
+            - type: review_queue     # review_queue | run_from
               queue: approvals       # A review queue id
           reason: "Invoice total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the total against the line items."
         - id: packages-without-a-check
@@ -854,6 +935,16 @@ routing:
             - type: review_queue
               queue: specialist
           reason: "The package has no bank check. Ask the applicant for one."
+        - id: rescan-with-a-larger-model
+          label: Many confidence alerts
+          enabled: true
+          conditions:
+            - input: confidence_alert_count
+              test: "> 5"
+          actions:
+            - type: run_from         # End this run and run the document again
+              start_at: extraction   # classification | extraction | assessment | policy_rule_validation
+              profile: careful       # Another profile of the same processing mode
         - id: builtin-extraction-failed
           label: Failed extractions
           enabled: true
@@ -906,8 +997,8 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 
 | `reason` | Decision | Meaning |
 |---|---|---|
-| `rule` | `hold` or `continue` | A routing rule matched; `rule` names it |
-| `default_outcome` | `hold` or `continue` | No routing rule matched |
+| `rule` | `hold`, `continue` or `rerun` | A routing rule matched; `rule` names it |
+| `default_outcome` | `hold`, `continue` or `rerun` | No routing rule matched |
 | `test_studio` | `continue` | The document belongs to a Test Studio run |
 | `no_review_store` | `continue` | The stack has no review queues (a headless deployment) |
 | `hitl_off` | `continue` | Review Routing is off for the profile |
@@ -917,6 +1008,9 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 | `unplanned_finalize` | `continue` | The run follows a completed review and carries no run plan |
 | `placement_limit` | `continue` | The document reached **Maximum placements in a row** |
 | `evaluation_error` | `hold` or `continue` | The table or the document's results could not be evaluated |
+| `rerun_unavailable` | `hold` | A `run_from` outcome named a profile the document can't run again under |
+
+A `rerun` line also names the step and the profile (`start_at=`, `profile=`).
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
@@ -925,7 +1019,8 @@ rule's id and the kind of error.
 
 | Metric | Meaning |
 |---|---|
-| `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue` or `rejected` |
+| `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue`, `rejected` or `rerun` |
+| `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it. The document ends as `FAILED` |
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |

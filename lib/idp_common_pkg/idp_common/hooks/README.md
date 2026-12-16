@@ -193,7 +193,7 @@ input's `runPlan`, so a hook can tell the runs apart:
 
 | Field | Value |
 |---|---|
-| `runKind` | `new_upload`, `reprocess`, `saved_edits`, `review_completed`, `review_rejected`, `review_skipped`, `sent_back`, `restart_failed` or `legacy_review`; `unplanned` when the run has no plan |
+| `runKind` | `new_upload`, `reprocess`, `saved_edits`, `review_completed`, `review_rejected`, `review_skipped`, `sent_back`, `restart_failed`, `legacy_review` or `routing_rerun`; `unplanned` when the run has no plan |
 | `startStep` | The step the run started at (`beginning`, `classification`, `extraction`, `assessment`, `policy_rule_validation`, `summarization`, `evaluation`, or `apply_review_changes`); `beginning` when the run has no plan |
 | `reviewed` | `true` when the document's review was completed and this run does not extract again; `false` otherwise |
 

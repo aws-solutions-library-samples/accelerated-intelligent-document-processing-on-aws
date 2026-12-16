@@ -264,7 +264,7 @@ configuration:
 |---|---|
 | The document's profile at the revision it was processed with | Every step whose inputs the document has |
 | Another revision of the document's profile | Every step, unless that revision has an enabled preprocessing hook or a different processing mode; then only the beginning |
-| Another profile | The beginning only |
+| Another profile | Any step, unless that profile has an enabled preprocessing hook or a different processing mode; then only the beginning |
 
 The Reprocess dialog greys out a step that is not available and says why. The
 runs that follow a review (completing it, removing it, sending the document back)

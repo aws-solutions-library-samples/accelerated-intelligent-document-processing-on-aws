@@ -122,6 +122,7 @@ The model refuses combinations that cannot be meant:
 | `review_completed` | `apply_review_changes`, or `extraction` when sections are extracted again first |
 | `review_rejected` | `rejected` |
 | `review_skipped` | `policy_rule_validation` |
+| `routing_rerun` | `classification`, `extraction`, `assessment` or `policy_rule_validation` (`ROUTING_RERUN_STARTS`) |
 | `reprocess`, `saved_edits`, `sent_back`, `restart_failed` | Any step or alias |
 
 `reviewed` can be true only for a start that does not extract or assess again
@@ -348,6 +349,15 @@ only that stage: the field, and the files. Process Changes calls it.
 result, the summary and the evaluation. The run that follows a review starts after
 extraction and writes over its own files.
 
+`requeue_for_later_start(document, start, *, sections, document_service, s3,
+input_bucket, output_bucket, version, revision, source, mapping_prefix,
+before_delete=None)` is the whole write of a later start on a tracked document:
+`clear_for_start`, status `QUEUED` with no start, completion or execution, the
+profile and revision the run is pinned to, no review results of the last
+processing, the row written and what was cleared removed from it. The earlier
+outputs and the document's metering stay. `ReprocessService` and
+`RoutingRerunSender` both call it.
+
 ## Eligibility
 
 `check(request, context)` answers whether one document can be queued, and never
@@ -368,9 +378,9 @@ document as loaded. Check a whole selection before queueing any of it.
 | `UNKNOWN_STEP` | The start or a skip value is not in the step list, or the start is an internal one |
 | `STEP_NOT_IN_MODE` | The step does not exist in the document's mode and has no alias there |
 | `OUTPUT_MISSING` | The start needs the output of an earlier required step that the document lacks |
-| `OTHER_PROFILE_BEGINNING_ONLY` | Another profile is asked for and the start is not `beginning` |
-| `REVISION_HAS_PREPROCESSING_HOOK` | Another revision is asked for, the start is not `beginning`, and that revision has an enabled preprocessing hook |
-| `REVISION_CHANGES_MODE` | As above, and that revision processes in the other mode |
+| `OTHER_PROFILE_BEGINNING_ONLY` | Another profile is asked for, the start is not `beginning`, and that profile's configuration cannot be read |
+| `REVISION_HAS_PREPROCESSING_HOOK` | Another revision or another profile is asked for, the start is not `beginning`, and that configuration has an enabled preprocessing hook |
+| `REVISION_CHANGES_MODE` | As above, and that configuration processes in the other mode |
 
 - The checks run in the table's order, and the first that refuses is the answer.
 - `MALWARE_GATE` applies to every kind and fails closed: a run does not go back
@@ -379,9 +389,10 @@ document as loaded. Check a whole selection before queueing any of it.
   `extraction` and `assessment` need a class on every page (Pipeline mode) and at
   least one section; `assessment` and every later step need the extraction result
   of every section that is not excluded.
-- The profile and revision rules apply to the `reprocess` kind only. The other
-  kinds keep the revision the document is pinned to. No revision named means the
-  profile's published revision.
+- The profile and revision rules apply to the `reprocess` and `routing_rerun`
+  kinds (`KINDS_THAT_CHOOSE_A_CONFIGURATION`). The other kinds keep the revision
+  the document is pinned to. No revision named means the profile's published
+  revision, and the rules read the configuration at that revision.
 
 `resolve_resume(document, config, mode)` returns the first step that has no
 output, and the sections to extract again:
@@ -449,6 +460,7 @@ message_id = send_run(
 | `FinalizeSender`, a completed review | `review_completed` | `apply_review_changes`, or `extraction` for the review item's `restart_sections` | `ReviewFinalize` | The policy rule validation result, the summary and the evaluation, on the queued document; for an extraction start also the fields of the sections it extracts again. Fields only (`keep_objects`) |
 | `FinalizeSender`, a rejected review | `review_rejected` | `rejected` | `ReviewFinalize` | Nothing |
 | `FinalizeSender`, a removed or skipped review | `review_skipped` | `policy_rule_validation` | `ReviewFinalize` | As a completed review |
+| `RoutingRerunSender`, from the workflow tracker after a routing rule's `run_from` outcome | `routing_rerun` | The outcome's `start_at` | `DocumentRunRequested`, with a `ResubmitIdempotencyToken` from the run that asked | As a later-start reprocess (`requeue_for_later_start`) |
 
 ## Reprocess
 
@@ -524,7 +536,7 @@ order:
 | Run | Profile | Revision |
 |---|---|---|
 | Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for every caller; for a document with no recorded profile, the profile a prefix or attribute mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
-| Reprocess from a later step | The document's own. Naming another is refused (`OTHER_PROFILE_BEGINNING_ONLY`), and prefix mappings are not consulted | The named revision, else the profile's published revision, else the pinned one |
+| Reprocess from a later step | The document's own, and prefix mappings are not consulted. Another profile can be named when eligibility allows it (same processing mode, no preprocessing hook); it is assigned as a start from the beginning that names it would be, and a mapping that assigns a different profile refuses the document (`OTHER_PROFILE_BEGINNING_ONLY`) | The named revision, else the profile's published revision, else the pinned one |
 | Send-back, restart of a failed run | The document's own | The pinned one. `version` and `revision` are ignored |
 
 The plan the service sends has the `kind` of the origin (`reprocess`,
@@ -598,6 +610,36 @@ queued), and `PrefixMappingApplied` (with `Prefix`), `PrefixMappingConflict`
 `AttributeLookupSyncFailed`, with the meanings they have at upload. The last
 is reported by `DocumentDynamoDBService.create_document` through its
 `on_lookup_sync_failure` callback.
+
+## The run a routing rule asks for
+
+`routing_rerun.py` is the run plan half of a routing rule's `run_from` action
+(see [Routing](../review_queues/README.md#routing-both-processing-modes)). The
+Review Routing step answers `rerun`, the state machine ends the run with the
+document `QUEUED` and the step's `rerun` block in the execution output, and the
+workflow tracker queues the run that follows once it has written the old run's
+tracking row.
+
+- `rerun_check(document, manager)` returns `check(start_at, profile)`: the
+  eligibility message, or `""` when the document can run again there. It runs
+  `eligibility.check` with the kind `routing_rerun` against the document as it
+  is, and refuses a start that resolves to the beginning in the document's mode.
+  The routing step asks it before it ends the run.
+- `rerun_of(output)` reads the `rerun` block (`RerunRequest`: `start_at`,
+  `profile`, `routed_by`) from an execution output, `None` when there is none.
+- `followed_by_another_run(document_service, key, execution_arn)` is true when the
+  tracking row names another execution: a redelivered event whose next run has
+  started, which the tracker answers by writing nothing.
+- `RoutingRerunSender.send(key, request, *, execution_arn, run_id, at_ms)` reads
+  the row, checks again (a refusal raises `RerunRefused` and changes nothing),
+  clears and writes the row through `requeue_for_later_start` under the new
+  profile at its published revision (`config_source` `explicit-request`), and sends
+  a `routing_rerun` plan with `rerun_token(execution_arn)` as the
+  `ResubmitIdempotencyToken`, so the queue processor names the execution after the
+  run that asked and a repeated send starts nothing new. It records
+  `rerun_by_routing` in the document history, keyed on the token, with the start,
+  both profiles and the routing decision. The document keeps its metering, which
+  the queue processor carries into the run's baseline.
 
 ## The processing mode
 

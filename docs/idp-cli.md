@@ -1358,8 +1358,9 @@ and refuse the same requests. See
   `policy_rule_validation`, `summarization`, `evaluation`); repeat for several. A
   skipped step keeps the output it has
 - `--config-profile`: Configuration profile to process the documents under (default:
-  the profile each document was processed with). Another profile starts at the
-  beginning only. (`--profile` is the AWS profile on every command.)
+  the profile each document was processed with). A profile with a preprocessing hook
+  or another processing mode starts at the beginning only. (`--profile` is the AWS
+  profile on every command.)
 - `--config-revision`: Revision of `--config-profile` to process the documents under
 - **Document Source** (choose ONE):
   - `--document-ids`: Comma-separated document IDs
