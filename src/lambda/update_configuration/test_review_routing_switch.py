@@ -182,12 +182,56 @@ def test_a_rewrite_that_changes_a_blueprint_profiles_classes_marks_it_for_sync(
         return item.get("BdaSyncStatus")
 
     deploy(first)
-    manager.set_bda_sync_status("bp", "synced")
+    manager.table.update_item(
+        Key={"Configuration": "Config#bp"},
+        UpdateExpression="SET BdaProjectArn = :a, BdaSyncStatus = :s",
+        ExpressionAttributeValues={":a": "arn:project", ":s": "synced"},
+    )
     deploy(first)
     assert status("bp") == "synced"
     deploy(second)
     assert status("bp") == "needs-sync"
     assert status("pipe") is None
+
+
+@pytest.mark.unit
+def test_marking_for_sync_needs_a_linked_project_and_never_fails_the_deployment(
+    manager, monkeypatch
+):
+    """An unsynced profile has nothing to mark, and a failure to mark one is
+    logged rather than failing the stack update (the configuration is saved)."""
+    one = [{"$id": "A", "type": "object", "properties": {}}]
+    two = one + [{"$id": "B", "type": "object", "properties": {}}]
+
+    def deploy(classes):
+        _deploy(
+            monkeypatch,
+            "Update",
+            managed={
+                "bp": {"managed": True, "use_aws_blueprints": True, "classes": classes}
+            },
+        )
+
+    deploy(one)
+    deploy(two)
+    item = manager.table.get_item(Key={"Configuration": "Config#bp"})["Item"]
+    assert "BdaSyncStatus" not in item
+
+    manager.table.update_item(
+        Key={"Configuration": "Config#bp"},
+        UpdateExpression="SET BdaProjectArn = :a",
+        ExpressionAttributeValues={":a": "arn:project"},
+    )
+    from idp_common.config.configuration_manager import ConfigurationManager
+
+    def boom(self, version, status):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr(ConfigurationManager, "set_bda_sync_status", boom)
+    deploy(one)  # _deploy asserts the custom resource reported SUCCESS
+    assert [c["$id"] for c in manager.get_configuration("Config", "bp").classes] == [
+        "A"
+    ]
 
 
 def _switch(manager, name: str) -> bool:

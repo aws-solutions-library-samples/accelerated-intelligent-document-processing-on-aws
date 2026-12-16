@@ -1295,11 +1295,21 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                             if _blueprint_classes_changed(existing_config, config):
                                 # The linked project still holds blueprints built
                                 # from the old classes; say so where the UI looks.
-                                manager.set_bda_sync_status(version, "needs-sync")
-                                logger.info(
-                                    f"Set bdaSyncStatus=needs-sync on {version}: "
-                                    "its classes changed in Blueprint mode"
-                                )
+                                # Advisory, so a failure here never fails the stack.
+                                try:
+                                    if manager.get_bda_project_arn(version):
+                                        manager.set_bda_sync_status(
+                                            version, "needs-sync"
+                                        )
+                                        logger.info(
+                                            f"Set bdaSyncStatus=needs-sync on {version}: "
+                                            "its classes changed in Blueprint mode"
+                                        )
+                                except Exception as sync_err:
+                                    logger.warning(
+                                        f"Could not mark {version} as needing sync: "
+                                        f"{sync_err}"
+                                    )
                         else:  # new config
                             manager.save_configuration(
                                 "Config",

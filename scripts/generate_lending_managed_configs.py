@@ -92,13 +92,15 @@ def render(name: str, preset_text: str) -> str:
     if not (len(value) >= 2 and value.startswith('"') and value.endswith('"')):
         raise ValueError(f"{PRESET} notes must be one double-quoted line")
     lines[notes_lines[0]] = f"notes: {_quoted(notes)}\n"
-    body = re.sub(
+    body, substituted = re.subn(
         r"^use_aws_blueprints: false\n",
         mode,
         "".join(lines),
         count=1,
         flags=re.MULTILINE,
     )
+    if substituted != 1:
+        raise ValueError(f"{PRESET} mode line must end with a newline")
     # The licence header stays first, as in every other file.
     licence = ""
     while body.startswith(("# Copyright", "# SPDX-License-Identifier")):
