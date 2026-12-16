@@ -324,6 +324,16 @@ def _reading(endpoint: Endpoint, value: Any) -> Any:
     return _as_date(value)
 
 
+def reading(kind: str, value: Any) -> Any:
+    """``value`` read as a literal of ``kind`` is compared, or ``None`` when it is not one.
+
+    ``kind`` is ``number`` (an exact ``Fraction``), ``string``, ``boolean`` or ``date``
+    (a ``date``). Engines that evaluate these tests elsewhere read values with this,
+    so they compare what this module compares.
+    """
+    return _reading(Endpoint(kind, None), value)
+
+
 def _equal(endpoint: Endpoint, value: Any) -> bool:
     reading = _reading(endpoint, value)
     return reading is not None and reading == endpoint.value

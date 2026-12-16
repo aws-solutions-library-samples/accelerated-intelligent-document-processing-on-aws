@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" xmlns:dmndi="https://www.omg.org/spec/DMN/20230324/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" id="definitions_decision" name="decision" namespace="urn:aws:idp:decision-tables:1">
+  <inputData id="decision_in_1" name="in_1">
+    <variable id="decision_in_1_variable" name="in_1"/>
+  </inputData>
+  <inputData id="decision_in_2" name="in_2">
+    <variable id="decision_in_2_variable" name="in_2"/>
+  </inputData>
+  <decision id="decision" name="decision">
+    <variable id="decision_variable" name="decision"/>
+    <informationRequirement id="decision_in_1_requirement">
+      <requiredInput href="#decision_in_1"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_2_requirement">
+      <requiredInput href="#decision_in_2"/>
+    </informationRequirement>
+    <decisionTable id="decision_table" hitPolicy="FIRST">
+      <input id="input_1" label="Field value: Edge:Mixed (any)">
+        <inputExpression id="input_1_expression">
+          <text>in_1</text>
+        </inputExpression>
+      </input>
+      <input id="input_2" label="Reviewed">
+        <inputExpression id="input_2_expression">
+          <text>in_2</text>
+        </inputExpression>
+      </input>
+      <output id="output_outcome" name="outcome" typeRef="string">
+        <defaultOutputEntry>
+          <text>"no_review"</text>
+        </defaultOutputEntry>
+      </output>
+      <output id="output_queue" name="queue" typeRef="string">
+        <defaultOutputEntry>
+          <text>""</text>
+        </defaultOutputEntry>
+      </output>
+      <output id="output_reason" name="reason" typeRef="string">
+        <defaultOutputEntry>
+          <text>"nothing matched"</text>
+        </defaultOutputEntry>
+      </output>
+      <rule id="rule_1">
+        <description>na-or-over-ten</description>
+        <inputEntry id="rule_1_in_1">
+          <text>some item in ? satisfies (((item.as_string = "N/A") or (item.as_number &gt; 10) or (item.is_null)) = true)</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_2">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_1_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_1_out_2">
+          <text>"a"</text>
+        </outputEntry>
+        <outputEntry id="rule_1_out_3">
+          <text>"na-or-over-ten matched"</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <description>reviewed-ordered</description>
+        <inputEntry id="rule_2_in_1">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_2">
+          <text>(null) = true</text>
+        </inputEntry>
+        <outputEntry id="rule_2_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_2_out_2">
+          <text>"b"</text>
+        </outputEntry>
+        <outputEntry id="rule_2_out_3">
+          <text>"reviewed-ordered matched"</text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="diagram_decision">
+      <dmndi:DMNShape id="shape_decision" dmnElementRef="decision">
+        <dc:Bounds height="80" width="180" x="160" y="100"/>
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

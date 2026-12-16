@@ -40,6 +40,20 @@ class UnknownEngine(DecisionTableError):
     """An engine name that is not registered. The message names it."""
 
 
+class EngineError(DecisionTableError):
+    """An engine could not answer for a table: it is not configured, it could not be
+    called, it refused the request, or the table did not evaluate.
+
+    ``engine`` names the engine and ``code`` says why, so a caller can tell an engine
+    that failed from a table or a context that cannot be evaluated.
+    """
+
+    def __init__(self, message: str, *, engine: str, code: str) -> None:
+        super().__init__(message)
+        self.engine = engine
+        self.code = code
+
+
 class TableInput(BaseModel):
     """An input column."""
 

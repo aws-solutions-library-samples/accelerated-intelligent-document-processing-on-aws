@@ -1652,6 +1652,7 @@ def test_packaged_template_verification_adds_only_components_that_lack_a_package
     for component in (
         "nested/api-resolvers",
         "nested/multi-doc-discovery",
+        "nested/dmn-engine",
         "nested/workflows",
         "feature-platform/main-stack-extensions",
     ):

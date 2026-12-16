@@ -14,6 +14,7 @@ rules and evaluates it here (see
 | `models.py` | `DecisionTable`, `TableInput`, `TableOutput`, `TableRule`, `DecisionResult`, and the exceptions |
 | `sfeel.py` | The unary tests a rule's input cells are written in: `parse`, `matches`, `parse_literal`, `format_literal`, `display_values`, `to_dmn13` |
 | `engine.py` | `evaluate`, the `Engine` protocol, the `ENGINES` registry and `BuiltinEngine` |
+| `kie.py` | `KieEngine`, the `kie` engine: Apache KIE Drools DMN in the DMN engine Lambda, and `table_model` |
 | `dmn.py` | DMN XML: `read_decision_table`, `read_dmn`, `write_decision_table`, `DmnImportError` |
 
 Importing the package loads nothing. `DecisionTable`, `evaluate` and `ENGINES` are
@@ -235,7 +236,49 @@ fixtures and their provenance are in `tests/unit/decision_tables/tck/`.
 
 `ENGINES` maps an engine name to an implementation, and `evaluate(table, context,
 engine="builtin")` looks the name up. An unregistered name raises
-`UnknownEngine`.
+`UnknownEngine`. Two are registered:
+
+| Name | Implementation |
+|---|---|
+| `builtin` | `BuiltinEngine`: pure Python, FIRST only, no I/O |
+| `kie` | `KieEngine`: the DMN engine Lambda named by `IDP_DMN_ENGINE_FUNCTION`, any hit policy. Imported on first use |
+
+### The kie engine evaluates a table as builtin does
+
+`KieEngine.evaluate` writes the table as a DMN model (`table_model`) whose answers
+are `builtin`'s, so a FIRST table routes alike on both engines:
+
+- FEEL compares values of one type only, where `builtin` reads a value as the
+  type of the literal it is compared with. So the client sends an input as its
+  readings, one per kind of literal the column's tests use (`as_number`,
+  `as_string`, `as_boolean`, `as_date`, and `is_null` for a `null` test), made by
+  `sfeel.reading`, which is `builtin`'s own reader. A value that is not of a kind
+  reads as null.
+- A rule's entry becomes a FEEL test over those readings, `(...) = true`, with
+  FEEL's three-valued `or` and `not` matching `builtin`'s. An ordering test on a
+  boolean is unknown, as in `builtin`.
+- `any` and `all` columns are sent as lists of readings and become `some` and
+  `every`; `all` needs a non-empty list. A value that is not a list is sent as a
+  list of one.
+- Numbers are exact decimals on the wire. A float is sent as `repr` writes it, the
+  decimal a JSON document wrote. `builtin` reads a float as its binary value, so the
+  two differ only for a float that lies exactly on a test's literal.
+- Dates are sent and compared as ISO `YYYY-MM-DD` text.
+- The model's decision is `decision` and its rules `rule_<n>`; the answer is mapped
+  back to the table's rule ids, using the rule the hit policy selected.
+
+`table_model` refuses `allowed_values`, a quantifier other than `any` or `all`, a
+rule without one entry per input and per output, and a cell that is not one of the
+unary tests above. `tests/unit/review_queues/test_routing_kie_parity.py` evaluates
+routing tables with both engines against the real engine's recorded answers.
+
+When the engine cannot answer, `evaluate` raises `EngineError`, with `engine` and a
+`code`: `NOT_CONFIGURED` (no function is named), `INVOKE_FAILED` (the call failed),
+`EVALUATION_FAILED` (the decision did not evaluate), or the engine's refusal,
+`EngineRefusal`, with the engine's code (`MODEL_REFUSED`, `COMPILE_FAILED`,
+`BAD_REQUEST`, `ENGINE_ERROR`). `KieEngine.evaluate_model`, which workflow decision
+steps call, raises as before: `EngineRefusal` for a refusal, and the call's own error
+otherwise.
 
 To add an engine:
 
@@ -248,5 +291,5 @@ To add an engine:
 ## Exceptions
 
 All derive from `DecisionTableError`, which is a `ValueError`:
-`UnaryTestSyntaxError`, `UnsupportedHitPolicy`, `UnknownEngine` and
-`DmnImportError`.
+`UnaryTestSyntaxError`, `UnsupportedHitPolicy`, `UnknownEngine`, `EngineError`
+(and `kie.EngineRefusal`, which is one) and `DmnImportError`.
